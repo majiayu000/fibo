@@ -221,7 +221,7 @@ export default function NewTask() {
         canAttach={canPicture}
         onResume={canResume && !draft.resume ? findLast : undefined}
         sendsEmpty={!!draft.resume}
-        placeholder={draft.resume ? tr('接着说什么（可以不写）') : undefined}
+        placeholder={draft.resume ? tr('接着说什么（可以不写）') : tr('要它做什么…')}
         kept={{ text: draft.prompt, pictures: [] }}
         onKeep={keep}
         onTranscribe={transcribe}

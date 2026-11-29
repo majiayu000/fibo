@@ -2,9 +2,12 @@
 // under it. The send key turns into stop while the Agent runs and nothing is typed.
 // The + opens a sheet: take a photo or pick pictures (they wait as thumbnails above the text),
 // and this conversation's permission. The row under the text keeps only +, the model and send.
-// Holding the empty box talks (holdtalk.tsx): letting go sends what was said.
-import { type ComponentRef, useEffect, useRef, useState } from 'react';
-import { Image, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+// Two ways in, as Doubao has them (user, 2026-11-29: 「豆包是有两个状态的，一个是说话状态，另外一个是打字状态」):
+// typing, with a mic key beside send; talking, where the box is one wide 「按住 说话」 bar and a
+// keyboard key goes back. Holding the bar talks (holdtalk.tsx), letting go sends. The last one
+// used is kept. Holding the empty text box no longer talks: nothing on it said it would.
+import { type ComponentRef, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Image, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AttachSheet } from './attachsheet';
 import { useDictation } from './dictation';
 import { useHold, VoiceGlow } from './holdtalk';
@@ -14,10 +17,15 @@ import { useBottomOverKeyboard } from './keyboard';
 import { noOutline } from './kit';
 import { modelName } from './parse';
 import { MAX_PICTURES, type Picture, pick } from './pictures';
+import { joinSpoken } from './spoken';
 import { useTheme } from './theme';
 import { tr } from '../i18n';
+import { remembered } from '../store/kv';
 import type { AgentControls } from '../remote/hub';
 import type { ChatDraft } from '../store/chatDraft';
+
+/** Talking or typing, the same in every box: the one picked last. */
+const mode = remembered('composer.mode', { talk: false });
 
 export function Composer({
   agent,
@@ -124,12 +132,18 @@ export function Composer({
       sending.current = false;
     }
   }
+  // Words typed before switching go out in front of what is said.
   const hold = useHold(dictation, {
-    said: (text) => void go(text, pictures),
-    tap: () => input.current?.focus(),
+    said: (text) => void go(joinSpoken(draft, text), pictures),
     nothing: () => onError?.(tr('没听清，按住再说一次')),
   });
-  const holdable = dictation.can && !draft;
+  const talkPicked = useSyncExternalStore(mode.subscribe, () => mode.get().talk);
+  const talking = dictation.can && talkPicked;
+  function switchTo(talk: boolean) {
+    mode.set({ talk });
+    if (talk) Keyboard.dismiss();
+    else setTimeout(() => input.current?.focus(), 50);
+  }
   async function add(from: 'camera' | 'library') {
     setChoosing(false);
     setPicking(true);
@@ -183,21 +197,28 @@ export function Composer({
           ))}
         </View>
       )}
-      <View>
+      {talking ? (
+        <View
+          {...hold.handlers}
+          accessibilityRole="button"
+          accessibilityLabel={tr('按住说话')}
+          style={[s.talk, { backgroundColor: t.well }]}
+        >
+          <Text style={{ color: t.text, fontSize: 16, fontWeight: '600', letterSpacing: 2 }}>{tr('按住 说话')}</Text>
+        </View>
+      ) : (
         <TextInput
           ref={input}
           value={draft}
           onChangeText={setDraft}
-          placeholder={placeholder ?? (offline ? tr('电脑没连上，写的话会在重连后发送') : running ? tr(whileBusy(controls, how).placeholder) : dictation.can ? tr('发消息，或按住说话') : tr('回复，或者让它接着做…'))}
+          placeholder={placeholder ?? (offline ? tr('电脑没连上，写的话会在重连后发送') : running ? tr(whileBusy(controls, how).placeholder) : tr('回复，或者让它接着做…'))}
           placeholderTextColor={t.dim}
           multiline
           numberOfLines={Platform.OS === 'web' ? 1 : undefined}
           style={[s.input, { color: t.text }, noOutline]}
           accessibilityLabel={tr('给 Agent 发消息')}
         />
-        {/* Over the empty box only: a tap still types, a hold talks. */}
-        {holdable && <View style={s.holdArea} {...hold.handlers} accessibilityLabel={tr('按住说话')} />}
-      </View>
+      )}
       <View style={s.bar}>
         {sheetable && (
           <Pressable
@@ -224,6 +245,17 @@ export function Composer({
           </Pressable>
         )}
         <View style={{ flex: 1 }} />
+        {dictation.can && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={talking ? tr('打字') : tr('说话')}
+            onPress={() => switchTo(!talking)}
+            hitSlop={6}
+            style={({ pressed }) => [s.round, { backgroundColor: t.well }, pressed && { opacity: 0.6 }]}
+          >
+            <Icon name={talking ? 'keyboard' : 'mic'} size={18} width={1.9} color={t.text} />
+          </Pressable>
+        )}
         {running && canStop && !empty && (
           <Pressable accessibilityRole="button" accessibilityLabel={tr('停下')} onPress={onStop} style={({ pressed }) => [s.send, { borderWidth: 1, borderColor: t.line, backgroundColor: t.card }, pressed && { opacity: 0.6 }]}>
             <Icon name="stop" size={14} width={2.4} color={t.text} />
@@ -287,8 +319,7 @@ const s = StyleSheet.create({
   // The card steps aside while the glow is up, as Doubao's box does.
   under: { borderColor: 'transparent', backgroundColor: 'transparent', shadowOpacity: 0 },
   body: { gap: 10 },
-  // Down past the row of keys would steal their taps; the box and a little around it.
-  holdArea: { position: 'absolute', left: -12, right: -12, top: -12, bottom: -6 },
+  talk: { height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   suggestion: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', maxWidth: '100%', gap: 8, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 6 },
   input: { fontSize: 15, minHeight: 24, maxHeight: 140, paddingHorizontal: 4, paddingVertical: 2 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 8 },
