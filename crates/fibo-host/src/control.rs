@@ -122,9 +122,9 @@ fibo run <agent> <任务|-> [--split] [--cwd 目录] [--no-report] [--from <终�
     Command {
         name: "close",
         valued: &[],
-        switches: &[],
+        switches: &["done"],
         usage: tk!("\
-fibo close <终端>                          关掉这块分屏并结束里面的程序"),
+fibo close <终端> [--done]                 关掉这块分屏并结束里面的程序；--done 先把它的会话标成做完了"),
     },
     Command {
         name: "todo",
