@@ -9,7 +9,9 @@ export const chat: Record<string, Entry> = {
   看终端: 'View terminal',
   // Dictation in the composer and the new task screen
   按住说话: 'Hold to talk',
-  '发消息，或按住说话': 'Message, or hold to talk',
+  '按住 说话': 'Hold to talk',
+  打字: 'Type',
+  说话: 'Talk',
   '在听…': 'Listening…',
   '松手发送，上移取消': 'Release to send, slide up to cancel',
   松手取消: 'Release to cancel',

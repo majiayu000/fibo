@@ -86,6 +86,7 @@ export const home: Record<string, Entry> = {
   选一个文件夹: 'Pick a folder',
   '空间「{name}」的文件夹，点这里换': 'Folder of space “{name}”, tap to change',
   '接着说什么（可以不写）': 'What next (optional)',
+  '要它做什么…': 'What should it do…',
   接着上次的对话: 'Continue last conversation',
   '接着上次的对话 · {when}': 'Continue last conversation · {when}',
   不接着这段对话: "Don't continue this conversation",
