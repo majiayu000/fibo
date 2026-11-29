@@ -94,6 +94,8 @@ word 工作中	crates/fibo-host/src/agents/codex.rs	1
 word 工作中	crates/fibo-host/src/agents/codex_items.rs	1
 word 已完成	crates/fibo-app/src/workbench/mod.rs	1
 word 已完成	crates/fibo-app/src/workbench/overview.rs	1
+word 已完成	crates/fibo-app/src/workbench/sidebar_machine_views.rs	2
+word 已完成	crates/fibo-app/src/workbench/sidebar_recent.rs	2
 word 已完成	crates/fibo-app/src/workbench/sidebar_subagents.rs	1
 word 很久没动	crates/fibo-app/src/workbench/board.rs	2
 word 很久没动	crates/fibo-app/src/workbench/cleanup.rs	1
