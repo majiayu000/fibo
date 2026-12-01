@@ -242,14 +242,9 @@ impl Workbench {
         // its turn began, which holds still while it prints, so two running rows never
         // trade places under the pointer.
         sessions.sort_by_key(|(s, g, attention, i)| {
-            let at = match g {
-                Status::Running => self.turn_started(s),
-                _ => None,
-            }
-            .unwrap_or_else(|| self.session_updated(s));
             (
                 sidebar_rank(*g, *attention),
-                std::cmp::Reverse(at),
+                std::cmp::Reverse(self.row_time(s, *g)),
                 std::cmp::Reverse(*i),
             )
         });
