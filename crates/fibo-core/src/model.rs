@@ -43,6 +43,11 @@ pub struct Workspace {
     /// from before it kept them, whose windows keep pins in `<config>/sidebar` instead.
     #[serde(default)]
     pub pinned_terminals: Option<Vec<String>>,
+    /// Conversation -> the turn (`Content::turn_key`) someone last looked at, in any
+    /// window on any machine. None: a host from before it kept them, whose windows go by
+    /// what each saw itself (`model/seen_turns.rs`).
+    #[serde(default)]
+    pub seen_turns: Option<std::collections::BTreeMap<String, String>>,
     pub spaces: Vec<Space>,
     pub tasks: Vec<Task>,
     pub tabs: Vec<Tab>,
@@ -550,6 +555,7 @@ pub use history::History;
 mod edit;
 pub use edit::{Edit, SeenSession};
 mod pins;
+mod seen_turns;
 mod space;
 mod task_log;
 pub use task_log::{NOTE_LIMIT, TaskLog, TaskNote, short_id};

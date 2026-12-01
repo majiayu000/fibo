@@ -14,6 +14,8 @@ pub(super) struct Attention {
     pub(super) seen: HashMap<String, String>,
     /// Sessions whose turn ended while their pane was out of view, until it is shown.
     pub(super) unseen: HashSet<String>,
+    /// The turn last told to the host as looked at, so it is told once (`seen_turns.rs`).
+    pub(super) reported: HashMap<String, String>,
 }
 /// Conversations being resumed: the next launch's command, and the terminals opened for it.
 pub(super) struct Resuming {

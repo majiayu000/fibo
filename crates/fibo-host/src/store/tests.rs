@@ -676,3 +676,19 @@ fn pins_survive_a_restart_in_order() {
     assert_eq!(reopened.pinned_terminals, pins(&["one"]));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn seen_turns_survive_a_restart() {
+    let root = std::env::temp_dir().join(format!("kl-seen-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let (mut store, mut w) = Store::open(&root).unwrap();
+    assert_eq!(w.seen_turns, Some(Default::default()));
+    let before = w.clone();
+    w.seen_turns = Some([("a".to_string(), "t1".to_string())].into());
+    store.save(&before, &w).unwrap();
+    drop(store);
+    let (_, reopened) = Store::open(&root).unwrap();
+    assert_eq!(reopened.seen_turns, w.seen_turns);
+    let _ = std::fs::remove_dir_all(&root);
+}

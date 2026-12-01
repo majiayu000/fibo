@@ -135,6 +135,12 @@ pub enum Edit {
         id: String,
         pinned: bool,
     },
+    /// The turn `turn` of `session` was looked at. Hosts before it refuse it; a window
+    /// sends it only to a host that lists seen turns.
+    SeeTurn {
+        session: String,
+        turn: String,
+    },
 }
 
 /// The part of a session an outcome edit depends on, as its sender saw it.

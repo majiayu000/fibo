@@ -325,6 +325,7 @@ mod visual_unknown;
 mod closing;
 mod launch_slot;
 mod pane_sync;
+mod seen_turns;
 mod todo_offer;
 impl Workbench {
     pub fn new(
@@ -570,6 +571,7 @@ impl Workbench {
                 phases: HashMap::new(),
                 seen: HashMap::new(),
                 unseen: HashSet::new(),
+                reported: HashMap::new(),
             },
             resuming: Resuming {
                 resume: None,

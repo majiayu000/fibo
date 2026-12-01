@@ -86,6 +86,8 @@ impl Workbench {
                 confirm_end: false,
                 remote: None,
             });
+            // Looked at: a turn it finished out of view is not waiting to be read.
+            self.track_seen(cx);
         }
         if let Some(peek) = &self.peek {
             window.focus(&peek.pane.focus_handle(cx), cx);
