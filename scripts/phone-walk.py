@@ -586,8 +586,10 @@ def teardown(run=None):
             closing.add(t["id"])
         else:
             kept.append((t, home))
+    # --done marks their sessions done first: closing kills the Agent, which exits 1, and an
+    # unmarked one stayed in the sidebar as 出错了 (2026-11-28 1xy3_b3o).
     for terminal in closing:
-        subprocess.run([fibo(), "close", terminal], capture_output=True)
+        subprocess.run([fibo(), "close", terminal, "--done"], capture_output=True)
     keep_dirs = {home for _, home in kept}
     for t, home in kept:
         print(f"没关「{t.get('title') or t.get('tab') or t['id']}」（{t['id']}）：不是走查开的；"
@@ -596,8 +598,15 @@ def teardown(run=None):
         if d in keep_dirs:
             continue
         shutil.rmtree(d, ignore_errors=True)
-        slug = re.sub(r"[^A-Za-z0-9]", "-", d)
-        shutil.rmtree(Path.home() / ".claude/projects" / slug, ignore_errors=True)
+    # A killed Claude writes its log once more as it exits, after the close returns: remove
+    # the log dirs again once that has had time to happen.
+    logs = [Path.home() / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", d)
+            for d in dirs if d not in keep_dirs]
+    for attempt in range(2):
+        if attempt:
+            time.sleep(3)
+        for log in logs:
+            shutil.rmtree(log, ignore_errors=True)
     if any(t.get("codex") for t in s.get("tests", [])):
         forget_codex_trust(dirs)
     # Plan mode writes the plan under ~/.claude/plans, named after the first words of the task.

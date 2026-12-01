@@ -113,9 +113,8 @@ impl Workbench {
         };
         there.sort_by_key(|r| (r.index, r.pin));
         if !top.is_empty() || !there.is_empty() {
-            top.sort_by_key(|l| {
-                pinned_terminal(l).and_then(|t| self.pins().iter().position(|p| *p == t))
-            });
+            // By the time each row shows, newest first, not the order pinned.
+            top.sort_by_key(|(s, g, _)| std::cmp::Reverse(self.row_time(s, *g)));
             let count = top.len() + there.len();
             out.push(if recent {
                 self.flat_fold("recent:pinned", t!("置顶"), count, true, cx)

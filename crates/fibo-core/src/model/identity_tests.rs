@@ -65,6 +65,59 @@ fn one_cli_identity_cannot_be_current_in_two_terminals() {
     assert_eq!(w.agent_sessions.len(), 1);
     assert_eq!(w.agent_sessions[0].terminal.as_deref(), Some("two"));
 }
+/// 「新恢复的内容怎么在这种莫名其妙的空间」: a conversation still marked current on a
+/// terminal that had exited refused the terminal resuming it from ⌘P, which sat under
+/// 未关联的终端 for six minutes (host.log, 12-01).
+#[test]
+fn an_exited_terminal_does_not_keep_its_conversation_from_a_resume() {
+    let mut w = Workspace::default();
+    for (id, state) in [
+        ("old", ProcessState::Exited),
+        ("resumed", ProcessState::Running),
+    ] {
+        w.terminals.push(Terminal {
+            id: id.into(),
+            space: "s".into(),
+            argv: vec![],
+            cwd: "/tmp".into(),
+            pid: Some(1),
+            state,
+            exit_code: None,
+            error: None,
+        });
+    }
+    let session = AgentSession {
+        id: "a".into(),
+        runtime: Agent::Codex,
+        cli_session_id: "cli".into(),
+        terminal: Some("old".into()),
+        current: true,
+        task: Some("todo".into()),
+        outcome: Outcome::Open,
+        updated: 1,
+        cwd: "/tmp".into(),
+        transcript: "/log".into(),
+        binding: None,
+        name: "检查 Skyfable dev 聊天报错".into(),
+    };
+    // As left behind: current, on a terminal that is no longer running.
+    w.agent_sessions.push(session.clone());
+    w.observe_agent(AgentSession {
+        terminal: Some("resumed".into()),
+        binding: Some(Binding::Process),
+        task: None,
+        name: String::new(),
+        ..session
+    })
+    .unwrap();
+    assert_eq!(w.agent_sessions.len(), 1);
+    let s = &w.agent_sessions[0];
+    assert_eq!(s.terminal.as_deref(), Some("resumed"));
+    assert!(s.current);
+    // Still the same conversation: its id, todo and name come along.
+    assert_eq!((s.id.as_str(), s.task.as_deref()), ("a", Some("todo")));
+    assert_eq!(s.name, "检查 Skyfable dev 聊天报错");
+}
 #[test]
 fn a_session_is_listed_in_the_space_whose_tab_holds_it() {
     // 「mooring 空间下只有 2 个 tab？但是左侧就有 3 个 session」: a split in 工作空间

@@ -326,6 +326,25 @@ pub(super) fn close(a: Args) -> io::Result<()> {
     if w.terminal_tab(&id).is_none() {
         return Err(io::Error::other(t!("这个终端没有摆在任何画面里")));
     }
+    // Before the close ends its program: a killed Agent exits 1 and would read 出错了.
+    if a.has("done") {
+        for s in &w.agent_sessions {
+            if s.terminal.as_deref() != Some(id.as_str())
+                || matches!(s.outcome, Outcome::Completed | Outcome::Abandoned)
+            {
+                continue;
+            }
+            let done = Request::Edit {
+                request: Some(RequestId::fresh()),
+                edit: Edit::SetOutcome {
+                    id: s.id.clone(),
+                    outcome: Outcome::Completed,
+                    seen: None,
+                },
+            };
+            deliver(&a.socket, &done, PATIENCE).into_result()?;
+        }
+    }
     let close = Request::Edit {
         request: Some(RequestId::fresh()),
         edit: Edit::ClosePane { terminal: id },
