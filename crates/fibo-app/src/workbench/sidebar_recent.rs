@@ -98,6 +98,9 @@ impl Workbench {
             })
         };
         // Just opened, nothing said yet: on top under no heading, not in 已完成.
+        if !fresh.is_empty() {
+            out.push(Self::flat_gap());
+        }
         for item in fresh {
             match item {
                 Item::Here(l) => push(out, l, None, End::State),

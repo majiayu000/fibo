@@ -441,6 +441,9 @@ impl Workbench {
             // Just opened, nothing said yet: under 置顶, above 要你处理, under no heading.
             if part == "need" {
                 let fresh = std::mem::take(&mut fresh);
+                if !fresh.is_empty() {
+                    out.push(Self::flat_gap());
+                }
                 out.extend(fresh.into_iter().map(|r| self.machine_row(r, None, cx)));
             }
             let part = format!("{key}:{part}");
