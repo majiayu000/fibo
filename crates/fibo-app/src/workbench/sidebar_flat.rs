@@ -252,6 +252,11 @@ impl Workbench {
             )
             .child(div().text_color(ink(F::third())).child(count.to_string()))
     }
+    /// The room a group heading leaves above itself, for rows on top under no heading
+    /// (the sessions just opened), so they do not sit against the space chips.
+    pub(super) fn flat_gap() -> gpui::AnyElement {
+        div().h(px(T::S14)).into_any_element()
+    }
     /// Closed sessions past the ones listed under 更早: one line that opens them in 鸟瞰.
     pub(super) fn flat_closed_more(&self, count: usize, cx: &Context<Self>) -> gpui::AnyElement {
         div()

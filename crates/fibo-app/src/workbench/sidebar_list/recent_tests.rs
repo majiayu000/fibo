@@ -48,3 +48,25 @@ fn history_splits_at_a_day_newest_first() {
     assert_eq!(today, ["minute", "hour"]);
     assert_eq!(older, ["day-and-a-bit", "two-days"]);
 }
+
+/// 「新建的内容为啥会出现在已完成」(12-01): a session just opened, not spoken to yet,
+/// sat in the stopped rows that 已完成 shows. It has its own place, on top under no
+/// heading, here and in another machine's list.
+#[test]
+fn a_session_just_opened_is_not_in_completed() {
+    let rows = [
+        ("done", Bucket::Stopped, Status::Closed, 10),
+        ("new", Bucket::Fresh, Status::Fresh, 50),
+        ("newer", Bucket::Fresh, Status::Fresh, 60),
+    ];
+    let order = recent_order(&rows);
+    assert_eq!(order.fresh, ["newer", "new"]);
+    assert_eq!(order.stopped, ["done"]);
+    for src in [
+        include_str!("../sidebar_recent.rs"),
+        include_str!("../sidebar_machine_views.rs"),
+    ] {
+        let body = &src[..src.find("#[cfg(test)]").unwrap_or(src.len())];
+        assert!(body.contains("fresh"), "a list that drops the fresh rows");
+    }
+}

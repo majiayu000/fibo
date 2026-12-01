@@ -80,6 +80,7 @@ impl Workbench {
             )
             .collect();
         let RecentOrder {
+            fresh,
             need,
             running,
             stopped,
@@ -96,6 +97,16 @@ impl Workbench {
                     .map(RowDetail::Text)
             })
         };
+        // Just opened, nothing said yet: on top under no heading, not in 已完成.
+        if !fresh.is_empty() {
+            out.push(Self::flat_gap());
+        }
+        for item in fresh {
+            match item {
+                Item::Here(l) => push(out, l, None, End::State),
+                Item::There(r) => out.push(self.machine_row(r, None, cx)),
+            }
+        }
         for (key, title, rows) in [
             ("recent:need", fibo_core::status::needs_you_word(), need),
             ("recent:running", Status::Running.label(), running),

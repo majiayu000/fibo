@@ -430,6 +430,7 @@ impl Workbench {
             .map(|r| (r, r.when))
             .collect();
         let (today, older) = split_today(history, crate::model::time::now());
+        let mut fresh = order.fresh;
         for (part, title, rows) in [
             ("pinned", t!("置顶"), pinned),
             ("need", fibo_core::status::needs_you_word(), order.need),
@@ -437,6 +438,14 @@ impl Workbench {
             ("today", t!("已完成"), today),
             ("older", t!("更早已完成"), older),
         ] {
+            // Just opened, nothing said yet: under 置顶, above 要你处理, under no heading.
+            if part == "need" {
+                let fresh = std::mem::take(&mut fresh);
+                if !fresh.is_empty() {
+                    out.push(Self::flat_gap());
+                }
+                out.extend(fresh.into_iter().map(|r| self.machine_row(r, None, cx)));
+            }
             let part = format!("{key}:{part}");
             if !rows.is_empty() {
                 out.push(self.flat_fold(&part, title, rows.len(), true, cx));

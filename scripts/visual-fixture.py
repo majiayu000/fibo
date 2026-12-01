@@ -24,6 +24,7 @@ MOORING_LANG=en (or zh) at capture renders the window in that language; Settings
 MOORING_FIXTURE_EMPTY=1 at prepare makes one space with no sessions, for Main or EmptyTab.
 MOORING_FIXTURE_EXITED_TERMINAL=1 at prepare keeps an exited shell's tab across a host
 handoff, for Main.
+MOORING_FIXTURE_FRESH=1 with MOORING_FIXTURE_BOARD adds a Codex just opened, not spoken to yet.
 MOORING_FIXTURE_UNLINKED=1 at prepare adds a tab of Agents no conversation is tied to, for the
 SidebarUnlinked-* pages.
 """
@@ -315,6 +316,17 @@ if sys.argv[1] == 'prepare':
                 r = rpc(root, {'Hook': {'runtime': 'Codex', 'pid': t['pid'], 'cli_session_id': f'visual-{n}', 'transcript': str(logs / f'visual-{n}.jsonl'), 'ended': False, 'event': None}}); assert 'Error' not in r, r
             time.sleep(1)
             for n in closed: rpc(root, {'Stop': {'id': f'pc{n}'}})
+            time.sleep(1)
+        if os.environ.get('MOORING_FIXTURE_FRESH'):
+            # A Codex just opened, nothing said to it yet: on top, not in 已完成 (12-01).
+            fresh = logs / 'visual-fresh.jsonl'
+            fresh.write_text(json.dumps({'timestamp': now - 30, 'type': 'session_meta', 'payload': {'id': 'visual-fresh', 'cwd': str(root / 'projects/工作空间'), 'source': 'cli', 'originator': 'codex-tui', 'thread_source': 'user'}}) + '\n')
+            r = rpc(root, {'Launch': {'id': 'pfresh', 'space': 's0', 'argv': [str(root / 'codex'), '-c', 'while IFS= read -r line; do :; done'], 'cwd': str(root / 'projects/工作空间'), 'cols': 90, 'rows': 35}}); assert 'Error' not in r, r
+            time.sleep(1)
+            t = next(t for t in rpc(root, 'Workspace')['Workspace']['terminals'] if t['id'] == 'pfresh')
+            r = rpc(root, {'Hook': {'runtime': 'Codex', 'pid': t['pid'], 'cli_session_id': 'visual-fresh', 'transcript': str(fresh), 'ended': False, 'event': None}}); assert 'Error' not in r, r
+            # In a tab of its own: a session in no tab is a closed one, listed with the history.
+            edit(root, {'CreateTab': {'tab': {'id': 'fresh', 'space': 's0', 'title': '新开的', 'default_task': None, 'closed': False, 'layout': {'Leaf': 'pfresh'}}}})
             time.sleep(1)
         for s in rpc(root, 'Workspace')['Workspace']['agent_sessions']:
             if s['cli_session_id'] in ('visual-9', 'visual-17', 'visual-25'):
