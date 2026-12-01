@@ -4,7 +4,7 @@
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, Pressable, Text, View } from 'react-native';
-import { approve, deny, oops, verify } from '@/actions';
+import { approve, deny, oops } from '@/actions';
 import { catchUp } from '@/remote/gap';
 import { mergeChat as merge, readChatPage } from '@/remote/chatHistory';
 import { refresh, remote, speaksV2, supports, useHub, write } from '@/remote/hub';
@@ -25,7 +25,6 @@ import { Composer } from '@/ui/composer';
 import { KeyboardSafe } from '@/ui/keyboard';
 import { LiveWork, type LiveProps } from '@/ui/livework';
 import { cutShort } from '@/ui/toolview';
-import { useAllowIcon } from '@/ui/uselock';
 import { QueuedSheet } from '@/ui/queuedsheet';
 import type { Picture } from '@/ui/pictures';
 import { cardTitle } from '@/ui/format';
@@ -45,8 +44,7 @@ import { TrustAsk } from '@/ui/trust';
 import { picturesFor, sameWords, sendTarget, shownWords, wordsBeside } from '@/ui/sent';
 import { useTheme } from '@/ui/theme';
 import { useSettled } from '@/ui/useHold';
-import { tr } from '@/i18n';
-import { submitsChoice } from '@/ui/termkeys';
+import { lang, tr } from '@/i18n';
 
 const POLL_MS = 2000;
 
@@ -316,9 +314,7 @@ export default function Chat() {
     }
   }
 
-  // A choice handed to the terminal is an approval too: it asks when the setting is on.
   async function sendKeys(keys: string[]) {
-    if (submitsChoice(keys) && !(await verify(tr('在终端里选这一项')))) return;
     await act('keys', { keys });
   }
 
@@ -348,7 +344,6 @@ export default function Chat() {
     setError((e) => (e === said ? '' : e));
   }, [blocks]);
   const agent = agentName(card);
-  const allowIcon = useAllowIcon();
   const running = online && card?.phase === 'working';
   const canSendNow = !!running && supports(m, 'sendnow') && sendsNow(card?.controls);
   // Only Claude offers one, only between turns with nothing else being asked. The card names
@@ -356,6 +351,7 @@ export default function Chat() {
   const turnEnded = online && card?.controls?.suggestion && card.phase === 'idle' && !card.trust && supports(m, 'suggestion');
   const suggestion = useSuggestion(machine, terminal, card?.session ?? null, turnEnded ? (card.turn ?? null) : null);
   const toDiff = useCallback(() => router.push({ pathname: '/diff', params: { machine, terminal } }), [machine, terminal]);
+  const toFile = useCallback((path: string) => router.push({ pathname: '/file', params: { machine, terminal, path } }), [machine, terminal]);
   const toTools = useCallback(
     (seq?: number, stopped?: boolean) =>
       router.push({ pathname: '/tools', params: { machine, terminal, session: shown.current ?? '', ...(seq ? { seq: String(seq) } : {}), ...(stopped ? { stopped: '1' } : {}) } }),
@@ -413,7 +409,7 @@ export default function Chat() {
         l.m.role === 'user' ? (
           <UserLine m={l.m} files={picturesFor(sentPictures, machine, terminal, l.m.text, l.m.at)} />
         ) : (
-          <Theirs m={l.m} agent={agent} onTools={toTools} />
+          <Theirs m={l.m} agent={agent} onTools={toTools} onFile={toFile} />
         )
       ) : l.kind === 'pending' ? (
         l.p.how === 'queue' && !l.p.now && canSendNow ? (
@@ -433,7 +429,7 @@ export default function Chat() {
           <Mine text={l.text} note={l.error ? tr('没发出去（点一下重发，按住删除）：{why}', { why: l.error }) : tr('重连后发送（按住删除）')} tone={l.error ? 'error' : 'pending'} />
         </Pressable>
       ),
-    [agent, card?.controls, toTools, canSendNow, openQueued, sentPictures, machine, terminal],
+    [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal],
   );
 
   return (
@@ -529,7 +525,7 @@ export default function Chat() {
           <View style={{ flexDirection: 'row', gap: 8 }}>
             {answerButtons.map((b) =>
               b === 'allow' ? (
-                <Btn key={b} primary icon={allowIcon} label={tr('允许')} disabled={!settled.ready} onPress={() => settled.passes() && approve(machine, card, ask).catch((e) => oops(e.message))} />
+                <Btn key={b} primary label={tr('允许')} disabled={!settled.ready} onPress={() => settled.passes() && approve(machine, card, ask).catch((e) => oops(e.message))} />
               ) : b === 'deny' ? (
                 <Btn key={b} label={tr('拒绝')} disabled={!settled.ready} onPress={() => settled.passes() && deny(machine, card, ask).catch((e) => oops(e.message))} />
               ) : (
@@ -569,6 +565,7 @@ export default function Chat() {
           suggestion={suggestion}
           onSend={send}
           canAttach={supports(m, 'image')}
+          onTranscribe={online && supports(m, 'transcribe') ? (audio) => write(machine, 'transcribe', { audio, lang: lang() }).then((r) => String(r?.text ?? '')) : undefined}
           canSteer={supports(m, 'steer') && steerable(card?.controls)}
           onError={setError}
           onStop={() => stop()}

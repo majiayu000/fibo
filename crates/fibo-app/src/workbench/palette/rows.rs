@@ -2,6 +2,16 @@
 use super::*;
 
 impl Workbench {
+    /// The pointer moved over `row`: it is the selected one. Every move, not only entering
+    /// it: on the real window an enter alone left the selection on the first session while
+    /// the pointer went down the list (12-01 recording, after a click outside and ⌘P), and
+    /// rows that reorder under a resting pointer need the next move to count.
+    fn point_at_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        if self.search.index != row {
+            self.search.index = row;
+            cx.notify();
+        }
+    }
     pub(super) fn hit_row(
         &self,
         hit: &Hit,
@@ -218,12 +228,7 @@ impl Workbench {
             .rounded(px(T::CONTROL_RADIUS))
             .cursor_pointer()
             .when(selected, |d| d.bg(T::color(T::palette_row())))
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered && this.search.index != row {
-                    this.search.index = row;
-                    cx.notify();
-                }
-            }))
+            .on_mouse_move(cx.listener(move |this, _, _, cx| this.point_at_row(row, cx)))
             .on_click(
                 cx.listener(move |this, _, window, cx| this.open_hit(open.clone(), window, cx)),
             )
@@ -297,12 +302,7 @@ impl Workbench {
             .font_features(T::tabular())
             .cursor_pointer()
             .when(selected, |d| d.bg(T::color(T::palette_row())))
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered && this.search.index != row {
-                    this.search.index = row;
-                    cx.notify();
-                }
-            }))
+            .on_mouse_move(cx.listener(move |this, _, _, cx| this.point_at_row(row, cx)))
             .on_click(
                 cx.listener(move |this, _, window, cx| this.open_hit(open.clone(), window, cx)),
             )
