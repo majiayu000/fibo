@@ -1,4 +1,14 @@
 use super::*;
+
+impl Store {
+    pub(crate) fn refuse_next_commit(&mut self) {
+        let mut refuse = true;
+        self.0
+            .commit_hook(Some(move || std::mem::take(&mut refuse)))
+            .unwrap();
+    }
+}
+
 #[test]
 fn the_workbench_db_commits_with_synchronous_normal() {
     let dir = std::env::temp_dir().join(format!("kl-sync-{}", uuid::Uuid::new_v4()));
@@ -548,6 +558,7 @@ fn a_todos_times_source_and_progress_survive_a_restart() {
             task: "t".into(),
             session: None,
             text: "查清了".into(),
+            done: false,
         })
         .unwrap();
     db.save(&before, &after).unwrap();
@@ -557,6 +568,7 @@ fn a_todos_times_source_and_progress_survive_a_restart() {
             task: "t".into(),
             session: None,
             text: "修好了".into(),
+            done: false,
         })
         .unwrap();
     db.save(&after, &noted).unwrap();

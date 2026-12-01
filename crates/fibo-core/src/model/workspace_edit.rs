@@ -92,8 +92,10 @@ impl Workspace {
         });
         if let Some(index) = prior {
             let old = &self.agent_sessions[index];
+            // Only a terminal still running holds it: one that exited (or is gone) while
+            // the conversation stayed marked current must not keep a resume out of it.
             if observed.current
-                && old.current
+                && crate::status::live_terminal(self, old).is_some()
                 && observed.terminal.is_some()
                 && observed.terminal != old.terminal
             {
@@ -305,7 +307,8 @@ impl Workspace {
                 task,
                 session,
                 text,
-            } => self.add_task_note(task, session, text)?,
+                done,
+            } => self.add_task_note(task, session, text, done)?,
             edit @ (Edit::CreateTab { .. }
             | Edit::RenameTab { .. }
             | Edit::MoveTab { .. }

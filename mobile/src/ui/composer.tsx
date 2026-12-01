@@ -2,19 +2,30 @@
 // under it. The send key turns into stop while the Agent runs and nothing is typed.
 // The + opens a sheet: take a photo or pick pictures (they wait as thumbnails above the text),
 // and this conversation's permission. The row under the text keeps only +, the model and send.
-import { type ComponentRef, useEffect, useRef, useState } from 'react';
-import { Image, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+// Two ways in, as Doubao has them (user, 2026-11-29: 「豆包是有两个状态的，一个是说话状态，另外一个是打字状态」):
+// typing, with a mic key beside send; talking, where the box is one wide 「按住 说话」 bar and a
+// keyboard key goes back. Holding the bar talks (holdtalk.tsx), letting go sends. The last one
+// used is kept. Holding the empty text box no longer talks: nothing on it said it would.
+import { type ComponentRef, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Image, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AttachSheet } from './attachsheet';
+import { useDictation } from './dictation';
+import { useHold, VoiceGlow } from './holdtalk';
 import { Icon } from './icons';
 import { type How, STOP_AFTER_SEND_MS, stopCounts, whileBusy } from './busy';
 import { useBottomOverKeyboard } from './keyboard';
 import { noOutline } from './kit';
 import { modelName } from './parse';
 import { MAX_PICTURES, type Picture, pick } from './pictures';
+import { joinSpoken } from './spoken';
 import { useTheme } from './theme';
 import { tr } from '../i18n';
+import { remembered } from '../store/kv';
 import type { AgentControls } from '../remote/hub';
 import type { ChatDraft } from '../store/chatDraft';
+
+/** Talking or typing, the same in every box: the one picked last. */
+const mode = remembered('composer.mode', { talk: false });
 
 export function Composer({
   agent,
@@ -36,6 +47,10 @@ export function Composer({
   onError,
   kept,
   onKeep,
+  onTranscribe,
+  placeholder,
+  sendsEmpty,
+  onResume,
 }: {
   agent: string;
   /** What the computer says is on. */
@@ -62,6 +77,14 @@ export function Composer({
   /** What this conversation's box held last time, read once; `onKeep` hears every change to it. */
   kept?: ChatDraft;
   onKeep?: (draft: ChatDraft) => void;
+  /** The computer turns a recording into text, for a phone without its own recognizer. */
+  onTranscribe?: (audio: string) => Promise<string>;
+  /** Said in the empty box instead of the conversation's own words (the new-session page). */
+  placeholder?: string;
+  /** Sending nothing means something: picking up the last conversation needs no words. */
+  sendsEmpty?: boolean;
+  /** The + also offers to pick up the last conversation here. */
+  onResume?: () => void;
 }) {
   const t = useTheme();
   const bottom = useBottomOverKeyboard();
@@ -74,7 +97,8 @@ export function Composer({
   const [choosing, setChoosing] = useState(false);
   const [picking, setPicking] = useState(false);
   const input = useRef<ComponentRef<typeof TextInput>>(null);
-  const empty = !draft.trim() && !pictures.length;
+  const dictation = useDictation(onError, onTranscribe);
+  const empty = !draft.trim() && !pictures.length && !sendsEmpty;
   const stop = running && canStop && empty;
   const how = running && canSteer ? 'queue' : undefined;
   // A second tap before the box redraws empty would send the same words twice.
@@ -88,8 +112,9 @@ export function Composer({
     if (stopCounts(sentAt.current, Date.now())) onStop();
   };
   async function go(text: string, with_: Picture[] = []) {
-    if ((!text.trim() && !with_.length) || sending.current) return;
+    if ((!text.trim() && !with_.length && !sendsEmpty) || sending.current) return;
     sending.current = true;
+    dictation.cancel();
     sentAt.current = Date.now();
     setJustSent(true);
     clearTimeout(sentTimer.current);
@@ -107,6 +132,18 @@ export function Composer({
       sending.current = false;
     }
   }
+  // Words typed before switching go out in front of what is said.
+  const hold = useHold(dictation, {
+    said: (text) => void go(joinSpoken(draft, text), pictures),
+    nothing: () => onError?.(tr('没听清，按住再说一次')),
+  });
+  const talkPicked = useSyncExternalStore(mode.subscribe, () => mode.get().talk);
+  const talking = dictation.can && talkPicked;
+  function switchTo(talk: boolean) {
+    mode.set({ talk });
+    if (talk) Keyboard.dismiss();
+    else setTimeout(() => input.current?.focus(), 50);
+  }
   async function add(from: 'camera' | 'library') {
     setChoosing(false);
     setPicking(true);
@@ -120,9 +157,11 @@ export function Composer({
     }
   }
   // The + opens pictures and this conversation's settings: shown when either is there.
-  const sheetable = !!canAttach || pictures.length > 0 || !!permission || !!onPermission;
+  const sheetable = !!canAttach || pictures.length > 0 || !!permission || !!onPermission || !!onResume;
   return (
-    <View style={[s.card, { borderColor: t.line, backgroundColor: t.card, marginBottom: bottom + 8, shadowColor: '#000' }]}>
+    <View style={[s.card, { borderColor: t.line, backgroundColor: t.card, marginBottom: bottom + 8, shadowColor: '#000' }, hold.shown && s.under]}>
+      {hold.shown && <VoiceGlow hold={hold} dictation={dictation} letGo={tr('松手发送，上移取消')} style={{ left: -13, right: -13, bottom: -(bottom + 9) }} />}
+      <View style={[s.body, hold.shown && { opacity: 0 }]}>
       {!!suggestion && !draft && (
         <Pressable
           accessibilityRole="button"
@@ -158,17 +197,28 @@ export function Composer({
           ))}
         </View>
       )}
-      <TextInput
-        ref={input}
-        value={draft}
-        onChangeText={setDraft}
-        placeholder={offline ? tr('电脑没连上，写的话会在重连后发送') : running ? tr(whileBusy(controls, how).placeholder) : tr('回复，或者让它接着做…')}
-        placeholderTextColor={t.dim}
-        multiline
-        numberOfLines={Platform.OS === 'web' ? 1 : undefined}
-        style={[s.input, { color: t.text }, noOutline]}
-        accessibilityLabel={tr('给 Agent 发消息')}
-      />
+      {talking ? (
+        <View
+          {...hold.handlers}
+          accessibilityRole="button"
+          accessibilityLabel={tr('按住说话')}
+          style={[s.talk, { backgroundColor: t.well }]}
+        >
+          <Text style={{ color: t.text, fontSize: 16, fontWeight: '600', letterSpacing: 2 }}>{tr('按住 说话')}</Text>
+        </View>
+      ) : (
+        <TextInput
+          ref={input}
+          value={draft}
+          onChangeText={setDraft}
+          placeholder={placeholder ?? (offline ? tr('电脑没连上，写的话会在重连后发送') : running ? tr(whileBusy(controls, how).placeholder) : tr('回复，或者让它接着做…'))}
+          placeholderTextColor={t.dim}
+          multiline
+          numberOfLines={Platform.OS === 'web' ? 1 : undefined}
+          style={[s.input, { color: t.text }, noOutline]}
+          accessibilityLabel={tr('给 Agent 发消息')}
+        />
+      )}
       <View style={s.bar}>
         {sheetable && (
           <Pressable
@@ -195,6 +245,17 @@ export function Composer({
           </Pressable>
         )}
         <View style={{ flex: 1 }} />
+        {dictation.can && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={talking ? tr('打字') : tr('说话')}
+            onPress={() => switchTo(!talking)}
+            hitSlop={6}
+            style={({ pressed }) => [s.round, { backgroundColor: t.well }, pressed && { opacity: 0.6 }]}
+          >
+            <Icon name={talking ? 'keyboard' : 'mic'} size={18} width={1.9} color={t.text} />
+          </Pressable>
+        )}
         {running && canStop && !empty && (
           <Pressable accessibilityRole="button" accessibilityLabel={tr('停下')} onPress={onStop} style={({ pressed }) => [s.send, { borderWidth: 1, borderColor: t.line, backgroundColor: t.card }, pressed && { opacity: 0.6 }]}>
             <Icon name="stop" size={14} width={2.4} color={t.text} />
@@ -221,6 +282,13 @@ export function Composer({
           onLibrary={() => add('library')}
           permission={permission}
           permissionFull={permissionFull}
+          onResume={
+            onResume &&
+            (() => {
+              setChoosing(false);
+              onResume();
+            })
+          }
           onPermission={
             onPermission &&
             (() => {
@@ -230,6 +298,7 @@ export function Composer({
           }
         />
       )}
+      </View>
     </View>
   );
 }
@@ -247,6 +316,10 @@ const s = StyleSheet.create({
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 8 },
   },
+  // The card steps aside while the glow is up, as Doubao's box does.
+  under: { borderColor: 'transparent', backgroundColor: 'transparent', shadowOpacity: 0 },
+  body: { gap: 10 },
+  talk: { height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   suggestion: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', maxWidth: '100%', gap: 8, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 6 },
   input: { fontSize: 15, minHeight: 24, maxHeight: 140, paddingHorizontal: 4, paddingVertical: 2 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 8 },
