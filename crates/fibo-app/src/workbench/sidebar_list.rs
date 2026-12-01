@@ -105,11 +105,12 @@ pub(super) enum End {
     Nothing,
 }
 
-/// 会话优先's sections: 要你处理 (asking, failed, or a finished turn to check), 在跑,
-/// 停着 (stopped short, put off or just opened), and what has gone quiet, each newest
-/// first. `when` is the turn's start for a running row, so two running rows never trade
+/// 会话优先's sections: sessions just opened and not spoken to yet (on top, under no
+/// heading), 要你处理 (asking, failed, or a finished turn to check), 在跑, the stopped
+/// ones (stopped short or put off), and what has gone quiet, each newest first. `when` is the turn's start for a running row, so two running rows never trade
 /// places while they print, and its last update otherwise.
 pub(super) struct RecentOrder<R> {
+    pub fresh: Vec<R>,
     pub need: Vec<R>,
     pub running: Vec<R>,
     pub stopped: Vec<R>,
@@ -127,6 +128,8 @@ pub(super) fn recent_order<R: Copy>(rows: &[(R, Bucket, Status, u64)]) -> Recent
     };
     let flat = |_: Status| 0;
     RecentOrder {
+        // Not 已完成: nothing has happened in it yet (12-01).
+        fresh: pick(&|b| b == Bucket::Fresh, &flat),
         // What asks you or failed before the finished turns waiting for your check
         // (`needs_order`), newest first inside each.
         need: pick(
@@ -134,7 +137,7 @@ pub(super) fn recent_order<R: Copy>(rows: &[(R, Bucket, Status, u64)]) -> Recent
             &fibo_core::status_group::needs_order,
         ),
         running: pick(&|b| b == Bucket::Running, &flat),
-        stopped: pick(&|b| matches!(b, Bucket::Stopped | Bucket::Fresh), &flat),
+        stopped: pick(&|b| b == Bucket::Stopped, &flat),
         quiet: pick(&|b| b == Bucket::Stale, &flat),
     }
 }
