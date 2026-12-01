@@ -6,6 +6,12 @@
 # (paste, rustybuzz, ttf-parser, zbus's zvariant) and are fixed there, not here.
 unmaintained = "workspace"
 yanked = "warn"
+ignore = [
+    # curve25519-dalek 4.1.3 goes wrong only when built with nightly and run on a CPU with
+    # AVX-512 (runtime backend choice); we build with stable (rust-toolchain.toml). The fix is
+    # 5.1, but snow (the phone link's Noise) still needs 4.x: drop this once it moves.
+    { id = "RUSTSEC-2026-0620", reason = "affects nightly AVX-512 builds only; snow pins curve25519-dalek 4" },
+]
 
 [licenses]
 allow = [
