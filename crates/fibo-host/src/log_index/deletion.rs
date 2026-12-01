@@ -1,6 +1,15 @@
 //! Reconcile a confirmed deletion against the cursor, content and live projection.
 use super::{update::refresh_parent, *};
 
+/// The tables that keep a log's rows by its path, besides its own row in `log_files`.
+const KEPT_BY_PATH: [&str; 5] = [
+    "session_content",
+    "session_records",
+    "subagent_links",
+    "log_backfill",
+    "log_generations",
+];
+
 impl Index {
     /// An unavailable log root cannot tell us which of its transcripts were removed.
     pub(super) fn can_confirm_absence(&self, path: &Path) -> io::Result<bool> {
@@ -29,16 +38,9 @@ impl Index {
             .optional()
             .map_err(err)?;
         let mut removed = 0;
-        for sql in [
-            "DELETE FROM log_files WHERE path=?1",
-            "DELETE FROM session_content WHERE path=?1",
-            "DELETE FROM session_records WHERE path=?1",
-            "DELETE FROM subagent_links WHERE path=?1",
-            "DELETE FROM log_backfill WHERE path=?1",
-            "DELETE FROM log_generations WHERE path=?1",
-        ] {
+        for table in std::iter::once("log_files").chain(KEPT_BY_PATH) {
             removed += tx
-                .prepare_cached(sql)
+                .prepare_cached(&format!("DELETE FROM {table} WHERE path=?1"))
                 .map_err(err)?
                 .execute([path])
                 .map_err(err)?;
@@ -56,6 +58,45 @@ impl Index {
         self.touched.retain(|t| t.path != path);
         self.touched.extend(touched.map(|p| p.publish(held)));
         self.counts.writes += u64::from(removed > 0);
+        Ok(())
+    }
+
+    /// What an older index kept of a log it saw removed: it dropped only the `log_files` row
+    /// (#607), and no read has reached the rest since. Each such path goes the way a removal
+    /// seen now does, once no file is there and its log root is. A file still there, a root
+    /// that is not, or a path that cannot be checked keeps its rows for the next start.
+    pub(super) fn forget_left_behind(&mut self) -> io::Result<()> {
+        let mut paths = std::collections::BTreeSet::new();
+        // A log's records are written with or after its card, and no build removed a card
+        // alone, so the card finds them: walking every record costs seconds on a large index.
+        for table in KEPT_BY_PATH.into_iter().filter(|t| *t != "session_records") {
+            let mut query = self
+                .db
+                .prepare(&format!(
+                    "SELECT DISTINCT path FROM {table} t
+                     WHERE NOT EXISTS(SELECT 1 FROM log_files f WHERE f.path=t.path)"
+                ))
+                .map_err(err)?;
+            let rows = query
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(err)?;
+            for path in rows {
+                paths.insert(path.map_err(err)?);
+            }
+        }
+        let gate = self.gate.clone();
+        for path in paths {
+            let log = Path::new(&path);
+            if !matches!(regular_file(log), Ok(None))
+                || !matches!(self.can_confirm_absence(log), Ok(true))
+            {
+                continue;
+            }
+            let mut held = gate
+                .lock()
+                .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
+            self.delete_log(&mut held, &path)?;
+        }
         Ok(())
     }
 
@@ -101,6 +142,16 @@ impl Index {
             return Err(error);
         }
         Ok(())
+    }
+}
+
+/// The log's metadata while a regular file is at `path`, `None` once nothing or something
+/// else is. The last component is never followed through a symlink.
+pub(super) fn regular_file(path: &Path) -> io::Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(meta.is_file().then_some(meta)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 

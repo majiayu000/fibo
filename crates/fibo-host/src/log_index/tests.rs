@@ -12,6 +12,8 @@ mod codex_first_turn;
 mod deletion;
 #[path = "generation_tests.rs"]
 mod generation;
+#[path = "left_behind_tests.rs"]
+mod left_behind;
 #[path = "query_perf_tests.rs"]
 mod query_perf;
 #[path = "scan_bench_tests.rs"]
