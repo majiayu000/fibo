@@ -28,7 +28,7 @@ fn named_space(text: &str) -> Result<Space, &'static str> {
 }
 
 impl Workbench {
-    fn machine_index(&self, host: &str) -> Option<usize> {
+    pub(in crate::workbench) fn machine_index(&self, host: &str) -> Option<usize> {
         (0..self.machines.len()).find(|i| self.machine_host(*i).as_deref() == Some(host))
     }
     /// Whether a space can be made there now: connected, through its own workbench here.

@@ -317,7 +317,9 @@ impl Workbench {
                     Target::Terminal(card) => {
                         this.open_remote_peek(index, *card.clone(), &name, window, cx)
                     }
-                    Target::Session(s) => this.open_remote_board_session(index, &s.id, window, cx),
+                    Target::Session(s) => {
+                        this.open_remote_board_session(index, &s.id, window, cx);
+                    }
                 }
             }));
         if let Some(dragged) = self.drag_remote_card(&r, title.clone(), cx) {
@@ -377,9 +379,9 @@ impl Workbench {
         id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let (Some(host), Some(view)) = (self.machine_host(index), self.machine_view(index)) else {
-            return;
+            return false;
         };
         let showed = view.update(cx, |w, cx| {
             if !w.workspace.agent_sessions.iter().any(|s| s.id == id) {
@@ -397,6 +399,7 @@ impl Workbench {
             self.close_peek(cx);
             self.show_host(host, None, window, cx);
         }
+        showed
     }
 
     /// Whether machine `index` is reached here, so its conversations can be settled.

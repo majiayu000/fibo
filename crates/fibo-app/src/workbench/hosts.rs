@@ -453,9 +453,7 @@ impl Workbench {
             return peek.remote.as_ref().map(|r| r.machine);
         }
         let host = self.hosts.showing.as_deref()?;
-        self.machines
-            .iter()
-            .position(|m| m.view.lock().unwrap().spec.host == host)
+        self.machine_index(host)
     }
     pub(super) fn front_remote_history(&self, cx: &gpui::App) -> Option<(usize, String)> {
         if self.peek.is_some() {

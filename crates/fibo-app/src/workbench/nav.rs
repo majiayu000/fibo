@@ -33,13 +33,19 @@ impl Nav {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Spot {
     pub(super) host: Option<String>,
-    /// The terminal focused in that machine's main area, its own id there.
-    pub(super) hosted: Option<String>,
+    pub(super) hosted: Option<HostedSpot>,
     /// Stable machine and terminal key of a remote peek.
     pub(super) peek: Option<String>,
     pub(super) page: Page,
     pub(super) focused: Option<String>,
     pub(super) here: Option<String>,
+}
+
+/// The frontmost location inside the configured remote route saved in `Spot::host`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum HostedSpot {
+    Terminal(String),
+    History(String),
 }
 
 /// 回到刚才 (#515): ⌘J and a notification swap the view for the session that waits, so the
