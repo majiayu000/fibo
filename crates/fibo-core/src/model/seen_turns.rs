@@ -11,29 +11,25 @@ impl Workspace {
         if turn.is_empty() || !self.agent_sessions.iter().any(|s| s.id == session) {
             return Ok(());
         }
-        let mut seen = self.seen_turns.take().unwrap_or_default();
-        seen.retain(|id, _| self.agent_sessions.iter().any(|s| &s.id == id));
-        seen.insert(session.to_owned(), turn);
-        self.seen_turns = Some(seen);
+        let listed: std::collections::HashSet<&str> =
+            self.agent_sessions.iter().map(|s| s.id.as_str()).collect();
+        self.seen_turns.retain(|id, _| listed.contains(id.as_str()));
+        self.seen_turns.insert(session.to_owned(), turn);
         Ok(())
     }
     /// The turn `session` is on, as content names it; None with no content or no key.
     pub fn current_turn(&self, session: &str) -> Option<&str> {
         (self.content.get(session).map(|c| c.turn_key.as_str())).filter(|k| !k.is_empty())
     }
-    /// Whether `session`'s current turn was looked at in some window. False when the host
-    /// keeps no seen turns: each window then goes by what it saw itself.
+    /// Whether `session`'s current turn was looked at in some window.
     pub fn turn_seen(&self, session: &str) -> bool {
-        let Some(turn) = self.current_turn(session) else {
-            return false;
-        };
-        (self.seen_turns.as_ref()).is_some_and(|m| m.get(session).is_some_and(|t| t == turn))
+        self.current_turn(session)
+            .is_some_and(|turn| self.seen_turns.get(session).is_some_and(|t| t == turn))
     }
-    /// Whether `session`'s current turn is one a window should tell the host it looked at.
+    /// `session`'s current turn when the host does not list it as looked at yet.
     pub fn turn_to_report(&self, session: &str) -> Option<&str> {
         let turn = self.current_turn(session)?;
-        let known = self.seen_turns.as_ref()?.get(session).map(String::as_str);
-        (known != Some(turn)).then_some(turn)
+        (self.seen_turns.get(session).map(String::as_str) != Some(turn)).then_some(turn)
     }
 }
 
@@ -43,7 +39,6 @@ mod tests {
 
     fn workspace() -> (Workspace, String) {
         let mut w = crate::sample::every_state();
-        w.seen_turns = Some(Default::default());
         let id = w.agent_sessions[0].id.clone();
         let mut c = (*w.content.get(&id).cloned().unwrap_or_default()).clone();
         c.turn_key = "t1".into();
@@ -71,14 +66,6 @@ mod tests {
     }
 
     #[test]
-    fn a_host_that_keeps_none_is_never_told() {
-        let (mut w, id) = workspace();
-        w.seen_turns = None;
-        assert!(!w.turn_seen(&id));
-        assert_eq!(w.turn_to_report(&id), None);
-    }
-
-    #[test]
     fn unknown_conversations_and_empty_turns_are_left_out_and_gone_ones_drop() {
         let (mut w, id) = workspace();
         let see = |session: &str, turn: &str| Edit::SeeTurn {
@@ -87,20 +74,9 @@ mod tests {
         };
         w.edit(see("nope", "t1")).unwrap();
         w.edit(see(&id, "")).unwrap();
-        assert_eq!(w.seen_turns, Some(Default::default()));
-        w.seen_turns
-            .as_mut()
-            .unwrap()
-            .insert("gone".into(), "x".into());
+        assert!(w.seen_turns.is_empty());
+        w.seen_turns.insert("gone".into(), "x".into());
         w.edit(see(&id, "t1")).unwrap();
-        assert!(!w.seen_turns.as_ref().unwrap().contains_key("gone"));
-    }
-
-    #[test]
-    fn an_older_hosts_workspace_reads_as_keeping_none() {
-        let mut v = serde_json::to_value(Workspace::default()).unwrap();
-        v.as_object_mut().unwrap().remove("seen_turns");
-        let w: Workspace = serde_json::from_value(v).unwrap();
-        assert!(w.seen_turns.is_none());
+        assert!(!w.seen_turns.contains_key("gone"));
     }
 }

@@ -1,7 +1,6 @@
 //! Which finished turns were looked at. Each window tracks what it shows (`track_unseen`)
 //! and tells the session's host about a finished turn it shows, so every window on any
 //! machine that looks at that host shows the turn as looked at (`Workspace::seen_turns`).
-//! A host from before it kept them (None) is never told; its windows go by their own.
 use super::*;
 
 impl Workbench {

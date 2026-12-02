@@ -560,18 +560,13 @@ mod unseen_tests {
         };
         assert!(
             session_status(&w, &unseen, &s(&w)).1,
-            "an older host: this window's own word"
-        );
-        w.seen_turns = Some(Default::default());
-        assert!(
-            session_status(&w, &unseen, &s(&w)).1,
             "nobody looked at it yet"
         );
         // Looked at in that machine's own window: its host says so.
-        w.seen_turns = Some([(id.clone(), "t1".to_string())].into());
+        w.seen_turns = [(id.clone(), "t1".to_string())].into();
         assert!(!session_status(&w, &unseen, &s(&w)).1);
         // The next turn is new again.
-        w.seen_turns = Some([(id.clone(), "t0".to_string())].into());
+        w.seen_turns = [(id.clone(), "t0".to_string())].into();
         assert!(session_status(&w, &unseen, &s(&w)).1);
     }
 }

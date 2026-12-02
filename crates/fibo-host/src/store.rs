@@ -312,7 +312,6 @@ impl Store {
             pins.push(row.map_err(db_error)?);
         }
         w.pinned_terminals = Some(pins);
-        // Always Some, as pins: None tells windows this host keeps no seen turns.
         let mut seen = std::collections::BTreeMap::new();
         for row in self
             .0
@@ -324,7 +323,7 @@ impl Store {
             let (id, turn) = row.map_err(db_error)?;
             seen.insert(id, turn);
         }
-        w.seen_turns = Some(seen);
+        w.seen_turns = seen;
         let mut statement = self
             .0
             .prepare("SELECT id,space_id,title,description,runtime FROM tasks ORDER BY rowid")
@@ -501,7 +500,7 @@ impl Store {
         }
         if before.seen_turns != w.seen_turns {
             tx.execute("DELETE FROM seen_turns", []).map_err(db_error)?;
-            for (id, turn) in w.seen_turns.iter().flatten() {
+            for (id, turn) in &w.seen_turns {
                 tx.execute("INSERT INTO seen_turns VALUES(?1,?2)", [id, turn])
                     .map_err(db_error)?;
             }

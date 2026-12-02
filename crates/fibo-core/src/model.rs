@@ -44,10 +44,9 @@ pub struct Workspace {
     #[serde(default)]
     pub pinned_terminals: Option<Vec<String>>,
     /// Conversation -> the turn (`Content::turn_key`) someone last looked at, in any
-    /// window on any machine. None: a host from before it kept them, whose windows go by
-    /// what each saw itself (`model/seen_turns.rs`).
+    /// window on any machine (`model/seen_turns.rs`).
     #[serde(default)]
-    pub seen_turns: Option<std::collections::BTreeMap<String, String>>,
+    pub seen_turns: std::collections::BTreeMap<String, String>,
     pub spaces: Vec<Space>,
     pub tasks: Vec<Task>,
     pub tabs: Vec<Tab>,

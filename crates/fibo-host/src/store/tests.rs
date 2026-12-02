@@ -683,9 +683,9 @@ fn seen_turns_survive_a_restart() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let (mut store, mut w) = Store::open(&root).unwrap();
-    assert_eq!(w.seen_turns, Some(Default::default()));
+    assert!(w.seen_turns.is_empty());
     let before = w.clone();
-    w.seen_turns = Some([("a".to_string(), "t1".to_string())].into());
+    w.seen_turns = [("a".to_string(), "t1".to_string())].into();
     store.save(&before, &w).unwrap();
     drop(store);
     let (_, reopened) = Store::open(&root).unwrap();

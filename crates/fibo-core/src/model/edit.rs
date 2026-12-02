@@ -135,8 +135,7 @@ pub enum Edit {
         id: String,
         pinned: bool,
     },
-    /// The turn `turn` of `session` was looked at. Hosts before it refuse it; a window
-    /// sends it only to a host that lists seen turns.
+    /// The turn `turn` of `session` was looked at in some window.
     SeeTurn {
         session: String,
         turn: String,
