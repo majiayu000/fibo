@@ -14,8 +14,12 @@ import { todoSpace } from '@/ui/todos';
 import { StateWord } from '@/ui/todoWord';
 
 export default function TodoScreen() {
-  const t = useTheme();
   const { machine, id } = useLocalSearchParams<{ machine: string; id: string }>();
+  return <TodoDetail key={JSON.stringify([machine, id])} machine={machine} id={id} />;
+}
+
+function TodoDetail({ machine, id }: { machine: string; id: string }) {
+  const t = useTheme();
   const { machines } = useHub();
   const m = machines.find((x) => x.id === machine);
   const live = m?.todos?.find((x) => x.id === id);
