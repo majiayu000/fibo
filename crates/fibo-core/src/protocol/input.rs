@@ -22,7 +22,7 @@ pub struct PictureInput {
 }
 
 /// The session and turn the client saw. An empty turn names a session before its first turn.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlTarget {
     pub session: String,
     pub turn: String,

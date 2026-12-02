@@ -116,6 +116,10 @@ pub enum Op {
     /// none.
     Ask {
         terminal: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<String>,
     },
     /// A conversation as chat: [`Chat`]. Names the `terminal` running it (its current
     /// conversation) or the `session`. Without `after` or `before`, the newest `limit`

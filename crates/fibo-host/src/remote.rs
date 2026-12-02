@@ -526,7 +526,7 @@ fn unary(socket: &Path, request: &Value, client: Option<&str>, role: Role) -> io
             }?;
             ok_reply(rpc(socket, &named(client, request, answer))?)
         }
-        "ask" => asks::ask(socket, &terminal()?),
+        "ask" => asks::ask(socket, &terminal()?, request),
         "modes" => modes::options(socket, request),
         "setmode" => modes::set(socket, request, client),
         "trust" => asks::trust(socket, request, client),

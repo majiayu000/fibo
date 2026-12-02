@@ -23,12 +23,17 @@ export function useAsk(machine: string, card: Card | undefined, online: boolean)
   // would change height and lose its command under a finger each time. `answer` carries what
   // was shown, so the computer refuses it if the screen has moved on meanwhile.
   useEffect(() => {
-    const { machine, terminal, online, question } = target;
+    const { machine, terminal, online, question, session, turn } = target;
     const r = focused && question && online && terminal ? remote(machine) : null;
-    if (!r || !terminal) return;
+    if (!r || !terminal || !session) return;
     let live = true;
-    r.request('ask', { terminal })
-      .then((data) => live && setReply({ target, data }))
+    const expectedTurn = turn ?? '';
+    r.request('ask', { terminal, session, turn: expectedTurn })
+      .then((data) => {
+        if (live && data.session === session && data.turn === expectedTurn && data.question === question) {
+          setReply({ target, data });
+        }
+      })
       .catch(() => undefined);
     return () => {
       live = false;

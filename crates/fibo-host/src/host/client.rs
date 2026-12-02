@@ -431,6 +431,20 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             let text = lock(terminal)?.vt.tail_text(rows.clamp(1, 10_000))?;
             Ok(Reply::Text(text))
         }
+        Request::ReadApproval { id, target } => {
+            let host = lock(shared)?;
+            agent_control::session(&host.workspace, &id, &target)?;
+            if let Some(ask) = host.http_approval(&id) {
+                return Ok(Reply::Approval(ask));
+            }
+            let terminal = host
+                .terminals
+                .get(&id)
+                .ok_or_else(|| io::Error::other("terminal not found"))?;
+            let tail = lock(terminal)?.vt.tail_text(400)?;
+            drop(host);
+            crate::screen_ask::approval_details(&tail).map(Reply::Approval)
+        }
         Request::InputSuggestion { id } => suggestion::read(shared, &id),
         Request::Modes(ask) => modes::run(shared, ask, None),
         Request::ControlAgent { id, target, action } => {

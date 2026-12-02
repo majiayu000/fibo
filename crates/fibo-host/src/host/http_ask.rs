@@ -9,7 +9,44 @@ use fibo_core::content::Content;
 /// A process found just after a restart may not be tied to its session yet.
 const PID_TRIES: u32 = 5;
 
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct ScopedAsk {
+    target: ControlTarget,
+    ask: Asked,
+}
+
 impl Host {
+    fn approval_target(&self, terminal: &str) -> Option<ControlTarget> {
+        let s = self.workspace.current_agent(terminal)?;
+        Some(ControlTarget {
+            session: s.id.clone(),
+            turn: self
+                .workspace
+                .current_turn(&s.id)
+                .unwrap_or_default()
+                .to_owned(),
+        })
+    }
+
+    pub(super) fn http_ask(&self, terminal: &str) -> Option<&Asked> {
+        self.screen_waits
+            .get(terminal)
+            .filter(|seen| seen.waiting())?;
+        let entry = self.http_asks.get(terminal)?;
+        (self.approval_target(terminal).as_ref() == Some(&entry.target)).then_some(&entry.ask)
+    }
+
+    pub(super) fn http_approval(&self, terminal: &str) -> Option<fibo_remote::protocol::Ask> {
+        let a = self.http_ask(terminal)?;
+        Some(fibo_remote::protocol::Ask {
+            question: a.question.clone(),
+            kind: a.kind.clone(),
+            subject: a.question.clone(),
+            always: (!a.always.is_empty()).then(|| a.always.clone()),
+            ..Default::default()
+        })
+    }
+
     fn answers_of(&self, terminal: &str) -> Option<(&'static Answers, Option<u32>)> {
         let s = self.workspace.current_agent(terminal)?;
         let api = crate::agents::adapter(s.runtime).answers()?;
@@ -37,14 +74,21 @@ impl Host {
             }
             return Ok(());
         }
+        let started = Instant::now();
         let (weak, id) = (Arc::downgrade(shared), id.to_owned());
         thread::spawn(move || {
             for _ in 0..PID_TRIES {
                 let Some(shared) = weak.upgrade() else { return };
-                let Ok(found) = lock(&shared).map(|h| h.answers_of(&id)) else {
-                    return;
+                let (target, api, pid) = {
+                    let Ok(host) = lock(&shared) else { return };
+                    let Some(target) = host.approval_target(&id) else {
+                        return;
+                    };
+                    let Some((api, pid)) = host.answers_of(&id) else {
+                        return;
+                    };
+                    (target, api, pid)
                 };
-                let Some((api, pid)) = found else { return };
                 let Some(pid) = pid else {
                     drop(shared);
                     thread::sleep(Duration::from_secs(1));
@@ -53,8 +97,24 @@ impl Host {
                 let asked = cli_http::endpoint(api, pid)
                     .and_then(|at| cli_http::first_asked(api, &at).ok().flatten());
                 let Ok(mut host) = lock(&shared) else { return };
+                if host.approval_target(&id).as_ref() != Some(&target)
+                    || host.answers_of(&id).and_then(|(_, p)| p) != Some(pid)
+                    || !host
+                        .screen_waits
+                        .get(&id)
+                        .is_some_and(|seen| seen.waiting())
+                    || host
+                        .screen_answered
+                        .get(&id)
+                        .is_some_and(|answer| *answer >= started)
+                {
+                    return;
+                }
                 let changed = match asked {
-                    Some(a) => host.http_asks.insert(id.clone(), a.clone()).as_ref() != Some(&a),
+                    Some(ask) => {
+                        let entry = ScopedAsk { target, ask };
+                        host.http_asks.insert(id.clone(), entry.clone()).as_ref() != Some(&entry)
+                    }
                     None => host.http_asks.remove(&id).is_some(),
                 };
                 if changed {
@@ -70,7 +130,7 @@ impl Host {
     }
     /// What the API said, over the card's approval.
     pub(super) fn overlay_http_ask(&self, terminal: &str, c: &mut Content) {
-        if let Some(a) = self.http_asks.get(terminal) {
+        if let Some(a) = self.http_ask(terminal) {
             c.approval = a.question.clone();
             c.approval_kind = a.kind.clone();
             c.approval_always = a.always.clone();
@@ -102,4 +162,93 @@ pub(super) fn answer(
         host.http_asks.remove(id);
         host.answer_screen_wait(id)
     })())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scoped_approval_requires_the_current_conversation_and_turn() {
+        let (mut host, root) = super::super::tests::fixture();
+        let terminal = "t";
+        let session = super::super::tests::session;
+        host.workspace.agent_sessions = vec![
+            session("B", 0, Some(terminal), true),
+            session("C", 0, None, false),
+        ];
+        let before_turn = host.approval_target(terminal).unwrap();
+        assert!(before_turn.turn.is_empty());
+        let read = |shared: &Shared, target: ControlTarget| {
+            super::super::client::dispatch(
+                shared,
+                Request::ReadApproval {
+                    id: terminal.into(),
+                    target,
+                },
+            )
+        };
+        let cache = |host: &mut Host, question: &str| {
+            let screen = crate::screen_rules::explain(
+                crate::screen_rules::default_rules(),
+                "Do you want to proceed?\n> 1. Yes\n  2. No",
+            );
+            assert!(screen.waiting());
+            host.screen_waits.insert(terminal.into(), screen);
+            host.http_asks.insert(
+                terminal.into(),
+                ScopedAsk {
+                    target: host.approval_target(terminal).unwrap(),
+                    ask: Asked {
+                        id: "fixture".into(),
+                        question: question.into(),
+                        kind: "fixture".into(),
+                        always: String::new(),
+                    },
+                },
+            );
+        };
+        cache(&mut host, "Only B before its first turn");
+        let shared = Arc::new(Mutex::new(host));
+        let Reply::Approval(ask) = read(&shared, before_turn.clone()).unwrap() else {
+            panic!("the current approval should open");
+        };
+        assert_eq!(ask.subject, "Only B before its first turn");
+
+        let b = {
+            let mut host = lock(&shared).unwrap();
+            host.workspace.content.insert(
+                "B".into(),
+                Arc::new(Content {
+                    turn_key: "next".into(),
+                    ..Content::default()
+                }),
+            );
+            assert!(
+                host.http_ask(terminal).is_none(),
+                "an earlier turn's HTTP result"
+            );
+            host.approval_target(terminal).unwrap()
+        };
+        assert!(read(&shared, before_turn).is_err());
+        let c = {
+            let mut host = lock(&shared).unwrap();
+            host.workspace.agent_sessions[0].current = false;
+            host.workspace.agent_sessions[1] = session("C", 0, Some(terminal), true);
+            cache(&mut host, "Only C");
+            host.approval_target(terminal).unwrap()
+        };
+        assert!(read(&shared, b).is_err());
+        let Reply::Approval(ask) = read(&shared, c).unwrap() else {
+            panic!("the new conversation owns its approval");
+        };
+        assert_eq!(ask.subject, "Only C");
+        {
+            let mut host = lock(&shared).unwrap();
+            host.answer_screen_wait(terminal).unwrap();
+            assert!(host.http_approval(terminal).is_none());
+        }
+        drop(shared);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

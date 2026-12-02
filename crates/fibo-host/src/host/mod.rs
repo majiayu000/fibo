@@ -103,7 +103,7 @@ struct Host {
     /// it, or why none did. Live fallback only: never stored, cleared by the user's input;
     /// only a question appearing or going away is a new revision.
     /// Terminal -> what its CLI's own API says it asks.
-    http_asks: HashMap<String, crate::cli_http::Asked>,
+    http_asks: HashMap<String, http_ask::ScopedAsk>,
     screen_waits: HashMap<String, crate::screen_rules::Explained>,
     /// Terminal -> when the user last answered what its screen asked. A quiet-screen read
     /// taken before then saw the question still drawn and must not bring it back.
@@ -207,6 +207,7 @@ impl Host {
     fn answer_screen_wait(&mut self, terminal: &str) -> io::Result<()> {
         self.screen_answered
             .insert(terminal.into(), std::time::Instant::now());
+        self.http_asks.remove(terminal);
         self.note_answer(terminal)?;
         self.set_screen_wait(terminal, None)
     }

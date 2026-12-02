@@ -187,6 +187,7 @@ pub enum Reply {
     },
     Ok,
     Text(String),
+    Approval(fibo_remote::protocol::Ask),
     /// Folders by full path (`ListDirs`).
     Dirs(Vec<String>),
     /// [`Request::AssociateScreen`]: the conversation that terminal now holds; None when

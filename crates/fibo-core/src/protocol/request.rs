@@ -258,6 +258,11 @@ pub enum Request {
         id: String,
         rows: usize,
     },
+    /// Approval details from the conversation and turn that still own this terminal.
+    ReadApproval {
+        id: String,
+        target: ControlTarget,
+    },
     /// Which conversation an unbound Agent's screen shows, tied to it when beyond doubt:
     /// [`Reply::ScreenAssociated`].
     AssociateScreen {

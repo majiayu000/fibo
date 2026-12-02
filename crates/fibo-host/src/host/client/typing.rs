@@ -332,7 +332,7 @@ fn message_allowed(host: &Host, live: &live::Live, id: &str) -> io::Result<()> {
             crate::screen_rules::default_rules,
             crate::screen_rules::rules,
         );
-    if host.http_asks.contains_key(id)
+    if host.http_ask(id).is_some()
         || menu == Some(OpenMenu::Approval)
         || crate::screen_rules::explain(rules, &tail)
             .approval()

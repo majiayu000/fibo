@@ -1,7 +1,7 @@
 //! `ask`: what a screen asks of its user, read here so a phone never parses a terminal.
 use super::{named, ok_reply, text};
 use fibo_core::protocol::*;
-use fibo_host::{screen_ask, screen_rules};
+use fibo_host::screen_ask;
 use fibo_remote::protocol as rp;
 use serde_json::{json, Value};
 use std::io;
@@ -43,27 +43,30 @@ fn read_ask(socket: &Path, terminal: &str) -> io::Result<rp::Ask> {
         }
     }
     let tail = screen(socket, terminal)?;
-    // The same reading that made the card's `approval`: a question scrolled up is none.
-    let seen = screen_rules::explain(screen_rules::default_rules(), &tail);
-    let question = (seen.approval())
-        .ok_or_else(|| io::Error::other(t!("画面上现在没有审批")))?
-        .to_owned();
-    let a = screen_ask::approval_ask(&tail).unwrap_or_default();
-    Ok(rp::Ask {
-        question,
-        kind: a.kind,
-        subject: a.subject,
-        note: a.note,
-        detail: a.detail,
-        truncated: a.truncated,
-        always: seen
-            .always_option()
-            .map(|o| screen_ask::always_words(&o.text)),
-    })
+    screen_ask::approval_details(&tail)
 }
 
-pub(super) fn ask(socket: &Path, terminal: &str) -> io::Result<Value> {
-    Ok(json!(read_ask(socket, terminal)?))
+pub(super) fn ask(socket: &Path, terminal: &str, request: &Value) -> io::Result<Value> {
+    // Older clients only know how to read the terminal. A scoped client requires the host
+    // to confirm its target, even when the relay still runs a binary from before this read.
+    if request.get("session").is_none() && request.get("turn").is_none() {
+        return Ok(json!(read_ask(socket, terminal)?));
+    }
+    let target = super::turn_input::target(request, false)?;
+    let read = Request::ReadApproval {
+        id: terminal.to_owned(),
+        target: target.clone(),
+    };
+    match rpc(socket, &read)? {
+        Reply::Approval(ask) => {
+            let mut value = json!(ask);
+            value["session"] = json!(target.session);
+            value["turn"] = json!(target.turn);
+            Ok(value)
+        }
+        Reply::Error(e) => Err(io::Error::other(e)),
+        other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
+    }
 }
 
 /// An `answer` carrying the `subject` its client showed answers that one or nothing: the

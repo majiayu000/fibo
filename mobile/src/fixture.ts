@@ -250,7 +250,7 @@ function remote(machine: string) {
       case 'read':
         return { text: SCREEN };
       case 'ask':
-        return { question: 'Do you want to proceed?', kind: 'Bash command', subject: 'git push origin main', note: '推送 main 到远端', always: '允许，git push 命令以后不再询问' };
+        return { session: f.session, turn: f.turn, question: 'Do you want to proceed?', kind: 'Bash command', subject: 'git push origin main', note: '推送 main 到远端', always: '允许，git push 命令以后不再询问' };
       case 'suggestion':
         return { session: `sess-${f.terminal}`, text: '跑一下测试再提交' };
       case 'chat':
