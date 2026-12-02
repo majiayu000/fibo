@@ -101,6 +101,8 @@ export const settings: Record<string, Entry> = {
   接着做: 'Continue',
   记一件待办: 'Add a to-do',
   '记在电脑的待办里，要做时点「接着做」': 'Saved to the computer’s to-dos. Tap “Continue” when it’s time.',
+  '选中的电脑暂时不能记待办。等它恢复，或手动选另一台。': 'The selected computer cannot save this to-do right now. Wait for it or choose another computer.',
+  '选中的空间已不可用，请重新选择。': 'The selected workspace is no longer available. Choose a workspace again.',
   '没有能记待办的电脑：电脑要在线、更新到新版本，这台手机要有完全控制权限。':
     'No computer can take a to-do: it must be online and up to date, and this phone needs full control.',
   要做的事: 'What to do',
