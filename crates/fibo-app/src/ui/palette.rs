@@ -111,7 +111,9 @@ pub struct Palette {
 }
 impl Palette {
     /// Light shares are set against the contrast floors (text 4.5:1, focus and field edges
-    /// 3:1) and a surface ladder whose steps stay visible; dark keeps its tuned values.
+    /// 3:1) and a surface ladder whose steps stay visible. Dark keeps its tuned values but
+    /// for text, which takes light's shares: muted then holds 4.5:1 on every dark surface
+    /// it sits on, a picked ⌘P row the brightest of them.
     /// `tuned`: the near-black scheme, whose sidebar grays are the design's own.
     pub const fn new(term: TermColors, tuned: bool) -> Self {
         let (bg, fg, light) = (term.bg, term.fg, term.light);
@@ -190,8 +192,8 @@ impl Palette {
             button_hover: mix(bg, fg, by(light, 180, 120)),
             primary,
             body: fg,
-            secondary: mix(bg, fg, by(light, 720, 580)),
-            muted: mix(bg, fg, by(light, 640, 420)),
+            secondary: mix(bg, fg, 720),
+            muted: mix(bg, fg, 640),
             accent: primary,
             on_accent: bg,
             focus: mix(bg, fg, by(light, 760, 380)),
@@ -227,7 +229,7 @@ impl Palette {
         out.sidebar_second = ink(0xa2a2aa, out.secondary, light, tuned, bg, fg);
         out.sidebar_third = ink(0x7e7e87, out.muted, light, tuned, bg, fg);
         out.sidebar_done = ink(0x6a6a72, out.muted, light, tuned, bg, fg);
-        out.sidebar_idle = ink(0x45454d, out.control, light, tuned, bg, fg);
+        out.sidebar_idle = ink(0x64646c, out.control, light, tuned, bg, fg);
         out.sidebar_key_line = ink(0x2a2a31, out.control, light, tuned, bg, fg);
         out
     }
