@@ -335,11 +335,16 @@ for (const supported of [true, false]) {
   test(`a lost approval reply is retried only on a scoped host (${supported})`, async () => {
     async function connect(ops: string[]) {
       helloOps = ops;
-      dials.at(-1)?.socket?.close();
+      // A queued dial can outlive the socket installed by the hub.
+      const previous = hub.remote('m1');
+      previous?.close();
       hub.reconnect('m1');
       await answerAll();
       expect(hub.getMachine('m1')?.status).toBe('online');
-      return dials.at(-1)!.socket!;
+      const current = hub.remote('m1');
+      expect(current).toBeInstanceOf(Fake);
+      expect(current).not.toBe(previous);
+      return current as unknown as Fake;
     }
     try {
       const first = await connect(['answer', 'approvalscope']);
