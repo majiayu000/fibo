@@ -1,5 +1,5 @@
 use super::paths::{dir_name, standalone_root};
-use super::supervisor::{ready, relay_argv};
+use super::supervisor::{accept_identity, ready, relay_argv};
 use super::*;
 
 #[test]
@@ -44,6 +44,34 @@ fn answer(id: &str) -> Answer {
         (id.into(), id.into()),
         None,
     )
+}
+
+#[test]
+fn a_restarted_ssh_child_only_admits_the_runtime_the_view_was_opened_for() {
+    let f = Forward::new(
+        Spec::new("same-alias".into()),
+        "/workbench.sock".into(),
+        false,
+    );
+    f.learn(Via::Ssh, answer("")).unwrap();
+    accept_identity(&f, Some("first-runtime".into()), false).unwrap();
+    accept_identity(&f, Some("first-runtime".into()), true).unwrap();
+    assert!(accept_identity(&f, Some("other-runtime".into()), true).is_err());
+    assert!(accept_identity(&f, None, true).is_err());
+    assert_eq!(f.info().as_ref().unwrap().machine.0, "first-runtime");
+}
+
+#[test]
+fn an_unproven_first_ssh_child_does_not_admit_a_replacement() {
+    let f = Forward::new(
+        Spec::new("same-alias".into()),
+        "/workbench.sock".into(),
+        false,
+    );
+    f.learn(Via::Ssh, answer("seen-in-discovery")).unwrap();
+    accept_identity(&f, None, false).unwrap();
+    assert!(accept_identity(&f, Some("seen-in-discovery".into()), true).is_err());
+    assert!(accept_identity(&f, None, true).is_err());
 }
 
 #[test]

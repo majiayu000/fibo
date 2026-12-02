@@ -220,6 +220,19 @@ fn probe_identity(socket: &Path, forward: &Forward) -> io::Result<Option<String>
 fn admit_ssh(forward: &Forward, opened: bool) -> io::Result<()> {
     let pending = ssh_pending(&forward.local);
     let actual = probe_identity(&pending, forward)?;
+    accept_identity(forward, actual, opened)?;
+    let _child = forward.children[slot(Via::Ssh)].lock().unwrap();
+    if forward.stopped.load(Ordering::Acquire) {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    std::fs::rename(pending, forward.listen(Via::Ssh))
+}
+
+pub(super) fn accept_identity(
+    forward: &Forward,
+    actual: Option<String>,
+    opened: bool,
+) -> io::Result<()> {
     match actual {
         Some(actual) => {
             let expected = forward.ids.lock().unwrap()[slot(Via::Ssh)].clone();
@@ -258,9 +271,5 @@ fn admit_ssh(forward: &Forward, opened: bool) -> io::Result<()> {
             )));
         }
     }
-    let _child = forward.children[slot(Via::Ssh)].lock().unwrap();
-    if forward.stopped.load(Ordering::Acquire) {
-        return Err(io::ErrorKind::Interrupted.into());
-    }
-    std::fs::rename(pending, forward.listen(Via::Ssh))
+    Ok(())
 }
