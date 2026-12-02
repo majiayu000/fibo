@@ -4,7 +4,7 @@
 //! card of this machine, the outcome going to that machine's host. Which column, what
 //! state and which words all come from that host's card, never decided again here; a
 //! machine that dropped off keeps its last cards, faded, and they cannot be moved.
-use super::super::board_drawer::{DraggedCard, lift_card};
+use super::super::board_drawer::{DraggedCard, SessionTarget, lift_card};
 use super::super::machines::shown_title;
 use super::*;
 use crate::machines::Link;
@@ -153,7 +153,6 @@ impl Workbench {
             .flatten()
             .filter(|q| !q.trim().is_empty() && q.trim() != title.trim());
         let when = self.card_time(&r.card, r.online, cx);
-        let movable = r.online && self.machine_manages(r.index);
         let open = (r.index, r.card.clone(), r.machine.clone());
         let link = T::color(T::link());
         let mut frame = card_frame(gpui::SharedString::from(format!("card-{id}")))
@@ -168,12 +167,7 @@ impl Workbench {
                 this.overview.card_menu = None;
                 this.open_remote_peek(index, card, &name, window, cx);
             }));
-        if movable {
-            let dragged = DraggedCard {
-                id: id.clone(),
-                title: title.clone(),
-                from: r.column,
-            };
+        if let Some(dragged) = self.drag_remote_card(&r, title.clone(), cx) {
             frame = frame.on_drag(dragged, lift_card(cx.entity().downgrade()));
         }
         let state = match (r.online, r.column, status) {
@@ -231,79 +225,35 @@ impl Workbench {
         self.machine_view(index).is_some()
     }
 
-    /// A remote card dropped on 做完了, or back on 要你处理: the outcome goes to that
-    /// machine's host, through its own workbench here, with the turn the card showed, so an
-    /// Agent that began another turn meanwhile keeps its card. The card moves only after
-    /// that host confirms the edit.
-    pub(in crate::workbench) fn settle_remote(
-        &mut self,
-        card: &DraggedCard,
-        to: Column,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(r) = self.remote_card_at(&card.id) else {
-            return;
+    /// Capture the remote card the user sees. The board's numerical slot may be
+    /// reused while this is being dragged, so it never identifies a write.
+    pub(in crate::workbench) fn drag_remote_card(
+        &self,
+        r: &RemoteCard,
+        title: String,
+        cx: &gpui::App,
+    ) -> Option<DraggedCard> {
+        if !r.online {
+            return None;
+        }
+        let owner = self.machine_view(r.index)?;
+        let session = SessionTarget {
+            id: r.card.session.clone()?,
+            seen: SeenSession {
+                outcome: serde_json::from_value(r.card.outcome_seen.clone()?).ok()?,
+                turn: r.card.turn.clone().unwrap_or_default(),
+            },
+            terminal: Some(r.card.id.clone()),
+            instance: owner.read(cx).store.instance().map(str::to_owned),
         };
-        let Some(session) = r.card.session.clone() else {
-            return;
-        };
-        let Some(view) = self.machine_view(r.index) else {
-            let text = t!("{machine}没连上，不能在这里标", machine = r.machine);
-            self.show_toast(text, None, true, cx);
-            return;
-        };
-        let (outcome, text) = if to == Column::Done {
-            (
-                "done",
-                t!(
-                    "「{title}」移到{label}",
-                    title = card.title,
-                    label = Status::Closed.label()
-                ),
-            )
-        } else {
-            let needs = fibo_core::status::needs_you_word();
-            (
-                "open",
-                t!("「{title}」退回{needs}", title = card.title, needs),
-            )
-        };
-        // What the card showed: refused there once that Agent began another turn.
-        let outcome = match outcome {
-            "done" => Outcome::Completed,
-            _ => Outcome::Open,
-        };
-        let turn = r.card.turn.clone();
-        let id = view.update(cx, |w, cx| {
-            let mut edit = Edit::SetOutcome {
-                id: session,
-                outcome,
-                seen: None,
-            };
-            w.workspace.stamp(&mut edit);
-            if let (
-                Edit::SetOutcome {
-                    seen: Some(fibo_core::model::SeenSession { turn: was, .. }),
-                    ..
-                },
-                Some(turn),
-            ) = (&mut edit, turn)
-            {
-                *was = turn;
-            }
-            let id = RequestId::fresh();
-            w.request(
-                Request::Edit {
-                    request: Some(id.clone()),
-                    edit,
-                },
-                cx,
-            );
-            id
-        });
-        self.hosts
-            .outcomes
-            .push((id, t!("{text}（{machine}）", text, machine = r.machine)));
+        Some(DraggedCard::remote(
+            self.machines.get(r.index)?,
+            r.machine.clone(),
+            remote_id(r.index, &r.card.id),
+            title,
+            r.column,
+            session,
+        ))
     }
 }
 

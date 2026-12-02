@@ -388,17 +388,15 @@ impl Workbench {
         else {
             return;
         };
-        let card = super::board_drawer::DraggedCard {
-            id: super::board::remote::remote_id(index, terminal),
-            title: shown_title(&r.card),
-            from: r.column,
+        let Some(card) = self.drag_remote_card(&r, shown_title(&r.card), cx) else {
+            return;
         };
         let to = if done {
             super::board::Column::Done
         } else {
             super::board::Column::Needs
         };
-        self.settle_remote(&card, to, cx);
+        self.drop_card(&card, to, cx);
     }
     /// The sidebar's 「＋」 on machine `index`'s heading.
     pub fn visual_open_remote_shell(

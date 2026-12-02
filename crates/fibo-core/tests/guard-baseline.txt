@@ -13,7 +13,6 @@ field content-name	crates/fibo-host/src/control.rs	1
 field content-name	crates/fibo-host/src/plugins_cmd.rs	1
 field content-name	mobile/src/ui/toolview.ts	1
 field content-title	crates/fibo-app/src/native.m	1
-field content-title	crates/fibo-app/src/workbench/board/remote.rs	2
 field content-title	crates/fibo-app/src/workbench/board_drawer.rs	3
 field content-title	crates/fibo-app/src/workbench/machines.rs	1
 field content-title	mobile/src/ui/format.ts	1

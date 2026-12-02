@@ -2,17 +2,148 @@
 //! an action, and the note at the bottom that says what happened, with 撤销.
 use super::board::Column;
 use super::*;
+use fibo_core::model::SeenSession;
 use gpui::{Animation, AnimationExt};
+use std::borrow::Cow;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 mod drawer;
 
-/// What a card carries while it is dragged: a session, or a todo not handed out yet.
+#[cfg(test)]
+mod drag_tests;
+
+/// The rendered card supplies the target and preconditions, even if the board changes
+/// before GPUI delivers the drop. `id` only identifies the drawing and its flight.
 #[derive(Clone)]
 pub(super) struct DraggedCard {
     pub(super) id: String,
     pub(super) title: String,
     pub(super) from: Column,
+    target: DragTarget,
+}
+
+#[derive(Clone)]
+enum DragTarget {
+    Todo {
+        space: String,
+        outcome: Outcome,
+        instance: Option<String>,
+    },
+    Session(SessionTarget),
+    Remote(RemoteTarget),
+}
+
+#[derive(Clone)]
+struct RemoteTarget {
+    machine: Weak<Mutex<crate::machines::View>>,
+    name: String,
+    session: SessionTarget,
+}
+
+#[derive(Clone)]
+pub(super) struct SessionTarget {
+    pub(super) id: String,
+    pub(super) seen: SeenSession,
+    pub(super) terminal: Option<String>,
+    pub(super) instance: Option<String>,
+}
+
+impl SessionTarget {
+    fn current(&self, workspace: &Workspace, instance: Option<&str>, column: Column) -> bool {
+        let Some(session) = workspace.agent_sessions.iter().find(|s| s.id == self.id) else {
+            return false;
+        };
+        let SeenSession { turn, outcome, .. } = &self.seen;
+        self.instance.as_deref() == instance
+            && &session.outcome == outcome
+            && workspace.current_turn(&self.id).unwrap_or_default() == turn
+            && live_terminal(workspace, session).map(|t| t.id.as_str()) == self.terminal.as_deref()
+            && super::board::column_of(workspace, session, now()) == Some(column)
+    }
+
+    pub(super) fn edit(&self, outcome: Outcome) -> Edit {
+        Edit::SetOutcome {
+            id: self.id.clone(),
+            outcome,
+            seen: Some(self.seen.clone()),
+        }
+    }
+}
+
+fn attached_index(
+    machines: &[crate::machines::Remote],
+    machine: &Weak<Mutex<crate::machines::View>>,
+) -> Option<usize> {
+    machines
+        .iter()
+        .position(|current| machine.ptr_eq(&Arc::downgrade(&current.view)))
+}
+
+impl DraggedCard {
+    pub(super) fn todo(w: &Workbench, task: &Task) -> Self {
+        Self {
+            id: task.id.clone(),
+            title: task.title.clone(),
+            from: Column::Todo,
+            target: DragTarget::Todo {
+                space: task.space.clone(),
+                outcome: w
+                    .workspace
+                    .task_outcomes
+                    .get(&task.id)
+                    .cloned()
+                    .unwrap_or_default(),
+                instance: w.store.instance().map(str::to_owned),
+            },
+        }
+    }
+
+    pub(super) fn local(
+        w: &Workbench,
+        session: &AgentSession,
+        title: String,
+        from: Column,
+    ) -> Self {
+        Self {
+            id: session.id.clone(),
+            title,
+            from,
+            target: DragTarget::Session(SessionTarget {
+                id: session.id.clone(),
+                seen: SeenSession {
+                    outcome: session.outcome.clone(),
+                    turn: w
+                        .workspace
+                        .current_turn(&session.id)
+                        .unwrap_or_default()
+                        .into(),
+                },
+                terminal: live_terminal(&w.workspace, session).map(|t| t.id.clone()),
+                instance: w.store.instance().map(str::to_owned),
+            }),
+        }
+    }
+
+    pub(super) fn remote(
+        machine: &crate::machines::Remote,
+        name: String,
+        id: String,
+        title: String,
+        from: Column,
+        session: SessionTarget,
+    ) -> Self {
+        Self {
+            id,
+            title,
+            from,
+            target: DragTarget::Remote(RemoteTarget {
+                machine: Arc::downgrade(&machine.view),
+                name,
+                session,
+            }),
+        }
+    }
 }
 impl gpui::Render for DraggedCard {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -27,8 +158,7 @@ impl gpui::Render for DraggedCard {
 /// where it came from, and, once let go, where it is flying.
 #[derive(Clone)]
 pub(super) struct Lift {
-    pub(super) id: String,
-    pub(super) from: Column,
+    card: DraggedCard,
     /// The cursor's offset inside the card.
     pub(super) offset: gpui::Point<gpui::Pixels>,
     /// The card's top-left when it was picked up; a refused drop flies back here.
@@ -64,12 +194,10 @@ pub(super) fn lift_card(
 + 'static {
     move |card, offset, window, cx| {
         let cursor = window.mouse_position();
-        let (id, from) = (card.id.clone(), card.from);
         entity
             .update(cx, |this, cx| {
                 this.overview.lift = Some(Lift {
-                    id,
-                    from,
+                    card: card.clone(),
                     offset,
                     origin: cursor - offset,
                     width: this
@@ -183,38 +311,20 @@ impl Workbench {
     }
     pub(super) fn drop_card(&mut self, card: &DraggedCard, to: Column, cx: &mut Context<Self>) {
         self.overview.drop_over = None;
-        // Where the card lands: its slot at the top of the column it was accepted into,
-        // else back where it was picked up.
-        let slot = (self.overview.spots.slot.get()).filter(|(c, _)| *c == to);
-        let slot = slot.map(|(_, b)| b.origin);
-        let accepted = legal(card.from, to) && to != Column::Running;
-        self.land(if accepted { slot } else { None }, cx);
         if card.from == to {
+            self.land(None, cx);
             cx.notify();
             return;
         }
         if !legal(card.from, to) {
+            self.land(None, cx);
             self.shake(to, cx);
             self.show_toast(refusal(card.from), None, true, cx);
             return;
         }
-        if super::board::remote::is_remote(&card.id) {
-            return self.settle_remote(card, to, cx);
-        }
-        let (outcome, before, text) = match to {
-            Column::Running => {
-                self.ask_agent(card.id.clone(), false, cx);
-                self.show_toast(
-                    t!("选一个 Agent 开始「{title}」", title = card.title),
-                    None,
-                    false,
-                    cx,
-                );
-                return;
-            }
+        let (outcome, text) = match to {
             Column::Done => (
                 Outcome::Completed,
-                Outcome::Open,
                 t!(
                     "「{title}」移到{label}",
                     title = card.title,
@@ -223,7 +333,6 @@ impl Workbench {
             ),
             _ => (
                 Outcome::Open,
-                Outcome::Completed,
                 t!(
                     "「{title}」退回{needs_you_word}",
                     title = card.title,
@@ -231,15 +340,113 @@ impl Workbench {
                 ),
             ),
         };
-        self.edit(
-            Edit::SetOutcome {
-                seen: None,
-                id: card.id.clone(),
+
+        let accepted = match &card.target {
+            DragTarget::Todo {
+                space,
                 outcome,
-            },
-            cx,
-        );
-        self.show_toast(text, Some((card.id.clone(), before)), false, cx);
+                instance,
+            } => {
+                let current = self
+                    .workspace
+                    .task_outcomes
+                    .get(&card.id)
+                    .unwrap_or(&Outcome::Open);
+                if instance.as_deref() != self.store.instance()
+                    || current != outcome
+                    || !fibo_core::status::unfinished_todos(&self.workspace, now())
+                        .iter()
+                        .any(|task| task.id == card.id && &task.space == space)
+                {
+                    false
+                } else {
+                    self.ask_agent(card.id.clone(), false, cx);
+                    self.show_toast(
+                        t!("选一个 Agent 开始「{title}」", title = card.title),
+                        None,
+                        false,
+                        cx,
+                    );
+                    true
+                }
+            }
+            DragTarget::Session(session) => {
+                if session.current(&self.workspace, self.store.instance(), card.from) {
+                    self.edit(session.edit(outcome), cx);
+                    self.show_toast(
+                        text,
+                        Some((session.id.clone(), session.seen.outcome.clone())),
+                        false,
+                        cx,
+                    );
+                    true
+                } else {
+                    false
+                }
+            }
+            DragTarget::Remote(target) => {
+                self.apply_remote_drop(target, card.from, outcome, text, cx)
+            }
+        };
+        let slot = self
+            .overview
+            .spots
+            .slot
+            .get()
+            .filter(|(column, _)| accepted && *column == to && to != Column::Running)
+            .map(|(_, bounds)| bounds.origin);
+        self.land(slot, cx);
+        if !accepted {
+            self.shake(to, cx);
+            self.show_toast(
+                t!("卡片的会话或状态已变化，请查看后重新拖动").into(),
+                None,
+                true,
+                cx,
+            );
+        }
+    }
+
+    fn apply_remote_drop(
+        &mut self,
+        target: &RemoteTarget,
+        from: Column,
+        outcome: Outcome,
+        text: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(index) = attached_index(&self.machines, &target.machine).filter(|&i| {
+            let view = self.machines[i].view.lock().unwrap();
+            view.link == crate::machines::Link::Online && !view.spec.quiet
+        }) else {
+            return false;
+        };
+        let Some(view) = self.machine_view(index) else {
+            return false;
+        };
+        let session = &target.session;
+        let id = view.update(cx, |w, cx| {
+            if !session.current(&w.workspace, w.store.instance(), from) {
+                return None;
+            }
+            let id = RequestId::fresh();
+            w.request(
+                Request::Edit {
+                    request: Some(id.clone()),
+                    edit: session.edit(outcome),
+                },
+                cx,
+            );
+            Some(id)
+        });
+        if let Some(id) = id {
+            self.hosts
+                .outcomes
+                .push((id, t!("{text}（{machine}）", text, machine = target.name)));
+            true
+        } else {
+            false
+        }
     }
     /// Let go somewhere that is not a column: the card flies back home.
     pub(super) fn drop_off_board(&mut self, cx: &mut Context<Self>) {
@@ -293,17 +500,32 @@ impl Workbench {
         .detach();
     }
     /// The card being dragged or flying after its drop: its hole stays open meanwhile.
-    pub(super) fn lifted(&self, cx: &gpui::App) -> Option<&Lift> {
+    fn lifted(&self, cx: &gpui::App) -> Option<&Lift> {
         self.overview
             .lift
             .as_ref()
             .filter(|l| l.landing.is_some() || cx.has_active_drag())
     }
+    /// The lifted card's current row, following a remote attachment across reorder.
+    /// A terminal showing a replacement conversation has no hole for this lift.
+    pub(super) fn lifted_id(&self, cx: &gpui::App) -> Option<Cow<'_, str>> {
+        let card = &self.lifted(cx)?.card;
+        let DragTarget::Remote(target) = &card.target else {
+            return Some(Cow::Borrowed(&card.id));
+        };
+        let index = attached_index(&self.machines, &target.machine)?;
+        let terminal = target.session.terminal.as_deref()?;
+        let view = self.machines[index].view.lock().unwrap();
+        view.terminals
+            .iter()
+            .any(|t| t.id == terminal && t.session.as_deref() == Some(target.session.id.as_str()))
+            .then(|| Cow::Owned(super::board::remote::remote_id(index, terminal)))
+    }
     /// The column a card is being dragged out of, while the drag lasts.
     pub(super) fn dragging_from(&self, cx: &gpui::App) -> Option<Column> {
         self.lifted(cx)
             .filter(|l| l.landing.is_none())
-            .map(|l| l.from)
+            .map(|l| l.card.from)
     }
     /// Notes the cursor, and the width a lifted card is drawn at, on every drag move.
     pub(super) fn follow_lift(
@@ -315,7 +537,7 @@ impl Workbench {
     ) {
         self.overview.column_width = Some(width);
         if let Some(lift) = self.overview.lift.as_mut().filter(|l| l.landing.is_none()) {
-            if lift.from == column {
+            if lift.card.from == column {
                 lift.width = width;
             }
             if lift.cursor != cursor {
@@ -327,14 +549,15 @@ impl Workbench {
     /// The whole card, drawn above the board under the cursor or in flight.
     pub(super) fn lift_view(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
         let lift = self.lifted(cx)?;
-        let card = if lift.from == Column::Todo {
-            let task = self.workspace.tasks.iter().find(|t| t.id == lift.id)?;
+        let id = self.lifted_id(cx)?;
+        let card = if lift.card.from == Column::Todo {
+            let task = self.workspace.tasks.iter().find(|t| t.id == id)?;
             self.todo_card(task, cx)
-        } else if super::board::remote::is_remote(&lift.id) {
-            self.remote_board_card(&lift.id, cx)?
+        } else if matches!(lift.card.target, DragTarget::Remote(_)) {
+            self.remote_board_card(&id, cx)?
         } else {
-            let session = (self.workspace.agent_sessions.iter()).find(|s| s.id == lift.id)?;
-            self.board_card(session, lift.from, now(), false, cx)
+            let session = (self.workspace.agent_sessions.iter()).find(|s| s.id == id)?;
+            self.board_card(session, lift.card.from, now(), false, cx)
         };
         let board = self.overview.spots.board.get().origin;
         let card = card
@@ -350,7 +573,7 @@ impl Workbench {
                     .left(at.x)
                     .top(at.y)
                     .with_animation(
-                        gpui::SharedString::from(format!("board-lift-{}", lift.id)),
+                        gpui::SharedString::from(format!("board-lift-{}", lift.card.id)),
                         Animation::new(LIFT_IN).with_easing(spring),
                         |d, t| d.opacity(0.6 + 0.4 * t.clamp(0., 1.)),
                     )
