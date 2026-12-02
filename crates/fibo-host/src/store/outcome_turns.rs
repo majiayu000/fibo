@@ -22,7 +22,7 @@ pub(super) fn record(db: &Connection, w: &Workspace, change: &OutcomeChange) -> 
     let Some(s) = w.agent_sessions.iter().find(|s| s.id == change.session) else {
         return Ok(());
     };
-    let saved_before = checkpoint_predecessor(db, s, turn, w.content[&s.id].turn_started)?;
+    let saved_before = checkpoint_predecessor(db, s, turn, w.content[&s.id].turn_started_at())?;
     db.prepare_cached("INSERT INTO outcome_turns VALUES(?1,?2,?3)")
         .map_err(db_error)?
         .execute(params![db.last_insert_rowid(), turn, saved_before])
@@ -41,7 +41,7 @@ fn checkpoint_predecessor(
     let checkpoint: Option<(String, i64)> = db
         .prepare_cached(
             "SELECT coalesce(json_extract(c.projection,'$.turn_key'),''),
-                    coalesce(json_extract(c.projection,'$.turn_started'),0)
+                    coalesce(c.projection ->> 'turn_started',0)
              FROM session_content c JOIN log_files l USING(path)
              WHERE l.path=?1 AND l.runtime=?2 AND l.cli_id=?3",
         )
@@ -114,7 +114,7 @@ impl Store {
         };
         if newer {
             let id = session.id.clone();
-            w.change_outcome(&id, Outcome::Open, card.turn_started, "新回合")
+            w.change_outcome(&id, Outcome::Open, card.turn_started_at(), "新回合")
                 .map_err(io::Error::other)?;
         }
         Ok(())
