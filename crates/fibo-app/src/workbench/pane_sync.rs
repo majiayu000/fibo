@@ -48,7 +48,24 @@ impl Workbench {
             self.nav.focused = ids.first().cloned();
             self.nav.pending_focus = true;
         }
-        self.layout.panes.retain(|id, _| ids.contains(id));
+        let workspace = &self.workspace;
+        let can_return = |id: &str| {
+            workspace.terminal_tab(id).is_some()
+                && !crate::model::session_state::interrupted(workspace, id)
+        };
+        let reading = &mut self.layout.reading;
+        reading.retain(|id, _| can_return(id));
+        self.layout.panes.retain(|id, pane| {
+            if ids.contains(id) {
+                return true;
+            }
+            if can_return(id)
+                && let Some(bookmark) = pane.update(cx, |p, cx| p.remember_reading(cx))
+            {
+                reading.insert(id.clone(), bookmark);
+            }
+            false
+        });
         self.prune_pins(cx);
         let split = ids.len() > 1;
         // Tab switches, restores and synced splits only show the terminal. The local
@@ -56,7 +73,12 @@ impl Workbench {
         // until it is used (`take_input`).
         for id in ids {
             if !undrawn && !self.layout.panes.contains_key(&id) {
-                let pane = cx.new(|cx| Pane::new(self.store.socket(), &id, false, cx));
+                let bookmark = self.layout.reading.remove(&id);
+                let pane = cx.new(|cx| {
+                    let mut pane = Pane::new(self.store.socket(), &id, false, cx);
+                    pane.use_reading_bookmark(bookmark);
+                    pane
+                });
                 Self::adopt_pane(&pane, cx);
                 self.layout.panes.insert(id, pane);
             }

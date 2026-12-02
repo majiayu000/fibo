@@ -530,6 +530,7 @@ impl Workbench {
             tasks: TaskUi::default(),
             layout: LayoutState {
                 panes: HashMap::new(),
+                reading: HashMap::new(),
                 landing: None,
                 drag: None,
                 split_bounds: HashMap::new(),
