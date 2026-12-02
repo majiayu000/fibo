@@ -1,6 +1,7 @@
-//! Keys in the scrollback search field stay out of the terminal behind it.
+//! Scrollback search keyboard handling and asynchronous results.
 use super::Pane;
 use crate::connection::Connection;
+use crate::ui::field::FieldEvent;
 use gpui::{Focusable, TestAppContext};
 
 /// A pane whose terminal is still connecting, and stays so: a key that reaches it fails
@@ -88,5 +89,102 @@ fn enter_in_the_search_field_finds_rather_than_typing_a_new_line(cx: &mut TestAp
             Some("needle"),
             "Enter ran the search"
         );
+    });
+}
+
+fn search_history(marker: &str) -> fibo_core::terminal::Vt {
+    let mut vt = fibo_core::terminal::Vt::new(80, 24).unwrap();
+    for line in ["first", "middle", "last"] {
+        vt.feed(format!("{marker} needle {line}\r\n").as_bytes());
+    }
+    vt
+}
+
+fn queue_restoration_and_manual_search(
+    pane: &gpui::Entity<Pane>,
+    cx: &mut gpui::VisualTestContext,
+) {
+    let field = pane.update_in(cx, |p, window, cx| {
+        let vt = search_history("same terminal");
+        let saved = vt.search("needle").unwrap().remove(0);
+        p.connection.state.lock().unwrap().vt = Some(vt);
+        p.open_restored_search("needle", true, Some(saved), window, cx);
+        assert!(p.search.matches.is_empty(), "Enter will run a fresh query");
+        p.search.field.clone().unwrap()
+    });
+    // Dispatch Enter's field event without draining either worker beforehand.
+    field.update(cx, |_, cx| cx.emit(FieldEvent::Submit));
+}
+
+#[gpui::test(iterations = 40)]
+fn a_manual_search_supersedes_a_restoration_of_the_same_text(cx: &mut TestAppContext) {
+    let (pane, cx) = pane(cx);
+    queue_restoration_and_manual_search(&pane, cx);
+    cx.run_until_parked();
+    pane.read_with(cx, |p, _| {
+        assert_eq!(p.search.matches.len(), 3);
+        assert_eq!(
+            p.search.current_match,
+            Some(2),
+            "an older restoration must not overwrite the manual search's jump to the newest match"
+        );
+    });
+}
+
+#[gpui::test(iterations = 40)]
+fn navigation_supersedes_an_outstanding_same_text_result(cx: &mut TestAppContext) {
+    let (pane, cx) = pane(cx);
+    queue_restoration_and_manual_search(&pane, cx);
+    let executor = cx.executor();
+    while pane.read_with(cx, |p, _| p.search.matches.is_empty()) {
+        assert!(
+            executor.tick(),
+            "at least one real VT search should complete"
+        );
+    }
+    pane.update(cx, |p, cx| {
+        let first = p.search.current_match.unwrap();
+        p.step_match(if first == 0 { 1 } else { -1 }, cx);
+        assert_eq!(p.search.current_match, Some(1));
+    });
+    cx.run_until_parked();
+    pane.read_with(cx, |p, _| {
+        assert_eq!(
+            p.search.current_match,
+            Some(1),
+            "a later worker response must not overwrite the user's navigation"
+        );
+    });
+}
+
+#[gpui::test]
+fn a_search_result_cannot_install_from_the_previous_connection(cx: &mut TestAppContext) {
+    let (pane, cx) = pane(cx);
+    pane.update_in(cx, |p, window, cx| {
+        p.connection.state.lock().unwrap().vt = Some(search_history("old connection"));
+        p.open_restored_search("needle", true, None, window, cx);
+        // Same pane and query, as when it takes over input; skip external connection IO.
+        p.connection = Connection::unstarted(false);
+        p.connection.state.lock().unwrap().vt = Some(search_history("new connection"));
+    });
+    cx.run_until_parked();
+    pane.read_with(cx, |p, _| {
+        assert!(
+            p.search.matches.is_empty(),
+            "the old connection's hits reached the new pane snapshot: {:?}",
+            p.search.matches
+        );
+    });
+    pane.update(cx, |p, cx| p.find_text(cx));
+    cx.run_until_parked();
+    pane.read_with(cx, |p, _| {
+        assert_eq!(p.search.matches.len(), 3);
+        assert!(
+            p.search
+                .matches
+                .iter()
+                .all(|hit| hit.line.starts_with("new connection needle"))
+        );
+        assert_eq!(p.search.current_match, Some(2));
     });
 }
