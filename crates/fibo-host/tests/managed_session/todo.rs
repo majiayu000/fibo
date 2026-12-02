@@ -573,7 +573,10 @@ fn desktop_task_edits_keep_concurrent_evidence_and_reject_conflicting_changes() 
 
         let saved = fetch(id);
         assert_eq!(saved.title, "New title");
-        assert_eq!(saved.acceptance[0].evidence, [proof.clone()]);
+        assert_eq!(
+            saved.acceptance[0].evidence.as_slice(),
+            std::slice::from_ref(&proof)
+        );
         assert!(change(&original, |t| t.title = "Conflicting title".into()).is_err());
         assert!(change(&original, |t| t.acceptance.clear()).is_err());
         assert_eq!(fetch(id), saved);
@@ -589,8 +592,10 @@ fn desktop_task_edits_keep_concurrent_evidence_and_reject_conflicting_changes() 
             )
             .unwrap();
         assert_eq!(
-            serde_json::from_str::<Vec<CriterionEvidence>>(&evidence).unwrap(),
-            [proof.clone()]
+            serde_json::from_str::<Vec<CriterionEvidence>>(&evidence)
+                .unwrap()
+                .as_slice(),
+            std::slice::from_ref(&proof)
         );
         let saved: (String, String) = db
             .query_row(

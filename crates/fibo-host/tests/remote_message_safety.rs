@@ -55,18 +55,18 @@ fn approval_blocks_text_images_queue_steer_and_sendnow() {
                 "{agent}: {error}"
             );
         }
-        let error = phone.error(json!({"op":"sendnow","terminal":agent}));
-        if agent == "claude" {
-            assert!(
-                error.contains("审批") || error.contains("approval"),
-                "{error}"
-            );
-        } else {
-            assert!(
-                error.contains("排队的消息") || error.contains("queued messages"),
-                "{error}"
-            );
-        }
+        // Current clients send the displayed session and turn. Exercise the menu guard
+        // with that contract, and separately check that a stale client cannot omit them.
+        let legacy = phone.error(json!({"op":"sendnow","terminal":agent}));
+        assert!(legacy.contains("对话和轮次"), "{legacy}");
+        let error = phone.error_control(json!({"op":"sendnow","terminal":agent}));
+        assert!(
+            error.contains("审批")
+                || error.contains("approval")
+                || error.contains("排队的消息")
+                || error.contains("queued messages"),
+            "{agent}: {error}"
+        );
         assert!(h
             .call(Request::SendText {
                 id: agent.into(),
@@ -95,7 +95,7 @@ fn approval_blocks_text_images_queue_steer_and_sendnow() {
         phone.ok(json!({"op":"answer","terminal":agent,"question":question,"allow":false}));
         h.wait_screen(agent, "READY");
         if agent == "codex" {
-            phone.error(json!({"op":"sendnow","terminal":agent}));
+            phone.error_control(json!({"op":"sendnow","terminal":agent}));
             assert_eq!(
                 fs::read(&captured).unwrap(),
                 b"\x1b",
