@@ -1,11 +1,11 @@
 // 记一件待办: a title, your words if you want them kept, and the space it belongs to. It goes
 // on the computer's list as if written there; no Agent starts until you say 接着做.
-import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { oops } from '@/actions';
 import { tr } from '@/i18n';
-import { refresh, supports, useHub, write } from '@/remote/hub';
+import { getMachine, refresh, supports, useHub, write } from '@/remote/hub';
 import { Label, Nav, Wide, noOutline } from '@/ui/kit';
 import { KeyboardSafe, useBottomOverKeyboard } from '@/ui/keyboard';
 import { useTheme } from '@/ui/theme';
@@ -31,6 +31,11 @@ export default function TodoNew() {
   const [said, setSaid] = useState('');
   const [busy, setBusy] = useState(false);
   const ready = writable && !!chosen && !!title.trim() && !busy;
+  const visit = useRef<symbol | null>(null);
+  useFocusEffect(useCallback(() => {
+    visit.current = Symbol();
+    return () => { visit.current = null; };
+  }, []));
 
   function pickMachine(id: string) {
     if (id === machine || busy) return;
@@ -39,14 +44,18 @@ export default function TodoNew() {
   }
 
   async function save() {
-    if (!m || !ready) return;
+    const started = visit.current;
+    if (!m || !ready || !started) return;
+    const device = m.link.device;
+    const current = () => visit.current === started && getMachine(m.id)?.link.device === device;
+    if (!current()) return;
     setBusy(true);
     try {
-      await write(m.id, 'todoadd', { title: title.trim(), said: said.trim(), space: chosen });
+      await write(m.id, 'todoadd', { title: title.trim(), said: said.trim(), space: chosen }, { device });
       await refresh(m.id);
-      router.back();
+      if (current()) router.back();
     } catch (e) {
-      oops((e as Error).message);
+      if (current()) oops((e as Error).message);
     } finally {
       setBusy(false);
     }
