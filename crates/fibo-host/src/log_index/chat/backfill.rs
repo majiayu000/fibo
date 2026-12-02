@@ -10,7 +10,11 @@ use fibo_core::model::Agent;
 use rusqlite::{params, OptionalExtension};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+// A conversation scroll and a recovery must not read back the same stretch at once.
+static READING_BACK: Mutex<()> = Mutex::new(());
 
 /// One stretch read and committed at a time: memory holds this much of a log's records at most.
 const SEGMENT: u64 = 8 << 20;
@@ -120,9 +124,29 @@ impl Index {
         Ok(start.map_or(origin, |s| s as u64))
     }
 
+    /// If the initial tail has no user message, its prefix can contain a stale
+    /// prompt or no prompt at all. Recover the rows between them before matching.
+    pub fn backfill_for_association(&self, t: &crate::recognition::Transcript) -> io::Result<()> {
+        let Some(card) = self.card(&t.path)?.filter(|c| c.partial_history) else {
+            return Ok(());
+        };
+        let floor = self.read_from(&t.path, card.from_offset)?;
+        if floor == 0 {
+            return Ok(());
+        }
+        let has_prompt: bool = self.db.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM session_records WHERE path=?1 AND offset>=?2 AND kind='user')",
+        ).map_err(err)?.query_row(params![t.path, floor as i64], |row| row.get(0)).map_err(err)?;
+        if !has_prompt {
+            self.backfill(t.runtime, &t.cli_id, &t.path)?;
+        }
+        Ok(())
+    }
+
     /// Reads back the next stretch of a log, ending as soon as there is a page of messages.
     /// A log replaced since, or read from a new place, starts over from there.
     pub fn backfill(&self, runtime: Agent, cli_id: &str, path: &str) -> io::Result<Backfilled> {
+        let _one = READING_BACK.lock().unwrap_or_else(|e| e.into_inner());
         let Some(card) = self.card(path)?.filter(|c| c.partial_history) else {
             return Ok(Backfilled {
                 added: 0,

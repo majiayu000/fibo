@@ -3,10 +3,6 @@
 //! records never wait on the host's lock nor hold up the terminals behind it.
 use super::*;
 
-/// One log read back at a time, whoever asks: a second phone waits, it does not double the
-/// disk and the writes.
-static READING_BACK: Mutex<()> = Mutex::new(());
-
 /// The calling thread gives way to everything else. On a thread of its own, so nothing else
 /// that runs on a client's thread is slowed by it afterwards.
 fn give_way() {
@@ -116,13 +112,31 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         }
         Request::Backfill { session } => {
             let (log, id, index) = tool_log(shared, &session)?;
-            let _one = READING_BACK.lock().unwrap_or_else(|e| e.into_inner());
+            let path = log.path.clone();
+            let runtime = log.runtime;
             let read = std::thread::spawn(move || {
                 give_way();
                 index.backfill(log.runtime, &id, &log.path)
             })
             .join()
             .map_err(|_| io::Error::other(t!("读更早的消息时出错")))??;
+            if read.added > 0 {
+                let host = lock(shared)?;
+                let unbound = host
+                    .workspace
+                    .agent_sessions
+                    .iter()
+                    .any(|s| s.id == session && !s.current);
+                if unbound
+                    && host.unbound_pids.values().any(|(terminal, agent)| {
+                        *agent == runtime && host.workspace.current_agent(terminal).is_none()
+                    })
+                {
+                    if let Some(events) = &host.log_events {
+                        events.file(path.into());
+                    }
+                }
+            }
             Ok(Reply::Backfilled {
                 added: read.added,
                 done: read.done,

@@ -5,6 +5,8 @@ use crate::recognition::Transcript;
 use fibo_platform::file_watch::flag;
 use std::collections::HashSet;
 
+mod rollout_recovery;
+
 // Building temporary lookups costs more than one or a few direct scans. The
 // full log cache at startup and large repairs are the batches that amortize it.
 const INDEX_MIN_ROWS: usize = 128;
@@ -500,6 +502,10 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                 // to find the processes of the conversations it inherited, too: a quiet
                 // Agent sends no hook that would tell it.
                 refresh_agents(&shared, &index.cached()?)?;
+                if let Err(error) = rollout_recovery::restore(&shared, &mut index, &mut association)
+                {
+                    eprintln!("Live log recovery deferred: {error}");
+                }
                 follow_associated(&shared, &mut index, &mut association, &watch)?;
                 loop {
                     // Asked before it waits as well as after: a reload that came while this
