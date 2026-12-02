@@ -5,6 +5,9 @@ pub(super) fn send(a: Args) -> io::Result<()> {
     let w = workspace(&a.socket)?;
     let id = resolve(&w, a.arg(0, t!("终端"))?)?;
     let text = a.text(1)?;
+    if let Some(note) = super::keys::startup_menu(&a.socket, &id)? {
+        return Err(io::Error::other(note));
+    }
     expect_ok(rpc(
         &a.socket,
         &Request::SendText {
@@ -19,6 +22,10 @@ pub(super) fn prompt(a: Args) -> io::Result<()> {
     let w = workspace(&a.socket)?;
     let id = resolve(&w, a.arg(0, t!("终端"))?)?;
     let text = a.text(1)?;
+    // Before any conversation there is no Agent to read yet, only its menu.
+    if let Some(note) = super::keys::startup_menu(&a.socket, &id)? {
+        return Err(io::Error::other(note));
+    }
     match phase(&w, &id) {
         Phase::None => {
             return Err(io::Error::other(t!(
