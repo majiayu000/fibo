@@ -367,7 +367,6 @@
 "换权限要用权限标签，不能直接按 Shift+Tab" = "Use the permission label to change permissions, rather than sending Shift+Tab"
 "这个 Agent 开新任务时还不能带图片" = "This agent cannot start a new task with images yet"
 "待办要有标题" = "A task needs a title"
-"没有这个空间" = "Space does not exist"
 "这个待办不在了" = "This task no longer exists"
 "toolcall 需要 call" = "toolcall requires call"
 "[这条输出超过 {v1} MB，手机不显示]" = "[Output exceeds {v1} MB and is not shown on the phone]"
