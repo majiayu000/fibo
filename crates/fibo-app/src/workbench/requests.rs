@@ -37,6 +37,14 @@ impl Workbench {
         self.store.end_busy();
     }
     pub(super) fn request(&mut self, request: Request, cx: &mut Context<Self>) {
+        if let Request::Edit {
+            request: Some(id), ..
+        } = &request
+            && let Some(save) = self.tasks.quick_save.as_mut()
+            && &save.request == id
+        {
+            save.waiting = true;
+        }
         if self.store.busy() {
             self.store.hold(request);
             return;
@@ -64,7 +72,17 @@ impl Workbench {
                     _ => None,
                 };
                 let resized = this.settle_resize(id.as_ref(), confirmed_revision);
-                let start = this.tasks.settle_start(id.as_ref(), current);
+                let awaiting_save = this.settle_quick_save(
+                    id.as_ref(),
+                    confirmed,
+                    matches!(settled, Settled::Unknown { .. }),
+                    cx,
+                );
+                let start = if awaiting_save {
+                    None
+                } else {
+                    this.tasks.settle_start(id.as_ref(), current)
+                };
                 if let Some(words) = settled.words() {
                     this.error = Some(words);
                     if matches!(settled, Settled::Unknown { .. }) {

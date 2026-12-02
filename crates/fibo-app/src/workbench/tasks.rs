@@ -11,6 +11,7 @@ pub(super) struct TaskUi {
     pub(super) form: Option<Form>,
     /// One-line capture in the sidebar; the full form is its "展开".
     pub(super) quick_task: Option<(Entity<Field>, gpui::Subscription)>,
+    pub(super) quick_save: Option<QuickSave>,
     /// The card open in the board's 待办 column, and what it held when it last closed.
     pub(super) board_quick: Option<super::board::BoardQuick>,
     /// The space a closed card's words were for.
@@ -30,10 +31,26 @@ pub(super) struct TaskUi {
     /// The criterion whose 「挂一条证据」 list is open.
     pub(super) attaching: Option<String>,
 }
+pub(super) struct QuickSave {
+    pub(super) request: RequestId,
+    task: Task,
+    pub(super) waiting: bool,
+}
+
 impl TaskUi {
     pub(super) fn settle_start(&mut self, id: Option<&RequestId>, saved: bool) -> Option<String> {
         let task = self.start_after_save.remove(id?)?;
         saved.then_some(task)
+    }
+
+    fn discard_quick_save(&mut self) {
+        // A save already in flight still starts if confirmed. An unknown
+        // save has no live request once its draft is abandoned.
+        if let Some(save) = self.quick_save.take()
+            && !save.waiting
+        {
+            self.start_after_save.remove(&save.request);
+        }
     }
 
     /// The login shell answered (or could not) for the commands `asked`. The asking is over
@@ -322,6 +339,7 @@ impl Workbench {
             return;
         }
         self.tasks.todos_open = true;
+        self.tasks.discard_quick_save();
         self.tasks.form = None;
         self.nav.task_detail = None;
         self.sync_panes(cx);
@@ -330,6 +348,7 @@ impl Workbench {
             crate::ui::field::FieldEvent::Submit => this.save_quick_task(false, cx),
             crate::ui::field::FieldEvent::Cancel => {
                 this.tasks.quick_task = None;
+                this.tasks.discard_quick_save();
                 cx.notify();
             }
             crate::ui::field::FieldEvent::ClickOut => {}
@@ -340,6 +359,14 @@ impl Workbench {
     }
     /// Only the title is needed to capture; the space and Agent come from where you are.
     pub(super) fn save_quick_task(&mut self, start: bool, cx: &mut Context<Self>) {
+        if self
+            .tasks
+            .quick_save
+            .as_ref()
+            .is_some_and(|save| save.waiting)
+        {
+            return;
+        }
         let Some((field, _)) = &self.tasks.quick_task else {
             return;
         };
@@ -349,6 +376,20 @@ impl Workbench {
             cx.notify();
             return;
         }
+        if let Some(save) = &self.tasks.quick_save
+            && save.task.title == title
+        {
+            // A reply was lost. The same request settles the original save.
+            self.request(
+                Request::Edit {
+                    request: Some(save.request.clone()),
+                    edit: Edit::AddTask(save.task.clone()),
+                },
+                cx,
+            );
+            return;
+        }
+        self.tasks.discard_quick_save();
         let task = Task {
             id: id(),
             space: self.nav.space.clone(),
@@ -357,10 +398,56 @@ impl Workbench {
             acceptance: vec![],
             agent: self.workspace.settings.default_agent,
         };
-        self.tasks.quick_task = None;
-        self.edit_maybe_start_task(Edit::AddTask(task), start, cx);
+        let request = self.edit_maybe_start_task(Edit::AddTask(task.clone()), start, cx);
+        self.tasks.quick_save = Some(QuickSave {
+            request,
+            task,
+            waiting: true,
+        });
+    }
+
+    /// Returns whether an uncertain save still owns its eventual launch.
+    pub(super) fn settle_quick_save(
+        &mut self,
+        id: Option<&RequestId>,
+        confirmed: bool,
+        unknown: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(save) = self
+            .tasks
+            .quick_save
+            .as_mut()
+            .filter(|save| Some(&save.request) == id)
+        else {
+            return false;
+        };
+        if unknown {
+            save.waiting = false;
+            return true;
+        }
+        let save = self.tasks.quick_save.take().unwrap();
+        if confirmed
+            && self
+                .tasks
+                .quick_task
+                .as_ref()
+                .is_some_and(|(field, _)| field.read(cx).text.trim() == save.task.title)
+        {
+            self.tasks.quick_task = None;
+        }
+        false
     }
     pub(super) fn expand_quick_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .tasks
+            .quick_save
+            .as_ref()
+            .is_some_and(|save| save.waiting)
+        {
+            return;
+        }
+        self.tasks.discard_quick_save();
         let title = self
             .tasks
             .quick_task
@@ -425,6 +512,7 @@ impl Workbench {
                                 .text_size(px(T::META))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.tasks.quick_task = None;
+                                    this.tasks.discard_quick_save();
                                     cx.notify();
                                 })),
                         ),
