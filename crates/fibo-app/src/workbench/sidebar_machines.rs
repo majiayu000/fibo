@@ -305,14 +305,9 @@ impl Workbench {
         }
         all.sort_by_key(|(tier, _, _)| *tier);
         let current = self.here_key(cx);
-        let remote_current = self.front_remote_route().and_then(|route| {
-            let terminal = self
-                .peek
-                .as_ref()
-                .and_then(|p| p.remote.as_ref().map(|r| r.terminal.clone()))
-                .or_else(|| self.hosted_view()?.read(cx).nav.focused.clone())?;
+        let remote_current = self.front_remote_terminal(cx).map(|(route, terminal)| {
             let owner = self.hosts.remote_waiting.owner_for(&self.machines, route);
-            Some((owner, terminal))
+            (owner, terminal)
         });
         let at = all
             .iter()

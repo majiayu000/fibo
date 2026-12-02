@@ -448,6 +448,15 @@ impl Workbench {
             .iter()
             .position(|m| m.view.lock().unwrap().spec.host == host)
     }
+    pub(super) fn front_remote_terminal(&self, cx: &gpui::App) -> Option<(usize, String)> {
+        let route = self.front_remote_route()?;
+        let terminal = self
+            .peek
+            .as_ref()
+            .and_then(|p| p.remote.as_ref().map(|r| r.terminal.clone()))
+            .or_else(|| self.hosted_view()?.read(cx).nav.focused.clone())?;
+        Some((route, terminal))
+    }
     /// The terminal focused in the machine drawn here, as 下一个要你的 names it.
     pub(super) fn hosted_focus(&self, cx: &gpui::App) -> Option<String> {
         let host = self.hosts.showing.as_ref()?;
