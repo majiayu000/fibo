@@ -233,6 +233,8 @@ impl Index {
                 .optional()
                 .map_err(err)?;
             let Some((path, runtime)) = dir else {
+                // Each start: what an older index kept of the logs it saw removed (#607).
+                self.forget_left_behind()?;
                 // Content is a newly introduced object. Seed only cached recent identities that
                 // have no projection, once, without another directory walk or replacing cursors.
                 let missing = {
@@ -387,11 +389,8 @@ impl Index {
                 continue;
             }
             for path in self.logs_under(scope)? {
-                match fs::symlink_metadata(&path) {
-                    Ok(meta) if meta.is_file() => continue,
-                    Ok(_) => (),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-                    Err(error) => return Err(error),
+                if deletion::regular_file(Path::new(&path))?.is_some() {
+                    continue;
                 }
                 if let Err(error) = self.delete_log(&mut held, &path) {
                     held.entries.clear();

@@ -1,5 +1,8 @@
 //! The write path: reading a log's new lines into its card and flushing them.
-use super::{deletion::indexed_inode, *};
+use super::{
+    deletion::{indexed_inode, regular_file},
+    *,
+};
 
 impl Index {
     pub fn hook(
@@ -356,13 +359,7 @@ impl Index {
         }
         let key = path.to_string_lossy().into_owned();
         // Confirm that the log root is available before interpreting an absent file.
-        // The last component is never followed through a symlink.
-        let meta = match fs::symlink_metadata(path) {
-            Ok(meta) => Some(meta),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error),
-        };
-        let Some(meta) = meta.filter(|meta| meta.is_file()) else {
+        let Some(meta) = regular_file(path)? else {
             if self.can_confirm_absence(path)? {
                 self.delete_log(held, &key)?;
             }

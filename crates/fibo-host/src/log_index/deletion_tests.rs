@@ -1,6 +1,6 @@
 use super::*;
 
-const TABLES: [&str; 6] = [
+pub(super) const TABLES: [&str; 6] = [
     "log_files",
     "session_content",
     "session_records",
@@ -9,7 +9,7 @@ const TABLES: [&str; 6] = [
     "log_generations",
 ];
 
-fn conversation(path: &Path, id: &str, message: &str) {
+pub(super) fn conversation(path: &Path, id: &str, message: &str) {
     let now = fibo_core::content::now();
     fs::write(
         path,
@@ -26,7 +26,7 @@ fn conversation(path: &Path, id: &str, message: &str) {
     .unwrap();
 }
 
-fn indexed_rows(index: &Index, table: &str, path: &Path) -> i64 {
+pub(super) fn indexed_rows(index: &Index, table: &str, path: &Path) -> i64 {
     index
         .db
         .query_row(
