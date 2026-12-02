@@ -7,6 +7,8 @@ use fibo_core::{
     turn_diff::{LineKind, TurnChanges},
 };
 
+mod branch;
+
 pub(super) struct Record {
     parent: String,
     session: String,
@@ -20,6 +22,7 @@ pub(super) struct Handoff {
     location: Option<Result<SessionLocation, String>>,
     changes: Option<Result<TurnChanges, String>>,
     preview: Option<Preview>,
+    branch: Option<branch::BranchReview>,
 }
 
 struct Preview {
@@ -98,6 +101,7 @@ impl Workbench {
             location: None,
             changes: None,
             preview: None,
+            branch: None,
         });
         let location = cx.background_spawn(self.store.send(Request::SessionLocation {
             session: session.clone(),
@@ -196,6 +200,16 @@ impl Workbench {
                 )
             }
         });
+        if let Some(head) = h
+            .location
+            .as_ref()
+            .and_then(|location| location.as_ref().ok()?.repository.as_ref()?.head.as_ref())
+        {
+            body = body.child(self.handoff_scope(h, head, cx));
+        }
+        if let Some(branch) = &h.branch {
+            return body.child(self.handoff_branch(h, branch, cx));
+        }
         match &h.changes {
             None => body.child(label(t!("正在读取本轮改动…"))),
             Some(Err(e)) => body.child(label(t!("本轮产物暂不可读：{e}", e))),

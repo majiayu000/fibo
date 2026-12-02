@@ -131,6 +131,7 @@ impl Workbench {
                     self.read_handoff(session, turn, cx);
                 }
             }
+            "branch" => self.visual_branch_field(title, window, cx),
             "runs" | "knowledge" => {
                 self.open_search(window, cx);
                 self.set_query(title, cx);

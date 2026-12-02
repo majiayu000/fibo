@@ -228,6 +228,12 @@ pub enum Request {
         session: String,
         source: crate::content::Source,
     },
+    /// Native review of two committed trees in the session's own repository.
+    SessionBranchChanges {
+        session: String,
+        base: String,
+        head: String,
+    },
     /// The files this session's current turn changed, read from its log when asked.
     TurnChanges {
         session: String,

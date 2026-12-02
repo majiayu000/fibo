@@ -2,6 +2,7 @@
 """Test source routing, commit receipts, run history and search on isolated native hosts."""
 import json
 import os
+import shlex
 from pathlib import Path
 import socket
 import struct
@@ -46,8 +47,9 @@ def git(cwd, *args):
 def repo(root, label):
     checkout = root / "main"
     checkout.mkdir(parents=True)
-    git(checkout, "init", "-q")
+    git(checkout, "init", "-q", "-b", "main")
     (checkout / "document.md").write_text(f"{label} original\n")
+    (checkout / ".gitattributes").write_text("document.md diff=fixture filter=fixture\n")
     git(checkout, "add", ".")
     git(checkout, "commit", "-qm", "first")
     initial = git(checkout, "rev-parse", "HEAD")
@@ -140,6 +142,7 @@ def check_source(runtime, project, revision, transcript, citation, label):
     diff = rpc(runtime, {"TurnFile":{"session":session, "log":changes["log"], "path":file["path"], "lines":file["lines"]}})["TurnFile"]
     assert any(row["text"] == f"{label} current" and row["kind"] == "Added"
                for hunk in diff["hunks"] for row in hunk["lines"])
+    check_committed_diff(runtime, session, project, revision, label)
     w, rows = until(lambda: workspace(runtime))
     facts = w["content"][rows["review"]]["evidence"]
     check, = (e for e in facts if e["kind"] == "test")
@@ -155,6 +158,47 @@ def check_source(runtime, project, revision, transcript, citation, label):
     assert citation in text
     assert "Error" in rpc(runtime, {"ReadSearchMessage":dict(opened, generation="different-log-version")})
     print(f"PASS {label}: host-owned worktree, exact diff, matching failed verification, raw log and pinned original message", flush=True)
+
+
+def check_committed_diff(runtime, session, project, revision, label):
+    (project / "large.txt").write_text("".join(f"{i:06} {'x' * 90}\n" for i in range(1800)))
+    git(project, "add", "large.txt")
+    git(project, "commit", "-qm", "move HEAD after location was read")
+    newer = git(project, "rev-parse", "HEAD")
+    target = project / "document.md"
+    target.write_text("other session staged\n")
+    git(project, "add", "document.md")
+    staged = git(project, "rev-parse", ":document.md")
+    target.write_text("other session unstaged\n")
+    (project / "untracked.md").write_text("other session untracked\n")
+
+    marker = project.parent / "unexpected-git-command"
+    watcher = project.parent / "git-command"
+    watcher.write_text(f"#!/bin/sh\nprintf yes > {shlex.quote(str(marker))}\n")
+    watcher.chmod(0o700)
+    for key in ("core.fsmonitor", "diff.external", "diff.fixture.textconv",
+                "filter.fixture.clean"):
+        git(project, "config", key, str(watcher))
+
+    def compare(base, head):
+        return rpc(runtime, {"SessionBranchChanges": {"session": session, "base": base, "head": head}})
+
+    result = compare("refs/heads/main", revision)["SessionBranchChanges"]
+    base = git(project, "rev-parse", "refs/heads/main")
+    assert result["base"] == base and result["head"] == revision
+    assert f"-{label} original" in result["patch"] and f"+{label} current" in result["patch"]
+    assert all(name not in result["patch"] for name in ("other session", "untracked.md", "large.txt"))
+    assert not result["truncated"]
+    large = compare(revision, newer)["SessionBranchChanges"]
+    assert large["truncated"] and "large.txt" in large["patch"]
+    assert len(large["patch"].encode()) <= 128 * 1024 and large["patch"].endswith("\n")
+    assert not marker.exists()
+    assert target.read_text() == "other session unstaged\n"
+    assert git(project, "rev-parse", ":document.md") == staged
+    assert compare(revision, revision)["SessionBranchChanges"]["patch"] == ""
+    assert "Error" in compare("--help", revision)
+    assert "Error" in compare(base, "HEAD")
+    print(f"PASS {label}: pinned commits despite HEAD moving, staged/unstaged/untracked excluded, bounded patch and helpers disabled", flush=True)
 
 
 def check_automation(binary, runtime, env, cwd):

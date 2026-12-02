@@ -113,6 +113,30 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
             state!("board");
             state!("start");
         }
+        if std::env::var_os("FIBO_BRANCH_REVIEW_EVIDENCE").is_some() {
+            let h = state!("handoff");
+            check!("handoff still has the original turn diff", h.contains("handoff=(true, true)"), h);
+            state!("branch:fixture-base");
+            let s = key!("enter");
+            check!("Enter in the branch field compares without accepting the session", s.contains("index=0"), s);
+            let patch = handle.update(cx, |v, _, _| v.visual_branch_patch().cloned()).unwrap();
+            cx.update_window(handle.into(), |_, w, a| {
+                w.dispatch_event(gpui::PlatformInput::ScrollWheel(gpui::ScrollWheelEvent {
+                    position: gpui::point(w.viewport_size().width * 0.6, w.viewport_size().height * 0.6),
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-650.))),
+                    touch_phase: gpui::TouchPhase::Moved,
+                    ..Default::default()
+                }), a);
+            }).unwrap();
+            wait(250).await;
+            shot!("branch-handoff");
+            check!("explicit branch comparison keeps committed content", patch.as_ref().is_some_and(|p| {
+                p.base.len() == 40 && p.head.len() == 40 && p.base != p.head
+                    && p.patch.contains("+branch-only fixture") && !p.patch.contains("dirty-only fixture")
+            }), format!("{patch:?}"));
+            state!("board");
+            state!("start");
+        }
         if let Ok(point) = std::env::var("FIBO_REVIEW_CHANGES_EVIDENCE") {
             let (x, y) = if point == "1" { (570., 456.) } else { fixture_point(&point) };
             frame!();

@@ -2,6 +2,7 @@
 //! newer host.
 use super::*;
 use fibo_platform::local;
+mod branch_changes;
 mod edit;
 mod hook;
 mod last_dir;
@@ -89,6 +90,22 @@ pub(super) fn serve_client(
             Request::ScanWorktrees | Request::ReclaimWorktree { .. }
         ) {
             let result = worktrees::run(&stream, &host, request);
+            if !stream.is_open() {
+                return Ok(());
+            }
+            return send(
+                &mut stream,
+                CONTROL,
+                &result.unwrap_or_else(|e| Reply::Error(e.to_string())),
+            );
+        }
+        if let Request::SessionBranchChanges {
+            session,
+            base,
+            head,
+        } = request
+        {
+            let result = branch_changes::read(&stream, &host, &session, &base, &head);
             if !stream.is_open() {
                 return Ok(());
             }

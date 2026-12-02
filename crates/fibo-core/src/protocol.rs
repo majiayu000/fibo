@@ -231,6 +231,7 @@ pub enum Reply {
     },
     SessionLocation(SessionLocation),
     AutomationHistory(AutomationHistory),
+    SessionBranchChanges(SessionBranchChanges),
     TurnChanges(crate::turn_diff::TurnChanges),
     TurnFile(crate::turn_diff::TurnFile),
     /// A terminal size in cells: what a split's new pane starts at (`SplitRoom`).
@@ -290,6 +291,15 @@ pub struct RepositoryLocation {
     pub linked_worktree: bool,
     pub branch: Option<String>,
     pub head: Option<String>,
+}
+
+/// Committed tree differences, with both inputs resolved to immutable object names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionBranchChanges {
+    pub base: String,
+    pub head: String,
+    pub patch: String,
+    pub truncated: bool,
 }
 
 /// The stable sort key of a saved message, also used to read its exact record.
