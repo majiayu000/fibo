@@ -646,3 +646,6 @@ mod session_tests {
         assert!(check_session(&workspace, "t", None).is_ok());
     }
 }
+
+#[cfg(all(test, unix))]
+mod report_tests;
