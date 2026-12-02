@@ -1,33 +1,16 @@
 name: Linux check
 
 # The crates that already run on Linux, on Linux: what they and fibo-platform promise
-# (docs/platform/index.html). Not a required check yet (docs/decisions/2026-11-06-main-requires-ci.md),
-# so red here shows and blocks nothing. Another platform's implementation files do not start
-# it: they are not compiled here. A file of its own: ci.yml is part of the macOS cache key, and
-# changing it costs every job a rebuild.
+# (docs/platform/index.html). Every pull request starts this workflow, so the check always reports
+# and can be a required one (#507): it runs only when the pull request touches the paths that
+# `changes` lists, and is skipped otherwise, which GitHub counts as passed. Another platform's
+# implementation files do not count: they are not compiled here. A file of its own: ci.yml is part
+# of the macOS cache key, and changing it costs every job a rebuild.
 on:
   pull_request:
     branches:
       - main
-    paths:
-      - crates/fibo-platform/**
-      - crates/fibo-core/**
-      - crates/fibo-host/**
-      - crates/fibo-remote/**
-      - crates/fibo-relay/**
-      - crates/fibo-plugin-host/**
-      - mobile/src/remote/**
-      - mobile/test/phone-e2e.ts
-      - mobile/package.json
-      - mobile/bun.lock
-      - Cargo.lock
-      - rust-toolchain.toml
-      - bootstrap.sh
-      - .github/workflows/platform-linux.yml
-      - '!crates/fibo-platform/src/**/windows.rs'
-      - '!crates/fibo-platform/src/**/macos.rs'
-  # Nightly on main as well (#507): pull requests start this only when their paths match,
-  # so main's own state on this platform was otherwise never checked.
+  # Nightly on main as well (#507): main's own state on this platform, whatever pull requests touched.
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:
@@ -40,7 +23,48 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Select the Linux check
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+
+      - name: Path selection regressions
+        run: python3 -I scripts/test_ci_path_filter.py
+
+      # What `on.pull_request.paths` held, in the same order and syntax.
+      - name: Run the check only for pull requests that touch these paths
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PATHS: |
+            crates/fibo-platform/**
+            crates/fibo-core/**
+            crates/fibo-host/**
+            crates/fibo-remote/**
+            crates/fibo-relay/**
+            crates/fibo-plugin-host/**
+            mobile/src/remote/**
+            mobile/test/phone-e2e.ts
+            mobile/package.json
+            mobile/bun.lock
+            Cargo.lock
+            rust-toolchain.toml
+            bootstrap.sh
+            .github/workflows/platform-linux.yml
+            !crates/fibo-platform/src/**/windows.rs
+            !crates/fibo-platform/src/**/macos.rs
+        run: python3 -I scripts/ci-path-filter.py
+
   check:
+    needs: changes
+    # A failed selection starts this required check and fails it, never skips it. Not always():
+    # that keeps the job running after a newer commit cancels the run.
+    if: ${{ !cancelled() && needs.changes.outputs.run != 'false' }}
     name: Shared crates on Linux
     runs-on: ubuntu-latest
     # Normally well under this. A test that hangs should fail, not hold a runner for six hours.
@@ -50,6 +74,12 @@ jobs:
       MOORING_LANG: zh
       CARGO_INCREMENTAL: 0
     steps:
+      - name: Require a successful path selection
+        if: needs.changes.result != 'success'
+        run: |
+          echo "::error::Path selection or its regressions failed; this required check cannot be skipped."
+          exit 1
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install the pinned Rust toolchain

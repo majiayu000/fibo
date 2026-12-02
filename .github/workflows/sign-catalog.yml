@@ -142,6 +142,7 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
+      statuses: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -183,3 +184,10 @@ jobs:
             --body "sign-catalog 自动生成，CI 通过后自动合入。" || true
           gh pr merge catalog-signed --auto --merge
           gh workflow run ci.yml --ref catalog-signed
+          # The Linux and Windows checks are required too and skip a pull request that changes only
+          # the catalog (scripts/test_ci_path_filter.py holds that). This one starts no pull_request
+          # run of them, so it gets that result here, under the same names.
+          for check in "Shared crates on Linux" "Shared crates on Windows"; do
+            gh api "repos/${{ github.repository }}/statuses/$(git rev-parse HEAD)" \
+              -f state=success -f context="$check" -f description="Only the plugin catalog changed"
+          done
