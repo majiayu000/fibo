@@ -121,7 +121,18 @@ pub(super) fn start(
                     assert_eq!(pid(), original_pid, "the same PTY produced the trailing line");
                     eprintln!("hidden terminal {terminal} PID {original_pid:?} produced {APPENDED}");
                 }
-                handle.update(cx, |v, _, cx| v.visual_show_tab(&old_tab, cx)).unwrap();
+                // Click the tab so GPUI draws the reattached pane before we wait for its search.
+                let at = handle.update(cx, |v, _, _| {
+                    let (ids, _, _) = v.visual_tab_row();
+                    let index = ids.iter().position(|id| id == &old_tab).expect("old tab is in the tab row");
+                    let label = v.visual_tab_bounds()[index];
+                    gpui::point(label.left() + px(14.), label.center().y)
+                }).unwrap();
+                cx.update_window(handle.into(), |_, window, app| {
+                    native_click(window, app, at, gpui::MouseButton::Left);
+                }).unwrap();
+                let selected = handle.update(cx, |v, _, _| v.visual_tab_row().1).unwrap();
+                assert_eq!(selected.as_ref(), Some(&old_tab), "the native click selects the old tab");
                 let returned = handle.update(cx, |v, _, _| v.visual_shown_pane()).unwrap();
                 for _ in 0..30 {
                     cx.background_executor().timer(Duration::from_millis(100)).await;
