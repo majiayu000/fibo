@@ -190,7 +190,7 @@ fn a_resume_owns_its_conversation_before_the_cli_binds() {
         }
     };
 
-    h.codex("first-history", &work, &[], "exec /bin/sleep 60");
+    h.codex("first-history", &work, &[], "sleep 60");
     let first = h
         .workspace()
         .current_agent("first-history")
