@@ -40,8 +40,8 @@ impl Workbench {
     /// The space this machine's rows are narrowed to; one that has since gone narrows
     /// nothing.
     pub(in crate::workbench) fn machine_space_of(&self, index: usize) -> Option<rp::Space> {
-        let id = self.sidebar.machine_space.as_deref()?;
         let view = self.machines.get(index)?.view.lock().unwrap();
+        let id = self.sidebar.machine_space_for(&view.spec.host)?;
         view.spaces.iter().find(|s| s.id == id).cloned()
     }
 
@@ -122,7 +122,7 @@ impl Workbench {
             }
         }
         self.layout.adding_machine_space = None;
-        self.sidebar.machine_space = Some(space.id.clone());
+        self.sidebar.machine_space = Some((host, space.id.clone()));
         self.sidebar.space_filter = None;
         let go = super::super::hosts::Go::Space(space.id);
         if !self.open_on_host(index, go, window, cx) {
@@ -380,7 +380,10 @@ impl Workbench {
             .map(|a| (a.field.read(cx).text.clone(), a.error.clone()))
     }
     pub fn visual_machine_space_chosen(&self) -> Option<String> {
-        self.sidebar.machine_space.clone()
+        self.sidebar
+            .machine_space
+            .as_ref()
+            .map(|(_, id)| id.clone())
     }
     pub fn visual_machine_adds_spaces(&self, index: usize) -> bool {
         self.machine_adds_spaces(index)

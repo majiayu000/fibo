@@ -156,12 +156,9 @@ impl Workbench {
     pub(super) fn listed_remote_rows<'a>(&'a self, cx: &'a gpui::App) -> Vec<MachineRow<'a>> {
         match (self.machine_scope(), self.machine_layout()) {
             (Some(index), _) => {
-                let spaces = self.machines[index].view.lock().unwrap().spaces.clone();
-                // A space that has since gone lists everything rather than nothing.
-                let only = (self.sidebar.machine_space.as_ref())
-                    .filter(|id| spaces.iter().any(|s| &s.id == *id));
+                let only = self.machine_space_of(index);
                 let mut rows = self.session_rows_of(index, cx);
-                rows.retain(|r| only.is_none_or(|id| &r.space == id));
+                rows.retain(|r| only.as_ref().is_none_or(|space| r.space == space.id));
                 rows
             }
             (None, Machines::Mixed) if self.space_filter().is_none() => (0..self.machines.len())
@@ -383,18 +380,21 @@ impl Workbench {
     /// Makes sure the session opened by a jump is on the list: a space shown alone stays
     /// so when the row is in it, on this machine and on another alike.
     pub(super) fn reveal_machine(&mut self, index: Option<usize>, space: Option<&str>) {
-        let filter = match index {
-            None => &mut self.sidebar.space_filter,
-            Some(_) => {
-                // This machine's space alone lists no other machine's rows.
-                self.sidebar.space_filter = None;
-                &mut self.sidebar.machine_space
-            }
-        };
-        if filter.as_deref() != space {
-            *filter = None;
-        }
         let host = index.and_then(|i| self.machine_host(i));
+        if let Some(host) = host.as_deref() {
+            // This machine's space alone lists no other machine's rows.
+            self.sidebar.space_filter = None;
+            if self
+                .sidebar
+                .machine_space
+                .as_ref()
+                .is_some_and(|(owner, id)| owner != host || Some(id.as_str()) != space)
+            {
+                self.sidebar.machine_space = None;
+            }
+        } else if self.sidebar.space_filter.as_deref() != space {
+            self.sidebar.space_filter = None;
+        }
         match self.machine_layout() {
             Machines::Rail => self.set_machine_scope(host),
             Machines::Mixed => {

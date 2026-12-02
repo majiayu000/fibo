@@ -22,14 +22,19 @@ pub(in crate::workbench) struct SidebarPrefs {
     pub space_filter: Option<String>,
     /// The machine (its host in `machines.json`) the column shows alone. Not saved.
     pub machine_scope: Option<String>,
-    /// That machine's space shown alone; its host owns the ids, so it is not `space_filter`.
-    pub machine_space: Option<String>,
+    /// Host alias and space id for the remote space shown alone. Not saved.
+    pub machine_space: Option<(String, String)>,
     /// 先不管这台's menu: which machine and where it was opened. Not saved.
     pub machine_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
     pub(in crate::workbench) motion: super::super::sidebar_motion::SidebarMotion,
     pub(in crate::workbench) scroll: ListScroll,
 }
 impl SidebarPrefs {
+    pub fn machine_space_for(&self, host: &str) -> Option<&str> {
+        let (owner, space) = self.machine_space.as_ref()?;
+        (host == owner).then_some(space)
+    }
+
     fn path() -> Option<PathBuf> {
         crate::ui::status_colors::config_dir().map(|d| d.join("sidebar"))
     }

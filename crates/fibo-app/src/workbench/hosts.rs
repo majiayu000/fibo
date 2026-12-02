@@ -154,6 +154,9 @@ impl Workbench {
         self.close_peek(cx); // Its machine index may have changed.
         for removed in old {
             let host = removed.view.lock().unwrap().spec.host.clone();
+            if self.sidebar.machine_space_for(&host).is_some() {
+                self.sidebar.machine_space = None;
+            }
             if self.hosts.showing.as_ref() == Some(&host) {
                 self.leave_host(cx);
             }
@@ -704,7 +707,10 @@ impl Workbench {
     }
     /// The one space of another machine the list is narrowed to.
     pub fn visual_machine_space_filter(&self) -> Option<String> {
-        self.sidebar.machine_space.clone()
+        self.sidebar
+            .machine_space
+            .as_ref()
+            .map(|(_, id)| id.clone())
     }
     pub fn visual_show_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_home(window, cx);
@@ -725,8 +731,8 @@ impl Workbench {
         Some((host, space.unwrap_or_else(|| w.nav.space.clone())))
     }
     /// Whether the shown machine's space chip `id` is lit in this sidebar.
-    pub fn visual_machine_chip_lit(&self, id: &str) -> bool {
-        self.machine_chip_lit(id)
+    pub fn visual_machine_chip_lit(&self, host: &str, id: &str) -> bool {
+        self.sidebar.machine_space_for(host) == Some(id)
     }
     /// Drawn embedded: how wide the window's own sidebar beside it was, None when it was
     /// not drawn beside one.
