@@ -245,7 +245,7 @@
 "{relay}：设备已确认新地址，下次保存或启动时移除旧地址" = "{relay} · Devices confirmed the new address. The old address is removed on the next save or start"
 "已连上" = "Connected"
 "正在连…" = "Connecting…"
-"保存后后台按新设置重新连接。旧地址保留到设备确认新地址" = "The host reconnects with the new settings. The old address stays available until devices confirm the new one"
+"保存后会重新连接，迁移期间旧中继仍可用。已配对的手机下次连上时会自动更新地址。通过旧中继配对的电脑须用新中继重新配对，连通后再撤销旧配对。" = "The host reconnects after saving. The old relay stays available during migration. Paired phones update the address the next time they connect. Computers paired through the old relay must pair again through the new relay. Once the new connection works, revoke the old pairing."
 "没连上" = "Not connected"
 
 "{relay}：暂时无法核对设备是否已确认" = "{relay} · Cannot verify device confirmations right now"
