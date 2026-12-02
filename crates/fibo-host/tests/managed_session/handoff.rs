@@ -67,3 +67,80 @@ fn a_takeover_rejected_after_staging_startup_leaves_database_and_pty_intact() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+#[test]
+fn output_emitted_after_the_handoff_snapshot_stays_on_the_transferred_pty() {
+    use fibo_platform::{local, shell::quote_posix, terminal};
+    let mut h = Host::start();
+    h.setup();
+    let trigger = h.root.join("emit");
+    let printed = h.root.join("printed");
+    h.call(h.launch(
+        "live",
+        &format!(
+            "printf 'before-snapshot\\n'; \
+             while [ ! -f {} ]; do sleep 0.02; done; \
+             printf 'after-snapshot\\n'; : > {}; exec cat",
+            quote_posix(&trigger.to_string_lossy()),
+            quote_posix(&printed.to_string_lossy())
+        ),
+    ))
+    .unwrap();
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+        let reply = h
+            .call(Request::ReadScreen {
+                id: "live".into(),
+                rows: 24,
+            })
+            .unwrap();
+        if matches!(reply, Reply::Text(text) if text.contains("before-snapshot")) {
+            break;
+        }
+        assert!(Instant::now() < until, "the PTY pump never started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let mut handoff = local::Stream::connect(&h.socket()).unwrap();
+    handoff
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    send(&mut handoff, CONTROL, &Request::Hello { major: MAJOR }).unwrap();
+    assert!(matches!(
+        receive::<Reply>(&mut handoff).unwrap(),
+        Reply::Hello { .. }
+    ));
+    send(&mut handoff, CONTROL, &Request::Handoff).unwrap();
+    let Reply::Handoff { terminals } = receive::<Reply>(&mut handoff).unwrap() else {
+        panic!("the old host did not start the handoff");
+    };
+    assert_eq!(terminals.len(), 1);
+    loop {
+        let (kind, _) = read_frame(&mut handoff).unwrap();
+        if kind == READY {
+            break;
+        }
+        assert_eq!(kind, SNAPSHOT);
+    }
+    let mut masters = terminal::receive_masters(&handoff, terminals.len()).unwrap();
+    let master = masters.pop().unwrap();
+    fs::write(trigger, "").unwrap();
+    let until = Instant::now() + Duration::from_secs(3);
+    while !printed.exists() {
+        assert!(Instant::now() < until, "the child did not write the marker");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Allow the old pump to wake up while the injected receiver still withholds ACK.
+    std::thread::sleep(Duration::from_millis(350));
+    write_frame(&mut handoff, ACK, b"taken").unwrap();
+    assert!(h.child.wait().unwrap().success());
+
+    let mut reader = master.reader().unwrap();
+    let mut buf = [0; 1024];
+    let result = reader.next(&mut buf, Some(Duration::from_secs(1))).unwrap();
+    eprintln!("transferred PTY read after ACK: {result:?}");
+    let terminal::Read::Data(n) = result else {
+        panic!("the old host consumed the bytes after its last snapshot");
+    };
+    assert!(String::from_utf8_lossy(&buf[..n]).contains("after-snapshot"));
+}
