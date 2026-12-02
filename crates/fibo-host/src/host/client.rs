@@ -215,14 +215,15 @@ fn hand_over_paused(
             rows: live.rows,
             title: live.title.clone(),
             cell: live.cell.get(),
-            closing: closed
-                .get(id)
-                .filter(|closing| closing.handed.started_micros.is_some())
-                .map(|closing| closing.handed.clone()),
         })
         .collect();
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
-    send(&mut stream, CONTROL, &Reply::Handoff { terminals })?;
+    let closing = closed
+        .values()
+        .filter(|state| state.armed())
+        .map(|state| state.handed.clone())
+        .collect();
+    send(&mut stream, CONTROL, &Reply::Handoff { terminals, closing })?;
     for (_, live) in held.iter_mut() {
         for chunk in live.vt.snapshot()?.chunks(MAX_FRAME - 1) {
             write_frame(&mut stream, SNAPSHOT, chunk)?;

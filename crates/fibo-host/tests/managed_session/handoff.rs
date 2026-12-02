@@ -111,7 +111,7 @@ fn output_emitted_after_the_handoff_snapshot_stays_on_the_transferred_pty() {
         Reply::Hello { .. }
     ));
     send(&mut handoff, CONTROL, &Request::Handoff).unwrap();
-    let Reply::Handoff { terminals } = receive::<Reply>(&mut handoff).unwrap() else {
+    let Reply::Handoff { terminals, .. } = receive::<Reply>(&mut handoff).unwrap() else {
         panic!("the old host did not start the handoff");
     };
     assert_eq!(terminals.len(), 1);
@@ -148,61 +148,101 @@ fn output_emitted_after_the_handoff_snapshot_stays_on_the_transferred_pty() {
 #[test]
 fn takeover_finishes_the_grace_period_of_a_closed_pty() {
     use fibo_core::layout::Layout;
-    use fibo_platform::{process, shell::quote_posix, terminal};
+    use fibo_platform::{inspect, process, shell::quote_posix, terminal};
     if !terminal::CAN_HAND_OVER {
         return;
     }
     let mut h = Host::measured();
     h.setup();
-    let id = "closing";
-    let marker = h.root.join("ignore-hangup");
-    h.call(h.launch(
-        id,
-        &format!(
-            "trap '' HUP; printf ready > {}; exec sleep 60",
-            quote_posix(&marker.to_string_lossy())
+    let shell_ready = h.root.join("shell-ready");
+    let child_ready = h.root.join("child-ready");
+    let child_command = format!(
+        "trap '' HUP; printf '%s' \"$$\" > {}; exec sleep 60",
+        quote_posix(&child_ready.to_string_lossy())
+    );
+    for (id, command) in [
+        (
+            "closing",
+            format!(
+                "trap '' HUP; printf ready > {}; exec sleep 60",
+                quote_posix(&shell_ready.to_string_lossy())
+            ),
         ),
-    ))
-    .unwrap();
-    assert_eq!(wait_file(&marker), "ready");
-    let pid = h.workspace().terminals[0].pid.unwrap();
-    h.call(Request::Edit {
-        request: None,
-        edit: Edit::CreateTab {
-            tab: Tab {
-                id: "closing-tab".into(),
-                space: "s".into(),
-                title: String::new(),
-                default_task: None,
-                layout: Some(Layout::Leaf(id.into())),
+        (
+            "closing-with-child",
+            format!(
+                "trap 'exit 0' HUP; /bin/sh -c {} </dev/null >/dev/null 2>&1 & wait",
+                quote_posix(&child_command)
+            ),
+        ),
+    ] {
+        h.call(h.launch(id, &command)).unwrap();
+        h.call(Request::Edit {
+            request: None,
+            edit: Edit::CreateTab {
+                tab: Tab {
+                    id: format!("{id}-tab"),
+                    space: "s".into(),
+                    title: String::new(),
+                    default_task: None,
+                    layout: Some(Layout::Leaf(id.into())),
+                },
             },
-        },
-    })
-    .unwrap();
+        })
+        .unwrap();
+    }
+    assert_eq!(wait_file(&shell_ready), "ready");
+    let child: u32 = wait_file(&child_ready).parse().unwrap();
+    let child_birth = inspect::started_micros(child).unwrap();
+    let current = h.workspace();
+    let pid = |id| {
+        current
+            .terminals
+            .iter()
+            .find(|t| t.id == id)
+            .unwrap()
+            .pid
+            .unwrap()
+    };
+    let live_shell = pid("closing");
+    let exiting_shell = pid("closing-with-child");
+    assert!(process::group_members(exiting_shell as i32).contains(&child));
     let began = Instant::now();
-    h.call(Request::Edit {
-        request: Some(RequestId {
-            client: "handoff-fixture".into(),
-            id: "close-once".into(),
-        }),
-        edit: Edit::ClosePane {
-            terminal: id.into(),
-        },
-    })
-    .unwrap();
-    assert!(process::exists(pid as i32), "close is asynchronous");
+    for id in ["closing", "closing-with-child"] {
+        h.call(Request::Edit {
+            request: Some(RequestId {
+                client: "handoff-fixture".into(),
+                id: id.into(),
+            }),
+            edit: Edit::ClosePane {
+                terminal: id.into(),
+            },
+        })
+        .unwrap();
+    }
+    while process::exists(exiting_shell as i32) {
+        assert!(
+            began.elapsed() < Duration::from_secs(3),
+            "shell did not handle HUP"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let _next = super::restart_binding::take_over(&mut h);
     assert!(
-        began.elapsed() < Duration::from_secs(5) && process::exists(pid as i32),
-        "the PTY must have been handed over during its grace period"
+        began.elapsed() < Duration::from_secs(5)
+            && process::exists(live_shell as i32)
+            && process::exists(child as i32),
+        "the host must have taken over during its grace period"
     );
     let until = began + Duration::from_secs(11);
-    while process::exists(pid as i32) {
-        assert!(
-            Instant::now() < until,
-            "the next host left the closed PTY running"
-        );
+    while process::exists(live_shell as i32) || process::exists(child as i32) {
+        if Instant::now() >= until {
+            if inspect::started_micros(child) == Some(child_birth) {
+                process::kill(child as i32);
+            }
+            panic!("the next host left a closed process running");
+        }
         std::thread::sleep(Duration::from_millis(30));
     }
-    assert!(h.workspace().terminal_tab(id).is_none());
+    assert!(h.workspace().tabs.is_empty());
 }

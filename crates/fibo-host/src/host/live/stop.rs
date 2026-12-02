@@ -6,46 +6,59 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Long enough for an Agent to save its conversation on hangup.
 pub(super) const HANGUP_GRACE: Duration = Duration::from_secs(5);
 
-struct Group {
-    id: i32,
-    members: Vec<(u32, u64)>,
-}
-
 pub(in crate::host) struct Closing {
     pub handed: HandedClose,
-    cancelled: AtomicBool,
+    armed: AtomicBool,
 }
 
 impl Closing {
     pub fn new(handed: HandedClose) -> Self {
+        let armed = handed.groups.iter().any(|group| !group.members.is_empty());
         Self {
             handed,
-            cancelled: AtomicBool::new(false),
+            armed: AtomicBool::new(armed),
         }
     }
 
-    pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Relaxed);
+    pub fn armed(&self) -> bool {
+        self.armed.load(Ordering::Relaxed)
     }
-}
 
-struct CloseGuard {
-    host: std::sync::Weak<Mutex<Host>>,
-    state: Arc<Closing>,
+    pub fn cancel(&self) {
+        self.armed.store(false, Ordering::Relaxed);
+    }
 }
 
 /// Hang up a terminal's shell and foreground group. Whatever remains after the
 /// grace period is killed. An already drained terminal has nothing to stop.
 pub(in crate::host) fn stop_terminal(terminal: &LiveTerminal) -> io::Result<()> {
-    stop_terminal_guarded(terminal, process::hang_up_group, None)
+    stop_terminal_with(terminal, process::hang_up_group)
 }
 
-#[cfg(test)]
 pub(super) fn stop_terminal_with(
     terminal: &LiveTerminal,
     hang_up: impl Fn(i32) -> io::Result<()>,
 ) -> io::Result<()> {
-    stop_terminal_guarded(terminal, hang_up, None)
+    let Some((shell, groups)) = terminal_groups(terminal)? else {
+        return Ok(());
+    };
+    let result = hang_up_groups(&groups, hang_up);
+    let weak = Arc::downgrade(terminal);
+    thread::spawn(move || {
+        thread::sleep(HANGUP_GRACE);
+        let terminal = weak.upgrade();
+        let live = terminal.as_ref().and_then(|terminal| lock(terminal).ok());
+        for group in groups {
+            let still_attached = live.as_ref().is_some_and(|live| {
+                (group.id == shell && !live.exited)
+                    || Some(group.id) == live.master.foreground_group()
+            });
+            if still_attached || has_original_member(group.id, &group.members) {
+                force_stop(group.id);
+            }
+        }
+    });
+    result
 }
 
 pub(in crate::host) fn stop_closed_terminal(
@@ -54,75 +67,83 @@ pub(in crate::host) fn stop_closed_terminal(
     terminal: &LiveTerminal,
     started_micros: Option<u64>,
 ) -> io::Result<()> {
+    let Some((shell, groups)) = terminal_groups(terminal)? else {
+        host.closed.entry(id.into()).or_insert_with(|| {
+            Arc::new(Closing::new(HandedClose {
+                terminal: id.into(),
+                groups: vec![],
+                deadline_ms: 0,
+            }))
+        });
+        return Ok(());
+    };
+    if let Some(expected) = started_micros {
+        // Confirm that membership captured the original shell, or that it
+        // exited during the read. A newly reused PID cannot supply groups.
+        if inspect::started_micros(shell as u32).is_some_and(|current| current != expected) {
+            return Err(io::Error::other(t!("原终端未连接，无法确认停止")));
+        }
+    }
     let deadline_ms = now_ms().saturating_add(HANGUP_GRACE.as_millis() as u64);
-    let guard = close_guard(
+    let result = hang_up_groups(&groups, process::hang_up_group);
+    arm_close(
         host,
-        id,
         HandedClose {
-            started_micros,
+            terminal: id.into(),
+            groups,
             deadline_ms,
         },
     );
-    stop_terminal_guarded(terminal, process::hang_up_group, Some(guard))
+    result
 }
 
-pub(in crate::host) fn resume_closed_terminal(
-    host: &mut Host,
-    id: &str,
-    pid: u32,
-    closing: HandedClose,
-) -> io::Result<()> {
-    let Some(started) = closing.started_micros else {
-        return Ok(());
-    };
-    if host.workspace.terminal_tab(id).is_some() {
-        return Ok(());
+pub(in crate::host) fn resume_closed_terminal(host: &mut Host, mut closing: HandedClose) {
+    if host.workspace.terminal_tab(&closing.terminal).is_some() {
+        return;
     }
-    let Some(terminal) = host.terminals.get(id).cloned() else {
-        return Ok(());
-    };
-    if let Some((shell, groups)) = terminal_groups(&terminal)? {
-        // Validate the shell after reading the group membership. A reused PID
-        // cannot turn those readings into evidence about the original terminal.
-        if inspect::started_micros(pid) == Some(started) {
-            let guard = close_guard(host, id, closing);
-            // The previous host already sent the hangup. Continue only its kill timer.
-            queue_kill(&terminal, shell, groups, Some(guard));
-        }
+    closing
+        .groups
+        .retain(|group| has_original_member(group.id, &group.members));
+    if !closing.groups.is_empty() {
+        // The old host already sent HUP. Resume only its deadline.
+        arm_close(host, closing);
     }
-    Ok(())
 }
 
-fn close_guard(host: &mut Host, id: &str, closing: HandedClose) -> CloseGuard {
+fn arm_close(host: &mut Host, closing: HandedClose) {
+    let id = closing.terminal.clone();
     let state = Arc::new(Closing::new(closing));
-    if let Some(previous) = host.closed.insert(id.to_owned(), Arc::clone(&state)) {
+    if let Some(previous) = host.closed.insert(id, Arc::clone(&state)) {
         previous.cancel();
     }
-    CloseGuard {
-        host: host.myself.clone(),
-        state,
+    if !state.armed() {
+        return;
     }
-}
-
-fn stop_terminal_guarded(
-    terminal: &LiveTerminal,
-    hang_up: impl Fn(i32) -> io::Result<()>,
-    close: Option<CloseGuard>,
-) -> io::Result<()> {
-    let Some((shell, groups)) = terminal_groups(terminal)? else {
-        return Ok(());
-    };
-    let mut error = None;
-    for group in &groups {
-        if let Err(e) = hang_up(group.id) {
-            error.get_or_insert(e);
+    let shared = host.myself.clone();
+    let remaining = state.handed.deadline_ms.saturating_sub(now_ms());
+    let delay = Duration::from_millis(remaining).min(HANGUP_GRACE);
+    thread::spawn(move || {
+        thread::sleep(delay);
+        let Some(shared) = shared.upgrade() else {
+            return;
+        };
+        let Ok(mut host) = lock(&shared) else {
+            return;
+        };
+        // Re-placement and a newer close both cancel the old timer under this lock.
+        if state.armed() {
+            for group in &state.handed.groups {
+                if has_original_member(group.id, &group.members) {
+                    force_stop(group.id);
+                }
+            }
+            state.cancel();
+            release_ended(&mut host);
         }
-    }
-    queue_kill(terminal, shell, groups, close);
-    error.map_or(Ok(()), Err)
+    });
 }
 
-fn terminal_groups(terminal: &LiveTerminal) -> io::Result<Option<(i32, Vec<Group>)>> {
+fn terminal_groups(terminal: &LiveTerminal) -> io::Result<Option<(i32, Vec<HandedStopGroup>)>> {
     let live = lock(terminal)?;
     if live.exited && live.drained {
         return Ok(None);
@@ -135,7 +156,7 @@ fn terminal_groups(terminal: &LiveTerminal) -> io::Result<Option<(i32, Vec<Group
     drop(live);
     let groups = std::iter::once(shell)
         .chain(foreground)
-        .map(|id| Group {
+        .map(|id| HandedStopGroup {
             id,
             members: process::group_members(id)
                 .into_iter()
@@ -146,39 +167,23 @@ fn terminal_groups(terminal: &LiveTerminal) -> io::Result<Option<(i32, Vec<Group
     Ok(Some((shell, groups)))
 }
 
-fn queue_kill(terminal: &LiveTerminal, shell: i32, groups: Vec<Group>, close: Option<CloseGuard>) {
-    let delay = close.as_ref().map_or(HANGUP_GRACE, |guard| {
-        let remaining = guard.state.handed.deadline_ms.saturating_sub(now_ms());
-        Duration::from_millis(remaining).min(HANGUP_GRACE)
-    });
-    let weak = Arc::downgrade(terminal);
-    thread::spawn(move || {
-        thread::sleep(delay);
-        // Keep re-placement (or a second close after that) from racing the old timer.
-        let shared = close.as_ref().and_then(|guard| guard.host.upgrade());
-        let host = shared.as_ref().and_then(|shared| lock(shared).ok());
-        if let Some(guard) = &close {
-            if host.is_none() || guard.state.cancelled.load(Ordering::Relaxed) {
-                return;
-            }
+fn hang_up_groups(
+    groups: &[HandedStopGroup],
+    hang_up: impl Fn(i32) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut error = None;
+    for group in groups {
+        if let Err(e) = hang_up(group.id) {
+            error.get_or_insert(e);
         }
-        let terminal = weak.upgrade();
-        let live = terminal.as_ref().and_then(|terminal| lock(terminal).ok());
-        for group in groups {
-            // HUP can end the leader and detach the PTY while a child survives.
-            // Match an original member even when the group leader has gone.
-            let same_group = has_original_member(group.id, &group.members);
-            let still_attached = live.as_ref().is_some_and(|live| {
-                (group.id == shell && !live.exited)
-                    || Some(group.id) == live.master.foreground_group()
-            });
-            if same_group || (close.is_none() && still_attached) {
-                if let Err(e) = process::kill_group(group.id) {
-                    eprintln!("kill closed terminal's group {}: {e}", group.id);
-                }
-            }
-        }
-    });
+    }
+    error.map_or(Ok(()), Err)
+}
+
+fn force_stop(group: i32) {
+    if let Err(e) = process::kill_group(group) {
+        eprintln!("kill closed terminal's group {group}: {e}");
+    }
 }
 
 pub(super) fn has_original_member(group: i32, members: &[(u32, u64)]) -> bool {

@@ -173,6 +173,9 @@ pub enum Reply {
     /// then their PTY descriptors in this order in one SCM_RIGHTS message.
     Handoff {
         terminals: Vec<Handed>,
+        /// Closing groups can survive the PTY's original shell.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        closing: Vec<HandedClose>,
     },
     Ok,
     Text(String),
@@ -297,17 +300,20 @@ pub struct Handed {
     pub rows: u16,
     pub title: String,
     pub cell: (u32, u32),
-    /// A closed pane whose still-running terminal needs the rest of its grace period.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub closing: Option<HandedClose>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandedClose {
-    /// The shell's original process birth, checked again before taking over the timer.
-    pub started_micros: Option<u64>,
+    pub terminal: String,
+    pub groups: Vec<HandedStopGroup>,
     /// Unix milliseconds at which the first host would finish the stop.
     pub deadline_ms: u64,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedStopGroup {
+    pub id: i32,
+    /// Original members' PIDs and process births in Unix microseconds.
+    pub members: Vec<(u32, u64)>,
 }
 /// The program a host runs, fixed when it started: a rebuilt binary does not change a
 /// running host, so a client compares this with the host it would start itself.

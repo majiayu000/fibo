@@ -84,12 +84,11 @@ pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
 /// A terminal fully prepared while the previous host still owns its process.
 struct Taken {
     id: String,
-    closing: Option<HandedClose>,
     live: Live,
     reader: term::Reader,
     replies: Arc<Mutex<Vec<u8>>>,
 }
-fn take_over(root: &Path) -> io::Result<(local::Stream, Vec<Taken>)> {
+fn take_over(root: &Path) -> io::Result<(local::Stream, Vec<Taken>, Vec<HandedClose>)> {
     let mut stream = local::Stream::connect(root.join("workbench.sock"))?;
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
     send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
@@ -99,8 +98,8 @@ fn take_over(root: &Path) -> io::Result<(local::Stream, Vec<Taken>)> {
     }
     send(&mut stream, CONTROL, &Request::Handoff)?;
     // A host from before handoffs drops the connection at the unknown request.
-    let terminals = match receive::<Reply>(&mut stream) {
-        Ok(Reply::Handoff { terminals }) => terminals,
+    let (terminals, closing) = match receive::<Reply>(&mut stream) {
+        Ok(Reply::Handoff { terminals, closing }) => (terminals, closing),
         other => {
             return Err(io::Error::other(format!(
                 "the running host cannot hand its terminals over: {other:?}"
@@ -140,7 +139,6 @@ fn take_over(root: &Path) -> io::Result<(local::Stream, Vec<Taken>)> {
             let input = Input::start(&master, &handed.id)?;
             Ok(Taken {
                 id: handed.id,
-                closing: handed.closing,
                 live: Live {
                     vt,
                     master,
@@ -169,7 +167,7 @@ fn take_over(root: &Path) -> io::Result<(local::Stream, Vec<Taken>)> {
         .collect::<io::Result<Vec<_>>>()?;
     // No ACK yet: failure while preparing the store, watcher or listening socket must
     // leave the old host alive. Dropping this connection makes it resume serving.
-    Ok((stream, taken))
+    Ok((stream, taken, closing))
 }
 /// What starting would trip over that does not wait on the old host leaving: an entry
 /// where either listening socket goes that is not one.
@@ -217,11 +215,11 @@ pub(super) fn serve_runtime(
     }
     let listener = local::Listener::bind(&pending_socket)?;
     local::restrict(&pending_socket)?;
-    let (handoff, taken) = if takeover {
-        let (stream, taken) = take_over(root)?;
-        (Some(stream), taken)
+    let (handoff, taken, closing) = if takeover {
+        let (stream, taken, closing) = take_over(root)?;
+        (Some(stream), taken, closing)
     } else {
-        (None, vec![])
+        (None, vec![], vec![])
     };
     let kept = taken.iter().map(|t| t.id.clone()).collect();
     let store = Store::begin_startup(root)?;
@@ -321,7 +319,6 @@ pub(super) fn serve_runtime(
     for t in taken {
         let pid = t.live.pid;
         let mut guard = lock(&host)?;
-        let id = t.id.clone();
         run_live(
             &mut guard,
             &host,
@@ -331,11 +328,9 @@ pub(super) fn serve_runtime(
             t.replies,
             Reaper::Pid(pid),
         );
-        if let Some(closing) = t.closing {
-            if let Err(error) = resume_closed_terminal(&mut guard, &id, pid, closing) {
-                eprintln!("resume close for {id}: {error}");
-            }
-        }
+    }
+    for plan in closing {
+        resume_closed_terminal(&mut *lock(&host)?, plan);
     }
     // A terminal the older host started with an Agent may still wait on it, and nothing here
     // announces that Agent either: no Enter, and a CLI resuming a conversation writes nothing

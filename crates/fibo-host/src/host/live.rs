@@ -267,7 +267,7 @@ pub(super) fn release_ended(host: &mut Host) {
         workspace,
         ..
     } = host;
-    closed.retain(|id, _| {
+    closed.retain(|id, closing| {
         // A physically ended PTY may still be needed to retry its exit write.
         let ended = !terminals.contains_key(id)
             || workspace
@@ -277,7 +277,7 @@ pub(super) fn release_ended(host: &mut Host) {
         if ended {
             terminals.remove(id);
         }
-        !ended
+        !ended || closing.armed()
     });
 }
 

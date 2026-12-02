@@ -196,7 +196,8 @@ fn a_failed_final_exit_is_retried_without_another_notification() {
     host.closed.insert(
         id.into(),
         Arc::new(Closing::new(HandedClose {
-            started_micros: None,
+            terminal: id.into(),
+            groups: vec![],
             deadline_ms: 0,
         })),
     );
