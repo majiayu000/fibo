@@ -9,6 +9,9 @@ pub use frame::*;
 pub use input::{AgentControl, ControlTarget, PictureInput, TrustPrompt, TurnInput, UpdatePrompt};
 pub use request::{HookFacts, HookShell, Request};
 
+/// Launch-private identity of the relay worker reporting to the host.
+pub const REMOTE_WORKER_ENV: &str = "MOORING_RELAY_WORKER";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RemoteChange {
     /// view, answer or full; its open sessions end and it reconnects with the new one.

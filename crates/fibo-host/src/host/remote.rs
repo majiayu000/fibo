@@ -10,7 +10,7 @@
 //! is not restarted until the setting changes; a relay refusing it only waits inside it; one killed by a signal it
 //! did not get from here is restarted after a pause. Pushed off its code from elsewhere,
 //! the child itself waits and takes it back (#69).
-use fibo_core::protocol::{RemoteLive, RemoteRelay, RemoteState, RemoteStatus};
+use fibo_core::protocol::{RemoteLive, RemoteRelay, RemoteState, RemoteStatus, REMOTE_WORKER_ENV};
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
@@ -86,8 +86,27 @@ struct Inner {
     config: Config,
     /// Bumped by every configure, so the loop knows its child is stale.
     generation: u64,
-    child: Option<u32>,
+    child: Option<Worker>,
     live: RemoteLive,
+}
+
+struct Worker {
+    pid: u32,
+    token: String,
+}
+
+impl Inner {
+    fn report(&mut self, worker: Option<&str>, live: RemoteLive) -> bool {
+        let active = self
+            .child
+            .as_ref()
+            .is_some_and(|child| worker == Some(child.token.as_str()));
+        if self.config.enabled && active && self.live != live {
+            self.live = live;
+            return true;
+        }
+        false
+    }
 }
 
 impl Supervisor {
@@ -179,8 +198,8 @@ impl Supervisor {
             },
             ..Default::default()
         };
-        if let Some(pid) = inner.child {
-            let _ = fibo_platform::process::terminate(pid as i32);
+        if let Some(child) = inner.child.take() {
+            let _ = fibo_platform::process::terminate(child.pid as i32);
         }
         drop(inner);
         self.changed.notify_all();
@@ -189,10 +208,9 @@ impl Supervisor {
     }
 
     /// A report from the running child; ignored once the setting moved on.
-    pub(crate) fn report(&self, live: RemoteLive) {
+    pub(crate) fn report(&self, worker: Option<&str>, live: RemoteLive) {
         let mut inner = self.lock();
-        if inner.config.enabled && inner.child.is_some() && inner.live != live {
-            inner.live = live;
+        if inner.report(worker, live) {
             drop(inner);
             (self.on_change)();
         }
@@ -281,10 +299,12 @@ impl Supervisor {
                 Ok(exe) => exe,
                 Err(e) => return eprintln!("fibo: remote unavailable: {e}"),
             };
+            let token = uuid::Uuid::new_v4().to_string();
             let mut command = Command::new(exe);
             command
                 .args(["remote", "--relay", &config.relay, "--report", "--runtime"])
                 .arg(&self.root)
+                .env(REMOTE_WORKER_ENV, &token)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped());
@@ -305,7 +325,21 @@ impl Supervisor {
                     continue;
                 }
             };
-            self.lock().child = Some(child.id());
+            {
+                let mut inner = self.lock();
+                if inner.generation != generation {
+                    // The setting changed during spawn, before configure could see this PID.
+                    drop(inner);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    pause = Duration::from_secs(1);
+                    continue;
+                }
+                inner.child = Some(Worker {
+                    pid: child.id(),
+                    token,
+                });
+            }
             // Its last words say why it stopped; earlier lines are passed on to the log.
             let last = Arc::new(Mutex::new(String::new()));
             let reader = child.stderr.take().map(|err| {
@@ -377,8 +411,8 @@ impl Supervisor {
 
 impl Drop for Supervisor {
     fn drop(&mut self) {
-        if let Some(pid) = self.lock().child {
-            let _ = fibo_platform::process::terminate(pid as i32);
+        if let Some(child) = self.lock().child.take() {
+            let _ = fibo_platform::process::terminate(child.pid as i32);
         }
     }
 }
@@ -394,4 +428,52 @@ fn settle(root: &Path, config: &mut Config) -> bool {
     let before = config.moving.len();
     (config.moving).retain(|m| moving::left(m, &devices, &seen) > 0);
     config.moving.len() < before
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+    use fibo_core::protocol::RelayLive;
+
+    #[test]
+    fn earlier_workers_cannot_replace_the_active_status() {
+        let live = |relays: &[&str]| RemoteLive {
+            state: RemoteState::Connected,
+            relays: relays
+                .iter()
+                .map(|r| RelayLive {
+                    relay: (*r).to_owned(),
+                    state: RemoteState::Connected,
+                    detail: String::new(),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut inner = Inner {
+            config: Config {
+                enabled: true,
+                relay: "wss://c".to_owned(),
+                ..Default::default()
+            },
+            generation: 2,
+            child: Some(Worker {
+                pid: 123,
+                token: "active-c".to_owned(),
+            }),
+            live: RemoteLive {
+                state: RemoteState::Connecting,
+                ..Default::default()
+            },
+        };
+        assert!(
+            !inner.report(Some("old-a-plus-c"), live(&["wss://c", "wss://a"])),
+            "previous configuration replaced Connecting with {:?}",
+            inner.live
+        );
+        assert!(!inner.report(Some("replaced-c"), live(&["wss://c"])));
+        assert!(!inner.report(None, live(&["wss://c"])));
+        assert_eq!(inner.live.state, RemoteState::Connecting);
+        assert!(inner.report(Some("active-c"), live(&["wss://c"])));
+        assert_eq!(inner.live, live(&["wss://c"]));
+    }
 }

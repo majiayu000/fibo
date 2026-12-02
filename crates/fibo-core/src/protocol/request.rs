@@ -399,5 +399,40 @@ pub enum Request {
         change: RemoteChange,
     },
     /// From `fibo remote --relay`: who is on now; the host passes it to the app.
-    RemoteReport(RemoteLive),
+    RemoteReport {
+        /// The reporting child supplies this on every snapshot.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        worker: Option<String>,
+        #[serde(flatten)]
+        live: RemoteLive,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_worker_report_keeps_the_native_shape_of_an_old_report() {
+        let live = RemoteLive {
+            state: RemoteState::Connected,
+            ..Default::default()
+        };
+        let legacy = serde_json::json!({ "RemoteReport": live });
+        let decoded: Request = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(matches!(
+            decoded,
+            Request::RemoteReport { worker: None, .. }
+        ));
+        assert_eq!(serde_json::to_value(decoded).unwrap(), legacy);
+
+        let named = Request::RemoteReport {
+            worker: Some("worker-id".to_owned()),
+            live: live.clone(),
+        };
+        let named = serde_json::to_value(named).unwrap();
+        assert_eq!(named["RemoteReport"]["worker"], "worker-id");
+        let older: RemoteLive = serde_json::from_value(named["RemoteReport"].clone()).unwrap();
+        assert_eq!(older, live);
+    }
 }

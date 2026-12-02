@@ -548,8 +548,8 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             remote.refresh();
             Ok(Reply::Ok)
         }
-        Request::RemoteReport(live) => {
-            supervisor(shared)?.report(live);
+        Request::RemoteReport { worker, live } => {
+            supervisor(shared)?.report(worker.as_deref(), live);
             Ok(Reply::Ok)
         }
         Request::SaveImage { data } => {
