@@ -37,21 +37,31 @@ fn serve(name: &str, refuse: &'static [&'static str], shown: bool) -> (PathBuf, 
                 build: Default::default(),
             };
             send(&mut stream, CONTROL, &hello).unwrap();
-            let request: Request = receive(&mut stream).unwrap();
+            let request: Request = match receive(&mut stream) {
+                Ok(request) => request,
+                Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => continue,
+                Err(error) => panic!("read launch request: {error}"),
+            };
             if matches!(request, Request::WatchRecognition) {
                 watching.push(stream);
                 continue;
             }
             let refused = |what| host.refuse.contains(&what);
             let reply = match &request {
-                Request::LaunchTab { .. } if refused("occupied") => {
+                Request::LaunchTab { .. } | Request::LaunchTaskSplit { .. }
+                    if refused("occupied") =>
+                {
                     Reply::Error("待办正在启动".into())
                 }
-                Request::LaunchTab { .. } if refused("atomic") => {
+                Request::LaunchTab { .. } | Request::LaunchTaskSplit { .. }
+                    if refused("atomic") =>
+                {
                     Reply::Error("unsupported request".into())
                 }
                 Request::Launch { .. } => Reply::Workspace(Workspace::default()),
-                Request::LaunchTab { .. } => Reply::Workspace(placed(true)),
+                Request::LaunchTab { .. } | Request::LaunchTaskSplit { .. } => {
+                    Reply::Workspace(placed(true))
+                }
                 Request::Edit {
                     edit: Edit::SetPendingTask { .. },
                     ..
@@ -95,6 +105,21 @@ fn tab() -> Tab {
     }
 }
 fn launch(socket: PathBuf, task: Option<&str>, only_start: bool) -> std::io::Result<Reply> {
+    let place = Edit::CreateTab {
+        tab: Tab {
+            default_task: task.map(Into::into),
+            ..tab()
+        },
+    };
+    launch_placed(socket, task, only_start.then_some("tab"), place)
+}
+
+fn launch_placed(
+    socket: PathBuf,
+    task: Option<&str>,
+    start_in: Option<&str>,
+    place: Edit,
+) -> std::io::Result<Reply> {
     let (tx, _rx) = futures::channel::mpsc::unbounded();
     let store = Store::new(socket, tx);
     let request = Request::Launch {
@@ -108,19 +133,13 @@ fn launch(socket: PathBuf, task: Option<&str>, only_start: bool) -> std::io::Res
         colors: None,
         start: None,
     };
-    let place = Edit::CreateTab {
-        tab: Tab {
-            default_task: task.map(Into::into),
-            ..tab()
-        },
-    };
     futures::executor::block_on(store.launch(
         None,
         None,
         request,
         place,
         task.map(Into::into),
-        only_start,
+        start_in.map(Into::into),
     ))
     .1
 }
@@ -132,6 +151,7 @@ fn asked(fake: &Fake) -> Vec<&'static str> {
         .map(|r| match r {
             Request::Launch { .. } => "launch",
             Request::LaunchTab { .. } => "launch-tab",
+            Request::LaunchTaskSplit { .. } => "launch-task-split",
             Request::Edit {
                 edit: Edit::SetPendingTask { .. },
                 ..
@@ -233,4 +253,26 @@ fn a_host_before_atomic_task_start_leaves_the_ordinary_task_request_refused() {
     let (socket, fake) = serve("task-start-old-host", &["atomic"], false);
     assert!(launch(socket, Some("todo"), true).is_err());
     assert_eq!(asked(&fake), ["launch-tab"]);
+}
+
+#[test]
+fn a_refused_task_split_never_falls_back_to_starting_an_unplaced_shell() {
+    use fibo_core::layout::Axis;
+    let (socket, fake) = serve("task-split-old-host", &["atomic"], false);
+    let split = Edit::SplitPane {
+        target: "original".into(),
+        terminal: "new".into(),
+        axis: Axis::Down,
+        before: false,
+        share: 5000,
+        forced: true,
+    };
+    assert!(launch_placed(socket, Some("todo"), Some("existing"), split).is_err());
+    assert_eq!(asked(&fake), ["launch-task-split"]);
+    let asks = fake.asked.lock().unwrap();
+    assert!(matches!(
+        &asks[0],
+        Request::LaunchTaskSplit { tab, target, task, axis: Axis::Down, .. }
+            if tab == "existing" && target == "original" && task == "todo"
+    ));
 }

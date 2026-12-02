@@ -121,9 +121,9 @@ impl Workbench {
             .as_ref()
             .and_then(|id| self.workspace.tasks.iter().find(|t| &t.id == id));
         let new_tab = !split && previous.is_none();
-        // Ordinary new-task tabs start their Agent under the host's task slot. Their
-        // words still go through the terminal after it can receive them.
-        let guarded_agent = if new_tab && new_work && !another {
+        // Ordinary task starts use the host's task slot, including splits in an old tab.
+        // Their words still go through the terminal after it can receive them.
+        let guarded_agent = if new_work && !another {
             task.map(|t| agent.unwrap_or(t.agent))
         } else {
             None
@@ -269,7 +269,7 @@ impl Workbench {
             request,
             place,
             task_id.clone(),
-            guarded_agent.is_some(),
+            guarded_agent.map(|_| tab_id.clone()),
         ));
         cx.spawn(async move |this, cx| {
             let (instance, reply) = job.await;

@@ -327,7 +327,7 @@ impl Store {
         mut request: Request,
         mut place: Edit,
         task: Option<String>,
-        only_start: bool,
+        start_in: Option<String>,
     ) -> impl Future<Output = (Option<String>, io::Result<Reply>)> + use<> {
         let socket = self.socket.clone();
         let (feed, brief) = (self.feed.clone(), Understood::of(&self.recognition));
@@ -350,12 +350,23 @@ impl Store {
                 space.clone_from(&narrower.id);
                 tab.space.clone_from(&narrower.id);
             }
-            if only_start && let (Some(task), Edit::CreateTab { tab }) = (&task, &place) {
-                let (instance, result) = deliver(Request::LaunchTab {
-                    launch: Box::new(request),
-                    tab: tab.clone(),
-                    task_to_start: Some(task.clone()),
-                });
+            if let (Some(tab_id), Some(task)) = (start_in, &task) {
+                let atomic = match place {
+                    Edit::CreateTab { tab } => Request::LaunchTab {
+                        launch: Box::new(request),
+                        tab,
+                        task_to_start: Some(task.clone()),
+                    },
+                    Edit::SplitPane { target, axis, .. } => Request::LaunchTaskSplit {
+                        launch: Box::new(request),
+                        tab: tab_id,
+                        target,
+                        axis,
+                        task: task.clone(),
+                    },
+                    _ => return (None, Err(io::Error::other("invalid task start placement"))),
+                };
+                let (instance, result) = deliver(atomic);
                 return (instance, result.into_result());
             }
             let terminal = match &request {

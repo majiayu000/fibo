@@ -137,6 +137,14 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         task_to_start: Option<String>,
     },
+    /// Starts ordinary work for a to-do beside an observed pane, in one host transaction.
+    LaunchTaskSplit {
+        launch: Box<Request>,
+        tab: String,
+        target: String,
+        axis: crate::layout::Axis,
+        task: String,
+    },
     Attach {
         id: String,
         takeover: bool,

@@ -155,3 +155,112 @@ fn failed_commit_reaps_the_child_that_launched_before_the_sqlite_write() {
     let w = h.workspace();
     assert!(w.terminals.is_empty() && w.tabs.is_empty());
 }
+
+#[test]
+fn an_ordinary_task_split_and_the_phone_share_one_start() {
+    use fibo_core::{
+        agent::Agent,
+        layout::{Axis, Layout},
+        model::{AgentStart, Tab, Task},
+    };
+
+    let h = Host::start();
+    let edit = |edit| {
+        h.call(Request::Edit {
+            request: None,
+            edit,
+        })
+        .unwrap()
+    };
+    edit(Edit::AddTask(Task {
+        id: "todo".into(),
+        space: "s".into(),
+        title: "Check output".into(),
+        description: String::new(),
+        acceptance: vec![],
+        agent: Agent::Codex,
+    }));
+    let launch = |id: &str, marker: &str, start| Request::Launch {
+        id: id.into(),
+        space: "s".into(),
+        argv: vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            format!("echo {marker}; exec /bin/sleep 60"),
+        ],
+        cwd: h.root.to_string_lossy().into_owned(),
+        cols: 80,
+        rows: 24,
+        scheme: Default::default(),
+        colors: None,
+        start,
+    };
+    h.call(Request::LaunchTab {
+        launch: Box::new(launch("original", "ORIGINAL", None)),
+        tab: Tab {
+            id: "existing".into(),
+            space: "s".into(),
+            default_task: Some("todo".into()),
+            title: "Existing work".into(),
+            layout: Some(Layout::Leaf("original".into())),
+        },
+        task_to_start: None,
+    })
+    .unwrap();
+    h.wait_screen("original", "ORIGINAL");
+    let start = |id: &str, tab: &str| Request::LaunchTaskSplit {
+        launch: Box::new(launch(
+            id,
+            "TASK_SPLIT",
+            Some(AgentStart::new(Agent::Codex, None)),
+        )),
+        tab: tab.into(),
+        target: "original".into(),
+        axis: Axis::Down,
+        task: "todo".into(),
+    };
+
+    assert!(h.call(start("stale", "old-tab")).is_err());
+    assert_eq!(h.workspace().tab_terminals("existing"), ["original"]);
+    assert_eq!(h.workspace().terminals.len(), 1);
+
+    let first = start("winner", "existing");
+    h.call(first.clone()).unwrap();
+    h.wait_screen("winner", "TASK_SPLIT");
+    let workspace = h.workspace();
+    let winner = workspace
+        .terminals
+        .iter()
+        .find(|t| t.id == "winner")
+        .unwrap();
+    assert!(winner.pid.is_some());
+    assert_eq!(workspace.terminal_task("winner").unwrap().id, "todo");
+    assert!(workspace.agent_starts.contains_key("winner"));
+    assert_eq!(workspace.tab_terminals("existing"), ["original", "winner"]);
+    assert!(matches!(
+        workspace.tabs[0].layout,
+        Some(Layout::Split {
+            axis: Axis::Down,
+            ..
+        })
+    ));
+
+    let other = h.call(start("second-window", "existing")).unwrap_err();
+    assert!(
+        other.to_string().contains("已有对话在启动或运行"),
+        "{other}"
+    );
+    let mut phone = Remote::open(&h, None, &[]);
+    let phone_error = phone.error(json!({"op":"open", "task":"todo", "request":"phone-lost"}));
+    assert!(
+        phone_error.contains("已有对话在启动或运行"),
+        "{phone_error}"
+    );
+    h.call(first).unwrap();
+    let replayed = h.workspace();
+    let pids: Vec<_> = replayed.terminals.iter().map(|t| t.pid.unwrap()).collect();
+    assert_eq!(pids.len(), 2);
+    assert!(pids.contains(&winner.pid.unwrap()));
+    assert_eq!(replayed.tab_terminals("existing"), ["original", "winner"]);
+    eprintln!("existing tab kept its original PTY and one task split; replay returned PID {:?}, second window and phone refused", winner.pid);
+}

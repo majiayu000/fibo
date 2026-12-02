@@ -1,13 +1,33 @@
 //! Handles the launch request.
 use super::*;
 
+enum Placement {
+    Tab(fibo_core::model::Tab),
+    Split {
+        tab: String,
+        target: String,
+        axis: fibo_core::layout::Axis,
+    },
+}
+
 pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
-    let (launch, tab, task_to_start) = match request {
+    let (launch, placement, task_to_start) = match request {
         Request::LaunchTab {
             launch,
             tab,
             task_to_start,
-        } => (*launch, Some(tab), task_to_start),
+        } => (*launch, Some(Placement::Tab(tab)), task_to_start),
+        Request::LaunchTaskSplit {
+            launch,
+            tab,
+            target,
+            axis,
+            task,
+        } => (
+            *launch,
+            Some(Placement::Split { tab, target, axis }),
+            Some(task),
+        ),
         launch => (launch, None, None),
     };
     match launch {
@@ -22,7 +42,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             colors,
             start,
         } => {
-            if let Some(tab) = &tab {
+            if let Some(Placement::Tab(tab)) = &placement {
                 let own_terminal = matches!(
                     &tab.layout,
                     Some(fibo_core::layout::Layout::Leaf(terminal)) if terminal == &id
@@ -31,7 +51,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                     return Err(io::Error::other("launch tab must contain its new terminal"));
                 }
             }
-            let placed = tab.is_some();
+            let placed = placement.is_some();
             let colors = colors.unwrap_or(scheme.colors());
             geometry(cols, rows)?;
             let mut host = lock(shared)?;
@@ -55,7 +75,11 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 }
                 // Replays keep whichever tab now owns the terminal. An older launcher
                 // may have started this exact terminal before failing to place it.
-                if let Some(tab) = tab.filter(|_| host.workspace.terminal_tab(&id).is_none()) {
+                if placed && host.workspace.terminal_tab(&id).is_none() {
+                    // Only LaunchTab supported completing an older standalone launch.
+                    let Some(Placement::Tab(tab)) = placement else {
+                        return Err(io::Error::other(t!("画面不存在")));
+                    };
                     if existing.state != ProcessState::Running || host.closed.contains_key(&id) {
                         return Err(io::Error::other(t!("画面不存在")));
                     }
@@ -99,7 +123,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             let mut next = host.workspace.clone();
             next.terminals.push(Terminal {
                 id: id.clone(),
-                space,
+                space: space.clone(),
                 argv: argv.clone(),
                 cwd: cwd.clone(),
                 pid: None,
@@ -112,11 +136,35 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 next.agent_starts
                     .insert(id.clone(), AgentStart { at, ..start });
             }
-            if let Some(tab) = tab {
-                place_tab(&mut next, tab)?;
-            } else {
-                host.commit(next)?;
-                next = host.workspace.clone();
+            match placement {
+                Some(Placement::Tab(tab)) => place_tab(&mut next, tab)?,
+                Some(Placement::Split { tab, target, axis }) => {
+                    if !next
+                        .terminal_tab(&target)
+                        .is_some_and(|current| current.id == tab && current.space == space)
+                    {
+                        return Err(io::Error::other(t!("画面不存在")));
+                    }
+                    next.edit(Edit::SetPendingTask {
+                        terminal: id.clone(),
+                        task: task_to_start,
+                    })
+                    .map_err(io::Error::other)?;
+                    next.edit(Edit::SplitPane {
+                        target,
+                        terminal: id.clone(),
+                        axis,
+                        before: false,
+                        share: 5000,
+                        forced: true,
+                    })
+                    .map_err(io::Error::other)?;
+                    wake_space(&mut next, &space)?;
+                }
+                None => {
+                    host.commit(next)?;
+                    next = host.workspace.clone();
+                }
             }
             let (mut child, master) =
                 match pty::spawn(&argv, Path::new(&cwd), cols, rows, &id, colors.colorfgbg()) {
@@ -261,14 +309,19 @@ fn check_resume(workspace: &Workspace, start: &AgentStart) -> io::Result<()> {
 fn place_tab(next: &mut Workspace, tab: fibo_core::model::Tab) -> io::Result<()> {
     // A tab opened from the phone is visible again. Keep the quiet bit in the same
     // transaction so a refused launch cannot wake a space without opening anything.
-    if next.space_quiet(&tab.space) {
+    wake_space(next, &tab.space)?;
+    next.edit(Edit::CreateTab { tab }).map_err(io::Error::other)
+}
+
+fn wake_space(next: &mut Workspace, space: &str) -> io::Result<()> {
+    if next.space_quiet(space) {
         next.edit(Edit::SetSpaceQuiet {
-            id: tab.space.clone(),
+            id: space.to_owned(),
             quiet: false,
         })
         .map_err(io::Error::other)?;
     }
-    next.edit(Edit::CreateTab { tab }).map_err(io::Error::other)
+    Ok(())
 }
 
 fn cancel_start(child: &mut term::Child, master: &term::Master) {
