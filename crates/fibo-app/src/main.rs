@@ -66,6 +66,7 @@ pub(crate) use app_menu::{ChooseAppearance, ShowMenuPanel, ShowSettings, set_men
 fn window_options(bounds: Bounds<gpui::Pixels>) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(theme::Theme::SIDEBAR + 444.), px(480.))),
         titlebar: Some(TitlebarOptions {
             title: Some("Fibo".into()),
             appears_transparent: true,
@@ -519,6 +520,16 @@ fn register_symbols() -> Result<(), &'static str> {
 #[cfg(test)]
 mod startup_tests {
     use super::*;
+
+    #[test]
+    fn window_minimum_leaves_room_for_the_terminal_beside_the_sidebar() {
+        let options = window_options(Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(1440.), px(900.)),
+        });
+        let minimum = options.window_min_size.expect("a workbench minimum");
+        assert!(minimum.width - px(theme::Theme::SIDEBAR) >= px(400.));
+    }
 
     #[test]
     fn standalone_startup_preserves_attachment_errors_and_retries_the_same_target() {
