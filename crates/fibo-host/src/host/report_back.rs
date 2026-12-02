@@ -4,12 +4,15 @@
 //! while the starter is working or waiting on the user, and goes in once it is idle.
 //!
 //! Live state only: links and waiting reports go with the host, and a link ends when
-//! either terminal exits.
+//! either terminal exits or its starter no longer owns the parent terminal.
 use fibo_core::content::{now, Turn};
 use fibo_core::hook::Event;
 use fibo_core::model::{ProcessState, Workspace};
+use fibo_core::protocol::ControlTarget;
 use fibo_core::status;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::io;
+use std::sync::Arc;
 
 /// A report longer than this is cut; the starter can `fibo read` the rest.
 const LONGEST: usize = 6000;
@@ -18,47 +21,114 @@ const QUEUE: usize = 20;
 
 #[derive(Default)]
 pub(super) struct ReportBack {
-    /// Child terminal -> its starter, and the turn end last reported.
     links: HashMap<String, Link>,
-    /// Starter terminal -> reports not typed yet, oldest first.
-    outbox: HashMap<String, Vec<String>>,
+    outbox: HashMap<Recipient, Outbox>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Recipient {
+    terminal: String,
+    session: String,
 }
 
 struct Link {
-    parent: String,
+    parent: Recipient,
     /// The turn end last seen, reported or not.
     last: Option<String>,
-    /// The last report sent: a turn whose key moves as its log is read again (Codex
-    /// settles its turn id after the reply) says the same thing and is not sent twice.
+    /// The last report queued: Codex may resolve a turn's key after writing its answer.
     said: Option<String>,
 }
 
+#[derive(Default)]
+struct Outbox {
+    reports: VecDeque<Arc<Report>>,
+    sending: bool,
+}
+
+struct Report {
+    child: String,
+    text: String,
+}
+
+pub(super) struct Delivery {
+    to: Recipient,
+    pub(super) target: ControlTarget,
+    report: Arc<Report>,
+}
+
+impl Delivery {
+    pub(super) fn terminal(&self) -> &str {
+        &self.to.terminal
+    }
+
+    pub(super) fn text(&self) -> &str {
+        &self.report.text
+    }
+}
+
+impl Recipient {
+    fn still_bound(&self, w: &Workspace) -> bool {
+        w.current_agent(&self.terminal)
+            .is_some_and(|s| s.id == self.session)
+    }
+}
+
 impl ReportBack {
-    /// From now on `child` reports to `parent`; whatever it shows now is not news.
-    pub(super) fn link(&mut self, w: &Workspace, child: &str, parent: &str) {
+    /// From now on `child` reports only to the conversation the caller selected.
+    pub(super) fn link(
+        &mut self,
+        w: &Workspace,
+        child: &str,
+        parent: &str,
+        session: &str,
+    ) -> io::Result<()> {
+        let parent = Recipient {
+            terminal: parent.into(),
+            session: session.into(),
+        };
+        if !parent.still_bound(w) {
+            return Err(io::Error::other(t!(
+                "原来的父对话已不在这个终端，未设置自动汇报"
+            )));
+        }
         let now = turn_end(w, child);
         self.links.insert(
             child.into(),
             Link {
-                parent: parent.into(),
+                parent,
                 last: now.as_ref().map(|(key, _)| key.clone()),
                 said: now.map(|(_, text)| text),
             },
         );
+        Ok(())
     }
+
     pub(super) fn is_empty(&self) -> bool {
         self.links.is_empty() && self.outbox.is_empty()
     }
-    /// What to type now: each idle starter with its waiting reports, joined.
-    pub(super) fn plan(&mut self, w: &Workspace) -> Vec<(String, String)> {
+
+    /// Reserve one report per idle parent. Input and submit can block off the host lock.
+    pub(super) fn plan(&mut self, w: &Workspace) -> Vec<Delivery> {
         let running = |id: &str| {
             w.terminals
                 .iter()
                 .any(|t| t.id == id && t.state == ProcessState::Running)
         };
+        let available = |parent: &Recipient| running(&parent.terminal) && parent.still_bound(w);
         self.links
-            .retain(|child, l| running(child) && running(&l.parent));
-        let outbox = &mut self.outbox;
+            .retain(|child, l| running(child) && available(&l.parent));
+        self.outbox.retain(|parent, queue| {
+            if available(parent) {
+                return !queue.reports.is_empty();
+            }
+            for report in &queue.reports {
+                eprintln!(
+                    "report from {} to {}: original parent conversation left its terminal",
+                    report.child, parent.session
+                );
+            }
+            false
+        });
         for (child, link) in self.links.iter_mut() {
             let Some((key, text)) = turn_end(w, child) else {
                 continue;
@@ -71,22 +141,68 @@ impl ReportBack {
                 continue;
             }
             link.said = Some(text.clone());
-            let queue = outbox.entry(link.parent.clone()).or_default();
-            queue.push(text);
-            if queue.len() > QUEUE {
-                queue.remove(0);
+            let queue = self.outbox.entry(link.parent.clone()).or_default();
+            if queue.reports.len() == QUEUE {
+                // Leave the report already handed to a writer in the queue until its receipt.
+                if let Some(dropped) = queue.reports.remove(usize::from(queue.sending)) {
+                    eprintln!(
+                        "report from {} to {}: report queue is full",
+                        dropped.child, link.parent.session
+                    );
+                }
             }
+            queue.reports.push_back(Arc::new(Report {
+                child: child.clone(),
+                text,
+            }));
         }
-        outbox.retain(|parent, queue| running(parent) && !queue.is_empty());
-        let ready: Vec<String> = outbox
-            .keys()
-            .filter(|parent| idle(w, parent))
-            .cloned()
-            .collect();
-        ready
-            .into_iter()
-            .filter_map(|p| outbox.remove(&p).map(|q| (p, q.join("\n\n"))))
+        self.outbox
+            .iter_mut()
+            .filter_map(|(parent, queue)| {
+                if queue.sending || !idle(w, &parent.terminal) {
+                    return None;
+                }
+                let report = Arc::clone(queue.reports.front()?);
+                queue.sending = true;
+                Some(Delivery {
+                    to: parent.clone(),
+                    target: ControlTarget {
+                        session: parent.session.clone(),
+                        turn: w.current_turn(&parent.session).unwrap_or_default().into(),
+                    },
+                    report,
+                })
+            })
             .collect()
+    }
+
+    /// Match the receipt to the attempted head, even if the terminal was rebound and a
+    /// new queue for the same session opened meanwhile.
+    pub(super) fn finish(&mut self, delivery: Delivery, result: io::Result<()>) {
+        let Some(queue) = self.outbox.get_mut(&delivery.to) else {
+            return;
+        };
+        if !queue
+            .reports
+            .front()
+            .is_some_and(|head| Arc::ptr_eq(head, &delivery.report))
+        {
+            return;
+        }
+        queue.sending = false;
+        if let Err(e) = result {
+            if super::client::not_typed_error(&e) {
+                return;
+            }
+            eprintln!(
+                "report from {} to {}: delivery not confirmed ({e}); inspect the child with fibo read {}",
+                delivery.report.child, delivery.to.session, delivery.report.child,
+            );
+        }
+        queue.reports.pop_front();
+        if queue.reports.is_empty() {
+            self.outbox.remove(&delivery.to);
+        }
     }
 }
 
@@ -143,7 +259,7 @@ fn clean(text: &str) -> String {
     out
 }
 
-fn idle(w: &Workspace, terminal: &str) -> bool {
+pub(super) fn idle(w: &Workspace, terminal: &str) -> bool {
     let Some(s) = w.current_agent(terminal) else {
         return false;
     };
@@ -219,7 +335,7 @@ mod tests {
     fn a_finished_turn_waits_for_an_idle_starter_and_goes_in_once() {
         let mut w = workspace();
         let mut r = ReportBack::default();
-        r.link(&w, "child", "parent");
+        r.link(&w, "child", "parent", "p").unwrap();
         assert!(r.plan(&w).is_empty(), "nothing ended yet");
         // The child finishes while its starter is still working: it waits.
         w.content.insert(
@@ -232,12 +348,18 @@ mod tests {
             "p".into(),
             std::sync::Arc::new(content(Turn::Completed, "", 1)),
         );
-        let sent = r.plan(&w);
+        let mut sent = r.plan(&w);
         assert_eq!(sent.len(), 1);
-        let (to, text) = &sent[0];
-        assert_eq!(to, "parent");
+        let delivery = sent.pop().unwrap();
+        assert_eq!(delivery.terminal(), "parent");
+        let text = delivery.text();
         assert!(text.starts_with("<fibo from=\"child\" agent=\"Codex\" event=\"done\">\n改好了，测试 12 个全过\n</fibo>"), "{text}");
         assert!(text.contains("不是用户说的话") && text.contains("fibo prompt child"));
+        assert!(
+            r.plan(&w).is_empty(),
+            "the previous attempt is still pending"
+        );
+        r.finish(delivery, Ok(()));
         assert!(r.plan(&w).is_empty(), "once");
         // The same turn read again under another key says the same: not sent twice.
         let mut reread = content(Turn::Completed, "改好了，测试 12 个全过", 2);
@@ -255,7 +377,7 @@ mod tests {
             "c".into(),
             std::sync::Arc::new(content(Turn::Completed, "第二轮", 3)),
         );
-        assert!(r.plan(&w)[0].1.contains("第二轮"));
+        assert!(r.plan(&w)[0].text().contains("第二轮"));
     }
 
     #[test]
@@ -266,18 +388,63 @@ mod tests {
             std::sync::Arc::new(content(Turn::Completed, "", 1)),
         );
         let mut r = ReportBack::default();
-        r.link(&w, "child", "parent");
+        r.link(&w, "child", "parent", "p").unwrap();
         let mut asking = content(Turn::Waiting, "", 2);
         asking.waiting = "要覆盖 config.toml 吗？".into();
         asking.waiting_episode = 1;
         w.content.insert("c".into(), std::sync::Arc::new(asking));
-        let sent = r.plan(&w);
-        assert!(sent[0].1.contains("event=\"waiting\""));
-        assert!(sent[0].1.contains("它在等回答：要覆盖 config.toml 吗？"));
-        assert!(sent[0].1.contains("先问用户"));
+        let mut sent = r.plan(&w);
+        assert!(sent[0].text().contains("event=\"waiting\""));
+        assert!(sent[0]
+            .text()
+            .contains("它在等回答：要覆盖 config.toml 吗？"));
+        assert!(sent[0].text().contains("先问用户"));
+        r.finish(sent.pop().unwrap(), Ok(()));
         w.terminals.retain(|t| t.id != "child");
         r.plan(&w);
         assert!(r.is_empty(), "the child exited");
+    }
+
+    #[test]
+    fn a_parent_replacement_cannot_receive_a_queued_report() {
+        let mut w = workspace();
+        let mut r = ReportBack::default();
+        assert!(r.link(&w, "child", "parent", "replacement").is_err());
+        r.link(&w, "child", "parent", "p").unwrap();
+        w.content.insert(
+            "c".into(),
+            Arc::new(content(Turn::Completed, "original report", 2)),
+        );
+        assert!(r.plan(&w).is_empty(), "the original parent is working");
+        assert_eq!(r.outbox.values().next().unwrap().reports.len(), 1);
+        w.agent_sessions[0] = session("replacement", "parent", Agent::Claude);
+        assert!(r.plan(&w).is_empty(), "the replacement parent is idle");
+        assert!(r.is_empty());
+    }
+
+    #[test]
+    fn only_a_refusal_known_to_precede_typing_leaves_a_report_to_retry() {
+        let mut w = workspace();
+        let mut r = ReportBack::default();
+        r.link(&w, "child", "parent", "p").unwrap();
+        w.content
+            .insert("c".into(), Arc::new(content(Turn::Completed, "report", 2)));
+        w.content
+            .insert("p".into(), Arc::new(content(Turn::Completed, "", 1)));
+        let attempt = r.plan(&w).pop().unwrap();
+        r.finish(
+            attempt,
+            Err(super::super::client::not_typed(io::Error::other(
+                "approval",
+            ))),
+        );
+        let retry = r.plan(&w).pop().expect("nothing reached the PTY");
+        assert!(retry.text().contains("report"));
+        r.finish(retry, Err(io::Error::other("PTY read stopped midway")));
+        assert!(
+            r.plan(&w).is_empty(),
+            "unknown partial input does not go in twice"
+        );
     }
 
     #[test]

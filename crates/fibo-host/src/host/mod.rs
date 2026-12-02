@@ -634,13 +634,29 @@ impl Host {
     /// Types the reports `fibo run`'s children left for starters that are idle now.
     /// Off this thread: typing takes the host lock, which a commit holds.
     fn deliver_reports(&mut self, w: &Workspace) {
-        for (parent, text) in self.report_back.plan(w) {
-            let Some(shared) = self.myself.upgrade() else {
-                return;
-            };
+        let Some(shared) = self.myself.upgrade() else {
+            return;
+        };
+        let revision = w.revision;
+        for delivery in self.report_back.plan(w) {
+            let shared = Arc::clone(&shared);
             thread::spawn(move || {
-                if let Err(e) = client::send_text(&shared, &parent, &text, true, None) {
-                    eprintln!("report to {parent}: {e}");
+                let result = client::send_report(
+                    &shared,
+                    delivery.terminal(),
+                    delivery.text(),
+                    &delivery.target,
+                );
+                if let Ok(mut host) = lock(&shared) {
+                    let changed = host.workspace.revision != revision;
+                    let unsent = result.as_ref().is_err_and(client::not_typed_error);
+                    host.report_back.finish(delivery, result);
+                    if unsent && changed {
+                        // A parent that became ready while the attempt was in flight
+                        // may have no further updates to wake the queue.
+                        let current = host.snapshot();
+                        host.deliver_reports(&current);
+                    }
                 }
             });
         }

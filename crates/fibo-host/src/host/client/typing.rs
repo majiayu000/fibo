@@ -20,6 +20,17 @@ pub(in crate::host) fn send_text(
     )
 }
 
+/// Reports are addressed to a parent conversation. The turn is captured when it became
+/// idle, so delayed writes do not go through while that conversation is working again.
+pub(in crate::host) fn send_report(
+    shared: &Shared,
+    id: &str,
+    text: &str,
+    target: &ControlTarget,
+) -> io::Result<()> {
+    send_message(shared, id, text, Some(b"\r"), None, Some(target))
+}
+
 pub(in crate::host) fn send_turn(
     shared: &Shared,
     id: &str,
@@ -89,7 +100,7 @@ pub(super) fn send_queued_turn(
         if live.exited {
             return Err(io::Error::other("terminal has exited"));
         }
-        message_allowed(&host, &live, id).map_err(|e| io::Error::other(NotTyped(e.to_string())))?;
+        message_allowed(&host, &live, id).map_err(not_typed)?;
         live.input_at = Some(Instant::now());
         (live.input.clone(), key)
     };
@@ -113,8 +124,15 @@ fn send_message(
     }
     let host = lock(shared)?;
     check_session(&host.workspace, id, session)?;
+    let report = target.filter(|_| submit.is_some());
     if let Some(target) = target {
-        agent_control::session(&host.workspace, id, target)?;
+        agent_control::session(&host.workspace, id, target).map_err(|e| {
+            if report.is_some() {
+                not_typed(e)
+            } else {
+                e
+            }
+        })?;
     }
     let terminal = host
         .terminals
@@ -126,7 +144,7 @@ fn send_message(
         if live.exited {
             return Err(io::Error::other("terminal has exited"));
         }
-        message_allowed(&host, &live, id).map_err(|e| io::Error::other(NotTyped(e.to_string())))?;
+        message_allowed(&host, &live, id).map_err(not_typed)?;
         if !text.is_empty() {
             let bracketed = live
                 .vt
@@ -149,15 +167,25 @@ fn send_message(
     drop(host);
     // With no lock held: a program busy printing reads this only once its output is taken.
     if let Some((input, bytes)) = typing {
-        agent_control::write(shared, &input, id, target, bytes, false)?;
+        if let Some(target) = report {
+            write_report(shared, &terminal, id, target, bytes, true)?;
+        } else {
+            agent_control::write(shared, &input, id, target, bytes, false)?;
+        }
     }
-    // Same as typing in the app: the prompt on screen is no longer waiting on the user.
-    typed_control(shared, id, false, target)?;
+    // An ordinary paste can answer a prompt. A report must not clear a prompt that
+    // appeared between its paste and submit.
+    if report.is_none() {
+        typed_control(shared, id, false, target)?;
+    }
     let Some(submit) = submit else {
         return Ok(());
     };
     // Long enough for an Agent's paste handling to finish before Enter arrives.
     thread::sleep(Duration::from_millis(150));
+    if let Some(target) = report {
+        return write_report(shared, &terminal, id, target, submit.to_vec(), false);
+    }
     let input = {
         let host = lock(shared)?;
         check_session(&host.workspace, id, session)?;
@@ -170,6 +198,61 @@ fn send_message(
     };
     input.write(submit)?;
     typed(shared, id, submit.contains(&b'\r'))
+}
+
+fn report_allowed(host: &Host, id: &str, target: &ControlTarget) -> io::Result<()> {
+    let current = host.snapshot();
+    agent_control::session(&current, id, target)?;
+    if !super::super::report_back::idle(&current, id) {
+        return Err(io::Error::other(t!("父对话正在忙，稍后再发子 Agent 汇报")));
+    }
+    Ok(())
+}
+
+fn write_report(
+    shared: &Shared,
+    terminal: &LiveTerminal,
+    id: &str,
+    target: &ControlTarget,
+    bytes: Vec<u8>,
+    pasting: bool,
+) -> io::Result<()> {
+    let input = lock(terminal)?.input.clone();
+    let terminal = Arc::clone(terminal);
+    let shared = Arc::downgrade(shared);
+    let id = id.to_owned();
+    let target = target.clone();
+    input.write_checked(bytes, move || {
+        let check = || {
+            let shared = shared
+                .upgrade()
+                .ok_or_else(|| io::Error::other("host closed"))?;
+            let host = lock(&shared)?;
+            report_allowed(&host, &id, &target)?;
+            if !host
+                .terminals
+                .get(&id)
+                .is_some_and(|t| Arc::ptr_eq(t, &terminal))
+            {
+                return Err(io::Error::other("parent terminal has changed"));
+            }
+            let live = lock(&terminal)?;
+            if live.exited {
+                return Err(io::Error::other("terminal has exited"));
+            }
+            message_allowed(&host, &live, &id)
+        };
+        // Only a failed guard before the paste proves that no bytes entered the PTY.
+        check().map_err(|e| if pasting { not_typed(e) } else { e })
+    })
+}
+
+pub(in crate::host) fn not_typed(e: io::Error) -> io::Error {
+    io::Error::other(NotTyped(e.to_string()))
+}
+
+pub(in crate::host) fn not_typed_error(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|inner| inner.is::<NotTyped>())
 }
 
 /// A message refused before any of it was typed. Its request id is not used up

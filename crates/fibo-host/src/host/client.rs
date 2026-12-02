@@ -417,7 +417,11 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             input.session.as_deref(),
         )
         .map(|()| Reply::Ok),
-        Request::ReportTo { child, parent } => {
+        Request::ReportToSession {
+            child,
+            parent,
+            parent_session,
+        } => {
             let mut host = lock(shared)?;
             for id in [&child, &parent] {
                 if !host.terminals.contains_key(id) {
@@ -428,7 +432,8 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 return Err(io::Error::other(t!("不能让终端向自己汇报")));
             }
             let w = host.snapshot();
-            host.report_back.link(&w, &child, &parent);
+            host.report_back
+                .link(&w, &child, &parent, &parent_session)?;
             Ok(Reply::Ok)
         }
         Request::AnswerApproval {

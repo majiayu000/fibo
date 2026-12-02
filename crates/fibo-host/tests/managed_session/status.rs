@@ -163,15 +163,24 @@ fn a_child_agents_finished_turn_is_typed_into_its_starter() {
     wait_for(&h, "both bound", |w| {
         current_is(w, "parent", &parent_id) && current_is(w, "child", &child_id)
     });
-    h.call(Request::ReportTo {
+    let parent_session = h.workspace().current_agent("parent").unwrap().id.clone();
+    let stale = h.call(Request::ReportToSession {
         child: "child".into(),
         parent: "parent".into(),
+        parent_session: "stale parent".into(),
+    });
+    assert!(stale.unwrap_err().to_string().contains("父对话"));
+    h.call(Request::ReportToSession {
+        child: "child".into(),
+        parent: "parent".into(),
+        parent_session: parent_session.clone(),
     })
     .unwrap();
     assert!(h
-        .call(Request::ReportTo {
+        .call(Request::ReportToSession {
             child: "child".into(),
             parent: "child".into(),
+            parent_session,
         })
         .is_err());
     h.call(Request::SendText {

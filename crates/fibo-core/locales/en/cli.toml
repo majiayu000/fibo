@@ -601,3 +601,8 @@
 "按键" = "keys"
 "update 需要 true 或 false" = "update needs true or false"
 "它已经不在问要不要更新了" = "It is no longer asking whether to update"
+
+"原来的父对话已不在这个终端，未设置自动汇报" = "The original parent conversation has left this terminal. Reports were not enabled."
+"当前终端没有可接收汇报的 Agent 对话" = "The current terminal has no Agent conversation to receive reports."
+"自动汇报未设置：{e}；用 fibo read {id} 看子终端" = "Reports off: {e}. Use fibo read {id} to see the child terminal."
+"父对话正在忙，稍后再发子 Agent 汇报" = "The parent conversation is busy. The child Agent report will wait."
