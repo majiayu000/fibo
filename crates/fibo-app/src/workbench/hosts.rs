@@ -164,20 +164,21 @@ impl Workbench {
     /// that cannot be reached shows why in the sidebar and is tried again (`RETRY`); only a
     /// pick of it says so on the error line.
     fn reach_host(&mut self, host: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.machine_of(&host).is_none() {
+        let Some(machine) = self.machine_of(&host) else {
             return;
-        }
+        };
         let known = self.hosts.views.iter().any(|(h, _)| *h == host);
         if known || self.hosts.opening.iter().any(|(h, _)| *h == host) {
             return;
         }
+        let forward_path = machine.forward_path.clone();
         let attempt = Arc::new(crate::attach::Attempt::default());
         self.hosts.opening.push((host.clone(), attempt.clone()));
         let reach = cx.background_spawn({
             let host = host.clone();
             let attempt = attempt.clone();
             async move {
-                let root = crate::attach::embedded_root(&host)?;
+                let root = forward_path.root()?;
                 let attached = crate::attach::start(&host, &root, &attempt)?;
                 let workspace =
                     crate::load_attached_workspace(&attached, &attempt).map_err(|e| {

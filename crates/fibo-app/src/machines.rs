@@ -264,6 +264,7 @@ pub struct View {
 
 /// One machine as the window knows it, fed by its own host here (`hosts`).
 pub struct Remote {
+    pub forward_path: Arc<crate::attach::EmbeddedPath>,
     pub view: Arc<Mutex<View>>,
 }
 
@@ -279,6 +280,7 @@ impl Remote {
             pins: None,
         };
         Self {
+            forward_path: Arc::default(),
             view: Arc::new(Mutex::new(view)),
         }
     }
@@ -295,6 +297,7 @@ impl Remote {
             pins: None,
         };
         Self {
+            forward_path: Arc::default(),
             view: Arc::new(Mutex::new(view)),
         }
     }

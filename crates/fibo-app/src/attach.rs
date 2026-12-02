@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 mod paths;
 mod quota;
 mod routes;
-pub use paths::{embedded_root, root};
+pub use paths::{EmbeddedPath, root};
 pub use routes::{Route, round_trip};
 
 /// What a machine says of itself: home, shell, and its id and name.
@@ -510,6 +510,7 @@ fn stop_forward(forward: &Forward) {
     if forward.ways.is_some() {
         routes::wake(&forward.local);
     }
+    paths::clear_embedded(&forward.local, forward.ways.is_some());
 }
 pub fn forget(host: &str) {
     FORWARDS.lock().unwrap().retain(|f| {
