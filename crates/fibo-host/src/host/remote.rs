@@ -298,7 +298,10 @@ impl Supervisor {
         let inner = self.lock();
         let socket = self.root.join("workbench.sock");
         let seen = crate::devices::last_seen(&socket);
-        let devices = crate::devices::load(&socket);
+        let (devices, devices_error) = match crate::devices::load_for_update(&socket) {
+            Ok(devices) => (devices, None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
         RemoteStatus {
             enabled: inner.config.enabled,
             relay: inner.config.relay.clone(),
@@ -313,6 +316,7 @@ impl Supervisor {
             moving_earlier: (inner.config.moving.iter().rev().skip(1))
                 .map(|m| m.relay.clone())
                 .collect(),
+            devices_error,
             devices: devices
                 .into_iter()
                 .map(|d| fibo_core::protocol::RemoteDevice {

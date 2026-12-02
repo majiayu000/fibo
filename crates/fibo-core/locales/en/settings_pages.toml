@@ -247,3 +247,6 @@
 "正在连…" = "Connecting…"
 "保存后后台按新设置重新连接。旧地址保留到设备确认新地址" = "The host reconnects with the new settings. The old address stays available until devices confirm the new one"
 "没连上" = "Not connected"
+
+"{relay}：暂时无法核对设备是否已确认" = "{relay} · Cannot verify device confirmations right now"
+"配对状态未知" = "Pairing status unknown"

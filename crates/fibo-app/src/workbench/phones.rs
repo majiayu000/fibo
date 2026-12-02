@@ -124,7 +124,7 @@ impl Workbench {
     /// The title bar's phone button; absent until phones are on or one is paired.
     pub(super) fn phones_button(&self, cx: &Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
         let r = &self.store.recognition().remote;
-        if !r.enabled && r.devices.is_empty() {
+        if !r.enabled && r.devices.is_empty() && r.devices_error.is_none() {
             return None;
         }
         let online = r.live.online.len();
@@ -543,7 +543,9 @@ impl Workbench {
         if let Some(p) = &self.phones.pairing {
             body = body.child(self.pairing_view(p, cx));
         } else {
-            if r.devices.is_empty() {
+            if let Some(error) = &r.devices_error {
+                body = body.child(label(error.clone()));
+            } else if r.devices.is_empty() {
                 body = body.child(label(t!("还没有配对的手机")));
             }
             for d in &r.devices {

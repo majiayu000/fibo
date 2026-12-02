@@ -37,6 +37,9 @@ pub struct RemoteStatus {
     pub keyed: bool,
     #[serde(default)]
     pub devices: Vec<RemoteDevice>,
+    /// Pairing state could not be read; the device list and migration count are unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub devices_error: Option<String>,
     /// The other relays the machine is on beside `relay`; their keys stay with the host.
     #[serde(default)]
     pub also: Vec<String>,

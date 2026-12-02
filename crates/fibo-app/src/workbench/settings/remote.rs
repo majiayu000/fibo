@@ -83,7 +83,9 @@ impl SettingsView {
                 } else if r.moving.as_deref() == Some(&x.relay)
                     || r.moving_earlier.contains(&x.relay)
                 {
-                    let note = if r.moving_left > 0 {
+                    let note = if r.devices_error.is_some() {
+                        t!("{relay}：暂时无法核对设备是否已确认", relay = x.relay)
+                    } else if r.moving_left > 0 {
                         t!(
                             "{relay}：还有 {n} 台设备未确认新地址，旧地址继续可用",
                             relay = x.relay,
@@ -249,8 +251,14 @@ impl SettingsView {
                 self.row(
                     true,
                     t!("配对的手机"),
-                    t!("在标题栏的手机按钮里配对、断开、改权限或取消配对"),
-                    label(t!("{len} 台", len = r.devices.len())),
+                    r.devices_error
+                        .as_deref()
+                        .unwrap_or_else(|| t!("在标题栏的手机按钮里配对、断开、改权限或取消配对")),
+                    label(if r.devices_error.is_some() {
+                        t!("配对状态未知").into()
+                    } else {
+                        t!("{len} 台", len = r.devices.len())
+                    }),
                 )
                 .into_any_element(),
             );

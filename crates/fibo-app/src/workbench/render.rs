@@ -218,13 +218,8 @@ impl Render for Workbench {
         });
         // Phones are reached from the sidebar's foot (连接手机); once one is paired its
         // button stays up here too, showing who is online.
-        if !collapsed {
-            tail.extend(
-                self.phones_button(cx)
-                    .filter(|_| !self.store.recognition().remote.devices.is_empty())
-                    .map(|b| b.into_any_element()),
-            );
-        } else {
+        let remote = &self.store.recognition().remote;
+        if collapsed || !remote.devices.is_empty() || remote.devices_error.is_some() {
             tail.extend(self.phones_button(cx).map(|b| b.into_any_element()));
         }
         let sidebar = self.cached_sidebar(window, cx);
