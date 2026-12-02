@@ -74,7 +74,7 @@ impl Workbench {
             CloseTarget::Search => self.close_search(cx),
             CloseTarget::Nothing => {}
             CloseTarget::Menu => self.dismiss_top_layer(),
-            CloseTarget::Peek => self.close_peek(cx),
+            CloseTarget::Peek => self.dismiss_peek(cx),
             CloseTarget::Form => {
                 self.close_form();
                 self.nav.pending_focus = true;

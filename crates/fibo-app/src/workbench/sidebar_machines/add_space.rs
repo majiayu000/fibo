@@ -63,7 +63,10 @@ impl Workbench {
         });
         let events = cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
             FieldEvent::Submit => this.submit_machine_space(window, cx),
-            FieldEvent::Cancel => this.cancel_machine_space(cx),
+            FieldEvent::Cancel => {
+                this.cancel_machine_space(cx);
+                this.restore_shown_focus(cx);
+            }
             FieldEvent::ClickOut => {}
         });
         window.focus(&field.focus_handle(cx), cx);
