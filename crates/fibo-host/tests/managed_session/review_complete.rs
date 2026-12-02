@@ -1,7 +1,7 @@
 use super::*;
 use fibo_core::{
     content::now,
-    status::{Status, of},
+    status::{of, Status},
 };
 use std::io::Write;
 
