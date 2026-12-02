@@ -56,6 +56,8 @@ pub struct Store {
     /// This host's refreshes, shared with the menu bar; edits go through its `Held`.
     feed: Feed,
     workspace_pending: bool,
+    /// The status link is back but the workspace has yet to reach its announced revision.
+    reconnecting_workspace: bool,
     retired_instances: HashSet<String>,
     _recognition_connection: RecognitionConnection,
 }
@@ -81,6 +83,7 @@ impl Store {
             host_start_failed: false,
             feed,
             workspace_pending: false,
+            reconnecting_workspace: false,
             retired_instances: HashSet::new(),
             _recognition_connection: recognition_connection,
         }
@@ -99,7 +102,9 @@ impl Store {
     }
     /// A status from the host: the link is up, whatever phase it reports. A host can
     /// say recognition is Interrupted while every connection works; that is not a cut.
-    pub fn set_recognition(&mut self, status: RecognitionStatus) {
+    pub fn set_recognition(&mut self, status: RecognitionStatus, have: u64) {
+        self.reconnecting_workspace =
+            (self.link_down() || self.reconnecting_workspace) && status.workspace_revision > have;
         self.cut_off_at = None;
         self.host_started = false;
         self.host_start_failed = false;
@@ -107,11 +112,11 @@ impl Store {
     }
     /// What the status subscription reported. The last status stays while the link is
     /// down; reconnecting brings a whole new one.
-    pub fn take_link(&mut self, link: StatusLink) {
+    pub fn take_link(&mut self, link: StatusLink, have: u64) {
         match link {
             StatusLink::Status { instance, status } => {
                 if self.observe_instance(&instance) {
-                    self.set_recognition(*status);
+                    self.set_recognition(*status, have);
                 }
             }
             StatusLink::Lost(error) => self.lost_at(error, Instant::now()),
@@ -184,6 +189,9 @@ impl Store {
     pub fn workspace_instance(&self) -> Option<&str> {
         self.instance().filter(|_| !self.workspace_pending)
     }
+    pub fn reconnecting_workspace(&self) -> bool {
+        self.reconnecting_workspace
+    }
     pub fn current_instance(&self, received: Option<&str>) -> bool {
         self.instance().is_none() || self.instance() == received
     }
@@ -192,6 +200,9 @@ impl Store {
             return false;
         }
         self.workspace_pending = false;
+        if revision >= self.recognition.workspace_revision {
+            self.reconnecting_workspace = false;
+        }
         true
     }
     /// The host has published a newer workspace than the one at `revision`.

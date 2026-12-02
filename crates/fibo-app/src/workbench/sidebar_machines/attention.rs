@@ -189,6 +189,79 @@ mod tests {
     }
 
     #[test]
+    fn the_reopened_route_waits_for_its_workspace_before_rejoining_navigation() {
+        use crate::connection::StatusLink;
+        use crate::host::store::Store;
+        use crate::workbench::hosts::embedded_link;
+        use fibo_core::protocol::RecognitionStatus;
+
+        let machines = [
+            route("reconnecting", Some(("host-a", 7)), Status::Waiting),
+            route("stays-online", Some(("host-b", 3)), Status::Review),
+        ];
+        let (tx, _rx) = futures::channel::mpsc::unbounded();
+        let mut store = Store::new("/nonexistent/reconnect-fixture.sock".into(), tx);
+        let status = |revision| StatusLink::Status {
+            instance: "host-a".into(),
+            status: Box::new(RecognitionStatus {
+                workspace_revision: revision,
+                ..RecognitionStatus::default()
+            }),
+        };
+        let publish = |store: &Store| {
+            machines[0].view.lock().unwrap().link = embedded_link(store);
+            RemoteWaiting::from_machines(&machines).routes
+        };
+
+        store.take_link(status(7), 7);
+        assert!(store.accept_workspace(Some("host-a"), 7, 7));
+        assert_eq!(publish(&store), [0, 1]);
+        store.take_link(StatusLink::Lost("SSH stream closed".into()), 7);
+        store.take_link(status(8), 7);
+        assert!(store.follow(8, 7), "status must ask for a newer workspace");
+        assert_eq!(
+            publish(&store),
+            [1],
+            "status landed before the delta. B stays in ⌘J, and old A stays out"
+        );
+
+        store.take_link(status(9), 7);
+        assert!(store.accept_workspace(Some("host-a"), 8, 7));
+        machines[0].view.lock().unwrap().snapshot = Some(("host-a".into(), 8));
+        assert_eq!(
+            publish(&store),
+            [1],
+            "an intermediate reply cannot restore A"
+        );
+
+        assert!(store.accept_workspace(Some("host-a"), 9, 8));
+        {
+            let mut a = machines[0].view.lock().unwrap();
+            a.snapshot = Some(("host-a".into(), 9));
+            a.terminals.clear();
+        }
+        assert_eq!(publish(&store), [0, 1]);
+        assert_eq!(
+            RemoteWaiting::from_machines(&machines).wants,
+            (1, false, false)
+        );
+
+        store.take_link(StatusLink::Lost("SSH stream briefly closed".into()), 9);
+        store.take_link(status(9), 9);
+        assert_eq!(
+            publish(&store),
+            [0, 1],
+            "the held revision is already current"
+        );
+        store.take_link(status(10), 9);
+        assert_eq!(
+            publish(&store),
+            [0, 1],
+            "steady-state updates do not mimic outages"
+        );
+    }
+
+    #[test]
     fn a_reconnection_without_its_workspace_cannot_claim_an_alias_slot() {
         let machines = [
             route("link-up", None, Status::Waiting),

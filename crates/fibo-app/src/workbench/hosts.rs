@@ -46,6 +46,15 @@ fn socket_of(root: &std::path::Path) -> std::path::PathBuf {
     root.join("workbench.sock")
 }
 
+/// The link state shown by the owning window for an embedded workbench.
+pub(super) fn embedded_link(store: &Store) -> Link {
+    match store.cut_off_reason() {
+        Some(why) if store.cut_off() => Link::Offline(why.to_owned()),
+        _ if store.reconnecting_workspace() => Link::Connecting,
+        _ => Link::Online,
+    }
+}
+
 /// Where another machine's workbench opens at.
 #[derive(Clone)]
 pub(super) enum Go {
@@ -317,10 +326,7 @@ impl Workbench {
         let now = fibo_core::content::now();
         let (spaces, _) = fibo_core::remote_cards::spaces(&w.workspace);
         let cards = fibo_core::remote_cards::cards(&w.workspace, w.store.recognition(), now);
-        let link = match w.store.cut_off_reason() {
-            Some(why) if w.store.cut_off() => Link::Offline(why.to_owned()),
-            _ => Link::Online,
-        };
+        let link = embedded_link(&w.store);
         let snapshot = w
             .store
             .workspace_instance()

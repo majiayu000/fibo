@@ -38,7 +38,8 @@ impl Workbench {
                     why: "样例：没有关联对话的终端".into(),
                 },
             );
-            self.store.set_recognition(recognition);
+            self.store
+                .set_recognition(recognition, self.workspace.revision);
         }
         let now = crate::model::time::now();
         // Studio's workspace: a running session of this machine's, with two subagents, and
@@ -84,7 +85,10 @@ impl Workbench {
             .retain(|t, _| t == "dense-unknown");
         let socket = std::env::temp_dir().join("fibo-visual-studio.sock");
         let view = cx.new(|cx| Workbench::embedded(socket, ws.clone(), window, cx));
-        view.update(cx, |w, _| w.store.set_recognition(recognition.clone()));
+        view.update(cx, |w, _| {
+            w.store
+                .set_recognition(recognition.clone(), w.workspace.revision)
+        });
         let spaces = fibo_core::remote_cards::spaces(&ws).0;
         let terminals = fibo_core::remote_cards::cards(&ws, &recognition, now);
         let spec = crate::machines::Spec::new("studio".into());

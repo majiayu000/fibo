@@ -10,15 +10,19 @@ use std::time::Instant;
 fn a_cut_off_link_starts_the_host_once_per_outage() {
     let (tx, _rx) = futures::channel::mpsc::unbounded();
     let mut store = Store::new("/nonexistent/mooring.sock".into(), tx);
-    store.take_link(StatusLink::Lost(
-        "识别状态连接中断：connection refused".into(),
-    ));
+    store.take_link(
+        StatusLink::Lost("识别状态连接中断：connection refused".into()),
+        0,
+    );
     assert!(!store.start_host_once(), "a blip within the grace period");
 
-    store.take_link(StatusLink::Status {
-        instance: "fake".into(),
-        status: Box::default(),
-    });
+    store.take_link(
+        StatusLink::Status {
+            instance: "fake".into(),
+            status: Box::default(),
+        },
+        0,
+    );
     let long_ago = Instant::now() - CUT_OFF_NOTICE;
     store.lost_at("识别状态连接中断：connection refused".into(), long_ago);
     assert!(store.start_host_once(), "cut off, and no host was started");
@@ -34,10 +38,13 @@ fn a_cut_off_link_starts_the_host_once_per_outage() {
     );
 
     // The host answers again: the next outage gets its own start.
-    store.take_link(StatusLink::Status {
-        instance: "fake".into(),
-        status: Box::default(),
-    });
+    store.take_link(
+        StatusLink::Status {
+            instance: "fake".into(),
+            status: Box::default(),
+        },
+        0,
+    );
     assert!(!store.start_failed());
     store.lost_at("识别状态连接中断：broken pipe".into(), long_ago);
     assert!(store.start_host_once(), "a later outage started no host");
@@ -55,14 +62,17 @@ fn a_host_saying_interrupted_is_not_a_cut_link() {
         detail: "日志目录暂不可用，等待重建事件".into(),
         ..RecognitionStatus::default()
     };
-    store.take_link(StatusLink::Status {
-        instance: "fake".into(),
-        status: Box::new(interrupted),
-    });
+    store.take_link(
+        StatusLink::Status {
+            instance: "fake".into(),
+            status: Box::new(interrupted),
+        },
+        0,
+    );
     assert!(!store.link_down(), "a host status is not a cut link");
     assert_eq!(store.recognition().phase, RecognitionPhase::Interrupted);
 
-    store.take_link(StatusLink::Lost("识别状态连接中断：broken pipe".into()));
+    store.take_link(StatusLink::Lost("识别状态连接中断：broken pipe".into()), 0);
     assert!(store.link_down());
     assert_eq!(
         store.cut_off_reason(),
@@ -71,10 +81,13 @@ fn a_host_saying_interrupted_is_not_a_cut_link() {
     // The last status stays on screen while the link is down.
     assert_eq!(store.recognition().phase, RecognitionPhase::Interrupted);
 
-    store.take_link(StatusLink::Status {
-        instance: "fake".into(),
-        status: Box::default(),
-    });
+    store.take_link(
+        StatusLink::Status {
+            instance: "fake".into(),
+            status: Box::default(),
+        },
+        0,
+    );
     assert!(!store.link_down());
 }
 
@@ -113,10 +126,10 @@ fn statuses_during_a_refresh_do_not_queue_another() {
         workspace_revision: revision,
         ..RecognitionStatus::default()
     };
-    store.set_recognition(at(8));
+    store.set_recognition(at(8), 7);
     assert!(store.follow(8, 7));
     assert!(store.begin_sync());
-    store.set_recognition(at(8));
+    store.set_recognition(at(8), 7);
     assert!(
         !store.follow(8, 7),
         "a status during the refresh fetched again"
@@ -124,7 +137,7 @@ fn statuses_during_a_refresh_do_not_queue_another() {
     assert!(!store.end_sync());
     // It landed at 8: nothing more. Had the host moved on, it is behind.
     assert!(!store.behind(8));
-    store.set_recognition(at(9));
+    store.set_recognition(at(9), 8);
     assert!(store.behind(8) && store.follow(9, 8));
 }
 
@@ -140,10 +153,10 @@ fn a_new_instance_accepts_a_restored_revision_and_rejects_a_late_reply() {
         }),
     };
 
-    store.take_link(status("before", 7));
+    store.take_link(status("before", 7), 7);
     assert!(store.accept_workspace(Some("before"), 7, 7));
     assert!(store.begin_sync());
-    store.take_link(status("restored", 2));
+    store.take_link(status("restored", 2), 7);
     assert!(!store.accept_workspace(Some("before"), 8, 7));
     assert!(
         store.end_sync(),
@@ -157,8 +170,8 @@ fn a_new_instance_accepts_a_restored_revision_and_rejects_a_late_reply() {
     assert!(!store.accept_workspace(Some("before"), 9, 2));
     assert!(!store.behind(2));
 
-    store.take_link(StatusLink::Lost("connection closed".into()));
-    store.take_link(status("restored", 2));
+    store.take_link(StatusLink::Lost("connection closed".into()), 2);
+    store.take_link(status("restored", 2), 2);
     assert!(
         !store.follow(2, 2),
         "the same instance retains revision ordering"
