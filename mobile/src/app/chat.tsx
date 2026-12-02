@@ -119,7 +119,25 @@ export default function Chat() {
     Keyboard.dismiss();
     setQueuedOpen({ machine, terminal, target: { session: displayedSession, turn: displayedTurn } });
   }, [scopedControls, displayedSession, displayedTurn, machine, terminal]);
+  const focused = useIsFocused();
   const [picking, setPicking] = useState<(ControlSelection & { kind: ModeKind }) | null>(null);
+  const displayedMode = focused && picking?.machine === machine && picking.terminal === terminal
+    && picking.target.session === displayedSession && picking.target.turn === displayedTurn ? picking : null;
+  const activeMode = useRef<typeof picking>(null);
+  useLayoutEffect(() => {
+    activeMode.current = displayedMode;
+    if (picking && !displayedMode) setPicking(null);
+    return () => { activeMode.current = null; };
+  }, [displayedMode, picking]);
+  function closeMode() {
+    if (!displayedMode || activeMode.current !== displayedMode) return;
+    // A reply can arrive before the dismissal renders.
+    activeMode.current = null;
+    setPicking(null);
+  }
+  function showModeError(message: string) {
+    if (displayedMode && activeMode.current === displayedMode) oops(message);
+  }
   function openMode(kind: ModeKind) {
     if (!displayedSession) return;
     if (!scopedControls) {
@@ -202,7 +220,6 @@ export default function Chat() {
   // New messages: the Agent's words mid-turn raise no event, so ask every two seconds.
   // Only while this screen shows: a tool's page opened over it asks nothing, and the next tick
   // after coming back asks for whatever came meanwhile.
-  const focused = useIsFocused();
   useEffect(() => {
     if (!session || !online || !focused) return;
     let polling = false;
@@ -666,13 +683,14 @@ export default function Chat() {
         />
       )}
       <TerminalSheet visible={term} machine={machine} terminal={terminal} onClose={() => setTerm(false)} />
-      {picking?.machine === machine && picking.terminal === terminal && <ModeSheet
+      {displayedMode && <ModeSheet
           machine={machine}
           terminal={terminal}
-          target={picking.target}
-          kind={picking.kind}
-          effort={picking.kind === 'model' && supports(m, 'effort') && hasEffort(card?.controls)}
-          onClose={() => setPicking(null)}
+          target={displayedMode.target}
+          kind={displayedMode.kind}
+          effort={displayedMode.kind === 'model' && supports(m, 'effort') && hasEffort(card?.controls)}
+          onClose={closeMode}
+          onError={showModeError}
         />}
     </KeyboardSafe>
   );

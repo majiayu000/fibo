@@ -4,13 +4,20 @@
 // menus in the same terminal).
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { oops, switchMode } from '../actions';
+import { switchMode } from '../actions';
 import { type ControlTarget, controlRemote } from '../remote/agentControl';
 import type { ModeOption, ModeOptions } from './modes';
 import { useTheme } from './theme';
 import { tr } from '../i18n';
 
-export function EffortRow({ machine, terminal, target, start }: { machine: string; terminal: string; target: ControlTarget; /** The models have been read: the terminal is free. */ start: boolean }) {
+export function EffortRow({ machine, terminal, target, start, onError }: {
+  machine: string;
+  terminal: string;
+  target: ControlTarget;
+  /** The models have been read: the terminal is free. */
+  start: boolean;
+  onError: (message: string) => void;
+}) {
   const t = useTheme();
   const [got, setGot] = useState<ModeOptions | null>(null);
   const [error, setError] = useState('');
@@ -35,7 +42,7 @@ export function EffortRow({ machine, terminal, target, start }: { machine: strin
         setGot({ ...got, options: got.options.map((x) => ({ ...x, current: x.key === o.key })) });
       }
     } catch (e) {
-      oops((e as Error).message);
+      onError((e as Error).message);
     } finally {
       setBusy('');
     }
