@@ -416,6 +416,17 @@ pub fn config_dir() -> Option<PathBuf> {
     fibo_platform::dirs::config_home().map(|base| base.join("fibo"))
 }
 
+/// Serializes the read/modify/write of the desktop machine list with `fibo remote join`.
+pub fn lock_machine_list(file: &Path) -> std::io::Result<std::fs::File> {
+    let path = file.with_extension("lock");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let lock = fibo_platform::fs::lock_file(&path)?;
+    lock.lock()?;
+    Ok(lock)
+}
+
 /// Registers the declarations in `<config_dir>/agents` and in every plugin that provides
 /// agents (`plugins/<id>/agent.json`, `plugins/<id>/agents/*.json`). Call once, before
 /// any agent is looked up; a process that never calls it knows the built-ins only.

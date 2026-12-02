@@ -242,11 +242,16 @@ impl SettingsView {
                 .path
                 .clone()
                 .unwrap_or_else(|| t!("自动找那台电脑上的 fibo").into());
+            let remove_host = spec.host.clone();
             let remove = secondary(("machine-remove", index), t!("移除")).on_click(cx.listener(
                 move |this, _, _, cx| {
-                    let mut next = this.machines.clone();
-                    next.remove(index);
-                    this.save_machines(next, cx);
+                    this.save_machines(
+                        |list| {
+                            list.retain(|spec| spec.host != remove_host);
+                            Ok(())
+                        },
+                        cx,
+                    );
                 },
             ));
             let control = div()
@@ -287,15 +292,21 @@ impl SettingsView {
                                 if host.is_empty() {
                                     return;
                                 }
-                                if this.machines.iter().any(|m| m.host == host) {
-                                    this.machines_error = Some(t!("{host} 已经加过了", host));
-                                    cx.notify();
-                                    return;
+                                if this.save_machines(
+                                    |list| {
+                                        if list.iter().any(|m| m.host == host) {
+                                            return Err(std::io::Error::other(t!(
+                                                "{host} 已经加过了",
+                                                host
+                                            )));
+                                        }
+                                        list.push(crate::machines::Spec::new(host));
+                                        Ok(())
+                                    },
+                                    cx,
+                                ) {
+                                    this.machine_field.update(cx, |f, _| f.set_text(""));
                                 }
-                                let mut next = this.machines.clone();
-                                next.push(crate::machines::Spec::new(host));
-                                this.machine_field.update(cx, |f, _| f.set_text(""));
-                                this.save_machines(next, cx);
                             })),
                     ),
             )
@@ -325,8 +336,8 @@ impl SettingsView {
                 segment(("machine-route", index * 3 + i), text, only == chosen).on_click(
                     cx.listener(move |this, _, _, cx| {
                         match crate::machines::set_route(&host, only) {
-                            Ok(()) => {
-                                this.machines = crate::machines::load().unwrap_or_default();
+                            Ok(list) => {
+                                this.machines = list;
                                 this.machines_error = None;
                                 cx.emit(SettingsAction::MachinesChanged);
                             }
@@ -339,16 +350,25 @@ impl SettingsView {
         }
         picker
     }
-    fn save_machines(&mut self, next: Vec<crate::machines::Spec>, cx: &mut Context<Self>) {
-        match crate::machines::save_keeping_quiet(&next) {
-            Ok(()) => {
-                self.machines = next;
+    fn save_machines(
+        &mut self,
+        change: impl FnOnce(&mut Vec<crate::machines::Spec>) -> std::io::Result<()>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let saved = match crate::machines::edit_list(change) {
+            Ok(list) => {
+                self.machines = list;
                 self.machines_error = None;
                 cx.emit(SettingsAction::MachinesChanged);
+                true
             }
-            Err(e) => self.machines_error = Some(t!("没存上：{e}", e)),
-        }
+            Err(e) => {
+                self.machines_error = Some(t!("没存上：{e}", e));
+                false
+            }
+        };
         cx.notify();
+        saved
     }
 }
 

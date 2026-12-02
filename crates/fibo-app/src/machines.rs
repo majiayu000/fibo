@@ -177,68 +177,51 @@ fn load_from(file: &std::path::Path) -> io::Result<Vec<Spec>> {
     })
 }
 
-pub fn save(specs: &[Spec]) -> io::Result<()> {
-    save_to(
+/// A machine setting acts on the list on disk, joined under the same lock as the CLI.
+pub fn edit_list(change: impl FnOnce(&mut Vec<Spec>) -> io::Result<()>) -> io::Result<Vec<Spec>> {
+    edit_list_at(
         &file().ok_or_else(|| io::Error::other(t!("找不到配置目录")))?,
-        specs,
+        change,
     )
 }
 
-fn save_to(f: &std::path::Path, specs: &[Spec]) -> io::Result<()> {
-    if let Some(dir) = f.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    fibo_platform::fs::write_atomic(
-        f,
-        &serde_json::to_vec_pretty(specs).map_err(io::Error::other)?,
-    )
+fn edit_list_at(
+    file: &std::path::Path,
+    change: impl FnOnce(&mut Vec<Spec>) -> io::Result<()>,
+) -> io::Result<Vec<Spec>> {
+    let _lock = fibo_core::agent::lock_machine_list(file)?;
+    let mut specs = load_from(file)?;
+    change(&mut specs)?;
+    fibo_platform::fs::write_atomic(file, &serde_json::to_vec_pretty(&specs)?)?;
+    Ok(specs)
 }
 
-/// `specs` with `host` quiet or not; `None` when it is not among them, so a file that could
-/// not be read is never written back empty.
-fn with_quiet(mut specs: Vec<Spec>, host: &str, quiet: bool) -> Option<Vec<Spec>> {
-    specs.iter_mut().find(|s| s.host == host)?.quiet = quiet;
-    Some(specs)
+fn spec_of<'a>(specs: &'a mut [Spec], host: &str) -> io::Result<&'a mut Spec> {
+    specs
+        .iter_mut()
+        .find(|s| s.host == host)
+        .ok_or_else(|| io::Error::other(t!("设置里没有 {host} 这台电脑", host)))
 }
+
 /// Sets 先不管 on what the file holds now, leaving everything else in it alone.
 pub fn set_quiet(host: &str, quiet: bool) -> io::Result<()> {
-    let specs = with_quiet(load()?, host, quiet)
-        .ok_or_else(|| io::Error::other(t!("设置里没有 {host} 这台电脑", host)))?;
-    save(&specs)
-}
-/// `next` with what `saved` says about 先不管 and the way there: a list held since before the
-/// switch or `fibo remote join` does not undo it.
-fn keep_quiet(mut next: Vec<Spec>, saved: &[Spec]) -> Vec<Spec> {
-    for spec in &mut next {
-        if let Some(s) = saved.iter().find(|s| s.host == spec.host) {
-            spec.quiet = s.quiet;
-            spec.via = s.via;
-            spec.auto = s.auto;
-        }
-    }
-    next
-}
-/// 路线 in settings: both ways (`None`), or only `via`; everything else the file says stays.
-pub fn set_route(host: &str, only: Option<Via>) -> io::Result<()> {
-    let mut specs = load()?;
-    let spec = (specs.iter_mut().find(|s| s.host == host))
-        .ok_or_else(|| io::Error::other(t!("设置里没有 {host} 这台电脑", host)))?;
-    match only {
-        Some(via) => (spec.via, spec.auto) = (via, false),
-        None => spec.auto = true,
-    }
-    save(&specs)
-}
-/// Saves the list settings edits, which adds and removes machines and nothing else.
-pub fn save_keeping_quiet(next: &[Spec]) -> io::Result<()> {
-    save_keeping_quiet_to(
-        &file().ok_or_else(|| io::Error::other(t!("找不到配置目录")))?,
-        next,
-    )
+    edit_list(|specs| {
+        spec_of(specs, host)?.quiet = quiet;
+        Ok(())
+    })
+    .map(drop)
 }
 
-fn save_keeping_quiet_to(file: &std::path::Path, next: &[Spec]) -> io::Result<()> {
-    save_to(file, &keep_quiet(next.to_vec(), &load_from(file)?))
+/// 路线 in settings: both ways (`None`), or only `via`; everything else the file says stays.
+pub fn set_route(host: &str, only: Option<Via>) -> io::Result<Vec<Spec>> {
+    edit_list(|specs| {
+        let spec = spec_of(specs, host)?;
+        match only {
+            Some(via) => (spec.via, spec.auto) = (via, false),
+            None => spec.auto = true,
+        }
+        Ok(())
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -362,57 +345,43 @@ mod tests {
     }
     #[test]
     fn quiet_goes_both_ways_and_touches_one_machine() {
-        let specs = vec![spec("apple", false), spec("pear", false)];
-        let quiet = with_quiet(specs, "apple", true).unwrap();
-        assert!(quiet[0].quiet && !quiet[1].quiet);
-        let back = with_quiet(quiet, "apple", false).unwrap();
-        assert!(!back[0].quiet && !back[1].quiet);
+        let mut specs = vec![spec("apple", false), spec("pear", false)];
+        spec_of(&mut specs, "apple").unwrap().quiet = true;
+        assert!(specs[0].quiet && !specs[1].quiet);
+        spec_of(&mut specs, "apple").unwrap().quiet = false;
+        assert!(specs.iter().all(|s| !s.quiet));
+        assert!(spec_of(&mut specs, "unknown").is_err());
     }
+
     #[test]
-    fn an_unreadable_file_is_never_written_back_empty() {
-        assert_eq!(with_quiet(Vec::new(), "apple", true), None);
-    }
-    #[test]
-    fn settings_saving_its_list_keeps_a_machine_on_the_relay() {
-        let saved: Vec<Spec> = serde_json::from_str(r#"[{"host":"apple","via":"relay"}]"#).unwrap();
-        assert_eq!(saved[0].via, Via::Relay);
-        let next = keep_quiet(vec![spec("apple", false), spec("mac2", false)], &saved);
-        assert_eq!(next[0].via, Via::Relay);
-        assert_eq!(next[1].via, Via::Ssh);
-        let text = serde_json::to_string(&next).unwrap();
-        assert_eq!(text.matches("via").count(), 1, "ssh is not written: {text}");
-    }
-    #[test]
-    fn both_ways_are_a_field_an_older_build_skips_and_settings_keep() {
-        let text = r#"[{"host":"apple","auto":true}]"#;
-        // What a build from before `auto` reads: the same fields, no `auto`.
-        #[derive(serde::Deserialize)]
-        struct Older {
-            host: String,
-            #[serde(default)]
-            via: Via,
-        }
-        let older: Vec<Older> = serde_json::from_str(text).unwrap();
-        assert_eq!((older[0].host.as_str(), older[0].via), ("apple", Via::Ssh));
-        let saved: Vec<Spec> = serde_json::from_str(text).unwrap();
-        assert!(saved[0].auto);
-        let next = keep_quiet(vec![spec("apple", false), spec("mac2", false)], &saved);
-        assert!(next[0].auto && !next[1].auto);
-        let written = serde_json::to_string(&next).unwrap();
+    fn settings_change_only_the_target_even_after_another_process_writes() {
+        let root = std::env::temp_dir().join(format!("fibo-machine-edits-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("machines.json");
+        std::fs::write(&file, r#"[{"host":"apple"},{"host":"already-removed"}]"#).unwrap();
+        let settings = load_from(&file).unwrap();
+        let remove = &settings[0].host;
+        std::fs::write(
+            &file,
+            r#"[{"host":"apple","auto":true},{"host":"from-cli","via":"relay","quiet":true}]"#,
+        )
+        .unwrap();
+        edit_list_at(&file, |specs| {
+            specs.retain(|spec| &spec.host != remove);
+            specs.push(spec("from-settings", false));
+            Ok(())
+        })
+        .unwrap();
+        let saved = load_from(&file).unwrap();
         assert_eq!(
-            written.matches("auto").count(),
-            1,
-            "off is not written: {written}"
+            saved.iter().map(|s| s.host.as_str()).collect::<Vec<_>>(),
+            ["from-cli", "from-settings"]
         );
+        assert_eq!(saved[0].via, Via::Relay);
+        assert!(saved[0].quiet);
+        std::fs::remove_dir_all(root).unwrap();
     }
-    #[test]
-    fn settings_adding_a_machine_does_not_undo_quiet() {
-        let stale = vec![spec("apple", false), spec("pear", false)];
-        let saved = [spec("apple", true)];
-        let next = keep_quiet(stale, &saved);
-        assert!(next[0].quiet, "the list settings held undid 先不管");
-        assert!(!next[1].quiet);
-    }
+
     #[test]
     fn invalid_machine_config_is_not_overwritten_by_settings() {
         let root = std::env::temp_dir().join(format!(
@@ -426,22 +395,25 @@ mod tests {
         let file = root.join("machines.json");
         let invalid = br#"[{"host":"apple"}, broken]"#;
         std::fs::write(&file, invalid).unwrap();
-        let next = vec![spec("new-machine", false)];
+        let new = |list: &mut Vec<Spec>| {
+            list.push(spec("new-machine", false));
+            Ok(())
+        };
         assert_eq!(
             load_from(&file).unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
-        assert!(save_keeping_quiet_to(&file, &next).is_err());
+        assert!(edit_list_at(&file, new).is_err());
         assert_eq!(std::fs::read(&file).unwrap(), invalid);
         // An unreadable path is not an initial empty configuration either.
         assert!(load_from(&root).is_err());
-        assert!(save_keeping_quiet_to(&root, &next).is_err());
+        assert!(edit_list_at(&root, new).is_err());
         assert!(root.is_dir());
         // A genuinely absent file remains a supported first-run case.
         let missing = root.join("new/machines.json");
         assert!(load_from(&missing).unwrap().is_empty());
-        save_keeping_quiet_to(&missing, &next).unwrap();
-        assert_eq!(load_from(&missing).unwrap(), next);
+        edit_list_at(&missing, new).unwrap();
+        assert_eq!(load_from(&missing).unwrap(), [spec("new-machine", false)]);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
