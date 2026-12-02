@@ -2,15 +2,45 @@
 use super::*;
 use fibo_core::protocol::RemoteState;
 
+pub(super) struct BackupRelayFields {
+    address: Entity<Field>,
+    key: Entity<Field>,
+}
+
+impl BackupRelayFields {
+    fn new(saved: &str, cx: &mut Context<SettingsView>) -> Self {
+        let address = cx.new(|cx| {
+            Field::new(t!("备用中继"), saved, cx)
+                .compact()
+                .placeholder(t!("可不填"))
+        });
+        let key = cx.new(|cx| {
+            Field::new(t!("备用中继的密钥"), "", cx)
+                .compact()
+                .placeholder(t!("可不填"))
+        });
+        cx.observe(&address, |_, _, cx| cx.notify()).detach();
+        cx.observe(&key, |_, _, cx| cx.notify()).detach();
+        Self { address, key }
+    }
+}
+
 impl SettingsView {
+    fn backup_relay(&self) -> &BackupRelayFields {
+        self.backup_relay
+            .as_ref()
+            .expect("backup relay fields are initialized when the phone page is rendered")
+    }
+
     /// The key as typed: None leaves the saved one.
     fn typed_key(&self, cx: &gpui::App) -> Option<String> {
         Some(self.relay_key.read(cx).text.trim().to_owned()).filter(|k| !k.is_empty())
     }
     /// 备用中继 as typed and its key; the key empty keeps the saved one.
     fn typed_also(&self, cx: &gpui::App) -> (String, Option<String>) {
-        let key = self.also_key.read(cx).text.trim().to_owned();
-        let relay = self.also.read(cx).text.trim().to_owned();
+        let backup = self.backup_relay();
+        let key = backup.key.read(cx).text.trim().to_owned();
+        let relay = backup.address.read(cx).text.trim().to_owned();
         (relay, Some(key).filter(|k| !k.is_empty()))
     }
     /// What changes about 备用中继: None when nothing does, empty to remove it.
@@ -95,7 +125,7 @@ impl SettingsView {
         self.remote_error = None;
         let key = self.typed_key(cx);
         let also = self.also_change(cx);
-        for field in [&self.relay_key, &self.also_key] {
+        for field in [&self.relay_key, &self.backup_relay().key] {
             field.update(cx, |f, cx| {
                 f.set_text("");
                 cx.notify();
@@ -108,8 +138,12 @@ impl SettingsView {
             also,
         });
     }
-    pub(super) fn phones_page(&self, cx: &Context<Self>) -> gpui::Div {
+    pub(super) fn phones_page(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let r = &self.remote;
+        self.backup_relay.get_or_insert_with(|| {
+            BackupRelayFields::new(r.also.first().map_or("", String::as_str), cx)
+        });
+        let backup = self.backup_relay();
         let mut link = Vec::new();
         if self.shows(Page::Phones, t!("让手机连过来"), cx) {
             link.push(
@@ -154,7 +188,7 @@ impl SettingsView {
                     false,
                     t!("备用中继"),
                     t!("可不填。填了以后电脑同时挂在两台中继上，手机走先连通的那台，一台断了另一台照常；清空就去掉"),
-                    field(&self.also),
+                    field(&backup.address),
                 )
                 .into_any_element(),
             );
@@ -167,7 +201,7 @@ impl SettingsView {
                     } else {
                         t!("中继要求注册密钥时才填")
                     },
-                    field(&self.also_key),
+                    field(&backup.key),
                 )
                 .into_any_element(),
             );
