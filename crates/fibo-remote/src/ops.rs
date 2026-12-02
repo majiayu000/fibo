@@ -19,6 +19,7 @@ pub const OPS: &[&str] = &[
     "answer",
     "ask",
     "trust",
+    "update",
     "chat",
     "events",
     "watch",

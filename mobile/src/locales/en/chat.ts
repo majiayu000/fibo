@@ -34,6 +34,8 @@ export const chat: Record<string, Entry> = {
     'A menu is open: this text will go into it and Return will pick the highlighted item. To send it anyway, tap Send again',
   'Agent 还没开始对话；它要是在终端里问你什么，在这里答': 'The Agent hasn’t started a conversation yet. If it asks you something in the terminal, answer here',
   不信任: 'Don’t trust',
+  跳过这次: 'Skip this time',
+  现在更新: 'Update now',
   '这台手机的权限不够，到电脑上回答。': 'This phone doesn’t have the access for this. Answer on the computer.',
 
   // Sending while it works

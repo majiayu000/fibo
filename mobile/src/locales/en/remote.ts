@@ -5,6 +5,9 @@ const plural = (n: unknown, one: string, many: string) => (Number(n) === 1 ? one
 export const remote: Record<string, Entry> = {
   // src/ui/parse.ts
   '{agent} 问：信任这个文件夹吗？': '{agent} asks: trust this folder?',
+  '{agent} 问：要不要先更新？': '{agent} asks: update first?',
+  '跳过只是这次不更新，它接着启动。更新会在电脑上运行它自带的安装命令。':
+    'Skipping only skips this time, and it starts as usual. Updating runs its own install command on the computer.',
   '信任后，它能读、改、运行这个文件夹里的文件。这个决定会记在电脑上。不信任的话，它不会在这里工作。':
     'Once trusted, it can read, change and run the files in this folder. The choice is saved on the computer. If you don’t trust it, it won’t work here.',
   '更早的消息没有读进来：电脑第一次看到这段对话时，只读了日志的最后一段。':

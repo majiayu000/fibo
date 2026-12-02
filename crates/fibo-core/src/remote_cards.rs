@@ -116,6 +116,13 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
             question: p.question.clone(),
             folder: p.folder.clone(),
         }),
+        // Before any conversation, with no folder to trust first. `note` still says it for
+        // phones from before they could answer it.
+        update: (seen.terminal_update.get(&t.id))
+            .filter(|_| trust.is_none() && unbound.is_some())
+            .map(|p| rp::UpdateAsk {
+                question: p.question.clone(),
+            }),
         column: session
             .and_then(|s| status_group::column(w, s, now))
             .map(|c| c.key().to_owned()),
@@ -245,5 +252,48 @@ mod tests {
         let blocked = card(&seen);
         assert_eq!(blocked.phase, rp::Phase::Waiting);
         assert_eq!(blocked.status.as_deref(), Some("waiting"));
+    }
+
+    /// Codex's 「Update available」 before any conversation reaches the phone as something
+    /// to answer, with the line older phones show; a folder to trust comes first.
+    #[test]
+    fn an_update_picker_reaches_the_phone_to_answer() {
+        let mut w = crate::sample::every_state();
+        let id = "pty-codex".to_owned();
+        w.terminals.push(Terminal {
+            id: id.clone(),
+            space: "space".into(),
+            argv: vec!["codex".into()],
+            cwd: "/project".into(),
+            pid: None,
+            state: ProcessState::Running,
+            exit_code: None,
+            error: None,
+        });
+        let mut seen = RecognitionStatus::default();
+        seen.terminal_update.insert(
+            id.clone(),
+            crate::protocol::UpdatePrompt {
+                agent: crate::agent::Agent::Codex,
+                question: "Update available · 0.169.0 → 0.172.0".into(),
+            },
+        );
+        let t = w.terminals.iter().find(|t| t.id == id).unwrap().clone();
+        let c = card(&w, &seen, &t, crate::content::now());
+        assert_eq!(
+            c.update.map(|u| u.question).as_deref(),
+            Some("Update available · 0.169.0 → 0.172.0")
+        );
+        assert!(c.note.is_some_and(|n| n.contains("Codex")));
+        seen.terminal_trust.insert(
+            id.clone(),
+            crate::protocol::TrustPrompt {
+                agent: crate::agent::Agent::Codex,
+                question: "Trust this folder?".into(),
+                folder: "/project".into(),
+            },
+        );
+        let c = card(&w, &seen, &t, crate::content::now());
+        assert!(c.update.is_none() && c.trust.is_some(), "the folder first");
     }
 }

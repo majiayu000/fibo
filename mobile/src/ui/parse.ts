@@ -49,6 +49,12 @@ export const trustWords = (agent: string) => ({
   means: tr('信任后，它能读、改、运行这个文件夹里的文件。这个决定会记在电脑上。不信任的话，它不会在这里工作。'),
 });
 
+/** What an Agent asking to update itself says, in the person's words. */
+export const updateWords = (agent: string) => ({
+  ask: tr('{agent} 问：要不要先更新？', { agent: agent || 'Agent' }),
+  means: tr('跳过只是这次不更新，它接着启动。更新会在电脑上运行它自带的安装命令。'),
+});
+
 /** What a conversation read only from its log's end says about what is missing. */
 export const partialWords = (messages: number) =>
   messages

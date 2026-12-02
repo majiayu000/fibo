@@ -93,6 +93,15 @@ export async function answerTrust(machine: string, card: Card, trust: boolean) {
   });
 }
 
+/** Updates the Agent now or skips it this time; the machine presses the key while it still asks. */
+export async function answerUpdate(machine: string, card: Card, update: boolean) {
+  if (!card.update) return;
+  return answerOnce(machine, card.id, async () => {
+    await write(machine, 'update', { terminal: card.id, update });
+    setTimeout(() => refresh(machine), 300);
+  });
+}
+
 /**
  * Picks a model or permission mode the computer offered; it presses the keys and says what the CLI
  * shows then. The one that stops asking goes through a second confirmation first, and

@@ -26,6 +26,14 @@ pub struct Ask {
     pub always: Option<String>,
 }
 
+/// An Agent asking whether to update itself before it does anything (Codex's
+/// 「Update available」).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateAsk {
+    /// Its words: the versions from and to.
+    pub question: String,
+}
+
 /// An Agent asking to be trusted with a folder before it does anything.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustAsk {

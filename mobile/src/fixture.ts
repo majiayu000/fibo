@@ -59,7 +59,7 @@ const PROMO_SPACES: Record<string, { id: string; name: string; cwd: string }[]> 
   ],
 };
 
-const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'ask', 'trust', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome'];
+const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome'];
 
 const card = (o: Record<string, unknown>) => ({
   space: 's-mooring',
@@ -227,7 +227,7 @@ const driver: { cards?: Record<string, unknown>[]; answers: unknown[]; asks?: Re
 
 function remote(machine: string) {
   const answer = (op: string, f: Record<string, unknown>): unknown => {
-    if (op === 'answer' || op === 'trust') driver.answers.push({ op, ...f });
+    if (op === 'answer' || op === 'trust' || op === 'update') driver.answers.push({ op, ...f });
     if (op === 'ask' && driver.asks) return driver.asks;
     if (op === 'list' && driver.cards && machine === 'mac1') {
       return { machine: { id: machine, name: 'Mac1' }, spaces: [{ id: 's-mooring', name: 'mooring', cwd: '/Users/demo/code/mooring' }], terminals: driver.cards };

@@ -34,8 +34,10 @@ impl Role {
         match op {
             // `dirs` shows the machine's folders, so it is no read for a lesser role.
             "send" | "keys" | "input" | "resize" | "open" | "end" | "outcome" | "dirs"
-            | "mkdir" | "stop" | "lastsession" | "addspace" | "spacequiet" | "trust" | "modes"
-            | "setmode" | "todoadd" | "todooutcome" | "image" | "sendnow" => self == Self::Full,
+            | "mkdir" | "stop" | "lastsession" | "addspace" | "spacequiet" | "trust" | "update"
+            | "modes" | "setmode" | "todoadd" | "todooutcome" | "image" | "sendnow" => {
+                self == Self::Full
+            }
             // A file's whole text, though only in a conversation's folder: as `diff`'s patches.
             "file" => self == Self::Full,
             // Words `hello` lists to say what an op also takes: each goes with its op.
@@ -66,6 +68,7 @@ pub fn acts(op: &str) -> bool {
             | "addspace"
             | "spacequiet"
             | "trust"
+            | "update"
             | "setmode"
             | "todoadd"
             | "todooutcome"
@@ -120,6 +123,7 @@ mod tests {
             "addspace",
             "spacequiet",
             "trust",
+            "update",
             "todoadd",
             "todooutcome",
             "image",
