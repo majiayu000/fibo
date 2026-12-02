@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import { tk, tr } from '../i18n';
-import { forgetMachine, loadMachines, machineId, saveMachine } from '../store/machines';
+import { forgetMachine, loadMachines, machineId, saveMachine, saveMachineRelays } from '../store/machines';
 import { forgetQuota } from '../store/quota';
 import { type CardsReply, patch, refreshWait } from './cards';
 import { HEARTBEAT_MS, Remote, type RemoteError } from './client';
@@ -345,7 +345,7 @@ function learnRelays(id: string, relays: unknown) {
   if (JSON.stringify(alts) === JSON.stringify(m.link.alts ?? [])) return;
   const link = { ...m.link, alts };
   set(id, { link });
-  void saveMachine(link).catch(() => undefined);
+  void saveMachineRelays(link).catch(() => undefined);
 }
 
 /** The heartbeat, timed: the phone's own measure of the link's latency. */

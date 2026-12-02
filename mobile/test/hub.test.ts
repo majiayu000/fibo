@@ -21,6 +21,7 @@ const saved: any[] = [];
 mock.module('../src/store/machines', () => ({
   loadMachines: async () => [],
   saveMachine: async (l: any) => { saved.push(l); },
+  saveMachineRelays: async (l: any) => { saved.push(l); },
   forgetMachine: async () => { if (forgetFailure) throw new Error('Keychain delete failed'); },
   machineId: (l: any) => l.machine,
 }));

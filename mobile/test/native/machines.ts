@@ -31,8 +31,22 @@ await Promise.all([
   machines.saveMachine({ ...other, machine: 'third', name: 'Third' }),
 ]);
 const afterForget = (await machines.loadMachines()).map(m => [m.machine, m.name]);
+const freshPairing = { ...other, device: 'new-phone' };
+await Promise.all([
+  machines.saveMachine(freshPairing),
+  machines.saveMachineRelays({ ...other, alts: ['wss://obsolete.test'] }),
+]);
+const fresh = (await machines.loadMachines()).find(m => m.machine === other.machine)!;
+await machines.saveMachineRelays({ ...freshPairing, alts: ['wss://second.test'] });
+const learned = (await machines.loadMachines()).find(m => m.machine === other.machine)!.alts;
+await Promise.all([
+  machines.forgetMachine(other.machine),
+  machines.saveMachineRelays({ ...freshPairing, alts: ['wss://late.test'] }),
+]);
+const afterLateHello = (await machines.loadMachines()).map(m => m.machine);
 const result = JSON.stringify({
-  ...broken, paired, afterForget, finalIndex: JSON.parse(saved.get('mooring.machines')!),
+  ...broken, paired, afterForget, freshDevice: fresh.device, learned, afterLateHello,
+  finalIndex: JSON.parse(saved.get('mooring.machines')!),
 });
 if (process.argv[2]) await Bun.write(process.argv[2], result);
 else console.log(result);

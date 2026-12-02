@@ -64,7 +64,8 @@ test('machine storage rejects a broken index and serializes pairing and forgetti
     });
     expect(JSON.parse(readFileSync(output, 'utf8'))).toEqual({
       saveRejected: true, forgetRejected: true, writes: 0, deletes: 0, index: '{broken', machine: 'kept',
-      paired: ['stored', 'other'], afterForget: [['other', 'Updated'], ['third', 'Third']], finalIndex: ['other', 'third'],
+      paired: ['stored', 'other'], afterForget: [['other', 'Updated'], ['third', 'Third']], freshDevice: 'new-phone',
+      learned: ['wss://second.test'], afterLateHello: ['third'], finalIndex: ['third'],
     });
   } finally {
     rmSync(output, { force: true });
