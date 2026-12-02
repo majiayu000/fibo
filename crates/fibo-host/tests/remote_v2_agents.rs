@@ -4,7 +4,7 @@
 mod common;
 use common::*;
 use fibo_core::{model::*, protocol::*};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -163,12 +163,11 @@ fn remote_stop_interrupts_a_working_agent_and_refuses_anything_else() {
     r.ok(request.clone());
     h.wait_screen("busy", "INTERRUPTED");
     // The Agent survives an interrupt: the terminal still runs.
-    assert!(
-        h.workspace()
-            .terminals
-            .iter()
-            .any(|t| t.id == "busy" && t.state == ProcessState::Running)
-    );
+    assert!(h
+        .workspace()
+        .terminals
+        .iter()
+        .any(|t| t.id == "busy" && t.state == ProcessState::Running));
     let until = Instant::now() + Duration::from_secs(30);
     while phase(&mut r) == "working" {
         assert!(Instant::now() < until, "the ended turn never showed");
@@ -497,13 +496,11 @@ fn remote_chat_tools_sum_what_the_agent_did_before_each_message() {
     );
     assert_eq!(one["messages"][0]["tools"], m[2]["tools"]);
     let bare = r.ok(json!({ "op": "chat", "terminal": "chat" }));
-    assert!(
-        bare["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|m| m.get("tools").is_none())
-    );
+    assert!(bare["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m.get("tools").is_none()));
 
     // The folder picker counts this live conversation where it works.
     let dirs = r.ok(json!({ "op": "dirs", "path": h.root.to_string_lossy() }));

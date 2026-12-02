@@ -186,7 +186,7 @@ impl std::error::Error for NotTyped {}
 /// Inspect the current screen under the same locks used to write the message.
 /// The second call catches an approval appearing while the paste is being handled.
 fn message_allowed(host: &Host, live: &live::Live, id: &str) -> io::Result<()> {
-    use crate::screen_lines::{OpenMenu, open_menu_at_bottom};
+    use crate::screen_lines::{open_menu_at_bottom, OpenMenu};
     let tail = live.vt.tail_text(usize::from(live.rows))?;
     // An open menu counts even when no rule read its question: a narrow pane once wrapped
     // Codex's question, and the message's Enter approved a command (11-17 walk).

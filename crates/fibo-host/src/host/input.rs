@@ -6,7 +6,7 @@
 //! after five seconds, with a paste cut in the middle. Here one thread per terminal types, in
 //! the order asked, and whoever asked waits with no lock held.
 use std::io;
-use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::Instant;
 
 use super::lock;

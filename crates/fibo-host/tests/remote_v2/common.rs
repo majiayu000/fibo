@@ -4,7 +4,7 @@
 #[path = "../support/tied.rs"]
 pub mod tied;
 use fibo_core::{model::*, protocol::*};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};

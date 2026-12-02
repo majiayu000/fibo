@@ -5,7 +5,7 @@
 mod common;
 use common::*;
 use fibo_core::model::shell_quote;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
 const FAKE: &str = include_str!("remote_modes_fake.py");

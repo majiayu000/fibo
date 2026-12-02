@@ -7,7 +7,7 @@ use super::{named, named_id, ok_reply, text};
 use crate::control;
 use fibo_core::{agent::Agent, model::*, protocol::*, status};
 use fibo_platform::shell;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::io;
 use std::path::Path;
 

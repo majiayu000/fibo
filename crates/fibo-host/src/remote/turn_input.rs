@@ -69,7 +69,7 @@ pub(super) fn send_now(socket: &Path, request: &Value, client: Option<&str>) -> 
 mod tests {
     use super::*;
     use fibo_core::agent::Agent;
-    use fibo_host::{TurnKeys, agent_adapter};
+    use fibo_host::{agent_adapter, TurnKeys};
     use serde_json::json;
 
     #[test]

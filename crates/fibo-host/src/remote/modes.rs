@@ -4,7 +4,7 @@ use super::{named, text};
 use fibo_core::modes::{ModeKind, ModeReply};
 use fibo_core::protocol::*;
 use fibo_remote::protocol as rp;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::io;
 use std::path::Path;
 
