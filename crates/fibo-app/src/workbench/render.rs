@@ -18,6 +18,10 @@ pub(super) use tabs::hidden_tabs;
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Settings can change another connection while a hosted workbench is in front.
+        if std::mem::take(&mut self.hosts.reach_again) {
+            self.reach_hosts(window, cx);
+        }
         // Another machine's spaces picked: its own workbench beside this window's sidebar.
         if let Some(view) = self.hosted_view() {
             return self.hosted_frame(view, window, cx);

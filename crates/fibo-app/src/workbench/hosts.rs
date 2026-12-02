@@ -560,9 +560,6 @@ impl Workbench {
     }
     /// Each frame: goes where it was asked to while it was not drawn.
     pub(super) fn settle_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.hosts.reach_again) {
-            self.reach_hosts(window, cx);
-        }
         // Drawn for the first time, or again after another was: the shown tab's panes are
         // made now, and its machine's hooks read as a window coming to the front reads them.
         if self.undrawn() {
