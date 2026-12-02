@@ -149,6 +149,15 @@ jobs:
       - name: Cargo test
         run: sh ci-test.sh
 
+      # The window's GPUI tests (#[gpui::test]) need visual-test, which ci-test.sh leaves off,
+      # so the clippy step above only compiled them (#613). They check that keys in the search
+      # field stay out of the terminal and that a local port opens only with Option.
+      # Fixtures assert Chinese messages, as in ci-test.sh.
+      - name: Window GPUI tests (visual-test)
+        env:
+          MOORING_LANG: zh
+        run: cargo test -p fibo-app --features visual-test --bin fibo-app
+
       # Keep the pointer/refresh/save regression inside the required check, not only
       # the optional performance job. Compilation alone does not exercise its events.
       - name: Native split resize and tab geometry regressions
