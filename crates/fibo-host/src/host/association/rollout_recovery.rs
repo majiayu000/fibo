@@ -21,14 +21,14 @@ pub(super) fn restore(
         if panes.is_empty() {
             return Ok(());
         }
-        let paths = host
-            .workspace
-            .agent_sessions
-            .iter()
-            .filter(|s| s.current)
-            .map(|s| s.transcript.clone())
-            .collect::<HashSet<_>>();
-        (panes, paths)
+        let mut bound = HashMap::<_, Vec<_>>::new();
+        for session in host.workspace.agent_sessions.iter().filter(|s| s.current) {
+            bound
+                .entry(session.runtime)
+                .or_default()
+                .push(session.cli_session_id.clone());
+        }
+        (panes, bound)
     };
     let mut directories = HashMap::<_, Vec<_>>::new();
     for (pid, _, runtime) in &panes {
@@ -41,7 +41,8 @@ pub(super) fn restore(
     }
     let mut recovered = vec![];
     for (runtime, dirs) in directories {
-        recovered.extend(read_logs(index, runtime, &dirs, &bound)?);
+        let bound_ids = bound.get(&runtime).map(Vec::as_slice).unwrap_or_default();
+        recovered.extend(read_logs(index, runtime, &dirs, bound_ids)?);
     }
     if recovered.is_empty() {
         return Ok(());
@@ -59,19 +60,18 @@ fn read_logs(
     index: &mut crate::log_index::Index,
     runtime: Agent,
     directories: &[(String, u64)],
-    bound: &HashSet<String>,
+    bound_ids: &[String],
 ) -> io::Result<Vec<Transcript>> {
     let Some((_, root)) = index.roots.iter().find(|(agent, _)| *agent == runtime) else {
         return Ok(vec![]);
     };
-    let paths = crate::agents::adapter(runtime).live_rollouts(root, directories);
+    let paths = crate::agents::adapter(runtime).live_rollouts(root, directories, bound_ids);
     let mut recovered = vec![];
     for path in paths {
         let Ok(path) = normalized(&path) else {
             continue;
         };
-        if index.runtime(&path) != Some(runtime) || bound.contains(path.to_string_lossy().as_ref())
-        {
+        if index.runtime(&path) != Some(runtime) {
             continue;
         }
         if let Some(t) = index.update(runtime, &path, true)? {
@@ -106,27 +106,40 @@ mod tests {
             {"type":"input_image","image_url":format!("data:image/png;base64,{}", "A".repeat(195*1024))},
             {"type":"input_text","text":prompt}
         ]}});
-        let data = format!("{header}\n{context}\n{ask}\n");
+        // More than one backfill page of assistant output follows the unread image.
+        let output = serde_json::json!({"timestamp":now,"type":"response_item","padding":"X".repeat(120*1024),"payload":{
+            "type":"message","role":"assistant","content":[{"type":"output_text","text":"进展"}]
+        }});
+        let data = format!(
+            "{header}\n{context}\n{ask}\n{}",
+            format!("{output}\n").repeat(80)
+        );
         std::fs::write(&log, &data).unwrap();
-        std::fs::write(&outside, &data).unwrap();
+        std::fs::write(&outside, format!("{header}\n")).unwrap();
         let state = rusqlite::Connection::open(root.join("state_5.sqlite")).unwrap();
         state
-        .execute_batch("CREATE TABLE threads (rollout_path TEXT, cwd TEXT, updated_at INTEGER, archived INTEGER, source TEXT)")
-        .unwrap();
-        for (file, cwd, updated) in [(&log, "/project", now), (&outside, "/project", now)] {
+            .execute_batch("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, cwd TEXT, updated_at INTEGER, archived INTEGER, source TEXT)")
+            .unwrap();
+        let insert = |id: &str, file: &std::path::Path, updated: u64| {
             state
                 .execute(
-                    "INSERT INTO threads VALUES (?1,?2,?3,0,'vscode')",
-                    rusqlite::params![file.to_str(), cwd, updated as i64],
+                    "INSERT INTO threads VALUES (?1,?2,'/project',?3,0,'vscode')",
+                    rusqlite::params![id, file.to_str(), updated as i64],
                 )
                 .unwrap();
+        };
+        insert("missed", &log, now);
+        insert("outside", &outside, now);
+        let bound_ids = (0..16).map(|n| format!("bound-{n}")).collect::<Vec<_>>();
+        for id in &bound_ids {
+            insert(id, &logs.join(format!("{id}.jsonl")), now + 1);
         }
         assert!(index.cached().unwrap().is_empty());
         assert!(read_logs(
             &mut index,
             Agent::Codex,
             &[("/other".into(), now - 60)],
-            &HashSet::new()
+            &bound_ids,
         )
         .unwrap()
         .is_empty());
@@ -134,7 +147,7 @@ mod tests {
             &mut index,
             Agent::Codex,
             &[("/project".into(), now + 1)],
-            &HashSet::new()
+            &bound_ids,
         )
         .unwrap()
         .is_empty());
@@ -143,7 +156,7 @@ mod tests {
             &mut index,
             Agent::Codex,
             &[("/project".into(), now - 60), ("/project".into(), now - 30)],
-            &HashSet::new(),
+            &bound_ids,
         )
         .unwrap();
         assert_eq!(imported.len(), 1);
@@ -156,7 +169,11 @@ mod tests {
         // A changed schema releases the cached read-only connection before teardown.
         state.execute_batch("DROP TABLE threads").unwrap();
         assert!(crate::agents::adapter(Agent::Codex)
-            .live_rollouts(&index.roots[0].1, &[("/project".into(), now - 60)])
+            .live_rollouts(
+                &index.roots[0].1,
+                &[("/project".into(), now - 60)],
+                &bound_ids
+            )
             .is_empty());
         drop(index);
         drop(state);

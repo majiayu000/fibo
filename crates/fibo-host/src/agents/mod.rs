@@ -284,7 +284,12 @@ pub trait Adapter: Sync {
     }
     /// Paths the CLI knows about even when its live writer has not sent a file event.
     /// Each pair is a managed pane's working directory and process start time.
-    fn live_rollouts(&self, _root: &Path, _directories: &[(String, u64)]) -> Vec<PathBuf> {
+    fn live_rollouts(
+        &self,
+        _root: &Path,
+        _directories: &[(String, u64)],
+        _bound_ids: &[String],
+    ) -> Vec<PathBuf> {
         vec![]
     }
     /// Asks the CLI itself how `due`, its sessions waiting on a dialog, stand. `None`: it

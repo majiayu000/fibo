@@ -416,8 +416,16 @@ impl Adapter for Codex {
     }
     /// The shared daemon can hold a new log open before the filesystem watcher knows
     /// its path. Consult Codex's registry once on subscription startup.
-    fn live_rollouts(&self, root: &Path, directories: &[(String, u64)]) -> Vec<PathBuf> {
-        let Ok(directories) = serde_json::to_string(directories) else {
+    fn live_rollouts(
+        &self,
+        root: &Path,
+        directories: &[(String, u64)],
+        bound_ids: &[String],
+    ) -> Vec<PathBuf> {
+        let (Ok(directories), Ok(bound_ids)) = (
+            serde_json::to_string(directories),
+            serde_json::to_string(bound_ids),
+        ) else {
             return vec![];
         };
         read_state(root, |db| {
@@ -427,10 +435,11 @@ impl Adapter for Codex {
                  CROSS JOIN threads ON cwd=json_extract(pane.value,'$[0]')
                  WHERE archived=0 AND source IN ('cli','vscode')
                    AND updated_at>=json_extract(pane.value,'$[1]')
+                   AND threads.id NOT IN (SELECT value FROM json_each(?2))
                  GROUP BY rollout_path
                  ORDER BY MAX(updated_at) DESC LIMIT 16",
             )?;
-            let rows = query.query_map([directories], |row| {
+            let rows = query.query_map([directories, bound_ids], |row| {
                 row.get::<_, String>(0).map(PathBuf::from)
             })?;
             rows.collect()

@@ -127,20 +127,23 @@ impl Index {
     /// If the initial tail has no user message, its prefix can contain a stale
     /// prompt or no prompt at all. Recover the rows between them before matching.
     pub fn backfill_for_association(&self, t: &crate::recognition::Transcript) -> io::Result<()> {
-        let Some(card) = self.card(&t.path)?.filter(|c| c.partial_history) else {
-            return Ok(());
-        };
-        let floor = self.read_from(&t.path, card.from_offset)?;
-        if floor == 0 {
-            return Ok(());
+        loop {
+            let Some(card) = self.card(&t.path)?.filter(|c| c.partial_history) else {
+                return Ok(());
+            };
+            let floor = self.read_from(&t.path, card.from_offset)?;
+            if floor == 0 {
+                return Ok(());
+            }
+            let has_prompt: bool = self.db.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM session_records WHERE path=?1 AND offset>=?2 AND kind='user')",
+            ).map_err(err)?.query_row(params![t.path, floor as i64], |row| row.get(0)).map_err(err)?;
+            // A page can be all assistant output. Its committed cursor lets the
+            // next call keep going without retaining the page or its write lock.
+            if has_prompt || self.backfill(t.runtime, &t.cli_id, &t.path)?.done {
+                return Ok(());
+            }
         }
-        let has_prompt: bool = self.db.prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM session_records WHERE path=?1 AND offset>=?2 AND kind='user')",
-        ).map_err(err)?.query_row(params![t.path, floor as i64], |row| row.get(0)).map_err(err)?;
-        if !has_prompt {
-            self.backfill(t.runtime, &t.cli_id, &t.path)?;
-        }
-        Ok(())
     }
 
     /// Reads back the next stretch of a log, ending as soon as there is a page of messages.
