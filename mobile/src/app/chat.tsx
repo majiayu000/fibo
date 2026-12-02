@@ -57,8 +57,12 @@ const pendingText = (p: Pending) => (p.pictures ? `${tr('[{n} 张图片]', { n: 
 type Line = { kind: 'msg'; m: Message } | { kind: 'pending'; p: Pending; awaitingLog: boolean } | { kind: 'unsent'; id: string; text: string; error?: string } | { kind: 'live'; p: LiveProps };
 
 export default function Chat() {
-  const t = useTheme();
   const { machine, terminal } = useLocalSearchParams<{ machine: string; terminal: string }>();
+  return <ChatDetail key={JSON.stringify([machine, terminal])} machine={machine} terminal={terminal} />;
+}
+
+function ChatDetail({ machine, terminal }: { machine: string; terminal: string }) {
+  const t = useTheme();
   const { machines } = useHub();
   const m = machines.find((x) => x.id === machine);
   const card = m?.cards.find((c) => c.id === terminal);
@@ -96,15 +100,15 @@ export default function Chat() {
   const displayedTurn = card?.turn ?? '';
   const activeKey = chatDraftKey(machine, terminal, draftSession);
   const noticeScope = useMemo(() => ({ key: activeKey }), [activeKey]);
-  const activeNotice = useRef<{ scope: typeof noticeScope; turn: string } | null>(null);
+  const activeNotice = useRef<{ scope: typeof noticeScope; turnStamp: string } | null>(null);
   useLayoutEffect(() => {
-    activeNotice.current = { scope: noticeScope, turn: displayedSession ? displayedTurn : '' };
+    activeNotice.current = { scope: noticeScope, turnStamp: displayedSession ? displayedTurn : '' };
     return () => { activeNotice.current = null; };
   }, [noticeScope, displayedSession, displayedTurn]);
   // A reply still settles the request for its original target. Only its notice follows this screen.
   function showActionNotice(message: string, turn?: string) {
     const current = activeNotice.current;
-    if (current?.scope === noticeScope && (turn === undefined || current.turn === turn)) setError(message);
+    if (current?.scope === noticeScope && (turn === undefined || current.turnStamp === turn)) setError(message);
   }
 
   const scopedControls = supports(m, 'agentcontrol');
@@ -121,8 +125,9 @@ export default function Chat() {
   }, [scopedControls, displayedSession, displayedTurn, machine, terminal]);
   const focused = useIsFocused();
   const [picking, setPicking] = useState<(ControlSelection & { kind: ModeKind }) | null>(null);
+  const { turn: selectedTurn } = picking?.target ?? {};
   const displayedMode = focused && picking?.machine === machine && picking.terminal === terminal
-    && picking.target.session === displayedSession && picking.target.turn === displayedTurn ? picking : null;
+    && picking.target.session === displayedSession && selectedTurn === displayedTurn ? picking : null;
   const activeMode = useRef<typeof picking>(null);
   useLayoutEffect(() => {
     activeMode.current = displayedMode;
@@ -390,14 +395,15 @@ export default function Chat() {
   // Queued messages go to the Agent now, not after the step at hand: its queue goes as one.
   async function sendNow() {
     if (!queuedOpen || queuedOpen.machine !== machine || queuedOpen.terminal !== terminal || queuedOpen.target.session !== draftSession) return;
+    const { turn: requestedTurn } = queuedOpen.target;
     const queued = new Set(pending.filter((p) => p.how === 'queue'));
     setQueuedOpen(null);
     try {
       await writeAgentControl(machine, 'sendnow', { terminal, ...queuedOpen.target });
       setPending((p) => p.map((x) => (queued.has(x) ? { ...x, now: true } : x)));
-      showActionNotice('', queuedOpen.target.turn);
+      showActionNotice('', requestedTurn);
     } catch (e) {
-      showActionNotice(tr('没立刻发出去：{why}', { why: (e as Error).message }), queuedOpen.target.turn);
+      showActionNotice(tr('没立刻发出去：{why}', { why: (e as Error).message }), requestedTurn);
     }
   }
 
