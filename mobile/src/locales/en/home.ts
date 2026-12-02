@@ -17,6 +17,7 @@ export const home: Record<string, Entry> = {
   '{here} · {n} 台同步中': '{here} · {n} syncing',
   '正在连接…': 'Connecting…',
   '{why} · 点这里重试': '{why} · Tap to retry',
+  '会话快照：{when}': 'Conversation snapshot: {when}',
   没连上: 'Not connected',
   '已标记「已处理」': 'Marked as handled',
   一小时后再提醒你: "You'll be reminded in an hour",

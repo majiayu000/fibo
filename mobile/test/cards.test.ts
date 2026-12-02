@@ -1,6 +1,9 @@
 // A busy computer used to cost the phone its whole list per event: 54–76 MB an hour measured on
 // a real phone with 25 terminals. It now sends what changed, no more often than GAP_MS.
 import { beforeEach, expect, mock, test } from 'bun:test';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { rn } from './rn';
 import { GAP_MS, MERGE_MS, patch, refreshWait } from '../src/remote/cards';
 
@@ -57,8 +60,11 @@ class Fake {
     if (op === 'ping') return {};
     this.asked.push({ op, ...fields });
     if (this.hold) await new Promise<void>((go) => (this.held = go));
+    const reply = this.replies.shift();
+    if (reply instanceof Error) throw reply;
+    if (reply !== undefined) return reply;
     if (op === 'list') return { terminals: [a, b], spaces: [{ id: 's', name: 'S', cwd: '/s' }], todos: [] };
-    return this.replies.shift() ?? { rev: (fields.since ?? 0) + 1 };
+    return fields.since === undefined ? { rev: 1, order: [] } : { rev: fields.since + 1 };
   }
   async stream(_: string, __: any, h: (m: any) => void) {
     this.onEvent = h;
@@ -169,6 +175,8 @@ test('opened cold with the computer away, the rows it last listed are there, the
   const kept = new Map<string, any>();
   kept.set('m', { cards: [{ id: 'old', v: 0 }], spaces: { s: 'S' }, spaceDirs: { '/s': 'S' }, seen: 100 });
   const writes: string[] = [];
+  const now = Date.now;
+  Date.now = () => 200_000;
   hub.keepCardsIn({ read: (id) => kept.get(id) ?? null, write: (id, saved) => (writes.push(id), kept.set(id, saved)), drop: (id) => kept.delete(id) });
   try {
     // The dial never answers: what a computer that is away looks like at first.
@@ -186,6 +194,100 @@ test('opened cold with the computer away, the rows it last listed are there, the
     await hub.refresh('m');
     expect(writes).toEqual(['m']);
   } finally {
+    Date.now = now;
     hub.keepCardsIn(null);
   }
 });
+
+for (const op of ['list', 'cards']) {
+  test(`${op}: only a valid snapshot advances its time, including an unchanged reply, across cold starts`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fibo-cards-'));
+    const path = join(dir, 'm.json');
+    const read = () => JSON.parse(readFileSync(path, 'utf8'));
+    let writes = 0;
+    writeFileSync(path, JSON.stringify({ cards: [{ id: 'old' }], spaces: {}, seen: 100 }));
+    const fileShelf = { read, write: (_id: string, saved: unknown) => { writes++; writeFileSync(path, JSON.stringify(saved)); }, drop: () => rmSync(path) };
+    const now = Date.now;
+    let seconds = 200;
+    Date.now = () => seconds * 1000;
+    hub.keepCardsIn(fileShelf);
+    try {
+      const first = new Fake([op, 'send']);
+      first.hold = true;
+      first.replies = [new Error('ordinary read failure')];
+      hub.stage([link], async () => first as any);
+      await hub.start();
+      await sleep(0);
+      expect(machine().status).toBe('syncing');
+      expect(machine().seen).toBe(200);
+      expect(hub.lastSnapshotAt('m')).toBeUndefined();
+      expect(machine().cards.map((card) => card.id)).toEqual(['old']);
+
+      seconds = 300;
+      first.hold = false;
+      first.held!();
+      await sleep(0);
+      expect(machine().error).toBeDefined();
+      expect(hub.lastSnapshotAt('m')).toBeUndefined();
+      expect(writes).toBe(0);
+
+      seconds = 400;
+      if (op === 'cards') first.replies = [{ rev: 1, order: ['a', 'b'], changed: [a, b] }];
+      await hub.refresh('m');
+      expect(machine().status).toBe('online');
+      expect(machine().cards.map((card) => card.id)).toEqual(['a', 'b']);
+      expect(hub.lastSnapshotAt('m')).toBe(400);
+      expect(read()).toMatchObject({ seen: 200, snapshotAt: 400 });
+      const online = machine();
+
+      seconds = 500;
+      await hub.refresh('m');
+      expect(hub.lastSnapshotAt('m')).toBe(500);
+      expect(machine()).toBe(online);
+      expect(read()).toMatchObject({ seen: 200, snapshotAt: 500, cards: [a, b] });
+      await hub.refresh('m');
+      expect(writes).toBe(2);
+
+      seconds = 550;
+      first.replies = [new Error('ordinary read failure')];
+      await hub.refresh('m');
+      expect(machine().status).toBe('syncing');
+      expect(hub.supports(machine(), 'send')).toBe(false);
+      expect(hub.lastSnapshotAt('m')).toBe(500);
+      expect(writes).toBe(2);
+
+      seconds = 600;
+      const reopened = new Fake([op, 'send']);
+      reopened.hold = true;
+      reopened.replies = [op === 'cards' ? { rev: 1 } : {}];
+      hub.stage([link], async () => reopened as any);
+      await hub.start();
+      await sleep(0);
+      expect(machine().status).toBe('syncing');
+      expect(machine().seen).toBe(600);
+      expect(hub.lastSnapshotAt('m')).toBe(500);
+      expect(machine().cards.map((card) => card.id)).toEqual(['a', 'b']);
+
+      reopened.hold = false;
+      reopened.held!();
+      await sleep(0);
+      expect(machine().status).toBe('syncing');
+      expect(machine().error).toBeDefined();
+      expect(hub.lastSnapshotAt('m')).toBe(500);
+      expect(read()).toMatchObject({ seen: 200, snapshotAt: 500, cards: [a, b] });
+      expect(writes).toBe(2);
+
+      seconds = 650;
+      reopened.replies = [op === 'cards' ? { rev: 2, order: [] } : { terminals: [] }];
+      await hub.refresh('m');
+      expect(machine().status).toBe('online');
+      expect(machine().cards).toEqual([]);
+      expect(hub.lastSnapshotAt('m')).toBe(650);
+      expect(read()).toMatchObject({ seen: 600, snapshotAt: 650, cards: [] });
+    } finally {
+      Date.now = now;
+      hub.keepCardsIn(null);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}

@@ -9,7 +9,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { BlurTargetView } from 'expo-blur';
 import { approve, deny, oops, settle } from '@/actions';
 import { tk, tr } from '@/i18n';
-import { type Card, type Machine, reconnect, supports, useHub } from '@/remote/hub';
+import { type Card, type Machine, lastSnapshotAt, reconnect, supports, useHub } from '@/remote/hub';
 import { SNOOZE } from '@/remote/outcome';
 import { useAsk } from '@/remote/useAsk';
 import { setInboxView, useInboxView } from '@/store/inboxView';
@@ -32,7 +32,7 @@ import { statusColor } from '@/ui/status';
 import { Swipe, justSwiped } from '@/ui/swipe';
 import { TrustAsk } from '@/ui/trust';
 import { UpdateAsk } from '@/ui/update';
-import { type Theme, useTheme } from '@/ui/theme';
+import { ago, type Theme, useTheme } from '@/ui/theme';
 import { useHold, useSettled } from '@/ui/useHold';
 
 const open = (m: Machine, c: Card) => {
@@ -139,6 +139,7 @@ function Swiped({ m, c, t, last, nth, named, boxed, onSettle }: Item & { t: Them
 }
 
 function Offline({ m, t }: { m: Machine; t: Theme }) {
+  const at = m.status === 'offline' || (m.status === 'syncing' && m.error) ? lastSnapshotAt(m.id) : undefined;
   return (
     <Pressable onPress={() => reconnect(m.id)} style={[s.offline, { borderColor: t.sep }]}>
       <View style={[s.dotSmall, { backgroundColor: m.status === 'refused' ? t.err : t.dim }]} />
@@ -146,6 +147,7 @@ function Offline({ m, t }: { m: Machine; t: Theme }) {
       {/* All of it: the reason ends with what to do, cut off on a real phone (11-16 walk). */}
       <Text style={{ color: m.status === 'refused' ? t.err : t.dim, fontSize: 13, flex: 1 }}>
         {m.status === 'connecting' ? tr('正在连接…') : m.status === 'syncing' && !m.error ? tr('正在同步会话…') : tr('{why} · 点这里重试', { why: m.error ?? tr('没连上') })}
+        {at === undefined ? null : ` · ${tr('会话快照：{when}', { when: ago(at) })}`}
       </Text>
     </Pressable>
   );

@@ -141,6 +141,7 @@ export function stage(links: Link[], d: Dial) {
   beats.clear();
   dialing.clear();
   flights.clear();
+  shelved.clear();
   for (const id of [...retry.keys()]) stopRetry(id);
 }
 const listeners = new Set<() => void>();
@@ -181,11 +182,11 @@ const get = (id: string) => state.machines.find((m) => m.id === id);
 
 /** What a computer last listed, kept on this phone: at a cold start with the computer away
  *  its rows show as 「断开前：…」 instead of an empty home screen. */
-export type SavedCards = Pick<Machine, 'cards' | 'spaces' | 'spaceDirs' | 'seen'>;
+export type SavedCards = Pick<Machine, 'cards' | 'spaces' | 'spaceDirs' | 'seen'> & { snapshotAt?: number };
 export type CardShelf = { read: (id: string) => SavedCards | null; write: (id: string, saved: SavedCards) => void; drop: (id: string) => void };
 let shelf: CardShelf | null = null;
-/** What last went on the shelf per machine, so an unchanged list is not written again. */
-const shelved = new Map<string, string>();
+/** The last confirmed snapshot per machine, outside the state that redraws the screens. */
+const shelved = new Map<string, SavedCards>();
 
 /** Where the lists are kept; the root layout passes the file-backed one, tests their own. */
 export function keepCardsIn(s: CardShelf | null) {
@@ -195,12 +196,21 @@ export function keepCardsIn(s: CardShelf | null) {
 
 function shelve(id: string) {
   const m = get(id);
-  if (!shelf || !m || m.status !== 'online') return;
-  const saved: SavedCards = { cards: m.cards, spaces: m.spaces, spaceDirs: m.spaceDirs, seen: m.seen };
-  const text = JSON.stringify(saved);
-  if (shelved.get(id) === text) return;
-  shelved.set(id, text);
-  shelf.write(id, saved);
+  if (!m || m.status !== 'online') return;
+  const snapshotAt = Math.floor(Date.now() / 1000);
+  const previous = shelved.get(id);
+  // The hub keeps the same references for equal cards and workspace names.
+  if (previous?.snapshotAt === snapshotAt && previous.cards === m.cards
+    && previous.spaces === m.spaces && previous.spaceDirs === m.spaceDirs && previous.seen === m.seen) return;
+  const saved: SavedCards = { cards: m.cards, spaces: m.spaces, spaceDirs: m.spaceDirs, seen: m.seen, snapshotAt };
+  shelved.set(id, saved);
+  shelf?.write(id, saved);
+}
+
+/** Seconds since the epoch, when the machine last confirmed the conversations on this phone. */
+export function lastSnapshotAt(id: string): number | undefined {
+  const at = shelved.get(id)?.snapshotAt;
+  return typeof at === 'number' && Number.isFinite(at) && at > 0 ? at : undefined;
 }
 
 /** What `spaces` says, as a machine keeps it; only when the reply says it. */
@@ -234,6 +244,9 @@ async function load(id: string, r: Remote) {
   const since = revs.get(r);
   const reply: CardsReply<Card> & Parameters<typeof listed>[0] = await r.request('cards', since === undefined ? {} : { since });
   if (remotes.get(id) !== r) return;
+  if (!Number.isSafeInteger(reply.rev) || reply.rev < 1 || (since === undefined && !Array.isArray(reply.order))) {
+    throw new Error('invalid cards response');
+  }
   const cards = patch(since === undefined ? [] : (get(id)?.cards ?? []), reply);
   if (!cards) {
     if (since === undefined) throw new Error('invalid full cards response');
@@ -426,6 +439,7 @@ export async function start() {
       } catch {
         // An unreadable copy is no copy: the computer's next list replaces it.
       }
+      if (saved && Array.isArray(saved.cards)) shelved.set(id, saved);
       return {
         id,
         link,
@@ -464,6 +478,7 @@ export async function pair(link: Link) {
   old?.close();
   dialing.delete(id);
   stopRetry(id);
+  shelved.delete(id);
   const fresh: Machine = { id, link, name: link.name, status: 'offline', ops: [], cards: [], spaces: {} };
   state = {
     ...state,
