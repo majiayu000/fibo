@@ -5,7 +5,7 @@ import { useCallback, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { oops } from '@/actions';
 import { tr } from '@/i18n';
-import { type Todo, refresh, supports, useHub, write } from '@/remote/hub';
+import { type Machine, type Todo, getMachine, refresh, supports, useHub, write } from '@/remote/hub';
 import { type OutcomeUndo, outcomeUndo, todoOutcome } from '@/remote/outcome';
 import { Nav, Notice, Wide, useBottom } from '@/ui/kit';
 import { agentName } from '@/ui/status';
@@ -15,13 +15,12 @@ import { StateWord } from '@/ui/todoWord';
 
 export default function TodoScreen() {
   const { machine, id } = useLocalSearchParams<{ machine: string; id: string }>();
-  return <TodoDetail key={JSON.stringify([machine, id])} machine={machine} id={id} />;
+  const m = useHub().machines.find((x) => x.id === machine);
+  return <TodoDetail key={JSON.stringify([machine, m?.link.device, id])} m={m} machine={machine} id={id} />;
 }
 
-function TodoDetail({ machine, id }: { machine: string; id: string }) {
+function TodoDetail({ m, machine, id }: { m?: Machine; machine: string; id: string }) {
   const t = useTheme();
-  const { machines } = useHub();
-  const m = machines.find((x) => x.id === machine);
   const live = m?.todos?.find((x) => x.id === id);
   // Closed, it leaves the list: the screen keeps what it showed, to undo from.
   const seen = useRef<Todo | undefined>(undefined);
@@ -36,6 +35,8 @@ function TodoDetail({ machine, id }: { machine: string; id: string }) {
     return () => { visit.current = null; };
   }, []));
   const bottom = useBottom();
+  const device = m?.link.device;
+  const currentPairing = () => !!device && getMachine(machine)?.link.device === device;
 
   if (!m || !todo) {
     return (
@@ -51,39 +52,39 @@ function TodoDetail({ machine, id }: { machine: string; id: string }) {
   const notes = [...(todo.notes ?? [])].reverse();
 
   async function settle() {
-    if (!closed && !live) return;
     const started = visit.current;
+    if (!started || !currentPairing() || (!closed && !live)) return;
     setBusy(true);
     try {
       const fields = closed
         ? todoOutcome({ id: todo!.id, outcome_seen: 'Completed', outcome_version: closed.version }, closed.before)
         : todoOutcome(todo!, 'Completed');
-      const receipt = await write(m!.id, 'todooutcome', fields);
-      setClosed(closed ? null : outcomeUndo(fields.seen, receipt));
+      const receipt = await write(machine, 'todooutcome', fields, { device });
+      if (currentPairing()) setClosed(closed ? null : outcomeUndo(fields.seen, receipt));
     } catch (e) {
-      if (started && visit.current === started) oops((e as Error).message);
+      if (currentPairing() && visit.current === started) oops((e as Error).message);
     } finally {
-      await refresh(m!.id);
+      if (currentPairing()) await refresh(machine);
       setBusy(false);
     }
   }
 
   async function work() {
-    if (!live) return;
     const started = visit.current;
+    if (!live || !started || !currentPairing()) return;
     if (live.terminal) {
-      router.push({ pathname: '/chat', params: { machine: m!.id, terminal: live.terminal } });
+      router.push({ pathname: '/chat', params: { machine, terminal: live.terminal } });
       return;
     }
     setBusy(true);
     try {
-      const ok = await write(m!.id, 'open', { task: live.id });
-      await refresh(m!.id);
-      if (started && visit.current === started && ok?.terminal) {
-        router.push({ pathname: '/chat', params: { machine: m!.id, terminal: ok.terminal } });
+      const ok = await write(machine, 'open', { task: live.id }, { device });
+      if (currentPairing()) await refresh(machine);
+      if (currentPairing() && visit.current === started && ok?.terminal) {
+        router.push({ pathname: '/chat', params: { machine, terminal: ok.terminal } });
       }
     } catch (e) {
-      if (started && visit.current === started) oops((e as Error).message);
+      if (currentPairing() && visit.current === started) oops((e as Error).message);
     } finally {
       setBusy(false);
     }
