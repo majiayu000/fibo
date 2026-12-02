@@ -445,9 +445,6 @@ impl Workbench {
                 if task.id.is_empty() {
                     task.id = id();
                 }
-                if start {
-                    self.tasks.start_after_save = Some(task.id.clone());
-                }
                 if self.tasks.editing_task.is_some() {
                     Edit::UpdateTask(task)
                 } else {
@@ -455,7 +452,7 @@ impl Workbench {
                 }
             }
         };
-        form.sending = Some(self.edit_named(edit, cx));
+        form.sending = Some(self.edit_maybe_start_task(edit, start, cx));
         self.tasks.form = Some(form);
     }
     pub(super) fn form_panel(

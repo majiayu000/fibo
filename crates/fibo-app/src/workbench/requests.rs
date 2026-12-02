@@ -64,17 +64,15 @@ impl Workbench {
                     _ => None,
                 };
                 let resized = this.settle_resize(id.as_ref(), confirmed_revision);
+                let start = this.tasks.settle_start(id.as_ref(), current);
                 if let Some(words) = settled.words() {
-                    this.tasks.start_after_save = None;
                     this.error = Some(words);
                     if matches!(settled, Settled::Unknown { .. }) {
                         this.unsure = Some(request);
                     }
                 } else if let Settled::Confirmed(Reply::Workspace(w)) = settled {
                     this.apply_host_workspace(instance.as_deref(), w, cx);
-                    if let Some(task) = this.tasks.start_after_save.take()
-                        && current
-                    {
+                    if let Some(task) = start {
                         this.launch(false, Some(task), cx);
                     }
                 }
@@ -175,6 +173,22 @@ impl Workbench {
         let request = Some(id.clone());
         self.request(Request::Edit { request, edit }, cx);
         id
+    }
+    pub(super) fn edit_maybe_start_task(
+        &mut self,
+        edit: Edit,
+        start: bool,
+        cx: &mut Context<Self>,
+    ) -> RequestId {
+        let task = match &edit {
+            Edit::AddTask(task) | Edit::UpdateTask(task) if start => Some(task.id.clone()),
+            _ => None,
+        };
+        let request = self.edit_named(edit, cx);
+        if let Some(task) = task {
+            self.tasks.start_after_save.insert(request.clone(), task);
+        }
+        request
     }
     /// The open form's save got its receipt: it closes once confirmed and stays, with
     /// what was typed, when refused or unknown.

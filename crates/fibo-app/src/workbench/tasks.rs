@@ -21,7 +21,8 @@ pub(super) struct TaskUi {
     /// The folded part of the todo list (搁着 and closed) is shown.
     pub(super) todos_folded_open: bool,
     pub(super) editing_task: Option<String>,
-    pub(super) start_after_save: Option<String>,
+    /// Launches requested with a save, keyed by the exact edit that has to succeed.
+    pub(super) start_after_save: std::collections::HashMap<RequestId, String>,
     /// Agent commands the login shell finds; None until asked, or when it cannot tell.
     pub(super) found: Option<HashSet<String>>,
     pub(super) probing: bool,
@@ -31,6 +32,11 @@ pub(super) struct TaskUi {
     pub(super) attaching: Option<String>,
 }
 impl TaskUi {
+    pub(super) fn settle_start(&mut self, id: Option<&RequestId>, saved: bool) -> Option<String> {
+        let task = self.start_after_save.remove(id?)?;
+        saved.then_some(task)
+    }
+
     /// The login shell answered (or could not) for the commands `asked`. The asking is over
     /// either way, so the next one can start; true when the Agents changed meanwhile (plugins
     /// read again) and this answer is for a list that no longer holds: ask again.
@@ -345,11 +351,8 @@ impl Workbench {
             acceptance: vec![],
             agent: self.workspace.settings.default_agent,
         };
-        if start {
-            self.tasks.start_after_save = Some(task.id.clone());
-        }
         self.tasks.quick_task = None;
-        self.edit(Edit::AddTask(task), cx);
+        self.edit_maybe_start_task(Edit::AddTask(task), start, cx);
     }
     pub(super) fn expand_quick_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let title = self
@@ -421,5 +424,30 @@ impl Workbench {
                         ),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_matching_confirmed_save_can_launch_its_task() {
+        let mut ui = TaskUi::default();
+        let first = RequestId::fresh();
+        let second = RequestId::fresh();
+        let unrelated = RequestId::fresh();
+        ui.start_after_save.insert(first.clone(), "first".into());
+        ui.start_after_save.insert(second.clone(), "second".into());
+        assert_eq!(ui.settle_start(Some(&unrelated), true), None);
+        assert_eq!(ui.settle_start(Some(&unrelated), false), None);
+        assert_eq!(ui.settle_start(None, true), None);
+        assert_eq!(
+            ui.settle_start(Some(&second), true).as_deref(),
+            Some("second")
+        );
+        assert_eq!(ui.settle_start(Some(&first), false), None);
+        assert_eq!(ui.settle_start(Some(&first), true), None);
+        assert_eq!(ui.settle_start(Some(&second), true), None);
     }
 }
