@@ -188,6 +188,23 @@ const answer = (at: number) => {
   return d.socket;
 };
 const linkFor = (machine: string, device = 'phone') => ({ ...LINK, machine, name: machine, device });
+test('removing a computer discards its earlier pairing handshake', async () => {
+  const machine = 'remove-pending';
+  await paired(linkFor(machine, 'saved'));
+  const next = dials.length;
+  const replacement = hub.pair(linkFor(machine, 'pending'));
+
+  await hub.forget(machine);
+  const probe = answer(next);
+  await settle();
+  await answerAll();
+
+  expect(await replacement).toBe(false);
+  expect(probe.closed).toBe(true);
+  expect(hub.getMachine(machine)).toBeUndefined();
+  expect(saved.filter((link) => link.machine === machine).map((link) => link.device)).toEqual(['saved']);
+});
+
 /** Pairs, answering the probe and then the connection; gives the connection. */
 async function paired(link: any) {
   const from = dials.length;

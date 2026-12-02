@@ -514,6 +514,8 @@ export async function pair(link: Link): Promise<boolean> {
 }
 
 export async function forget(id: string) {
+  // A handshake from before the removal must not recreate the machine.
+  pairingAttempts.delete(id);
   // Keep the live machine usable until removing its saved identity succeeds.
   await forgetMachine(id);
   const old = remotes.get(id);
