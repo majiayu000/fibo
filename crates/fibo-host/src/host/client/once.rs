@@ -5,34 +5,60 @@
 use super::*;
 use fibo_core::protocol::RequestId;
 
-/// One named act at a time, so a resend arriving while the first still runs waits for
-/// its outcome instead of acting beside it.
-static TURN: Mutex<()> = Mutex::new(());
+use fibo_core::modes::ModeRequest;
+use std::sync::Condvar;
+
+// A paste and its submit must stay together on one terminal. A resend must also wait
+// for its original, even if it arrives carrying a different terminal.
+static ACTIVE: Mutex<Vec<(RequestId, String)>> = Mutex::new(Vec::new());
+static RELEASED: Condvar = Condvar::new();
+
+struct NamedInput<'a>(&'a RequestId);
+
+impl<'a> NamedInput<'a> {
+    fn take(request: &'a RequestId, terminal: &str) -> Self {
+        let active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut active = RELEASED
+            .wait_while(active, |writes| {
+                writes.iter().any(|(r, t)| r == request || t == terminal)
+            })
+            .unwrap_or_else(|e| e.into_inner());
+        active.push((request.clone(), terminal.to_owned()));
+        Self(request)
+    }
+}
+
+impl Drop for NamedInput<'_> {
+    fn drop(&mut self) {
+        let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        active.retain(|(r, _)| r != self.0);
+        RELEASED.notify_all();
+    }
+}
 
 pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::Result<Reply> {
-    if !matches!(
-        inner,
-        Request::SendText { .. }
-            | Request::SendTurn(..)
-            | Request::SendKeys { .. }
-            | Request::SendInput { .. }
-            | Request::AnswerApproval { .. }
-            | Request::AnswerAlways { .. }
-            | Request::AnswerTrust { .. }
-            | Request::Interrupt { .. }
-            | Request::Modes(_)
-            | Request::ControlAgent {
-                action: AgentControl::Interrupt
-                    | AgentControl::SendNow
-                    | AgentControl::SetMode { .. },
-                ..
-            }
-    ) {
-        return Err(io::Error::other(t!(
-            "只有打字、按键和回答审批能这样带请求 id；编辑用 Edit 自己的 request"
-        )));
-    }
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let terminal = match &inner {
+        Request::SendText { id, .. }
+        | Request::SendKeys { id, .. }
+        | Request::SendInput { id, .. }
+        | Request::AnswerApproval { id, .. }
+        | Request::AnswerAlways { id, .. }
+        | Request::AnswerTrust { id, .. }
+        | Request::Interrupt { id }
+        | Request::Modes(ModeRequest::Options { id, .. } | ModeRequest::Set { id, .. })
+        | Request::ControlAgent {
+            id,
+            action: AgentControl::Interrupt | AgentControl::SendNow | AgentControl::SetMode { .. },
+            ..
+        } => id,
+        Request::SendTurn(input) => &input.id,
+        _ => {
+            return Err(io::Error::other(t!(
+                "只有打字、按键和回答审批能这样带请求 id；编辑用 Edit 自己的 request"
+            )))
+        }
+    };
+    let _turn = NamedInput::take(&request, terminal);
     if let Some(first) = lock(shared)?.store.settled(&request)? {
         return first.map(|()| Reply::Ok).map_err(io::Error::other);
     }
@@ -49,4 +75,45 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
         Err(e) => host.store.refused(&request, &e.to_string())?,
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    #[test]
+    fn named_input_waits_for_its_terminal_or_its_receipt() {
+        let request = |id: &str| RequestId {
+            client: "once test".into(),
+            id: id.into(),
+        };
+        let first = request("first");
+        let held = NamedInput::take(&first, "once-test-a");
+        thread::scope(|scope| {
+            let (entered, steps) = channel();
+            for (kind, id, terminal) in [
+                ("same terminal", request("second"), "once-test-a"),
+                ("same receipt", first.clone(), "once-test-b"),
+                ("independent", request("third"), "once-test-c"),
+            ] {
+                let entered = entered.clone();
+                scope.spawn(move || {
+                    let _input = NamedInput::take(&id, terminal);
+                    entered.send(kind).unwrap();
+                });
+            }
+            let first_step = steps.recv_timeout(Duration::from_secs(3));
+            // Release before asserting so the test also terminates if all writes serialize.
+            drop(held);
+            assert_eq!(first_step.unwrap(), "independent");
+            let mut remaining = [
+                steps.recv_timeout(Duration::from_secs(3)).unwrap(),
+                steps.recv_timeout(Duration::from_secs(3)).unwrap(),
+            ];
+            remaining.sort();
+            assert_eq!(remaining, ["same receipt", "same terminal"]);
+        });
+    }
 }

@@ -103,13 +103,10 @@ impl Workbench {
                 let status = card.status.as_deref().and_then(Status::from_key);
                 let title = shown_title(card);
                 let word = card.status_label.clone();
-                let shown = self
-                    .peek
-                    .as_ref()
-                    .is_some_and(|p| {
-                        p.remote.as_ref().is_some_and(|r| r.machine == index)
-                            && p.terminal == remote_key(&view, &card.id)
-                    });
+                let shown = self.peek.as_ref().is_some_and(|p| {
+                    p.remote.as_ref().is_some_and(|r| r.machine == index)
+                        && p.terminal == remote_key(&view, &card.id)
+                });
                 let open = (index, card.clone(), name.clone());
                 out.push(
                     div()

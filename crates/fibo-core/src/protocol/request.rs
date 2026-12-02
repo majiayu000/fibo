@@ -326,7 +326,7 @@ pub enum Request {
     /// After [`Request::Interrupt`]: replies [`Reply::Interrupted`] once the state says the
     /// turn ended, with the Agent still there, and closes a command the turn left running.
     /// Refused if it does not end within seconds or the Agent left. A key sent is not a turn
-    /// stopped. Outside `Once`: its one lock would hold every other answer up meanwhile.
+    /// stopped. Outside `Once`: waiting must leave the terminal free for other input.
     AwaitInterrupt {
         id: String,
     },
