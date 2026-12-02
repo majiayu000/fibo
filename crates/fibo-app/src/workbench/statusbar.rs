@@ -204,18 +204,29 @@ impl Workbench {
         // The marks tell the cells apart once there are two; alone, the usual rule.
         let marks = true;
         let mut said = Vec::new();
-        for (agent, quota, _) in readings.iter().take(BAR_CELLS) {
-            let stale = quota.stale(now);
+        for (agent, quota) in readings.iter().take(BAR_CELLS) {
+            let stale = quota.is_some_and(|q| q.stale(now));
             let mut cell = div()
                 .flex()
                 .items_center()
                 .gap(px(T::S4))
+                .when(self.quota_pin == Some(*agent), |d| {
+                    d.px(px(T::S4))
+                        .rounded(px(T::CHIP_RADIUS))
+                        .bg(T::color(T::chip()))
+                })
                 .when(marks, |d| {
                     d.child(super::board::agent_mark(*agent, T::color(T::secondary())))
                 })
                 .when(stale, |d| {
                     d.child(div().text_color(T::color(T::muted())).child("*"))
                 });
+            let Some(quota) = quota else {
+                let waiting = t!("{name} · 等待新读数", name = agent.name());
+                said.push(waiting.clone());
+                b = b.child(cell.child(label(waiting)));
+                continue;
+            };
             let windows: Vec<_> = (quota.windows.iter())
                 .filter(|w| !w.reset(now) && w.on_bar())
                 .collect();
@@ -311,24 +322,20 @@ impl Workbench {
     ) -> gpui::Stateful<gpui::Div> {
         let now = now();
         let all = super::redraw::quotas(&self.workspace, now, &self.host);
-        let readings = tightest_first(&all, now);
+        let readings = bar_order(&tightest_first(&all, now), self.quota_pin);
         panel = panel.child(heading(
             t!("额度"),
-            match self.quota_pin {
-                Some(_) => t!("按用得最多排序 · 状态栏每家一格，固定的在最前"),
-                None => t!("按用得最多排序 · 状态栏每家一格"),
-            },
+            t!("状态栏最多显示 {n} 家", n = BAR_CELLS),
         ));
-        let on_bar: Vec<_> = bar_order(&readings, self.quota_pin)
-            .into_iter()
-            .take(BAR_CELLS)
-            .map(|(a, ..)| a)
-            .collect();
         if readings.is_empty() {
             panel = panel.child(label(t!("这一周用过的 Agent 都还没留下额度记录")));
         }
-        for (agent, quota, _) in &readings {
-            let stale = quota.stale(now);
+        let named = all
+            .iter()
+            .any(|(_, q)| q.windows.iter().any(|w| !w.name.is_empty()));
+        for (index, (agent, quota)) in readings.iter().enumerate() {
+            let stale = quota.is_some_and(|q| q.stale(now));
+            let pinned = self.quota_pin == Some(*agent);
             let mut head = div().flex().items_baseline().gap(px(T::S6)).child(
                 div().font_weight(gpui::FontWeight::SEMIBOLD).child(format!(
                     "{}{}",
@@ -336,28 +343,49 @@ impl Workbench {
                     if stale { " *" } else { "" }
                 )),
             );
-            if !quota.plan.is_empty() {
+            if let Some(quota) = quota.filter(|q| !q.plan.is_empty()) {
                 head = head.child(label(quota.plan.clone()));
             }
             head = head
+                .when(pinned || index < BAR_CELLS, |d| {
+                    d.child(
+                        label(if pinned {
+                            t!("已固定")
+                        } else {
+                            t!("自动显示")
+                        })
+                        .px(px(T::S4))
+                        .rounded(px(T::CHIP_RADIUS))
+                        .bg(T::color(if pinned {
+                            T::selection()
+                        } else {
+                            T::chip()
+                        })),
+                    )
+                })
                 .child(div().flex_1())
-                .child(label(if quota.at == 0 {
-                    t!("等待读数").into()
-                } else {
-                    t!("读数 {v1}", v1 = ago(quota.at, now))
-                }))
-                .child(self.pin_chip(*agent, on_bar.contains(agent), cx));
+                .when_some(quota.filter(|q| q.at != 0), |d, q| {
+                    d.child(label(t!("读数 {v1}", v1 = ago(q.at, now))))
+                })
+                .child(self.pin_chip(*agent, cx));
             let mut block = div()
                 .flex()
                 .flex_col()
                 .gap(px(T::S4))
                 .py(px(T::S4))
+                .when(pinned, |d| {
+                    d.px(px(T::S4))
+                        .rounded(px(T::CHIP_RADIUS))
+                        .bg(T::color(T::chip()))
+                })
                 .child(head);
+            let Some(quota) = quota else {
+                panel = panel.child(block.child(label(t!("等待新读数"))));
+                continue;
+            };
             if !quota.error.is_empty() {
                 block = block.child(label(quota.error.clone()));
             }
-            let named =
-                (readings.iter()).any(|(_, q, _)| q.windows.iter().any(|w| !w.name.is_empty()));
             let label_w = T::S20 + if named { T::S20 + T::S20 } else { T::S10 };
             for w in &quota.windows {
                 let (fill, ink) = colors(w, stale);
@@ -427,19 +455,28 @@ impl Workbench {
         )
     }
 
-    /// 「状态栏显示」 on the CLI the bar shows; 「固定到状态栏」 on the others, shown on
-    /// hover. Clicking the pinned one's chip goes back to showing the tightest.
+    /// The action is separate from whether the CLI is currently displayed.
     fn pin_chip(
         &self,
         agent: fibo_core::agent::Agent,
-        on_bar: bool,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let pinned = self.quota_pin == Some(agent);
-        let text = match (on_bar, pinned) {
-            (true, true) => t!("✓ 固定显示"),
-            (true, false) => t!("状态栏显示中"),
-            _ => t!("固定到状态栏"),
+        let text = if pinned {
+            t!("取消固定")
+        } else {
+            t!("固定到状态栏")
+        };
+        let action = if pinned {
+            t!("取消固定 {name}，改回显示用得最多的", name = agent.name())
+        } else if let Some(old) = self.quota_pin {
+            t!(
+                "固定 {name}，替换 {old}",
+                name = agent.name(),
+                old = old.name()
+            )
+        } else {
+            t!("状态栏固定显示 {name}", name = agent.name())
         };
         div()
             .id(gpui::SharedString::from(format!(
@@ -447,20 +484,15 @@ impl Workbench {
                 agent.key()
             )))
             .role(gpui::accesskit::Role::Button)
-            .aria_label(if pinned {
-                t!("取消固定 {name}，改回显示用得最多的", name = agent.name())
-            } else {
-                t!("状态栏固定显示 {name}", name = agent.name())
-            })
+            .aria_label(action.clone())
+            .tooltip(super::diagnostics::tip(vec![action]))
             .px(px(T::S6))
             .rounded(px(T::CHIP_RADIUS))
             .text_size(px(T::CHIP_SIZE))
             .cursor_pointer()
-            .when(on_bar, |d| {
-                d.bg(T::color(T::chip()))
-                    .text_color(T::color(T::secondary()))
-            })
-            .when(!on_bar, |d| d.text_color(T::color(T::muted())))
+            .border(px(T::BORDER_WIDTH))
+            .border_color(T::color(T::border()))
+            .text_color(T::color(T::secondary()))
             .hover(|s| {
                 s.bg(T::color(T::button_hover()))
                     .text_color(T::color(T::primary()))
@@ -518,15 +550,17 @@ type Reading<'a> = (fibo_core::agent::Agent, &'a Quota, Option<&'a QuotaWindow>)
 /// The bar's cells before the rest fold into `+N ▴`.
 const BAR_CELLS: usize = 2;
 
-/// The bar's order: the pinned CLI first while it has a reading, then the others as
-/// given (tightest first).
+/// The pinned CLI keeps its slot while its reading is missing.
 fn bar_order<'a>(
     readings: &[Reading<'a>],
     pin: Option<fibo_core::agent::Agent>,
-) -> Vec<Reading<'a>> {
-    let mut out = readings.to_vec();
-    if let Some(i) = pin.and_then(|p| out.iter().position(|(a, ..)| *a == p)) {
-        let pinned = out.remove(i);
+) -> Vec<(fibo_core::agent::Agent, Option<&'a Quota>)> {
+    let mut out: Vec<_> = readings.iter().map(|(a, q, _)| (*a, Some(*q))).collect();
+    if let Some(agent) = pin {
+        let pinned = out
+            .iter()
+            .position(|(a, _)| *a == agent)
+            .map_or_else(|| (agent, None), |i| out.remove(i));
         out.insert(0, pinned);
     }
     out
@@ -654,7 +688,7 @@ fn caret() -> gpui::Div {
         .child("▲")
 }
 
-fn heading(title: &'static str, note: &'static str) -> gpui::Div {
+fn heading(title: &'static str, note: impl Into<gpui::SharedString>) -> gpui::Div {
     div()
         .flex()
         .items_baseline()
@@ -690,9 +724,16 @@ mod tests {
         };
         assert_eq!(keys(None), ["Codex", "Claude", "Grok"]);
         assert_eq!(keys(Some(Agent::Grok)), ["Grok", "Codex", "Claude"]);
-        // Pinned but no reading this week: the tightest order stands.
-        assert_eq!(bar_order(&readings[..2], Some(Agent::Grok)).len(), 2);
-        assert!(bar_order(&[], Some(Agent::Claude)).is_empty());
+        assert_eq!(
+            bar_order(&readings[..2], Some(Agent::Grok)),
+            [
+                (Agent::Grok, None),
+                (Agent::Codex, Some(&q)),
+                (Agent::Claude, Some(&q))
+            ]
+        );
+        assert_eq!(bar_order(&[], Some(Agent::Claude)), [(Agent::Claude, None)]);
+        assert!(bar_order(&[], None).is_empty());
     }
 
     #[test]
