@@ -62,7 +62,7 @@ impl Workbench {
             menu: self.menu_open(),
             peek: self.peek.is_some(),
             form: self.tasks.form.is_some(),
-            overview: self.nav.overview || !self.overview.cleanup.is_empty(),
+            overview: self.overview_active(),
             task_detail: self.open_task_detail().is_some(),
         }
     }

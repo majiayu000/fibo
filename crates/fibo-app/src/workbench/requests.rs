@@ -208,7 +208,10 @@ impl Workbench {
         }
     }
     pub(super) fn close_form(&mut self) {
-        self.tasks.form = None;
+        if self.tasks.form.take().is_some() && !self.overview.cleanup.is_empty() {
+            self.nav.overview = true;
+            self.nav.pending_focus = true;
+        }
     }
     /// The last request's error; when its outcome is unknown, a button sends it again
     /// under the same id, which the host applies at most once.

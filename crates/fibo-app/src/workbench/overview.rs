@@ -64,6 +64,10 @@ pub(super) struct OverviewState {
     pub(super) toggle_at: Option<gpui::Bounds<gpui::Pixels>>,
 }
 impl Workbench {
+    pub(super) fn overview_active(&self) -> bool {
+        self.nav.overview || !self.overview.cleanup.is_empty()
+    }
+
     /// The title row's 鸟瞰: into the board, or out of it when `on`. As another machine's
     /// main area, the window's board, which holds every machine's sessions.
     pub(super) fn toggle_overview(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -99,6 +103,11 @@ impl Workbench {
         self.overview.cleanup_results.clear();
         self.overview.cleanup_review = false;
         self.overview.here = None;
+        if !self.overview.cleanup.is_empty() && !self.nav.overview && self.tasks.form.is_none() {
+            self.nav.overview = true;
+            self.nav.pending_focus = true;
+            self.sync_panes(cx);
+        }
         cx.notify();
     }
     /// Notes where the toggle is drawn so native evidence can press the real button.

@@ -213,7 +213,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.nav.overview = false;
+        // A form owns the keyboard while the queue remains underneath it.
+        if self.overview.cleanup.is_empty() {
+            self.nav.overview = false;
+        }
         self.sync_panes(cx);
         let fields = match kind {
             FormKind::Defer | FormKind::TaskDefer => vec![
@@ -534,14 +537,14 @@ impl Workbench {
                     )
                     .child(
                         button("cancel", t!("取消")).on_click(cx.listener(|this, _, _, cx| {
-                            this.tasks.form = None;
+                            this.close_form();
                             cx.notify();
                         })),
                     ),
             )
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, _, cx| {
                 if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
-                    this.tasks.form = None;
+                    this.close_form();
                     cx.stop_propagation();
                     cx.notify();
                 }

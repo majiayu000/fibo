@@ -35,15 +35,6 @@ impl Workbench {
             &mut o.review_rest,
         );
     }
-    /// A form opened from the queue took the keyboard and left 鸟瞰: however it closed
-    /// (saved, 取消, Esc), the queue's page and its keys come back.
-    pub(super) fn return_to_queue(&mut self, cx: &mut Context<Self>) {
-        if !self.overview.cleanup.is_empty() && self.tasks.form.is_none() && !self.nav.overview {
-            self.nav.overview = true;
-            self.nav.pending_focus = true;
-            self.sync_panes(cx);
-        }
-    }
     /// The state that keeps this queued session from being marked here, if any.
     pub(super) fn review_blocked(&self, s: &AgentSession) -> Option<Status> {
         (self.overview.cleanup_review && !self.session_reviewable(s))
