@@ -165,7 +165,11 @@ export default function Chat() {
         setError('');
         // Back after a while: what came between the last one seen and this page.
         const gap = await catchUp<Message>(
-          (after, limit) => r.request('chat', { session: page.session, after, limit, ...extra }).then((p) => p.generation === page.generation ? p.messages : []),
+          async (after, limit) => {
+            if (!stillCurrent()) return [];
+            const p = await r.request('chat', { session: page.session, after, limit, ...extra });
+            return p.generation === page.generation ? p.messages : [];
+          },
           had,
           page.messages[0]?.seq,
           page.more,
