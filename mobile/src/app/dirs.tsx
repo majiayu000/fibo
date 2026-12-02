@@ -72,11 +72,11 @@ export default function Dirs() {
   // Counting changes in a big tree can take the machine about three seconds.
   const [busy, setBusy] = useState(false);
   const typedPath = /^[~/]/.test(query.trim());
-  const visit = useRef<object | null>(null);
+  const visit = useRef<{ machine: string; at?: string } | null>(null);
   // A folder may be created after this picker has been left. Only its own visit
   // can select that folder in the new-session draft and navigate back.
   useFocusEffect(useCallback(() => {
-    visit.current = {};
+    visit.current = { machine, at };
     return () => { visit.current = null; };
   }, [machine, at]));
 
@@ -152,7 +152,7 @@ export default function Dirs() {
     const base = list?.path ?? '';
     const target = name.startsWith('/') || name.startsWith('~') ? name : `${base.replace(/\/$/, '')}/${name}`;
     try {
-      const ok = await write(machine, 'mkdir', { path: target });
+      const ok = await write(active.machine, 'mkdir', { path: target });
       if (visit.current === active) choose(ok?.path ?? target);
     } catch (e) {
       if (visit.current === active) oops((e as Error).message);
