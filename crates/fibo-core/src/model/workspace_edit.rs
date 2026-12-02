@@ -167,6 +167,27 @@ impl Workspace {
                     });
             }
             if observed.current {
+                let newly_current = prior.is_none_or(|i| {
+                    !self.agent_sessions[i].current
+                        || self.agent_sessions[i].terminal.as_ref() != Some(terminal_id)
+                });
+                if newly_current && terminal.state == ProcessState::Running {
+                    let recoveries: Vec<_> = self
+                        .lost_agents
+                        .iter()
+                        .filter(|(_, session)| session.as_ref() == Some(&observed.id))
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    for id in recoveries {
+                        if &id == terminal_id || self.terminal_tab(&id).is_none() {
+                            self.lost_agents.remove(&id);
+                        } else {
+                            // Leave an interrupted pane open as a shell, without suggesting
+                            // a conversation already running somewhere else.
+                            self.lost_agents.insert(id, None);
+                        }
+                    }
+                }
                 self.pending_tasks.remove(terminal_id);
                 for old in &mut self.agent_sessions {
                     if old.terminal.as_ref() == Some(terminal_id) {
