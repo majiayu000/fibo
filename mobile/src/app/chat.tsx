@@ -12,7 +12,7 @@ import { UNSURE } from '@/remote/named';
 import { useAsk } from '@/remote/useAsk';
 import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
-import { type ChatDraft, chatDraft, keepChatDraft } from '@/store/chatDraft';
+import { type ChatDraft, chatDraft, chatDraftKey, keepChatDraft } from '@/store/chatDraft';
 import { drop, enqueue, retry, useOutbox } from '@/store/outbox';
 import { type Pending, updatePending, usePending } from '@/store/pending';
 import { rememberSent, useSentPictures } from '@/store/sentPictures';
@@ -84,7 +84,11 @@ export default function Chat() {
   // Kept per terminal, not in this screen: a deep link to another conversation reuses it.
   const pending = usePending(machine, terminal);
   const setPending = useCallback((change: (p: Pending[]) => Pending[]) => updatePending(machine, terminal, change), [machine, terminal]);
-  const keepDraft = useCallback((d: ChatDraft) => keepChatDraft(machine, terminal, d), [machine, terminal]);
+  const draftSession = sendTarget(session, online, card?.session);
+  const keepDraft = useCallback(
+    (d: ChatDraft) => keepChatDraft(machine, terminal, draftSession, d),
+    [machine, terminal, draftSession],
+  );
   // What asks you in another conversation: said here, or it waits until you go back home.
   const elsewhere = useMemo(() => asksElsewhereLine(asksElsewhere(machines, machine, terminal)), [machines, machine, terminal]);
   const [term, setTerm] = useState(false);
@@ -267,7 +271,7 @@ export default function Chat() {
       setError(blocked);
       return false;
     }
-    const to = sendTarget(session, online, card?.session);
+    const to = draftSession;
     if (!to) {
       setError(tr('尚未识别对话，暂时不能发送'));
       return false;
@@ -293,7 +297,7 @@ export default function Chat() {
       for (const p of pictures) images.push((await write(machine, 'image', { terminal, data: p.base64 })).path);
       // A line separate from the pictures: each CLI shows them as [Image #1] right before it.
       const words = images.length && text ? ` ${text}` : text;
-      await write(machine, 'send', { terminal, session, text: words, enter: true, ...(images.length ? { images } : {}), ...(how ? { how } : {}) });
+      await write(machine, 'send', { terminal, session: to, text: words, enter: true, ...(images.length ? { images } : {}), ...(how ? { how } : {}) });
       rememberSent(machine, terminal, text, pictures);
       setError('');
       return true;
@@ -569,8 +573,8 @@ export default function Chat() {
       ) : (
         <Composer
           // Its own box per conversation: a link to another one must not bring these words along.
-          key={`${machine}\n${terminal}`}
-          kept={chatDraft(machine, terminal)}
+          key={chatDraftKey(machine, terminal, draftSession)}
+          kept={chatDraft(machine, terminal, draftSession)}
           onKeep={keepDraft}
           agent={agent}
           model={card?.model}
