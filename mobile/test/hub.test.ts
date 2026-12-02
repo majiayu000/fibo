@@ -33,6 +33,7 @@ const hub = await import('../src/remote/hub');
 
 /** A connection a fake relay hands out; `end` is its socket closing. */
 let protocolVersion = 2;
+let helloOps = ['send'];
 let helloRelays: string[] | undefined;
 let helloMigration: string | undefined;
 class Fake {
@@ -41,11 +42,20 @@ class Fake {
   handlers: ((e: any) => void)[] = [];
   lists = 0;
   learned: string[] = [];
-  async request(op: string, fields?: { migration: string }) {
+  approvals: Record<string, unknown>[] = [];
+  dropApprovalReply = false;
+  async request(op: string, fields?: Record<string, unknown>) {
     if (this.ended) throw new Error('gone');
-    if (op === 'hello') return { version: protocolVersion, role: 'full', ops: ['send'], machine: { name: 'mac' }, os: 'macos', relays: helloRelays, relay_migration: helloMigration };
+    if (op === 'hello') return { version: protocolVersion, role: 'full', ops: helloOps, machine: { name: 'mac' }, os: 'macos', relays: helloRelays, relay_migration: helloMigration };
     if (op === 'list') { this.lists++; return { terminals: [], spaces: [] }; }
-    if (op === 'relaylearned' && fields) this.learned.push(fields.migration);
+    if (op === 'relaylearned' && typeof fields?.migration === 'string') this.learned.push(fields.migration);
+    if (op === 'answer' && fields) {
+      this.approvals.push(fields);
+      if (this.dropApprovalReply) {
+        this.end({ code: 1012, reason: 'lost reply' });
+        throw new Error('gone');
+      }
+    }
     return {};
   }
   async stream() {
@@ -293,6 +303,39 @@ test('an old computer shows update guidance and receives no list or queued input
     protocolVersion = 2;
   }
 });
+for (const supported of [true, false]) {
+  test(`a lost approval reply is retried only on a scoped host (${supported})`, async () => {
+    async function connect(ops: string[]) {
+      helloOps = ops;
+      dials.at(-1)?.socket?.close();
+      hub.reconnect('m1');
+      await answerAll();
+      expect(hub.getMachine('m1')?.status).toBe('online');
+      return dials.at(-1)!.socket!;
+    }
+    try {
+      const first = await connect(['answer', 'approvalscope']);
+      first.dropApprovalReply = true;
+      const payload = { terminal: 'fixture', session: 'conversation', turn: 'round', question: 'Confirm?', allow: false };
+      const response = hub.write('m1', 'answer', payload, { capability: 'approvalscope' }).then(
+        () => null,
+        (error) => String((error as Error).message),
+      );
+      expect(first.approvals).toEqual([{ ...payload, request: expect.any(String) }]);
+      const next = await connect(supported ? ['answer', 'approvalscope'] : ['answer']);
+      const error = await response;
+      if (supported) {
+        expect(error).toBeNull();
+        expect(next.approvals).toEqual(first.approvals);
+      } else {
+        expect(error).toMatch(/更新|Update/i);
+        expect(next.approvals).toEqual([]);
+      }
+    } finally {
+      helloOps = ['send'];
+    }
+  });
+}
 test('an identical refresh preserves the machine reference for subscribers', async () => {
   const before = hub.getMachine('m1');
   await hub.refresh('m1');

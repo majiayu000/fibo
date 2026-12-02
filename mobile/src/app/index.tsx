@@ -11,7 +11,7 @@ import { approve, deny, oops, settle } from '@/actions';
 import { tk, tr } from '@/i18n';
 import { type Card, type Machine, lastSnapshotAt, reconnect, supports, useHub } from '@/remote/hub';
 import { SNOOZE } from '@/remote/outcome';
-import { useAsk } from '@/remote/useAsk';
+import { approvalScope, useAsk } from '@/remote/useAsk';
 import { setInboxView, useInboxView } from '@/store/inboxView';
 import { drop, useOutbox } from '@/store/outbox';
 import { rowAnswers } from '@/ui/answers';
@@ -50,11 +50,11 @@ function run(p: Promise<unknown>) {
 function ApprovalRow({ m, c, t, place, named }: Item & { t: Theme; place: string; named: boolean }) {
   const online = m.status === 'online';
   const ask = useAsk(m.id, c, online);
-  const can = supports(m, 'answer');
+  const can = !!c.session && supports(m, 'approvalscope');
   const [lines, setLines] = useState<number | null>(null);
   const buttons = rowAnswers(ask, lines, can);
   // A change from 看全文 to 允许 is a new button under the finger: the wait starts again.
-  const settled = useSettled(`${ask.subject}|${ask.note}|${place}|${buttons.join()}`);
+  const settled = useSettled(JSON.stringify([...approvalScope(c), ask.subject, ask.note, ask.detail, place, buttons]));
   // Until the list shows the answer, the row is what it was: no second answer for what comes next.
   const [busy, setBusy] = useState(false);
   const off = busy || !settled.ready;

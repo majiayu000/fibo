@@ -10,7 +10,7 @@ import { catchUp } from '@/remote/gap';
 import { mergeChat as merge, readChatPage } from '@/remote/chatHistory';
 import { type Card, type Machine, refresh, remote, speaksV2, supports, useHub, write } from '@/remote/hub';
 import { UNSURE } from '@/remote/named';
-import { useAsk } from '@/remote/useAsk';
+import { approvalScope, useAsk } from '@/remote/useAsk';
 import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
 import { chatDraftKey } from '@/store/chatDraft';
@@ -459,8 +459,8 @@ function ChatDetail({ machine, terminal, machines, m, card, cardSession }: ChatD
 
   const ask = useAsk(machine, card, online);
   const [askLines, setAskLines] = useState<number | null>(null);
-  const answerButtons = rowAnswers(ask, askLines, supports(m, 'answer'));
-  const settled = useSettled(`${ask.subject}|${ask.note}|${answerButtons.join()}`);
+  const answerButtons = rowAnswers(ask, askLines, !!card?.session && supports(m, 'approvalscope'));
+  const settled = useSettled(JSON.stringify([...approvalScope(card), ask.subject, ask.note, ask.detail, answerButtons]));
   const agent = agentName(card);
   const running = online && card?.phase === 'working';
   const canSendNow = !!running && !!displayedSession && !!displayedTurn && scopedControls && supports(m, 'sendnow') && sendsNow(card?.controls);

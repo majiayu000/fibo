@@ -5,7 +5,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { approve, deny, oops } from '@/actions';
-import { type Card, type Machine, remote, supports, useHub } from '@/remote/hub';
+import { type Card, type Machine, NOT_YET, remote, supports, useHub } from '@/remote/hub';
 import { approvalScope, useAsk } from '@/remote/useAsk';
 import { PAGE_ANSWERS } from '@/ui/answers';
 import { cardTitle } from '@/ui/format';
@@ -62,10 +62,10 @@ function Approval({ machine, terminal, m, card }: { machine: string; terminal: s
   }, [online, machine, terminal, session]);
 
   // What it asks arrives after the page does; 允许 waits until that has been up a moment.
-  const settled = useSettled(`${ask.subject}|${ask.note}|${ask.always}`);
+  const settled = useSettled(JSON.stringify([ask.subject, ask.note, ask.detail, ask.always]));
   const off = busy || !settled.ready;
   const gone = !card?.approval;
-  const can = supports(m, 'answer');
+  const can = !!card?.session && supports(m, 'approvalscope');
   const space = m && card ? spaceName(m, card) : '';
 
   async function run(f: () => Promise<boolean>, closeTell = false) {
@@ -145,8 +145,10 @@ function Approval({ machine, terminal, m, card }: { machine: string; terminal: s
                   </View>
                 ))}
               </View>
-            ) : (
-              <Notice text={tr('这台手机的权限是「只看」，不能答审批')} />
+            ) : online && (
+              <Notice text={supports(m, 'approvalscope')
+                ? tr('审批所属的对话已变，请重新打开审批')
+                : supports(m, 'answer') ? tr(NOT_YET) : tr('这台手机的权限是「只看」，不能答审批')} />
             )}
           </View>
         )}

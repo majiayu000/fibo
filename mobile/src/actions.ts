@@ -34,12 +34,22 @@ async function answerOnce(machine: string, terminal: string, run: () => Promise<
   }
 }
 
+function answerFields(card: Card, ask: Ask) {
+  const { id, session, turn = '', approval } = card;
+  if (!session) throw new Error(tr('审批所属的对话已变，请重新打开审批'));
+  return {
+    terminal: id, session, turn, question: approval,
+    ...(ask.known ? { subject: ask.subject, detail: ask.detail } : {}),
+  };
+}
+
 /**
  * Allows the approval `card` shows. `ask` is what it asks about, for the second
  * confirmation; the machine refuses if the screen has moved on to another. `always` picks
  * the menu's "don't ask again" option, the one `ask.always` words: refused if it has changed.
  */
 export async function approve(machine: string, card: Card, ask: Ask, always = false): Promise<boolean> {
+  const shown = answerFields(card, ask);
   const done = await answerOnce(machine, card.id, async () => {
     if ((await readSettings()).confirmDanger && asksTwice(ask)) {
       const what = ask.known ? ask.subject : tr('电脑没读出它要做什么，打开终端看一眼更稳妥。');
@@ -47,12 +57,10 @@ export async function approve(machine: string, card: Card, ask: Ask, always = fa
       if (!sure) return false;
     }
     await write(machine, 'answer', {
-      terminal: card.id,
-      question: card.approval,
+      ...shown,
       allow: true,
-      ...(ask.known ? { subject: ask.subject } : {}),
       ...(always ? { always: true, always_label: ask.always } : {}),
-    });
+    }, { capability: 'approvalscope' });
     setTimeout(() => refresh(machine), 300);
     return true;
   });
@@ -61,9 +69,10 @@ export async function approve(machine: string, card: Card, ask: Ask, always = fa
 
 /** Refuses it, then sends feedback only after the original conversation leaves its menu. */
 export async function deny(machine: string, card: Card, ask: Ask, feedback?: string): Promise<boolean> {
-  const target = { id: card.id, session: card.session };
+  const shown = answerFields(card, ask);
+  const target = { id: shown.terminal, session: shown.session };
   return answerOnce(machine, card.id, async () => {
-    await write(machine, 'answer', { terminal: card.id, question: card.approval, allow: false, ...(ask.known ? { subject: ask.subject } : {}) });
+    await write(machine, 'answer', { ...shown, allow: false }, { capability: 'approvalscope' });
     setTimeout(() => refresh(machine), 300);
     if (!feedback) return true;
     // Keep the shared lock through the acknowledgement, menu exit, and feedback delivery.
