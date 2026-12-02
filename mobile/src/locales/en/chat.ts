@@ -56,6 +56,7 @@ export const chat: Record<string, Entry> = {
   '没发出去：{why}': 'Not sent: {why}',
   '没立刻发出去：{why}': 'Couldn’t send now: {why}',
   '没发出去（点一下重发，按住删除）：{why}': 'Not sent (tap to retry, hold to delete): {why}',
+  '没发出去（按住删除）：{why}': 'Not sent (hold to delete): {why}',
   '点一下重发，按住删除': 'Tap to retry, hold to delete',
   '重连后发送（按住删除）': 'Sends after reconnecting (hold to delete)',
   '尚未识别对话，暂时不能发送': 'The conversation isn’t recognized yet, so it can’t be sent',

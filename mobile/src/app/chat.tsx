@@ -14,7 +14,7 @@ import { approvalScope, useAsk } from '@/remote/useAsk';
 import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
 import { chatDraftKey } from '@/store/chatDraft';
-import { drop, enqueue, retry, useOutbox } from '@/store/outbox';
+import { type Unsent, enqueue, useOutbox } from '@/store/outbox';
 import { type Pending, addPending, pendingDisplayMatches, retireLogged, schedulePendingExpiry, updatePending, usePending } from '@/store/pending';
 import { rememberSent, useSentPictures } from '@/store/sentPictures';
 import { countUse } from '@/store/suggestionCounts';
@@ -42,6 +42,7 @@ import { hasEffort, type ModeKind } from '@/ui/modes';
 import { ModeSheet } from '@/ui/modesheet';
 import { agentName, statusColor } from '@/ui/status';
 import { TrustAsk } from '@/ui/trust';
+import { UnsentLine } from '@/ui/unsentLine';
 import { UpdateAsk } from '@/ui/update';
 import { picturesFor, sendTarget, shownWords, wordsBeside } from '@/ui/sent';
 import { useTheme } from '@/ui/theme';
@@ -54,7 +55,7 @@ type ControlSelection = { machine: string; terminal: string; target: ControlTarg
 /** A message on its way, as its bubble shows it. */
 const pendingText = (p: Pending) => (p.pictures ? `${tr('[{n} 张图片]', { n: p.pictures })} ${p.text}`.trim() : p.text);
 
-type Line = { kind: 'msg'; m: Message } | { kind: 'pending'; p: Pending; awaitingLog: boolean } | { kind: 'unsent'; id: string; text: string; error?: string } | { kind: 'live'; p: LiveProps };
+type Line = { kind: 'msg'; m: Message } | { kind: 'pending'; p: Pending; awaitingLog: boolean } | { kind: 'unsent'; item: Unsent } | { kind: 'live'; p: LiveProps };
 
 export default function Chat() {
   const { machine, terminal } = useLocalSearchParams<{ machine: string; terminal: string }>();
@@ -522,7 +523,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     () => {
       const matched = pendingDisplayMatches(pending, messages, history);
       return [
-        ...outbox.map((u) => ({ kind: 'unsent' as const, id: u.id, text: u.text, error: u.error })).reverse(),
+        ...outbox.map((item) => ({ kind: 'unsent' as const, item })).reverse(),
         ...pending.map((p) => ({ kind: 'pending' as const, p, awaitingLog: matched.has(p.id) })).reverse(),
         ...(live ? [{ kind: 'live' as const, p: live }] : []),
         ...[...messages].reverse().map((m) => ({ kind: 'msg' as const, m })),
@@ -551,19 +552,10 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           <Theirs m={l.m} agent={agent} onTools={toTools} onFile={toFile} />
         )
       ) : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={l.text}
-          accessibilityHint={l.error ? tr('点一下重发，按住删除') : tr('重连后发送（按住删除）')}
-          onPress={() => l.error && retry(l.id).catch(() => oops(tr('未能保存重试状态，请重试')))}
-          onLongPress={() => drop(l.id).catch(() => oops(tr('未能删除待发送消息，请重试')))}
-        >
-          {/* What a tap does first: a long reason after it must not push it out of sight (11-16 walk). */}
-          <Mine text={l.text} note={l.error ? tr('没发出去（点一下重发，按住删除）：{why}', { why: l.error }) : tr('重连后发送（按住删除）')} tone={l.error ? 'error' : 'pending'} />
-        </Pressable>
+        <UnsentLine item={l.item} device={device} />
       );
     },
-    [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal, session],
+    [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal, session, device],
   );
 
   return (
@@ -621,7 +613,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         <FlatList
           inverted
           data={rows}
-          keyExtractor={(l) => (l.kind === 'live' ? 'live' : l.kind === 'msg' ? `m${l.m.seq}` : l.kind === 'pending' ? `p${l.p.id}` : `u${l.id}`)}
+          keyExtractor={(l) => (l.kind === 'live' ? 'live' : l.kind === 'msg' ? `m${l.m.seq}` : l.kind === 'pending' ? `p${l.p.id}` : `u${l.item.id}`)}
           renderItem={renderItem}
           initialNumToRender={8}
           maxToRenderPerBatch={6}

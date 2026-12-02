@@ -1,0 +1,48 @@
+import { mock } from 'bun:test';
+import type { ReactElement } from 'react';
+import type { PressableProps } from 'react-native';
+import type { Unsent } from '../../src/store/outbox';
+import { rn } from '../rn';
+
+const actions: string[][] = [];
+mock.module('react-native', () => rn({ Pressable: 'fixture-pressable' }));
+mock.module('../../src/ui/message', () => ({ Mine: 'fixture-bubble' }));
+mock.module('../../src/actions', () => ({ oops: (message: string) => actions.push(['notice', message]) }));
+mock.module('../../src/store/outbox', () => ({
+  retry: async (id: string) => { actions.push(['retry', id]); },
+  drop: async (id: string) => { actions.push(['delete', id]); },
+}));
+
+const { UnsentLine } = await import('../../src/ui/unsentLine');
+const { setLanguage } = await import('../../src/i18n');
+setLanguage('en');
+
+const row = { machine: 'synthetic-host', terminal: 'synthetic-pane', session: 'synthetic-conversation',
+  text: 'Queued text', error: 'Reason from the outbox', at: 1 };
+const event = {} as Parameters<NonNullable<PressableProps['onPress']>>[0];
+async function probe(item: Unsent, device?: string) {
+  const { props } = UnsentLine({ item, device }) as ReactElement<PressableProps & {
+    children: ReactElement<{ text: string; note: string }>;
+  }>;
+  await props.onPress?.(event);
+  await props.onLongPress?.(event);
+  if (item.id === 'changed') {
+    const action = (actionName: string) => ({ nativeEvent: { actionName } }) as Parameters<NonNullable<PressableProps['onAccessibilityAction']>>[0];
+    await props.onAccessibilityAction?.(action('activate'));
+    await props.onAccessibilityAction?.(action('delete'));
+  }
+  return {
+    text: props.children.props.text, note: props.children.props.note, hint: props.accessibilityHint,
+    action: !!props.onPress, label: props.accessibilityLabel, role: props.accessibilityRole,
+    accessibilityActions: props.accessibilityActions,
+  };
+}
+
+const same = await probe({ ...row, id: 'same', device: 'current' }, 'current');
+const changed = await probe({ ...row, id: 'changed', device: 'previous' }, 'current');
+const unknown = await probe({ ...row, id: 'unknown', device: null }, 'current');
+const unpaired = await probe({ ...row, id: 'unpaired' });
+const waiting = await probe({ ...row, id: 'waiting', device: 'current', error: undefined }, 'current');
+const changedBeforeError = await probe({ ...row, id: 'changed-before-error', device: 'previous', error: undefined }, 'current');
+const unknownBeforeError = await probe({ ...row, id: 'unknown-before-error', error: undefined }, 'current');
+console.log(JSON.stringify({ same, changed, unknown, unpaired, waiting, changedBeforeError, unknownBeforeError, actions }));
