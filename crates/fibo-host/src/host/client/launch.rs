@@ -215,20 +215,13 @@ fn check_task_start(w: &Workspace, id: &str) -> io::Result<()> {
         .agent_sessions
         .iter()
         .any(|s| s.task.as_deref() == Some(id) && live_terminal(w, s).is_some());
-    let starting = w
-        .tabs
-        .iter()
-        .filter(|t| t.default_task.as_deref() == Some(id))
-        .filter_map(|t| t.layout.as_ref())
-        .flat_map(|layout| layout.ids())
-        .any(|terminal| {
-            w.agent_starts.contains_key(&terminal)
-                && w.pending_tasks.get(&terminal) != Some(&None)
-                && w.terminals.iter().any(|t| {
-                    t.id == terminal
-                        && matches!(t.state, ProcessState::Starting | ProcessState::Running)
-                })
-        });
+    let starting = w.agent_starts.keys().any(|terminal| {
+        w.terminal_task(terminal).is_some_and(|task| task.id == id)
+            && w.terminals.iter().any(|t| {
+                &t.id == terminal
+                    && matches!(t.state, ProcessState::Starting | ProcessState::Running)
+            })
+    });
     if binding || starting {
         return Err(io::Error::other(t!(
             "这个待办已有对话在启动或运行，请刷新后打开它"
