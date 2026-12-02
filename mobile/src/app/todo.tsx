@@ -77,7 +77,7 @@ export default function TodoScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <Nav rule title={tr('待办')} right={closed ? undefined : <StateWord todo={todo} t={t} />} />
+      <Nav rule title={tr('待办')} right={!closed && live ? <StateWord todo={live} t={t} /> : undefined} />
       <ScrollView contentContainerStyle={{ paddingBottom: 16 }}>
         <View style={{ paddingHorizontal: 18, paddingTop: 16, gap: 4 }}>
           <Text selectable style={{ fontSize: 19, lineHeight: 27, fontWeight: '600', color: t.text }}>
