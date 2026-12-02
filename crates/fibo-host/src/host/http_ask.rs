@@ -220,7 +220,7 @@ pub(super) fn answer(shared: &Shared, answer: &ApprovalAnswer) -> Option<io::Res
                 None => answer.target.is_none(),
             }
         {
-            host.answer_screen_wait(id)?;
+            approval::finish_display(&mut host, id);
         }
         Ok(())
     })())

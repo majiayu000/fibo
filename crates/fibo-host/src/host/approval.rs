@@ -6,6 +6,13 @@ pub(super) fn gone() -> io::Error {
     io::Error::other(t!("画面上已经没有这个审批了，可能已经答过"))
 }
 
+/// The CLI has accepted the answer. Publishing its display state is a separate write.
+pub(super) fn finish_display(host: &mut Host, id: &str) {
+    if let Err(error) = host.answer_screen_wait(id) {
+        eprintln!("approval display: {error}");
+    }
+}
+
 pub(super) fn verify(answer: &ApprovalAnswer, ask: &Ask) -> io::Result<()> {
     if ask.question != answer.question {
         return Err(gone());
@@ -121,7 +128,7 @@ pub(super) fn answer(shared: &Shared, answer: ApprovalAnswer) -> io::Result<()> 
     // A delivered answer stays successful if its replacement cannot be read.
     let current = lock(&terminal).and_then(|live| screen(&host, &id, &live));
     if current.is_ok_and(|prompt| prompt.is_none_or(|(_, ask)| ask == observed)) {
-        host.answer_screen_wait(&id)?;
+        finish_display(&mut host, &id);
     }
     Ok(())
 }
@@ -145,6 +152,40 @@ mod tests {
         target.turn = "a different round".into();
         assert!(check_target(&host, "t", Some(&target)).is_err());
         drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_delivered_approval_can_keep_its_receipt_when_display_publication_fails() {
+        let (mut host, root) = crate::host::tests::fixture();
+        let receipt = RequestId {
+            client: "approval delivery fixture".into(),
+            id: "delivered".into(),
+        };
+        host.store.started(&receipt).unwrap();
+        let screen = crate::screen_rules::explain(
+            crate::screen_rules::default_rules(),
+            "Do you want to proceed?\n> 1. Yes\n  2. No",
+        );
+        assert!(screen.approval().is_some());
+        host.screen_waits.insert("t".into(), screen);
+        let disk = rusqlite::Connection::open(root.join("workbench.sqlite")).unwrap();
+        disk.execute_batch(
+            "CREATE TRIGGER reject_approval_display BEFORE UPDATE ON meta
+             BEGIN SELECT RAISE(ABORT, 'fixture approval display failed'); END;",
+        )
+        .unwrap();
+        finish_display(&mut host, "t");
+        assert!(host
+            .recognition
+            .workspace_write_error
+            .as_deref()
+            .is_some_and(|error| error.contains("fixture approval display failed")));
+        host.store.applied(&receipt).unwrap();
+        drop(host);
+        let (reopened, _) = Store::open(&root).unwrap();
+        assert_eq!(reopened.settled(&receipt).unwrap(), Some(Ok(())));
+        drop((reopened, disk));
         fs::remove_dir_all(root).unwrap();
     }
 
