@@ -6,8 +6,12 @@ mod outcome_turns;
 mod requests;
 mod starts;
 
+#[cfg(test)]
+mod schema_tests;
+
 pub(crate) use requests::{AppliedRequest, PendingClose, StopTarget};
 pub struct Store(Connection);
+const SCHEMA_VERSION: i32 = 1;
 fn db_error(error: impl std::error::Error + Send + Sync + 'static) -> io::Error {
     io::Error::other(error)
 }
@@ -60,6 +64,19 @@ impl Store {
         let db = Connection::open(root.join("workbench.sqlite")).map_err(db_error)?;
         db.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(db_error)?;
+        let version: i32 = db
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(db_error)?;
+        if !matches!(version, 0 | SCHEMA_VERSION) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                t!(
+                "工作区数据库版本 {version} 不受支持，请用匹配的 Fibo 打开（当前支持 {supported}）",
+                version,
+                supported = SCHEMA_VERSION,
+            ),
+            ));
+        }
         let old: bool = db
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='workspace')",
@@ -136,6 +153,10 @@ impl Store {
             .map_err(db_error)?;
         if old_tabs {
             return Err(old_format(root, "只标记关闭或没有窗格、没有顺序的标签行"));
+        }
+        if version != SCHEMA_VERSION {
+            db.pragma_update(None, "user_version", SCHEMA_VERSION)
+                .map_err(db_error)?;
         }
         Ok(Self(db))
     }

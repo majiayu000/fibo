@@ -606,3 +606,4 @@
 "当前终端没有可接收汇报的 Agent 对话" = "The current terminal has no Agent conversation to receive reports."
 "自动汇报未设置：{e}；用 fibo read {id} 看子终端" = "Reports off: {e}. Use fibo read {id} to see the child terminal."
 "父对话正在忙，稍后再发子 Agent 汇报" = "The parent conversation is busy. The child Agent report will wait."
+"工作区数据库版本 {version} 不受支持，请用匹配的 Fibo 打开（当前支持 {supported}）" = "Workspace database version {version} is unsupported. Open it with a matching Fibo version (this build supports {supported})"
