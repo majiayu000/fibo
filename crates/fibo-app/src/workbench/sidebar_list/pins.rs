@@ -36,7 +36,7 @@ impl Workbench {
             if pinned {
                 pins.push(terminal.to_owned());
             }
-            self.sidebar.save();
+            self.sidebar.save_pins();
         }
         cx.notify();
     }
@@ -61,14 +61,14 @@ impl Workbench {
                     self.toggle_pin(&id, cx);
                 }
             }
-            self.sidebar.save();
+            self.sidebar.save_pins();
             return;
         }
         let before = self.sidebar.pinned.len();
         let w = &self.workspace;
         self.sidebar.pinned.retain(|id| running(w, id));
         if self.sidebar.pinned.len() != before {
-            self.sidebar.save();
+            self.sidebar.save_pins();
         }
     }
 }

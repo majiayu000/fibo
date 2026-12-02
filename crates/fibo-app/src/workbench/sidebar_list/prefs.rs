@@ -37,6 +37,10 @@ impl SidebarPrefs {
         let text = Self::path()
             .and_then(|p| std::fs::read_to_string(p).ok())
             .unwrap_or_default();
+        Self::from_text(&text)
+    }
+
+    fn from_text(text: &str) -> Self {
         let mut lines = text.lines().map(str::trim);
         let preset = lines.next().unwrap_or_default().to_owned();
         let rest: Vec<&str> = lines.collect();
@@ -59,19 +63,43 @@ impl SidebarPrefs {
             scroll: Default::default(),
         }
     }
+    pub fn save_preset(&self) {
+        Self::save_change(|prefs| prefs.preset.clone_from(&self.preset));
+    }
+    pub fn save_collapsed(&self) {
+        Self::save_change(|prefs| prefs.collapsed = self.collapsed);
+    }
+    pub fn save_pins(&self) {
+        Self::save_change(|prefs| prefs.pinned.clone_from(&self.pinned));
+    }
     /// Best effort: a choice that cannot be written still holds until quit.
-    pub fn save(&self) {
+    fn save_change(change: impl FnOnce(&mut Self)) {
         if let Some(path) = Self::path() {
-            let _ = path.parent().map(std::fs::create_dir_all);
-            let mut body = format!("{}\n", self.preset);
-            if self.collapsed {
-                body.push_str("collapsed\n");
-            }
-            for terminal in &self.pinned {
-                body.push_str(&format!("pin {terminal}\n"));
-            }
-            let _ = fibo_platform::fs::write_atomic(&path, body.as_bytes());
+            let _ = Self::save_at(&path, change);
         }
+    }
+    fn save_at(path: &Path, change: impl FnOnce(&mut Self)) -> std::io::Result<()> {
+        if let Some(directory) = path.parent() {
+            std::fs::create_dir_all(directory)?;
+        }
+        // Separate window processes share these preferences. Keep the lock across
+        // the read and atomic replacement so their edits to other fields survive.
+        let lock = fibo_platform::fs::lock_file(&path.with_extension("lock"))?;
+        lock.lock()?;
+        let mut prefs = match std::fs::read_to_string(path) {
+            Ok(text) => Self::from_text(&text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(error) => return Err(error),
+        };
+        change(&mut prefs);
+        let mut body = format!("{}\n", prefs.preset);
+        if prefs.collapsed {
+            body.push_str("collapsed\n");
+        }
+        for terminal in &prefs.pinned {
+            body.push_str(&format!("pin {terminal}\n"));
+        }
+        fibo_platform::fs::write_atomic(path, body.as_bytes())
     }
     pub fn preset(&self) -> &'static Preset {
         presets::find(&self.preset)
@@ -80,5 +108,50 @@ impl SidebarPrefs {
     /// the spaces fold into one line, rows carry a state symbol and a time.
     pub fn dense(&self) -> bool {
         self.preset().group != Grouping::Flat
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sidebar_windows_save_only_their_changed_field() -> std::io::Result<()> {
+        let directory =
+            std::env::temp_dir().join(format!("fibo-sidebar-prefs-{}", std::process::id()));
+        let path = directory.join("sidebar");
+        std::fs::create_dir_all(&directory)?;
+        let seed = "recent\npin old\n";
+        let load = || std::fs::read_to_string(&path).map(|text| SidebarPrefs::from_text(&text));
+        for fold_first in [false, true] {
+            std::fs::write(&path, seed)?;
+            let mut a = load()?;
+            let mut b = load()?;
+            let mut old_host = load()?;
+            a.preset = "state".into();
+            b.collapsed = true;
+            old_host.pinned.push("second".into());
+            let choose =
+                || SidebarPrefs::save_at(&path, |prefs| prefs.preset.clone_from(&a.preset));
+            let fold = || SidebarPrefs::save_at(&path, |prefs| prefs.collapsed = b.collapsed);
+            if fold_first {
+                fold()?;
+                choose()?;
+            } else {
+                choose()?;
+                fold()?;
+            }
+            SidebarPrefs::save_at(&path, |prefs| prefs.pinned.clone_from(&old_host.pinned))?;
+            let reopened = load()?;
+            assert_eq!(reopened.preset, "state");
+            assert!(reopened.collapsed);
+            assert_eq!(reopened.pinned, ["old", "second"]);
+
+            // A second selection of the same field is still saved as the latest choice.
+            SidebarPrefs::save_at(&path, |prefs| prefs.preset = "recent".into())?;
+            assert_eq!(load()?.preset, "recent");
+        }
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
     }
 }
