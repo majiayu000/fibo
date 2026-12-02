@@ -126,7 +126,6 @@ let state: State = { loaded: false, machines: [] };
 
 type Dial = (link: Link) => Promise<Remote>;
 let stagedDial: Dial | undefined;
-const dial = (link: Link) => stagedDial ? stagedDial(link) : Remote.connectAny(link);
 let staged: Link[] | null = null;
 
 /**
@@ -141,7 +140,7 @@ export function stage(links: Link[], d?: Dial) {
   remotes.clear();
   beats.clear();
   for (const id of dialing.keys()) cancelDial(id);
-  pairingAttempts.clear();
+  for (const id of pairingAttempts.keys()) cancelPairAttempt(id);
   flights.clear();
   shelved.clear();
   for (const id of [...retry.keys()]) stopRetry(id);
@@ -158,12 +157,18 @@ const retry = new Map<string, { delay: number; timer?: ReturnType<typeof setTime
 /** The dial in flight for a machine: one at a time, and one that is no longer wanted closes. */
 const dialing = new Map<string, AbortController>();
 // A newer confirmation for this host replaces an attempt still proving its link.
-const pairingAttempts = new Map<string, symbol>();
+const pairingAttempts = new Map<string, AbortController>();
 
 function cancelDial(id: string) {
   const dial = dialing.get(id);
   dialing.delete(id);
   dial?.abort();
+}
+
+function cancelPairAttempt(id: string) {
+  const attempt = pairingAttempts.get(id);
+  pairingAttempts.delete(id);
+  attempt?.abort();
 }
 
 /** Stops any waiting retry, and starts the backoff over. */
@@ -325,7 +330,7 @@ function refusalText(e: unknown): string {
   return tr('电脑上的 Fibo 没接受这台手机：{why}', { why: (e as Error).message });
 }
 
-async function prepareConnection(m: Machine, r: Remote) {
+async function prepareConnection(m: Pick<Machine, 'id' | 'link' | 'name'>, r: Remote) {
   let hello;
   let events;
   try {
@@ -344,27 +349,49 @@ async function prepareConnection(m: Machine, r: Remote) {
   throw new RemoteError(tr('会话未同步，请稍后重试'));
 }
 
-async function connect(id: string) {
+type Connection = {
+  remote: Remote;
+  hello?: Awaited<ReturnType<typeof greet>>;
+  initial?: Awaited<ReturnType<typeof prepareConnection>>;
+};
+
+async function dialConnection(m: Pick<Machine, 'id' | 'link' | 'name'>, signal: AbortSignal, verifyPair = false): Promise<Connection> {
+  if (!stagedDial && relaysOf(m.link).length > 1) {
+    const ready = await Remote.connectReady(m.link, (r) => prepareConnection(m, r), signal);
+    return { remote: ready.remote, initial: ready.value };
+  }
+  const remote = await (stagedDial ? stagedDial(m.link) : Remote.connect(m.link, undefined, signal));
+  if (!verifyPair) return { remote };
+  const close = () => remote.close();
+  signal.addEventListener('abort', close, { once: true });
+  try {
+    if (signal.aborted) throw new RemoteError(tr('连接已断开'));
+    return { remote, hello: await greet(remote, m.link.device) };
+  } catch (e) {
+    if (!remote.ended) close();
+    throw e;
+  } finally {
+    signal.removeEventListener('abort', close);
+  }
+}
+
+async function connect(id: string, confirmed?: Connection) {
   const m = get(id);
   // A machine has one connection: every caller (a timer, coming to the foreground, 重试) gets
   // the one there is, or the one on its way.
-  if (!m || remotes.has(id) || dialing.has(id)) return;
+  if (!m || remotes.has(id) || dialing.has(id)) {
+    confirmed?.remote.close();
+    return;
+  }
   const pending = retry.get(id);
   if (pending?.timer) clearTimeout(pending.timer);
   if (pending) pending.timer = undefined;
   const turn = new AbortController();
   dialing.set(id, turn);
   set(id, { status: 'connecting', error: undefined });
-  let r: Remote;
-  let initial: Awaited<ReturnType<typeof prepareConnection>> | undefined;
+  let connection: Connection;
   try {
-    if (!stagedDial && relaysOf(m.link).length > 1) {
-      const candidate = await Remote.connectReady(m.link, (remote) => prepareConnection(m, remote), turn.signal);
-      r = candidate.remote;
-      initial = candidate.value;
-    } else {
-      r = await dial(m.link);
-    }
+    connection = confirmed ?? await dialConnection(m, turn.signal);
   } catch (e) {
     if (dialing.get(id) !== turn) return;
     dialing.delete(id);
@@ -376,6 +403,7 @@ async function connect(id: string) {
     }
     return;
   }
+  const { remote: r, initial } = connection;
   // Removed or paired again while dialing: this one is nobody's.
   if (dialing.get(id) !== turn) {
     r.close();
@@ -395,7 +423,7 @@ async function connect(id: string) {
     } else ended(id, e.code, undefined, e.reason);
   });
   try {
-    const hello = initial?.hello ?? await greet(r, m.link.device);
+    const hello = initial?.hello ?? connection.hello ?? await greet(r, m.link.device);
     if (remotes.get(id) !== r) return;
     const beat = setInterval(() => {
       if (r.ended) clearInterval(beat);
@@ -563,14 +591,15 @@ export async function start() {
   });
 }
 
-/** Pairs with `link`: kept only once its machine answered this phone's handshake. */
+/** Pairs with `link`: saved once the host accepts the mobile protocol. */
 export async function pair(link: Link): Promise<boolean> {
   const id = machineId(link);
-  const attempt = Symbol();
+  const attempt = new AbortController();
+  cancelPairAttempt(id);
   pairingAttempts.set(id, attempt);
+  let confirmed: Connection | undefined;
   try {
-    const probe = await dial(link);
-    probe.close();
+    confirmed = await dialConnection({ id, link, name: link.name }, attempt.signal, true);
     if (pairingAttempts.get(id) !== attempt) return false;
     // A verified attempt already saving completes in storage order. A later
     // verified attempt can then replace it without splitting live and saved state.
@@ -593,16 +622,22 @@ export async function pair(link: Link): Promise<boolean> {
     };
     if (clearedHeartbeat) beatListeners.forEach((l) => l());
     listeners.forEach((l) => l());
-    await connect(id);
+    const connection = confirmed;
+    confirmed = undefined;
+    await connect(id, connection);
     return true;
+  } catch (e) {
+    if (pairingAttempts.get(id) !== attempt) return false;
+    throw e;
   } finally {
+    confirmed?.remote.close();
     if (pairingAttempts.get(id) === attempt) pairingAttempts.delete(id);
   }
 }
 
 export async function forget(id: string) {
-  // A handshake from before the removal must not recreate the machine.
-  pairingAttempts.delete(id);
+  // An incomplete confirmation must not recreate a forgotten machine.
+  cancelPairAttempt(id);
   // Keep the live machine usable until removing its saved identity succeeds.
   await forgetMachine(id);
   const old = remotes.get(id);

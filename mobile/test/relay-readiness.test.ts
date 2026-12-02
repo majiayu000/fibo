@@ -256,3 +256,70 @@ test('a failed pairing still saves no machine', async () => {
   expect(saved).toEqual([]);
   expect(machine()).toBeUndefined();
 });
+
+test('a new pairing rejected by the application protocol is never saved', async () => {
+  await start({ primary: 'refuse', backup: 'down' }, []);
+  const attempt = hub.pair(link).catch(e => e);
+  await step(100);
+  const result = await attempt;
+  console.log(JSON.stringify({ result: typeof result === 'boolean' ? result : String(result),
+    saved: saved.map(x => x.device), status: machine()?.status }));
+  expect(result).toBeInstanceOf(Error);
+  expect(saved).toEqual([]);
+  expect(machine()).toBeUndefined();
+});
+
+test('a refused replacement leaves the current pairing and live connection intact', async () => {
+  const original = { ...link, device: 'original', relay: link.alts![0], alts: undefined };
+  await start({}, [original]);
+  await step(100);
+  const previous = hub.remote(link.machine);
+  expect(machine()?.status).toBe('online');
+  expect(previous).not.toBeNull();
+  plan = { primary: 'refuse' };
+  const attempt = hub.pair({ ...link, device: 'replacement', alts: undefined }).catch(e => e);
+  await step(100);
+  const result = await attempt;
+  console.log(JSON.stringify({ result: typeof result === 'boolean' ? result : String(result),
+    saved: saved.map(x => x.device), device: machine()?.link.device, status: machine()?.status,
+    previousStillCurrent: hub.remote(link.machine) === previous }));
+  expect(result).toBeInstanceOf(Error);
+  expect(saved).toEqual([]);
+  expect(machine()?.link.device).toBe('original');
+  expect(machine()?.status).toBe('online');
+  expect(hub.remote(link.machine)).toBe(previous);
+});
+
+test('the ready alternate confirms before saving and is reused as the only live route', async () => {
+  await start({ primary: 'refuse' }, []);
+  const attempt = hub.pair(link);
+  await step(20);
+  expect(saved).toEqual([]);
+  expect(machine()).toBeUndefined();
+  await step(80);
+  expect(await attempt).toBe(true);
+  expect(saved.map(pairing => pairing.device)).toEqual([link.device]);
+  expect(machine()?.status).toBe('online');
+  expect(machine()?.name).toBe('backup');
+  expect(sockets).toHaveLength(2);
+  expect(sockets[0].closed).toBe(true);
+  expect(sockets[1].closed).toBe(false);
+  expect(sockets[1].requests.filter(request => request.op === 'hello')).toHaveLength(1);
+  expect(sockets[1].requests.filter(request => request.op === 'cards')).toHaveLength(1);
+});
+
+for (const alternate of [false, true]) {
+  test(`canceling a pending pairing closes its application handshake (${alternate ? 'two routes' : 'one route'})`, async () => {
+    await start({ primary: 'hello', backup: 'slow' }, []);
+    const attempt = hub.pair(alternate ? link : { ...link, alts: undefined });
+    await step(20);
+    expect(sockets[0]?.requests.map(request => request.op)).toEqual(['hello']);
+    expect(sockets.some(socket => !socket.closed)).toBe(true);
+    await hub.forget(link.machine);
+    await step(5);
+    expect(await attempt).toBe(false);
+    expect(sockets.every(socket => socket.closed)).toBe(true);
+    expect(saved).toEqual([]);
+    expect(machine()).toBeUndefined();
+  });
+}
