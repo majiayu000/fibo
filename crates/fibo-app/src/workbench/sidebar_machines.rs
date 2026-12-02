@@ -23,7 +23,7 @@ pub(in crate::workbench) use add_space::AddingSpace;
 /// (`MachineRow`).
 pub(super) struct RemoteRow {
     /// The name its host reports, which its peek's title shows.
-    host_name: String,
+    pub(super) host_name: String,
     pub(super) online: bool,
     key: String,
     pub(super) card: Card,
@@ -141,6 +141,15 @@ impl Workbench {
                 card: card.clone(),
             })
             .collect()
+    }
+    pub(super) fn remote_row_with_key(&self, key: &str) -> Option<(usize, RemoteRow)> {
+        (0..self.machines.len()).find_map(|index| {
+            let row = self
+                .remote_rows_of(index)
+                .into_iter()
+                .find(|r| r.key == key)?;
+            Some((index, row))
+        })
     }
     /// The other machines' rows that go in 会话优先's own list.
     pub(super) fn listed_remote_rows<'a>(&'a self, cx: &'a gpui::App) -> Vec<MachineRow<'a>> {

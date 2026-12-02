@@ -27,13 +27,16 @@ while [ $# -gt 0 ]; do
     -L) forward="$2"; shift 2 ;;
     -o) shift 2 ;;
     -*) shift ;;
-    *) shift; break ;;
+    *) alias="$1"; shift; break ;;
   esac
 done
 if [ -n "$forward" ]; then
   ln -sf "${forward#*:}" "${forward%%:*}"
   # Named after this run's folder so the end of the script finds it (bin/ssh is in it).
   exec -a "fake-forward-$(dirname "$(dirname "$0")")" sleep 86400
+fi
+if [ "${MOORING_DELAYED_NAV_EVIDENCE:-}" = 1 ] && [ "${alias:-}" = "me@far" ]; then
+  sleep 3
 fi
 exec /bin/sh -c "$*"
 SH
@@ -104,7 +107,7 @@ PYTHON
   pkill -f "fake-forward-$R" 2>/dev/null
   exit "$status"
 fi
-if [ "${MOORING_SEEN_VISIBILITY_EVIDENCE:-}" = 1 ]; then
+if [ "${MOORING_SEEN_VISIBILITY_EVIDENCE:-}" = 1 ] || [ "${MOORING_DELAYED_NAV_EVIDENCE:-}" = 1 ]; then
   PATH=$R/bin:$PATH HOME=$R/home CLAUDE_CONFIG_DIR=$R/claude CODEX_HOME=$R/home/.codex MOORING_REMOTE_SIDEBAR_EVIDENCE=1 \
     perl -e 'alarm 55; exec @ARGV' "$REPO/target/debug/fibo-app" --runtime "$R/rt" --visual-evidence "$R/shots" > "$R/seen.log" 2>&1
   status=$?

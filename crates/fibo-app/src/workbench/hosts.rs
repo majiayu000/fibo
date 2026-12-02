@@ -220,7 +220,6 @@ impl Workbench {
                             HostEvent::NextWaiting => this.next_waiting(window, cx),
                             HostEvent::Back => this.go_back(window, cx),
                             HostEvent::Overview => {
-                                this.leave_host(cx);
                                 this.show_overview(cx);
                                 cx.notify();
                             }
@@ -448,6 +447,7 @@ impl Workbench {
     }
     /// `host`'s workbench is the one drawn from now on; the one drawn before is put away.
     fn draw_host(&mut self, host: String, cx: &mut Context<Self>) {
+        self.cancel_host_pick();
         if self.hosts.showing.as_ref() != Some(&host) {
             self.put_away(cx);
         }
@@ -455,6 +455,7 @@ impl Workbench {
     }
     /// The machine drawn here is no longer drawn; false when none was.
     fn put_away(&mut self, cx: &mut Context<Self>) -> bool {
+        self.cancel_host_pick();
         let Some(host) = self.hosts.showing.take() else {
             return false;
         };
@@ -462,6 +463,9 @@ impl Workbench {
             view.update(cx, |w, _| w.hosts.shown = false);
         }
         true
+    }
+    pub(super) fn cancel_host_pick(&mut self) {
+        self.hosts.wanted = None;
     }
     /// One of this machine's spaces or sessions picked: its main area again.
     pub(super) fn leave_host(&mut self, cx: &mut Context<Self>) {
@@ -644,6 +648,9 @@ impl Workbench {
     /// The one space of another machine the list is narrowed to.
     pub fn visual_machine_space_filter(&self) -> Option<String> {
         self.sidebar.machine_space.clone()
+    }
+    pub fn visual_show_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_home(window, cx);
     }
     pub fn visual_go_home(&mut self, cx: &mut Context<Self>) {
         cx.emit(HostEvent::Home);

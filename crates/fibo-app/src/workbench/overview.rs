@@ -79,6 +79,7 @@ impl Workbench {
     }
     /// Swaps the panes for the overview in the same window: top bar, sidebar and tabs stay.
     pub(super) fn show_overview(&mut self, cx: &mut Context<Self>) {
+        self.leave_host(cx);
         self.overview.closed_only = false;
         self.overview.welcome = false;
         self.overview.cleanup.clear();

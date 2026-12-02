@@ -56,6 +56,25 @@ pub(super) fn start(
         let column = |cx: &mut gpui::AsyncApp| {
             handle.update(cx, |v, _, cx| v.visual_column(cx)).unwrap()
         };
+        if std::env::var_os("MOORING_DELAYED_NAV_EVIDENCE").is_some() {
+            handle.update(cx, |v, window, cx| {
+                assert!(!v.visual_reached("me@far"), "fixture did not delay the SSH route");
+                v.visual_show_host("me@far", Some("s"), window, cx);
+                v.visual_show_local(window, cx);
+            }).unwrap();
+            let mut reached = false;
+            for _ in 0..80 {
+                reached = handle.update(cx, |v, _, _| v.visual_reached("me@far")).unwrap();
+                if reached { break; }
+                wait(250).await;
+            }
+            assert!(reached, "delayed host never connected");
+            assert!(handle.update(cx, |v, _, _| v.visual_hosted().is_none()).unwrap(),
+                "late route completion covered the local workspace");
+            eprintln!("delayed navigation PASS: the remote host connected in the background");
+            cx.update(|cx| cx.quit());
+            return;
+        }
         if std::env::var_os("MOORING_SEEN_VISIBILITY_EVIDENCE").is_some() {
             use fibo_core::protocol::{rpc, Reply, Request};
             use std::io::Write as _;
