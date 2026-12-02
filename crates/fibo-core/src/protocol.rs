@@ -455,6 +455,9 @@ pub struct RecognitionStatus {
     #[serde(default)]
     pub terminal_modes: crate::modes::Modes,
     pub workspace_revision: u64,
+    /// Why saving the workspace failed. Cleared after the next successful commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_write_error: Option<String>,
     /// Understands [`Request::Brief`]: hosts before it drop a connection that sends one.
     #[serde(default)]
     pub brief: bool,
@@ -490,6 +493,7 @@ impl Default for RecognitionStatus {
             terminal_reports: Default::default(),
             terminal_modes: Default::default(),
             workspace_revision: 0,
+            workspace_write_error: None,
             brief: false,
             brief_all: false,
             plugins_revision: 0,

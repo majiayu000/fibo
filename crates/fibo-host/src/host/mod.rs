@@ -674,7 +674,15 @@ impl Host {
         // Whatever tied a terminal to its first conversation, or ended it, ends its start.
         next.settle_starts();
         self.readopt_archived(&mut next)?;
-        self.store.save_applying(&self.workspace, &next, applied)?;
+        if let Err(error) = self.store.save_applying(&self.workspace, &next, applied) {
+            let message = error.to_string();
+            if self.recognition.workspace_write_error.as_ref() != Some(&message) {
+                self.recognition.workspace_write_error = Some(message);
+                let _ = self.publish_status();
+            }
+            return Err(error);
+        }
+        self.recognition.workspace_write_error = None;
         // Terminals that just got their Agent conversation. The quiet-screen check after
         // the last output skipped them while unbound; a dialog drawn before binding (an
         // Agent that starts on an approval, or a slow identification under load) would

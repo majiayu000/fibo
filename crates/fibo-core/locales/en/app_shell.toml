@@ -273,3 +273,5 @@
 "退出" = "Quit"
 "Fibo 没能打开工作台" = "Fibo couldn't open its workbench"
 "后台日志：{path}" = "Background service log: {path}"
+
+"工作区保存失败" = "Workspace could not be saved"
