@@ -2,7 +2,10 @@
 //! applied write is recorded in the transaction that saves its change, so the change and
 //! its record land together or not at all; a refused one is recorded on its own.
 use super::{db_error, Store};
-use fibo_core::protocol::{RequestId, REQUEST_KEPT_SECS};
+use fibo_core::{
+    model::Workspace,
+    protocol::{HandedClose, RequestId, REQUEST_KEPT_SECS},
+};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -34,6 +37,9 @@ pub(crate) struct StopTarget {
 pub(crate) struct PendingClose {
     pub host_instance: String,
     pub targets: Vec<StopTarget>,
+    /// Dispatched closure plans protected by the receipt, until their grace ends.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plans: Vec<HandedClose>,
 }
 
 pub(crate) struct AppliedRequest<'a> {
@@ -112,20 +118,35 @@ impl Store {
         request: &RequestId,
         closing: &PendingClose,
     ) -> io::Result<()> {
-        if closing.targets.is_empty() {
-            // Replacing the receipt removes its pending payload through the foreign key.
-            return self.applied(request);
+        let tx = self.0.transaction().map_err(db_error)?;
+        update_close(&tx, request, closing)?;
+        tx.commit().map_err(db_error)
+    }
+
+    pub(crate) fn close_plans(&self) -> io::Result<Vec<(RequestId, HandedClose)>> {
+        Ok(close_records(&self.0)?
+            .into_iter()
+            .flat_map(|(request, close)| {
+                close
+                    .plans
+                    .into_iter()
+                    .map(move |plan| (request.clone(), plan))
+            })
+            .collect())
+    }
+
+    pub(crate) fn forget_close_plan(
+        &mut self,
+        request: &RequestId,
+        plan: &HandedClose,
+    ) -> io::Result<()> {
+        if let Some(mut closing) = self.pending_close(request)? {
+            let before = closing.plans.len();
+            closing.plans.retain(|stored| stored != plan);
+            if closing.plans.len() != before {
+                self.close_progress(request, &closing)?;
+            }
         }
-        self.0
-            .execute(
-                "UPDATE close_requests SET targets=?3 WHERE client=?1 AND id=?2",
-                params![
-                    request.client,
-                    request.id,
-                    serde_json::to_string(closing).map_err(db_error)?
-                ],
-            )
-            .map_err(db_error)?;
         Ok(())
     }
 
@@ -165,6 +186,76 @@ impl Store {
             .map_err(db_error)?;
         Ok(())
     }
+}
+
+fn close_records(db: &Connection) -> io::Result<Vec<(RequestId, PendingClose)>> {
+    let mut statement = db
+        .prepare_cached("SELECT client,id,targets FROM close_requests")
+        .map_err(db_error)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                RequestId {
+                    client: row.get(0)?,
+                    id: row.get(1)?,
+                },
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(db_error)?;
+    let mut records = Vec::new();
+    for row in rows {
+        let (request, payload) = row.map_err(db_error)?;
+        match serde_json::from_str(&payload) {
+            Ok(closing) => records.push((request, closing)),
+            Err(error) => eprintln!("read pending close: {error}"),
+        }
+    }
+    Ok(records)
+}
+
+fn update_close(db: &Connection, request: &RequestId, closing: &PendingClose) -> io::Result<()> {
+    if closing.plans.is_empty() && closing.targets.is_empty() {
+        db.execute(
+            "DELETE FROM close_requests WHERE client=?1 AND id=?2",
+            params![request.client, request.id],
+        )
+        .map_err(db_error)?;
+    } else {
+        db.execute(
+            "UPDATE close_requests SET targets=?3 WHERE client=?1 AND id=?2",
+            params![
+                request.client,
+                request.id,
+                serde_json::to_string(closing).map_err(db_error)?
+            ],
+        )
+        .map_err(db_error)?;
+    }
+    let error = (!closing.targets.is_empty()).then_some(STARTED);
+    db.execute(
+        "UPDATE requests SET error=?3 WHERE client=?1 AND id=?2",
+        params![request.client, request.id, error],
+    )
+    .map_err(db_error)?;
+    Ok(())
+}
+
+/// A restored pane supersedes its old stop in the same transaction as placement.
+pub(super) fn cancel_reopened(db: &Connection, workspace: &Workspace) -> io::Result<()> {
+    for (request, mut closing) in close_records(db)? {
+        let before = closing.targets.len() + closing.plans.len();
+        closing
+            .targets
+            .retain(|target| workspace.terminal_tab(&target.terminal).is_none());
+        closing
+            .plans
+            .retain(|plan| workspace.terminal_tab(&plan.terminal).is_none());
+        if closing.targets.len() + closing.plans.len() != before {
+            update_close(db, &request, &closing)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn record_applied(db: &Connection, request: AppliedRequest<'_>) -> io::Result<()> {
@@ -222,6 +313,77 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_accepted_close_retains_its_timer_but_never_replays_the_edit() {
+        use fibo_core::protocol::HandedStopGroup;
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+        db.execute_batch(TABLE).unwrap();
+        let mut store = Store(db);
+        let request = RequestId {
+            client: "fixture".into(),
+            id: "closed".into(),
+        };
+        // The former payload did not include timers.
+        let old_payload =
+            r#"{"host_instance":"previous","targets":[{"terminal":"pty","pid":19,"started":42}]}"#;
+        let mut close: PendingClose = serde_json::from_str(old_payload).unwrap();
+        assert!(close.plans.is_empty());
+        record_applied(
+            &store.0,
+            AppliedRequest {
+                id: &request,
+                space: None,
+                outcome_version: None,
+                closing: Some(&close),
+            },
+        )
+        .unwrap();
+        let plan = HandedClose {
+            terminal: "pty".into(),
+            deadline_ms: 5000,
+            groups: vec![HandedStopGroup {
+                id: 19,
+                members: vec![(19, 42), (20, 43)],
+            }],
+        };
+        close.targets.clear();
+        close.plans.push(plan.clone());
+        store
+            .0
+            .execute_batch(
+                "CREATE TEMP TRIGGER refuse_close_ack BEFORE UPDATE ON requests
+            BEGIN SELECT RAISE(ABORT,'close ack write failed'); END;",
+            )
+            .unwrap();
+        assert!(store.close_progress(&request, &close).is_err());
+        assert_eq!(store.settled(&request).unwrap(), Some(Err(UNSURE.into())));
+        assert!(store.close_plans().unwrap().is_empty());
+        store
+            .0
+            .execute_batch("DROP TRIGGER refuse_close_ack;")
+            .unwrap();
+        store.close_progress(&request, &close).unwrap();
+        assert_eq!(store.settled(&request).unwrap(), Some(Ok(())));
+        assert_eq!(
+            store.close_plans().unwrap(),
+            [(request.clone(), plan.clone())]
+        );
+        store
+            .forget_close_plan(
+                &request,
+                &HandedClose {
+                    deadline_ms: 5010,
+                    ..plan.clone()
+                },
+            )
+            .unwrap();
+        assert_eq!(store.close_plans().unwrap().len(), 1);
+        store.forget_close_plan(&request, &plan).unwrap();
+        assert!(store.pending_close(&request).unwrap().is_none());
+        assert_eq!(store.settled(&request).unwrap(), Some(Ok(())));
+    }
+
+    #[test]
     fn close_layout_and_pending_receipt_commit_together_and_survive_reopen() {
         use fibo_core::model::{Edit, Space};
         let root = std::env::temp_dir().join(format!("fibo-close-rq-{}", uuid::Uuid::new_v4()));
@@ -249,6 +411,7 @@ mod tests {
         };
         let mut pending = PendingClose {
             host_instance: "previous host".into(),
+            plans: vec![],
             targets: vec![
                 StopTarget {
                     terminal: "kept".into(),

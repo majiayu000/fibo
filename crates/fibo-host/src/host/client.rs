@@ -241,7 +241,7 @@ fn hand_over_paused(
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
     let closing = closed
         .values()
-        .filter(|state| state.armed())
+        .filter(|state| state.armed() && state.request().is_none())
         .map(|state| state.handed.clone())
         .collect();
     send(

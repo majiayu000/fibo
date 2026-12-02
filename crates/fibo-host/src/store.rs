@@ -586,6 +586,9 @@ impl Store {
                 save_layout(tx, &tab.id, "", tree)?;
             }
         }
+        if before.tabs != w.tabs {
+            requests::cancel_reopened(tx, w)?;
+        }
         let sessions = changed(&before.agent_sessions, &w.agent_sessions, |s| &s.id);
         for s in &sessions {
             tx.execute(

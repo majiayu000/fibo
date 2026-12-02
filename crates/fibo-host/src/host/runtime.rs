@@ -383,8 +383,21 @@ pub(super) fn serve_runtime(
             Reaper::Pid(pid),
         );
     }
-    for plan in closing {
-        resume_closed_terminal(&mut *lock(&host)?, plan);
+    {
+        let mut guard = lock(&host)?;
+        match guard.store.close_plans() {
+            Ok(plans) => {
+                for (request, plan) in plans {
+                    resume_closed_terminal(&mut guard, plan, Some(&request));
+                }
+            }
+            Err(error) => eprintln!("recover close timers: {error}"),
+        }
+        for plan in closing {
+            if !guard.closed.contains_key(&plan.terminal) {
+                resume_closed_terminal(&mut guard, plan, None);
+            }
+        }
     }
     // A terminal the older host started with an Agent may still wait on it, and nothing here
     // announces that Agent either: no Enter, and a CLI resuming a conversation writes nothing

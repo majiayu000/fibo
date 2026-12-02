@@ -9,6 +9,7 @@ pub(super) const HANGUP_GRACE: Duration = Duration::from_secs(5);
 pub(in crate::host) struct Closing {
     pub handed: HandedClose,
     armed: AtomicBool,
+    request: std::sync::OnceLock<RequestId>,
 }
 
 impl Closing {
@@ -17,11 +18,20 @@ impl Closing {
         Self {
             handed,
             armed: AtomicBool::new(armed),
+            request: std::sync::OnceLock::new(),
         }
     }
 
     pub fn armed(&self) -> bool {
         self.armed.load(Ordering::Relaxed)
+    }
+
+    pub fn request(&self) -> Option<&RequestId> {
+        self.request.get()
+    }
+
+    pub fn bind_request(&self, request: &RequestId) {
+        let _ = self.request.set(request.clone());
     }
 
     pub fn cancel(&self) {
@@ -93,26 +103,37 @@ pub(in crate::host) fn stop_closed_terminal(
             groups,
             deadline_ms,
         },
+        None,
     );
     result
 }
 
-pub(in crate::host) fn resume_closed_terminal(host: &mut Host, mut closing: HandedClose) {
-    if host.workspace.terminal_tab(&closing.terminal).is_some() {
-        return;
-    }
-    closing
-        .groups
-        .retain(|group| has_original_member(group.id, &group.members));
-    if !closing.groups.is_empty() {
+pub(in crate::host) fn resume_closed_terminal(
+    host: &mut Host,
+    closing: HandedClose,
+    request: Option<&RequestId>,
+) {
+    let eligible = host.workspace.terminal_tab(&closing.terminal).is_none()
+        && closing
+            .groups
+            .iter()
+            .any(|group| has_original_member(group.id, &group.members));
+    if eligible {
         // The old host already sent HUP. Resume only its deadline.
-        arm_close(host, closing);
+        arm_close(host, closing, request);
+    } else if let Some(request) = request {
+        if let Err(error) = host.store.forget_close_plan(request, &closing) {
+            eprintln!("discard inactive close timer: {error}");
+        }
     }
 }
 
-fn arm_close(host: &mut Host, closing: HandedClose) {
+fn arm_close(host: &mut Host, closing: HandedClose, request: Option<&RequestId>) {
     let id = closing.terminal.clone();
     let state = Arc::new(Closing::new(closing));
+    if let Some(request) = request {
+        state.bind_request(request);
+    }
     if let Some(previous) = host.closed.insert(id, Arc::clone(&state)) {
         previous.cancel();
     }
@@ -135,6 +156,11 @@ fn arm_close(host: &mut Host, closing: HandedClose) {
             for group in &state.handed.groups {
                 if has_original_member(group.id, &group.members) {
                     force_stop(group.id);
+                }
+            }
+            if let Some(request) = state.request() {
+                if let Err(error) = host.store.forget_close_plan(request, &state.handed) {
+                    eprintln!("finish close timer: {error}");
                 }
             }
             state.cancel();

@@ -19,6 +19,7 @@ pub(super) fn capture(host: &Host, ids: &[String]) -> io::Result<Option<PendingC
     Ok((!targets.is_empty()).then(|| PendingClose {
         host_instance: host.instance.clone(),
         targets,
+        plans: vec![],
     }))
 }
 
@@ -32,7 +33,7 @@ pub(super) fn finish(
     }
     let mut error = None;
     closing.targets.retain(|target| {
-        if let Err(e) = stop_original(host, &closing.host_instance, target) {
+        if let Err(e) = stop_original(host, &closing.host_instance, target, &mut closing.plans) {
             error.get_or_insert(e);
             true
         } else {
@@ -42,6 +43,15 @@ pub(super) fn finish(
     release_ended(host);
     if let Some(request) = request {
         host.store.close_progress(request, &closing)?;
+        for plan in &closing.plans {
+            if let Some(state) = host
+                .closed
+                .get(&plan.terminal)
+                .filter(|state| state.handed == *plan)
+            {
+                state.bind_request(request);
+            }
+        }
     }
     if let Some(e) = error {
         return Err(io::Error::other(t!("画面已关闭，终端停止还未完成：{e}", e)));
@@ -49,7 +59,12 @@ pub(super) fn finish(
     Ok(())
 }
 
-fn stop_original(host: &mut Host, instance: &str, target: &StopTarget) -> io::Result<()> {
+fn stop_original(
+    host: &mut Host,
+    instance: &str,
+    target: &StopTarget,
+    plans: &mut Vec<HandedClose>,
+) -> io::Result<()> {
     let current_start = inspect::started_micros(target.pid);
     let reused = target
         .started
@@ -65,7 +80,19 @@ fn stop_original(host: &mut Host, instance: &str, target: &StopTarget) -> io::Re
             // A deliberate re-placement supersedes this close. A lost reply must
             // not stop the original shell after the user has recovered the pane.
             if host.workspace.terminal_tab(&target.terminal).is_none() {
-                return stop_closed_terminal(host, &target.terminal, &terminal, target.started);
+                let before = host.closed.get(&target.terminal).cloned();
+                let result =
+                    stop_closed_terminal(host, &target.terminal, &terminal, target.started);
+                if let Some(state) = host.closed.get(&target.terminal).filter(|state| {
+                    state.armed()
+                        && before
+                            .as_ref()
+                            .is_none_or(|prior| !Arc::ptr_eq(prior, state))
+                }) {
+                    plans.retain(|plan| plan.terminal != target.terminal);
+                    plans.push(state.handed.clone());
+                }
+                return result;
             }
             if let Some(closing) = host.closed.remove(&target.terminal) {
                 closing.cancel();
