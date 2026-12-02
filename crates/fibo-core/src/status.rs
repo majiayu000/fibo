@@ -161,6 +161,15 @@ pub fn running_since(w: &Workspace, s: &AgentSession, now: u64) -> Option<u64> {
         .flatten()
 }
 
+/// The last decision brought this turn back from snooze.
+pub fn reminder_due(w: &Workspace, s: &AgentSession) -> bool {
+    w.outcome_history.current_review(&s.id).is_some_and(|at| {
+        w.content
+            .get(&s.id)
+            .is_none_or(|c| c.turn_started_at() <= at)
+    })
+}
+
 /// The todos still to start, the board's 待办 on every surface: not put away or closed,
 /// and no conversation works on them yet.
 pub fn open_todos(w: &Workspace, now: u64) -> Vec<&Task> {

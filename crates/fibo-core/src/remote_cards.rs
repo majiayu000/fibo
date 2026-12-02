@@ -131,6 +131,8 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
             .map(|c| c.turn_key.clone())
             .filter(|t| !t.is_empty()),
         outcome: session.map(|s| outcome_key(&s.outcome).to_owned()),
+        reminder_due: status == Some(status::Status::Review)
+            && session.is_some_and(|s| status::reminder_due(w, s)),
         outcome_seen: session.map(|s| serde_json::json!(&s.outcome)),
         outcome_version: session.and_then(|s| w.session_outcome_version(&s.id)),
         updated: session.map(|s| w.session_updated(s)),
@@ -254,6 +256,38 @@ mod tests {
         let blocked = card(&seen);
         assert_eq!(blocked.phase, rp::Phase::Waiting);
         assert_eq!(blocked.status.as_deref(), Some("waiting"));
+    }
+
+    #[test]
+    fn an_expired_reminder_reaches_the_phone_after_its_outcome_opens() {
+        let mut w = crate::sample::every_state();
+        let at = crate::content::now();
+        w.change_outcome(
+            "review",
+            Outcome::Deferred {
+                reason: "later".into(),
+                until: at + 5,
+            },
+            at,
+            "snooze",
+        )
+        .unwrap();
+        let read = |w: &Workspace, now| {
+            cards(w, &RecognitionStatus::default(), now)
+                .into_iter()
+                .find(|c| c.id == "pty-review")
+                .unwrap()
+        };
+        let waiting = read(&w, at);
+        assert_eq!(waiting.outcome.as_deref(), Some("deferred"));
+        assert!(!waiting.reminder_due);
+        assert!(w.expire_outcomes(at + 5));
+        let due = read(&w, at + 5);
+        assert_eq!(due.outcome.as_deref(), Some("open"));
+        assert_eq!(due.status.as_deref(), Some("review"));
+        assert!(due.reminder_due);
+        std::sync::Arc::make_mut(w.content.get_mut("review").unwrap()).turn_started = at + 6;
+        assert!(!read(&w, at + 7).reminder_due);
     }
 
     /// Codex's 「Update available」 before any conversation reaches the phone as something

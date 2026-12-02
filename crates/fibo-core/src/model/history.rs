@@ -53,6 +53,12 @@ impl History {
             .get(session)
             .map_or(0, |position| position + 1)
     }
+    /// The current outcome came from expiring a reminder, and when it expired.
+    pub fn current_review(&self, session: &str) -> Option<u64> {
+        let index = self.index();
+        let last = index.last.get(session)?;
+        (index.last_review.get(session) == Some(last)).then(|| self.list[*last].at)
+    }
     /// When the conversation's put-off time last came.
     pub fn last_review(&self, session: &str) -> Option<u64> {
         self.index()

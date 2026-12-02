@@ -77,7 +77,7 @@ export function arrange(machines: Machine[], pins: string[]): Arranged {
 }
 
 /** A 稍后提醒 whose hour is up: you asked to be reminded, so it does not go quietly into a fold. */
-const reminder = ({ c }: Item) => statusKey(c) === 'review' && c.outcome === 'deferred';
+const reminder = ({ c }: Item) => statusKey(c) === 'review' && (c.reminder_due || c.outcome === 'deferred');
 
 /** What is yours to act on now, on a computer that can hear you. Finished work to check is not. */
 const acts = (i: Item) => i.m.status === 'online' && (rank(i.c) <= 2 || reminder(i));

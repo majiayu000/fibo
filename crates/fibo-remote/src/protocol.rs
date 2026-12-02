@@ -542,6 +542,9 @@ pub struct Card {
     /// How the conversation was settled: open, done, deferred or abandoned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<String>,
+    /// The host expired a snooze on the turn still awaiting review.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reminder_due: bool,
     /// The exact workspace outcome to echo as `seen` in `outcome`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome_seen: Option<Value>,

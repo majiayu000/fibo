@@ -164,6 +164,17 @@ describe('finished work folds, and does not read as nothing to do', () => {
   const review = (id: string, more: Partial<Card> = {}) => card(id, 'review', 0, { status_label: '等你验收', needs_you: true, ...more });
   const lay = (cards: Card[], selected: string | null = null, m = machine(cards)) => shelve(arrange([m], []), selected);
 
+  test('a host-expired reminder stays above the ordinary review fold', () => {
+    const due = review('due', { outcome: 'open', reminder_due: true, space: 'other' });
+    const ordinary = review('regular', { outcome: 'open' });
+    const m = { ...machine([due, ordinary]), spaces: { other: 'Other', s: 'Current' } };
+    const all = lay([due, ordinary], null, m);
+    expect(ids(all.ahead)).toEqual(['due']);
+    expect(ids(all.review)).toEqual(['regular']);
+    expect(all.acts).toBe(1);
+    expect(lay([due, ordinary], 'Current', m).elsewhere).toBe(1);
+  });
+
   test('what is left of the list keeps its order: errors, the fold, what runs, what rests', () => {
     const s = lay([card('paused', 'paused', 9), review('r'), card('run', 'running', 5), card('e', 'error', 1), approval('a')]);
     expect(ids(s.pinned)).toEqual(['a']);

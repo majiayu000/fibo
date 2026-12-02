@@ -53,6 +53,7 @@ export type Card = {
   /** open, done, deferred or abandoned. */
   outcome?: string | null;
   outcome_seen?: Outcome;
+  reminder_due?: boolean;
   /** When the conversation last changed, Unix seconds. */
   updated?: number | null;
   /** The branch checked out in its directory. */
