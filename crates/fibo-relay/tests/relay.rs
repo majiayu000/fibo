@@ -413,6 +413,55 @@ async fn phones_reach_a_machine_only_by_their_own_routes() {
     assert!(quiet.is_err(), "nothing reaches the impostor: {quiet:?}");
 }
 
+#[tokio::test]
+async fn a_new_pairing_waits_for_its_route_and_does_not_block_another_machine() {
+    const PAIRED: &str = "new-phone-pairing-route-0123456";
+    const NEIGHBOR: &str = "neighbor-host-token-0123456789";
+    let base = relay(Config::default()).await;
+    let hash = wire::token_hash(TOKEN);
+    let (mut host, _) = connect_async(format!("{base}/agent?th={hash}"))
+        .await
+        .unwrap();
+    host.send(Message::text(
+        Frame::Register {
+            token_hash: hash,
+            name: None,
+            ver: None,
+            key: None,
+            proto: Some(3),
+            retired: vec![],
+            routes: vec![],
+            revoked: vec![],
+        }
+        .to_text(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(frame(&mut host).await, Frame::Registered { proto: Some(3) });
+    let mut neighbor = registered(&base, NEIGHBOR).await;
+
+    let mut pending = Box::pin(connect_async(format!("{base}/c/{PAIRED}/keepline")));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(75), &mut pending)
+            .await
+            .is_err(),
+        "a pairing about to be published should not fail immediately",
+    );
+    let _neighbor_phone = phone(&base, NEIGHBOR).await;
+    assert!(matches!(frame(&mut neighbor).await, Frame::Wopen { .. }));
+    host.send(Message::text(
+        Frame::Routes {
+            routes: vec![wire::token_hash(PAIRED)],
+            revoked: vec![],
+        }
+        .to_text(),
+    ))
+    .await
+    .unwrap();
+    let (_phone, _) = pending.await.unwrap();
+    assert!(matches!(frame(&mut host).await, Frame::Wopen { .. }));
+}
+
 /// A machine that never answers `wopened` does not hold a phone open forever.
 #[tokio::test]
 async fn a_phone_the_machine_never_opens_is_closed() {
