@@ -186,9 +186,11 @@ function ChatDetail({ machine, terminal, machines, m, card, cardSession }: ChatD
     // Catch-up belongs to the page this request installs.
     let scope = { session: shown.current, generation: requestedGeneration };
     const stillCurrent = () => live && shown.current === scope.session && generation.current === scope.generation;
-    readChatPage<Message>(fields => r.request('chat', fields), { terminal, limit: 50, ...extra }, requestedGeneration)
+    readChatPage<Message>(
+      fields => r.request('chat', fields), { terminal, session: cardSession, limit: 50, ...extra }, requestedGeneration,
+    )
       .then(async (page) => {
-        if (!live || (shown.current === page.session && generation.current !== requestedGeneration)) return;
+        if (!live || page.session !== cardSession || (shown.current === page.session && generation.current !== requestedGeneration)) return;
         // What was kept from last time is replaced, never merged: the log may have moved on.
         const same = !showingCache.current && (shown.current === null || shown.current === page.session);
         showingCache.current = false;
