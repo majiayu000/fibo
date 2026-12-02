@@ -173,6 +173,11 @@ function ChatDetail({ machine, terminal, machines, m, card, cardSession }: ChatD
   // The newest page; again whenever the connection comes back, and when the terminal's
   // card names another conversation (a new one started in the same terminal).
   const shown = useRef<string | null>(null);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   useEffect(() => {
     const r = online ? remote(machine) : null;
     // A shell without a session has nothing to fetch; do not inspect translated errors.
@@ -293,7 +298,7 @@ function ChatDetail({ machine, terminal, machines, m, card, cardSession }: ChatD
     if (!r || !session || paging.current) return;
     if (!canReadBack && !(more && messages.length)) return;
     const requestedGeneration = generation.current;
-    const stillCurrent = () => shown.current === session && generation.current === requestedGeneration;
+    const stillCurrent = () => mounted.current && shown.current === session && generation.current === requestedGeneration;
     if (!stillCurrent()) return;
     const stalePage = Symbol('stale chat history');
     paging.current = true;
@@ -330,7 +335,7 @@ function ChatDetail({ machine, terminal, machines, m, card, cardSession }: ChatD
       if (e !== stalePage && stillCurrent()) setReadFailed((e as Error).message);
     } finally {
       paging.current = false;
-      setReadingBack(false);
+      if (mounted.current) setReadingBack(false);
     }
   }, [machine, terminal, session, more, messages, tools, canReadBack]);
 
