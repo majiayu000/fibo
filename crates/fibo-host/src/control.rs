@@ -17,6 +17,7 @@ mod prompt;
 mod run_agent;
 mod todo;
 mod todo_text;
+mod verify;
 use explain::explain;
 use inspect::{events, list, read};
 use keys::key;
@@ -45,6 +46,24 @@ impl Command {
     }
 }
 pub(crate) const COMMANDS: &[Command] = &[
+    Command {
+        name: "automation",
+        valued: &[],
+        switches: &[],
+        usage: tk!("\
+fibo automation schedule <名称> <间隔秒> -- <命令> [参数…]
+fibo automation run <名称> -- <命令> [参数…]
+fibo automation history <名称>
+fibo automation stop <名称> <运行编号>
+fibo automation pause <名称>
+fibo automation resume <名称>             在本机计划或运行命令，分别保存每次结果"),
+    },
+    Command {
+        name: "verify",
+        valued: &[],
+        switches: &[],
+        usage: tk!("fibo verify <完整提交> -- <命令> [参数…]    在独立工作树中复核指定提交"),
+    },
     Command {
         name: "list",
         valued: &[],
@@ -290,6 +309,8 @@ pub(crate) const INTERNAL: &[&str] = &["serve", "hook", "scan", "socket"];
 const MORE: &str = tk!("App 和 hook 自己用的命令（serve、hook、scan、socket）：fibo --help --all");
 /// One line per command for `fibo --help`; `fibo <命令> --help` and `--help --all` have the rest.
 const SUMMARIES: &[(&str, &str)] = &[
+    ("automation", tk!("计划本机任务，查看每次运行记录")),
+    ("verify", tk!("在独立工作树中复核一个提交")),
     ("list", tk!("终端列表：状态、Agent、标签、目录")),
     ("read", tk!("看一个终端画面的最后几行")),
     ("send", tk!("把文字粘贴进一个终端")),
@@ -706,8 +727,20 @@ fn expect_ok(reply: Reply) -> io::Result<()> {
 
 /// The commands this module carries out; `main` sends each of them here.
 pub(crate) const DRIVES: &[&str] = &[
-    "list", "read", "send", "prompt", "key", "wait", "explain", "events", "split", "run", "close",
+    "list",
+    "read",
+    "send",
+    "prompt",
+    "key",
+    "wait",
+    "explain",
+    "events",
+    "split",
+    "run",
+    "close",
     "todo",
+    "verify",
+    "automation",
 ];
 pub fn run(cmd: &Command, args: impl Iterator<Item = String>) -> io::Result<()> {
     let a = Args::parse(args, cmd)?;
@@ -724,6 +757,14 @@ pub fn run(cmd: &Command, args: impl Iterator<Item = String>) -> io::Result<()> 
         "run" => run_agent(a),
         "close" => close(a),
         "todo" => todo(a),
+        "verify" => verify::verify(a),
+        "automation" => fibo_host::automation::command(
+            a.socket
+                .parent()
+                .ok_or_else(|| io::Error::other("missing runtime directory"))?,
+            &a.positional,
+            &a.rest,
+        ),
         _ => Err(io::Error::other(usage())),
     }
 }

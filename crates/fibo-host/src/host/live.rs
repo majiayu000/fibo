@@ -51,6 +51,8 @@ pub(super) struct Live {
     pub(super) cell: CellPixels,
     /// Last keystrokes sent here; a menu the user just opened is not the agent asking.
     pub(super) input_at: Option<std::time::Instant>,
+    /// The approval screen that received a structured answer and may still be on screen.
+    pub(super) answered_approval: Option<String>,
     /// The shell's command marks.
     pub(super) marks: crate::command_marks::Marks,
     /// What the program says about itself (OSC 7501).
@@ -461,17 +463,18 @@ pub(super) fn pump(
             .into_iter()
             .chain(finished.iter().map(|f| f.end))
             .collect();
+        // Programs can send OSC 7501's probe followed by a device-attributes query
+        // in one write. The first reply decides whether they enable status reports.
+        let scan = live.reports.scan(&bytes[..n]);
+        if !scan.reply.is_empty() {
+            live.input.reply(scan.reply);
+        }
         let out = crate::prompt_modes::feed(&mut live.vt, &bytes[..n], &ends).into_owned();
         let response = std::mem::take(&mut *lock(&replies)?);
         if !response.is_empty() {
             live.input.reply(response);
         }
         live.broadcast(OUTPUT, out);
-        let scan = live.reports.scan(&bytes[..n]);
-        // A program asking whether we speak the status protocol gets its answer.
-        if !scan.reply.is_empty() {
-            live.input.reply(scan.reply);
-        }
         if let Some(said) = scan.change {
             // Host before Live is the lock order; release this terminal first.
             drop(live);

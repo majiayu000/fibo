@@ -90,6 +90,90 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
             s.contains("queue=6") && s.contains("review=true") && s.contains("index=0"),
             s
         );
+        if std::env::var_os("FIBO_QODER_ALL_EVIDENCE").is_some() {
+            let h = state!("handoff");
+            shot!("handoff");
+            check!("handoff shows the original Git location and recorded artifact", h.contains("handoff=(true, true)"), h);
+            state!("runs:runs:fixture");
+            state!("open-selected");
+            let ready = handle.update(cx, |v, _, c| v.visual_fixture_runs(false, c)).unwrap();
+            check!("both attempts are visible in the automation history", ready, ready);
+            handle.update(cx, |v, _, c| v.visual_fixture_runs(true, c)).unwrap();
+            wait(900).await;
+            let log = handle.update(cx, |v, _, c| v.visual_fixture_runs(true, c)).unwrap();
+            shot!("automation-history");
+            check!("the earlier failed attempt opens its own output", log, log);
+            state!("dismiss-search");
+            state!("knowledge:followthrough-source-marker");
+            state!("open-selected");
+            let source = handle.update(cx, |v, _, _| v.visual_opened_search_message()).unwrap().unwrap_or_default();
+            shot!("knowledge-source");
+            check!("history opens the exact message with its pinned citation", source.contains("/blob/") && source.contains("followthrough-source-marker"), source);
+            state!("dismiss-search");
+            state!("board");
+            state!("start");
+        }
+        if std::env::var_os("FIBO_BRANCH_REVIEW_EVIDENCE").is_some() {
+            let h = state!("handoff");
+            check!("handoff still has the original turn diff", h.contains("handoff=(true, true)"), h);
+            state!("branch:fixture-base");
+            let s = key!("enter");
+            check!("Enter in the branch field compares without accepting the session", s.contains("index=0"), s);
+            let patch = handle.update(cx, |v, _, _| v.visual_branch_patch().cloned()).unwrap();
+            cx.update_window(handle.into(), |_, w, a| {
+                w.dispatch_event(gpui::PlatformInput::ScrollWheel(gpui::ScrollWheelEvent {
+                    position: gpui::point(w.viewport_size().width * 0.6, w.viewport_size().height * 0.6),
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-650.))),
+                    touch_phase: gpui::TouchPhase::Moved,
+                    ..Default::default()
+                }), a);
+            }).unwrap();
+            wait(250).await;
+            shot!("branch-handoff");
+            check!("explicit branch comparison keeps committed content", patch.as_ref().is_some_and(|p| {
+                p.base.len() == 40 && p.head.len() == 40 && p.base != p.head
+                    && p.patch.contains("+branch-only fixture") && !p.patch.contains("dirty-only fixture")
+            }), format!("{patch:?}"));
+            state!("board");
+            state!("start");
+        }
+        if let Ok(point) = std::env::var("FIBO_REVIEW_CHANGES_EVIDENCE") {
+            let (x, y) = if point == "1" { (570., 456.) } else { fixture_point(&point) };
+            frame!();
+            cx.update_window(handle.into(), |_, w, a| {
+                native_click(w, a, gpui::point(px(x), px(y)), gpui::MouseButton::Left)
+            })
+            .unwrap();
+            let s = state!("");
+            shot!("2-review-changes");
+            check!(
+                "the tile's turn changes button opens the diff and keeps the remaining queue",
+                s.contains("overview=false") && s.contains("rest=6") && s.contains("changes=true"),
+                s
+            );
+            state!("board");
+            state!("start");
+        }
+        if let Ok(point) = std::env::var("FIBO_REVIEW_CHILD_EVIDENCE") {
+            let (x, y) = fixture_point(&point);
+            frame!();
+            cx.update_window(handle.into(), |_, w, a| {
+                native_click(w, a, gpui::point(px(x), px(y)), gpui::MouseButton::Left)
+            })
+            .unwrap();
+            let s = state!("");
+            shot!("2-review-child");
+            check!(
+                "the child's record opens without changing the review decision",
+                s.contains("queue=6")
+                    && s.contains("index=0")
+                    && s.contains("child=Some(\"demo-review-child\")")
+                    && s.contains("child_reply=true"),
+                s
+            );
+            state!("board");
+            state!("start");
+        }
         let first = s.split("current=Some(\"").nth(1).unwrap().split('"').next().unwrap().to_owned();
         let s = key!("enter");
         check!(
@@ -252,4 +336,9 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
     })
     .detach();
     true
+}
+
+fn fixture_point(point: &str) -> (f32, f32) {
+    let (x, y) = point.split_once(',').expect("fixture point x,y");
+    (x.parse().expect("fixture x"), y.parse().expect("fixture y"))
 }

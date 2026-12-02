@@ -55,6 +55,13 @@ impl Workbench {
     /// What the palette lists for `query` (already trimmed): actions, recent sessions by
     /// time and the todos when empty, otherwise matching sessions, quotes and todos.
     pub(super) fn search_sections(&self, query: &str) -> Vec<Section> {
+        if let Some(name) = runs::run_query(query) {
+            return vec![self.section(
+                t!("自动化运行历史"),
+                String::new(),
+                vec![Hit::Automation(name.to_owned())],
+            )];
+        }
         let visible = self.searchable();
         let session = |s: &AgentSession, quote: Option<String>| Hit::Session {
             id: s.id.clone(),
@@ -225,7 +232,8 @@ impl Workbench {
         self.search.message_result = None;
         self.search.message_failed = false;
         self.search.opened_message = None;
-        if query.is_empty() || !self.search.is_open() {
+        self.search.opened_runs = None;
+        if query.is_empty() || runs::run_query(query).is_some() || !self.search.is_open() {
             return;
         }
         self.request_message_page(query.to_owned(), Vec::new(), true, cx);
@@ -333,7 +341,10 @@ impl Workbench {
     /// ↑ ↓ move through every row; Tab and ⇧Tab jump between groups.
     pub(super) fn search_key(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
         let k = &event.keystroke;
-        if self.search.opened_message.is_some() || self.search.field.read(cx).composing() {
+        if self.search.opened_message.is_some()
+            || self.search.opened_runs.is_some()
+            || self.search.field.read(cx).composing()
+        {
             return;
         }
         if matches!(k.key.as_str(), "pageup" | "pagedown") {
@@ -368,7 +379,7 @@ impl Workbench {
             cx.notify();
             return;
         }
-        if !matches!(&hit, Hit::Message(_)) {
+        if !matches!(&hit, Hit::Message(_) | Hit::Automation(_)) {
             self.search.hide();
         }
         match hit {
@@ -392,6 +403,12 @@ impl Workbench {
                 {
                     self.run_action(&pane, action, cx);
                 }
+            }
+            Hit::Automation(name) => {
+                if !name.is_empty() {
+                    self.open_runs(name, cx);
+                }
+                return;
             }
             Hit::Message(hit) => {
                 self.open_search_message(hit, cx);
@@ -422,8 +439,12 @@ impl Workbench {
     }
     /// ↵ opens the selected row; with nothing found it starts a session, as the empty
     /// result's button says.
-    pub(super) fn open_selected_hit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.search.opened_message.is_some() {
+    pub(in crate::workbench) fn open_selected_hit(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search.opened_message.is_some() || self.search.opened_runs.is_some() {
             return;
         }
         match self.selected_hit(cx) {

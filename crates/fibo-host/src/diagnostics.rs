@@ -72,22 +72,34 @@ pub(crate) fn command_output(
     stream: &local::Stream,
     timeout: Option<Duration>,
 ) -> io::Result<Vec<u8>> {
+    command_output_limited(command, stream, timeout, u64::MAX)
+}
+
+/// Capture a bounded prefix while draining each pipe; keep the same timeout and
+/// cancellation behavior as the full capture.
+pub(crate) fn command_output_limited(
+    command: &mut Command,
+    stream: &local::Stream,
+    timeout: Option<Duration>,
+    keep: u64,
+) -> io::Result<Vec<u8>> {
+    fn prefix(mut pipe: impl Read, keep: u64) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        (&mut pipe).take(keep).read_to_end(&mut bytes)?;
+        io::copy(&mut pipe, &mut io::sink())?;
+        Ok(bytes)
+    }
+
     wait(stream, Duration::ZERO)?;
     let mut child = command
         .env("LC_ALL", "C")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let mut stdout = child.stdout.take().unwrap();
-    let mut stderr = child.stderr.take().unwrap();
-    let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        stdout.read_to_end(&mut bytes).map(|_| bytes)
-    });
-    let errors = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        stderr.read_to_end(&mut bytes).map(|_| bytes)
-    });
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let reader = std::thread::spawn(move || prefix(stdout, keep));
+    let errors = std::thread::spawn(move || prefix(stderr, keep));
     let started = Instant::now();
     let result = loop {
         match child.try_wait() {

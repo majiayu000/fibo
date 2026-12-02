@@ -160,6 +160,13 @@ impl Index {
             CREATE TABLE IF NOT EXISTS log_scan_roots(runtime TEXT NOT NULL,path TEXT NOT NULL,PRIMARY KEY(runtime,path));").map_err(err)?;
         crate::content::schema(&self.db)
     }
+    pub(crate) fn runtime_dir(&self) -> io::Result<PathBuf> {
+        self.db
+            .path()
+            .and_then(|path| Path::new(path).parent())
+            .map(Path::to_owned)
+            .ok_or_else(|| io::Error::other("missing runtime directory"))
+    }
     /// A second connection to this same index. Under the host lock, take
     /// [`Index::forker`] and open it after the lock is let go.
     pub fn fork_current(&self) -> io::Result<Self> {

@@ -39,6 +39,17 @@ impl Workbench {
                         key,
                     )
                 }
+                Hit::Automation(name) => (
+                    glyph("↻"),
+                    t!("自动化运行历史").to_owned(),
+                    if name.is_empty() {
+                        t!("在 runs: 后输入自动化名称").to_owned()
+                    } else {
+                        name.clone()
+                    },
+                    self.host.name(),
+                    String::new(),
+                ),
                 Hit::NextWaiting => (
                     glyph("→"),
                     t!("跳到下一个等你的会话").into(),

@@ -1,12 +1,40 @@
 //! Starting a terminal in a new tab, a split or a lost pane's place.
 use super::*;
 
+pub(super) struct ReplyBranch {
+    pub(super) space: String,
+    pub(super) cwd: String,
+    pub(super) agent: Agent,
+    pub(super) draft: String,
+}
+
 impl Workbench {
+    pub(super) fn launch_reply_branch(&mut self, branch: ReplyBranch, cx: &mut Context<Self>) {
+        // A queued ordinary launch has no place for the reply's identity or contents.
+        if self.store.busy() {
+            self.error = Some(t!("正在处理其他操作，稍后再开支线").into());
+            cx.notify();
+            return;
+        }
+        self.launch_in_slot_with_branch(false, None, None, Some(branch), cx);
+    }
+
     pub(super) fn launch_in_slot(
+        &mut self,
+        split: bool,
+        task_id: Option<String>,
+        replace: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.launch_in_slot_with_branch(split, task_id, replace, None, cx);
+    }
+
+    fn launch_in_slot_with_branch(
         &mut self,
         mut split: bool,
         task_id: Option<String>,
         replace: Option<String>,
+        branch: Option<ReplyBranch>,
         cx: &mut Context<Self>,
     ) {
         if !self.store.admit_launch(split, &task_id, &replace) {
@@ -35,26 +63,30 @@ impl Workbench {
             self.sync_panes(cx);
             split = true;
         }
-        let source = self.layout.split_target.take().or_else(|| {
-            if !split {
-                return None;
-            }
-            self.nav
-                .focused
-                .clone()
-                .filter(|id| {
-                    self.workspace
-                        .terminal_tab(id)
-                        .is_some_and(|t| Some(&t.id) == self.nav.tab.as_ref())
-                })
-                .or_else(|| {
-                    self.nav
-                        .tab
-                        .as_ref()
-                        .and_then(|id| self.workspace.tab_terminals(id).first().cloned())
-                })
-                .map(|id| (id, Axis::Right))
-        });
+        let source = self
+            .layout
+            .split_target
+            .take_if(|_| branch.is_none())
+            .or_else(|| {
+                if !split {
+                    return None;
+                }
+                self.nav
+                    .focused
+                    .clone()
+                    .filter(|id| {
+                        self.workspace
+                            .terminal_tab(id)
+                            .is_some_and(|t| Some(&t.id) == self.nav.tab.as_ref())
+                    })
+                    .or_else(|| {
+                        self.nav
+                            .tab
+                            .as_ref()
+                            .and_then(|id| self.workspace.tab_terminals(id).first().cloned())
+                    })
+                    .map(|id| (id, Axis::Right))
+            });
         let Some(space) = self
             .workspace
             .spaces
@@ -63,6 +95,7 @@ impl Workbench {
                 s.id == previous
                     .as_ref()
                     .map(|t| &t.space)
+                    .or_else(|| branch.as_ref().map(|branch| &branch.space))
                     .unwrap_or(&self.nav.space)
                     .as_str()
             })
@@ -70,11 +103,16 @@ impl Workbench {
         else {
             return;
         };
-        let agent = self.tasks.chosen_agent.take();
-        let resume = self.resuming.resume.take();
+        let (agent, resume, pending) = if branch.is_some() {
+            (None, None, None)
+        } else {
+            (
+                self.tasks.chosen_agent.take(),
+                self.resuming.resume.take(),
+                self.layout.pending_command.take(),
+            )
+        };
         let new_work = replace.is_none() && resume.is_none();
-        // A plugin action's command and the pane it ran for; it runs like a resume does.
-        let pending = self.layout.pending_command.take();
         let resuming = resume.as_ref().map(|r| r.2.clone());
         // A resume is in the launch itself; other commands are typed into the new shell, and
         // task text only ever reaches the Agent's input.
@@ -184,10 +222,13 @@ impl Workbench {
                     .or_else(|| inherited.map(|t| t.cwd.clone()))
                     .unwrap_or_else(|| space_dir.clone())
             });
-        let cwd = usable_cwd(&self.host, [cwd, space_dir]);
+        let cwd = match &branch {
+            Some(branch) => branch.cwd.clone(),
+            None => usable_cwd(&self.host, [cwd, space_dir]),
+        };
         let cwd_source = inherited
             .filter(|t| t.state == ProcessState::Running)
-            .filter(|_| task_id.is_none() && resuming.is_none())
+            .filter(|_| branch.is_none() && task_id.is_none() && resuming.is_none())
             .map(|t| t.id.clone());
         // The conversation it resumes is the one this terminal runs: the host is told, for a
         // CLI whose command line it reads no conversation from (OpenCode).
@@ -213,7 +254,7 @@ impl Workbench {
             self.work_began_in_space(&tab.space, cx);
         }
         self.begin_busy(None, cx);
-        let spaces = new_tab.then(|| self.workspace.spaces.clone());
+        let spaces = (new_tab && branch.is_none()).then(|| self.workspace.spaces.clone());
         let job = cx.background_spawn(self.store.launch(
             cwd_source,
             spaces,
@@ -228,6 +269,12 @@ impl Workbench {
                 match reply {
                     Ok(Reply::Workspace(w)) => {
                         this.apply_workspace(w, cx);
+                        if branch.is_some() {
+                            this.leave_for_one();
+                            this.search.hide();
+                            this.nav.task_detail = None;
+                            this.overview.here = None;
+                        }
                         if let Some(session) = resuming {
                             this.resuming.resumed.insert(session, terminal.clone());
                         }
@@ -251,7 +298,22 @@ impl Workbench {
                         if let Some(old) = &replaced {
                             this.ring_landing_again(old, &terminal, cx);
                         }
-                        if let (Some((command, text)), Some(pane)) =
+                        if let Some(branch) = branch {
+                            // A remote launch may fall back to another directory. Trust the
+                            // host's actual launch result before placing any quoted text.
+                            if this.workspace.terminals.iter().any(|t| {
+                                t.id == terminal && t.cwd == branch.cwd && t.space == branch.space
+                            }) {
+                                if let Some(pane) = this.layout.panes.get(&terminal) {
+                                    pane.update(cx, |pane, cx| {
+                                        pane.start_reply_draft(branch.agent, branch.draft, cx)
+                                    });
+                                }
+                            } else {
+                                this.error = Some(t!("原会话目录已不可用，支线草稿未放入").into());
+                                cx.notify();
+                            }
+                        } else if let (Some((command, text)), Some(pane)) =
                             (&start, this.layout.panes.get(&terminal))
                         {
                             pane.update(cx, |pane, cx| pane.start_agent(command, text.clone(), cx));

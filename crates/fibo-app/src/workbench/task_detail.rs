@@ -20,15 +20,31 @@ pub(super) fn attachable(
     task: &str,
     criterion: Option<&AcceptanceCriterion>,
 ) -> Vec<CriterionEvidence> {
+    let parents: HashSet<_> = w
+        .agent_sessions
+        .iter()
+        .filter(|s| s.task.as_deref() == Some(task) && !s.cli_session_id.is_empty())
+        .map(|s| (s.runtime, s.cli_session_id.as_str()))
+        .collect();
     let mut records: Vec<CriterionEvidence> = w
         .agent_sessions
         .iter()
-        .filter(|s| s.task.as_deref() == Some(task))
         .filter_map(|s| w.content.get(&s.id).map(|c| (s, c)))
-        .flat_map(|(s, c)| {
+        .filter_map(|(s, c)| {
+            let own = s.task.as_deref() == Some(task);
+            let verifier = s.task.is_none() && parents.contains(&(s.runtime, c.parent.as_str()));
+            (own || verifier).then_some((s, c, own))
+        })
+        .flat_map(|(s, c, own)| {
             c.evidence
                 .iter()
-                .filter(|e| e.attachable())
+                .filter(move |e| {
+                    if own {
+                        e.attachable()
+                    } else {
+                        e.verified_commit().is_some()
+                    }
+                })
                 .map(|e| CriterionEvidence {
                     session: s.id.clone(),
                     record: e.clone(),
@@ -167,7 +183,9 @@ impl Workbench {
         if let Some(progress) = self.progress_panel(task, cx) {
             left = left.child(progress);
         }
-        left = left.child(self.criteria_panel(task, cx));
+        left = left
+            .child(self.criteria_panel(task, cx))
+            .children(self.raw_review_record(cx));
         div()
             .id("task-detail")
             .flex_1()

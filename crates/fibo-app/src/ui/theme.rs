@@ -422,6 +422,10 @@ impl Theme {
     pub const EVIDENCE_BAR: f32 = 8.;
     pub const HERE_COMMAND_CHARS: usize = 24;
     pub const CLEANUP_WIDTH: f32 = 960.;
+    pub const REVIEW_ARTIFACTS_HEIGHT: f32 = 240.;
+    pub const REVIEW_DIFF_HEIGHT: f32 = 320.;
+    pub const REVIEW_RECORD_HEIGHT: f32 = 180.;
+    pub const AUTOMATION_LOG_HEIGHT: f32 = 210.;
     /// The diagnostics panel and its charts.
     pub const DIAGNOSTIC_WIDTH: f32 = 980.;
     pub const DIAGNOSTIC_HEIGHT: f32 = 860.;

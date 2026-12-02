@@ -97,7 +97,7 @@ export default function NewTask() {
       for (const p of canPicture ? pictures : []) images.push((await write(m.id, 'image', { data: p.base64 })).path);
       const where = { ...(space ? { space } : {}), ...(images.length ? { images } : {}) };
       const ok = await write(m.id, 'open', draft.resume ? { resume: draft.resume.id, ...where, ...(prompt ? { prompt } : {}) } : { cwd: cwd, agent: draft.agent, prompt, ...where });
-      if (ok?.terminal && images.length) rememberSent(m.id, ok.terminal, prompt, pictures);
+      if (ok?.terminal && images.length) rememberSent(m.id, ok.terminal, draft.resume?.id ?? null, prompt, pictures, images);
       const ignored = ignoredPick(spaces, space, cwd, ok ?? {});
       resetDraft();
       await refresh(m.id);

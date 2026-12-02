@@ -91,10 +91,14 @@ impl Drop for Machine {
 }
 
 fn connect(argv: &[String]) -> Client {
+    connect_as(argv, "desk-1")
+}
+
+fn connect_as(argv: &[String], device: &str) -> Client {
     let c = Client::spawn(argv).unwrap();
     let hello = Op::Hello {
         version: Some(fibo_remote::protocol::VERSION),
-        client: Some("desk-1".into()),
+        client: Some(device.into()),
     };
     let hello: Hello = serde_json::from_value(c.request(hello, T).unwrap()).unwrap();
     assert!(hello.ops.iter().any(|o| o == "input"), "{:?}", hello.ops);
@@ -126,6 +130,146 @@ fn typed_input_lands_once_even_when_sent_again() {
     assert!(text.contains("two\x1b[D"), "{text:?}");
     let empty = again.request(input("", None), T).unwrap_err();
     assert!(empty.to_string().contains("1 字节"), "{empty}");
+}
+
+#[test]
+fn reconnect_reads_the_original_receipt_without_typing_again() {
+    use std::io::{BufRead, BufReader, Write};
+
+    let typed =
+        std::env::temp_dir().join(format!("fibo-receipt-{}", uuid::Uuid::new_v4().simple()));
+    let m = Machine::start(&format!("stty -echo; exec cat >> '{}'", typed.display()));
+    let argv = m.remote();
+    let socket = m.root.join("workbench.sock");
+    let Reply::Workspace(w) = rpc(&socket, &Request::Workspace).unwrap() else {
+        panic!("workspace");
+    };
+    let term = w.terminals.iter().find(|t| t.id == "far").unwrap();
+    let log = m.root.join("outbox.jsonl");
+    std::fs::write(
+        &log,
+        concat!(
+            r#"{"type":"session_meta","payload":{"id":"outbox-session","cwd":"/tmp"}}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    rpc(
+        &socket,
+        &Request::Hook {
+            runtime: Agent::Codex,
+            pid: term.pid.expect("running terminal"),
+            cli_session_id: "outbox-session".into(),
+            transcript: log.to_string_lossy().into_owned(),
+            ended: false,
+            event: None,
+            facts: Default::default(),
+            terminal: Some("far".into()),
+            cwd: "/tmp".into(),
+        },
+    )
+    .unwrap();
+    let Reply::Workspace(w) = rpc(&socket, &Request::Workspace).unwrap() else {
+        panic!("workspace");
+    };
+    let session = w
+        .current_agent("far")
+        .expect("outbox session is bound")
+        .id
+        .clone();
+    let check = |id: &str| Op::Receipt { request: id.into() };
+    let mut first = Command::new(&argv[0])
+        .args(&argv[1..])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn_tied()
+        .unwrap();
+    let mut input = first.stdin.take().unwrap();
+    let mut output = BufReader::new(first.stdout.take().unwrap());
+    let hi = serde_json::json!({"id": 1, "op": "hello", "version": fibo_remote::protocol::VERSION, "client": "outbox-test"});
+    writeln!(input, "{hi}").unwrap();
+    let mut line = String::new();
+    output.read_line(&mut line).unwrap();
+    assert!(line.contains("receipt"), "{line}");
+    // Lose the response side before the original send is written.
+    drop(output);
+    let send = serde_json::json!({
+        "id": 2, "op": "send", "terminal": "far", "session": session, "text": "one-only",
+        "enter": true, "request": "lost-reply",
+    });
+    writeln!(input, "{send}").unwrap();
+    drop(input);
+    let status = first.wait().unwrap();
+    assert!(status.success(), "{status}");
+
+    let client = connect_as(&argv, "outbox-test");
+    for _ in 0..2 {
+        assert_eq!(
+            client.request(check("lost-reply"), T).unwrap(),
+            serde_json::json!({"state":"applied"})
+        );
+    }
+    assert_eq!(
+        client.request(check("expired-or-absent"), T).unwrap(),
+        serde_json::json!({"state":"missing"})
+    );
+    let other = connect_as(&argv, "other-device");
+    assert_eq!(
+        other.request(check("lost-reply"), T).unwrap(),
+        serde_json::json!({"state":"missing"})
+    );
+
+    let rejected = Op::Send {
+        session: Some(String::new()),
+        terminal: "not-a-terminal".into(),
+        text: "must-not-appear".into(),
+        enter: true,
+        request: Some("rejected".into()),
+        images: vec![],
+    };
+    assert!(client.request(rejected, T).is_err());
+    let receipt = client.request(check("rejected"), T).unwrap();
+    assert_eq!(receipt["state"], "refused");
+    assert!(!receipt["error"].as_str().unwrap().is_empty());
+    let text = std::fs::read_to_string(&typed).unwrap();
+    let _ = std::fs::remove_file(&typed);
+    assert_eq!(text.lines().collect::<Vec<_>>(), ["one-only"], "{text:?}");
+}
+
+#[test]
+fn failure_after_the_terminal_read_text_keeps_the_receipt_uncertain() {
+    let typed =
+        std::env::temp_dir().join(format!("fibo-partial-{}", uuid::Uuid::new_v4().simple()));
+    let m = Machine::start(&format!(
+        "stty -echo -icanon min 1 time 0; dd bs=1 count=8 of='{}' 2>/dev/null",
+        typed.display()
+    ));
+    let client = connect(&m.remote());
+    let send = || Op::Send {
+        session: None,
+        terminal: "far".into(),
+        text: "onlyonce".into(),
+        enter: true,
+        request: Some("partial-text".into()),
+        images: vec![],
+    };
+    assert!(
+        client.request(send(), T).is_err(),
+        "terminal exited before Enter"
+    );
+    let receipt = client
+        .request(
+            Op::Receipt {
+                request: "partial-text".into(),
+            },
+            T,
+        )
+        .unwrap();
+    assert_eq!(receipt, serde_json::json!({"state":"uncertain"}));
+    assert!(client.request(send(), T).is_err());
+    let text = std::fs::read_to_string(&typed).unwrap();
+    let _ = std::fs::remove_file(&typed);
+    assert_eq!(text, "onlyonce");
 }
 
 /// Key to echo, measured: `MOORING_LATENCY_CMD` (a JSON argv that speaks the remote

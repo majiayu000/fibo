@@ -33,9 +33,9 @@ impl Role {
     pub fn allows(self, op: &str) -> bool {
         match op {
             // `dirs` shows the machine's folders, so it is no read for a lesser role.
-            "send" | "keys" | "input" | "resize" | "open" | "end" | "outcome" | "dirs"
-            | "mkdir" | "stop" | "lastsession" | "addspace" | "spacequiet" | "trust" | "update"
-            | "modes" | "setmode" | "todoadd" | "todooutcome" | "image" | "sendnow" => {
+            "send" | "receipt" | "keys" | "input" | "resize" | "open" | "end" | "outcome"
+            | "dirs" | "mkdir" | "stop" | "lastsession" | "addspace" | "spacequiet" | "trust"
+            | "update" | "modes" | "setmode" | "todoadd" | "todooutcome" | "image" | "sendnow" => {
                 self == Self::Full
             }
             // A file's whole text, though only in a conversation's folder: as `diff`'s patches.
@@ -116,6 +116,7 @@ mod tests {
         }
         for op in [
             "dirs",
+            "receipt",
             "mkdir",
             "stop",
             "open",
@@ -149,6 +150,12 @@ mod tests {
         assert!(acts("keys") && acts("mkdir") && acts("addspace") && !acts("watch"));
         assert!(acts("todoadd") && acts("todooutcome") && acts("image") && acts("sendnow"));
         assert!(!acts("diff") && !acts("dirs") && !acts("quota") && !acts("usage"));
-        assert!(!acts("toolcalls") && !acts("toolcall") && !acts("suggestion") && !acts("file"));
+        assert!(
+            !acts("toolcalls")
+                && !acts("toolcall")
+                && !acts("suggestion")
+                && !acts("file")
+                && !acts("receipt")
+        );
     }
 }

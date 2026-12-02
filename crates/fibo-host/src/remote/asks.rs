@@ -8,13 +8,10 @@ use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// Rows read for a prompt: a long command stands far above its question.
-const ROWS: usize = 400;
-
 fn screen(socket: &Path, terminal: &str) -> io::Result<String> {
     let read = Request::ReadScreen {
         id: terminal.to_owned(),
-        rows: ROWS,
+        rows: screen_ask::APPROVAL_ROWS,
     };
     match rpc(socket, &read)? {
         Reply::Text(t) => Ok(t),
@@ -64,29 +61,6 @@ fn read_ask(socket: &Path, terminal: &str) -> io::Result<rp::Ask> {
 
 pub(super) fn ask(socket: &Path, terminal: &str) -> io::Result<Value> {
     Ok(json!(read_ask(socket, terminal)?))
-}
-
-/// An `answer` carrying the `subject` its client showed answers that one or nothing: the
-/// question is the same words for every command, and the Agent may have moved on since. So
-/// with the `always_label` its button read: what it grants is what the person agreed to.
-pub(super) fn same_subject(socket: &Path, terminal: &str, request: &Value) -> io::Result<()> {
-    let (showed, label) = (
-        request["subject"].as_str(),
-        request["always_label"].as_str(),
-    );
-    if showed.is_none() && label.is_none() {
-        return Ok(());
-    }
-    let now = read_ask(socket, terminal)?;
-    if showed.is_some_and(|s| s != now.subject) {
-        return Err(io::Error::other(t!(
-            "画面上的审批已经换了一条，请重新看一眼"
-        )));
-    }
-    if label.is_some_and(|l| now.always.as_deref() != Some(l)) {
-        return Err(io::Error::other(t!("菜单上这一项已经变了，请重新看一眼")));
-    }
-    Ok(())
 }
 
 /// How long a `trust` watches for the prompt to go.

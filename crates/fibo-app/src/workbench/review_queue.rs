@@ -6,7 +6,6 @@
 //! opened or skipped, and is never marked.
 use super::board::Column;
 use super::*;
-
 /// What 逐个验收 may mark and queue.
 pub(super) fn reviewable(status: Status, left_behind: bool) -> bool {
     status == Status::Review && !left_behind
@@ -117,6 +116,28 @@ impl Workbench {
             "board" => self.show_overview(cx),
             "start" => self.start_review(now(), cx),
             "skip" => self.overview.cleanup_index += 1,
+            "handoff" => {
+                if let Some(session) = self
+                    .overview
+                    .cleanup
+                    .get(self.overview.cleanup_index)
+                    .cloned()
+                {
+                    let turn = self
+                        .workspace
+                        .content
+                        .get(&session)
+                        .map_or((0, 0), |c| c.turn_key());
+                    self.read_handoff(session, turn, cx);
+                }
+            }
+            "branch" => self.visual_branch_field(title, window, cx),
+            "runs" | "knowledge" => {
+                self.open_search(window, cx);
+                self.set_query(title, cx);
+            }
+            "dismiss-search" => self.close_search(cx),
+            "open-selected" => self.open_selected_hit(window, cx),
             "defersave" => {
                 if let Some(form) = &self.tasks.form {
                     form.fields[0].update(cx, |f, _| f.set_text(not_ui!("等周一再看")));
@@ -142,6 +163,7 @@ impl Workbench {
         let session = |id: &String| (self.workspace.agent_sessions.iter()).find(|s| &s.id == id);
         let current = (self.overview.cleanup.get(self.overview.cleanup_index)).and_then(session);
         let here = self.overview.here.as_ref().and_then(session);
+        let child = current.and_then(|s| self.visual_review_child(&s.id));
         let needs = self.column_sessions(Column::Needs, at);
         // `tab`: its terminal's tab is the window's tab.
         let row = |s: &AgentSession| {
@@ -158,7 +180,8 @@ impl Workbench {
         };
         let sessions: Vec<String> = (self.workspace.agent_sessions.iter()).map(row).collect();
         format!(
-            "overview={} queue={} index={} review={} rest={} current={:?} here={:?} blocked={:?} defer_form={} button={} sessions={sessions:?}",
+            "handoff={:?} overview={} queue={} index={} review={} rest={} current={:?} here={:?} child={:?} child_reply={} blocked={:?} defer_form={} button={} changes={} sessions={sessions:?}",
+            self.visual_handoff(),
             self.nav.overview,
             self.overview.cleanup.len(),
             self.overview.cleanup_index,
@@ -166,11 +189,17 @@ impl Workbench {
             self.overview.review_rest.len(),
             current.map(|s| self.workspace.session_title(s)),
             here.map(|s| self.workspace.session_title(s)),
+            child.map(|(id, _)| id),
+            child.is_some_and(|(_, reply)| !reply.is_empty()),
             current
                 .and_then(|s| self.review_blocked(s))
                 .map(Status::key),
             self.tasks.form.is_some(),
             needs.iter().any(|s| self.session_reviewable(s)),
+            self.nav
+                .focused
+                .as_ref()
+                .is_some_and(|id| self.changes_shown(id)),
         )
     }
     /// The transcript of the queue's current session, to start a turn in it from outside.

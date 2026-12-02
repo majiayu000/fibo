@@ -2,10 +2,12 @@
 //! newer host.
 use super::*;
 use fibo_platform::local;
+mod branch_changes;
 mod edit;
 mod hook;
 mod last_dir;
 mod launch;
+mod location;
 mod modes;
 mod once;
 mod recover_terminal;
@@ -88,6 +90,22 @@ pub(super) fn serve_client(
             Request::ScanWorktrees | Request::ReclaimWorktree { .. }
         ) {
             let result = worktrees::run(&stream, &host, request);
+            if !stream.is_open() {
+                return Ok(());
+            }
+            return send(
+                &mut stream,
+                CONTROL,
+                &result.unwrap_or_else(|e| Reply::Error(e.to_string())),
+            );
+        }
+        if let Request::SessionBranchChanges {
+            session,
+            base,
+            head,
+        } = request
+        {
+            let result = branch_changes::read(&stream, &host, &session, &base, &head);
             if !stream.is_open() {
                 return Ok(());
             }
@@ -335,6 +353,10 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Ok)
         }
         Request::Workspace => Ok(Reply::Workspace(lock(shared)?.snapshot())),
+        Request::WriteReceipt { request } => {
+            let receipt = lock(shared)?.store.receipt(&request)?;
+            Ok(Reply::WriteReceipt(receipt))
+        }
         Request::SplitRoom {
             target,
             axis,
@@ -370,6 +392,12 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             let text = index.open()?.read_search_message(&position, &generation)?;
             Ok(Reply::Text(text))
         }
+        Request::AutomationHistory { name, run } => {
+            let root = { lock(shared)?.index.runtime_dir()? };
+            crate::automation::read(&root, &name, run.as_deref())
+        }
+        Request::SessionLocation { session } => location::read(shared, &session),
+        Request::SessionRecord { session, source } => location::record(shared, &session, &source),
         Request::TurnChanges { session } => turn_changes::read(shared, &session),
         Request::TurnFile {
             session,
@@ -425,11 +453,29 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             question,
             allow,
         } => {
-            answer_approval(shared, &id, &question, allow, false)?;
+            answer_approval(shared, &id, &question, allow, false, (None, None))?;
             Ok(Reply::Ok)
         }
         Request::AnswerAlways { id, question } => {
-            answer_approval(shared, &id, &question, true, true)?;
+            answer_approval(shared, &id, &question, true, true, (None, None))?;
+            Ok(Reply::Ok)
+        }
+        Request::AnswerShownApproval {
+            id,
+            question,
+            allow,
+            always,
+            subject,
+            always_label,
+        } => {
+            answer_approval(
+                shared,
+                &id,
+                &question,
+                allow,
+                always,
+                (subject.as_deref(), always_label.as_deref()),
+            )?;
             Ok(Reply::Ok)
         }
         Request::AnswerTrust { id, folder, trust } => {

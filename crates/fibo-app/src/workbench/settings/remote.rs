@@ -2,15 +2,93 @@
 use super::*;
 use fibo_core::protocol::RemoteState;
 
+pub(super) struct RemoteFields {
+    pub(super) relay: Entity<Field>,
+    relay_key: Entity<Field>,
+    also: Entity<Field>,
+    also_key: Entity<Field>,
+    machine_field: Entity<Field>,
+}
+
 impl SettingsView {
+    pub(super) fn prepare_remote(&mut self, cx: &mut Context<Self>) {
+        if self.remote_fields.is_some() {
+            return;
+        }
+        let relay = cx.new(|cx| {
+            Field::new(t!("中继地址"), &self.remote.relay, cx)
+                .compact()
+                .placeholder("https://relay.example.com")
+        });
+        let relay_key = cx.new(|cx| {
+            Field::new(t!("中继密钥"), "", cx)
+                .compact()
+                .placeholder(t!("可不填"))
+        });
+        cx.observe(&relay, |_, _, cx| cx.notify()).detach();
+        let also = cx.new(|cx| {
+            let saved = self.remote.also.first().map_or("", String::as_str);
+            Field::new(t!("备用中继"), saved, cx)
+                .compact()
+                .placeholder(t!("可不填"))
+        });
+        let also_key = cx.new(|cx| {
+            Field::new(t!("备用中继的密钥"), "", cx)
+                .compact()
+                .placeholder(t!("可不填"))
+        });
+        cx.observe(&also, |_, _, cx| cx.notify()).detach();
+        cx.observe(&also_key, |_, _, cx| cx.notify()).detach();
+        let machine_field = cx.new(|cx| {
+            Field::new(t!("电脑"), "", cx)
+                .compact()
+                .placeholder(t!("ssh 主机名，例如 mac2"))
+        });
+        cx.observe(&machine_field, |_, _, cx| cx.notify()).detach();
+        cx.observe(&relay_key, |_, _, cx| cx.notify()).detach();
+        let (machines, machines_error) = match crate::machines::load() {
+            Ok(machines) => (machines, None),
+            Err(e) => (Vec::new(), Some(t!("没读到电脑配置：{e}", e))),
+        };
+        self.remote_fields = Some(RemoteFields {
+            relay,
+            relay_key,
+            also,
+            also_key,
+            machine_field,
+        });
+        self.machines = machines;
+        self.machines_error = machines_error;
+    }
+
+    fn remote_fields(&self) -> &RemoteFields {
+        self.remote_fields
+            .as_ref()
+            .expect("prepared before rendering the remote page")
+    }
+
     /// The key as typed: None leaves the saved one.
     fn typed_key(&self, cx: &gpui::App) -> Option<String> {
-        Some(self.relay_key.read(cx).text.trim().to_owned()).filter(|k| !k.is_empty())
+        Some(
+            self.remote_fields()
+                .relay_key
+                .read(cx)
+                .text
+                .trim()
+                .to_owned(),
+        )
+        .filter(|k| !k.is_empty())
     }
     /// 备用中继 as typed and its key; the key empty keeps the saved one.
     fn typed_also(&self, cx: &gpui::App) -> (String, Option<String>) {
-        let key = self.also_key.read(cx).text.trim().to_owned();
-        let relay = self.also.read(cx).text.trim().to_owned();
+        let key = self
+            .remote_fields()
+            .also_key
+            .read(cx)
+            .text
+            .trim()
+            .to_owned();
+        let relay = self.remote_fields().also.read(cx).text.trim().to_owned();
         (relay, Some(key).filter(|k| !k.is_empty()))
     }
     /// What changes about 备用中继: None when nothing does, empty to remove it.
@@ -81,7 +159,7 @@ impl SettingsView {
             .collect()
     }
     fn send_remote(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        let relay = self.relay.read(cx).text.trim().to_owned();
+        let relay = self.remote_fields().relay.read(cx).text.trim().to_owned();
         if enabled && relay.is_empty() {
             self.remote_error = Some(t!("先填中继地址"));
             cx.notify();
@@ -90,7 +168,10 @@ impl SettingsView {
         self.remote_error = None;
         let key = self.typed_key(cx);
         let also = self.also_change(cx);
-        for field in [&self.relay_key, &self.also_key] {
+        for field in [
+            &self.remote_fields().relay_key,
+            &self.remote_fields().also_key,
+        ] {
             field.update(cx, |f, cx| {
                 f.set_text("");
                 cx.notify();
@@ -127,7 +208,7 @@ impl SettingsView {
                     link.is_empty(),
                     t!("中继地址"),
                     t!("自己部署的 fibo-relay 地址（见 docs/relay/self-host.md）"),
-                    field(&self.relay),
+                    field(&self.remote_fields().relay),
                 )
                 .into_any_element(),
             );
@@ -140,7 +221,7 @@ impl SettingsView {
                     } else {
                         t!("中继要求注册密钥时才填")
                     },
-                    field(&self.relay_key),
+                    field(&self.remote_fields().relay_key),
                 )
                 .into_any_element(),
             );
@@ -149,7 +230,7 @@ impl SettingsView {
                     false,
                     t!("备用中继"),
                     t!("可不填。填了以后电脑同时挂在两台中继上，手机走先连通的那台，一台断了另一台照常；清空就去掉"),
-                    field(&self.also),
+                    field(&self.remote_fields().also),
                 )
                 .into_any_element(),
             );
@@ -162,11 +243,11 @@ impl SettingsView {
                     } else {
                         t!("中继要求注册密钥时才填")
                     },
-                    field(&self.also_key),
+                    field(&self.remote_fields().also_key),
                 )
                 .into_any_element(),
             );
-            let typed = self.relay.read(cx).text.trim().to_owned();
+            let typed = self.remote_fields().relay.read(cx).text.trim().to_owned();
             if typed != r.relay || self.typed_key(cx).is_some() || self.also_change(cx).is_some() {
                 // A new main relay: the old one stays on until paired phones have moved.
                 let moving = typed != r.relay && !r.relay.is_empty() && !r.devices.is_empty();
@@ -262,7 +343,13 @@ impl SettingsView {
                     .into_any_element(),
             );
         }
-        let typed = self.machine_field.read(cx).text.trim().to_owned();
+        let typed = self
+            .remote_fields()
+            .machine_field
+            .read(cx)
+            .text
+            .trim()
+            .to_owned();
         rows.push(
             self.row(
                 rows.is_empty(),
@@ -277,13 +364,19 @@ impl SettingsView {
                     .child(
                         div()
                             .w(px(T::FORM_WIDTH * 0.45))
-                            .child(self.machine_field.clone()),
+                            .child(self.remote_fields().machine_field.clone()),
                     )
                     .child(
                         secondary("machine-add", t!("添加"))
                             .when(typed.is_empty(), |b| b.opacity(0.5))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                let host = this.machine_field.read(cx).text.trim().to_owned();
+                                let host = this
+                                    .remote_fields()
+                                    .machine_field
+                                    .read(cx)
+                                    .text
+                                    .trim()
+                                    .to_owned();
                                 if host.is_empty() {
                                     return;
                                 }
@@ -294,7 +387,9 @@ impl SettingsView {
                                 }
                                 let mut next = this.machines.clone();
                                 next.push(crate::machines::Spec::new(host));
-                                this.machine_field.update(cx, |f, _| f.set_text(""));
+                                this.remote_fields()
+                                    .machine_field
+                                    .update(cx, |f, _| f.set_text(""));
                                 this.save_machines(next, cx);
                             })),
                     ),

@@ -40,6 +40,10 @@ pub enum Request {
     /// From a newer host: hand over every running terminal, then exit.
     Handoff,
     Workspace,
+    /// Read an original write's result without running it again.
+    WriteReceipt {
+        request: RequestId,
+    },
     ClientLeft {
         at: u64,
     },
@@ -210,6 +214,26 @@ pub enum Request {
         session: String,
         call: String,
     },
+    /// Read a named automation's history, or the captured output of a single run.
+    AutomationHistory {
+        name: String,
+        run: Option<String>,
+    },
+    /// Read execution details on the host that owns this conversation.
+    SessionLocation {
+        session: String,
+    },
+    /// Read one previously indexed record from this session's original log.
+    SessionRecord {
+        session: String,
+        source: crate::content::Source,
+    },
+    /// Native review of two committed trees in the session's own repository.
+    SessionBranchChanges {
+        session: String,
+        base: String,
+        head: String,
+    },
     /// The files this session's current turn changed, read from its log when asked.
     TurnChanges {
         session: String,
@@ -290,6 +314,16 @@ pub enum Request {
     AnswerAlways {
         id: String,
         question: String,
+    },
+    /// An approval shown on the phone. The host compares the visible subject and menu
+    /// choice on the first attempt. A resend reads its stored outcome first.
+    AnswerShownApproval {
+        id: String,
+        question: String,
+        allow: bool,
+        always: bool,
+        subject: Option<String>,
+        always_label: Option<String>,
     },
     /// Answers an Agent's 「trust this folder?」, read off the screen before and after the
     /// keys go out; refused when that prompt about `folder` is not what it shows.

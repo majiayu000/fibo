@@ -24,7 +24,8 @@ impl Workbench {
         let from = session
             .as_ref()
             .map_or_else(|| t!("已关闭的会话").to_owned(), |s| self.session_title(s));
-        let path = e.record.source.path.clone();
+        let source = e.record.source.clone();
+        let source_session = e.session.clone();
         let key = format!("{criterion}-{index}");
         div()
             .flex()
@@ -83,31 +84,38 @@ impl Workbench {
                             .cursor_pointer()
                             .hover(|s| s.text_color(T::color(T::link())))
                             .child(t!("来自「{from}」", from))
-                            .when_some(session, |d, s| {
-                                d.on_click(cx.listener(move |this, _, window, cx| {
-                                    this.nav.task_detail = None;
-                                    this.enter_card(&s, window, cx);
-                                }))
-                            }),
+                            .when_some(
+                                session.filter(|s| {
+                                    self.workspace
+                                        .content
+                                        .get(&s.id)
+                                        .is_none_or(|c| c.parent.is_empty())
+                                }),
+                                |d, s| {
+                                    d.on_click(cx.listener(move |this, _, window, cx| {
+                                        this.nav.task_detail = None;
+                                        this.enter_card(&s, window, cx);
+                                    }))
+                                },
+                            ),
                     )
                     .when(last_try, |d| d.child(t!("· 最近一次尝试，不算证据")))
-                    .child("·")
-                    .child(
-                        div()
-                            .id(gpui::SharedString::from(format!("evidence-source-{key}")))
-                            .cursor_pointer()
-                            .text_color(T::color(T::link()))
-                            .child(t!("看原文 ↗"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                // The session log itself, opened as text where the record sits.
-                                if let Err(e) = fibo_platform::desktop::open_as_text(
-                                    std::path::Path::new(&path),
-                                ) {
-                                    this.error = Some(t!("无法打开会话原文：{e}", e));
-                                    cx.notify();
-                                }
-                            })),
-                    )
+                    .when(!source.path.is_empty() && source.inode != 0, |d| {
+                        d.child("·").child(
+                            div()
+                                .id(gpui::SharedString::from(format!("evidence-source-{key}")))
+                                .cursor_pointer()
+                                .text_color(T::color(T::link()))
+                                .child(t!("看原文 ↗"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.show_review_record(
+                                        source_session.clone(),
+                                        source.clone(),
+                                        cx,
+                                    );
+                                })),
+                        )
+                    })
                     .when(removable || last_try, |d| {
                         let (tid, cid, gone) = (
                             task.id.clone(),

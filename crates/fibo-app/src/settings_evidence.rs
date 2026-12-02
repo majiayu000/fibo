@@ -7,6 +7,8 @@ mod faces;
 mod icons;
 #[path = "settings_evidence/plugin_page.rs"]
 mod plugin_page;
+#[path = "settings_evidence/sections.rs"]
+mod sections;
 
 pub(super) fn start(
     handle: Option<WindowHandle<workbench::Workbench>>,
@@ -55,18 +57,8 @@ pub(super) fn start(
             icons::run(handle, &directory, cx).await;
             return;
         }
-        // Every page in light and dark, for looking at the layout; changes nothing saved.
-        if phase == "tour" {
-            for (scheme, look) in [("light", crate::ui::appearance::Mode::Light), ("dark", crate::ui::appearance::Mode::Dark)] {
-                cx.update(|a| crate::ui::appearance::set_mode(look, a).unwrap());
-                for (i, page) in workbench::Workbench::visual_settings_pages().into_iter().enumerate() {
-                    handle.update(cx, |v, _, a| v.visual_settings_show(page, a)).unwrap();
-                    wait(300).await;
-                    shot(&format!("tour-{scheme}-{i}"), cx);
-                }
-            }
-            eprintln!("settings tour PASS");
-            cx.update(|a| a.quit());
+        if matches!(phase.as_str(), "sections" | "tour") {
+            sections::run(&phase, handle, shot, nav, cx).await;
             return;
         }
         // Every fixed appearance: its 外观 page, then the workbench behind it.

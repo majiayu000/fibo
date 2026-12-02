@@ -161,6 +161,13 @@ pub(super) async fn run(
             .unwrap(),
         "opening General read the unused plugin catalog"
     );
+    assert_eq!(
+        handle
+            .update(cx, |v, _, a| v.visual_settings_started(a))
+            .unwrap(),
+        (false, false),
+        "opening a settings view prepared sections before drawing them"
+    );
     out.push(format!(
         "settings-open-samples (ms, M instructions): {opens:?}"
     ));

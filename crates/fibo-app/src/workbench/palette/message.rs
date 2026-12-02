@@ -4,6 +4,7 @@ use super::*;
 pub(super) struct OpenedMessage {
     hit: MessageMatch,
     text: Option<Result<gpui::SharedString, ()>>,
+    citations: Vec<super::citations::Citation>,
 }
 
 impl Workbench {
@@ -16,7 +17,11 @@ impl Workbench {
             position: position.clone(),
             generation: generation.clone(),
         }));
-        self.search.opened_message = Some(OpenedMessage { hit, text: None });
+        self.search.opened_message = Some(OpenedMessage {
+            hit,
+            text: None,
+            citations: Vec::new(),
+        });
         self.pane_changed(cx);
         cx.spawn(async move |this, cx| {
             let reply = read.await;
@@ -28,7 +33,10 @@ impl Workbench {
                     return;
                 }
                 open.text = Some(match reply {
-                    Ok(Reply::Text(text)) => Ok(gpui::SharedString::from(text)),
+                    Ok(Reply::Text(text)) => {
+                        open.citations = super::citations::recorded_citations(&text);
+                        Ok(gpui::SharedString::from(text))
+                    }
                     _ => Err(()),
                 });
                 this.pane_changed(cx);
@@ -44,6 +52,58 @@ impl Workbench {
         self.search.scroll.scroll_to_item(self.search.index);
         self.pane_changed(cx);
         true
+    }
+
+    fn start_reply_branch(
+        &mut self,
+        position: &MessagePosition,
+        generation: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = &self.search.opened_message else {
+            return;
+        };
+        if &open.hit.position != position || open.hit.generation != generation {
+            return;
+        }
+        let Some((session, space, draft)) = self
+            .workspace
+            .agent_sessions
+            .iter()
+            .find(|s| s.id == position.session)
+            .and_then(|session| {
+                let space = self.workspace.session_space(session)?;
+                let draft = reply_draft(&open.hit, open.text.as_ref()?.as_ref().ok()?, session)?;
+                Some((session, space, draft))
+            })
+        else {
+            self.error = Some(t!("找不到原会话或它的工作目录，无法从这条回复开支线").into());
+            cx.notify();
+            return;
+        };
+        if session.cwd.is_empty() || (!self.host.attached() && !Path::new(&session.cwd).is_dir()) {
+            self.error = Some(t!("找不到原会话或它的工作目录，无法从这条回复开支线").into());
+            cx.notify();
+            return;
+        }
+        if session.runtime.spec().is_none() {
+            self.error = Some(t!("未找到原会话使用的 Agent，无法开支线").into());
+            cx.notify();
+            return;
+        }
+        if !self.host.attached() && self.agent_missing(session.runtime) {
+            self.say_not_installed(session.runtime, cx);
+            return;
+        }
+        self.launch_reply_branch(
+            crate::workbench::launch_slot::ReplyBranch {
+                space: space.to_owned(),
+                cwd: session.cwd.clone(),
+                agent: session.runtime,
+                draft,
+            },
+            cx,
+        );
     }
 
     pub(super) fn search_message_body(
@@ -107,9 +167,25 @@ impl Workbench {
                     },
                 )),
             );
+        let location = format!(
+            "{} · {}",
+            self.host.name(),
+            if hit.path.is_empty() {
+                t!("原文路径未知").to_owned()
+            } else {
+                format!("{} @ {}", hit.path, hit.position.offset)
+            }
+        );
+        let copy = location.clone();
         let text = match &open.text {
             None => label(t!("正在读取原消息…")).into_any_element(),
-            Some(Err(())) => label(t!("无法读取这条消息，请重新搜索")).into_any_element(),
+            Some(Err(())) => div()
+                .flex()
+                .flex_col()
+                .gap(px(T::S4))
+                .child(label(t!("原记录已变更或不可读取，以下为搜索时的片段")))
+                .child(hit.text.clone())
+                .into_any_element(),
             Some(Ok(text)) => div()
                 .whitespace_normal()
                 .child(text.clone())
@@ -135,12 +211,71 @@ impl Workbench {
             )
             .child(
                 div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(T::S8))
+                    .child(label(location).flex_1().min_w_0().truncate())
+                    .when(
+                        !hit.user
+                            && !hit.path.is_empty()
+                            && open.text.as_ref().is_some_and(Result::is_ok),
+                        |d| {
+                            let position = hit.position.clone();
+                            let generation = hit.generation.clone();
+                            d.child(
+                                quiet(button("search-message-branch", t!("从此回复开支线")))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.start_reply_branch(&position, &generation, cx);
+                                    })),
+                            )
+                        },
+                    )
+                    .when(!hit.path.is_empty(), |d| {
+                        d.child(
+                            quiet(button(
+                                "search-source-copy",
+                                self.copy_label("search-source-copy", t!("复制原文位置")),
+                            ))
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.copy_text("search-source-copy", copy.clone(), cx);
+                                },
+                            )),
+                        )
+                    }),
+            )
+            .child(
+                div()
                     .id("search-message-text")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .text_size(px(T::SMALL))
-                    .child(text),
+                    .child(text)
+                    .when(!open.citations.is_empty(), |d| {
+                        d.child(div().mt(px(T::S12)).child(label(t!("原消息引用的链接"))))
+                            .children(open.citations.iter().enumerate().map(|(index, citation)| {
+                                let url = citation.url.clone();
+                                let version = citation.commit.as_deref().map_or_else(
+                                    || t!("引用未固定版本").to_owned(),
+                                    |commit| t!("引用的提交 {commit}", commit),
+                                );
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(T::S4))
+                                    .child(label(version))
+                                    .child(
+                                        quiet(button(
+                                            ("search-citation", index),
+                                            citation.url.clone(),
+                                        ))
+                                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                                    )
+                            }))
+                    }),
             )
     }
 
@@ -181,6 +316,26 @@ impl Workbench {
     }
 }
 
+/// The quote and the cursor that names this exact record, copied to the new conversation.
+fn reply_draft(hit: &MessageMatch, text: &str, session: &AgentSession) -> Option<String> {
+    if hit.user
+        || hit.position.session != session.id
+        || hit.path.is_empty()
+        || hit.path != session.transcript
+    {
+        return None;
+    }
+    let source = format!(
+        "{} · {} · {} @ {}#{}",
+        session.runtime.name(),
+        session.cli_session_id,
+        hit.path,
+        hit.position.offset,
+        hit.position.ordinal,
+    );
+    Some(format!("{}\n{source}\n\n{text}", t!("原会话回复")))
+}
+
 #[cfg(feature = "visual-test")]
 impl Workbench {
     pub(crate) fn visual_message_page(&self) -> Option<(usize, usize)> {
@@ -199,5 +354,55 @@ impl Workbench {
             .as_ref()
             .ok()
             .map(ToString::to_string)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reply_branch_quotes_only_the_original_reply_with_its_locator() {
+        let mut hit = MessageMatch {
+            position: MessagePosition {
+                at: 1,
+                session: "indexed-session".into(),
+                inode: 5,
+                offset: 42,
+                ordinal: 2,
+            },
+            generation: "index-generation".into(),
+            path: "/projects/a/source.jsonl".into(),
+            user: false,
+            text: "search excerpt, not the reply".into(),
+        };
+        let mut session = AgentSession {
+            id: hit.position.session.clone(),
+            runtime: Agent::Codex,
+            cli_session_id: "cli-session".into(),
+            terminal: None,
+            current: false,
+            task: None,
+            outcome: Default::default(),
+            updated: 0,
+            cwd: "/projects/a".into(),
+            transcript: hit.path.clone(),
+            name: String::new(),
+            binding: None,
+        };
+        let full_reply = "First paragraph\n\nOriginal reply tail.";
+        let draft = reply_draft(&hit, full_reply, &session).unwrap();
+        assert!(draft.contains("cli-session · /projects/a/source.jsonl @ 42#2"));
+        assert!(draft.ends_with(full_reply));
+        assert!(!draft.contains(&hit.text));
+
+        hit.user = true;
+        assert!(reply_draft(&hit, full_reply, &session).is_none());
+        hit.user = false;
+        session.transcript = "/projects/a/replaced.jsonl".into();
+        assert!(reply_draft(&hit, full_reply, &session).is_none());
+        session.transcript = hit.path.clone();
+        session.id = "other-session".into();
+        assert!(reply_draft(&hit, full_reply, &session).is_none());
     }
 }

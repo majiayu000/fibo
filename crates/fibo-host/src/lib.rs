@@ -2,6 +2,7 @@
 extern crate fibo_core;
 
 mod agents;
+pub mod automation;
 pub use agents::claude_quota;
 mod background_shells;
 mod cli_commands;

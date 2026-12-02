@@ -9,11 +9,13 @@ use fibo_core::{
     text_search::{SearchQuery, match_ranges},
 };
 
+mod citations;
 mod commands;
 mod message;
 mod parts;
 mod preview;
 mod rows;
+mod runs;
 mod search;
 use parts::section_heading;
 
@@ -27,6 +29,7 @@ pub(super) enum Hit {
         quote: Option<String>,
     },
     Message(MessageMatch),
+    Automation(String),
     Task(String),
     /// A plugin action, by its index in `fibo_core::action::all()`, run for the
     /// focused pane.
@@ -82,6 +85,7 @@ pub(super) struct Search {
     message_result: Option<MessagePage>,
     message_failed: bool,
     opened_message: Option<message::OpenedMessage>,
+    opened_runs: Option<runs::OpenedRuns>,
 }
 impl Search {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Workbench>) -> Self {
@@ -113,7 +117,9 @@ impl Search {
         cx.subscribe_in(&search, window, |this, _, event, window, cx| match event {
             crate::ui::field::FieldEvent::Submit => this.open_selected_hit(window, cx),
             crate::ui::field::FieldEvent::Cancel => {
-                if !this.back_to_search_results(cx) {
+                if this.search.opened_runs.take().is_some() {
+                    this.pane_changed(cx);
+                } else if !this.back_to_search_results(cx) {
                     this.close_search(cx);
                 }
             }
@@ -132,6 +138,7 @@ impl Search {
             message_result: None,
             message_failed: false,
             opened_message: None,
+            opened_runs: None,
         }
     }
     pub(super) fn is_open(&self) -> bool {
@@ -142,6 +149,7 @@ impl Search {
         self.open = false;
         self.message_search = None;
         self.opened_message = None;
+        self.opened_runs = None;
     }
     #[cfg(feature = "visual-test")]
     pub(super) fn field(&self) -> &Entity<Field> {
@@ -169,7 +177,7 @@ const COUNTED: [Status; 4] = [
 impl Workbench {
     pub(super) fn search_palette(&self, cx: &Context<Self>) -> gpui::AnyElement {
         let query = self.search_query(cx);
-        let reading = self.search.opened_message.is_some();
+        let reading = self.search.opened_message.is_some() || self.search.opened_runs.is_some();
         let sections = if reading {
             Vec::new()
         } else {
@@ -262,6 +270,8 @@ impl Workbench {
             && !self.search.message_failed;
         let body = if let Some(message) = self.search.opened_message.as_ref() {
             self.search_message_body(message, cx).into_any_element()
+        } else if let Some(open) = self.search.opened_runs.as_ref() {
+            self.automation_body(open, cx).into_any_element()
         } else if nothing {
             self.no_results(&query, cx).into_any_element()
         } else {

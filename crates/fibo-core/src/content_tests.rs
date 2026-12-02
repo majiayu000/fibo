@@ -177,3 +177,25 @@ fn headline_drops_the_labels_the_state_already_says() {
     };
     assert_eq!(c.headline(), "修复登录跳转");
 }
+
+#[test]
+fn review_tests_exclude_the_previous_turn_and_keep_failed_or_unknown_results() {
+    let test = |at, exit_code| Evidence {
+        kind: "test".into(),
+        summary: "cargo test".into(),
+        exit_code,
+        at,
+        source: Default::default(),
+    };
+    let mut c = Content {
+        turn_started: 10,
+        evidence: vec![test(9, Some(0)), test(10, Some(1)), test(12, None)],
+        ..Default::default()
+    };
+    assert_eq!(
+        c.turn_tests().map(|e| e.exit_code).collect::<Vec<_>>(),
+        [None, Some(1)]
+    );
+    c.turn_started = 0;
+    assert_eq!(c.turn_tests().count(), 0);
+}
