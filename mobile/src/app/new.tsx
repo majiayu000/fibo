@@ -6,11 +6,11 @@
 // The space its tab goes in is shown and sent, so it never lands somewhere unsaid; the
 // Pictures picked here go with the first message, on a computer that says it takes them.
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { confirm, oops } from '@/actions';
 import { lang, tr } from '@/i18n';
-import { NOT_YET, refresh, remote, speaksV2, supports, useHub, write } from '@/remote/hub';
+import { getMachine, refresh, remote, speaksV2, supports, useHub, write } from '@/remote/hub';
 import { getDraft, resetDraft, setDraft, useDraft } from '@/store/draft';
 import { rememberSent } from '@/store/sentPictures';
 import { Composer } from '@/ui/composer';
@@ -39,6 +39,11 @@ export default function NewTask() {
   }, []);
 
   const selectedMachine = m?.id;
+  const device = m?.link.device;
+  const resumeId = draft.resume?.id;
+  const form = useMemo(() => ({ machine: selectedMachine, device, cwd: draft.cwd, space: draft.space, agent: draft.agent, resumeId }),
+    [selectedMachine, device, draft.cwd, draft.space, draft.agent, resumeId]);
+  const visit = useRef<{ form: typeof form } | null>(null);
   useEffect(() => {
     if (selectedMachine && draft.machine !== selectedMachine) setDraft({ machine: selectedMachine });
   }, [selectedMachine, draft.machine]);
@@ -70,9 +75,21 @@ export default function NewTask() {
     setNote('');
     if (getDraft().resume) setDraft({ resume: undefined });
   }, [cwd, draft.cwd, draft.agent, draft.machine, draft.space]);
-  useFocusEffect(useCallback(() => () => {
-    lastLookup.current++;
-  }, []));
+  useFocusEffect(useCallback(() => {
+    visit.current = { form };
+    return () => {
+      visit.current = null;
+      lastLookup.current++;
+    };
+  }, [form]));
+
+  function currentForm(started: typeof visit.current) {
+    if (!started || visit.current !== started || started.form !== form || !form.machine) return false;
+    const now = getDraft();
+    return now.machine === form.machine && now.cwd === form.cwd && now.space === form.space
+      && now.agent === form.agent && now.resume?.id === form.resumeId
+      && getMachine(form.machine)?.link.device === form.device;
+  }
 
   /** Finds the last conversation here. One still running is not opened again: you go to it. */
   async function findLast() {
@@ -102,23 +119,34 @@ export default function NewTask() {
       oops(missing || tr('先选一个目录'));
       return false;
     }
+    const started = visit.current;
+    if (!currentForm(started)) return false;
+    const promptAtStart = getDraft().prompt;
     lastLookup.current++;
     setBusy(true);
     try {
       const space = land.space?.id;
       const images: string[] = [];
-      for (const p of canPicture ? pictures : []) images.push((await write(m.id, 'image', { data: p.base64 })).path);
+      for (const p of canPicture ? pictures : []) {
+        images.push((await write(m.id, 'image', { data: p.base64 }, { device })).path);
+      }
       const where = { ...(space ? { space } : {}), ...(images.length ? { images } : {}) };
-      const ok = await write(m.id, 'open', draft.resume ? { resume: draft.resume.id, ...where, ...(prompt ? { prompt } : {}) } : { cwd: cwd, agent: draft.agent, prompt, ...where });
+      const fields = draft.resume
+        ? { resume: draft.resume.id, ...where, ...(prompt ? { prompt } : {}) }
+        : { cwd, agent: draft.agent, prompt, ...where };
+      const ok = await write(m.id, 'open', fields, { device });
       if (ok?.terminal && images.length) rememberSent(m.id, ok.terminal, draft.resume?.id ?? null, images, pictures);
+      await refresh(m.id);
+      if (!currentForm(started) || getDraft().prompt !== promptAtStart) return true;
       const ignored = ignoredPick(spaces, space, cwd, ok ?? {});
       resetDraft();
-      await refresh(m.id);
       if (ignored) oops(ignored);
       if (ok?.terminal) router.replace({ pathname: '/chat', params: { machine: m.id, terminal: ok.terminal } });
       else router.back();
       return true;
     } catch (e) {
+      // The old composer must not restore this attempt into the newly selected form.
+      if (!currentForm(started)) return true;
       oops((e as Error).message);
       return false;
     } finally {
@@ -127,15 +155,16 @@ export default function NewTask() {
   }
 
   async function addSpace(path: string) {
-    if (!m) return;
+    const started = visit.current;
+    if (!m || !currentForm(started)) return;
     const ask = addSpaceAsk(path);
-    if (!(await confirm(ask.title, ask.detail, ask.ok))) return;
+    if (!(await confirm(ask.title, ask.detail, ask.ok)) || !currentForm(started)) return;
     try {
-      const made = await write(m.id, 'addspace', { path });
+      const made = await write(m.id, 'addspace', { path }, { device });
       await refresh(m.id);
-      if (made?.id) setDraft({ space: made.id });
+      if (made?.id && currentForm(started)) setDraft({ space: made.id });
     } catch (e) {
-      oops((e as Error).message);
+      if (currentForm(started)) oops((e as Error).message);
     }
   }
 
@@ -170,6 +199,7 @@ export default function NewTask() {
         </View>
         {m && (
           <SpaceField
+            key={JSON.stringify([m.id, device])}
             spaces={spaces}
             land={land}
             cwd={draft.cwd}
