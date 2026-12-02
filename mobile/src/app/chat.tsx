@@ -148,8 +148,8 @@ export default function Chat() {
         shown.current = page.session;
         if (!same || page.reset) {
           setReadAll(false);
-          // Clear an authoritative empty history before the screen can close or go offline again.
-          if (!page.messages.length) cacheChat(machine, terminal, page.session, []);
+          // Save the authoritative replacement before the screen can close or go offline again.
+          cacheChat(machine, terminal, page.session, page.messages);
         }
         setSession(page.session);
         setMore(page.more);
@@ -204,7 +204,7 @@ export default function Chat() {
           setMore(page.more);
           setPartial(!!page.partial);
           setReadAll(false);
-          if (!page.messages.length) cacheChat(machine, terminal, page.session, []);
+          cacheChat(machine, terminal, page.session, page.messages);
         }
         if (page.messages.length || page.reset) setMessages((have) => merge(have, page.messages, page.reset));
       } catch {
@@ -258,7 +258,7 @@ export default function Chat() {
       generation.current = page.generation;
       if (page.reset) {
         setReadAll(false);
-        if (!page.messages.length) cacheChat(machine, terminal, page.session, []);
+        cacheChat(machine, terminal, page.session, page.messages);
       }
       setMore(page.more);
       setPartial(!!page.partial);
