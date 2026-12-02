@@ -29,7 +29,7 @@ function Line({ t, title, value, onPress, last }: { t: Theme; title: string; val
 }
 
 function OnlineCard({ m, t }: { m: Machine; t: Theme }) {
-  const tight = useTightWindows([m]);
+  const tight = useTightWindows(m);
   return (
     <View style={[s.card, { backgroundColor: t.card, borderColor: t.line }]}>
       <Pressable accessibilityRole="button" onPress={() => router.push('/machines')} style={s.cardHead}>

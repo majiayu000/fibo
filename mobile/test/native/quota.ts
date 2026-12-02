@@ -13,12 +13,21 @@ let failRead = true;
   setItem(k: string, v: string) { saved.set(k, v); },
   removeItem(k: string) { saved.delete(k); },
 };
-const { quotaStore } = await import('../../src/store/quota');
+const { quotaForPairing, quotaStore } = await import('../../src/store/quota');
 const store = quotaStore('mac');
 const hydrated = await store.ready.then(() => true, () => false);
 failRead = false;
 const fresh = { agent: 'claude', at: 1, windows: [] };
-const wrote = await store.set({ agents: [fresh] }).then(() => true, () => false);
-const result = JSON.stringify({ hydrated, wrote, shown: store.get().agents?.length ?? null, saved: saved.size });
+const wrote = await store.set({ device: 'first', agents: [fresh] }).then(() => true, () => false);
+const shown = quotaForPairing(store.get(), 'first')?.length ?? null;
+const another = quotaForPairing(store.get(), 'next');
+const key = [...saved.keys()][0];
+saved.set(key, JSON.stringify({ agents: [fresh] }));
+await store.reload();
+const legacy = quotaForPairing(store.get(), 'next');
+await store.set({ device: 'first', agents: [] });
+const oldEmpty = quotaForPairing(store.get(), 'next');
+const ownEmpty = quotaForPairing(store.get(), 'first');
+const result = JSON.stringify({ hydrated, wrote, shown, another, legacy, oldEmpty, ownEmpty, saved: saved.size });
 if (process.argv[2]) await Bun.write(process.argv[2], result);
 else console.log(result);
