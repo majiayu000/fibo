@@ -109,22 +109,25 @@ fn rows_stay_while_their_log_root_is_away_or_their_file_is_there() {
 }
 
 #[test]
-#[cfg(unix)]
 fn a_log_that_cannot_be_checked_keeps_its_rows() {
-    use std::os::unix::fs::PermissionsExt;
-
     let fixture = Fixture::new();
     let mut index = fixture.index();
-    let dir = fixture.0.join("logs").join("private");
-    let log = dir.join("a.jsonl");
-    fs::create_dir(&dir).unwrap();
+    let log = fixture.0.join("logs/a.jsonl");
     conversation(&log, "a", "still cached");
     index.update(Agent::Codex, &log, true).unwrap();
     drop_cursor(&index, &log);
-    let original = fs::metadata(&dir).unwrap().permissions();
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
-    let started = index.bootstrap();
-    fs::set_permissions(&dir, original).unwrap();
-    started.unwrap();
-    assert!(indexed_rows(&index, "session_records", &log) > 0);
+    // No system can be asked about a path with a NUL in it: the check errs on every platform,
+    // as it does for a folder the host may not read. An error never says the file is gone.
+    let unchecked = fixture.0.join("logs/a\0.jsonl");
+    for table in TABLES {
+        index
+            .db
+            .execute(
+                &format!("UPDATE {table} SET path=?1 WHERE path=?2"),
+                [unchecked.to_str().unwrap(), log.to_str().unwrap()],
+            )
+            .unwrap();
+    }
+    index.bootstrap().unwrap();
+    assert!(indexed_rows(&index, "session_records", &unchecked) > 0);
 }
