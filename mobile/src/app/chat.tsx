@@ -8,7 +8,7 @@ import { approve, deny, oops } from '@/actions';
 import { type ControlTarget, writeAgentControl } from '@/remote/agentControl';
 import { catchUp } from '@/remote/gap';
 import { mergeChat as merge, readChatPage } from '@/remote/chatHistory';
-import { refresh, remote, speaksV2, supports, useHub, write } from '@/remote/hub';
+import { type Card, type Machine, refresh, remote, speaksV2, supports, useHub, write } from '@/remote/hub';
 import { UNSURE } from '@/remote/named';
 import { useAsk } from '@/remote/useAsk';
 import { useSuggestion } from '@/remote/useSuggestion';
@@ -58,20 +58,35 @@ type Line = { kind: 'msg'; m: Message } | { kind: 'pending'; p: Pending; awaitin
 
 export default function Chat() {
   const { machine, terminal } = useLocalSearchParams<{ machine: string; terminal: string }>();
-  return <ChatDetail key={JSON.stringify([machine, terminal])} machine={machine} terminal={terminal} />;
-}
-
-function ChatDetail({ machine, terminal }: { machine: string; terminal: string }) {
-  const t = useTheme();
   const { machines } = useHub();
   const m = machines.find((x) => x.id === machine);
   const card = m?.cards.find((c) => c.id === terminal);
+  // A known shell or closed terminal has no conversation. Without a card while
+  // offline, the terminal's own last saved conversation can still be shown.
+  const cardSession = card || m?.status === 'online' ? card?.session ?? null : undefined;
+  return <ChatDetail key={JSON.stringify({ machine, terminal, cardSession })} {...{ machine, terminal, machines, m, card, cardSession }} />;
+}
+
+type ChatDetailProps = {
+  machine: string;
+  terminal: string;
+  machines: Machine[];
+  m: Machine | undefined;
+  card: Card | undefined;
+  cardSession: string | null | undefined;
+};
+
+function ChatDetail({ machine, terminal, machines, m, card, cardSession }: ChatDetailProps) {
+  const t = useTheme();
   const online = m?.status === 'online';
   const tools = speaksV2(m);
   const unsentItems = useOutbox();
 
-  // Opened while the computer is away: the messages seen last time, until it answers.
-  const [cached] = useState(() => cachedChat<Message>(machine, terminal));
+  const [cached] = useState(() => {
+    if (cardSession === null) return null;
+    const saved = cachedChat<Message>(machine, terminal);
+    return cardSession === undefined || saved?.session === cardSession ? saved : null;
+  });
   const [messages, setMessages] = useState<Message[]>(() => cached?.messages ?? []);
   const [session, setSession] = useState<string | null>(() => cached?.session ?? null);
   const [fromCache, setFromCache] = useState(!!cached);
@@ -158,7 +173,6 @@ function ChatDetail({ machine, terminal }: { machine: string; terminal: string }
   // The newest page; again whenever the connection comes back, and when the terminal's
   // card names another conversation (a new one started in the same terminal).
   const shown = useRef<string | null>(null);
-  const cardSession = card?.session ?? null;
   useEffect(() => {
     const r = online ? remote(machine) : null;
     // A shell without a session has nothing to fetch; do not inspect translated errors.
