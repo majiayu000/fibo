@@ -184,7 +184,7 @@ fn send_message(
     // Long enough for an Agent's paste handling to finish before Enter arrives.
     thread::sleep(Duration::from_millis(150));
     if let Some(target) = report {
-        return write_report(shared, &terminal, id, target, submit.to_vec(), false);
+        return write_report(shared, &terminal, id, target, submit, false);
     }
     let input = {
         let host = lock(shared)?;
@@ -214,7 +214,7 @@ fn write_report(
     terminal: &LiveTerminal,
     id: &str,
     target: &ControlTarget,
-    bytes: Vec<u8>,
+    bytes: impl Into<Vec<u8>>,
     pasting: bool,
 ) -> io::Result<()> {
     let input = lock(terminal)?.input.clone();
