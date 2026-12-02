@@ -6,7 +6,7 @@ mod outcome_turns;
 mod requests;
 mod starts;
 
-pub(crate) use requests::AppliedRequest;
+pub(crate) use requests::{AppliedRequest, PendingClose, StopTarget};
 pub struct Store(Connection);
 fn db_error(error: impl std::error::Error + Send + Sync + 'static) -> io::Error {
     io::Error::other(error)

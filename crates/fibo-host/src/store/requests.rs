@@ -16,12 +16,31 @@ pub(super) const TABLE: &str = "CREATE TABLE IF NOT EXISTS requests (client TEXT
     CREATE TABLE IF NOT EXISTS outcome_requests (
         client TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL,
         PRIMARY KEY(client,id), FOREIGN KEY(client,id) REFERENCES requests(client,id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS close_requests (
+        client TEXT NOT NULL, id TEXT NOT NULL, targets TEXT NOT NULL,
+        PRIMARY KEY(client,id), FOREIGN KEY(client,id) REFERENCES requests(client,id) ON DELETE CASCADE
     );";
+
+/// The particular shell owned by the PTY when its layout was removed.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct StopTarget {
+    pub terminal: String,
+    pub pid: u32,
+    pub started: Option<u64>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct PendingClose {
+    pub host_instance: String,
+    pub targets: Vec<StopTarget>,
+}
 
 pub(crate) struct AppliedRequest<'a> {
     pub id: &'a RequestId,
     pub space: Option<&'a str>,
     pub outcome_version: Option<&'a str>,
+    pub closing: Option<&'a PendingClose>,
 }
 
 /// Stands in the error column while a named act runs: found later, the host stopped in
@@ -73,6 +92,43 @@ impl Store {
             .map_err(db_error)
     }
 
+    pub(crate) fn pending_close(&self, request: &RequestId) -> io::Result<Option<PendingClose>> {
+        let targets: Option<String> = self
+            .0
+            .query_row(
+                "SELECT targets FROM close_requests WHERE client=?1 AND id=?2",
+                params![request.client, request.id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_error)?;
+        targets
+            .map(|targets| serde_json::from_str(&targets).map_err(db_error))
+            .transpose()
+    }
+
+    pub(crate) fn close_progress(
+        &mut self,
+        request: &RequestId,
+        closing: &PendingClose,
+    ) -> io::Result<()> {
+        if closing.targets.is_empty() {
+            // Replacing the receipt removes its pending payload through the foreign key.
+            return self.applied(request);
+        }
+        self.0
+            .execute(
+                "UPDATE close_requests SET targets=?3 WHERE client=?1 AND id=?2",
+                params![
+                    request.client,
+                    request.id,
+                    serde_json::to_string(closing).map_err(db_error)?
+                ],
+            )
+            .map_err(db_error)?;
+        Ok(())
+    }
+
     pub fn record_existing_space(&mut self, id: &RequestId, space: &str) -> io::Result<()> {
         let tx = self.0.transaction().map_err(db_error)?;
         record_applied(
@@ -81,6 +137,7 @@ impl Store {
                 id,
                 space: Some(space),
                 outcome_version: None,
+                closing: None,
             },
         )?;
         tx.commit().map_err(db_error)
@@ -111,7 +168,21 @@ impl Store {
 }
 
 pub(super) fn record_applied(db: &Connection, request: AppliedRequest<'_>) -> io::Result<()> {
-    record(db, request.id, None)?;
+    let closing = request
+        .closing
+        .filter(|closing| !closing.targets.is_empty());
+    record(db, request.id, closing.map(|_| STARTED))?;
+    if let Some(closing) = closing {
+        db.execute(
+            "INSERT INTO close_requests VALUES(?1,?2,?3)",
+            params![
+                request.id.client,
+                request.id.id,
+                serde_json::to_string(closing).map_err(db_error)?
+            ],
+        )
+        .map_err(db_error)?;
+    }
     if let Some(space) = request.space {
         db.execute(
             "INSERT INTO addspace_requests VALUES(?1,?2,?3)",
@@ -151,6 +222,89 @@ mod tests {
     use super::*;
 
     #[test]
+    fn close_layout_and_pending_receipt_commit_together_and_survive_reopen() {
+        use fibo_core::model::{Edit, Space};
+        let root = std::env::temp_dir().join(format!("fibo-close-rq-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let (mut store, initial) = Store::open(&root).unwrap();
+        let space = Space {
+            id: "s".into(),
+            name: "Fixture".into(),
+            cwd: root.display().to_string(),
+        };
+        let mut before = initial.clone();
+        before.edit(Edit::AddSpace(space.clone())).unwrap();
+        before
+            .edit(Edit::AddSpace(Space {
+                id: "other".into(),
+                ..space
+            }))
+            .unwrap();
+        store.save(&initial, &before).unwrap();
+        let mut next = before.clone();
+        next.edit(Edit::RemoveSpace { id: "s".into() }).unwrap();
+        let id = RequestId {
+            client: "fixture".into(),
+            id: "close".into(),
+        };
+        let mut pending = PendingClose {
+            host_instance: "previous host".into(),
+            targets: vec![
+                StopTarget {
+                    terminal: "kept".into(),
+                    pid: 125,
+                    started: Some(42),
+                },
+                StopTarget {
+                    terminal: "another".into(),
+                    pid: 150,
+                    started: Some(55),
+                },
+            ],
+        };
+        let receipt = || {
+            Some(AppliedRequest {
+                id: &id,
+                space: None,
+                outcome_version: None,
+                closing: Some(&pending),
+            })
+        };
+        store
+            .0
+            .execute_batch(
+                "CREATE TEMP TRIGGER refuse_close BEFORE INSERT ON removed_spaces
+             BEGIN SELECT RAISE(ABORT,'removed space write failed'); END;",
+            )
+            .unwrap();
+        assert!(store.save_applying(&before, &next, receipt()).is_err());
+        assert!(store.settled(&id).unwrap().is_none());
+        assert!(store.pending_close(&id).unwrap().is_none());
+        store.0.execute_batch("DROP TRIGGER refuse_close;").unwrap();
+        store.save_applying(&before, &next, receipt()).unwrap();
+        pending.targets.pop();
+        store.close_progress(&id, &pending).unwrap();
+        drop(store);
+
+        let (mut store, ws) = Store::open(&root).unwrap();
+        assert_eq!(ws.spaces.len(), 1);
+        assert_eq!(ws.spaces[0].id, "other");
+        assert_eq!(store.settled(&id).unwrap(), Some(Err(UNSURE.into())));
+        let mut record = store.pending_close(&id).unwrap().unwrap();
+        assert_eq!(record.host_instance, "previous host");
+        assert_eq!(record.targets.len(), 1);
+        assert_eq!(record.targets[0].terminal, "kept");
+        assert_eq!(record.targets[0].pid, 125);
+        assert_eq!(record.targets[0].started, Some(42));
+        record.targets.clear();
+        store.close_progress(&id, &record).unwrap();
+        assert_eq!(store.settled(&id).unwrap(), Some(Ok(())));
+        assert!(store.pending_close(&id).unwrap().is_none());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn space_targets_survive_reopen_and_expire_with_their_request() {
         use fibo_core::model::{Edit, Space};
 
@@ -174,6 +328,7 @@ mod tests {
                 id: &created,
                 space: Some(&space.id),
                 outcome_version: None,
+                closing: None,
             })
         };
         store.0.execute_batch("CREATE TEMP TRIGGER refuse_space BEFORE INSERT ON spaces BEGIN SELECT RAISE(ABORT,'space write failed'); END;").unwrap();

@@ -1,5 +1,6 @@
 //! `Request::Edit`: one change to the workspace, and what a resend of it gets.
 use super::*;
+mod closing;
 use crate::store::AppliedRequest;
 use fibo_core::{
     model::{Space, Workspace},
@@ -14,6 +15,12 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
     let mut host = lock(shared)?;
     if let Some(r) = &request {
         if let Some(first) = host.store.settled(r)? {
+            if first.is_err() {
+                if let Some(pending) = host.store.pending_close(r)? {
+                    closing::finish(&mut host, pending, Some(r))?;
+                    return Ok(Reply::Workspace(host.snapshot()));
+                }
+            }
             return first
                 .map(|()| Reply::Workspace(host.snapshot()))
                 .map_err(io::Error::other);
@@ -87,6 +94,7 @@ pub(super) fn decide_outcome(
         id,
         space: None,
         outcome_version: version.as_deref(),
+        closing: None,
     });
     let current = version.as_ref().and_then(|_| outcome(&next));
     host.commit_applying(next, applied)?;
@@ -140,6 +148,7 @@ pub(super) fn add_folder_space(
         id,
         space: Some(&space.id),
         outcome_version: None,
+        closing: None,
     });
     host.commit_applying(next, applied)?;
     Ok(Reply::Space(space))
@@ -211,21 +220,16 @@ fn apply(
         return Ok(Err(e));
     }
     super::last_dir::remember(host, &stopped, &mut next);
+    let pending = closing::capture(host, &stopped)?;
     let applied = request.map(|id| AppliedRequest {
         id,
         space: None,
         outcome_version: None,
+        closing: pending.as_ref(),
     });
     host.commit_applying(next, applied)?;
-    for id in &stopped {
-        if let Some(Err(e)) = host.terminals.get(id).map(stop_terminal) {
-            eprintln!("stop closed terminal {id}: {e}");
-        }
-    }
-    // One that had already ended goes now; the rest go as they end.
-    if !stopped.is_empty() {
-        host.closed.extend(stopped);
-        release_ended(host);
+    if let Some(pending) = pending {
+        closing::finish(host, pending, request)?;
     }
     Ok(Ok(Reply::Workspace(host.snapshot())))
 }
