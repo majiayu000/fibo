@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 
 import { mergeChat, readChatPage, type HistoryPage, type HistoryMessage } from '../src/remote/chatHistory';
 
@@ -47,9 +48,29 @@ test('distinct same-second messages survive overlapping pages', () => {
   expect(mergeChat([a], [a])).toEqual([a]);
 });
 
-test('an authoritative empty page removes the previously cached conversation', () => {
+function nativeCache() {
   const output = execFileSync(process.execPath, [new URL('./native/chat-cache.ts', import.meta.url).pathname], {
     cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', timeout: 5000,
   });
-  expect(JSON.parse(output)).toEqual({ before: 'original', offline: 'original', cleared: null, newSession: 'replacement' });
+  return JSON.parse(output);
+}
+
+test('an authoritative empty page removes the previously cached conversation', () => {
+  expect(nativeCache().history).toEqual({ before: 'original', offline: 'original', cleared: null, newSession: 'replacement' });
+});
+
+test('offline chat belongs to the pairing that saved it', () => {
+  expect(nativeCache().pairing).toEqual({
+    legacy: null, beforeNewHistory: null, previousPairCleared: null,
+    currentAfterClear: 'Confirmed history', currentHistory: 'Confirmed history',
+    unpaired: null, unpairedWrote: false,
+  });
+});
+
+test('the chat route remounts its read state when the selected machine is paired again', () => {
+  const route = readFileSync(new URL('../src/app/chat.tsx', import.meta.url), 'utf8');
+  expect(route.includes('const device = m?.link.device;')).toBe(true);
+  expect(route.includes('key={JSON.stringify({ machine, terminal, device, cardSession })}')).toBe(true);
+  expect(route.includes('cachedChat<Message>(machine, terminal, device)')).toBe(true);
+  expect(route.includes('getMachine(machine)?.link.device === device ? remote(machine) : null')).toBe(true);
 });

@@ -8,7 +8,7 @@ import { approve, deny, oops } from '@/actions';
 import { type ControlTarget, writeAgentControl } from '@/remote/agentControl';
 import { catchUp } from '@/remote/gap';
 import { mergeChat as merge, readChatPage } from '@/remote/chatHistory';
-import { type Card, type Machine, refresh, remote, speaksV2, supports, useHub, write } from '@/remote/hub';
+import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, useHub, write } from '@/remote/hub';
 import { UNSURE } from '@/remote/named';
 import { approvalScope, useAsk } from '@/remote/useAsk';
 import { useSuggestion } from '@/remote/useSuggestion';
@@ -60,23 +60,25 @@ export default function Chat() {
   const { machine, terminal } = useLocalSearchParams<{ machine: string; terminal: string }>();
   const { machines } = useHub();
   const m = machines.find((x) => x.id === machine);
+  const device = m?.link.device;
   const card = m?.cards.find((c) => c.id === terminal);
   // A known shell or closed terminal has no conversation. Without a card while
   // offline, the terminal's own last saved conversation can still be shown.
   const cardSession = card || m?.status === 'online' ? card?.session ?? null : undefined;
-  return <ChatDetail key={JSON.stringify({ machine, terminal, cardSession })} {...{ machine, terminal, machines, m, card, cardSession }} />;
+  return <ChatDetail key={JSON.stringify({ machine, terminal, device, cardSession })} {...{ machine, terminal, device, machines, m, card, cardSession }} />;
 }
 
 type ChatDetailProps = {
   machine: string;
   terminal: string;
+  device: string | undefined;
   machines: Machine[];
   m: Machine | undefined;
   card: Card | undefined;
   cardSession: string | null | undefined;
 };
 
-function ChatDetail({ machine, terminal, machines, m, card, cardSession }: ChatDetailProps) {
+function ChatDetail({ machine, terminal, device, machines, m, card, cardSession }: ChatDetailProps) {
   const t = useTheme();
   const online = m?.status === 'online';
   const tools = speaksV2(m);
@@ -84,9 +86,17 @@ function ChatDetail({ machine, terminal, machines, m, card, cardSession }: ChatD
 
   const [cached] = useState(() => {
     if (cardSession === null) return null;
-    const saved = cachedChat<Message>(machine, terminal);
+    const saved = cachedChat<Message>(machine, terminal, device);
     return cardSession === undefined || saved?.session === cardSession ? saved : null;
   });
+  // A timer may fire before React commits the remount after a pairing change.
+  const readRemote = useCallback(
+    () => device && getMachine(machine)?.link.device === device ? remote(machine) : null,
+    [machine, device],
+  );
+  const saveChat = useCallback((session: string, messages: Message[]) => {
+    cacheChat(machine, terminal, session, messages, device);
+  }, [machine, terminal, device]);
   const [messages, setMessages] = useState<Message[]>(() => cached?.messages ?? []);
   const [session, setSession] = useState<string | null>(() => cached?.session ?? null);
   const [fromCache, setFromCache] = useState(!!cached);
@@ -179,7 +189,7 @@ function ChatDetail({ machine, terminal, machines, m, card, cardSession }: ChatD
     return () => { mounted.current = false; };
   }, []);
   useEffect(() => {
-    const r = online ? remote(machine) : null;
+    const r = online ? readRemote() : null;
     // A shell without a session has nothing to fetch; do not inspect translated errors.
     if (!r || !cardSession) {
       setLoading(false);
@@ -208,7 +218,7 @@ function ChatDetail({ machine, terminal, machines, m, card, cardSession }: ChatD
           setReadAll(false);
           setReadFailed('');
           // Save the authoritative replacement before the screen can close or go offline again.
-          cacheChat(machine, terminal, page.session, page.messages);
+          saveChat(page.session, page.messages);
         }
         setSession(page.session);
         setMore(page.more);
@@ -234,14 +244,14 @@ function ChatDetail({ machine, terminal, machines, m, card, cardSession }: ChatD
     return () => {
       live = false;
     };
-  }, [online, machine, terminal, cardSession, tools]);
+  }, [online, readRemote, terminal, cardSession, tools, saveChat]);
 
   // Kept for next time the computer is away; a second after the last change, not on every one.
   useEffect(() => {
     if (!online || !session || fromCache || !messages.length) return;
-    const keep = setTimeout(() => cacheChat(machine, terminal, session, messages), 1000);
+    const keep = setTimeout(() => saveChat(session, messages), 1000);
     return () => clearTimeout(keep);
-  }, [online, session, fromCache, messages, machine, terminal]);
+  }, [online, session, fromCache, messages, saveChat]);
 
   // New messages: the Agent's words mid-turn raise no event, so ask every two seconds.
   // Only while this screen shows: a tool's page opened over it asks nothing, and the next tick
@@ -252,7 +262,7 @@ function ChatDetail({ machine, terminal, machines, m, card, cardSession }: ChatD
     let live = true;
     const timer = setInterval(async () => {
       if (polling) return;
-      const r = remote(machine);
+      const r = readRemote();
       if (!r) return;
       polling = true;
       const requestedGeneration = generation.current;
@@ -267,7 +277,7 @@ function ChatDetail({ machine, terminal, machines, m, card, cardSession }: ChatD
           setPartial(!!page.partial);
           setReadAll(false);
           setReadFailed('');
-          cacheChat(machine, terminal, page.session, page.messages);
+          saveChat(page.session, page.messages);
         }
         if (page.messages.length || page.reset) setMessages((have) => merge(have, page.messages, page.reset));
       } catch {
@@ -275,7 +285,7 @@ function ChatDetail({ machine, terminal, machines, m, card, cardSession }: ChatD
       } finally { polling = false; }
     }, POLL_MS);
     return () => { live = false; clearInterval(timer); };
-  }, [session, online, machine, terminal, tools, focused]);
+  }, [session, online, readRemote, tools, focused, saveChat]);
 
   // A sent message shows until the log has it. Sent while the Agent works, it waits in the
   // Agent's own queue until the step at hand is done, which can take minutes: it stays as long
@@ -294,7 +304,7 @@ function ChatDetail({ machine, terminal, machines, m, card, cardSession }: ChatD
   const canReadBack = partial && !more && !readAll && supports(m, 'backfill');
   // Scrolled to the top: the next page, or when the index ends, the next stretch of the log.
   const older = useCallback(async () => {
-    const r = remote(machine);
+    const r = readRemote();
     if (!r || !session || paging.current) return;
     if (!canReadBack && !(more && messages.length)) return;
     const requestedGeneration = generation.current;
@@ -326,7 +336,7 @@ function ChatDetail({ machine, terminal, machines, m, card, cardSession }: ChatD
       if (page.reset) {
         setReadAll(false);
         setReadFailed('');
-        cacheChat(machine, terminal, page.session, page.messages);
+        saveChat(page.session, page.messages);
       }
       setMore(page.more);
       setPartial(!!page.partial);
@@ -337,7 +347,7 @@ function ChatDetail({ machine, terminal, machines, m, card, cardSession }: ChatD
       paging.current = false;
       if (mounted.current) setReadingBack(false);
     }
-  }, [machine, terminal, session, more, messages, tools, canReadBack]);
+  }, [readRemote, session, more, messages, tools, canReadBack, saveChat]);
 
   const approval = !!(online && card?.approval);
   const waiting = online && card?.phase === 'waiting' && !card.approval ? card.waiting : null;
