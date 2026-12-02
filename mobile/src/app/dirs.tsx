@@ -65,7 +65,7 @@ function DirectoryPicker({ machine, at, m }: { machine: string; at?: string; m?:
   const device = m?.link.device;
   const online = m?.status === 'online';
   const can = supports(m, 'dirs');
-  const [path, setPath] = useState<string | undefined>(at || undefined);
+  const [location, setLocation] = useState<{ path?: string }>({ path: at || undefined });
   const [list, setList] = useState<Listing | null>(null);
   const hasListed = useRef(false);
   const [query, setQuery] = useState('');
@@ -90,10 +90,18 @@ function DirectoryPicker({ machine, at, m }: { machine: string; at?: string; m?:
     return !!active && visit.current === active && !!device && getMachine(machine)?.link.device === device;
   }
 
+  function browseTo(path?: string) {
+    setPicked(null);
+    // Clicking the same directory after a read failure is another attempt.
+    setLocation((last) => last.path === path && !error ? last : { path });
+    setError('');
+  }
+
   useEffect(() => {
     const r = online && can ? remote(machine) : null;
     if (!r) return;
     let live = true;
+    const { path } = location;
     setBusy(true);
     r.request('dirs', path ? { path } : {})
       .then((l: Listing) => {
@@ -105,14 +113,14 @@ function DirectoryPicker({ machine, at, m }: { machine: string; at?: string; m?:
       .catch((e) => {
         if (!live) return;
         // The directory it opened at is gone: home, not a screen with nowhere to go.
-        if (path && path === at && !hasListed.current) setPath(undefined);
+        if (path && path === at && !hasListed.current) setLocation({});
         else setError((e as Error).message);
       })
       .finally(() => live && setBusy(false));
     return () => {
       live = false;
     };
-  }, [online, can, machine, path, at]);
+  }, [online, can, machine, location, at]);
 
   // Searching by name, a moment after typing stops.
   useEffect(() => {
@@ -199,7 +207,7 @@ function DirectoryPicker({ machine, at, m }: { machine: string; at?: string; m?:
         <>
           <ScrollView contentContainerStyle={{ paddingHorizontal: 18, gap: 12, paddingBottom: 16 }} keyboardShouldPersistTaps="handled">
             {!query && list && (
-              <PathBar crumbs={crumbs} onGo={setPath} />
+              <PathBar crumbs={crumbs} onGo={browseTo} />
             )}
             <View style={[s.search, { backgroundColor: t.card, borderColor: query ? t.focus : t.line }]}>
               <Icon name="search" size={16} width={2} color={t.dim} />
@@ -219,12 +227,15 @@ function DirectoryPicker({ machine, at, m }: { machine: string; at?: string; m?:
               )}
             </View>
             {!!error && <Notice tone="danger" text={error} />}
+            {!query && !list && !!error && (
+              <Wide kind="grey" label={tr('重试')} onPress={() => browseTo(location.path)} />
+            )}
             {!query && recent.length > 0 && (
               <>
                 <Label>{tr('最近用过')}</Label>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                   {recent.map((p) => (
-                    <Pressable key={p} onPress={() => setPath(p)} style={[s.chip, { borderColor: t.line }]}>
+                    <Pressable key={p} onPress={() => browseTo(p)} style={[s.chip, { borderColor: t.line }]}>
                       <Text style={{ color: t.text, fontSize: 14 }}>{p.split('/').filter(Boolean).pop()}</Text>
                     </Pressable>
                   ))}
@@ -269,7 +280,7 @@ function DirectoryPicker({ machine, at, m }: { machine: string; at?: string; m?:
                             </View>
                           )}
                         </Pressable>
-                        <Pressable onPress={() => setPath(d.path)} style={[s.enter, { borderColor: t.sep }]} accessibilityLabel={tr('打开 {name}', { name: d.name })}>
+                        <Pressable onPress={() => browseTo(d.path)} style={[s.enter, { borderColor: t.sep }]} accessibilityLabel={tr('打开 {name}', { name: d.name })}>
                           <Icon name="right" size={14} width={2} color={t.dim} />
                         </Pressable>
                       </View>
