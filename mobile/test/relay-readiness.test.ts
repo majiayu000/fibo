@@ -1,0 +1,258 @@
+import { afterEach, expect, jest, mock, test } from 'bun:test';
+import { text, utf8 } from '../src/remote/bytes';
+import type { Link } from '../src/remote/link';
+import { respond } from '../src/remote/noise';
+import { rn } from './rn';
+
+const saved: Link[] = [];
+const learned: Link[] = [];
+mock.module('react-native', () => rn());
+mock.module('expo-secure-store', () => ({
+  getItemAsync: async () => null,
+  setItemAsync: async () => undefined,
+  deleteItemAsync: async () => undefined,
+}));
+mock.module('../src/store/machines', () => ({
+  loadMachines: async () => [],
+  saveMachine: async (link: Link) => { saved.push(link); },
+  saveMachineRelays: async (link: Link) => { learned.push(link); return true; },
+  forgetMachine: async () => undefined,
+  machineId: (link: Link) => link.machine,
+}));
+mock.module('../src/store/quota', () => ({ forgetQuota: async () => undefined }));
+const hub = await import('../src/remote/hub');
+
+const link: Link = {
+  machine: 'relay-readiness', name: 'saved computer', device: 'phone', relay: 'https://primary.invalid',
+  alts: ['https://backup.invalid'], key: new Uint8Array(32), code: new Uint8Array(32),
+};
+const realSocket = globalThis.WebSocket;
+const realFetch = globalThis.fetch;
+const cached: string[][] = [];
+let sockets: LocalSocket[] = [];
+type Plan = {
+  primary?: 'down' | 'hello' | 'events' | 'cards' | 'invalid cards' | 'refuse';
+  backup?: 'down' | 'slow' | 'legacy';
+  eventDuringRead?: boolean;
+};
+let plan: Plan = {};
+type Request = { id: number; op: string; since?: number; migration?: string };
+
+class LocalSocket {
+  private channel: ReturnType<typeof respond>['channel'] | undefined;
+  private stream: number | undefined;
+  readonly requests: Request[] = [];
+  readonly route: 'primary' | 'backup';
+  onopen = () => {};
+  onclose?: (ev: { code: number; reason: string }) => void;
+  onmessage = (_ev: { data: Uint8Array }) => {};
+  closed = false;
+
+  constructor(url: string) {
+    const route = new URL(url).hostname.split('.')[0];
+    if (route !== 'primary' && route !== 'backup') throw new Error('unexpected test URL');
+    this.route = route;
+    sockets.push(this);
+    setTimeout(() => {
+      if (this.closed) return;
+      if (plan[this.route] === 'down') this.close(1012);
+      else this.onopen();
+    }, 0);
+  }
+
+  send(bytes: Uint8Array) {
+    if (this.closed) throw new Error('fixture socket closed');
+    if (!this.channel) {
+      const host = respond(link.key, bytes);
+      this.channel = host.channel;
+      const delay = this.route === 'primary' ? 5 : plan.backup === 'slow' ? 5000 : 25;
+      setTimeout(() => { if (!this.closed) this.onmessage({ data: host.answer }); }, delay);
+      return;
+    }
+    const channel = this.channel;
+    const msg = channel.open(bytes);
+    if (msg.kind === 'ack') return;
+    const request: Request = JSON.parse(text(msg.bytes));
+    this.requests.push(request);
+    setTimeout(() => {
+      if (this.closed) return;
+      this.onmessage({ data: channel.ack(msg.bytes.length) });
+      if (this.route === 'primary' && request.op === plan.primary) return;
+      const ok = this.reply(request);
+      this.deliver({ id: request.id, ok });
+    }, 1);
+  }
+
+  private deliver(value: unknown) {
+    this.onmessage({ data: this.channel!.data(utf8(JSON.stringify(value) + '\n')) });
+  }
+
+  private reply({ id, op, since }: Request) {
+    switch (op) {
+      case 'hello': return {
+        version: this.route === 'primary' && plan.primary === 'refuse' ? 1 : 2,
+        role: 'answer', machine: { name: this.route },
+        ops: this.route === 'backup' && plan.backup === 'legacy' ? ['list'] : ['cards'],
+        relays: [link.relay, this.route === 'backup' ? link.alts![0] : 'https://loser.invalid'],
+        relay_migration: this.route,
+      };
+      case 'events':
+        this.stream = id;
+        return { stream: id };
+      case 'list': return { terminals: [{ id: 'legacy-card' }], spaces: [] };
+      case 'cards':
+        if (this.route === 'primary' && plan.primary === 'invalid cards') return { rev: 1 };
+        if (this.route === 'backup' && plan.eventDuringRead) {
+          if (since === undefined) this.deliver({ stream: this.stream, type: 'event' });
+          else return { rev: 2, order: ['from-event'], changed: [{ id: 'from-event' }] };
+        }
+        return { rev: 1, order: [this.route], changed: [{ id: this.route }], spaces: [] };
+      case 'relaylearned':
+      case 'ping':
+      case 'send': return {};
+      default: throw new Error('unexpected test operation ' + op);
+    }
+  }
+
+  close(code = 1000) {
+    if (this.closed) return;
+    this.closed = true;
+    this.onclose?.({ code, reason: '' });
+  }
+}
+
+async function step(ms: number) {
+  for (let at = 0; at < ms; at++) {
+    jest.advanceTimersByTime(1);
+    for (let micro = 0; micro < 16; micro++) await Promise.resolve();
+  }
+}
+
+async function start(options: Plan, links: Link[] = [link]) {
+  jest.useFakeTimers();
+  jest.setSystemTime(1_000_000);
+  plan = options;
+  sockets = [];
+  saved.length = learned.length = cached.length = 0;
+  globalThis.WebSocket = LocalSocket as unknown as typeof WebSocket;
+  globalThis.fetch = (() => { throw new Error('fixture may not use the network'); }) as unknown as typeof fetch;
+  hub.keepCardsIn({ read: () => null, write: (_, value) => cached.push(value.cards.map(card => card.id)), drop: () => {} });
+  hub.stage(links);
+  await hub.start();
+}
+
+afterEach(() => {
+  hub.stage([]);
+  for (const socket of sockets) socket.close();
+  hub.keepCardsIn(null);
+  globalThis.WebSocket = realSocket;
+  globalThis.fetch = realFetch;
+  jest.useRealTimers();
+});
+
+const machine = () => hub.getMachine(link.machine);
+const cards = (socket: LocalSocket) => socket.requests.filter(r => r.op === 'cards');
+
+for (const primary of ['hello', 'events', 'cards', 'invalid cards'] as const) {
+  test(`a fast primary stalled at ${primary} cannot displace the ready backup`, async () => {
+    await start({ primary });
+    const sent = hub.write(link.machine, 'send', { text: 'send when online' });
+    await step(20);
+    expect(machine()?.status).toBe('connecting');
+    expect(hub.remote(link.machine)).toBeNull();
+    expect(cached).toEqual([]);
+    expect(learned).toEqual([]);
+
+    await step(530);
+    await expect(sent).resolves.toEqual({});
+    expect(machine()?.status).toBe('online');
+    expect(machine()?.name).toBe('backup');
+    expect(cached).toEqual([['backup']]);
+    expect(learned.map(l => l.alts)).toEqual([link.alts]);
+    const [a, b] = sockets;
+    expect(a.closed).toBe(true);
+    expect(a.requests.every(r => ['hello', 'events', 'cards'].includes(r.op))).toBe(true);
+    expect(b.closed).toBe(false);
+    expect(cards(b)).toHaveLength(1);
+    expect(b.requests.find(r => r.op === 'relaylearned')?.migration).toBe('backup');
+    expect(b.requests.filter(r => r.op === 'send')).toHaveLength(1);
+  });
+}
+
+test('an event during the winning first snapshot causes one refresh using its revision', async () => {
+  await start({ primary: 'cards', eventDuringRead: true });
+  await step(100);
+  const backup = sockets[1];
+  expect(machine()?.cards.map(c => c.id)).toEqual(['backup']);
+  expect(cards(backup).map(r => r.since)).toEqual([undefined]);
+
+  await step(200);
+  expect(machine()?.cards.map(c => c.id)).toEqual(['from-event']);
+  expect(cards(backup).map(r => r.since)).toEqual([undefined, 1]);
+  expect(cached).toEqual([['backup'], ['from-event']]);
+});
+
+test('an event queued by the old connection cannot refresh its replacement', async () => {
+  await start({ primary: 'cards', eventDuringRead: true });
+  await step(100);
+  const old = sockets[1];
+  expect(cards(old)).toHaveLength(1);
+  await hub.forget(link.machine);
+  plan = {};
+  const paired = hub.pair({ ...link, device: 'replacement' });
+  await step(250);
+  expect(await paired).toBe(true);
+  expect(machine()?.link.device).toBe('replacement');
+  const winner = sockets.find(s => !s.closed)!;
+  expect(cards(winner)).toHaveLength(1);
+  expect(old.closed).toBe(true);
+});
+
+test('a legacy alternate can win with list', async () => {
+  await start({ primary: 'down', backup: 'legacy' });
+  await step(100);
+  expect(machine()?.status).toBe('online');
+  expect(machine()?.cards.map(c => c.id)).toEqual(['legacy-card']);
+  expect(sockets[1].requests.map(r => r.op)).toContain('list');
+});
+
+test('when neither route works, keep the primary application refusal', async () => {
+  await start({ primary: 'refuse', backup: 'down' });
+  await step(100);
+  expect(machine()?.status).toBe('refused');
+  expect(machine()?.error).toMatch(/更新|Update/);
+  expect(sockets.every(s => s.closed && s.requests.every(r => r.op === 'hello'))).toBe(true);
+  expect(learned).toEqual([]);
+});
+
+test('an invalid initial snapshot still retries automatically when both routes fail', async () => {
+  await start({ primary: 'invalid cards', backup: 'down' });
+  await step(100);
+  expect(machine()?.status).toBe('offline');
+  expect(machine()?.error).toMatch(/会话未同步|not synced/i);
+  plan = {};
+  await step(1200);
+  expect(machine()?.status).toBe('online');
+  expect(machine()?.name).toBe('primary');
+});
+
+test('forgetting closes both the setup in progress and the slower unopened route', async () => {
+  await start({ primary: 'hello', backup: 'slow' });
+  await step(100);
+  expect(sockets.map(s => s.closed)).toEqual([false, false]);
+  await hub.forget(link.machine);
+  expect(sockets.every(s => s.closed)).toBe(true);
+  await step(300);
+  expect(machine()).toBeUndefined();
+  expect(learned).toEqual([]);
+  expect(cached).toEqual([]);
+});
+
+test('a failed pairing still saves no machine', async () => {
+  await start({ primary: 'down', backup: 'down' }, []);
+  const pair = hub.pair(link).catch(e => e);
+  await step(100);
+  expect(await pair).toBeInstanceOf(Error);
+  expect(saved).toEqual([]);
+  expect(machine()).toBeUndefined();
+});

@@ -12,7 +12,7 @@ import { type CardsReply, patch, refreshWait } from './cards';
 import { HEARTBEAT_MS, Remote, RemoteError } from './client';
 import { named, UNSURE } from './named';
 import { closeOutcome } from './close';
-import type { Link } from './link';
+import { type Link, relaysOf } from './link';
 import type { Outcome } from './outcome';
 import type { Space } from '../ui/spaces';
 
@@ -125,21 +125,22 @@ type State = { loaded: boolean; machines: Machine[] };
 let state: State = { loaded: false, machines: [] };
 
 type Dial = (link: Link) => Promise<Remote>;
-let dial: Dial = (link) => Remote.connectAny(link);
+let stagedDial: Dial | undefined;
+const dial = (link: Link) => stagedDial ? stagedDial(link) : Remote.connectAny(link);
 let staged: Link[] | null = null;
 
 /**
  * Screenshots only (`EXPO_PUBLIC_FIXTURE=1`, see `src/fixture.ts`): these machines instead
- * of the paired ones, reached through `d`. Never called in a normal build.
+ * of the paired ones, reached through `d` if given. Never called in a normal build.
  */
-export function stage(links: Link[], d: Dial) {
+export function stage(links: Link[], d?: Dial) {
   staged = links;
-  dial = d;
+  stagedDial = d;
   // A clean hub for whoever stages it: test files share this module in one process.
   state = { ...state, loaded: false, machines: [] };
   remotes.clear();
   beats.clear();
-  dialing.clear();
+  for (const id of dialing.keys()) cancelDial(id);
   pairingAttempts.clear();
   flights.clear();
   shelved.clear();
@@ -155,9 +156,15 @@ export function useLatency(id: string) {
 const remotes = new Map<string, Remote>();
 const retry = new Map<string, { delay: number; timer?: ReturnType<typeof setTimeout> }>();
 /** The dial in flight for a machine: one at a time, and one that is no longer wanted closes. */
-const dialing = new Map<string, symbol>();
+const dialing = new Map<string, AbortController>();
 // A newer confirmation for this host replaces an attempt still proving its link.
 const pairingAttempts = new Map<string, symbol>();
+
+function cancelDial(id: string) {
+  const dial = dialing.get(id);
+  dialing.delete(id);
+  dial?.abort();
+}
 
 /** Stops any waiting retry, and starts the backoff over. */
 function stopRetry(id: string) {
@@ -217,7 +224,7 @@ export function lastSnapshotAt(id: string): number | undefined {
 }
 
 /** What `spaces` says, as a machine keeps it; only when the reply says it. */
-function listed(list: { spaces?: any[]; quiet?: any[] | null; todos?: Todo[]; machine?: { name?: string; agent_names?: Record<string, string> } }, id: string): Partial<Machine> {
+function listed(list: { spaces?: any[]; quiet?: any[] | null; todos?: Todo[]; machine?: { name?: string; agent_names?: Record<string, string> } }, name: string): Partial<Machine> {
   return {
     ...(list.spaces && {
       spaces: Object.fromEntries(list.spaces.map((s: any) => [s.id, s.name])),
@@ -226,7 +233,7 @@ function listed(list: { spaces?: any[]; quiet?: any[] | null; todos?: Todo[]; ma
     }),
     ...(Array.isArray(list.quiet) && { quietSpaces: list.quiet.map((s: any) => ({ id: String(s.id), name: String(s.name ?? ''), cwd: String(s.cwd ?? '') })) }),
     ...(list.todos && { todos: list.todos }),
-    name: list.machine?.name || get(id)?.name || '',
+    name: list.machine?.name || name,
     ...(list.machine && { agentNames: list.machine.agent_names ?? {} }),
   };
 }
@@ -234,32 +241,50 @@ function listed(list: { spaces?: any[]; quiet?: any[] | null; todos?: Todo[]; ma
 /** The `rev` each connection last gave, what its next `cards` is relative to. */
 const revs = new WeakMap<Remote, number>();
 
-/** The list from the machine: as what changed when it can say that, else whole. */
-async function load(id: string, r: Remote) {
-  if (!get(id)?.ops.includes('cards')) {
+type Snapshot = { fields: Partial<Machine>; rev?: number };
+
+/** Reads and validates without publishing: every candidate may do this before it wins. */
+async function readSnapshot(
+  r: Remote,
+  ops: string[],
+  name: string,
+  previous?: { rev: number; cards: Card[] },
+): Promise<Snapshot | null> {
+  if (!ops.includes('cards')) {
     const list = await r.request('list');
-    if (remotes.get(id) !== r) return;
     if (!Array.isArray(list.terminals)) throw new Error('invalid list response');
-    set(id, { cards: list.terminals, ...listed({ ...list, spaces: list.spaces ?? [], todos: list.todos ?? [] }, id), status: 'online', error: undefined });
-    shelve(id);
-    return;
+    return { fields: { cards: list.terminals, ...listed({ ...list, spaces: list.spaces ?? [], todos: list.todos ?? [] }, name) } };
   }
-  const since = revs.get(r);
-  const reply: CardsReply<Card> & Parameters<typeof listed>[0] = await r.request('cards', since === undefined ? {} : { since });
-  if (remotes.get(id) !== r) return;
-  if (!Number.isSafeInteger(reply.rev) || reply.rev < 1 || (since === undefined && !Array.isArray(reply.order))) {
+  const reply: CardsReply<Card> & Parameters<typeof listed>[0] = await r.request('cards', previous ? { since: previous.rev } : {});
+  if (!Number.isSafeInteger(reply.rev) || reply.rev < 1 || (!previous && !Array.isArray(reply.order))) {
     throw new Error('invalid cards response');
   }
-  const cards = patch(since === undefined ? [] : (get(id)?.cards ?? []), reply);
+  const cards = patch(previous?.cards ?? [], reply);
   if (!cards) {
-    if (since === undefined) throw new Error('invalid full cards response');
+    if (!previous) throw new Error('invalid full cards response');
+    return null;
+  }
+  return { rev: reply.rev, fields: { cards, ...listed(reply, name) } };
+}
+
+function publishSnapshot(id: string, r: Remote, read: Snapshot, hello?: Partial<Machine>) {
+  if (read.rev !== undefined) revs.set(r, read.rev);
+  set(id, { ...hello, ...read.fields, status: 'online', error: undefined });
+  shelve(id);
+}
+
+async function load(id: string, r: Remote) {
+  const m = get(id);
+  const rev = revs.get(r);
+  const previous = m && rev !== undefined ? { rev, cards: m.cards } : undefined;
+  const read = await readSnapshot(r, m?.ops ?? [], m?.name ?? '', previous);
+  if (remotes.get(id) !== r) return;
+  if (!read) {
     // It named a card this phone does not have: out of step, so the whole list.
     revs.delete(r);
     return load(id, r);
   }
-  revs.set(r, reply.rev);
-  set(id, { cards, ...listed(reply, id), status: 'online', error: undefined });
-  shelve(id);
+  publishSnapshot(id, r, read);
 }
 
 /** The refresh on its way for a machine, and the one that follows it if more were asked for. */
@@ -287,6 +312,38 @@ function refresh(id: string): Promise<void> {
   return flight.done;
 }
 
+async function greet(r: Remote, device: string) {
+  // The device id names this phone for the request ids its writes carry.
+  const hello = await r.request('hello', { version: 2, client: device });
+  if (hello.version !== 2) throw new Error(tr('手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本'));
+  return hello;
+}
+
+class AppRefusal extends Error {}
+
+function refusalText(e: unknown): string {
+  return tr('电脑上的 Fibo 没接受这台手机：{why}', { why: (e as Error).message });
+}
+
+async function prepareConnection(m: Machine, r: Remote) {
+  let hello;
+  let events;
+  try {
+    hello = await greet(r, m.link.device);
+    events = follow(m.id, r);
+    await events.opened;
+  } catch (e) {
+    throw new AppRefusal(refusalText(e));
+  }
+  try {
+    const read = await readSnapshot(r, hello.ops ?? [], hello.machine?.name || m.name);
+    if (read) return { hello, events, read };
+  } catch {
+    // An invalid or refused snapshot is not an admission denial. Try another route.
+  }
+  throw new RemoteError(tr('会话未同步，请稍后重试'));
+}
+
 async function connect(id: string) {
   const m = get(id);
   // A machine has one connection: every caller (a timer, coming to the foreground, 重试) gets
@@ -295,16 +352,28 @@ async function connect(id: string) {
   const pending = retry.get(id);
   if (pending?.timer) clearTimeout(pending.timer);
   if (pending) pending.timer = undefined;
-  const turn = Symbol();
+  const turn = new AbortController();
   dialing.set(id, turn);
   set(id, { status: 'connecting', error: undefined });
   let r: Remote;
+  let initial: Awaited<ReturnType<typeof prepareConnection>> | undefined;
   try {
-    r = await dial(m.link);
+    if (!stagedDial && relaysOf(m.link).length > 1) {
+      const candidate = await Remote.connectReady(m.link, (remote) => prepareConnection(m, remote), turn.signal);
+      r = candidate.remote;
+      initial = candidate.value;
+    } else {
+      r = await dial(m.link);
+    }
   } catch (e) {
     if (dialing.get(id) !== turn) return;
     dialing.delete(id);
-    ended(id, (e as RemoteError).code, (e as Error).message, (e as RemoteError).reason);
+    if (e instanceof AppRefusal) {
+      stopRetry(id);
+      set(id, { status: 'refused', error: e.message });
+    } else {
+      ended(id, (e as RemoteError).code, (e as Error).message, (e as RemoteError).reason);
+    }
     return;
   }
   // Removed or paired again while dialing: this one is nobody's.
@@ -326,9 +395,7 @@ async function connect(id: string) {
     } else ended(id, e.code, undefined, e.reason);
   });
   try {
-    // The device id names this phone for the request ids its writes carry.
-    const hello = await r.request('hello', { version: 2, client: m.link.device });
-    if (hello.version !== 2) throw new Error(tr('手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本'));
+    const hello = initial?.hello ?? await greet(r, m.link.device);
     if (remotes.get(id) !== r) return;
     const beat = setInterval(() => {
       if (r.ended) clearInterval(beat);
@@ -339,8 +406,7 @@ async function connect(id: string) {
     }, HEARTBEAT_MS);
     r.onEnded(() => clearInterval(beat));
     retry.delete(id);
-    learnRelays(id, r, hello.relays, hello.relay_migration);
-    set(id, {
+    const details: Partial<Machine> = {
       status: 'syncing',
       role: hello.role,
       ops: hello.ops ?? [],
@@ -349,14 +415,21 @@ async function connect(id: string) {
       os: typeof hello.os === 'string' ? hello.os : undefined,
       appVersion: typeof hello.app_version === 'string' ? hello.app_version : undefined,
       seen: Date.now() / 1000,
-    });
+    };
+    if (initial) publishSnapshot(id, r, initial.read, details);
+    learnRelays(id, r, hello.relays, hello.relay_migration);
+    if (!initial) set(id, details);
     ping(id, r);
-    await follow(id, r);
-    await refresh(id);
+    if (initial) {
+      initial.events.flush();
+    } else {
+      await follow(id, r).opened;
+      await refresh(id);
+    }
   } catch (e) {
     // The connection still up means the machine itself said no: say what it said, not
     // that the network is down.
-    if (!r.ended) refusal = tr('电脑上的 Fibo 没接受这台手机：{why}', { why: (e as Error).message });
+    if (!r.ended) refusal = refusalText(e);
     r.close();
   }
 }
@@ -402,16 +475,22 @@ function ended(id: string, code: number | undefined, fallback?: string, reason?:
   } else if (o.retry === 'later') later(id);
 }
 
-/** Follows the machine's events, a burst of them one list; opened again if it ends alone. */
-function follow(id: string, r: Remote): Promise<unknown> {
+/** Follows changes before the first read, including those arriving before a dial wins. */
+function follow(id: string, r: Remote) {
   let queued = false;
   let last = 0;
-  return r.stream('events', {}, (m) => {
-    if (m.type === 'end') {
-      // The connection ending ends it too; then the reconnect opens a new one.
-      if (r.ended || remotes.get(id) !== r) return;
+  let changed = false;
+  let stopped = false;
+  const receive = (end: boolean) => {
+    if (remotes.get(id) !== r) {
+      if (end) stopped = true;
+      else changed = true;
+      return;
+    }
+    if (end) {
+      if (r.ended) return;
       setTimeout(() => {
-        if (!r.ended && remotes.get(id) === r) follow(id, r).catch(() => r.close());
+        if (!r.ended && remotes.get(id) === r) follow(id, r).opened.catch(() => r.close());
       }, 1000);
       return;
     }
@@ -420,9 +499,17 @@ function follow(id: string, r: Remote): Promise<unknown> {
     setTimeout(() => {
       queued = false;
       last = Date.now();
-      refresh(id);
+      if (remotes.get(id) === r) refresh(id);
     }, refreshWait(Date.now(), last));
-  });
+  };
+  const opened = r.stream('events', {}, (m) => receive(m.type === 'end'));
+  return {
+    opened,
+    flush() {
+      if (stopped) receive(true);
+      if (changed) receive(false);
+    },
+  };
 }
 
 function later(id: string) {
@@ -492,7 +579,7 @@ export async function pair(link: Link): Promise<boolean> {
     const old = remotes.get(id);
     remotes.delete(id);
     old?.close();
-    dialing.delete(id);
+    cancelDial(id);
     stopRetry(id);
     shelved.delete(id);
     // It is still the same computer, but a heartbeat belongs to the pairing that measured it.
@@ -521,7 +608,7 @@ export async function forget(id: string) {
   const old = remotes.get(id);
   remotes.delete(id);
   old?.close();
-  dialing.delete(id);
+  cancelDial(id);
   stopRetry(id);
   const quota = forgetQuota(id);
   shelf?.drop(id);
