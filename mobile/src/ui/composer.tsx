@@ -96,7 +96,7 @@ export function Composer({
   const { text: draft, pictures, saved } = draftTarget ? shared : local;
   const update: UpdateChatDraft = (edit) => {
     if (draftTarget) {
-      keepChatDraft(draftTarget.machine, draftTarget.terminal, draftTarget.session, edit);
+      keepChatDraft(draftTarget, edit);
     } else {
       const next = edit(latestLocal.current);
       latestLocal.current = next;

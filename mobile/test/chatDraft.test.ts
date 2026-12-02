@@ -1,57 +1,61 @@
 import { expect, test } from 'bun:test';
-import { adoptChatDraft, chatDraft, keepChatDraft, sendDraft, takeSavedDraft } from '../src/store/chatDraft';
+import { type ChatDraftTarget, adoptChatDraft, chatDraft, keepChatDraft, sendDraft, takeSavedDraft } from '../src/store/chatDraft';
+
+const target = (terminal: string, session: string | null, device = 'pair-a', machine = 'mac'): ChatDraftTarget =>
+  ({ machine, device, terminal, session });
 
 // The box used to hold its own words: back to the home screen and in again, they were gone,
 // and a deep link to another conversation on the same screen carried them along (11-18 walk).
 test("what is written in a conversation's box stays with it, and is there on the way back", () => {
   const picture = { uri: 'file:///p.jpg', base64: 'AAAA' };
-  keepChatDraft('mac', 'claude-1', 'session-a', () => ({ text: '先别合并，等我看完', pictures: [picture] }));
+  keepChatDraft(target('claude-1', 'session-a'), () => ({ text: '先别合并，等我看完', pictures: [picture] }));
 
-  expect(chatDraft('mac', 'codex-2', 'session-b')).toEqual({ text: '', pictures: [] });
-  expect(chatDraft('other-mac', 'claude-1', 'session-a')).toEqual({ text: '', pictures: [] });
+  expect(chatDraft(target('codex-2', 'session-b'))).toEqual({ text: '', pictures: [] });
+  expect(chatDraft(target('claude-1', 'session-a', 'pair-a', 'other-mac'))).toEqual({ text: '', pictures: [] });
 
   // The other conversation's box is written in and sent; the first one's is untouched.
-  keepChatDraft('mac', 'codex-2', 'session-b', () => ({ text: 'hi', pictures: [] }));
-  keepChatDraft('mac', 'codex-2', 'session-b', () => ({ text: '', pictures: [] }));
+  keepChatDraft(target('codex-2', 'session-b'), () => ({ text: 'hi', pictures: [] }));
+  keepChatDraft(target('codex-2', 'session-b'), () => ({ text: '', pictures: [] }));
 
-  expect(chatDraft('mac', 'claude-1', 'session-a')).toEqual({ text: '先别合并，等我看完', pictures: [picture] });
-  expect(chatDraft('mac', 'codex-2', 'session-b')).toEqual({ text: '', pictures: [] });
+  expect(chatDraft(target('claude-1', 'session-a'))).toEqual({ text: '先别合并，等我看完', pictures: [picture] });
+  expect(chatDraft(target('codex-2', 'session-b'))).toEqual({ text: '', pictures: [] });
 });
 
 test('sent, the box is empty the next time too', () => {
-  keepChatDraft('mac', 'sent', 'session-c', () => ({ text: '发出去的话', pictures: [] }));
-  keepChatDraft('mac', 'sent', 'session-c', () => ({ text: '', pictures: [] }));
-  expect(chatDraft('mac', 'sent', 'session-c').text).toBe('');
+  keepChatDraft(target('sent', 'session-c'), () => ({ text: '发出去的话', pictures: [] }));
+  keepChatDraft(target('sent', 'session-c'), () => ({ text: '', pictures: [] }));
+  expect(chatDraft(target('sent', 'session-c')).text).toBe('');
 });
 
 test('switching sessions in one terminal keeps its failed send with the original conversation', () => {
   const original = { text: 'For the original session', pictures: [{ uri: 'file:///a.jpg', base64: 'AAAA' }] };
-  const keepOriginal = () => keepChatDraft('mac', 'same-terminal', 'a', () => original);
+  const keepOriginal = () => keepChatDraft(target('same-terminal', 'a'), () => original);
   keepOriginal();
-  expect(chatDraft('mac', 'same-terminal', 'b').text).toBe('');
-  keepChatDraft('mac', 'same-terminal', 'a', () => ({ text: '', pictures: [] }));
-  keepChatDraft('mac', 'same-terminal', 'b', () => ({ text: 'For the next session', pictures: [] }));
+  expect(chatDraft(target('same-terminal', 'b')).text).toBe('');
+  keepChatDraft(target('same-terminal', 'a'), () => ({ text: '', pictures: [] }));
+  keepChatDraft(target('same-terminal', 'b'), () => ({ text: 'For the next session', pictures: [] }));
   // The old Composer's send fails after the new one has already accepted some text.
   keepOriginal();
-  expect(chatDraft('mac', 'same-terminal', 'a')).toEqual(original);
-  expect(chatDraft('mac', 'same-terminal', 'b').text).toBe('For the next session');
+  expect(chatDraft(target('same-terminal', 'a'))).toEqual(original);
+  expect(chatDraft(target('same-terminal', 'b')).text).toBe('For the next session');
 });
 
 test('first recognition adopts text typed before a session was known', () => {
   const draft = { text: 'Typed while loading', pictures: [] };
-  keepChatDraft('mac', 'loading', null, () => draft);
-  adoptChatDraft('mac', 'loading', 'identified');
-  expect(chatDraft('mac', 'loading', 'identified')).toBe(draft);
-  expect(chatDraft('mac', 'loading', 'later').text).toBe('');
+  keepChatDraft(target('loading', null), () => draft);
+  adoptChatDraft(target('loading', 'identified'));
+  expect(chatDraft(target('loading', 'identified'))).toBe(draft);
+  expect(chatDraft(target('loading', 'later')).text).toBe('');
 });
 
 const original = { text: 'The first message', pictures: [{ uri: 'file:///first.jpg', base64: 'AAAA' }] };
 const newer = { text: 'The next message', pictures: [{ uri: 'file:///next.jpg', base64: 'BBBB' }] };
 
-function screen(terminal: string, session = 'session') {
+function screen(terminal: string, session = 'session', device = 'pair-a') {
+  const chat = target(terminal, session, device);
   return {
-    update: (edit: Parameters<typeof keepChatDraft>[3]) => keepChatDraft('mac', terminal, session, edit),
-    read: () => chatDraft('mac', terminal, session),
+    update: (edit: Parameters<typeof keepChatDraft>[1]) => keepChatDraft(chat, edit),
+    read: () => chatDraft(chat),
   };
 }
 
@@ -106,14 +110,14 @@ test('an old send cannot adopt a draft from a newly unrecognized terminal', asyn
   const oldScreen = screen('pending-recognition');
   const reply = Promise.withResolvers<boolean>();
   const sending = sendDraft(oldScreen.update, original, () => reply.promise);
-  keepChatDraft('mac', 'pending-recognition', null, () => newer);
+  keepChatDraft(target('pending-recognition', null), () => newer);
 
   reply.resolve(false);
   await sending;
   expect(oldScreen.read()).toEqual(original);
-  expect(chatDraft('mac', 'pending-recognition', null)).toEqual(newer);
-  adoptChatDraft('mac', 'pending-recognition', 'new-session');
-  expect(chatDraft('mac', 'pending-recognition', 'new-session')).toEqual(newer);
+  expect(chatDraft(target('pending-recognition', null))).toEqual(newer);
+  adoptChatDraft(target('pending-recognition', 'new-session'));
+  expect(chatDraft(target('pending-recognition', 'new-session'))).toEqual(newer);
 });
 
 test('a picture alone is still a newer draft and rejected sends recover', async () => {
@@ -126,4 +130,38 @@ test('a picture alone is still a newer draft and rejected sends recover', async 
   reply.reject(new Error('connection closed'));
   await expect(sending).rejects.toThrow('connection closed');
   expect(chat.read()).toEqual({ ...imageOnly, saved: [original] });
+});
+
+test('re-pairing leaves current text, pictures and recovered drafts with their originating device', async () => {
+  const previous = screen('same-paired-terminal');
+  const replacement = screen('same-paired-terminal', 'session', 'pair-b');
+  previous.update(() => original);
+  expect(replacement.read()).toEqual({ text: '', pictures: [] });
+
+  const reply = Promise.withResolvers<boolean>();
+  const sending = sendDraft(previous.update, original, () => reply.promise);
+  replacement.update(() => newer);
+  previous.update(() => ({ text: 'Next on A', pictures: [] }));
+  reply.resolve(false);
+  await sending;
+
+  expect(replacement.read()).toEqual(newer);
+  expect(previous.read()).toEqual({ text: 'Next on A', pictures: [], saved: [original] });
+  previous.update(takeSavedDraft);
+  expect(screen('same-paired-terminal').read().pictures).toEqual(original.pictures);
+});
+
+test('first recognition adopts a loose draft only for the same device', () => {
+  const loose = target('same-unrecognized-pane', null);
+  const known = target('same-unrecognized-pane', 'known');
+  const replaced = { ...known, device: 'pair-b' };
+  const unpaired = { ...loose, device: undefined };
+  keepChatDraft(loose, () => original);
+  keepChatDraft(unpaired, () => newer);
+  adoptChatDraft(replaced);
+  expect(chatDraft(replaced).text).toBe('');
+  expect(chatDraft(unpaired).text).toBe('');
+  expect(chatDraft(loose)).toBe(original);
+  adoptChatDraft(known);
+  expect(chatDraft(known)).toBe(original);
 });

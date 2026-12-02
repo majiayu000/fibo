@@ -4,7 +4,7 @@ import type { Picture } from '@/ui/pictures';
 
 type DraftBody = { text: string; pictures: Picture[] };
 export type ChatDraft = DraftBody & { saved?: DraftBody[] };
-export type ChatDraftTarget = { machine: string; terminal: string; session: string | null };
+export type ChatDraftTarget = { machine: string; device: string | undefined; terminal: string; session: string | null };
 type Edit = (draft: ChatDraft) => ChatDraft;
 export type UpdateChatDraft = (edit: Edit) => void;
 
@@ -17,19 +17,20 @@ const subscribe = (listener: () => void) => {
 };
 const changed = () => listeners.forEach((listener) => listener());
 
-export const chatDraftKey = (machine: string, terminal: string, session: string | null) =>
-  JSON.stringify([machine, terminal, session]);
+export const chatDraftKey = ({ machine, device, terminal, session }: ChatDraftTarget) =>
+  JSON.stringify([machine, device, terminal, session]);
 
-export const chatDraft = (machine: string, terminal: string, session: string | null) =>
-  all.get(chatDraftKey(machine, terminal, session)) ?? EMPTY_DRAFT;
+export const chatDraft = (target: ChatDraftTarget) =>
+  target.device ? all.get(chatDraftKey(target)) ?? EMPTY_DRAFT : EMPTY_DRAFT;
 
 function hasContent(draft: DraftBody) {
   return draft.text.length > 0 || draft.pictures.length > 0;
 }
 
 /** Apply an edit to the current draft for the exact conversation, even after a remount. */
-export function keepChatDraft(machine: string, terminal: string, session: string | null, edit: Edit) {
-  const key = chatDraftKey(machine, terminal, session);
+export function keepChatDraft(target: ChatDraftTarget, edit: Edit) {
+  if (!target.device) return;
+  const key = chatDraftKey(target);
   const before = all.get(key) ?? EMPTY_DRAFT;
   const draft = edit(before);
   if (draft === before) return;
@@ -39,10 +40,10 @@ export function keepChatDraft(machine: string, terminal: string, session: string
 }
 
 /** The composer that first recognizes a conversation takes the loose draft with it. */
-export function adoptChatDraft(machine: string, terminal: string, session: string | null) {
-  if (session === null) return;
-  const key = chatDraftKey(machine, terminal, session);
-  const loose = chatDraftKey(machine, terminal, null);
+export function adoptChatDraft(target: ChatDraftTarget) {
+  if (!target.device || target.session === null) return;
+  const key = chatDraftKey(target);
+  const loose = chatDraftKey({ ...target, session: null });
   const draft = all.get(loose);
   if (!draft || all.has(key)) return;
   all.delete(loose);
@@ -52,12 +53,13 @@ export function adoptChatDraft(machine: string, terminal: string, session: strin
 
 export function useChatDraft(target?: ChatDraftTarget) {
   const machine = target?.machine;
+  const device = target?.device;
   const terminal = target?.terminal;
   const session = target?.session ?? null;
   useLayoutEffect(() => {
-    if (machine !== undefined && terminal !== undefined) adoptChatDraft(machine, terminal, session);
-  }, [machine, terminal, session]);
-  const read = () => target ? chatDraft(target.machine, target.terminal, target.session) : EMPTY_DRAFT;
+    if (machine !== undefined && terminal !== undefined) adoptChatDraft({ machine, device, terminal, session });
+  }, [machine, device, terminal, session]);
+  const read = () => target ? chatDraft(target) : EMPTY_DRAFT;
   return useSyncExternalStore(subscribe, read, read);
 }
 

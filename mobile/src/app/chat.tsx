@@ -124,7 +124,8 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   );
   const displayedSession = session && card?.session === session && !fromCache ? session : null;
   const displayedTurn = card?.turn ?? '';
-  const activeKey = chatDraftKey(machine, terminal, draftSession);
+  const draftTarget = { machine, device, terminal, session: draftSession };
+  const activeKey = chatDraftKey(draftTarget);
   const noticeScope = useMemo(() => ({ key: activeKey }), [activeKey]);
   const activeNotice = useRef<{ scope: typeof noticeScope; turnStamp: string } | null>(null);
   useLayoutEffect(() => {
@@ -683,7 +684,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         <Composer
           // Its own box per conversation: a link to another one must not bring these words along.
           key={activeKey}
-          draftTarget={{ machine, terminal, session: draftSession }}
+          draftTarget={device ? draftTarget : undefined}
           agent={agent}
           model={card?.model}
           permission={card?.permission}
