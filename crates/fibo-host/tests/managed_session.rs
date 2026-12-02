@@ -31,6 +31,8 @@ mod common;
 mod events;
 #[path = "managed_session/handoff.rs"]
 mod handoff;
+#[path = "managed_session/handoff_store.rs"]
+mod handoff_store;
 #[path = "managed_session/hooks.rs"]
 mod hooks;
 #[path = "managed_session/lifecycle.rs"]

@@ -203,10 +203,19 @@ fn prepare_startup(
     index: &crate::log_index::Index,
     instance: &str,
 ) -> io::Result<Workspace> {
-    let db = store.startup_connection();
-    crate::log_index::Index::create_schema(db)?;
+    crate::log_index::Index::create_schema(store.startup_connection())?;
     let mut workspace = store.prepare_keeping(kept)?;
     workspace.outcome_versions = fibo_core::model::OutcomeVersions::begin(instance.into());
+    load_startup_cards(store, index, &mut workspace)?;
+    Ok(workspace)
+}
+
+fn load_startup_cards(
+    store: &Store,
+    index: &crate::log_index::Index,
+    workspace: &mut Workspace,
+) -> io::Result<()> {
+    let db = store.startup_connection();
     for s in &workspace.agent_sessions {
         if let Some(card) = index.startup_card(db, s.runtime, &s.cli_session_id, &s.transcript)? {
             workspace
@@ -214,13 +223,7 @@ fn prepare_startup(
                 .insert(s.id.clone(), std::sync::Arc::new(card));
         }
     }
-    // Only the working set stays in memory; the store keeps the rest.
-    fibo_core::retention::archive(
-        &mut workspace,
-        fibo_core::content::now(),
-        &Default::default(),
-    );
-    Ok(workspace)
+    Ok(())
 }
 
 fn finish_inherited_startup(
@@ -229,11 +232,8 @@ fn finish_inherited_startup(
     kept: &std::collections::HashSet<String>,
     index: &crate::log_index::Index,
 ) -> io::Result<()> {
-    if !host.store.startup_connection().is_autocommit() {
-        return host.store.finish_startup();
-    }
-    // Some SQLite commit errors roll the transaction back. Rebuild the same
-    // startup transition from disk, and publish it only once durable.
+    // Prepare on each attempt. Dropping a failed transaction leaves the
+    // previous workspace intact and lets a later attempt read it from disk.
     let store = Store::begin_startup(root)?;
     let workspace = prepare_startup(&store, kept, index, &host.instance)?;
     store.finish_startup()?;
@@ -276,6 +276,7 @@ pub(super) fn serve_runtime(
     }
     let listener = local::Listener::bind(&pending_socket)?;
     local::restrict(&pending_socket)?;
+    let handoff_started = Instant::now();
     let (handoff, taken, closing, reports) = if takeover {
         let Takeover {
             stream,
@@ -287,12 +288,24 @@ pub(super) fn serve_runtime(
     } else {
         (None, vec![], vec![], None)
     };
+    let descriptors_received = Instant::now();
     let kept = taken.iter().map(|t| t.id.clone()).collect();
-    let store = Store::begin_startup(root)?;
     let instance = uuid::Uuid::new_v4().to_string();
-    let mut index = crate::log_index::Index::connect(root, roots)?;
+    let (store, mut index, workspace, workspace_loaded) = if takeover {
+        // Validate the old owner's persisted state before it may release the PTYs.
+        // The startup transaction begins only once this host holds the runtime lock.
+        let (store, mut workspace) = Store::open_existing_for_handoff(root, &kept)?;
+        let workspace_loaded = Instant::now();
+        let index = crate::log_index::Index::connect_existing(root, roots)?;
+        load_startup_cards(&store, &index, &mut workspace)?;
+        (store, index, workspace, workspace_loaded)
+    } else {
+        let store = Store::begin_startup(root)?;
+        let index = crate::log_index::Index::connect(root, roots)?;
+        let workspace = prepare_startup(&store, &kept, &index, &instance)?;
+        (store, index, workspace, Instant::now())
+    };
     index.recent_days = recent_days;
-    let workspace = prepare_startup(&store, &kept, &index, &instance)?;
     let host = Arc::new(Mutex::new(Host {
         remote: None,
         store,
@@ -345,6 +358,12 @@ pub(super) fn serve_runtime(
         if local::at_path(&pending_socket)? != local::AtPath::MySocket {
             return Err(io::Error::other("the prepared socket is missing"));
         }
+        eprintln!(
+            "handoff prepare: descriptors_ms={} workspace_ms={} index_and_watcher_ms={}",
+            (descriptors_received - handoff_started).as_millis(),
+            (workspace_loaded - descriptors_received).as_millis(),
+            workspace_loaded.elapsed().as_millis(),
+        );
         write_frame(&mut stream, ACK, HANDOFF_TAKEN)?;
         // The old owner can now exit. Keep its PTYs open while the runtime
         // becomes writable, including when that takes longer than one attempt.
@@ -354,7 +373,7 @@ pub(super) fn serve_runtime(
             Duration::from_millis(100),
         );
         retry_runtime(
-            "commit inherited workspace",
+            "persist handoff recovery",
             || finish_inherited_startup(&mut *lock(&host)?, root, &kept, &index),
             Duration::from_millis(250),
         );
@@ -397,6 +416,9 @@ pub(super) fn serve_runtime(
             if !guard.closed.contains_key(&plan.terminal) {
                 resume_closed_terminal(&mut guard, plan, None);
             }
+        }
+        if let Err(e) = guard.archive_idle() {
+            eprintln!("archiving idle conversations at start: {e}");
         }
     }
     // A terminal the older host started with an Agent may still wait on it, and nothing here
@@ -520,17 +542,27 @@ mod socket_tests {
             .unwrap()
         };
         let before = revision();
+        let loaded_before = host.workspace.revision;
         let index = host.index.fork_current().unwrap();
         let kept = Default::default();
-        let mut staged = Store::begin_startup(&root).unwrap();
-        host.workspace = prepare_startup(&staged, &kept, &index, &host.instance).unwrap();
-        staged.refuse_next_commit();
-        host.store = staged;
+        reader
+            .execute_batch(
+                "CREATE TABLE expected_parent(id INTEGER PRIMARY KEY);
+                 CREATE TABLE require_parent(parent INTEGER REFERENCES expected_parent(id)
+                     DEFERRABLE INITIALLY DEFERRED);
+                 CREATE TRIGGER refuse_startup_commit AFTER UPDATE ON meta
+                 BEGIN INSERT INTO require_parent VALUES (1); END;",
+            )
+            .unwrap();
 
-        assert!(finish_inherited_startup(&mut host, &root, &kept, &index).is_err());
-        assert!(host.store.startup_connection().is_autocommit());
+        let error = finish_inherited_startup(&mut host, &root, &kept, &index).unwrap_err();
+        assert!(error.to_string().contains("FOREIGN KEY"), "{error}");
+        assert_eq!(host.workspace.revision, loaded_before);
         assert_eq!(revision(), before);
 
+        reader
+            .execute_batch("DROP TRIGGER refuse_startup_commit")
+            .unwrap();
         finish_inherited_startup(&mut host, &root, &kept, &index).unwrap();
         assert_eq!(host.workspace.revision, before + 1);
         assert_eq!(revision(), before + 1);

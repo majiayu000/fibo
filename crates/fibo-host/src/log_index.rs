@@ -2,7 +2,7 @@
 use crate::recognition::Transcript;
 use fibo_core::model::Agent;
 use fibo_platform::file_watch::{normalized, Watch};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
@@ -143,7 +143,20 @@ impl Index {
     }
 
     pub(crate) fn connect(root: &Path, roots: Vec<(Agent, PathBuf)>) -> io::Result<Self> {
-        let db = Connection::open(root.join("workbench.sqlite")).map_err(err)?;
+        Self::connect_with_flags(root, roots, OpenFlags::default())
+    }
+
+    /// The previous host still owns this database during handoff preparation.
+    pub(crate) fn connect_existing(root: &Path, roots: Vec<(Agent, PathBuf)>) -> io::Result<Self> {
+        Self::connect_with_flags(root, roots, OpenFlags::SQLITE_OPEN_READ_WRITE)
+    }
+
+    fn connect_with_flags(
+        root: &Path,
+        roots: Vec<(Agent, PathBuf)>,
+        flags: OpenFlags,
+    ) -> io::Result<Self> {
+        let db = Connection::open_with_flags(root.join("workbench.sqlite"), flags).map_err(err)?;
         db.busy_timeout(Duration::from_secs(5)).map_err(err)?;
         // NORMAL keeps WAL commits ordered; only power loss or an OS crash can lose
         // the most recent ones, whose lines are read again from their logs.

@@ -60,7 +60,19 @@ fn a_future_schema_is_refused_without_rewriting_the_database() {
         .err()
         .expect("future schema must be refused");
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    let error = Store::open_existing_for_handoff(&root, &Default::default())
+        .err()
+        .expect("handoff preflight must refuse a future schema");
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     assert_eq!(std::fs::read(&file).unwrap(), original);
     assert!(!root.join("workbench.sqlite-wal").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn handoff_preflight_does_not_create_a_database() {
+    let root = runtime();
+    assert!(Store::open_existing_for_handoff(&root, &Default::default()).is_err());
+    assert!(!root.join("workbench.sqlite").exists());
     std::fs::remove_dir_all(root).unwrap();
 }

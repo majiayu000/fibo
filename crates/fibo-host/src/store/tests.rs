@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 
 impl Store {
     pub(crate) fn refuse_next_commit(&mut self) {
