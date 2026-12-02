@@ -12,6 +12,7 @@ const PID_TRIES: u32 = 5;
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct ScopedAsk {
     target: ControlTarget,
+    sessions: Vec<String>,
     ask: Asked,
 }
 
@@ -33,7 +34,12 @@ impl Host {
             .get(terminal)
             .filter(|seen| seen.waiting())?;
         let entry = self.http_asks.get(terminal)?;
-        (self.approval_target(terminal).as_ref() == Some(&entry.target)).then_some(&entry.ask)
+        let owner = self.workspace.current_agent(terminal)?;
+        (self.approval_target(terminal).as_ref() == Some(&entry.target)
+            && self
+                .approval_sessions(owner)
+                .eq(entry.sessions.iter().map(String::as_str)))
+        .then_some(&entry.ask)
     }
 
     pub(super) fn http_approval(&self, terminal: &str) -> Option<fibo_remote::protocol::Ask> {
@@ -47,7 +53,21 @@ impl Host {
         })
     }
 
-    fn answers_of(&self, terminal: &str) -> Option<(&'static Answers, Option<u32>)> {
+    fn approval_sessions<'a>(&'a self, owner: &'a AgentSession) -> impl Iterator<Item = &'a str> {
+        let children = self
+            .workspace
+            .content
+            .get(&owner.id)
+            .into_iter()
+            .flat_map(|content| &content.subagents)
+            .filter(|child| child.ended.is_none())
+            .map(|child| child.id.as_str());
+        std::iter::once(owner.cli_session_id.as_str())
+            .chain(children)
+            .filter(|id| !id.is_empty())
+    }
+
+    fn answers_of(&self, terminal: &str) -> Option<(&'static Answers, Option<u32>, &AgentSession)> {
         let s = self.workspace.current_agent(terminal)?;
         let api = crate::agents::adapter(s.runtime).answers()?;
         let pid = self
@@ -55,7 +75,7 @@ impl Host {
             .iter()
             .find(|(_, id)| **id == s.id)
             .map(|(p, _)| *p);
-        Some((api, pid))
+        Some((api, pid, s))
     }
     /// A quiet screen, read: asks the API while it shows a wait, forgets otherwise.
     pub(super) fn http_ask_read(
@@ -79,26 +99,36 @@ impl Host {
         thread::spawn(move || {
             for _ in 0..PID_TRIES {
                 let Some(shared) = weak.upgrade() else { return };
-                let (target, api, pid) = {
+                let (target, api, pid, sessions) = {
                     let Ok(host) = lock(&shared) else { return };
                     let Some(target) = host.approval_target(&id) else {
                         return;
                     };
-                    let Some((api, pid)) = host.answers_of(&id) else {
+                    let Some((api, pid, owner)) = host.answers_of(&id) else {
                         return;
                     };
-                    (target, api, pid)
+                    let sessions: Vec<_> =
+                        host.approval_sessions(owner).map(str::to_owned).collect();
+                    (target, api, pid, sessions)
                 };
                 let Some(pid) = pid else {
                     drop(shared);
                     thread::sleep(Duration::from_secs(1));
                     continue;
                 };
-                let asked = cli_http::endpoint(api, pid)
-                    .and_then(|at| cli_http::first_asked(api, &at).ok().flatten());
+                let asked = cli_http::endpoint(api, pid).and_then(|at| {
+                    cli_http::pending_approval(api, &at, &sessions)
+                        .ok()
+                        .flatten()
+                });
                 let Ok(mut host) = lock(&shared) else { return };
                 if host.approval_target(&id).as_ref() != Some(&target)
-                    || host.answers_of(&id).and_then(|(_, p)| p) != Some(pid)
+                    || !host.answers_of(&id).is_some_and(|(_, p, owner)| {
+                        p == Some(pid)
+                            && host
+                                .approval_sessions(owner)
+                                .eq(sessions.iter().map(String::as_str))
+                    })
                     || !host
                         .screen_waits
                         .get(&id)
@@ -112,7 +142,11 @@ impl Host {
                 }
                 let changed = match asked {
                     Some(ask) => {
-                        let entry = ScopedAsk { target, ask };
+                        let entry = ScopedAsk {
+                            target,
+                            sessions,
+                            ask,
+                        };
                         host.http_asks.insert(id.clone(), entry.clone()).as_ref() != Some(&entry)
                     }
                     None => host.http_asks.remove(&id).is_some(),
@@ -146,21 +180,45 @@ pub(super) fn answer(
     allow: bool,
     always: bool,
 ) -> Option<io::Result<()>> {
-    let (api, pid) = lock(shared).ok()?.answers_of(id)?;
+    let (api, pid, target, sessions) = {
+        let host = lock(shared).ok()?;
+        let (api, pid, owner) = host.answers_of(id)?;
+        let sessions: Vec<_> = host.approval_sessions(owner).map(str::to_owned).collect();
+        (api, pid, host.approval_target(id)?, sessions)
+    };
     let at = pid.and_then(|pid| cli_http::endpoint(api, pid))?;
     Some((|| {
         let gone = || io::Error::other("画面上已经没有这个审批了，可能已经答过");
-        let asked: Asked = cli_http::first_asked(api, &at)?.ok_or_else(gone)?;
+        let asked = cli_http::pending_approval(api, &at, &sessions)?.ok_or_else(gone)?;
         if asked.question != question {
             return Err(gone());
         }
         if always && asked.always.is_empty() {
             return Err(io::Error::other("这个审批没有「不再询问」这一项"));
         }
+        {
+            let host = lock(shared)?;
+            if host.approval_target(id).as_ref() != Some(&target)
+                || !host.answers_of(id).is_some_and(|(_, p, owner)| {
+                    p == pid
+                        && host
+                            .approval_sessions(owner)
+                            .eq(sessions.iter().map(String::as_str))
+                })
+            {
+                return Err(gone());
+            }
+        }
         cli_http::reply(api, &at, &asked.id, allow, always)?;
         let mut host = lock(shared)?;
-        host.http_asks.remove(id);
-        host.answer_screen_wait(id)
+        if host.approval_target(id).as_ref() == Some(&target)
+            && host
+                .http_ask(id)
+                .is_none_or(|current| current.id == asked.id)
+        {
+            host.answer_screen_wait(id)?;
+        }
+        Ok(())
     })())
 }
 
@@ -195,12 +253,21 @@ mod tests {
             );
             assert!(screen.waiting());
             host.screen_waits.insert(terminal.into(), screen);
+            let owner = host.workspace.current_agent(terminal).unwrap();
+            let sessions = host.approval_sessions(owner).map(str::to_owned).collect();
             host.http_asks.insert(
                 terminal.into(),
                 ScopedAsk {
                     target: host.approval_target(terminal).unwrap(),
+                    sessions,
                     ask: Asked {
                         id: "fixture".into(),
+                        session: host
+                            .workspace
+                            .current_agent(terminal)
+                            .unwrap()
+                            .cli_session_id
+                            .clone(),
                         question: question.into(),
                         kind: "fixture".into(),
                         always: String::new(),
@@ -245,6 +312,25 @@ mod tests {
         assert_eq!(ask.subject, "Only C");
         {
             let mut host = lock(&shared).unwrap();
+            host.workspace.content.insert(
+                "C".into(),
+                Arc::new(Content {
+                    subagents: vec![fibo_core::content::Subagent {
+                        id: "new-live-child".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+            );
+            assert!(
+                host.http_approval(terminal).is_none(),
+                "new child invalidates the old result"
+            );
+            cache(&mut host, "C after the child started");
+            assert_eq!(
+                host.http_approval(terminal).unwrap().subject,
+                "C after the child started"
+            );
             host.answer_screen_wait(terminal).unwrap();
             assert!(host.http_approval(terminal).is_none());
         }

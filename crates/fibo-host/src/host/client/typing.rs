@@ -334,9 +334,7 @@ fn message_allowed(host: &Host, live: &live::Live, id: &str) -> io::Result<()> {
         );
     if host.http_ask(id).is_some()
         || menu == Some(OpenMenu::Approval)
-        || crate::screen_rules::explain(rules, &tail)
-            .approval()
-            .is_some()
+        || crate::screen_rules::explain(rules, &tail).blocks_chat_input()
     {
         return Err(io::Error::other(t!(
             "它在等你审批，先允许或拒绝，再发送消息"
