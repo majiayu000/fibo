@@ -218,13 +218,15 @@ impl Workbench {
         })
     }
     /// One column's ids, this machine's sessions (already in board order) and other
-    /// machines' cards together, by the same rule `sort_column` uses.
+    /// machines' cards together, by the same rule `sort_column` uses. The active count
+    /// excludes remote snapshots while their machine is disconnected or catching up.
     pub(in crate::workbench) fn mixed_ids(
         &self,
         column: Column,
         local: &[&AgentSession],
         remote: &[RemoteCard],
-    ) -> Vec<String> {
+    ) -> (Vec<String>, usize) {
+        let mut active = local.len();
         let mut keyed: Vec<(bool, u64, String)> = (local.iter())
             .map(|s| {
                 let asks = needs_attention(&self.workspace, s);
@@ -232,6 +234,7 @@ impl Workbench {
             })
             .collect();
         keyed.extend(remote.iter().filter(|r| r.column == column).map(|r| {
+            active += usize::from(r.online);
             let (asks, at) = match &r.target {
                 Target::Terminal(card) => (
                     card.approval.is_some() || card.waiting.is_some(),
@@ -242,7 +245,7 @@ impl Workbench {
             (asks, at, r.board_id())
         }));
         order(column, &mut keyed);
-        keyed.into_iter().map(|(_, _, id)| id).collect()
+        (keyed.into_iter().map(|(_, _, id)| id).collect(), active)
     }
 
     /// The board's card for `id`, or nothing once that machine stopped listing it.
