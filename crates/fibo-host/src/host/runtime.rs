@@ -292,11 +292,6 @@ pub(super) fn serve_runtime(
             thread::sleep(Duration::from_millis(20));
         }
     }
-    // Persist the removal of stale recovery markers with the same archive path as the
-    // hourly sweep, once this host owns the runtime. The archived rows themselves stay.
-    if let Err(e) = lock(&host)?.archive_idle() {
-        eprintln!("archiving idle conversations at start: {e}");
-    }
     wait_log::start(root);
     super::exit_log::start(root);
     for t in taken {
