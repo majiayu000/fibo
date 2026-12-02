@@ -31,7 +31,11 @@ fn approval_blocks_text_images_queue_steer_and_sendnow() {
         if agent == "claude" {
             h.claude(agent, &h.root, &[json!({"type":"user","uuid":"u","cwd":h.root,"entrypoint":"cli","userType":"external","message":{"content":"phone-walk safety"}})], &body);
         } else {
-            h.codex(agent, &h.root, &[], &body);
+            let started = json!({
+                "type": "event_msg", "timestamp": "2026-12-02T12:00:00Z",
+                "payload": { "type": "task_started", "turn_id": "approval-turn" },
+            });
+            h.codex(agent, &h.root, &[started], &body);
         }
         h.wait_screen(agent, "Yes");
         let session = h.workspace().current_agent(agent).unwrap().id.clone();
