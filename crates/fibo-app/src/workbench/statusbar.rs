@@ -26,6 +26,11 @@ impl Workbench {
         let fit = Fit::of(width);
         let open = self.statusbar;
         let cut = self.store.cut_off();
+        let pressure = if self.host.attached() {
+            None
+        } else {
+            super::pressure::tight()
+        };
         let detail = (self.store.cut_off_reason())
             .unwrap_or(&self.store.recognition().detail)
             .to_owned();
@@ -99,8 +104,8 @@ impl Workbench {
             .children(self.update_item(cx))
             .children(fit.working.then(|| self.hook_item(cx)).flatten())
             .child(self.quota_cells(cx))
-            // Only while memory is tight: a click opens 本机诊断, memory row first.
-            .when_some(super::pressure::tight(), |d, (pressure, swap)| {
+            // The OS reports pressure for this Mac. A click opens its memory diagnostics.
+            .when_some(pressure, |d, (pressure, swap)| {
                 let tone = if pressure == fibo_core::diagnostics::Pressure::Critical {
                     Tone::Danger
                 } else {
