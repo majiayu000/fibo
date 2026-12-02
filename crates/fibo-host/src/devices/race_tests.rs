@@ -189,7 +189,7 @@ fn retrying_a_revocation_with_its_route_already_on_disk_does_not_duplicate_it() 
     let route = device.route_hash().unwrap();
     // The revocation record reached disk before a failed device-table update.
     std::fs::write(revoked_file(&socket), &route).unwrap();
-    assert_eq!(routes(&load(&socket)), [route.clone()]);
+    assert_eq!(routes(&load(&socket)), std::slice::from_ref(&route));
 
     assert_eq!(remove(&socket, &device.id).unwrap().id, device.id);
     assert!(load(&socket).is_empty());
