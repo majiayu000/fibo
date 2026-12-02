@@ -109,3 +109,38 @@ fn a_page_opened_after_landing_starts_a_new_trip() {
     same.jump(landed, Some("s2"), "s3");
     assert_eq!(same.back(spot("c", "t3")), Some(start));
 }
+
+#[test]
+fn retiring_a_route_only_discards_the_place_it_owned() {
+    let mut origin = spot("a", "t1");
+    origin.host = Some("alpha".into());
+    origin.hosted = Some(HostedSpot::History("original-history".into()));
+    let at_bravo = spot("b", "t2");
+    let mut trail = Trail::default();
+
+    trail.jump(origin.clone(), None, "remote:bravo:next");
+    trail.retire_host("unrelated");
+    assert_eq!(trail.back(at_bravo.clone()), Some(origin.clone()));
+    assert_eq!(trail.back(origin.clone()), Some(at_bravo.clone()));
+
+    trail.jump(origin, None, "remote:bravo:next");
+    trail.retire_host("alpha");
+    assert_eq!(trail.back(at_bravo), None);
+}
+
+#[test]
+fn retiring_the_workbench_under_a_peek_preserves_the_peeks_route() {
+    let mut origin = spot("a", "t1");
+    origin.host = Some("underneath".into());
+    origin.peek = Some(("peek-owner".into(), "remote:peek-owner:t1".into()));
+    let after = spot("b", "t2");
+    let mut trail = Trail::default();
+
+    trail.jump(origin.clone(), None, "remote:bravo:next");
+    trail.retire_host("underneath");
+    assert_eq!(trail.back(after.clone()), Some(origin.clone()));
+
+    trail.jump(origin, None, "remote:bravo:next");
+    trail.retire_host("peek-owner");
+    assert_eq!(trail.back(after), None);
+}

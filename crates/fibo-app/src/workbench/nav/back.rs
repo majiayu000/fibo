@@ -6,7 +6,10 @@ use super::{HostedSpot, Spot};
 impl Workbench {
     /// Where the user is now, to come back to.
     fn spot(&self, cx: &gpui::App) -> Spot {
-        let peek = self.peek.as_ref().filter(|p| p.remote.is_some());
+        let peek = self.peek.as_ref().and_then(|peek| {
+            let route = self.machine_host(peek.remote.as_ref()?.machine)?;
+            Some((route, peek.terminal.clone()))
+        });
         Spot {
             host: self.hosts.showing.clone(),
             hosted: self
@@ -20,7 +23,7 @@ impl Workbench {
                         .clone()
                         .map(HostedSpot::Terminal)
                 }),
-            peek: peek.map(|p| p.terminal.clone()),
+            peek,
             page: self.nav.page(),
             focused: self.nav.focused.clone(),
             here: self.overview.here.clone(),
@@ -80,7 +83,7 @@ impl Workbench {
         };
         self.cancel_host_pick();
         self.close_peek(cx);
-        if let Some(key) = &to.peek
+        if let Some((_, key)) = &to.peek
             && let Some((index, row)) = self.remote_row_with_key(key)
         {
             self.open_remote_peek(index, row.card, &row.host_name, window, cx);

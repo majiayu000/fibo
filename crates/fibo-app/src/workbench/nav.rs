@@ -34,8 +34,8 @@ impl Nav {
 pub(super) struct Spot {
     pub(super) host: Option<String>,
     pub(super) hosted: Option<HostedSpot>,
-    /// Stable machine and terminal key of a remote peek.
-    pub(super) peek: Option<String>,
+    /// The route and stable terminal key of a remote peek.
+    pub(super) peek: Option<(String, String)>,
     pub(super) page: Page,
     pub(super) focused: Option<String>,
     pub(super) here: Option<String>,
@@ -84,6 +84,19 @@ impl Trail {
             self.landed_page = Some(page);
         }
     }
+    /// A route that settings removed can no longer own the saved place.
+    pub(super) fn retire_host(&mut self, host: &str) {
+        if self.back.as_ref().is_some_and(|spot| {
+            spot.peek
+                .as_ref()
+                .map(|(host, _)| host.as_str())
+                .or(spot.host.as_deref())
+                == Some(host)
+        }) {
+            *self = Self::default();
+        }
+    }
+
     /// The spot to go back to, if a jump left one; the spot left now becomes the way back,
     /// so pressing again returns, as cmux's ⌘⇧U does.
     pub(super) fn back(&mut self, from: Spot) -> Option<Spot> {
