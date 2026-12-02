@@ -37,7 +37,7 @@ pub(crate) struct StopTarget {
 pub(crate) struct PendingClose {
     pub host_instance: String,
     pub targets: Vec<StopTarget>,
-    /// Dispatched closure plans protected by the receipt, until their grace ends.
+    /// Original closure plans protected by the layout commit, until their grace ends.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plans: Vec<HandedClose>,
 }
@@ -328,6 +328,19 @@ mod tests {
             r#"{"host_instance":"previous","targets":[{"terminal":"pty","pid":19,"started":42}]}"#;
         let mut close: PendingClose = serde_json::from_str(old_payload).unwrap();
         assert!(close.plans.is_empty());
+        let plan = HandedClose {
+            terminal: "pty".into(),
+            deadline_ms: 5000,
+            groups: vec![HandedStopGroup {
+                id: 19,
+                members: vec![(19, 42), (20, 43)],
+            }],
+        };
+        let conservative = HandedClose {
+            deadline_ms: 4990,
+            ..plan.clone()
+        };
+        close.plans.push(conservative.clone());
         record_applied(
             &store.0,
             AppliedRequest {
@@ -338,16 +351,8 @@ mod tests {
             },
         )
         .unwrap();
-        let plan = HandedClose {
-            terminal: "pty".into(),
-            deadline_ms: 5000,
-            groups: vec![HandedStopGroup {
-                id: 19,
-                members: vec![(19, 42), (20, 43)],
-            }],
-        };
         close.targets.clear();
-        close.plans.push(plan.clone());
+        close.plans[0] = plan.clone();
         store
             .0
             .execute_batch(
@@ -357,7 +362,10 @@ mod tests {
             .unwrap();
         assert!(store.close_progress(&request, &close).is_err());
         assert_eq!(store.settled(&request).unwrap(), Some(Err(UNSURE.into())));
-        assert!(store.close_plans().unwrap().is_empty());
+        assert_eq!(
+            store.close_plans().unwrap(),
+            [(request.clone(), conservative)]
+        );
         store
             .0
             .execute_batch("DROP TRIGGER refuse_close_ack;")

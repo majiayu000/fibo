@@ -17,7 +17,7 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
         if let Some(first) = host.store.settled(r)? {
             if first.is_err() {
                 if let Some(pending) = host.store.pending_close(r)? {
-                    closing::finish(&mut host, pending, Some(r))?;
+                    closing::finish(&mut host, pending, Some(r), closing::Delivery::Replay)?;
                     return Ok(Reply::Workspace(host.snapshot()));
                 }
             }
@@ -232,7 +232,7 @@ fn apply(
     });
     host.commit_applying(next, applied)?;
     if let Some(pending) = pending {
-        closing::finish(host, pending, request)?;
+        closing::finish(host, pending, request, closing::Delivery::First)?;
     }
     Ok(Ok(Reply::Workspace(host.snapshot())))
 }

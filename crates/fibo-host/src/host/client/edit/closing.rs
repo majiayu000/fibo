@@ -1,39 +1,55 @@
-//! A close first removes the layout. Its receipt stays pending until each original
-//! PTY has gone away or accepted the host's normal shutdown path.
+//! Capture original shutdown groups before the layout commits. A resend with a
+//! saved plan continues its deadline without guessing whether HUP already went out.
 use super::*;
 use crate::store::{PendingClose, StopTarget};
 use fibo_platform::{inspect, process};
 
 pub(super) fn capture(host: &Host, ids: &[String]) -> io::Result<Option<PendingClose>> {
     let mut targets = Vec::new();
+    let mut plans = Vec::new();
     for id in ids {
         if let Some(terminal) = host.terminals.get(id) {
-            let live = lock(terminal)?;
+            let pid = lock(terminal)?.pid;
+            let started = inspect::started_micros(pid);
+            if let Some(plan) = prepare_close(id, terminal, started)? {
+                plans.push(plan);
+            }
             targets.push(StopTarget {
                 terminal: id.clone(),
-                pid: live.pid,
-                started: inspect::started_micros(live.pid),
+                pid,
+                started,
             });
         }
     }
     Ok((!targets.is_empty()).then(|| PendingClose {
         host_instance: host.instance.clone(),
         targets,
-        plans: vec![],
+        plans,
     }))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Delivery {
+    First,
+    Replay,
 }
 
 pub(super) fn finish(
     host: &mut Host,
     mut closing: PendingClose,
     request: Option<&RequestId>,
+    delivery: Delivery,
 ) -> io::Result<()> {
-    if closing.targets.is_empty() {
-        return Ok(());
-    }
     let mut error = None;
     closing.targets.retain(|target| {
-        if let Err(e) = stop_original(host, &closing.host_instance, target, &mut closing.plans) {
+        if let Err(e) = stop_original(
+            host,
+            &closing.host_instance,
+            target,
+            &mut closing.plans,
+            delivery,
+            request,
+        ) {
             error.get_or_insert(e);
             true
         } else {
@@ -64,7 +80,39 @@ fn stop_original(
     instance: &str,
     target: &StopTarget,
     plans: &mut Vec<HandedClose>,
+    delivery: Delivery,
+    request: Option<&RequestId>,
 ) -> io::Result<()> {
+    let id = &target.terminal;
+    let plan = plans.iter().position(|plan| &plan.terminal == id);
+    if host.workspace.terminal_tab(id).is_some() {
+        // Re-placement overrides this close, even when the user has already re-opened
+        // a different terminal at the same location.
+        if let Some(position) = plan {
+            plans.remove(position);
+        }
+        if let Some(state) = host.closed.remove(id) {
+            state.cancel();
+        }
+        return Ok(());
+    }
+    if let Some(position) = plan {
+        let original = plans[position].clone();
+        if delivery == Delivery::Replay {
+            let armed = host
+                .closed
+                .get(id)
+                .is_some_and(|state| state.armed() && state.handed == original);
+            if !armed && !resume_closed_terminal(host, original, None) {
+                plans.remove(position);
+            }
+            return Ok(());
+        }
+        return dispatch_close(host, original, request);
+    }
+
+    // Older unresolved receipts only held the owning shell. Reclaim it only
+    // if its original identity can still be checked by this host.
     let current_start = inspect::started_micros(target.pid);
     let reused = target
         .started
@@ -72,32 +120,20 @@ fn stop_original(
         .is_some_and(|(first, current)| first != current);
     let same_start = target.started.is_some() && target.started == current_start;
     let original_exists = same_start || (!reused && process::exists(target.pid as i32));
-    if let Some(terminal) = host.terminals.get(&target.terminal).cloned() {
+    if let Some(terminal) = host.terminals.get(id).cloned() {
         let same_host =
             host.instance == instance && !reused && (target.started.is_none() || !original_exists);
         let same_live = lock(&terminal)?.pid == target.pid && (same_start || same_host);
         if same_live {
-            // A deliberate re-placement supersedes this close. A lost reply must
-            // not stop the original shell after the user has recovered the pane.
-            if host.workspace.terminal_tab(&target.terminal).is_none() {
-                let before = host.closed.get(&target.terminal).cloned();
-                let result =
-                    stop_closed_terminal(host, &target.terminal, &terminal, target.started);
-                if let Some(state) = host.closed.get(&target.terminal).filter(|state| {
-                    state.armed()
-                        && before
-                            .as_ref()
-                            .is_none_or(|prior| !Arc::ptr_eq(prior, state))
-                }) {
-                    plans.retain(|plan| plan.terminal != target.terminal);
-                    plans.push(state.handed.clone());
-                }
+            if let Some(plan) = prepare_close(id, &terminal, target.started)? {
+                let result = dispatch_close(host, plan.clone(), None);
+                plans.push(plan);
                 return result;
             }
-            if let Some(closing) = host.closed.remove(&target.terminal) {
-                closing.cancel();
+            if !original_exists {
+                mark_ended_close(host, id);
+                return Ok(());
             }
-            return Ok(());
         }
     }
     if !original_exists {

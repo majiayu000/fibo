@@ -52,7 +52,7 @@ pub(super) fn stop_terminal_with(
     let Some((shell, groups)) = terminal_groups(terminal)? else {
         return Ok(());
     };
-    let result = hang_up_groups(&groups, hang_up);
+    let result = hang_up_groups(&groups, |group| hang_up(group.id));
     let weak = Arc::downgrade(terminal);
     thread::spawn(move || {
         thread::sleep(HANGUP_GRACE);
@@ -71,48 +71,70 @@ pub(super) fn stop_terminal_with(
     result
 }
 
-pub(in crate::host) fn stop_closed_terminal(
-    host: &mut Host,
+pub(in crate::host) fn prepare_close(
     id: &str,
     terminal: &LiveTerminal,
     started_micros: Option<u64>,
-) -> io::Result<()> {
+) -> io::Result<Option<HandedClose>> {
     let Some((shell, groups)) = terminal_groups(terminal)? else {
-        host.closed.entry(id.into()).or_insert_with(|| {
-            Arc::new(Closing::new(HandedClose {
-                terminal: id.into(),
-                groups: vec![],
-                deadline_ms: 0,
-            }))
-        });
-        return Ok(());
+        return Ok(None);
     };
     if let Some(expected) = started_micros {
-        // Confirm that membership captured the original shell, or that it
-        // exited during the read. A newly reused PID cannot supply groups.
+        // Check the shell again after taking the group snapshot. A reused PID
+        // must not supply evidence about the original terminal.
         if inspect::started_micros(shell as u32).is_some_and(|current| current != expected) {
             return Err(io::Error::other(t!("原终端未连接，无法确认停止")));
         }
     }
-    let deadline_ms = now_ms().saturating_add(HANGUP_GRACE.as_millis() as u64);
-    let result = hang_up_groups(&groups, process::hang_up_group);
-    arm_close(
-        host,
-        HandedClose {
+    let plan = HandedClose {
+        terminal: id.into(),
+        groups,
+        deadline_ms: close_deadline(),
+    };
+    Ok(plan
+        .groups
+        .iter()
+        .any(|group| !group.members.is_empty())
+        .then_some(plan))
+}
+
+pub(in crate::host) fn dispatch_close(
+    host: &mut Host,
+    closing: HandedClose,
+    request: Option<&RequestId>,
+) -> io::Result<()> {
+    // The sender waits a full grace period from HUP. On restart the conservative
+    // deadline saved with the layout is the only clock that survived.
+    let outcome = hang_up_groups(&closing.groups, |group| {
+        if has_original_member(group.id, &group.members) {
+            process::hang_up_group(group.id)
+        } else {
+            Ok(())
+        }
+    });
+    arm_close(host, closing, request, HANGUP_GRACE);
+    outcome
+}
+
+pub(in crate::host) fn mark_ended_close(host: &mut Host, id: &str) {
+    host.closed.entry(id.into()).or_insert_with(|| {
+        Arc::new(Closing::new(HandedClose {
             terminal: id.into(),
-            groups,
-            deadline_ms,
-        },
-        None,
-    );
-    result
+            groups: vec![],
+            deadline_ms: 0,
+        }))
+    });
+}
+
+fn close_deadline() -> u64 {
+    now_ms().saturating_add(HANGUP_GRACE.as_millis() as u64)
 }
 
 pub(in crate::host) fn resume_closed_terminal(
     host: &mut Host,
     closing: HandedClose,
     request: Option<&RequestId>,
-) {
+) -> bool {
     let eligible = host.workspace.terminal_tab(&closing.terminal).is_none()
         && closing
             .groups
@@ -120,15 +142,20 @@ pub(in crate::host) fn resume_closed_terminal(
             .any(|group| has_original_member(group.id, &group.members));
     if eligible {
         // The old host already sent HUP. Resume only its deadline.
-        arm_close(host, closing, request);
-    } else if let Some(request) = request {
+        let remaining = closing.deadline_ms.saturating_sub(now_ms());
+        let delay = Duration::from_millis(remaining).min(HANGUP_GRACE);
+        arm_close(host, closing, request, delay);
+        return true;
+    }
+    if let Some(request) = request {
         if let Err(error) = host.store.forget_close_plan(request, &closing) {
             eprintln!("discard inactive close timer: {error}");
         }
     }
+    false
 }
 
-fn arm_close(host: &mut Host, closing: HandedClose, request: Option<&RequestId>) {
+fn arm_close(host: &mut Host, closing: HandedClose, request: Option<&RequestId>, delay: Duration) {
     let id = closing.terminal.clone();
     let state = Arc::new(Closing::new(closing));
     if let Some(request) = request {
@@ -141,8 +168,6 @@ fn arm_close(host: &mut Host, closing: HandedClose, request: Option<&RequestId>)
         return;
     }
     let shared = host.myself.clone();
-    let remaining = state.handed.deadline_ms.saturating_sub(now_ms());
-    let delay = Duration::from_millis(remaining).min(HANGUP_GRACE);
     thread::spawn(move || {
         thread::sleep(delay);
         let Some(shared) = shared.upgrade() else {
@@ -195,11 +220,11 @@ fn terminal_groups(terminal: &LiveTerminal) -> io::Result<Option<(i32, Vec<Hande
 
 fn hang_up_groups(
     groups: &[HandedStopGroup],
-    hang_up: impl Fn(i32) -> io::Result<()>,
+    hang_up: impl Fn(&HandedStopGroup) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut error = None;
     for group in groups {
-        if let Err(e) = hang_up(group.id) {
+        if let Err(e) = hang_up(group) {
             error.get_or_insert(e);
         }
     }

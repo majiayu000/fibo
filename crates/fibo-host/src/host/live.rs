@@ -4,9 +4,11 @@ use super::*;
 use fibo_platform::local;
 
 mod stop;
+pub(super) use stop::{
+    dispatch_close, mark_ended_close, prepare_close, resume_closed_terminal, stop_terminal, Closing,
+};
 #[cfg(test)]
 use stop::{has_original_member, stop_terminal_with, HANGUP_GRACE};
-pub(super) use stop::{resume_closed_terminal, stop_closed_terminal, stop_terminal, Closing};
 
 pub(super) type Frame = (u8, Arc<Vec<u8>>);
 /// Input read off a viewer's socket but not yet written to the PTY; past this it is refused.
