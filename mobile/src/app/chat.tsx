@@ -237,24 +237,31 @@ export default function Chat() {
     const r = remote(machine);
     if (!r || !session || paging.current) return;
     if (!canReadBack && !(more && messages.length)) return;
+    const requestedGeneration = generation.current;
+    const stillCurrent = () => shown.current === session && generation.current === requestedGeneration;
+    if (!stillCurrent()) return;
+    const stalePage = Symbol('stale chat history');
     paging.current = true;
     const extra = tools ? { tools: true } : {};
-    const requestedGeneration = generation.current;
     try {
       if (canReadBack) {
         setReadingBack(true);
         setReadFailed('');
         // Each call reads for at most about a second; a stretch of the log may hold no message.
         let reply = await r.request('backfill', { session });
-        while (!reply.added && !reply.done && shown.current === session && generation.current === requestedGeneration) {
+        while (!reply.added && !reply.done && stillCurrent()) {
           reply = await r.request('backfill', { session });
         }
+        if (!stillCurrent()) return;
         if (reply.done) setReadAll(true);
       }
       const before = messages[0] ? { before: messages[0].seq } : { limit: 50 };
-      const page = await readChatPage<Message>(fields => r.request('chat', fields),
-        { session, ...before, ...extra }, requestedGeneration);
-      if (shown.current !== session || generation.current !== requestedGeneration) return;
+      const page = await readChatPage<Message>(fields => {
+        // A history reset can make readChatPage fetch again after the first response.
+        if (!stillCurrent()) throw stalePage;
+        return r.request('chat', fields);
+      }, { session, ...before, ...extra }, requestedGeneration);
+      if (!stillCurrent()) return;
       generation.current = page.generation;
       if (page.reset) {
         setReadAll(false);
@@ -264,7 +271,7 @@ export default function Chat() {
       setPartial(!!page.partial);
       setMessages((have) => merge(have, page.messages, page.reset));
     } catch (e) {
-      setReadFailed((e as Error).message);
+      if (e !== stalePage && stillCurrent()) setReadFailed((e as Error).message);
     } finally {
       paging.current = false;
       setReadingBack(false);
