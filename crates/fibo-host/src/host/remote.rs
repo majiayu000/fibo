@@ -124,16 +124,19 @@ struct Worker {
 }
 
 impl Inner {
-    fn report(&mut self, worker: Option<&str>, live: RemoteLive) -> bool {
+    fn report(&mut self, worker: Option<&str>, live: RemoteLive) -> Option<bool> {
         let active = self
             .child
             .as_ref()
             .is_some_and(|child| worker == Some(child.token.as_str()));
-        if self.config.enabled && active && self.live != live {
-            self.live = live;
-            return true;
+        if !self.config.enabled || !active {
+            return None;
         }
-        false
+        let changed = self.live != live;
+        if changed {
+            self.live = live;
+        }
+        Some(changed)
     }
 }
 
@@ -142,7 +145,7 @@ impl Supervisor {
         let (config, live) = match load_for_update(root) {
             Ok(mut config) => {
                 let mut next = config.clone();
-                let settled = settle(root, &mut next, false);
+                let settled = settle(root, &mut next, false).unwrap_or(false);
                 let needs_migration = !next.moving.is_empty() && next.migration.is_none();
                 if needs_migration {
                     next.migration = Some(uuid::Uuid::new_v4().to_string());
@@ -217,7 +220,7 @@ impl Supervisor {
             && saved == inner.config
             && saved.same_routes(&config)
             && config.registered(&inner.live);
-        settle(&self.root, &mut saved, registered);
+        let _ = settle(&self.root, &mut saved, registered);
         let now = crate::devices::now();
         config.moving = moving::after_save(&saved, &config, now, || {
             let devices = crate::devices::load_for_update(&self.socket())?;
@@ -266,22 +269,29 @@ impl Supervisor {
     /// A report from the running child; ignored once the setting moved on.
     pub(crate) fn report(&self, worker: Option<&str>, live: RemoteLive) {
         let mut inner = self.lock();
-        if !inner.report(worker, live) {
+        let Some(mut changed) = inner.report(worker, live) else {
             return;
-        }
+        };
         if inner.finish_startup_move && inner.config.registered(&inner.live) {
-            inner.finish_startup_move = false;
             let found = load_for_update(&self.root)
                 .ok()
                 .filter(|saved| saved == &inner.config);
             if let Some(mut saved) = found {
-                if settle(&self.root, &mut saved, true) && save(&self.root, &saved).is_ok() {
-                    self.restart(&mut inner, saved);
+                match settle(&self.root, &mut saved, true) {
+                    Ok(false) => inner.finish_startup_move = false,
+                    Ok(true) if save(&self.root, &saved).is_ok() => {
+                        self.restart(&mut inner, saved);
+                        changed = true;
+                    }
+                    // Keep the startup check pending after a storage error.
+                    _ => {}
                 }
             }
         }
         drop(inner);
-        (self.on_change)();
+        if changed {
+            (self.on_change)();
+        }
     }
 
     pub(crate) fn status(&self) -> RemoteStatus {
@@ -495,14 +505,12 @@ impl Drop for Supervisor {
 }
 
 /// Drops moves with no remaining devices. Receipts only count once a replacement registered.
-fn settle(root: &Path, config: &mut Config, registered: bool) -> bool {
+fn settle(root: &Path, config: &mut Config, registered: bool) -> io::Result<bool> {
     if config.moving.is_empty() {
-        return false;
+        return Ok(false);
     }
     let socket = root.join("workbench.sock");
-    let Ok(devices) = crate::devices::load_for_update(&socket) else {
-        return false;
-    };
+    let devices = crate::devices::load_for_update(&socket)?;
     let before = config.moving.len();
     let migration = config.migration.as_deref().filter(|_| registered);
     config
@@ -511,7 +519,7 @@ fn settle(root: &Path, config: &mut Config, registered: bool) -> bool {
     if config.moving.is_empty() {
         config.migration = None;
     }
-    config.moving.len() < before
+    Ok(config.moving.len() < before)
 }
 
 #[cfg(test)]
@@ -550,15 +558,23 @@ mod report_tests {
                 ..Default::default()
             },
         };
-        assert!(
-            !inner.report(Some("old-a-plus-c"), live(&["wss://c", "wss://a"])),
+        assert_eq!(
+            inner.report(Some("old-a-plus-c"), live(&["wss://c", "wss://a"])),
+            None,
             "previous configuration replaced Connecting with {:?}",
             inner.live
         );
-        assert!(!inner.report(Some("replaced-c"), live(&["wss://c"])));
-        assert!(!inner.report(None, live(&["wss://c"])));
+        assert_eq!(inner.report(Some("replaced-c"), live(&["wss://c"])), None);
+        assert_eq!(inner.report(None, live(&["wss://c"])), None);
         assert_eq!(inner.live.state, RemoteState::Connecting);
-        assert!(inner.report(Some("active-c"), live(&["wss://c"])));
+        assert_eq!(
+            inner.report(Some("active-c"), live(&["wss://c"])),
+            Some(true)
+        );
+        assert_eq!(
+            inner.report(Some("active-c"), live(&["wss://c"])),
+            Some(false)
+        );
         assert_eq!(inner.live, live(&["wss://c"]));
     }
 }

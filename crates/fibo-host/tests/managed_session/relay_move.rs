@@ -346,3 +346,68 @@ fn a_receipt_can_retire_an_old_relay_only_after_the_current_settings_register() 
     restored.relay = c;
     Phone::connect(&restored);
 }
+
+#[test]
+fn startup_migration_retries_after_paired_devices_are_readable() {
+    use fibo_core::protocol::RemoteState;
+    use serde_json::json;
+
+    let mut h = Host::start();
+    let (a, _stop_a, _relay_a) = local_relay("127.0.0.1:0", Default::default());
+    let (c, _stop_c, _relay_c) = local_relay("127.0.0.1:0", Default::default());
+    let both_connected = |status: &fibo_core::protocol::RemoteStatus| {
+        status.live.relays.len() == 2
+            && status
+                .live
+                .relays
+                .iter()
+                .all(|r| r.state == RemoteState::Connected)
+    };
+    cli(&h, &["--enable", "--relay", &a]);
+    until(&h, "A connected", &|s| {
+        s.live.state == RemoteState::Connected
+    });
+    let old = pair(&h);
+    drop(Phone::connect(&old));
+    cli(&h, &["--enable", "--relay", &c]);
+    until(&h, "A and C connected", &both_connected);
+    let mut phone = Phone::connect(&old);
+    phone.say(json!({ "id": 1, "op": "hello", "version": fibo_remote::protocol::VERSION }));
+    let hello = phone.next(|v| v["id"] == 1);
+    assert_eq!(hello["ok"]["relays"], json!([c]));
+    confirm_relay_routes(&mut phone, &hello);
+    drop(phone);
+    assert_eq!(recognition(&h).remote.moving_left, 0);
+
+    let config = h.root.join("remote-relay.json");
+    let old_config = fs::read(&config).unwrap();
+    let devices = h.root.join("remote-devices.json");
+    let paired = fs::read(&devices).unwrap();
+    fs::write(&devices, b"{temporarily unreadable").unwrap();
+    let _next = super::restart_binding::take_over(&mut h);
+    until(
+        &h,
+        "temporary read error keeps both routes",
+        &both_connected,
+    );
+    assert_eq!(fs::read(&config).unwrap(), old_config);
+
+    fs::write(devices, paired).unwrap();
+    // Keeping a real phone connected on A changes the active worker's status. This is
+    // the same process and generation that reported while the device table was unreadable.
+    let _phone = Phone::connect(&old);
+    until(
+        &h,
+        "a later worker report completes the startup move",
+        &|s| {
+            s.moving.is_none()
+                && s.live.relays.len() == 1
+                && s.live.relays[0].relay == c
+                && s.live.relays[0].state == RemoteState::Connected
+        },
+    );
+    assert!(fibo_host::remote_config(&h.root).moving.is_empty());
+    let mut updated = old;
+    updated.relay = c;
+    Phone::connect(&updated);
+}
