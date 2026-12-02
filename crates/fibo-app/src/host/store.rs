@@ -56,7 +56,7 @@ pub struct Store {
     /// This host's refreshes, shared with the menu bar; edits go through its `Held`.
     feed: Feed,
     workspace_pending: bool,
-    /// The status link is back but the workspace has yet to reach its announced revision.
+    /// The new status link is up but the workspace has yet to reach its announced revision.
     reconnecting_workspace: bool,
     retired_instances: HashSet<String>,
     _recognition_connection: RecognitionConnection,
@@ -103,8 +103,9 @@ impl Store {
     /// A status from the host: the link is up, whatever phase it reports. A host can
     /// say recognition is Interrupted while every connection works; that is not a cut.
     pub fn set_recognition(&mut self, status: RecognitionStatus, have: u64) {
-        self.reconnecting_workspace =
-            (self.link_down() || self.reconnecting_workspace) && status.workspace_revision > have;
+        self.reconnecting_workspace = self.workspace_pending
+            || (self.link_down() || self.reconnecting_workspace)
+                && status.workspace_revision > have;
         self.cut_off_at = None;
         self.host_started = false;
         self.host_start_failed = false;

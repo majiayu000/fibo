@@ -201,3 +201,40 @@ fn a_write_can_confirm_on_the_new_host_before_its_status_arrives() {
     assert!(store.observe_instance("after"));
     assert_eq!(store.instance(), Some("after"));
 }
+
+#[test]
+fn a_new_status_instance_waits_for_its_announced_workspace() {
+    let (tx, _rx) = futures::channel::mpsc::unbounded();
+    let mut store = Store::new("/nonexistent/fibo.sock".into(), tx);
+    let status = |workspace_revision| RecognitionStatus {
+        workspace_revision,
+        ..RecognitionStatus::default()
+    };
+
+    assert!(store.observe_instance("first"));
+    store.set_recognition(status(8), 6);
+    assert!(store.follow(8, 6));
+    assert!(store.accept_workspace(Some("first"), 7, 6));
+    assert!(
+        store.reconnecting_workspace(),
+        "first confirmed delta still trails the announced revision"
+    );
+    assert!(store.accept_workspace(Some("first"), 8, 7));
+    assert!(!store.reconnecting_workspace());
+    assert!(
+        !store.follow(8, 8),
+        "accepting the announced revision does not fetch it again"
+    );
+
+    assert!(store.observe_instance("after-restart"));
+    store.set_recognition(status(3), 8);
+    assert!(
+        store.reconnecting_workspace(),
+        "an old instance's larger version does not confirm the new one"
+    );
+    assert!(!store.accept_workspace(Some("first"), 8, 8));
+    assert!(store.accept_workspace(Some("after-restart"), 2, 8));
+    assert!(store.reconnecting_workspace());
+    assert!(store.accept_workspace(Some("after-restart"), 3, 2));
+    assert!(!store.reconnecting_workspace());
+}

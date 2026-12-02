@@ -50,7 +50,9 @@ fn socket_of(root: &std::path::Path) -> std::path::PathBuf {
 pub(super) fn embedded_link(store: &Store) -> Link {
     match store.cut_off_reason() {
         Some(why) if store.cut_off() => Link::Offline(why.to_owned()),
-        _ if store.reconnecting_workspace() => Link::Connecting,
+        _ if store.workspace_instance().is_none() || store.reconnecting_workspace() => {
+            Link::Connecting
+        }
         _ => Link::Online,
     }
 }
