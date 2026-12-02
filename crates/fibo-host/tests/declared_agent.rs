@@ -567,6 +567,65 @@ fn a_resume_start_ends_with_the_cli_it_started() {
     assert!(h.workspace().agent_starts.contains_key("retry"));
 }
 
+#[test]
+fn only_the_exact_resume_owner_ends_a_start_with_another_nested_cli() {
+    let h = Host::start(declaration(true));
+    let quote = |name| shell_quote(&h.root.join(name).to_string_lossy());
+    let hold = |pid, quit| {
+        format!(
+            "printf '%s' $$ > {}; while [ ! -e {} ]; do sleep 0.05; done",
+            quote(pid),
+            quote(quit)
+        )
+    };
+    let nested = hold("nested-pid", "quit-nested");
+    let original = format!(
+        "printf '%s' $$ > {}; {} -c {} fake-other; while [ ! -e {} ]; do sleep 0.05; done",
+        quote("original-pid"),
+        quote("fake-cli"),
+        shell_quote(&nested),
+        quote("quit-original")
+    );
+    // Give the startup record to the host after both real CLI processes exist, so a
+    // scan before the nested process starts cannot accidentally register the parent.
+    h.run_resuming("resumed", &original, "fake-old", None)
+        .unwrap();
+    let read_pid = |name| {
+        fs::read_to_string(h.root.join(name))
+            .ok()
+            .and_then(|pid| pid.parse::<i32>().ok())
+    };
+    h.wait("both resume fixture pids are running", |_| {
+        read_pid("original-pid").is_some() && read_pid("nested-pid").is_some()
+    });
+    let original_pid = read_pid("original-pid").unwrap();
+    let nested_pid = read_pid("nested-pid").unwrap();
+    h.call(Request::HandingOver {
+        id: "resumed".into(),
+        start: AgentStart::resuming(Agent::from_key("fake"), "fake-old"),
+    })
+    .unwrap();
+    h.call(Request::RefreshAgents).unwrap();
+    assert!(h.recognition().terminal_agents.contains_key("resumed"));
+    fs::write(h.root.join("quit-nested"), "").unwrap();
+    h.wait("the nested CLI exits first", |_| {
+        !fibo_platform::process::exists(nested_pid)
+    });
+    assert!(fibo_platform::process::exists(original_pid));
+    assert!(h.workspace().agent_starts.contains_key("resumed"));
+    fs::write(h.root.join("quit-original"), "").unwrap();
+    h.wait("the original resume CLI ends its start", |h| {
+        !fibo_platform::process::exists(original_pid)
+            && !h.workspace().agent_starts.contains_key("resumed")
+    });
+    let w = h.workspace();
+    assert!(w.current_agent("resumed").is_none());
+    assert!(w
+        .terminals
+        .iter()
+        .any(|t| t.id == "resumed" && t.state == ProcessState::Running));
+}
+
 /// A newer host takes the terminals over while the CLI the older one started resuming a
 /// conversation still loads (a new App swapped in right after the phone's 接着做). Nothing
 /// announces that CLI to the newer host either, so it watches for its input as the older one

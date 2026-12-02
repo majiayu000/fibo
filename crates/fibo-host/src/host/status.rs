@@ -145,13 +145,16 @@ pub(super) fn refresh_agents(
         shown: &shown,
         argv: &argv,
     };
+    let mut new_starts = Vec::new();
     for (pid, terminal) in
         crate::recognition::launched::resume(&mut next, transcripts, &processes, &live)
     {
-        if let Some(start) = host.workspace.agent_starts.get(&terminal).cloned() {
-            host.started_clis
-                .entry(pid)
-                .or_insert(super::launch_probe::StartedCli { terminal, start });
+        let Some(start) = host.workspace.agent_starts.get(&terminal).cloned() else {
+            continue;
+        };
+        if let std::collections::hash_map::Entry::Vacant(entry) = host.started_clis.entry(pid) {
+            entry.insert(super::launch_probe::StartedCli { terminal, start });
+            new_starts.push(pid);
         }
     }
     crate::recognition::record_launch(&mut next, &processes);
@@ -160,8 +163,29 @@ pub(super) fn refresh_agents(
     {
         host.commit(next)?;
     }
-    host.observe_processes(&processes, &files)?;
-    Ok(())
+    let observed = host.observe_processes(&processes, &files);
+    for pid in new_starts {
+        // A nested CLI can keep an exact resume process out of the UI's process
+        // watches. Its exit still ends the start, without making it a UI target.
+        if !host.started_clis.contains_key(&pid)
+            || host.agent_pids.contains_key(&pid)
+            || host.unbound_pids.contains_key(&pid)
+            || host.unrecorded_pids.contains_key(&pid)
+        {
+            continue;
+        }
+        if let Some(exits) = &host.exits {
+            match exits.watch(pid) {
+                Ok(true) => (),
+                Ok(false) => host.agent_exited(pid)?,
+                Err(error) => {
+                    host.started_clis.remove(&pid);
+                    return Err(error);
+                }
+            }
+        }
+    }
+    observed
 }
 /// A process found before its CLI registered it stays unidentified until something else
 /// changes; the registry changing is that moment. Event-driven, like the log watch.
