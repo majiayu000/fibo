@@ -374,18 +374,16 @@ fn what_a_crash_left_is_cleared_and_a_lost_plugin_comes_back() {
     std::fs::create_dir_all(plugins.join("here")).unwrap();
     recover(&plugins);
     let keep = plugins.join("lost/keep").exists();
-    let hidden = std::fs::read_dir(&plugins)
-        .unwrap()
-        .filter(|e| {
-            let n = e.as_ref().unwrap().file_name();
-            let n = n.to_string_lossy();
-            n.starts_with('.') && n != ".lock"
-        })
-        .count();
+    let ambiguous = plugins.join(format!(".replaced-here-{dead}")).exists();
+    assert!(!plugins.join(format!(".installing-a-b-{dead}-0")).exists());
+    assert!(!plugins.join(format!(".replaced-lost-{dead}")).exists());
     let _ = std::fs::remove_dir_all(&plugins);
     assert!(keep);
-    assert_eq!(hidden, 0);
+    assert!(ambiguous, "an older install left no proof it completed");
 }
+
+#[path = "market_install_recovery_tests.rs"]
+mod recovery;
 
 impl Offer {
     /// What `prepare` would say about replacing, without fetching a remote's files.
