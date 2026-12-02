@@ -160,20 +160,6 @@ impl Store {
         Ok((store, workspace))
     }
 
-    pub(super) fn expired_shell_recovery(
-        &self,
-        cutoff: u64,
-    ) -> io::Result<std::collections::HashSet<String>> {
-        let cutoff = i64::try_from(cutoff).map_err(db_error)?;
-        let mut statement = self
-            .0
-            .prepare("SELECT terminal_id FROM lost_shell_since WHERE interrupted_at <= ?1")
-            .map_err(db_error)?;
-        let rows = statement
-            .query_map([cutoff], |row| row.get(0))
-            .map_err(db_error)?;
-        rows.collect::<rusqlite::Result<_>>().map_err(db_error)
-    }
     pub fn claim_notification(&self, session: &str, key: &str) -> io::Result<bool> {
         self.0.execute("INSERT INTO notification_receipts VALUES(?1,?2) ON CONFLICT(session_id) DO UPDATE SET fact_key=excluded.fact_key WHERE fact_key<>excluded.fact_key",params![session,key]).map(|n|n>0).map_err(db_error)
     }
