@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 mod events_text;
 mod explain;
 mod inspect;
+mod keys;
 mod list_text;
 mod open;
 mod prompt;
@@ -18,6 +19,7 @@ mod todo;
 mod todo_text;
 use explain::explain;
 use inspect::{events, list, read};
+use keys::key;
 use open::{close, split};
 use prompt::{prompt, send, wait_cmd};
 use run_agent::run_agent;
@@ -71,6 +73,14 @@ fibo send <终端> <文字|-> [--enter]        把文字作为粘贴放进终端
         usage: tk!("\
 fibo prompt <终端> <文字|-> [--wait] [--timeout 秒] [--force]
                                              给 Agent 发一条并回车；--force 可回答普通问题，不能代替审批"),
+    },
+    Command {
+        name: "key",
+        valued: &[],
+        switches: &[],
+        usage: tk!("\
+fibo key <终端> <键…>                      依次按键：enter esc tab up down left right space backspace ctrl-c 或单个字符；
+                                             答 Agent 开始前的菜单（要不要更新、信任文件夹）；不能代替审批"),
     },
     Command {
         name: "wait",
@@ -284,6 +294,7 @@ const SUMMARIES: &[(&str, &str)] = &[
     ("read", tk!("看一个终端画面的最后几行")),
     ("send", tk!("把文字粘贴进一个终端")),
     ("prompt", tk!("给终端里的 Agent 发一句并回车，可以等它答完")),
+    ("key", tk!("在一个终端里按键：回车、Esc、方向键")),
     ("wait", tk!("等 Agent 做完这一轮，或进入别的状态")),
     ("explain", tk!("Fibo 怎么读一块屏：状态、命中的规则")),
     ("events", tk!("状态变化一条一行，直到 Ctrl-C")),
@@ -695,7 +706,8 @@ fn expect_ok(reply: Reply) -> io::Result<()> {
 
 /// The commands this module carries out; `main` sends each of them here.
 pub(crate) const DRIVES: &[&str] = &[
-    "list", "read", "send", "prompt", "wait", "explain", "events", "split", "run", "close", "todo",
+    "list", "read", "send", "prompt", "key", "wait", "explain", "events", "split", "run", "close",
+    "todo",
 ];
 pub fn run(cmd: &Command, args: impl Iterator<Item = String>) -> io::Result<()> {
     let a = Args::parse(args, cmd)?;
@@ -704,6 +716,7 @@ pub fn run(cmd: &Command, args: impl Iterator<Item = String>) -> io::Result<()> 
         "read" => read(a),
         "send" => send(a),
         "prompt" => prompt(a),
+        "key" => key(a),
         "wait" => wait_cmd(a),
         "explain" => explain(a),
         "events" => events(a),

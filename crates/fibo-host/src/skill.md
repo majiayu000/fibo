@@ -33,6 +33,7 @@ Fibo 以前叫 Mooring：旧的 `mooring` 命令还能用。新写的命令一�
 | `fibo read <终端> [--lines N]` | 画面最后 N 行，默认 50；画面下方的空行不算 |
 | `fibo send <终端> <文字\|-> [--enter]` | 把文字作为粘贴放进终端；`--enter` 再按回车。`-` 从标准输入读，长文字不用转义；超过 64 KiB 报错、一个字也不发，拆开再发 |
 | `fibo prompt <终端> <文字\|-> [--wait] [--timeout 秒] [--force]` | 给终端里的 Agent 发一条并回车 |
+| `fibo key <终端> <键…>` | 依次按键：`enter` `esc` `tab` `up` `down` `left` `right` `space` `backspace` `ctrl-c` 或单个字符。Agent 开始对话前停在自己的菜单上（要不要更新、要不要信任这个文件夹）时，`send` / `prompt` 不发：要不要更新会告诉你按哪几个键（不是你开的终端先问用户），信不信任文件夹留给用户。画面在审批或信任菜单上时拒绝按键 |
 | `fibo wait <终端> [--until idle\|waiting\|working] [--timeout 秒]` | 等 Agent 进入某个状态，默认 `idle`；超时默认 1800 秒 |
 | `fibo events [--json]` | 先列现在的状态，再每有变化输出一行（started / waiting / error / done、approval、terminal_*、command_*）；要盯多个终端时用它，不要反复轮询 `list` |
 | `fibo explain <终端> [--json]` | 画面规则怎么读这块屏：状态、命中的规则、看到的行。`--file <画面.txt> --agent <claude\|codex>` 读存下来的画面 |

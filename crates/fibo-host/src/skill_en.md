@@ -33,6 +33,7 @@ Every command accepts only its documented flags: a misspelled flag (such as `--t
 | `fibo read <terminal> [--lines N]` | Last N screen lines (default 50); trailing blank rows below the cursor are omitted |
 | `fibo send <terminal> <text\|-> [--enter]` | Paste text into a terminal; `--enter` presses Return afterward. `-` reads stdin so long text needs no shell escaping; over 64 KiB errors without sending anything — split into smaller chunks |
 | `fibo prompt <terminal> <text\|-> [--wait] [--timeout secs] [--force]` | Send a message to the agent in a terminal and press Return |
+| `fibo key <terminal> <key…>` | Press keys in order: `enter` `esc` `tab` `up` `down` `left` `right` `space` `backspace` `ctrl-c` or one character. When an agent stops on its own menu before any conversation, `send` / `prompt` send nothing: for an update menu they name the keys (ask the user first in a terminal you did not open); trusting a folder is left to the user. Refused while the screen shows an approval or a trust menu |
 | `fibo wait <terminal> [--until idle\|waiting\|working] [--timeout secs]` | Wait until the agent reaches a phase (default `idle`; default timeout 1800s) |
 | `fibo events [--json]` | Print current state, then one line per change (`started` / `waiting` / `error` / `done`, `approval`, `terminal_*`, `command_*`); use this instead of polling `list` |
 | `fibo explain <terminal> [--json]` | How screen rules read this terminal: status, matched rule, and inspected lines. `--file <screen.txt> --agent <claude\|codex>` inspects a saved screen |
