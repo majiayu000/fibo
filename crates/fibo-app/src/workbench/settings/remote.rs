@@ -247,24 +247,24 @@ impl SettingsView {
             );
             link.extend(self.relay_rows());
         }
-        let mut phones = Vec::new();
+        let mut devices = Vec::new();
         if self.shows(Page::Phones, t!("操作记录"), cx) {
-            phones.push(
+            devices.push(
                 self.row(
                     true,
-                    t!("配对的手机"),
+                    t!("已配对设备"),
                     r.devices_error
                         .as_deref()
-                        .unwrap_or_else(|| t!("在标题栏的手机按钮里配对、断开、改权限或取消配对")),
+                        .unwrap_or_else(|| t!("在标题栏的手机按钮里配对手机或管理已配对设备")),
                     label(if r.devices_error.is_some() {
                         t!("配对状态未知").into()
                     } else {
-                        t!("{len} 台", len = r.devices.len())
+                        t!("{len} 台设备", len = r.devices.len())
                     }),
                 )
                 .into_any_element(),
             );
-            phones.push(self.path_row(
+            devices.push(self.path_row(
                 false,
                 t!("操作记录"),
                 self.runtime.as_ref().map(|r| r.join("remote-log.jsonl")),
@@ -278,7 +278,7 @@ impl SettingsView {
         };
         self.cards(vec![
             (t!("连接"), link),
-            (t!("手机"), phones),
+            (t!("远程设备"), devices),
             (t!("其他电脑"), machines),
         ])
     }
