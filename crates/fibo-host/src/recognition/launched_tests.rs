@@ -747,6 +747,10 @@ fn tie(w: &mut Workspace, logs: &[Transcript], processes: &[Process]) -> Vec<(u3
         argv: &argv_of,
     };
     resume(w, logs, processes, &live)
+        .owners
+        .into_iter()
+        .map(|owner| (owner.pid, owner.terminal))
+        .collect()
 }
 
 /// The command lines of the processes these tests make: the host's resume command for most,

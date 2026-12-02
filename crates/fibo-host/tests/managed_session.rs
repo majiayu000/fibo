@@ -57,6 +57,9 @@ mod remote;
 mod resources;
 #[path = "managed_session/restart_binding.rs"]
 mod restart_binding;
+#[cfg(target_os = "macos")]
+#[path = "managed_session/resume_recovery.rs"]
+mod resume_recovery;
 #[path = "managed_session/review_complete.rs"]
 mod review_complete;
 #[path = "managed_session/started.rs"]

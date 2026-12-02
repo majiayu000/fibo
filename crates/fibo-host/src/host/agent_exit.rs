@@ -76,9 +76,7 @@ impl Host {
     }
 
     fn persist_launch_exit(&mut self, terminal: &str, start: &AgentStart) -> io::Result<()> {
-        if self.workspace.agent_starts.get(terminal) != Some(start)
-            || self.workspace.current_agent(terminal).is_some()
-        {
+        if self.workspace.agent_starts.get(terminal) != Some(start) {
             return Ok(());
         }
         let mut next = self.workspace.clone();
@@ -162,6 +160,7 @@ mod tests {
             launch_probe::StartedCli {
                 terminal: "shell".into(),
                 start: old.clone(),
+                shadowed: false,
             },
         );
         refuse();
@@ -194,6 +193,7 @@ mod tests {
             launch_probe::StartedCli {
                 terminal: "shell".into(),
                 start: old,
+                shadowed: false,
             },
         );
         host.agent_exited(12).unwrap();

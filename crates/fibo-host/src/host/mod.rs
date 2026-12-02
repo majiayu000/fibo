@@ -671,8 +671,8 @@ impl Host {
         applied: Option<crate::store::AppliedRequest<'_>>,
     ) -> io::Result<()> {
         next.revision = self.workspace.revision + 1;
-        // Whatever tied a terminal to its first conversation, or ended it, ends its start.
-        next.settle_starts();
+        // A nested CLI can bind before the distinct process we started has exited.
+        launch_probe::settle_starts(self, &mut next);
         self.readopt_archived(&mut next)?;
         if let Err(error) = self.store.save_applying(&self.workspace, &next, applied) {
             let message = error.to_string();
