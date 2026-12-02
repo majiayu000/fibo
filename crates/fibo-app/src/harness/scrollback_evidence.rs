@@ -29,6 +29,65 @@ pub(super) fn start(
                     window.render_to_image().unwrap().save(path).unwrap();
                 }).unwrap();
             };
+            if std::env::var("MOORING_PAGE_LIST").as_deref() == Ok("ScrollbackTabSwitch") {
+                handle
+                    .update(cx, |_, window, cx| {
+                        pane.update(cx, |p, cx| p.visual_search("25", window, cx))
+                    })
+                    .unwrap();
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                pane.update(cx, |p, cx| p.visual_scroll_row(90, cx));
+                pane.update(cx, |p, cx| p.select_all(cx));
+                shot("6-before-tab-switch.png", cx);
+                let view = |pane: &gpui::Entity<crate::terminal::pane::Pane>, cx: &gpui::AsyncApp| {
+                    pane.read_with(cx, |p, _| {
+                        (p.visual_viewport().0, p.visual_matches(), p.visual_selection().1)
+                    })
+                };
+                let before = view(&pane, cx);
+                assert!(!before.1.1.is_empty() && before.2.is_some());
+                let old_tab = handle
+                    .update(cx, |v, _, _| v.visual_tabs().1.expect("shown tab"))
+                    .unwrap();
+                let old_pane = pane.downgrade();
+                drop(pane);
+                handle.update(cx, |v, _, cx| v.visual_new_tab(cx)).unwrap();
+                let mut switched = false;
+                for _ in 0..50 {
+                    cx.background_executor().timer(Duration::from_millis(100)).await;
+                    if handle.update(cx, |v, _, _| v.visual_tabs().1).unwrap()
+                        .is_some_and(|id| id != old_tab)
+                    {
+                        switched = true;
+                        break;
+                    }
+                }
+                assert!(switched, "a different tab becomes visible");
+                shot("7-other-tab.png", cx);
+                assert!(old_pane.upgrade().is_none(), "hidden pane releases its connection");
+                handle.update(cx, |v, _, cx| v.visual_show_tab(&old_tab, cx)).unwrap();
+                let returned = handle.update(cx, |v, _, _| v.visual_shown_pane()).unwrap();
+                for _ in 0..30 {
+                    cx.background_executor().timer(Duration::from_millis(100)).await;
+                    if view(&returned, cx) == before {
+                        break;
+                    }
+                }
+                shot("8-after-tab-switch.png", cx);
+                let after = view(&returned, cx);
+                eprintln!(
+                    "tab state before/after: viewport {:?}/{:?}, matches {}/{}, selection {} / {}",
+                    before.0, after.0, before.1.1.len(), after.1.1.len(),
+                    before.2.as_ref().map_or(0, String::len),
+                    after.2.as_ref().map_or(0, String::len),
+                );
+                assert_eq!(before.0, after.0, "switching tabs preserves the first visible row");
+                assert_eq!(before.1, after.1, "switching tabs preserves search matches");
+                assert!(before.2 == after.2, "switching tabs preserves the selected text");
+                eprintln!("tab switch native PASS");
+                cx.update(|cx| cx.quit());
+                return;
+            }
             let b = pane.read_with(cx, |p, _| p.visual_bounds()).expect("laid out");
             let mv = |window: &mut gpui::Window, app: &mut App, at: gpui::Point<gpui::Pixels>, pressed: bool| {
                 window.dispatch_event(gpui::MouseMoveEvent { position: at, pressed_button: pressed.then_some(gpui::MouseButton::Left), modifiers: Default::default() }.to_platform_input(), app);

@@ -10,6 +10,7 @@ mod ime;
 mod input;
 #[path = "pane_last_screen.rs"]
 mod last_screen;
+pub(crate) use last_screen::ReadingBookmark;
 #[path = "pane_links.rs"]
 mod links;
 #[path = "pane_mouse.rs"]
@@ -125,6 +126,7 @@ pub struct Pane {
     /// When the user last sent input; its echo is drawn without waiting for the shared tick.
     typed: Option<Instant>,
     search: Search,
+    reading_bookmark: Option<ReadingBookmark>,
     /// A multi-line paste waiting for the user's go-ahead (no bracketed paste).
     paste_confirm: Option<String>,
     bells_seen: u64,
@@ -298,6 +300,7 @@ impl Pane {
             blink_epoch: 0,
             typed: None,
             search: Search::default(),
+            reading_bookmark: None,
             paste_confirm: None,
             bells_seen: 0,
             bell: false,

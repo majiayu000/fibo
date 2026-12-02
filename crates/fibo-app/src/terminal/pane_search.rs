@@ -1,14 +1,41 @@
 //! Searching the scrollback.
 use super::Pane;
-use fibo_core::terminal::libghostty_vt::terminal::ScrollViewport;
+use fibo_core::terminal::{SearchMatch, libghostty_vt::terminal::ScrollViewport};
 use gpui::{App, Context, Focusable, Window, prelude::*};
 
 impl Pane {
     pub fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_search("", true, window, cx);
+    }
+
+    pub(super) fn open_restored_search(
+        &mut self,
+        query: &str,
+        searched: bool,
+        current: Option<SearchMatch>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_search(query, false, window, cx);
+        if searched {
+            self.match_text(cx, false, current);
+        }
+    }
+
+    fn show_search(
+        &mut self,
+        query: &str,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // One line: Enter and Esc are the field's to report, so neither reaches the
         // program in the terminal behind it.
-        let field = cx.new(|cx| crate::ui::field::Field::new(t!("搜索滚动内容"), "", cx).compact());
-        window.focus(&field.focus_handle(cx), cx);
+        let field =
+            cx.new(|cx| crate::ui::field::Field::new(t!("搜索滚动内容"), query, cx).compact());
+        if focus {
+            window.focus(&field.focus_handle(cx), cx);
+        }
         // Enter finds, then steps to the next match (Shift-Enter the previous); the
         // panel's buttons do the same. Esc closes the search.
         let events = cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
@@ -87,10 +114,15 @@ impl Pane {
         cx.notify();
     }
     pub(super) fn find_text(&mut self, cx: &mut Context<Self>) {
+        self.match_text(cx, true, None);
+    }
+
+    fn match_text(&mut self, cx: &mut Context<Self>, jump: bool, saved: Option<SearchMatch>) {
         let Some(query) = self.search_query(cx) else {
             return;
         };
         self.search.searched = Some(query.clone());
+        let expected = query.clone();
         let state = self.connection.state.clone();
         let job = cx.background_spawn(async move {
             state
@@ -105,12 +137,23 @@ impl Pane {
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
+                if this.search.searched.as_deref() != Some(expected.as_str()) {
+                    return;
+                }
                 match result {
                     Ok(found) => {
                         this.search.matches = found;
                         this.search.current_match = None;
-                        // Newest first, as the bottom of the screen is closest.
-                        this.step_match(-1, cx);
+                        if jump {
+                            // Newest first, as the bottom of the screen is closest.
+                            this.step_match(-1, cx);
+                        } else if let Some(saved) = saved {
+                            // Rebuilt from this snapshot, without moving the restored viewport.
+                            this.search.current_match = this.search.matches.iter().position(|m| {
+                                (m.row, m.col, m.cols, &m.line)
+                                    == (saved.row, saved.col, saved.cols, &saved.line)
+                            });
+                        }
                     }
                     Err(e) => this.local_error = Some(e),
                 }

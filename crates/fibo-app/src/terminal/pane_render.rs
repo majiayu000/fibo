@@ -61,6 +61,7 @@ impl Render for Pane {
                 .detach();
         }
         self.sync_focus(window, cx);
+        self.restore_reading(window, cx);
         self.refresh_cwd(cx);
         self.connection.dirty.store(false, Ordering::Release);
         self.sync_scheme();
