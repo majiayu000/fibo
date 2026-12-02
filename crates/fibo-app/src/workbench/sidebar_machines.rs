@@ -275,6 +275,7 @@ impl Workbench {
             Here(AgentSession),
             Trust(String),
             There(usize, Box<Card>, String),
+            Saved(usize, String),
         }
         // What blocks an Agent comes up before a finished turn to check (`needs_order`).
         let tier = |g: Option<Status>| g.map_or(usize::MAX, fibo_core::status_group::needs_order);
@@ -300,20 +301,39 @@ impl Workbench {
                 Next::There(index, Box::new(r.card), r.host_name),
             )
         }));
+        for &index in &self.hosts.remote_waiting.routes {
+            let view = self.machines[index].view.lock().unwrap();
+            all.extend(view.board_history.iter().filter(|s| s.needs_you).map(|s| {
+                (
+                    tier(Some(s.status)),
+                    super::board::remote::remote_session_id(index, &s.id),
+                    Next::Saved(index, s.id.clone()),
+                )
+            }));
+        }
         if all.is_empty() {
             return;
         }
         all.sort_by_key(|(tier, _, _)| *tier);
         let current = self.here_key(cx);
-        let remote_current = self.front_remote_terminal(cx).map(|(route, terminal)| {
-            let owner = self.hosts.remote_waiting.owner_for(&self.machines, route);
-            (owner, terminal)
-        });
+        let remote_history = self.front_remote_history(cx);
+        let reading_history = remote_history.is_some();
+        let remote_current = remote_history
+            .or_else(|| self.front_remote_terminal(cx))
+            .map(|(route, target)| {
+                (
+                    self.hosts.remote_waiting.owner_for(&self.machines, route),
+                    target,
+                )
+            });
         let at = all
             .iter()
             .position(|(_, key, next)| match (next, &remote_current) {
-                (Next::There(index, card, _), Some((owner, terminal))) => {
+                (Next::There(index, card, _), Some((owner, terminal))) if !reading_history => {
                     *owner == Some(*index) && terminal == &card.id
+                }
+                (Next::Saved(index, id), Some((owner, session))) if reading_history => {
+                    *owner == Some(*index) && session == id
                 }
                 (_, Some(_)) => false,
                 (_, None) => Some(key) == current.as_ref(),
@@ -344,6 +364,10 @@ impl Workbench {
             Next::There(index, card, name) => {
                 self.reveal_machine(Some(index), Some(&card.space));
                 self.open_remote_peek(index, *card, &name, window, cx);
+            }
+            Next::Saved(index, id) => {
+                self.reveal_machine(Some(index), None);
+                self.open_remote_board_session(index, &id, window, cx);
             }
         }
         self.note_landed();

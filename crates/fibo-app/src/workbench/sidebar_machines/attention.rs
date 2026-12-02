@@ -58,13 +58,19 @@ impl RemoteWaiting {
         let (mut count, mut asks, mut failed) = (0, false, false);
         for &route in &routes {
             let view = machines[route].view.lock().unwrap();
-            for card in view
+            let live = view
                 .terminals
                 .iter()
                 .filter(|c| c.needs_you && listed_card(c))
-            {
+                .map(|c| c.status.as_deref().and_then(Status::from_key));
+            let history = view
+                .board_history
+                .iter()
+                .filter(|s| s.needs_you)
+                .map(|s| Some(s.status));
+            for status in live.chain(history) {
                 count += 1;
-                match card.status.as_deref().and_then(Status::from_key) {
+                match status {
                     Some(Status::Waiting) => asks = true,
                     Some(Status::Error) => failed = true,
                     _ => {}
@@ -153,6 +159,33 @@ mod tests {
             [0, 1, 2],
             "the alias reached a different host"
         );
+    }
+
+    #[test]
+    fn a_recorded_session_counts_once_on_the_attended_alias() {
+        let machines = [
+            route("ssh", Some(("same", 1)), Status::Waiting),
+            route("relay", Some(("same", 2)), Status::Review),
+        ];
+        let history = crate::machines::BoardSession {
+            id: "exited-session".into(),
+            title: "needs a decision".into(),
+            agent: fibo_core::agent::Agent::Codex,
+            status: Status::Error,
+            column: fibo_core::status_group::Column::Needs,
+            at: 1,
+            needs_you: true,
+            seen: fibo_core::model::SeenSession {
+                outcome: fibo_core::model::Outcome::Open,
+                turn: "one".into(),
+            },
+        };
+        for machine in &machines {
+            machine.view.lock().unwrap().board_history = vec![history.clone()].into();
+        }
+        let waiting = RemoteWaiting::from_machines(&machines);
+        assert_eq!(waiting.routes, [1]);
+        assert_eq!(waiting.wants, (2, false, true));
     }
 
     #[test]

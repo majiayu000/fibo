@@ -371,7 +371,7 @@ impl Workbench {
     }
     /// An ended card opens its transcript on its machine's board, just as a local
     /// card opens the drawer. Only the drawer's explicit continue action resumes it.
-    fn open_remote_board_session(
+    pub(in crate::workbench) fn open_remote_board_session(
         &mut self,
         index: usize,
         id: &str,
@@ -394,6 +394,7 @@ impl Workbench {
             true
         });
         if showed {
+            self.close_peek(cx);
             self.show_host(host, None, window, cx);
         }
     }

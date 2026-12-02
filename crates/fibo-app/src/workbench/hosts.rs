@@ -327,7 +327,7 @@ impl Workbench {
             .map(|instance| (instance.to_owned(), w.workspace.revision));
         let pins = w.workspace.pinned_terminals.clone();
         let mut v = machine.view.lock().unwrap();
-        let waiting_changed = v.link != link || v.terminals != cards || v.snapshot != snapshot;
+        let mut waiting_changed = v.link != link || v.terminals != cards || v.snapshot != snapshot;
         let mut changed = waiting_changed || v.spaces != spaces || v.pins != pins;
         // Board history reuses the workspace revision and the current second, including
         // timed outcomes. Other sidebar rows can clone View without copying these cards.
@@ -336,6 +336,7 @@ impl Workbench {
             v.board_history_at = now;
             if v.board_history.as_ref() != history.as_slice() {
                 v.board_history = history.into();
+                waiting_changed = true;
                 changed = true;
             }
         }
@@ -449,6 +450,18 @@ impl Workbench {
         self.machines
             .iter()
             .position(|m| m.view.lock().unwrap().spec.host == host)
+    }
+    pub(super) fn front_remote_history(&self, cx: &gpui::App) -> Option<(usize, String)> {
+        if self.peek.is_some() {
+            return None;
+        }
+        let route = self.front_remote_route()?;
+        let active = self.hosted_view()?;
+        let view = active.read(cx);
+        if !view.nav.overview {
+            return None;
+        }
+        Some((route, view.overview.drawer.clone()?))
     }
     pub(super) fn front_remote_terminal(&self, cx: &gpui::App) -> Option<(usize, String)> {
         let route = self.front_remote_route()?;
