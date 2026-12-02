@@ -1,8 +1,8 @@
 // Pairing: scan the QR code the computer shows, or paste its link. Scanning it with the
 // phone's own camera opens this screen too, since the app owns the `mooring://` scheme.
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { tr } from '@/i18n';
 import { pair } from '@/remote/hub';
@@ -30,6 +30,11 @@ export default function Pair() {
   };
   const [busy, setBusy] = useState(false);
   const done = useRef(false);
+  const visit = useRef<symbol | null>(null);
+  useFocusEffect(useCallback(() => {
+    visit.current = Symbol();
+    return () => { visit.current = null; };
+  }, []));
   // A scanned or opened link waits here until the person says yes (plan stage 4): a
   // link someone else sent never pairs this phone on its own.
   const [candidate, setCandidate] = useState<Link | null>(null);
@@ -46,16 +51,21 @@ export default function Pair() {
   }
 
   async function confirm(link: Link) {
-    if (done.current || busy) return;
+    const started = visit.current;
+    if (done.current || busy || !started) return;
     done.current = true;
     setBusy(true);
     try {
       await pair(link);
-      router.dismissTo('/');
+      if (visit.current === started) router.dismissTo('/');
+      else {
+        done.current = false;
+        setCandidate(null);
+      }
     } catch (e) {
       done.current = false;
       setCandidate(null);
-      fail(e, (reason) => tr('没配上：{reason}', { reason }));
+      if (visit.current === started) fail(e, (reason) => tr('没配上：{reason}', { reason }));
     } finally {
       setBusy(false);
     }
