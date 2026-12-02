@@ -56,6 +56,60 @@ pub(super) fn start(
         let column = |cx: &mut gpui::AsyncApp| {
             handle.update(cx, |v, _, cx| v.visual_column(cx)).unwrap()
         };
+        if std::env::var_os("MOORING_SEEN_VISIBILITY_EVIDENCE").is_some() {
+            use fibo_core::protocol::{rpc, Reply, Request};
+            use std::io::Write as _;
+            for _ in 0..80 {
+                if handle.update(cx, |v, _, _| v.visual_reached("me@far")).unwrap() {
+                    break;
+                }
+                wait(250).await;
+            }
+            handle.update(cx, |v, window, cx| v.visual_show_host("me@far", Some("s"), window, cx)).unwrap();
+            wait(400).await;
+            let remote = handle.update(cx, |v, _, _| v.visual_hosted().unwrap().downgrade()).unwrap();
+            shoot("remote-open.png", cx);
+
+            let fixture = directory.parent().unwrap();
+            let local = fixture.join("rt/workbench.sock");
+            let read = || {
+                let Reply::Workspace(w) = rpc(&local, &Request::Workspace).unwrap() else {
+                    panic!("missing local workspace");
+                };
+                let session = w.agent_sessions.iter().find(|s| s.cli_session_id == "here-codex").unwrap();
+                (w.current_turn(&session.id).map(str::to_owned), w.turn_seen(&session.id))
+            };
+            let first = read().0;
+            let now = fibo_core::content::now();
+            let mut transcript = std::fs::OpenOptions::new().append(true)
+                .open(fixture.join("home/.codex/sessions/here-codex.jsonl")).unwrap();
+            for (kind, payload) in [
+                ("event_msg", serde_json::json!({"type":"user_message","message":"Finishes while away"})),
+                ("event_msg", serde_json::json!({"type":"task_started","turn_id":"while-away"})),
+                ("event_msg", serde_json::json!({"type":"task_complete","last_agent_message":"Ready to review"})),
+            ] {
+                writeln!(transcript, "{}", serde_json::json!({"timestamp":now,"type":kind,"payload":payload})).unwrap();
+            }
+            drop(transcript);
+            for _ in 0..40 {
+                if read().0 != first { break; }
+                wait(200).await;
+            }
+            wait(1000).await;
+            let (turn, hidden_seen) = read();
+            assert_ne!(turn, first, "the local host did not finish a different turn");
+            assert!(!hidden_seen, "the hidden local pane reported a turn as seen");
+            let _ = remote.update(cx, |v, cx| v.visual_go_home(cx));
+            for _ in 0..40 {
+                if read().1 { break; }
+                wait(200).await;
+            }
+            assert!(read().1, "returning to the local pane did not report the turn");
+            shoot("local-return.png", cx);
+            eprintln!("seen visibility PASS: hidden=false, returned=true");
+            cx.update(|cx| cx.quit());
+            return;
+        }
         if std::env::var_os("MOORING_QUIET_RESUME_EVIDENCE").is_some() {
             assert!(handle.update(cx, |v, _, _| v.visual_machine_quiet(0)).unwrap());
             assert_eq!(column(cx).0, 0, "a saved quiet machine started listing before it was resumed");

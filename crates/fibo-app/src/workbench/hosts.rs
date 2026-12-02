@@ -471,7 +471,9 @@ impl Workbench {
     }
     /// 「← 本机」: this window's own workbench again.
     pub(super) fn show_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.put_away(cx);
+        if self.put_away(cx) {
+            self.track_seen(cx);
+        }
         self.nav.pending_focus = true;
         window.refresh();
         cx.notify();

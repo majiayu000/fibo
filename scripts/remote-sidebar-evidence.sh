@@ -104,6 +104,15 @@ PYTHON
   pkill -f "fake-forward-$R" 2>/dev/null
   exit "$status"
 fi
+if [ "${MOORING_SEEN_VISIBILITY_EVIDENCE:-}" = 1 ]; then
+  PATH=$R/bin:$PATH HOME=$R/home CLAUDE_CONFIG_DIR=$R/claude CODEX_HOME=$R/home/.codex MOORING_REMOTE_SIDEBAR_EVIDENCE=1 \
+    perl -e 'alarm 55; exec @ARGV' "$REPO/target/debug/fibo-app" --runtime "$R/rt" --visual-evidence "$R/shots" > "$R/seen.log" 2>&1
+  status=$?
+  cat "$R/seen.log"
+  kill "$FAR" "$HERE" 2>/dev/null
+  pkill -f "fake-forward-$R" 2>/dev/null
+  exit "$status"
+fi
 # About forty screenshots, each read back from the GPU: minutes on a busy machine.
 PATH=$R/bin:$PATH HOME=$R/home CLAUDE_CONFIG_DIR=$R/claude CODEX_HOME=$R/home/.codex MOORING_REMOTE_SIDEBAR_EVIDENCE=1 MOORING_FAR_PID=$FAR \
   perl -e 'alarm 600; exec @ARGV' $REPO/target/debug/fibo-app --runtime $R/rt --visual-evidence $R/shots > $R/app.log 2>&1
