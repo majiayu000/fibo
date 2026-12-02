@@ -86,6 +86,11 @@ pub(super) fn open(socket: &Path, request: &Value, client: Option<&str>) -> io::
     // Running already: never a second copy of it. The resend of this very open is not that.
     if let Some(live) = session.and_then(|s| status::live_terminal(&w, s)) {
         if live.id != terminal {
+            if prompt.is_some() || !pictures.is_empty() {
+                return Err(io::Error::other(t!(
+                    "这段对话已打开，本次内容未发送，请到原画面发送"
+                )));
+            }
             let tab = w.terminal_tab(&live.id).map(|t| t.id.clone());
             return Ok(json!({ "terminal": live.id, "tab": tab, "existing": true }));
         }

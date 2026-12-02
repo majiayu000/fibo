@@ -380,6 +380,7 @@
 "prompt 要和 agent 一起" = "prompt requires agent"
 "这段对话找不到了" = "This conversation could not be found"
 "这段对话已在运行或正在恢复，请打开原来的画面" = "This conversation is already running or resuming. Open its existing pane."
+"这段对话已打开，本次内容未发送，请到原画面发送" = "This conversation is already open. Send this message in its existing pane."
 "这个空间已经不在了" = "This space no longer exists"
 "那台电脑还没有空间" = "That computer has no spaces yet"
 "这段对话的目录已经不在了" = "This conversation's directory no longer exists"

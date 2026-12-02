@@ -199,6 +199,13 @@ fn a_resume_owns_its_conversation_before_the_cli_binds() {
     let select = a.ok(request("already-bound", &first.id));
     assert_eq!(select["terminal"], "first-history");
     assert_eq!(select["existing"], true);
+    let mut text = request("bound-words", &first.id);
+    text["prompt"] = json!("new words");
+    assert!(a.error(text).contains("本次内容未发送"));
+    let image = a.ok(json!({ "op": "image", "data": "iVBORw0KGgo=" }));
+    let mut image_only = request("bound-image", &first.id);
+    image_only["images"] = json!([image["path"]]);
+    assert!(a.error(image_only).contains("本次内容未发送"));
     assert!(h.call(desk("stale-desktop", &first)).is_err());
     stop("first-history");
 
