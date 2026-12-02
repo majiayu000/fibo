@@ -21,7 +21,7 @@ fn lifted_schemes_keep_the_dark_sidebar_ladder_on_their_own_colors() {
         assert_eq!(restate(Scheme::Dark.fg()), scheme.fg());
         // The sidebar's grays keep their order from ground to bright text.
         let ladder = [
-            0x0c0c0f, 0x121216, 0x1c1c21, 0x45454d, 0x7e7e87, 0xc9c9cf, 0xececee,
+            0x0c0c0f, 0x121216, 0x1c1c21, 0x64646c, 0x7e7e87, 0xc9c9cf, 0xececee,
         ];
         for pair in ladder.windows(2) {
             assert!(
@@ -95,6 +95,32 @@ fn light_scheme_meets_contrast_floors() {
         let (dot, ink, _) = status_colors_in(group, &p);
         assert!(contrast(dot, p.pane) >= 3., "{} dot", group.label());
         assert!(contrast(ink, p.pane) >= 4.5, "{} ink", group.label());
+    }
+}
+
+/// Dark meets them too (#612): text 4.5:1 on every surface it sits on, a picked ⌘P row
+/// the brightest, with secondary still a step above muted; a stopped session's ring 3:1
+/// on the column and on a picked row.
+#[test]
+fn dark_scheme_meets_contrast_floors() {
+    use super::{Palette, contrast};
+    let p = Palette::of_scheme(Scheme::Dark);
+    for (surface, ground) in [
+        ("pane", p.pane),
+        ("popover", p.popover),
+        ("raised", p.raised),
+        ("chip", p.chip),
+        ("button_hover", p.button_hover),
+        ("palette_row", p.palette_row),
+    ] {
+        for (name, text) in [("secondary", p.secondary), ("muted", p.muted)] {
+            assert!(contrast(text, ground) >= 4.5, "{name} on {surface}");
+        }
+    }
+    assert!(contrast(p.secondary, p.pane) > contrast(p.muted, p.pane));
+    for (surface, ground) in [("column", p.sidebar_bg), ("picked row", p.sidebar_selected)] {
+        let ring = contrast(p.sidebar_idle, ground);
+        assert!(ring >= 3., "stopped ring on the {surface}");
     }
 }
 
