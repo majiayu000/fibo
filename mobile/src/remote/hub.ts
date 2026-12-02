@@ -140,6 +140,7 @@ export function stage(links: Link[], d: Dial) {
   remotes.clear();
   beats.clear();
   dialing.clear();
+  pairingAttempts.clear();
   flights.clear();
   shelved.clear();
   for (const id of [...retry.keys()]) stopRetry(id);
@@ -155,6 +156,8 @@ const remotes = new Map<string, Remote>();
 const retry = new Map<string, { delay: number; timer?: ReturnType<typeof setTimeout> }>();
 /** The dial in flight for a machine: one at a time, and one that is no longer wanted closes. */
 const dialing = new Map<string, symbol>();
+// A newer confirmation for this host replaces an attempt still proving its link.
+const pairingAttempts = new Map<string, symbol>();
 
 /** Stops any waiting retry, and starts the backoff over. */
 function stopRetry(id: string) {
@@ -474,30 +477,40 @@ export async function start() {
 }
 
 /** Pairs with `link`: kept only once its machine answered this phone's handshake. */
-export async function pair(link: Link) {
-  const probe = await dial(link);
-  probe.close();
-  await saveMachine(link);
+export async function pair(link: Link): Promise<boolean> {
   const id = machineId(link);
-  const previous = get(id);
-  const old = remotes.get(id);
-  remotes.delete(id);
-  old?.close();
-  dialing.delete(id);
-  stopRetry(id);
-  shelved.delete(id);
-  // It is still the same computer, but a heartbeat belongs to the pairing that measured it.
-  const clearedHeartbeat = previous?.link.device !== link.device && beats.delete(id);
-  const fresh: Machine = { id, link, name: link.name, status: 'offline', ops: [], cards: [], spaces: {} };
-  state = {
-    ...state,
-    machines: previous
-      ? state.machines.map((m) => (m.id === id ? fresh : m))
-      : [...state.machines, fresh],
-  };
-  if (clearedHeartbeat) beatListeners.forEach((l) => l());
-  listeners.forEach((l) => l());
-  await connect(id);
+  const attempt = Symbol();
+  pairingAttempts.set(id, attempt);
+  try {
+    const probe = await dial(link);
+    probe.close();
+    if (pairingAttempts.get(id) !== attempt) return false;
+    // A verified attempt already saving completes in storage order. A later
+    // verified attempt can then replace it without splitting live and saved state.
+    await saveMachine(link);
+    const previous = get(id);
+    const old = remotes.get(id);
+    remotes.delete(id);
+    old?.close();
+    dialing.delete(id);
+    stopRetry(id);
+    shelved.delete(id);
+    // It is still the same computer, but a heartbeat belongs to the pairing that measured it.
+    const clearedHeartbeat = previous?.link.device !== link.device && beats.delete(id);
+    const fresh: Machine = { id, link, name: link.name, status: 'offline', ops: [], cards: [], spaces: {} };
+    state = {
+      ...state,
+      machines: previous
+        ? state.machines.map((m) => (m.id === id ? fresh : m))
+        : [...state.machines, fresh],
+    };
+    if (clearedHeartbeat) beatListeners.forEach((l) => l());
+    listeners.forEach((l) => l());
+    await connect(id);
+    return true;
+  } finally {
+    if (pairingAttempts.get(id) === attempt) pairingAttempts.delete(id);
+  }
 }
 
 export async function forget(id: string) {

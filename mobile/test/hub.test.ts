@@ -277,6 +277,25 @@ test('pairing again mid-dial drops that dial and dials the new link', async () =
 });
 
 
+test('an earlier pairing handshake cannot overwrite a newer confirmed device', async () => {
+  const id = 'pair-order';
+  const previous = dials.length;
+  const first = hub.pair(linkFor(id, 'old-device'));
+  const secondLink = linkFor(id, 'new-device');
+  const second = hub.pair(secondLink);
+  answer(previous + 1);
+  await settle();
+  const current = answer(previous + 2);
+  expect(await second).toBe(true);
+  const superseded = answer(previous);
+  expect(await first).toBe(false);
+  expect(superseded.closed).toBe(true);
+  expect(saved.filter(link => link.machine === id)).toEqual([secondLink]);
+  expect(hub.remote(id)).toBe(current as any);
+  expect(hub.getMachine(id)?.link.device).toBe('new-device');
+  await hub.forget(id);
+});
+
 test('failed unpairing keeps the usable connection and a successful retry removes it', async () => {
   const socket = await paired(linkFor('forget-fails'));
   forgetFailure = true;

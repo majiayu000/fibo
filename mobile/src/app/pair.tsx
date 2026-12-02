@@ -56,8 +56,8 @@ export default function Pair() {
     done.current = true;
     setBusy(true);
     try {
-      await pair(link);
-      if (visit.current === started) router.dismissTo('/');
+      const paired = await pair(link);
+      if (paired && visit.current === started) router.dismissTo('/');
       else {
         done.current = false;
         setCandidate(null);
