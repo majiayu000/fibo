@@ -223,7 +223,7 @@ export default function NewTask() {
           <Label>{tr('目录')}</Label>
           <Pressable
             disabled={!m}
-            onPress={() => m && router.push({ pathname: '/dirs', params: { machine: m.id, ...(cwd && { at: cwd }) } })}
+            onPress={() => m && router.push({ pathname: '/dirs', params: { machine: m.id, ...(cwd && { at: cwd, device: m.link.device }) } })}
             style={[s.sel, { height: 56, backgroundColor: t.card, borderColor: t.line }]}
           >
             <Icon name="folder" size={20} color={t.dim} />
