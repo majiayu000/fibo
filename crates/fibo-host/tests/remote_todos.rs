@@ -68,7 +68,13 @@ fn list_carries_every_unfinished_todo_with_its_state_words_and_progress() {
     );
     // No session runs it but it has progress: 有进展, not 未开始.
     assert_eq!(t["state"], "noted");
-    assert_eq!(t["outcome_seen"], "Open");
+    assert!(t.get("outcome_seen").is_none());
+    for role in ["view", "answer"] {
+        let mut lesser = Remote::open(&h, Some(role), &[]);
+        assert!(lesser.ok(json!({ "op": "cards" }))["todos"][0]
+            .get("outcome_seen")
+            .is_none());
+    }
     assert_eq!(
         t["state_label"],
         fibo_core::status::TaskState::Noted.label()
@@ -173,7 +179,11 @@ fn a_phone_notes_closes_and_reopens_a_todo_and_only_with_full_control() {
         until: fibo_core::time::now() + 3600,
     };
     desktop(reminder.clone());
-    assert_eq!(listed(&mut r), json!([]), "a sleeping todo is absent from the board");
+    assert_eq!(
+        listed(&mut r),
+        json!([]),
+        "a sleeping todo is absent from the board"
+    );
     let exact = json!(reminder);
     r.ok(json!({ "op": "todooutcome", "task": id, "outcome": "Completed", "seen": exact }));
     r.ok(json!({ "op": "todooutcome", "task": id, "outcome": exact, "seen": "Completed" }));

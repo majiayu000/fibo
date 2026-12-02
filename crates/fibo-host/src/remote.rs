@@ -185,9 +185,8 @@ pub fn serve(
             for (id, request, client) in jobs {
                 let op = request["op"].as_str().unwrap_or_default();
                 let result = match op {
-                    "cards" => {
-                        full_list(&socket).map(|full| listed.reply(full, request["since"].as_u64()))
-                    }
+                    "cards" => full_list(&socket, access.role)
+                        .map(|full| listed.reply(full, request["since"].as_u64())),
                     _ => unary(&socket, &request, client.as_deref(), access.role),
                 };
                 if devices::acts(op) {
@@ -422,7 +421,7 @@ fn follow_plugins(revision: u64) {
     }
 }
 /// The whole of `list`, read from the host.
-fn full_list(socket: &Path) -> io::Result<Value> {
+fn full_list(socket: &Path, role: Role) -> io::Result<Value> {
     let w = held::workspace(socket)?;
     // Which terminals run an Agent no conversation is tied to; without it they still
     // list, as shells.
@@ -434,12 +433,12 @@ fn full_list(socket: &Path) -> io::Result<Value> {
         }
         _ => Default::default(),
     };
-    list::list(&w, &seen, socket)
+    list::list(&w, &seen, socket, role)
 }
 fn unary(socket: &Path, request: &Value, client: Option<&str>, role: Role) -> io::Result<Value> {
     let terminal = || text(request, "terminal").map(str::to_owned);
     match request["op"].as_str().unwrap_or_default() {
-        "list" => full_list(socket),
+        "list" => full_list(socket, role),
         "read" => {
             let lines = request["lines"].as_u64().unwrap_or(50).clamp(1, 2000) as usize;
             match rpc(
