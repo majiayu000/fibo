@@ -93,6 +93,8 @@ printf '\033]7501;state=working:app=deploy:progress=30\033\\'
 
 Inside a Fibo terminal, an agent can read and drive the others with the `fibo` command. `fibo run` starts another agent with a task; each turn it ends comes back into the caller's input as a `<fibo from=…>` report, so nobody polls.
 
+Automatic delivery goes only to the original parent terminal and conversation. Queued reports can continue when a live host takeover preserves both. Resuming after a cold restart opens a new terminal. Check the child conversation’s history for any replies already written to its log.
+
 ```sh
 fibo list
 fibo run codex "review the diff on this branch and list real bugs only"
