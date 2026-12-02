@@ -1,5 +1,4 @@
-import { getMachine, remote, supports } from './hub';
-import { named } from './named';
+import { getMachine, remote, supports, write } from './hub';
 
 export type ControlTarget = { session: string; turn: string };
 
@@ -14,5 +13,5 @@ export function writeAgentControl(
   fields: ControlTarget & { terminal: string } & Record<string, unknown>,
 ) {
   // An older host would ignore the target fields. Check its hello on every retry.
-  return named(() => controlRemote(machine) ?? undefined, op, fields);
+  return write(machine, op, fields, { capability: 'agentcontrol' });
 }
