@@ -383,7 +383,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     }
     if (previous?.scope === waitScope) previous.text = null;
     const to = draftSession;
-    if (!to) {
+    if (!to || !device) {
       showActionNotice(tr('尚未识别对话，暂时不能发送'));
       return false;
     }
@@ -394,7 +394,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     if (!online) {
       // Queued only once it is saved; otherwise the words stay in the box.
       try {
-        await enqueue({ machine, terminal, session: to, text });
+        await enqueue({ machine, terminal, session: to, text, device });
         showActionNotice('');
         return true;
       } catch {

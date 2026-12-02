@@ -55,8 +55,7 @@ async function run() {
   try {
     await hub.start();
     await Bun.sleep(15);
-    const queued = await outbox.enqueue({ machine: first.machine, terminal: 'pane', session: 'session', text: 'saved text' });
-    const owner = await outbox.bindWriteDevice(queued.id, first.device);
+    const queued = await outbox.enqueue({ machine: first.machine, terminal: 'pane', session: 'session', text: 'saved text', device: first.device });
     const original = hub.write(first.machine, 'send', { terminal: 'pane', text: 'ordinary input', request: 'same-id' })
       .then(() => false, () => true);
     await sent.promise;
@@ -69,7 +68,7 @@ async function run() {
     const unsupported = await hub.write(first.machine, 'stop', { request: 'unsupported' }, { capability: 'agentcontrol' })
       .then(() => false, () => true);
     await hub.write(first.machine, 'send', { request: 'new-action' });
-    console.log(JSON.stringify({ first: owner, reloaded, refused, savedRefused, unsupported, deliveries }));
+    console.log(JSON.stringify({ first: queued.device, reloaded, refused, savedRefused, unsupported, deliveries }));
   } finally {
     hub.remote(first.machine)?.close();
   }
