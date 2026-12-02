@@ -92,11 +92,11 @@ struct Host {
     input_probes: std::collections::HashSet<String>,
     /// The CLIs this host started resuming a conversation, by pid: one that exits untied ends
     /// its terminal's start (`launch_probe::cli_exited`).
-    started_clis: HashMap<u32, String>,
+    started_clis: HashMap<u32, launch_probe::StartedCli>,
     deadlines: Option<SyncSender<()>>,
     /// Reaped or drained terminals whose latest exit state could not be written.
     pending_terminal_exits: std::collections::HashSet<String>,
-    pending_agent_exits: std::collections::HashSet<String>,
+    pending_agent_exits: agent_exit::PendingExits,
     /// This host behind its lock, for work started from inside a commit.
     myself: std::sync::Weak<Mutex<Host>>,
     /// Terminal -> what its last quiet screen showed: the question and the rule that read

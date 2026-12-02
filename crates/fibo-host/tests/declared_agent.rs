@@ -513,23 +513,43 @@ fn a_resume_start_ends_with_the_cli_it_started() {
             .any(|s| s.cli_session_id == "fake-old")
     });
     let quit = h.root.join("quit");
+    let pid_file = h.root.join("resume-cli-pid");
     h.run_resuming(
         "resumed",
         &format!(
-            "while [ ! -e {} ]; do sleep 0.05; done",
+            "printf '%s' $$ > {}; while [ ! -e {} ]; do sleep 0.05; done",
+            shell_quote(&pid_file.to_string_lossy()),
             shell_quote(&quit.to_string_lossy())
         ),
         "fake-old",
         Some(AgentStart::resuming(Agent::from_key("fake"), "fake-old")),
     )
     .unwrap();
+    h.wait("the resume fixture did not publish its pid", |_| {
+        fs::read_to_string(&pid_file).is_ok_and(|pid| pid.parse::<u32>().is_ok())
+    });
     h.wait("the host never found the CLI it started", |h| {
         h.recognition().terminal_agents.contains_key("resumed")
     });
     assert!(h.workspace().agent_starts.contains_key("resumed"));
+    let pid: u32 = fs::read_to_string(pid_file).unwrap().parse().unwrap();
+    eprintln!(
+        "original resume CLI {pid} argv: {:?}",
+        fibo_platform::inspect::argv(pid)
+    );
     fs::write(&quit, "").unwrap();
+    let exit_seen = std::cell::Cell::new(false);
     h.wait("the start outlived the CLI it started", |h| {
-        !h.workspace().agent_starts.contains_key("resumed")
+        let w = h.workspace();
+        let start = w.agent_starts.get("resumed");
+        if !exit_seen.get() && !fibo_platform::process::exists(pid as i32) {
+            exit_seen.set(true);
+            eprintln!(
+                "original resume CLI {pid} has exited; persisted start: {start:?}; recognized CLI: {:?}",
+                h.recognition().terminal_agents.get("resumed")
+            );
+        }
+        start.is_none()
     });
     let w = h.workspace();
     assert!(w.current_agent("resumed").is_none());

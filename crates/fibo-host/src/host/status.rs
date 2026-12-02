@@ -148,7 +148,11 @@ pub(super) fn refresh_agents(
     for (pid, terminal) in
         crate::recognition::launched::resume(&mut next, transcripts, &processes, &live)
     {
-        host.started_clis.insert(pid, terminal);
+        if let Some(start) = host.workspace.agent_starts.get(&terminal).cloned() {
+            host.started_clis
+                .entry(pid)
+                .or_insert(super::launch_probe::StartedCli { terminal, start });
+        }
     }
     crate::recognition::record_launch(&mut next, &processes);
     if next.agent_sessions != host.workspace.agent_sessions

@@ -183,6 +183,7 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
         // The new host takes live terminals. Settle known failed exit writes before
         // accepting a handoff that would otherwise leave them behind with this host.
         retry_terminal_exits(&mut host)?;
+        host.retry_agent_exits()?;
         let mut held = vec![];
         let mut paused = vec![];
         let mut pending = None;

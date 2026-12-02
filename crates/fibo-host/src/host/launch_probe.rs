@@ -23,6 +23,12 @@ const INPUT_FOR: Duration = Duration::from_secs(120);
 /// The least time between two process looks while its input shows but nothing tied it.
 const TIE_EVERY: Duration = Duration::from_secs(2);
 
+#[derive(PartialEq, Eq)]
+pub(super) struct StartedCli {
+    pub(super) terminal: String,
+    pub(super) start: AgentStart,
+}
+
 /// Looks until the terminal runs a conversation, or its Agent is seen there (its log will
 /// tie it from then on), or it ends; at most `LOOKS.len()` times. An Agent resuming a
 /// conversation is tied once it shows its input, which nothing announces either: its
@@ -138,23 +144,21 @@ pub(super) fn input_shown(live: &Live, agent: Agent) -> io::Result<bool> {
 /// tied nothing, its start is over. A CLI started there later by hand resumes nothing the
 /// host knows of.
 pub(super) fn cli_exited(host: &mut Host, pid: u32) -> io::Result<()> {
-    let Some(terminal) = host.started_clis.remove(&pid) else {
+    let Some(ended) = host.started_clis.remove(&pid) else {
         return Ok(());
     };
-    if host.started_clis.values().any(|t| *t == terminal) {
+    if host.started_clis.values().any(|other| *other == ended) {
         return Ok(());
     }
-    finish_waiting(host, &terminal)
+    host.launch_attempt_exited(&ended.terminal, &ended.start)
 }
 
 /// The shell's launch exit also covers a CLI that failed before process observation.
 pub(super) fn finish_waiting(host: &mut Host, terminal: &str) -> io::Result<()> {
-    if !waiting(host, terminal) {
+    let Some(start) = host.workspace.agent_starts.get(terminal).cloned() else {
         return Ok(());
-    }
-    let mut next = host.workspace.clone();
-    next.agent_starts.remove(terminal);
-    host.commit(next)
+    };
+    host.launch_attempt_exited(terminal, &start)
 }
 
 /// `Request::HandingOver`: `fibo run` types its task into `terminal` now, so that is the
@@ -176,6 +180,8 @@ pub(super) fn handing_over(shared: &Shared, terminal: &str, start: AgentStart) -
         next.agent_starts
             .insert(terminal.to_owned(), AgentStart { at, ..start });
         host.commit(next)?;
+        // Even a same-second repeat of the same start supersedes the old exit.
+        host.forget_launch_exit(terminal);
     }
     look_for_started(shared, terminal);
     Ok(())
