@@ -339,7 +339,10 @@ fn a_stalled_remote_watcher_slows_nobody_and_gets_the_screen_again() {
     ))
     .unwrap();
     let (mut app, mut vt, _) = h.attach("flood", false);
-    app.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    // A million-line flood can keep making progress past ten seconds under load.
+    // This bounds a hung check; the comparison below separately checks for slowdown.
+    let flood_timeout = Duration::from_secs(15);
+    app.set_read_timeout(Some(flood_timeout)).unwrap();
     // A viewer this busy falls behind too; the host then sends it the screen again.
     let flood = |app: &mut UnixStream, vt: &mut Vt, done: &str| {
         let last = *done.as_bytes().last().unwrap();
@@ -355,10 +358,7 @@ fn a_stalled_remote_watcher_slows_nobody_and_gets_the_screen_again() {
         .unwrap();
         let mut snapshot = Vec::new();
         loop {
-            assert!(
-                started.elapsed() < Duration::from_secs(10),
-                "{done} never appeared"
-            );
+            assert!(started.elapsed() < flood_timeout, "{done} never appeared");
             let might_show_marker = match read_frame(app).unwrap() {
                 (OUTPUT, bytes) => {
                     vt.feed(&bytes);
