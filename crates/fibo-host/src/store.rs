@@ -5,6 +5,7 @@ mod archive;
 mod requests;
 mod starts;
 
+pub(crate) use requests::AppliedRequest;
 pub struct Store(Connection);
 fn db_error(error: impl std::error::Error + Send + Sync + 'static) -> io::Error {
     io::Error::other(error)
@@ -414,11 +415,11 @@ impl Store {
         &mut self,
         before: &Workspace,
         w: &Workspace,
-        applied: Option<&fibo_core::protocol::RequestId>,
+        applied: Option<AppliedRequest<'_>>,
     ) -> io::Result<()> {
         let tx = self.0.transaction().map_err(db_error)?;
         if let Some(request) = applied {
-            requests::record(&tx, request, None)?;
+            requests::record_applied(&tx, request)?;
         }
         if before.settings != w.settings {
             tx.execute("UPDATE app_settings SET notifications=?1,stale_days=?2,away_minutes=?3,default_agent=?4 WHERE id=1",params![w.settings.notifications,w.settings.stale_days,w.settings.away_minutes,enum_name(&w.settings.default_agent)?]).map_err(db_error)?;

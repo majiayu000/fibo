@@ -1,6 +1,7 @@
 //! `Request::Edit`: one change to the workspace, and what a resend of it gets.
 use super::*;
-use fibo_core::protocol::RequestId;
+use crate::store::AppliedRequest;
+use fibo_core::{model::Space, protocol::RequestId};
 
 /// Each edit names the objects it changes and, where it depends on what its sender saw,
 /// says so itself (`Edit::SetOutcome`'s `seen`); the workspace revision moves with every
@@ -23,6 +24,57 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
         host.store.refused(r, &refused)?;
     }
     Err(io::Error::other(refused))
+}
+
+/// Resolves folder reuse and the original request target under the same lock as edits.
+pub(super) fn add_folder_space(
+    shared: &Shared,
+    path: &str,
+    request: Option<RequestId>,
+) -> io::Result<Reply> {
+    let path = std::path::Path::new(path);
+    let is_dir = path.is_dir();
+    let mut host = lock(shared)?;
+    if let Some(request) = &request {
+        if let Some(first) = host.store.settled(request)? {
+            first.map_err(io::Error::other)?;
+            let target = host.store.addspace_target(request)?;
+            let space = target.and_then(|id| host.workspace.spaces.iter().find(|s| s.id == id));
+            return space
+                .cloned()
+                .map(Reply::Space)
+                .ok_or_else(|| io::Error::other(t!("空间不存在")));
+        }
+    }
+    if !is_dir {
+        return Err(io::Error::other(t!("目录不存在")));
+    }
+    let cwd = path.to_string_lossy().trim_end_matches('/').to_owned();
+    if let Some(space) = (host.workspace.spaces.iter())
+        .find(|s| s.cwd.trim_end_matches('/') == cwd)
+        .cloned()
+    {
+        if let Some(request) = &request {
+            host.store.record_existing_space(request, &space.id)?;
+        }
+        return Ok(Reply::Space(space));
+    }
+    let space = Space {
+        id: uuid::Uuid::new_v4().simple().to_string(),
+        name: path
+            .file_name()
+            .map_or_else(|| cwd.clone(), |n| n.to_string_lossy().into_owned()),
+        cwd,
+    };
+    let mut next = host.workspace.clone();
+    next.edit(Edit::AddSpace(space.clone()))
+        .map_err(io::Error::other)?;
+    let applied = request.as_ref().map(|id| AppliedRequest {
+        id,
+        space: Some(&space.id),
+    });
+    host.commit_applying(next, applied)?;
+    Ok(Reply::Space(space))
 }
 
 /// The inner error refuses the edit for good: a resend gets it again. The outer one (the
@@ -87,7 +139,8 @@ fn apply(
         return Ok(Err(e));
     }
     super::last_dir::remember(host, &stopped, &mut next);
-    host.commit_applying(next, request)?;
+    let applied = request.map(|id| AppliedRequest { id, space: None });
+    host.commit_applying(next, applied)?;
     for id in &stopped {
         if let Some(Err(e)) = host.terminals.get(id).map(stop_terminal) {
             eprintln!("stop closed terminal {id}: {e}");

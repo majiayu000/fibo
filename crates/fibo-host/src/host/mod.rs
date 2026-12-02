@@ -684,7 +684,7 @@ impl Host {
     fn commit_applying(
         &mut self,
         mut next: Workspace,
-        applied: Option<&fibo_core::protocol::RequestId>,
+        applied: Option<crate::store::AppliedRequest<'_>>,
     ) -> io::Result<()> {
         next.revision = self.workspace.revision + 1;
         // Whatever tied a terminal to its first conversation, or ended it, ends its start.

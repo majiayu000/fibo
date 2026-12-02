@@ -149,6 +149,7 @@ pub enum Reply {
         build: Build,
     },
     Workspace(Workspace),
+    Space(crate::model::Space),
     /// [`Request::Brief`]'s workspace reply.
     WorkspaceDelta(Box<crate::workspace_delta::Delta>),
     Cwd(String),

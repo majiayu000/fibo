@@ -8,7 +8,16 @@ use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(super) const TABLE: &str = "CREATE TABLE IF NOT EXISTS requests (client TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, error TEXT, PRIMARY KEY(client,id));
-    CREATE INDEX IF NOT EXISTS requests_at ON requests(at);";
+    CREATE INDEX IF NOT EXISTS requests_at ON requests(at);
+    CREATE TABLE IF NOT EXISTS addspace_requests (
+        client TEXT NOT NULL, id TEXT NOT NULL, space_id TEXT NOT NULL,
+        PRIMARY KEY(client,id), FOREIGN KEY(client,id) REFERENCES requests(client,id) ON DELETE CASCADE
+    );";
+
+pub(crate) struct AppliedRequest<'a> {
+    pub id: &'a RequestId,
+    pub space: Option<&'a str>,
+}
 
 /// Stands in the error column while a named act runs: found later, the host stopped in
 /// the middle and cannot tell whether the act happened.
@@ -35,6 +44,30 @@ impl Store {
             Some(e) => Err(e),
         }))
     }
+    /// The original result for `addspace`, even if the directory was moved or reused.
+    pub fn addspace_target(&self, request: &RequestId) -> io::Result<Option<String>> {
+        self.0
+            .query_row(
+                "SELECT space_id FROM addspace_requests WHERE client=?1 AND id=?2",
+                params![request.client, request.id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_error)
+    }
+
+    pub fn record_existing_space(&mut self, id: &RequestId, space: &str) -> io::Result<()> {
+        let tx = self.0.transaction().map_err(db_error)?;
+        record_applied(
+            &tx,
+            AppliedRequest {
+                id,
+                space: Some(space),
+            },
+        )?;
+        tx.commit().map_err(db_error)
+    }
+
     /// Marks a named act as begun, before it touches anything (typing into a terminal).
     pub fn started(&mut self, request: &RequestId) -> io::Result<()> {
         record(&self.0, request, Some(STARTED))
@@ -59,6 +92,18 @@ impl Store {
     }
 }
 
+pub(super) fn record_applied(db: &Connection, request: AppliedRequest<'_>) -> io::Result<()> {
+    record(db, request.id, None)?;
+    if let Some(space) = request.space {
+        db.execute(
+            "INSERT INTO addspace_requests VALUES(?1,?2,?3)",
+            params![request.id.client, request.id.id, space],
+        )
+        .map_err(db_error)?;
+    }
+    Ok(())
+}
+
 /// Records an outcome and forgets those older than a day.
 pub(super) fn record(db: &Connection, request: &RequestId, error: Option<&str>) -> io::Result<()> {
     let now = SystemTime::now()
@@ -79,6 +124,59 @@ pub(super) fn record(db: &Connection, request: &RequestId, error: Option<&str>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn space_targets_survive_reopen_and_expire_with_their_request() {
+        use fibo_core::model::{Edit, Space};
+
+        let root = std::env::temp_dir().join(format!("kl-space-rq-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let (mut store, before) = Store::open(&root).unwrap();
+        let id = |n: &str| RequestId {
+            client: "c".into(),
+            id: n.into(),
+        };
+        let mut next = before.clone();
+        let space = Space {
+            id: "s1".into(),
+            name: "Here".into(),
+            cwd: "/tmp/here".into(),
+        };
+        next.edit(Edit::AddSpace(space.clone())).unwrap();
+        let created = id("created");
+        let receipt = || {
+            Some(AppliedRequest {
+                id: &created,
+                space: Some(&space.id),
+            })
+        };
+        store.0.execute_batch("CREATE TEMP TRIGGER refuse_space BEFORE INSERT ON spaces BEGIN SELECT RAISE(ABORT,'space write failed'); END;").unwrap();
+        assert!(store.save_applying(&before, &next, receipt()).is_err());
+        assert!(store.settled(&created).unwrap().is_none());
+        assert!(store.addspace_target(&created).unwrap().is_none());
+        store.0.execute_batch("DROP TRIGGER refuse_space;").unwrap();
+        store.save_applying(&before, &next, receipt()).unwrap();
+        store
+            .record_existing_space(&id("matched"), &space.id)
+            .unwrap();
+        drop(store);
+
+        let (mut store, loaded) = Store::open(&root).unwrap();
+        assert_eq!(loaded.spaces, [space]);
+        for request in [id("created"), id("matched")] {
+            assert_eq!(store.settled(&request).unwrap(), Some(Ok(())));
+            assert_eq!(
+                store.addspace_target(&request).unwrap().as_deref(),
+                Some("s1")
+            );
+        }
+        store.0.execute("UPDATE requests SET at=0", []).unwrap();
+        store.applied(&id("other")).unwrap();
+        assert!(store.addspace_target(&id("created")).unwrap().is_none());
+        assert!(store.addspace_target(&id("matched")).unwrap().is_none());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn outcomes_are_kept_a_day_and_then_forgotten() {

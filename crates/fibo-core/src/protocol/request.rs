@@ -95,6 +95,12 @@ pub enum Request {
         request: Option<RequestId>,
         edit: Edit,
     },
+    /// Makes this directory a space or uses the existing one. A named replay looks up
+    /// the original space by ID, including after it moves to another directory.
+    AddFolderSpace {
+        path: String,
+        request: Option<RequestId>,
+    },
     Launch {
         id: String,
         space: String,

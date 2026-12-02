@@ -222,29 +222,17 @@ pub(super) fn open(socket: &Path, request: &Value, client: Option<&str>) -> io::
     Ok(json!({ "terminal": terminal, "tab": tab, "space": space.id }))
 }
 
-/// `addspace`: a folder as a space of its own, named after it. One that already is a space
-/// keeps it, so a resend after a lost reply finds what the first one made.
+/// `addspace`: the host remembers which space it made or matched for this request.
 pub(super) fn add_space(socket: &Path, request: &Value, client: Option<&str>) -> io::Result<Value> {
-    let path = super::dirs::expand(super::text(request, "path")?)?;
-    if !path.is_dir() {
-        return Err(io::Error::other(t!("目录不存在")));
-    }
-    let cwd = path.to_string_lossy().trim_end_matches('/').to_owned();
-    let w = super::held::workspace(socket)?;
-    let space = match (w.spaces.iter()).find(|s| s.cwd.trim_end_matches('/') == cwd) {
-        Some(space) => space.clone(),
-        None => {
-            let space = Space {
-                id: uuid::Uuid::new_v4().simple().to_string(),
-                name: (path.file_name())
-                    .map_or_else(|| cwd.clone(), |n| n.to_string_lossy().into_owned()),
-                cwd,
-            };
-            edit_once(socket, request, client, Edit::AddSpace(space.clone()))?;
-            space
-        }
+    let path = super::dirs::expand(text(request, "path")?)?;
+    let make = Request::AddFolderSpace {
+        path: path.to_string_lossy().into_owned(),
+        request: named_id(client, request),
     };
-    Ok(json!({ "id": space.id, "name": space.name, "cwd": space.cwd }))
+    match rpc(socket, &make)? {
+        Reply::Space(space) => Ok(json!(space)),
+        other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
+    }
 }
 
 /// 先不管 a space, or take it back: the same switch as the window's. Its conversations come

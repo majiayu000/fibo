@@ -69,7 +69,9 @@ impl crate::protocol::RequestId {
 /// it once), or one that only reads.
 pub fn resendable(request: &Request) -> bool {
     match request {
-        Request::Edit { request, .. } => request.is_some(),
+        Request::Edit { request, .. } | Request::AddFolderSpace { request, .. } => {
+            request.is_some()
+        }
         Request::Brief(_, request) | Request::BriefAll(_, request) => resendable(request),
         Request::Launch { .. }
         | Request::Once { .. }
