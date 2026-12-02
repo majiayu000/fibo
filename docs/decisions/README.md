@@ -8,6 +8,7 @@
 
 | 日期 | 决定 | 状态 |
 |---|---|---|
+| 2026-12-02 | [Linux、Windows 检查也是必过项；没改到它们路径的 PR 报跳过](2026-12-02-platform-checks-required.md) | 采用，补充 11-06 main-requires-ci |
 | 2026-12-02 | [日志删了，它在库里的行全清；旧版留下的，host 启动时按同一条规则清](2026-12-02-forget-removed-logs.md) | 采用，做了 #663 两次留给 #607 的清扫 |
 | 2026-11-28 | [手机 App 不再有指纹 / 面容验证](2026-11-28-phone-no-lock.md) | 采用，推翻同日的 phone-no-open-lock |
 | 2026-11-28 | [手机 App 打开时不再验证；锁只管批准命令](2026-11-28-phone-no-open-lock.md) | 被 [同日 phone-no-lock](2026-11-28-phone-no-lock.md) 推翻 |
