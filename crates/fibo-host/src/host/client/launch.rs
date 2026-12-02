@@ -61,6 +61,9 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 }
                 return Ok(Reply::Workspace(host.snapshot()));
             }
+            if let Some(start) = &start {
+                check_resume(&host.workspace, start)?;
+            }
             if id.is_empty()
                 || argv.is_empty()
                 || argv[0].is_empty()
@@ -186,6 +189,36 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         }
         _ => Err(io::Error::other("launch tab requires a launch request")),
     }
+}
+
+/// Both launch paths record the same start under the host lock. Once a terminal
+/// is associated, its running conversation takes over from that start record.
+fn check_resume(workspace: &Workspace, start: &AgentStart) -> io::Result<()> {
+    let Some(resume) = &start.resume else {
+        return Ok(());
+    };
+    let running = workspace.agent_sessions.iter().any(|session| {
+        session.runtime == start.agent
+            && &session.cli_session_id == resume
+            && fibo_core::status::live_terminal(workspace, session).is_some()
+    });
+    let starting = workspace.agent_starts.iter().any(|(id, other)| {
+        other.agent == start.agent
+            && other.resume.as_ref() == Some(resume)
+            && workspace.terminals.iter().any(|terminal| {
+                &terminal.id == id
+                    && matches!(
+                        terminal.state,
+                        ProcessState::Starting | ProcessState::Running
+                    )
+            })
+    });
+    if running || starting {
+        return Err(io::Error::other(t!(
+            "这段对话已在运行或正在恢复，请打开原来的画面"
+        )));
+    }
+    Ok(())
 }
 
 fn place_tab(next: &mut Workspace, tab: fibo_core::model::Tab) -> io::Result<()> {

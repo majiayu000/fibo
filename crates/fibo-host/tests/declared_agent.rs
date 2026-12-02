@@ -99,11 +99,17 @@ impl Host {
     }
     /// `run_cli`, the host told what it starts the CLI with (as a phone's 接着做 tells it).
     fn run_started(&self, id: &str, script: &str, start: Option<AgentStart>) {
-        self.run_resuming(id, script, "", start)
+        self.run_resuming(id, script, "", start).unwrap();
     }
     /// `run_started`, `cli_id` on the CLI's own command line after its script, as the host's
     /// resume command (`fake-cli --resume {id}`) puts it there.
-    fn run_resuming(&self, id: &str, script: &str, cli_id: &str, start: Option<AgentStart>) {
+    fn run_resuming(
+        &self,
+        id: &str,
+        script: &str,
+        cli_id: &str,
+        start: Option<AgentStart>,
+    ) -> io::Result<Reply> {
         let cli = self.root.join("fake-cli");
         if !cli.exists() {
             std::os::unix::fs::symlink("/bin/sh", &cli).unwrap();
@@ -128,7 +134,6 @@ impl Host {
             colors: None,
             start,
         })
-        .unwrap();
     }
     /// Presses Enter in a terminal, which is what prompts a process scan.
     fn enter(&self, id: &str) -> UnixStream {
@@ -448,7 +453,8 @@ fn a_declared_cli_the_host_resumed_binds_once_it_shows_its_input() {
         &script,
         "fake-old",
         Some(AgentStart::resuming(fake, "fake-old")),
-    );
+    )
+    .unwrap();
     // Found as an Agent with no conversation yet, or (wrongly) tied to it already.
     h.wait("the host never found the CLI it started", |h| {
         h.recognition().terminal_agents.contains_key("resumed")
@@ -475,16 +481,18 @@ fn a_declared_cli_the_host_resumed_binds_once_it_shows_its_input() {
         w.current_agent("resumed").unwrap().binding,
         Some(Binding::Screen)
     );
-    // Another terminal started resuming it while it runs there takes nothing, input or not.
-    h.run_resuming(
-        "again",
-        "printf '\\033[?1049hRESUMED'; read -r line",
-        "fake-old",
-        Some(AgentStart::resuming(fake, "fake-old")),
-    );
-    std::thread::sleep(Duration::from_secs(3));
+    // A second managed resume is refused even after the first binds and releases its start.
+    let refused = h
+        .run_resuming(
+            "again",
+            "read -r line",
+            "fake-old",
+            Some(AgentStart::resuming(fake, "fake-old")),
+        )
+        .unwrap_err();
+    assert!(refused.to_string().contains("这段对话已在运行或正在恢复"));
     let w = h.workspace();
-    assert!(w.current_agent("again").is_none());
+    assert!(!w.terminals.iter().any(|t| t.id == "again"));
     assert!(w
         .current_agent("resumed")
         .is_some_and(|s| s.cli_session_id == "fake-old"));
@@ -513,7 +521,8 @@ fn a_resume_start_ends_with_the_cli_it_started() {
         ),
         "fake-old",
         Some(AgentStart::resuming(Agent::from_key("fake"), "fake-old")),
-    );
+    )
+    .unwrap();
     h.wait("the host never found the CLI it started", |h| {
         h.recognition().terminal_agents.contains_key("resumed")
     });
@@ -528,6 +537,14 @@ fn a_resume_start_ends_with_the_cli_it_started() {
         .terminals
         .iter()
         .any(|t| t.id == "resumed" && t.state == ProcessState::Running));
+    h.run_resuming(
+        "retry",
+        "read -r line",
+        "fake-old",
+        Some(AgentStart::resuming(Agent::from_key("fake"), "fake-old")),
+    )
+    .unwrap();
+    assert!(h.workspace().agent_starts.contains_key("retry"));
 }
 
 /// A newer host takes the terminals over while the CLI the older one started resuming a
@@ -558,7 +575,8 @@ fn a_resume_start_handed_over_while_its_cli_loads_binds_once_it_shows_its_input(
         &script,
         "fake-old",
         Some(AgentStart::resuming(Agent::from_key("fake"), "fake-old")),
-    );
+    )
+    .unwrap();
     h.wait("the host never found the CLI it started", |h| {
         h.recognition().terminal_agents.contains_key("resumed")
     });
