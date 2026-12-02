@@ -258,6 +258,64 @@ fn a_phone_notes_closes_and_reopens_a_todo_and_only_with_full_control() {
     r.error(json!({ "op": "todooutcome", "task": "gone", "next_outcome": "Completed", "seen": "Open", "version": version }));
 }
 
+#[test]
+fn a_created_todo_replays_its_receipt_after_its_space_is_removed() {
+    let h = Host::start();
+    let dir = scratch(&h, "removed-space");
+    edit(
+        &h,
+        Edit::AddSpace(Space {
+            id: "removed".into(),
+            name: "Completed project".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+        }),
+    );
+    let mut first = Remote::open(&h, None, &[]);
+    let add = json!({
+        "op": "todoadd",
+        "title": "Check the result",
+        "space": "removed",
+        "request": "record-before-removal",
+    });
+    let receipt = first.ok(add.clone());
+    let task = h.workspace().tasks[0].id.clone();
+    drop(first);
+
+    edit(
+        &h,
+        Edit::SetTaskOutcome {
+            id: task,
+            outcome: Outcome::Completed,
+            seen: None,
+        },
+    );
+    edit(
+        &h,
+        Edit::RemoveSpace {
+            id: "removed".into(),
+        },
+    );
+    let removed = h.workspace();
+    assert!(!removed.spaces.iter().any(|s| s.id == "removed"));
+
+    let mut reconnected = Remote::open(&h, None, &[]);
+    assert_eq!(reconnected.ok(add.clone()), receipt);
+    let mut fresh = add;
+    fresh["request"] = json!("record-after-removal");
+    reconnected.error(fresh);
+
+    let after = h.workspace();
+    assert!(!after.spaces.iter().any(|s| s.id == "removed"));
+    let ids = |w: &Workspace| {
+        w.tasks
+            .iter()
+            .map(|task| task.id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&after), ids(&removed));
+    assert_eq!(after.task_outcomes, removed.task_outcomes);
+}
+
 /// 接着做 with nothing working on it: its Agent in a new tab of its space, the tab working
 /// for the todo so the conversation that starts there counts for it.
 #[test]

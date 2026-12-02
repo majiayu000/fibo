@@ -16,12 +16,10 @@ pub(super) fn add(socket: &Path, request: &Value, client: Option<&str>) -> io::R
         return Err(io::Error::other(t!("待办要有标题")));
     }
     let w = workspace(socket)?;
-    let space = text(request, "space")?;
-    let space = (w.spaces.iter().find(|s| s.id == space))
-        .ok_or_else(|| io::Error::other(t!("没有这个空间")))?;
+    let space = text(request, "space")?.to_owned();
     let task = Task {
         id: uuid::Uuid::new_v4().to_string(),
-        space: space.id.clone(),
+        space,
         title,
         description: request["said"].as_str().unwrap_or("").trim().to_owned(),
         acceptance: vec![],
