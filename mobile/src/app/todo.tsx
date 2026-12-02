@@ -35,12 +35,13 @@ export default function TodoScreen() {
       </View>
     );
   }
-  const canClose = supports(m, 'todooutcome');
+  const canClose = !!live && supports(m, 'todooutcome');
   // A computer that knows `todoadd` also starts a todo when asked to open one.
-  const canStart = !!todo.terminal || (supports(m, 'open') && supports(m, 'todoadd'));
+  const canStart = !!live && (!!live.terminal || (supports(m, 'open') && supports(m, 'todoadd')));
   const notes = [...(todo.notes ?? [])].reverse();
 
   async function settle() {
+    if (!closed && !live) return;
     setBusy(true);
     try {
       const fields = closed
@@ -57,13 +58,14 @@ export default function TodoScreen() {
   }
 
   async function work() {
-    if (todo!.terminal) {
-      router.push({ pathname: '/chat', params: { machine: m!.id, terminal: todo!.terminal } });
+    if (!live) return;
+    if (live.terminal) {
+      router.push({ pathname: '/chat', params: { machine: m!.id, terminal: live.terminal } });
       return;
     }
     setBusy(true);
     try {
-      const ok = await write(m!.id, 'open', { task: todo!.id });
+      const ok = await write(m!.id, 'open', { task: live.id });
       await refresh(m!.id);
       if (ok?.terminal) router.push({ pathname: '/chat', params: { machine: m!.id, terminal: ok.terminal } });
     } catch (e) {

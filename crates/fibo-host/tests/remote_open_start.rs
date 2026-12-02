@@ -98,7 +98,8 @@ fn each_way_the_phone_starts_an_agent_tells_the_host_what_with() {
         }),
     })
     .unwrap();
-    let opened = r.ok(json!({ "op": "open", "task": "t1", "cwd": cwd, "request": "t1" }));
+    let first_task = json!({ "op": "open", "task": "t1", "cwd": cwd, "request": "t1" });
+    let opened = r.ok(first_task.clone());
     let terminal = opened["terminal"].as_str().unwrap().to_owned();
     h.wait_screen(&terminal, "STARTED");
     let w = h.workspace();
@@ -111,6 +112,36 @@ fn each_way_the_phone_starts_an_agent_tells_the_host_what_with() {
         started(&h, &terminal).prompt.as_deref(),
         Some(handoff.as_str())
     );
+
+    let mut second_phone = Remote::open(&h, None, &[("SHELL", shell.as_path())]);
+    let attempt =
+        |request: &str| json!({ "op": "open", "task": "t1", "cwd": cwd, "request": request });
+    let running = second_phone.error(attempt("second-task"));
+    assert!(running.contains("已有对话在启动或运行"), "{running}");
+    assert_eq!(r.ok(first_task.clone()), opened);
+    let count = h.workspace().terminals.len();
+    h.call(Request::Edit {
+        request: None,
+        edit: Edit::SetTaskOutcome {
+            id: "t1".into(),
+            outcome: Outcome::Completed,
+            seen: None,
+        },
+    })
+    .unwrap();
+    let completed = second_phone.error(attempt("late-task"));
+    assert!(completed.contains("已经收尾"), "{completed}");
+    assert_eq!(
+        r.ok(first_task),
+        opened,
+        "the original receipt survives task completion"
+    );
+    assert_eq!(
+        h.workspace().terminals.len(),
+        count,
+        "neither stale start spawned a process"
+    );
+    eprintln!("second start refused while first is preparing; completed task refused; original tab returned");
 
     // 接着做: the conversation it resumes, in its CLI's own id.
     h.codex("old", &work, &[], "sleep 60");

@@ -126,6 +126,7 @@ fn failed_commit_reaps_the_child_that_launched_before_the_sqlite_write() {
             h.call(Request::LaunchTab {
                 launch: Box::new(launch),
                 tab,
+                task_to_start: None,
             })
         });
         let deadline = Instant::now() + Duration::from_secs(4);

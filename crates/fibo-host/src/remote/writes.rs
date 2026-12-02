@@ -184,6 +184,7 @@ pub(super) fn open(socket: &Path, request: &Value, client: Option<&str>) -> io::
         socket,
         &Request::LaunchTab {
             launch: Box::new(launch),
+            task_to_start: task.map(|task| task.id.clone()),
             tab: Tab {
                 id: tab,
                 space: space.id.clone(),

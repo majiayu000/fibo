@@ -130,6 +130,9 @@ pub enum Request {
     LaunchTab {
         launch: Box<Request>,
         tab: crate::model::Tab,
+        /// An explicit request to start work on this to-do, checked before a new launch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task_to_start: Option<String>,
     },
     Attach {
         id: String,

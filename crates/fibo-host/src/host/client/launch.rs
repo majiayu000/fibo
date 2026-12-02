@@ -2,9 +2,13 @@
 use super::*;
 
 pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
-    let (launch, tab) = match request {
-        Request::LaunchTab { launch, tab } => (*launch, Some(tab)),
-        launch => (launch, None),
+    let (launch, tab, task_to_start) = match request {
+        Request::LaunchTab {
+            launch,
+            tab,
+            task_to_start,
+        } => (*launch, Some(tab), task_to_start),
+        launch => (launch, None, None),
     };
     match launch {
         Request::Launch {
@@ -60,6 +64,9 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                     host.commit(next)?;
                 }
                 return Ok(Reply::Workspace(host.snapshot()));
+            }
+            if let Some(task) = task_to_start.as_deref() {
+                check_task_start(&host.workspace, task)?;
             }
             if let Some(start) = &start {
                 check_resume(&host.workspace, start)?;
@@ -193,6 +200,42 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
 
 /// Both launch paths record the same start under the host lock. Once a terminal
 /// is associated, its running conversation takes over from that start record.
+fn check_task_start(w: &Workspace, id: &str) -> io::Result<()> {
+    use fibo_core::status::{live_terminal, task_state};
+
+    let task = w
+        .tasks
+        .iter()
+        .find(|t| t.id == id)
+        .ok_or_else(|| io::Error::other(t!("这个待办不在了")))?;
+    if task_state(w, task, fibo_core::time::now()).closed() {
+        return Err(io::Error::other(t!("这个待办已经收尾，没有启动新对话")));
+    }
+    let binding = w
+        .agent_sessions
+        .iter()
+        .any(|s| s.task.as_deref() == Some(id) && live_terminal(w, s).is_some());
+    let starting = w
+        .tabs
+        .iter()
+        .filter(|t| t.default_task.as_deref() == Some(id))
+        .filter_map(|t| t.layout.as_ref())
+        .flat_map(|layout| layout.ids())
+        .any(|terminal| {
+            w.agent_starts.contains_key(&terminal)
+                && w.terminals.iter().any(|t| {
+                    t.id == terminal
+                        && matches!(t.state, ProcessState::Starting | ProcessState::Running)
+                })
+        });
+    if binding || starting {
+        return Err(io::Error::other(t!(
+            "这个待办已有对话在启动或运行，请刷新后打开它"
+        )));
+    }
+    Ok(())
+}
+
 fn check_resume(workspace: &Workspace, start: &AgentStart) -> io::Result<()> {
     let Some(resume) = &start.resume else {
         return Ok(());
