@@ -421,13 +421,14 @@ impl Adapter for Codex {
             return vec![];
         };
         read_state(root, |db| {
+            // Start from the pane directories so SQLite can seek by cwd.
             let mut query = db.prepare_cached(
-                "SELECT rollout_path FROM threads
-                 WHERE archived=0 AND source IN ('cli','vscode') AND EXISTS(
-                     SELECT 1 FROM json_each(?1) AS pane
-                     WHERE cwd=json_extract(pane.value,'$[0]') AND updated_at>=json_extract(pane.value,'$[1]')
-                 )
-                 ORDER BY updated_at DESC LIMIT 16",
+                "SELECT rollout_path FROM json_each(?1) AS pane
+                 CROSS JOIN threads ON cwd=json_extract(pane.value,'$[0]')
+                 WHERE archived=0 AND source IN ('cli','vscode')
+                   AND updated_at>=json_extract(pane.value,'$[1]')
+                 GROUP BY rollout_path
+                 ORDER BY MAX(updated_at) DESC LIMIT 16",
             )?;
             let rows = query.query_map([directories], |row| {
                 row.get::<_, String>(0).map(PathBuf::from)

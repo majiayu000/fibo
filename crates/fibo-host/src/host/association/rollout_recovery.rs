@@ -1,6 +1,6 @@
 //! Recover logs a shared writer kept open while the host was away.
 use super::*;
-use fibo_platform::{fs, inspect};
+use fibo_platform::{file_watch::normalized, inspect};
 
 pub(super) fn restore(
     shared: &Shared,
@@ -67,7 +67,7 @@ fn read_logs(
     let paths = crate::agents::adapter(runtime).live_rollouts(root, directories);
     let mut recovered = vec![];
     for path in paths {
-        let Ok(path) = fs::canonical(&path) else {
+        let Ok(path) = normalized(&path) else {
             continue;
         };
         if index.runtime(&path) != Some(runtime) || bound.contains(path.to_string_lossy().as_ref())
@@ -142,7 +142,7 @@ mod tests {
         let imported = read_logs(
             &mut index,
             Agent::Codex,
-            &[("/project".into(), now - 60)],
+            &[("/project".into(), now - 60), ("/project".into(), now - 30)],
             &HashSet::new(),
         )
         .unwrap();
