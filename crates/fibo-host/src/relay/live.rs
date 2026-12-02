@@ -146,7 +146,24 @@ fn publish(socket: &Path, worker: Option<String>, live: RemoteLive) {
 /// with more than one relay, the details name the relays that are not up.
 fn snapshot(inner: &Mutex<Now>) -> RemoteLive {
     let i = inner.lock().unwrap_or_else(|e| e.into_inner());
-    let mut online: Vec<_> = i.phones.values().cloned().collect();
+    let mut devices = BTreeMap::<&str, RemotePhone>::new();
+    for phone in i.phones.values() {
+        devices
+            .entry(&phone.device)
+            .and_modify(|online| {
+                online.since = online.since.min(phone.since);
+                for terminal in &phone.watching {
+                    if !online.watching.contains(terminal) {
+                        online.watching.push(terminal.clone());
+                    }
+                }
+                if phone.last.as_ref().map(|a| a.at) > online.last.as_ref().map(|a| a.at) {
+                    online.last.clone_from(&phone.last);
+                }
+            })
+            .or_insert_with(|| phone.clone());
+    }
+    let mut online: Vec<_> = devices.into_values().collect();
     online.sort_by_key(|p| p.since);
     let states = || i.relays.iter().map(|(_, s, _)| *s);
     let state = [RemoteState::Connected, RemoteState::Connecting]
@@ -211,6 +228,66 @@ mod tests {
         assert_eq!(now.detail, "a：密钥不对；b：超时，2 秒后重连");
         b.state(RemoteState::Failed, "版本太旧".into());
         assert_eq!(snapshot(&live.inner).state, RemoteState::Failed);
+    }
+
+    #[test]
+    fn one_device_is_reported_once_until_its_last_session_leaves() {
+        let live = Live::new(None);
+        let (a, c) = (live.scoped("wss://a"), live.scoped("wss://c"));
+        a.state(RemoteState::Connected, String::new());
+        c.state(RemoteState::Connected, String::new());
+        a.joined("same", "dual");
+        c.joined("same", "dual");
+        c.joined("other", "independent");
+        {
+            let mut now = live.inner.lock().unwrap();
+            let first = now
+                .phones
+                .get_mut(&("wss://a".into(), "same".into()))
+                .unwrap();
+            first.since = 100;
+            first.watching = vec!["shared".into(), "via-a".into()];
+            first.last = Some(RemoteAct {
+                op: "keys".into(),
+                terminal: None,
+                at: 200,
+            });
+            let second = now
+                .phones
+                .get_mut(&("wss://c".into(), "same".into()))
+                .unwrap();
+            second.since = 150;
+            second.watching = vec!["shared".into(), "via-c".into()];
+            second.last = Some(RemoteAct {
+                op: "answer".into(),
+                terminal: None,
+                at: 300,
+            });
+        }
+        let joined = snapshot(&live.inner);
+        assert_eq!(joined.online.len(), 2, "{:?}", joined.online);
+        let dual = joined.online.iter().find(|p| p.device == "dual").unwrap();
+        assert_eq!(dual.since, 100);
+        let mut watching = dual.watching.clone();
+        watching.sort_unstable();
+        assert_eq!(watching, ["shared", "via-a", "via-c"]);
+        assert_eq!(dual.last.as_ref().unwrap().op, "answer");
+
+        a.state(RemoteState::Connecting, String::new());
+        let remaining = snapshot(&live.inner);
+        assert_eq!(remaining.state, RemoteState::Connected);
+        assert_eq!(remaining.online.len(), 2);
+        let dual = remaining
+            .online
+            .iter()
+            .find(|p| p.device == "dual")
+            .unwrap();
+        assert_eq!(dual.since, 150);
+        assert_eq!(dual.watching, ["shared", "via-c"]);
+        c.left("same");
+        let alone = snapshot(&live.inner);
+        assert_eq!(alone.online.len(), 1);
+        assert_eq!(alone.online[0].device, "independent");
     }
 
     #[test]
