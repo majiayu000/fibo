@@ -634,6 +634,14 @@ impl Store {
                 }
             }
         }
+        for id in before
+            .lost_agents
+            .keys()
+            .filter(|id| !w.lost_agents.contains_key(*id))
+        {
+            tx.execute("DELETE FROM lost_agents WHERE terminal_id=?1", [id])
+                .map_err(db_error)?;
+        }
         for (id, session) in &w.lost_agents {
             if before.lost_agents.get(id) != Some(session) {
                 tx.execute("INSERT INTO lost_agents VALUES(?1,?2) ON CONFLICT(terminal_id) DO UPDATE SET session_id=excluded.session_id", params![id,session]).map_err(db_error)?;

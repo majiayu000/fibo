@@ -322,6 +322,70 @@ fn a_restart_records_which_conversation_each_lost_terminal_was_running() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
+fn closing_or_replacing_an_interrupted_pane_retires_just_its_recovery() {
+    let dir = std::env::temp_dir().join(format!("kl-retired-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut store, blank) = Store::open(&dir).unwrap();
+    let original = fibo_core::sample::every_state();
+    store.save(&blank, &original).unwrap();
+    drop(store);
+
+    let (mut store, interrupted) = Store::open(&dir).unwrap();
+    for id in ["pty-review", "pty-running", "pty-split", "pty-waiting"] {
+        assert!(interrupted.lost_agents.contains_key(id));
+    }
+    let mut changed = interrupted.clone();
+    assert!(changed
+        .edit(Edit::CloseTab {
+            id: "tab-split".into(),
+            expect: Some(vec!["not-the-current-layout".into()]),
+        })
+        .is_err());
+    assert!(changed.lost_agents.contains_key("pty-split"));
+    changed
+        .edit(Edit::ClosePane {
+            terminal: "pty-review".into(),
+        })
+        .unwrap();
+    changed
+        .edit(Edit::CloseTab {
+            id: "tab-split".into(),
+            expect: None,
+        })
+        .unwrap();
+    let mut replacement = changed
+        .terminals
+        .iter()
+        .find(|t| t.id == "pty-waiting")
+        .unwrap()
+        .clone();
+    replacement.id = "replacement".into();
+    replacement.state = ProcessState::Exited;
+    changed.terminals.push(replacement);
+    changed
+        .edit(Edit::ReplacePane {
+            old: "pty-waiting".into(),
+            new: "replacement".into(),
+        })
+        .unwrap();
+    store.save(&interrupted, &changed).unwrap();
+    drop(store);
+
+    let (store, reopened) = Store::open(&dir).unwrap();
+    for id in ["pty-review", "pty-split", "pty-split-two", "pty-waiting"] {
+        assert!(!reopened.lost_agents.contains_key(id), "{id} was retired");
+    }
+    assert!(reopened.lost_agents.contains_key("pty-running"));
+    assert!(reopened.terminal_tab("replacement").is_some());
+    assert!(
+        reopened.terminals.iter().any(|t| t.id == "pty-review"),
+        "retiring recovery leaves the historical rows alone"
+    );
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn tab_order_and_removed_spaces_survive_reopen() {
     let dir = std::env::temp_dir().join(format!("kl-order-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();

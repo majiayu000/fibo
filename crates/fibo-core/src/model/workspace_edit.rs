@@ -359,6 +359,15 @@ impl Workspace {
                 if !self.space_quiet(&id) && self.attended_spaces() == 1 {
                     return Err(t!("其他空间都先不管了，先接着管一个").into());
                 }
+                for terminal in self
+                    .tabs
+                    .iter()
+                    .filter(|t| t.space == id)
+                    .filter_map(|t| t.layout.as_ref())
+                    .flat_map(|l| l.ids())
+                {
+                    self.lost_agents.remove(&terminal);
+                }
                 self.tabs.retain(|t| t.space != id);
                 self.spaces.retain(|s| s.id != id);
                 self.quiet_spaces.remove(&id);
