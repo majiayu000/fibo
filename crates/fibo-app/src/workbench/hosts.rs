@@ -154,6 +154,7 @@ impl Workbench {
         self.close_peek(cx); // Its machine index may have changed.
         for removed in old {
             let host = removed.view.lock().unwrap().spec.host.clone();
+            self.cancel_machine_space_for(&host, cx);
             if self.sidebar.machine_space_for(&host).is_some() {
                 self.sidebar.machine_space = None;
             }

@@ -81,6 +81,21 @@ impl Workbench {
             cx.notify();
         }
     }
+    pub(in crate::workbench) fn cancel_machine_space_for(
+        &mut self,
+        host: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .layout
+            .adding_machine_space
+            .as_ref()
+            .is_some_and(|adding| adding.host == host)
+        {
+            self.cancel_machine_space(cx);
+        }
+    }
+
     /// Makes the space there under the typed name, chooses it, and shows it on the right,
     /// where its empty tab offers that machine's recent folders. Stays open saying why when
     /// there is no name or the machine went.
