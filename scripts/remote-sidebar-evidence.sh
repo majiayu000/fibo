@@ -87,6 +87,23 @@ def setup(sock, home, name, term, say):
 setup(R + '/far/workbench.sock', R + '/farhome', 'far-codex', 'far', '整理远程的验收清单')
 setup(R + '/rt/workbench.sock', R + '/home', 'here-codex', 'here', '整理本机的验收清单')
 PY
+if [ "${MOORING_QUIET_RESUME_EVIDENCE:-}" = 1 ]; then
+  python3 -I - "$R/home/.config/fibo/machines.json" <<'PYTHON'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+machines = json.loads(path.read_text())
+machines[0]['quiet'] = True
+path.write_text(json.dumps(machines))
+PYTHON
+  PATH=$R/bin:$PATH HOME=$R/home CLAUDE_CONFIG_DIR=$R/claude CODEX_HOME=$R/home/.codex MOORING_REMOTE_SIDEBAR_EVIDENCE=1 \
+    perl -e 'alarm 45; exec @ARGV' "$REPO/target/debug/fibo-app" --runtime "$R/rt" --visual-evidence "$R/shots" > "$R/resume.log" 2>&1
+  status=$?
+  cat "$R/resume.log"
+  kill "$FAR" "$HERE" 2>/dev/null
+  pkill -f "fake-forward-$R" 2>/dev/null
+  exit "$status"
+fi
 # About forty screenshots, each read back from the GPU: minutes on a busy machine.
 PATH=$R/bin:$PATH HOME=$R/home CLAUDE_CONFIG_DIR=$R/claude CODEX_HOME=$R/home/.codex MOORING_REMOTE_SIDEBAR_EVIDENCE=1 MOORING_FAR_PID=$FAR \
   perl -e 'alarm 600; exec @ARGV' $REPO/target/debug/fibo-app --runtime $R/rt --visual-evidence $R/shots > $R/app.log 2>&1

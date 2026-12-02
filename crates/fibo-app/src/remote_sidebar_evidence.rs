@@ -56,6 +56,25 @@ pub(super) fn start(
         let column = |cx: &mut gpui::AsyncApp| {
             handle.update(cx, |v, _, cx| v.visual_column(cx)).unwrap()
         };
+        if std::env::var_os("MOORING_QUIET_RESUME_EVIDENCE").is_some() {
+            assert!(handle.update(cx, |v, _, _| v.visual_machine_quiet(0)).unwrap());
+            assert_eq!(column(cx).0, 0, "a saved quiet machine started listing before it was resumed");
+            handle.update(cx, |v, _, cx| v.visual_set_machine_quiet(0, false, cx)).unwrap();
+            let mut listed = 0;
+            for _ in 0..80 {
+                wait(250).await;
+                listed = column(cx).0;
+                if listed == 1 {
+                    break;
+                }
+            }
+            assert_eq!(listed, 1, "resuming a quiet machine did not connect it");
+            assert_eq!(handle.update(cx, |v, _, _| v.visual_wants()).unwrap(), 2);
+            shoot("quiet-resume.png", cx);
+            eprintln!("quiet resume PASS");
+            cx.update(|cx| cx.quit());
+            return;
+        }
         if std::env::var_os("MOORING_QUIET_RESTART").is_some() {
             // The other machine is stopped by now, so what this can tell is the state read
             // back and its line; the counts were checked while it was up.
