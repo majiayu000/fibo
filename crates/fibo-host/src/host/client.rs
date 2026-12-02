@@ -166,6 +166,11 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let mut host = lock(shared)?;
+        let frozen = Instant::now();
+        // Settle known failed exit writes before handing off the remaining PTYs.
+        // These commits can also start a child report.
+        retry_terminal_exits(&mut host)?;
+        host.retry_agent_exits()?;
         // Input may be idle between a report's paste and Enter. Keep the original
         // host responsible until it knows whether to remove or retain that report.
         if host.report_back.is_sending() {
@@ -179,11 +184,6 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
             thread::sleep(Duration::from_millis(20));
             continue;
         }
-        let frozen = Instant::now();
-        // The new host takes live terminals. Settle known failed exit writes before
-        // accepting a handoff that would otherwise leave them behind with this host.
-        retry_terminal_exits(&mut host)?;
-        host.retry_agent_exits()?;
         let mut held = vec![];
         let mut paused = vec![];
         let mut pending = None;
