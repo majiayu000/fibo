@@ -142,7 +142,7 @@ export async function settle(machine: string, card: Card & { outcome_version?: s
 /** Shows an error the way the platform does. */
 export function oops(text: string) {
   if (Platform.OS === 'web') globalThis.alert?.(text);
-  else Alert.alert(text);
+  else Alert.alert('', text);
 }
 
 /** 先不管 a space on the computer, or take it back (`spacequiet`); the list then says so. */
