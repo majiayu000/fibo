@@ -364,10 +364,10 @@ impl Workbench {
         self.open_remote_peek(index, card, &name, window, cx);
         true
     }
-    /// Other machines' cards on the board now: terminal id and column.
+    /// Other machines' cards on the board now: terminal or session id and column.
     pub fn visual_remote_columns(&self) -> Vec<(String, &'static str)> {
         (self.remote_cards().into_iter())
-            .map(|r| (r.card.id, r.column.key()))
+            .map(|r| (r.target_id().to_owned(), r.column.key()))
             .collect()
     }
     /// Opens the board, as 鸟瞰 does.
@@ -386,11 +386,11 @@ impl Workbench {
         let Some(r) = self
             .remote_cards()
             .into_iter()
-            .find(|r| r.index == index && r.card.id == terminal)
+            .find(|r| r.index == index && r.target_id() == terminal)
         else {
             return;
         };
-        let Some(card) = self.drag_remote_card(&r, shown_title(&r.card), cx) else {
+        let Some(card) = self.drag_remote_card(&r, r.title(), cx) else {
             return;
         };
         let to = if done {

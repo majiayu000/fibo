@@ -514,12 +514,25 @@ impl Workbench {
             return Some(Cow::Borrowed(&card.id));
         };
         let index = attached_index(&self.machines, &target.machine)?;
-        let terminal = target.session.terminal.as_deref()?;
         let view = self.machines[index].view.lock().unwrap();
-        view.terminals
-            .iter()
-            .any(|t| t.id == terminal && t.session.as_deref() == Some(target.session.id.as_str()))
-            .then(|| Cow::Owned(super::board::remote::remote_id(index, terminal)))
+        if let Some(terminal) = target.session.terminal.as_deref() {
+            view.terminals
+                .iter()
+                .any(|t| {
+                    t.id == terminal && t.session.as_deref() == Some(target.session.id.as_str())
+                })
+                .then(|| Cow::Owned(super::board::remote::remote_id(index, terminal)))
+        } else {
+            view.board_history
+                .iter()
+                .any(|s| s.id == target.session.id)
+                .then(|| {
+                    Cow::Owned(super::board::remote::remote_session_id(
+                        index,
+                        &target.session.id,
+                    ))
+                })
+        }
     }
     /// The column a card is being dragged out of, while the drag lasts.
     pub(super) fn dragging_from(&self, cx: &gpui::App) -> Option<Column> {

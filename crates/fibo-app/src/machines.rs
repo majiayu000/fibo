@@ -2,6 +2,7 @@
 //! window last knew of each. Their rows, name, link and round trip come from each one's own
 //! host, reached natively (`workbench/hosts.rs`, docs/decisions/2026-11-15-one-ui-many-hosts.md
 //! step 3).
+use fibo_core::{agent::Agent, model::SeenSession, status::Status, status_group::Column};
 use fibo_remote::protocol::{Card, Machine, Space};
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -232,6 +233,19 @@ pub enum Link {
     Offline(String),
 }
 
+/// A session on the desktop board whose machine has no running terminal for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardSession {
+    pub id: String,
+    pub title: String,
+    pub agent: Agent,
+    pub status: Status,
+    pub column: Column,
+    pub at: u64,
+    pub needs_you: bool,
+    pub seen: SeenSession,
+}
+
 /// What the window draws for one machine.
 #[derive(Debug, Clone)]
 pub struct View {
@@ -243,6 +257,8 @@ pub struct View {
     pub snapshot: Option<(String, u64)>,
     pub spaces: Vec<Space>,
     pub terminals: Vec<Card>,
+    pub board_history: Arc<[BoardSession]>,
+    pub board_history_at: u64,
     /// Its terminals in 置顶, as its host keeps them; None from a host before it did.
     pub pins: Option<Vec<String>>,
 }
@@ -263,6 +279,8 @@ impl Remote {
             snapshot: None,
             spaces: Vec::new(),
             terminals: Vec::new(),
+            board_history: Arc::default(),
+            board_history_at: 0,
             pins: None,
         };
         Self {
@@ -282,6 +300,8 @@ impl Remote {
             snapshot,
             spaces,
             terminals,
+            board_history: Arc::default(),
+            board_history_at: 0,
             pins: None,
         };
         Self {

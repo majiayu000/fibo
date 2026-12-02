@@ -313,30 +313,32 @@ impl Workbench {
         let Some(machine) = self.machine_of(host) else {
             return;
         };
-        let (spaces, cards, link, pins, snapshot) = {
-            let w = view.read(cx);
-            let now = fibo_core::content::now();
-            let (spaces, _) = fibo_core::remote_cards::spaces(&w.workspace);
-            let cards = fibo_core::remote_cards::cards(&w.workspace, w.store.recognition(), now);
-            let link = match w.store.cut_off_reason() {
-                Some(why) if w.store.cut_off() => Link::Offline(why.to_owned()),
-                _ => Link::Online,
-            };
-            let snapshot = w
-                .store
-                .workspace_instance()
-                .map(|instance| (instance.to_owned(), w.workspace.revision));
-            (
-                spaces,
-                cards,
-                link,
-                w.workspace.pinned_terminals.clone(),
-                snapshot,
-            )
+        let w = view.read(cx);
+        let now = fibo_core::content::now();
+        let (spaces, _) = fibo_core::remote_cards::spaces(&w.workspace);
+        let cards = fibo_core::remote_cards::cards(&w.workspace, w.store.recognition(), now);
+        let link = match w.store.cut_off_reason() {
+            Some(why) if w.store.cut_off() => Link::Offline(why.to_owned()),
+            _ => Link::Online,
         };
+        let snapshot = w
+            .store
+            .workspace_instance()
+            .map(|instance| (instance.to_owned(), w.workspace.revision));
+        let pins = w.workspace.pinned_terminals.clone();
         let mut v = machine.view.lock().unwrap();
         let waiting_changed = v.link != link || v.terminals != cards || v.snapshot != snapshot;
-        let changed = waiting_changed || v.spaces != spaces || v.pins != pins;
+        let mut changed = waiting_changed || v.spaces != spaces || v.pins != pins;
+        // Board history reuses the workspace revision and the current second, including
+        // timed outcomes. Other sidebar rows can clone View without copying these cards.
+        if v.snapshot != snapshot || v.board_history_at != now {
+            let history = super::board::remote::board_history(&w.workspace, &cards, now);
+            v.board_history_at = now;
+            if v.board_history.as_ref() != history.as_slice() {
+                v.board_history = history.into();
+                changed = true;
+            }
+        }
         v.link = link;
         v.spaces = spaces;
         v.terminals = cards;
