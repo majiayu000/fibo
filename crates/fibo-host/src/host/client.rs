@@ -254,6 +254,10 @@ fn supervisor(shared: &Shared) -> io::Result<std::sync::Arc<super::remote::Super
 
 pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
     match request {
+        Request::MachineId => {
+            let socket = supervisor(shared)?.socket();
+            Ok(Reply::Text(crate::devices::machine(&socket)?.id))
+        }
         Request::RecognitionStatus => Ok(Reply::Recognition(recognition_status(&*lock(shared)?))),
         Request::Quotas => {
             // Plugins' files and commands are read outside the lock.

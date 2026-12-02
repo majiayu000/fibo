@@ -1,4 +1,5 @@
 use super::paths::{dir_name, standalone_root};
+use super::supervisor::{ready, relay_argv};
 use super::*;
 
 #[test]

@@ -40,6 +40,8 @@ pub enum Request {
     /// From a newer host: hand over every running terminal, then exit.
     Handoff,
     Workspace,
+    /// Stable identity of the runtime, for admitting an SSH forward.
+    MachineId,
     ClientLeft {
         at: u64,
     },

@@ -610,3 +610,6 @@
 
 "这个待办已经收尾，没有启动新对话" = "This to-do is closed. No conversation was started."
 "这个待办已有对话在启动或运行，请刷新后打开它" = "A conversation is starting or running for this to-do. Refresh to open it."
+
+"SSH 已指向另一台机器，此工作区的请求没有转发过去" = "SSH now reaches a different machine. Requests from this workspace were kept off that connection."
+"SSH 无法确认是原来的机器，请重新打开这台机器" = "SSH could not verify the original machine. Open this machine again."
