@@ -55,7 +55,7 @@ function MachineCard({ m, t }: { m: Machine; t: Theme }) {
           {m.name || tr('电脑')}
         </Text>
         <Text style={{ marginLeft: 'auto', fontSize: 13, color: online ? t.ok : t.dim, fontWeight: online ? '600' : '400' }}>
-          {online ? tr('在线') : m.status === 'connecting' ? tr('正在连接') : m.seen ? tr('{when}在线', { when: ago(m.seen) }) : tr('不在线')}
+          {online ? tr('在线') : m.status === 'connecting' ? tr('正在连接') : m.status === 'syncing' ? tr('正在同步会话…') : m.seen ? tr('{when}在线', { when: ago(m.seen) }) : tr('不在线')}
         </Text>
       </View>
       {online ? (

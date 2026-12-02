@@ -320,3 +320,46 @@ test('the relays hello names are kept with the pairing for the next dial', async
   expect(saved.length).toBe(1);
   helloRelays = undefined;
 });
+
+test('a connection waits for its live cards and labels a failed refresh as syncing', async () => {
+  const previous = dials.at(-1)!.socket!;
+  previous.end({ code: 1012, reason: '' });
+  await settle();
+  hub.reconnect('m1');
+  const pending = dials.at(-1)!;
+  let sendCount = 0;
+  let rejectList = false;
+  const firstList = Promise.withResolvers<any>();
+  pending.socket = new class extends Fake {
+    override async request(op: string) {
+      if (op === 'send') sendCount++;
+      if (op === 'list') {
+        if (rejectList) throw new Error('list failed while connected');
+        return firstList.promise;
+      }
+      return super.request(op);
+    }
+  }();
+  pending.resolve(pending.socket);
+  await settle();
+  expect(hub.getMachine('m1')?.status).toBe('syncing');
+  expect(hub.supports(hub.getMachine('m1'), 'send')).toBe(false);
+  const sent = hub.write('m1', 'send', { text: 'when fresh' });
+  await settle();
+  expect(sendCount).toBe(0);
+  firstList.resolve({ terminals: [{ id: 'fresh' }], spaces: [] });
+  await sent;
+  expect(sendCount).toBe(1);
+  expect(hub.getMachine('m1')?.status).toBe('online');
+  expect(hub.getMachine('m1')?.cards.at(0)?.id).toBe('fresh');
+
+  rejectList = true;
+  await hub.refresh('m1');
+  expect(hub.getMachine('m1')?.status).toBe('syncing');
+  expect(hub.getMachine('m1')?.error).toBeTruthy();
+  expect(hub.getMachine('m1')?.cards.at(0)?.id).toBe('fresh');
+  rejectList = false;
+  await hub.refresh('m1');
+  expect(hub.getMachine('m1')?.status).toBe('online');
+  expect(hub.getMachine('m1')?.error).toBeUndefined();
+});

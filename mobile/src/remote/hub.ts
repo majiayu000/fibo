@@ -96,7 +96,7 @@ export type Machine = {
   id: string;
   link: Link;
   name: string;
-  status: 'connecting' | 'online' | 'offline' | 'refused';
+  status: 'connecting' | 'syncing' | 'online' | 'offline' | 'refused';
   /** Why it is offline or refused, as people read it. */
   error?: string;
   role?: 'view' | 'answer' | 'full';
@@ -222,9 +222,11 @@ const revs = new WeakMap<Remote, number>();
 
 /** The list from the machine: as what changed when it can say that, else whole. */
 async function load(id: string, r: Remote) {
-  if (!supports(get(id), 'cards')) {
+  if (!get(id)?.ops.includes('cards')) {
     const list = await r.request('list');
-    set(id, { cards: list.terminals, ...listed({ ...list, spaces: list.spaces ?? [], todos: list.todos ?? [] }, id) });
+    if (remotes.get(id) !== r) return;
+    if (!Array.isArray(list.terminals)) throw new Error('invalid list response');
+    set(id, { cards: list.terminals, ...listed({ ...list, spaces: list.spaces ?? [], todos: list.todos ?? [] }, id), status: 'online', error: undefined });
     shelve(id);
     return;
   }
@@ -233,28 +235,33 @@ async function load(id: string, r: Remote) {
   if (remotes.get(id) !== r) return;
   const cards = patch(since === undefined ? [] : (get(id)?.cards ?? []), reply);
   if (!cards) {
+    if (since === undefined) throw new Error('invalid full cards response');
     // It named a card this phone does not have: out of step, so the whole list.
     revs.delete(r);
     return load(id, r);
   }
   revs.set(r, reply.rev);
-  set(id, { cards, ...listed(reply, id) });
+  set(id, { cards, ...listed(reply, id), status: 'online', error: undefined });
   shelve(id);
 }
 
 /** The refresh on its way for a machine, and the one that follows it if more were asked for. */
-const flights = new Map<string, { done: Promise<void>; again?: Promise<void> }>();
+type CardFlight = { remote: Remote; done: Promise<void>; again?: Promise<void> };
+const flights = new Map<string, CardFlight>();
 
 /** Reads the list now, or once more after the read in flight: their answers would race. */
 function refresh(id: string): Promise<void> {
-  const flying = flights.get(id);
-  if (flying) return (flying.again ??= flying.done.then(() => refresh(id)));
   const r = remotes.get(id);
-  if (!r) return Promise.resolve();
-  const flight: { done: Promise<void>; again?: Promise<void> } = {
+  const status = get(id)?.status;
+  if (!r || (status !== 'syncing' && status !== 'online')) return Promise.resolve();
+  const flying = flights.get(id);
+  if (flying?.remote === r) return (flying.again ??= flying.done.then(() => refresh(id)));
+  const flight: CardFlight = {
+    remote: r,
     done: load(id, r)
-      // A failed list on a live connection shows as the connection ending.
-      .catch(() => undefined)
+      .catch(() => {
+        if (remotes.get(id) === r) set(id, { status: 'syncing', error: tr('会话未同步，请稍后重试') });
+      })
       .finally(() => {
         if (flights.get(id) === flight) flights.delete(id);
       }),
@@ -317,7 +324,7 @@ async function connect(id: string) {
     retry.delete(id);
     learnRelays(id, hello.relays);
     set(id, {
-      status: 'online',
+      status: 'syncing',
       role: hello.role,
       ops: hello.ops ?? [],
       name: hello.machine?.name || m.name,
@@ -440,7 +447,7 @@ export async function start() {
       if (m.status === 'offline') {
         stopRetry(m.id);
         connect(m.id);
-      } else if (m.status === 'online') refresh(m.id);
+      } else if (m.status === 'online' || m.status === 'syncing') refresh(m.id);
     }
   });
 }
@@ -487,7 +494,8 @@ export async function forget(id: string) {
 
 export function reconnect(id: string) {
   stopRetry(id);
-  connect(id);
+  if (get(id)?.status === 'syncing') void refresh(id);
+  else connect(id);
 }
 
 /** Whether the machine offers `op` to this phone (its `hello` lists it). */
@@ -531,8 +539,8 @@ export function write(
     const current = get(machine);
     if (current?.link.device !== device) throw new RemoteError(tr(UNSURE));
     const link = remotes.get(machine);
+    if (current?.status !== 'online') return undefined;
     if (options.capability && link && !link.ended) {
-      if (current?.status !== 'online') return undefined; // Wait for this connection's hello.
       if (!supports(current, options.capability)) {
         throw new RemoteError(tr('这台电脑的 Fibo 还不支持，更新后可用'));
       }

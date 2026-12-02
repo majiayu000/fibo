@@ -145,7 +145,7 @@ function Offline({ m, t }: { m: Machine; t: Theme }) {
       <Text style={{ color: t.text, fontSize: 13 }}>{m.name || tr('电脑')}</Text>
       {/* All of it: the reason ends with what to do, cut off on a real phone (11-16 walk). */}
       <Text style={{ color: m.status === 'refused' ? t.err : t.dim, fontSize: 13, flex: 1 }}>
-        {m.status === 'connecting' ? tr('正在连接…') : tr('{why} · 点这里重试', { why: m.error ?? tr('没连上') })}
+        {m.status === 'connecting' ? tr('正在连接…') : m.status === 'syncing' && !m.error ? tr('正在同步会话…') : tr('{why} · 点这里重试', { why: m.error ?? tr('没连上') })}
       </Text>
     </Pressable>
   );
