@@ -42,12 +42,19 @@ impl Store {
     pub fn open(root: &Path) -> io::Result<(Self, Workspace)> {
         Self::open_keeping(root, &Default::default())
     }
-    /// Like `open`, except that terminals in `kept` were handed over alive by the previous
-    /// host: they stay running and keep their current Agent.
+    #[cfg(test)]
     pub fn open_keeping(
         root: &Path,
         kept: &std::collections::HashSet<String>,
     ) -> io::Result<(Self, Workspace)> {
+        let store = Self::begin_startup(root)?;
+        let workspace = store.prepare_keeping(kept)?;
+        store.finish_startup()?;
+        Ok((store, workspace))
+    }
+    /// Stage schema and workspace startup changes together. Closing this connection
+    /// before `finish_startup` rolls them back, including a failed host handoff.
+    pub fn begin_startup(root: &Path) -> io::Result<Self> {
         let db = Connection::open(root.join("workbench.sqlite")).map_err(db_error)?;
         db.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(db_error)?;
@@ -75,6 +82,7 @@ impl Store {
         // or an OS crash can drop the last few commits. Layout, tasks and outcomes can take that,
         // and commits under the host lock no longer fsync every time.
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+            BEGIN IMMEDIATE;
             CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
             INSERT OR IGNORE INTO meta VALUES(1,0);
             CREATE TABLE IF NOT EXISTS app_settings (id INTEGER PRIMARY KEY CHECK(id=1), notifications INTEGER NOT NULL, stale_days INTEGER NOT NULL, away_minutes INTEGER NOT NULL, default_agent TEXT NOT NULL);
@@ -126,8 +134,23 @@ impl Store {
         if old_tabs {
             return Err(old_format(root, "只标记关闭或没有窗格、没有顺序的标签行"));
         }
-        let mut store = Self(db);
-        let mut workspace = store.load()?;
+        Ok(Self(db))
+    }
+
+    pub fn startup_connection(&self) -> &Connection {
+        &self.0
+    }
+
+    pub fn finish_startup(&self) -> io::Result<()> {
+        self.0.execute_batch("COMMIT").map_err(db_error)
+    }
+
+    /// Terminals in `kept` were handed over alive, so they keep their current Agent.
+    pub fn prepare_keeping(
+        &self,
+        kept: &std::collections::HashSet<String>,
+    ) -> io::Result<Workspace> {
+        let mut workspace = self.load()?;
         let before = workspace.clone();
         // Names pinned on tabs before a name had one owner move onto their conversation.
         workspace.adopt_tab_names();
@@ -156,8 +179,8 @@ impl Store {
             }
         }
         workspace.revision += 1;
-        store.save(&before, &workspace)?;
-        Ok((store, workspace))
+        Self::write_workspace(&self.0, &before, &workspace, None)?;
+        Ok(workspace)
     }
     pub fn claim_notification(&self, session: &str, key: &str) -> io::Result<bool> {
         self.0.execute("INSERT INTO notification_receipts VALUES(?1,?2) ON CONFLICT(session_id) DO UPDATE SET fact_key=excluded.fact_key WHERE fact_key<>excluded.fact_key",params![session,key]).map(|n|n>0).map_err(db_error)
@@ -407,6 +430,7 @@ impl Store {
         starts::load(&self.0, &mut w)?;
         Ok(w)
     }
+    #[cfg(test)]
     pub fn save(&mut self, before: &Workspace, w: &Workspace) -> io::Result<()> {
         self.save_applying(before, w, None)
     }
@@ -418,8 +442,18 @@ impl Store {
         applied: Option<AppliedRequest<'_>>,
     ) -> io::Result<()> {
         let tx = self.0.transaction().map_err(db_error)?;
+        Self::write_workspace(&tx, before, w, applied)?;
+        tx.commit().map_err(db_error)
+    }
+
+    fn write_workspace(
+        tx: &Connection,
+        before: &Workspace,
+        w: &Workspace,
+        applied: Option<AppliedRequest<'_>>,
+    ) -> io::Result<()> {
         if let Some(request) = applied {
-            requests::record_applied(&tx, request)?;
+            requests::record_applied(tx, request)?;
         }
         if before.settings != w.settings {
             tx.execute("UPDATE app_settings SET notifications=?1,stale_days=?2,away_minutes=?3,default_agent=?4 WHERE id=1",params![w.settings.notifications,w.settings.stale_days,w.settings.away_minutes,enum_name(&w.settings.default_agent)?]).map_err(db_error)?;
@@ -521,7 +555,7 @@ impl Store {
             tx.execute("INSERT INTO terminals VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(id) DO UPDATE SET space_id=excluded.space_id,argv=excluded.argv,cwd=excluded.cwd,pid=excluded.pid,process_state=excluded.process_state,exit_code=excluded.exit_code,error=excluded.error",params![t.id,t.space,serde_json::to_string(&t.argv).map_err(db_error)?,t.cwd,t.pid,enum_name(&t.state)?,t.exit_code,t.error]).map_err(db_error)?;
         }
         // After its terminal's row, which it refers to.
-        starts::save(&tx, before, w)?;
+        starts::save(tx, before, w)?;
         let order = |w: &Workspace| w.tabs.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
         if order(before) != order(w) {
             for (position, tab) in w.tabs.iter().enumerate() {
@@ -539,7 +573,7 @@ impl Store {
         }
         for tab in tabs {
             if let Some(tree) = &tab.layout {
-                save_layout(&tx, &tab.id, "", tree)?;
+                save_layout(tx, &tab.id, "", tree)?;
             }
         }
         let sessions = changed(&before.agent_sessions, &w.agent_sessions, |s| &s.id);
@@ -634,7 +668,7 @@ impl Store {
             [i64::try_from(w.revision).map_err(db_error)?],
         )
         .map_err(db_error)?;
-        tx.commit().map_err(db_error)
+        Ok(())
     }
 }
 

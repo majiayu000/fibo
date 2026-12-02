@@ -194,6 +194,11 @@ pub(super) fn serve_runtime(
         );
     }
     fibo_platform::fs::secure_dir(root)?;
+    // Only one contender may prepare a listener, or enter the gap between generations.
+    let startup_lock = fibo_platform::fs::lock_file(&root.join(".host-start.lock"))?;
+    startup_lock
+        .try_lock()
+        .map_err(|_| io::Error::other("a daemon is already starting on this runtime"))?;
     let instance_lock = fibo_platform::fs::lock_file(&root.join("host.lock"))?;
     if !takeover {
         instance_lock
@@ -201,27 +206,29 @@ pub(super) fn serve_runtime(
             .map_err(|_| io::Error::other("a daemon already owns this runtime"))?;
     }
     ready_to_take_over(root)?;
+    let socket = root.join("workbench.sock");
+    // The public socket must still reach the old host throughout preparation.
+    let pending_socket = root.join(".sock-start");
+    if local::at_path(&pending_socket)? == local::AtPath::MySocket {
+        fs::remove_file(&pending_socket)?;
+    }
+    let listener = local::Listener::bind(&pending_socket)?;
+    local::restrict(&pending_socket)?;
     let (handoff, taken) = if takeover {
         let (stream, taken) = take_over(root)?;
         (Some(stream), taken)
     } else {
         (None, vec![])
     };
-    let socket = root.join("workbench.sock");
-    // Without it hooks fall back to the process tree alone.
-    if let Err(e) = pty::announce_host(root) {
-        eprintln!("announce host to terminals: {e}");
-    }
-    // Without it shells still start; only their directory reports are missing.
-    if let Err(e) = pty::install_shell_integration(root) {
-        eprintln!("install shell integration: {e}");
-    }
     let kept = taken.iter().map(|t| t.id.clone()).collect();
-    let (store, mut workspace) = Store::open_keeping(root, &kept)?;
-    let mut index = crate::log_index::Index::open(root, roots)?;
+    let store = Store::begin_startup(root)?;
+    let db = store.startup_connection();
+    crate::log_index::Index::create_schema(db)?;
+    let mut workspace = store.prepare_keeping(&kept)?;
+    let mut index = crate::log_index::Index::connect(root, roots)?;
     index.recent_days = recent_days;
     for s in &workspace.agent_sessions {
-        if let Some(card) = index.card_for(s.runtime, &s.cli_session_id, &s.transcript)? {
+        if let Some(card) = index.startup_card(db, s.runtime, &s.cli_session_id, &s.transcript)? {
             workspace
                 .content
                 .insert(s.id.clone(), std::sync::Arc::new(card));
@@ -236,8 +243,8 @@ pub(super) fn serve_runtime(
     let host = Arc::new(Mutex::new(Host {
         remote: None,
         store,
-        index: index.fork(root)?,
-        transcripts: Arc::new(Mutex::new(index.fork(root)?)),
+        index: index.fork_current()?,
+        transcripts: Arc::new(Mutex::new(index.fork_current()?)),
         recognition: RecognitionStatus::default(),
         log_events: None,
         new_roots: None,
@@ -278,15 +285,12 @@ pub(super) fn serve_runtime(
             }
         }
     })?);
-    // Prepare the replacement listener without unlinking the old host's public socket.
-    // A failing VT, store read, watcher or bind above/below therefore has no cutover.
-    let pending_socket = root.join(".sock-start");
-    if local::at_path(&pending_socket)? == local::AtPath::MySocket {
-        fs::remove_file(&pending_socket)?;
-    }
-    let listener = local::Listener::bind(&pending_socket)?;
-    local::restrict(&pending_socket)?;
     if let Some(mut stream) = handoff {
+        // Recheck after preparation, before the old host can let the PTYs go.
+        ready_to_take_over(root)?;
+        if local::at_path(&pending_socket)? != local::AtPath::MySocket {
+            return Err(io::Error::other("the prepared socket is missing"));
+        }
         write_frame(&mut stream, ACK, HANDOFF_TAKEN)?;
         let until = Instant::now() + Duration::from_secs(10);
         while instance_lock.try_lock().is_err() {
@@ -297,6 +301,14 @@ pub(super) fn serve_runtime(
             }
             thread::sleep(Duration::from_millis(20));
         }
+    }
+    lock(&host)?.store.finish_startup()?;
+    // Only the new owner publishes hints other processes use to find it.
+    if let Err(e) = pty::announce_host(root) {
+        eprintln!("announce host to terminals: {e}");
+    }
+    if let Err(e) = pty::install_shell_integration(root) {
+        eprintln!("install shell integration: {e}");
     }
     wait_log::start(root);
     super::exit_log::start(root);
@@ -343,14 +355,28 @@ pub(super) fn serve_runtime(
             eprintln!("publish remote status: {e}");
         }
     }
-    // bind(2) creates a pathname before listen(2): publish only after startup is ready.
-    fs::rename(&pending_socket, &socket)?;
+    // An inherited terminal has no other host by now. A temporarily obstructed
+    // public name may delay reconnecting, but must not make this owner exit.
+    if takeover {
+        retry_runtime(
+            "publish workbench socket",
+            || fs::rename(&pending_socket, &socket),
+            Duration::from_millis(250),
+        );
+    } else {
+        fs::rename(&pending_socket, &socket)?;
+    }
+    drop(startup_lock);
     eprintln!("fibo listening on {}", socket.display());
     // Serves until the process ends: nothing a client does stops the host.
     let mut index = 0u64;
     loop {
         index += 1;
-        let stream = next_client(|| listener.accept(), Duration::from_millis(100));
+        let stream = retry_runtime(
+            "accept client",
+            || listener.accept(),
+            Duration::from_millis(100),
+        );
         let host = Arc::clone(&host);
         let served = thread::Builder::new().spawn(move || {
             if let Err(e) = serve_client(stream, host, index) {
@@ -371,16 +397,18 @@ pub(super) fn serve_runtime(
     }
 }
 
-/// The next client, riding out failed accepts. Returning the error would end `fibo serve`
-/// and hang up every terminal it holds over one ECONNABORTED or a moment out of file
-/// descriptors (EMFILE stays until one closes, hence the pause before trying again).
-fn next_client<S>(mut accept: impl FnMut() -> io::Result<S>, pause: Duration) -> S {
+/// A failed socket operation must not end the host and hang up the PTYs it owns.
+fn retry_runtime<S>(
+    action: &str,
+    mut attempt: impl FnMut() -> io::Result<S>,
+    pause: Duration,
+) -> S {
     let mut failed = 0u32;
     loop {
-        match accept() {
+        match attempt() {
             Ok(stream) => {
                 if failed > 0 {
-                    eprintln!("accept: recovered after {failed} failures");
+                    eprintln!("{action}: recovered after {failed} failures");
                 }
                 return stream;
             }
@@ -389,7 +417,7 @@ fn next_client<S>(mut accept: impl FnMut() -> io::Result<S>, pause: Duration) ->
                 // Once per streak, and then rarely: a listener broken for good must not
                 // fill the log ten lines a second.
                 if failed == 1 || failed.is_multiple_of(600) {
-                    eprintln!("accept failed ({failed} in a row): {e}");
+                    eprintln!("{action} failed ({failed} in a row): {e}");
                 }
                 thread::sleep(pause);
             }
@@ -398,13 +426,14 @@ fn next_client<S>(mut accept: impl FnMut() -> io::Result<S>, pause: Duration) ->
 }
 
 #[cfg(test)]
-mod accept_tests {
+mod socket_tests {
     use super::*;
 
     #[test]
     fn failed_accepts_do_not_end_the_host() {
         let mut left = 3;
-        let client = next_client(
+        let client = retry_runtime(
+            "accept client",
             || {
                 if left == 0 {
                     return Ok("client");
@@ -415,5 +444,35 @@ mod accept_tests {
             Duration::ZERO,
         );
         assert_eq!((client, left), ("client", 0));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_temporarily_blocked_public_name_can_be_published() {
+        let root = std::env::temp_dir().join(format!("fb-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir(&root).unwrap();
+        let pending = root.join(".sock-start");
+        let public = root.join("workbench.sock");
+        // Bind through the production listener, using the authenticated local protocol path.
+        let listener = local::Listener::bind(&pending).unwrap();
+        fs::create_dir(&public).unwrap();
+        let mut attempts = 0;
+        retry_runtime(
+            "publish workbench socket",
+            || {
+                attempts += 1;
+                let result = fs::rename(&pending, &public);
+                if attempts == 1 {
+                    assert!(result.is_err());
+                    fs::remove_dir(&public).unwrap();
+                }
+                result
+            },
+            Duration::ZERO,
+        );
+        assert_eq!(attempts, 2);
+        let _client = local::Stream::connect(&public).unwrap();
+        let _peer = listener.accept().unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 }
