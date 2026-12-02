@@ -1,10 +1,18 @@
 //! Keys in the scrollback search field stay out of the terminal behind it.
 use super::Pane;
+use crate::connection::Connection;
 use gpui::{Focusable, TestAppContext};
 
+/// A pane whose terminal is still connecting, and stays so: a key that reaches it fails
+/// with 「终端尚未恢复」 in `local_error`. A real connection fails against no host: keys
+/// typed after that are kept for later (#517) and never show here, and its thread's wake
+/// fails the test as not deterministic, or aborts the whole run (#613).
 fn pane(cx: &mut TestAppContext) -> (gpui::Entity<Pane>, &mut gpui::VisualTestContext) {
     let socket = std::env::temp_dir().join(format!("fibo-search-{}.sock", std::process::id()));
-    let (pane, cx) = cx.add_window_view(|_, cx| Pane::new(&socket, "t", false, cx));
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let (tx, rx) = futures::channel::mpsc::unbounded();
+        Pane::with(Connection::unstarted(false), socket, "t", tx, rx, cx)
+    });
     pane.update_in(cx, |p, window, cx| p.open_search(window, cx));
     cx.run_until_parked();
     (pane, cx)
