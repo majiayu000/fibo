@@ -4,9 +4,8 @@ import type { Card, Todo } from './hub';
 /** The exact host outcome, including the reminder's original time and reason. */
 export type Outcome = 'Open' | 'Completed' | 'Abandoned' | { Deferred: { reason: string; until: number } };
 
-export function snooze(now = Date.now()): Outcome {
-  return { Deferred: { reason: tr('在手机上选了稍后提醒'), until: Math.floor(now / 1000) + 3600 } };
-}
+export const SNOOZE = 'DeferOneHour';
+export type SessionOutcome = Outcome | typeof SNOOZE;
 
 type SeenOutcome = { outcome_seen?: Outcome; outcome_version?: string };
 export type OutcomeUndo = { before: Outcome; version: string };
@@ -18,7 +17,7 @@ function observed(item: SeenOutcome) {
   return { seen: item.outcome_seen, version: item.outcome_version };
 }
 
-export function sessionOutcome(card: Pick<Card, 'session' | 'turn'> & SeenOutcome, outcome: Outcome) {
+export function sessionOutcome<T extends SessionOutcome>(card: Pick<Card, 'session' | 'turn'> & SeenOutcome, outcome: T) {
   if (!card.session) throw new Error(tr('这个终端里没有 Agent 对话'));
   return { session: card.session, turn: card.turn ?? '', ...observed(card), next_outcome: outcome };
 }

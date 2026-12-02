@@ -272,10 +272,18 @@ pub(super) fn seen_outcome(request: &Value) -> io::Result<Outcome> {
 }
 
 /// The field name is intentionally new so an older proxy cannot apply a versioned edit.
+const DEFER_ONE_HOUR: &str = "DeferOneHour";
+
 pub(super) fn next_outcome(request: &Value) -> io::Result<Outcome> {
     let value = request.get("next_outcome").ok_or_else(|| {
         io::Error::other(t!("手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本"))
     })?;
+    if value.as_str() == Some(DEFER_ONE_HOUR) {
+        return Ok(Outcome::Deferred {
+            reason: t!("在手机上选了稍后提醒").into(),
+            until: fibo_core::time::now() + 3600,
+        });
+    }
     Ok(serde_json::from_value(value.clone())?)
 }
 
@@ -310,7 +318,12 @@ pub(super) fn decide_once(
         request: named_id(client, request),
     };
     match rpc(socket, &write)? {
-        Reply::OutcomeApplied { version } => Ok(json!({ "version": version })),
+        Reply::OutcomeApplied { version, current }
+            if request["next_outcome"].as_str() == Some(DEFER_ONE_HOUR) =>
+        {
+            Ok(json!({ "version": version, "current": current }))
+        }
+        Reply::OutcomeApplied { version, .. } => Ok(json!({ "version": version })),
         other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
     }
 }

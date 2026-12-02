@@ -37,14 +37,6 @@ pub(super) fn decide_outcome(
     request: Option<RequestId>,
 ) -> io::Result<Reply> {
     let mut host = lock(shared)?;
-    if let Some(request) = &request {
-        if let Some(first) = host.store.settled(request)? {
-            first.map_err(io::Error::other)?;
-            return Ok(Reply::OutcomeApplied {
-                version: host.store.outcome_version(request)?,
-            });
-        }
-    }
     let version = |w: &Workspace| match &edit {
         Edit::SetOutcome {
             id, seen: Some(_), ..
@@ -54,6 +46,29 @@ pub(super) fn decide_outcome(
         } => w.task_outcome_version(id),
         _ => None,
     };
+    let outcome = |w: &Workspace| match &edit {
+        Edit::SetOutcome { id, .. } => w
+            .agent_sessions
+            .iter()
+            .find(|s| &s.id == id)
+            .map(|s| s.outcome.clone()),
+        _ => None,
+    };
+    if let Some(request) = &request {
+        if let Some(first) = host.store.settled(request)? {
+            first.map_err(io::Error::other)?;
+            let applied = host.store.outcome_version(request)?;
+            let current = applied.as_ref().and_then(|applied| {
+                (version(&host.workspace).as_ref() == Some(applied))
+                    .then(|| outcome(&host.workspace))
+                    .flatten()
+            });
+            return Ok(Reply::OutcomeApplied {
+                version: applied,
+                current,
+            });
+        }
+    }
     let mut next = host.workspace.clone();
     let result = if version(&host.workspace).as_deref() == Some(seen_version) {
         next.edit(edit.clone())
@@ -73,8 +88,9 @@ pub(super) fn decide_outcome(
         space: None,
         outcome_version: version.as_deref(),
     });
+    let current = version.as_ref().and_then(|_| outcome(&next));
     host.commit_applying(next, applied)?;
-    Ok(Reply::OutcomeApplied { version })
+    Ok(Reply::OutcomeApplied { version, current })
 }
 
 /// Resolves folder reuse and the original request target under the same lock as edits.

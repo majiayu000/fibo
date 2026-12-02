@@ -152,6 +152,8 @@ pub enum Reply {
     Space(crate::model::Space),
     OutcomeApplied {
         version: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        current: Option<crate::model::Outcome>,
     },
     /// [`Request::Brief`]'s workspace reply.
     WorkspaceDelta(Box<crate::workspace_delta::Delta>),

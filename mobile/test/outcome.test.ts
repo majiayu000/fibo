@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
-import { type Outcome, outcomeUndo, sessionOutcome, snooze, todoOutcome } from '../src/remote/outcome';
+import { type Outcome, outcomeUndo, sessionOutcome, SNOOZE, todoOutcome } from '../src/remote/outcome';
 
 test('session undo uses the original turn, exact reminder and version from its own receipt', () => {
-  const reminder = snooze(2_001_999);
+  const reminder: Outcome = { Deferred: { reason: 'from host', until: 5601 } };
   const shown = { session: 's1', turn: 'turn-1', outcome_seen: reminder, outcome_version: 'before' };
-  expect(reminder).toEqual({ Deferred: { reason: expect.any(String), until: 5601 } });
+  expect(sessionOutcome(shown, SNOOZE).next_outcome).toBe('DeferOneHour');
   const done = sessionOutcome(shown, 'Completed');
   expect(done).toEqual({ session: 's1', turn: 'turn-1', seen: reminder, next_outcome: 'Completed', version: 'before' });
   const undo = outcomeUndo(done.seen, { version: 'my-write' })!;

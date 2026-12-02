@@ -437,6 +437,21 @@ fn another_desktop_opens_settles_and_ends() {
         .is_null());
     desktop(Outcome::Open);
 
+    let ask = card();
+    let snooze = || settle(&ask, json!("DeferOneHour"), turn, "relative-snooze");
+    let before = fibo_core::time::now();
+    let relative = c.request(snooze(), T).unwrap();
+    let Outcome::Deferred { until, .. } = outcome() else {
+        panic!("relative snooze must apply on the host");
+    };
+    assert!((before + 3600..=fibo_core::time::now() + 3600).contains(&until));
+    assert_eq!(relative["current"], json!(outcome()));
+    assert_eq!(c.request(snooze(), T).unwrap(), relative);
+    desktop(Outcome::Open);
+    let replay = c.request(snooze(), T).unwrap();
+    assert_eq!(replay["version"], relative["version"]);
+    assert_eq!(replay["current"], Value::Null, "no stale undo button");
+
     let first_reminder = Outcome::Deferred {
         reason: "first reminder".into(),
         until: fibo_core::time::now() + 3600,
