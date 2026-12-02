@@ -51,6 +51,21 @@ impl Config {
             .collect()
     }
 
+    fn same_routes(&self, other: &Self) -> bool {
+        self.enabled == other.enabled
+            && self.relay == other.relay
+            && self.key == other.key
+            && self.also == other.also
+    }
+
+    /// A moving relay does not establish that the advertised replacement is usable.
+    fn registered(&self, live: &RemoteLive) -> bool {
+        live.relays.iter().any(|r| {
+            r.state == RemoteState::Connected
+                && (r.relay == self.relay || self.also.iter().any(|a| a.relay == r.relay))
+        })
+    }
+
     /// The relays the child dials beside `relay`: `also`, then those phones move off.
     fn extra(&self) -> Vec<RemoteRelay> {
         let moving = self.moving.iter().map(|m| RemoteRelay {
@@ -99,6 +114,8 @@ struct Inner {
     generation: u64,
     child: Option<Worker>,
     live: RemoteLive,
+    /// On startup, let the current relays register before retiring the old ones.
+    finish_startup_move: bool,
 }
 
 struct Worker {
@@ -124,14 +141,14 @@ impl Supervisor {
     pub(crate) fn start(root: &Path, on_change: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
         let (config, live) = match load_for_update(root) {
             Ok(mut config) => {
-                // A move every phone has made ends at the next start.
-                let settled = settle(root, &mut config);
-                let needs_migration = !config.moving.is_empty() && config.migration.is_none();
+                let mut next = config.clone();
+                let settled = settle(root, &mut next, false);
+                let needs_migration = !next.moving.is_empty() && next.migration.is_none();
                 if needs_migration {
-                    config.migration = Some(uuid::Uuid::new_v4().to_string());
+                    next.migration = Some(uuid::Uuid::new_v4().to_string());
                 }
-                if settled || needs_migration {
-                    let _ = save(root, &config);
+                if (settled || needs_migration) && save(root, &next).is_ok() {
+                    config = next;
                 }
                 let live = RemoteLive {
                     state: if config.enabled {
@@ -156,6 +173,7 @@ impl Supervisor {
         let s = Arc::new(Self {
             root: root.to_owned(),
             inner: Mutex::new(Inner {
+                finish_startup_move: config.enabled && !config.moving.is_empty(),
                 config,
                 generation: 0,
                 child: None,
@@ -182,7 +200,6 @@ impl Supervisor {
     ) -> io::Result<()> {
         let mut inner = self.lock();
         let mut saved = load_for_update(&self.root)?;
-        settle(&self.root, &mut saved);
         let relay = relay.trim().to_owned();
         let mut config = Config {
             enabled,
@@ -195,9 +212,16 @@ impl Supervisor {
             moving: vec![],
             migration: None,
         };
-        config.moving = moving::after_save(&saved, &config, crate::devices::now(), || {
-            let devices = crate::devices::load_for_update(&self.root.join("workbench.sock"))?;
-            Ok(!devices.is_empty())
+        // A live report is for the worker's exact settings, including registration keys.
+        let registered = inner.child.is_some()
+            && saved == inner.config
+            && saved.same_routes(&config)
+            && config.registered(&inner.live);
+        settle(&self.root, &mut saved, registered);
+        let now = crate::devices::now();
+        config.moving = moving::after_save(&saved, &config, now, || {
+            let devices = crate::devices::load_for_update(&self.socket())?;
+            Ok(devices.iter().any(|d| !d.pairing_expired(now)))
         })?;
         if !config.moving.is_empty() {
             if saved.advertised_relays() == config.advertised_relays() {
@@ -215,7 +239,15 @@ impl Supervisor {
             }
         }
         save(&self.root, &config)?;
+        self.restart(&mut inner, config);
+        drop(inner);
+        (self.on_change)();
+        Ok(())
+    }
+
+    fn restart(&self, inner: &mut Inner, config: Config) {
         inner.config = config;
+        inner.finish_startup_move = false;
         inner.generation += 1;
         inner.live = RemoteLive {
             state: if inner.config.enabled {
@@ -228,19 +260,28 @@ impl Supervisor {
         if let Some(child) = inner.child.take() {
             let _ = fibo_platform::process::terminate(child.pid as i32);
         }
-        drop(inner);
         self.changed.notify_all();
-        (self.on_change)();
-        Ok(())
     }
 
     /// A report from the running child; ignored once the setting moved on.
     pub(crate) fn report(&self, worker: Option<&str>, live: RemoteLive) {
         let mut inner = self.lock();
-        if inner.report(worker, live) {
-            drop(inner);
-            (self.on_change)();
+        if !inner.report(worker, live) {
+            return;
         }
+        if inner.finish_startup_move && inner.config.registered(&inner.live) {
+            inner.finish_startup_move = false;
+            let found = load_for_update(&self.root)
+                .ok()
+                .filter(|saved| saved == &inner.config);
+            if let Some(mut saved) = found {
+                if settle(&self.root, &mut saved, true) && save(&self.root, &saved).is_ok() {
+                    self.restart(&mut inner, saved);
+                }
+            }
+        }
+        drop(inner);
+        (self.on_change)();
     }
 
     pub(crate) fn status(&self) -> RemoteStatus {
@@ -453,8 +494,8 @@ impl Drop for Supervisor {
     }
 }
 
-/// Drops each move after all its devices have confirmed or been unpaired.
-fn settle(root: &Path, config: &mut Config) -> bool {
+/// Drops moves with no remaining devices. Receipts only count once a replacement registered.
+fn settle(root: &Path, config: &mut Config, registered: bool) -> bool {
     if config.moving.is_empty() {
         return false;
     }
@@ -463,7 +504,7 @@ fn settle(root: &Path, config: &mut Config) -> bool {
         return false;
     };
     let before = config.moving.len();
-    let migration = config.migration.as_deref();
+    let migration = config.migration.as_deref().filter(|_| registered);
     config
         .moving
         .retain(|m| moving::left(m, &devices, migration) > 0);
@@ -499,6 +540,7 @@ mod report_tests {
                 ..Default::default()
             },
             generation: 2,
+            finish_startup_move: false,
             child: Some(Worker {
                 pid: 123,
                 token: "active-c".to_owned(),

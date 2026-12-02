@@ -262,3 +262,87 @@ fn confirm_relay_routes(phone: &mut Phone, hello: &serde_json::Value) {
     let reply = phone.next(|v| v["id"] == 3);
     assert!(reply.get("ok").is_some(), "{reply}");
 }
+
+#[test]
+fn a_receipt_can_retire_an_old_relay_only_after_the_current_settings_register() {
+    use fibo_core::protocol::RemoteState;
+    use serde_json::json;
+
+    let h = Host::start();
+    h.setup();
+    let (a, _stop_a, _relay_a) = local_relay("127.0.0.1:0", Default::default());
+    let (c, _stop_c, _relay_c) = local_relay(
+        "127.0.0.1:0",
+        fibo_relay::server::Config {
+            key: Some("fixture-good".into()),
+            ..Default::default()
+        },
+    );
+    let configure = |relay: &str, key: Option<&str>| {
+        assert!(matches!(
+            h.call(Request::RemoteConfigure {
+                enabled: true,
+                relay: relay.into(),
+                key: key.map(str::to_owned),
+                also: None,
+            }),
+            Ok(Reply::Ok)
+        ));
+    };
+    let with_old_a = |state| {
+        until(
+            &h,
+            "A remains reachable while C is in the stated condition",
+            &|s| {
+                s.moving.as_deref() == Some(a.as_str())
+                    && s.live
+                        .relays
+                        .iter()
+                        .any(|r| r.relay == a && r.state == RemoteState::Connected)
+                    && s.live
+                        .relays
+                        .iter()
+                        .any(|r| r.relay == c && r.state == state)
+            },
+        )
+    };
+    configure(&a, None);
+    until(&h, "initial A", &|s| s.live.state == RemoteState::Connected);
+    let old = pair(&h);
+    configure(&c, Some("fixture-wrong"));
+    assert_eq!(with_old_a(RemoteState::Failed).moving_left, 1);
+    let mut phone = Phone::connect(&old);
+    phone.say(json!({ "id": 1, "op": "hello", "version": fibo_remote::protocol::VERSION }));
+    let hello = phone.next(|v| v["id"] == 1);
+    assert_eq!(hello["ok"]["relays"], json!([c]));
+    let saved = h.root.join("phone-cached-link");
+    let mut learned = old.clone();
+    learned.alts = vec![c.clone()];
+    fs::write(&saved, learned.text()).unwrap();
+    confirm_relay_routes(&mut phone, &hello);
+    assert_eq!(with_old_a(RemoteState::Failed).moving_left, 0);
+    drop(phone);
+
+    configure(&c, None);
+    with_old_a(RemoteState::Failed);
+    Phone::connect(&old);
+
+    configure(&c, Some("fixture-good"));
+    with_old_a(RemoteState::Connected);
+    configure(&c, Some("fixture-wrong"));
+    with_old_a(RemoteState::Failed);
+    Phone::connect(&old);
+
+    configure(&c, Some("fixture-good"));
+    with_old_a(RemoteState::Connected);
+    configure(&c, None);
+    until(&h, "current settings registered and A retired", &|s| {
+        s.moving.is_none()
+            && s.live.relays.len() == 1
+            && s.live.relays[0].relay == c
+            && s.live.relays[0].state == RemoteState::Connected
+    });
+    let mut restored = fibo_remote::link::Link::parse(&fs::read_to_string(saved).unwrap()).unwrap();
+    restored.relay = c;
+    Phone::connect(&restored);
+}
