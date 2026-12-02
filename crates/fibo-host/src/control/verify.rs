@@ -50,6 +50,7 @@ fn verify_in(cwd: &Path, hash: &str, program: &str, args: &[String]) -> io::Resu
         return Err(io::Error::other(t!("无法为 {hash} 创建独立工作树", hash)));
     }
     let mut check = Command::new(program);
+    fibo_platform::process::no_console(&mut check);
     for key in checkout_env {
         check.env_remove(key);
     }

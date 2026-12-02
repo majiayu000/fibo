@@ -219,7 +219,7 @@ impl Workbench {
             Some(Ok(changes)) => {
                 let list = div()
                     .id("handoff-artifacts")
-                    .max_h(px(240.))
+                    .max_h(px(T::REVIEW_ARTIFACTS_HEIGHT))
                     .overflow_y_scroll()
                     .children(changes.files.iter().enumerate().map(|(index, file)| {
                         let request = Request::TurnFile {
@@ -251,7 +251,7 @@ impl Workbench {
                     let text = readable(p.text.as_ref());
                     div()
                         .id("handoff-preview")
-                        .max_h(px(320.))
+                        .max_h(px(T::REVIEW_DIFF_HEIGHT))
                         .overflow_y_scroll()
                         .whitespace_normal()
                         .text_size(px(T::SMALL))
@@ -393,7 +393,7 @@ impl Workbench {
                 .child(
                     div()
                         .id("review-raw")
-                        .max_h(px(180.))
+                        .max_h(px(T::REVIEW_RECORD_HEIGHT))
                         .overflow_y_scroll()
                         .text_size(px(T::SMALL))
                         .child(readable(text.as_ref())),

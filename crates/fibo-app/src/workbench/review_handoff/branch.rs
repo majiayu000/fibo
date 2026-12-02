@@ -122,7 +122,7 @@ impl Workbench {
                 body.child(
                     div()
                         .id("handoff-branch-patch")
-                        .max_h(px(320.))
+                        .max_h(px(T::REVIEW_DIFF_HEIGHT))
                         .overflow_y_scroll()
                         .text_size(px(T::SMALL))
                         .font_family(T::mono(cx).family)

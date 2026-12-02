@@ -196,7 +196,7 @@ impl Workbench {
                             .child(
                                 div()
                                     .id("automation-log")
-                                    .max_h(px(210.))
+                                    .max_h(px(T::AUTOMATION_LOG_HEIGHT))
                                     .overflow_y_scroll()
                                     .child(text),
                             )

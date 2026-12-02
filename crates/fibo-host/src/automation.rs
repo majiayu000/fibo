@@ -119,6 +119,7 @@ fn execute(dir: &Path, mut run: Run, argv: &[String]) -> io::Result<Run> {
             .split_first()
             .ok_or_else(|| io::Error::other(t!("缺少运行命令")))?;
         let mut command = Command::new(program);
+        fibo_platform::process::no_console(&mut command);
         command
             .args(args)
             .current_dir(&run.cwd)
