@@ -35,7 +35,7 @@ import { Btn, Nav, Notice, Pill, mono } from '@/ui/kit';
 import { type Message, Mine, Theirs } from '@/ui/message';
 import { partialWords, readBackWords } from '@/ui/parse';
 import { WaitPanel } from '@/ui/waitpanel';
-import { sendBlocked, starting as startingView, stillBlocks, waitView } from '@/ui/waits';
+import { sendBlocked, starting as startingView, waitView } from '@/ui/waits';
 import { RunningWord, spaceName } from '@/ui/row';
 import { TerminalSheet } from '@/ui/sheets';
 import { hasEffort, type ModeKind } from '@/ui/modes';
@@ -130,10 +130,6 @@ export default function Chat() {
   }
   const generation = useRef<string | null>(null);
   const last = useRef(0);
-  /** The text a send was just held back for: sent again, it goes. */
-  const warned = useRef('');
-  // The guard's own line, so it goes once what it was about is over and nothing else's does.
-  const guarded = useRef('');
   last.current = messages.at(-1)?.seq ?? 0;
 
   // The newest page; again whenever the connection comes back, and when the terminal's
@@ -300,20 +296,39 @@ export default function Chat() {
     }
   }, [machine, terminal, session, more, messages, tools, canReadBack]);
 
+  const approval = !!(online && card?.approval);
+  const waiting = online && card?.phase === 'waiting' && !card.approval ? card.waiting : null;
+  const starting = online && card?.phase === 'shell' && !!card.agent && !card.trust && !card.update;
+  const view = waitView(waiting) ?? (starting ? startingView() : null);
+  // Repeating the text confirms the menu that showed the warning.
+  const waitScope = useMemo(
+    () => ({ chat: noticeScope, cardSession, turn: displayedTurn, approval, waiting, starting }),
+    [noticeScope, cardSession, displayedTurn, approval, waiting, starting],
+  );
+  const guarded = useRef<{ scope: typeof waitScope; text: string | null; notice: string } | null>(null);
+  useEffect(() => {
+    const before = guarded.current;
+    if (!before || before.scope === waitScope) return;
+    guarded.current = null;
+    setError((message) => (message === before.notice ? '' : message));
+  }, [waitScope]);
+
   /**
    * Sends `text`; while the computer is away it waits in the outbox instead. Pictures go to the
    * computer first, which then pastes each before the words; they need it online.
    */
   async function send(text: string, pictures: Picture[] = [], how?: How): Promise<boolean> {
-    const blocked = online && card?.approval
+    const previous = guarded.current;
+    const again = previous?.scope === waitScope && previous.text === text;
+    const blocked = approval
       ? tr('它在等你批准，先允许或拒绝，再发送消息')
-      : sendBlocked(view, waiting, warned.current === text);
-    warned.current = blocked ? text : '';
+      : sendBlocked(view, waiting, again);
     if (blocked) {
-      guarded.current = blocked;
+      guarded.current = { scope: waitScope, text, notice: blocked };
       showActionNotice(blocked);
       return false;
     }
+    if (previous?.scope === waitScope) previous.text = null;
     const to = draftSession;
     if (!to) {
       showActionNotice(tr('尚未识别对话，暂时不能发送'));
@@ -402,17 +417,6 @@ export default function Chat() {
   const [askLines, setAskLines] = useState<number | null>(null);
   const answerButtons = rowAnswers(ask, askLines, supports(m, 'answer'));
   const settled = useSettled(`${ask.subject}|${ask.note}|${answerButtons.join()}`);
-  const waiting = online && card?.phase === 'waiting' && !card.approval ? card.waiting : null;
-  const starting = online && card?.phase === 'shell' && !!card.agent && !card.trust && !card.update;
-  const view = waitView(waiting) ?? (starting ? startingView() : null);
-  const blocks = stillBlocks(!!(online && card?.approval), view, waiting);
-  useEffect(() => {
-    if (blocks || !guarded.current) return;
-    const said = guarded.current;
-    guarded.current = '';
-    warned.current = '';
-    setError((e) => (e === said ? '' : e));
-  }, [blocks]);
   const agent = agentName(card);
   const running = online && card?.phase === 'working';
   const canSendNow = !!running && !!displayedSession && !!displayedTurn && scopedControls && supports(m, 'sendnow') && sendsNow(card?.controls);
