@@ -69,26 +69,7 @@ impl Workbench {
                 }
             });
         }
-        let live: Vec<_> = self
-            .workspace
-            .agent_sessions
-            .iter()
-            .filter_map(|s| {
-                let shown = s
-                    .terminal
-                    .as_ref()
-                    .is_some_and(|t| self.layout.panes.contains_key(t));
-                let key = self
-                    .workspace
-                    .content
-                    .get(&s.id)
-                    .map(|c| c.turn_key.clone());
-                live_phase(&self.workspace, s)
-                    .map(|p| (s.id.clone(), p, shown, key.unwrap_or_default()))
-            })
-            .collect();
-        let a = &mut self.attention;
-        track_unseen(&mut a.phases, &mut a.seen, &mut a.unseen, live);
+        self.track_seen(cx);
         self.mark_pane_agents(cx);
     }
 }

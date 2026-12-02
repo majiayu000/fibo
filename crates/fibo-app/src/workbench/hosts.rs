@@ -228,7 +228,9 @@ impl Workbench {
                         // Its rows in this sidebar, from its own workspace from now on.
                         let feed = host.clone();
                         cx.observe(&view, move |this, view, cx| {
-                            this.feed_machine(&feed, &view, cx)
+                            this.feed_machine(&feed, &view, cx);
+                            // A turn ending under a peek of it is looked at.
+                            this.see_remote_peek(cx);
                         })
                         .detach();
                         this.name_machine(&host, &root);

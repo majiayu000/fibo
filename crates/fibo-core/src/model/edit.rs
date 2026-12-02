@@ -135,6 +135,11 @@ pub enum Edit {
         id: String,
         pinned: bool,
     },
+    /// The turn `turn` of `session` was looked at in some window.
+    SeeTurn {
+        session: String,
+        turn: String,
+    },
 }
 
 /// The part of a session an outcome edit depends on, as its sender saw it.

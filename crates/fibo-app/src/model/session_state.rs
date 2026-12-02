@@ -320,11 +320,13 @@ pub const SECTIONS: [Status; 10] = [
     Status::Closed,
 ];
 /// The state with whether it asks for you: waiting or failed in a Fibo terminal and
-/// not yet handled, or a turn that ended out of view (`unseen`) and was not looked at.
+/// not yet handled, or a turn that ended out of view (`unseen`) and was not looked at,
+/// here or in any other window on its machine (`Workspace::turn_seen`).
 pub fn session_status(w: &Workspace, unseen: &HashSet<String>, s: &AgentSession) -> (Status, bool) {
     let status = status_of(w, s);
     let attention = (status.blocked() && s.managed() && s.outcome.needs_review(now()))
         || (unseen.contains(&s.id)
+            && !w.turn_seen(&s.id)
             && matches!(status, Status::Review | Status::Background | Status::Paused));
     (status, attention)
 }
@@ -534,5 +536,37 @@ mod unseen_tests {
         step(&mut st, Phase::Idle, false, "");
         step(&mut st, Phase::Working, false, "");
         assert!(step(&mut st, Phase::Idle, false, ""));
+    }
+
+    #[test]
+    fn a_turn_looked_at_in_another_window_is_not_waiting_to_be_read() {
+        let mut w = fibo_core::sample::every_state();
+        let id = (w.agent_sessions.iter())
+            .find(|s| matches!(status_of(&w, s), Status::Review | Status::Background))
+            .expect("a finished session")
+            .id
+            .clone();
+        let mut c = (*w.content.get(&id).cloned().unwrap_or_default()).clone();
+        c.turn_key = "t1".into();
+        w.content.insert(id.clone(), std::sync::Arc::new(c));
+        // It ended out of view here.
+        let unseen: HashSet<String> = [id.clone()].into();
+        let s = |w: &Workspace| {
+            w.agent_sessions
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap()
+                .clone()
+        };
+        assert!(
+            session_status(&w, &unseen, &s(&w)).1,
+            "nobody looked at it yet"
+        );
+        // Looked at in that machine's own window: its host says so.
+        w.seen_turns = [(id.clone(), "t1".to_string())].into();
+        assert!(!session_status(&w, &unseen, &s(&w)).1);
+        // The next turn is new again.
+        w.seen_turns = [(id.clone(), "t0".to_string())].into();
+        assert!(session_status(&w, &unseen, &s(&w)).1);
     }
 }

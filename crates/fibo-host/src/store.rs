@@ -95,6 +95,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS quiet_spaces (space_id TEXT PRIMARY KEY REFERENCES spaces(id));
             CREATE TABLE IF NOT EXISTS space_last_cwd (space_id TEXT PRIMARY KEY REFERENCES spaces(id), cwd TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS pinned_terminals (terminal_id TEXT PRIMARY KEY, position INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS seen_turns (session_id TEXT PRIMARY KEY, turn_key TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS tab_order (tab_id TEXT PRIMARY KEY REFERENCES tabs(id), position INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS task_criteria (task_id TEXT NOT NULL REFERENCES tasks(id), id TEXT NOT NULL, position INTEGER NOT NULL,
                 description TEXT NOT NULL, evidence TEXT, PRIMARY KEY(task_id,id), UNIQUE(task_id,position));
@@ -311,6 +312,18 @@ impl Store {
             pins.push(row.map_err(db_error)?);
         }
         w.pinned_terminals = Some(pins);
+        let mut seen = std::collections::BTreeMap::new();
+        for row in self
+            .0
+            .prepare("SELECT session_id,turn_key FROM seen_turns")
+            .map_err(db_error)?
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(db_error)?
+        {
+            let (id, turn) = row.map_err(db_error)?;
+            seen.insert(id, turn);
+        }
+        w.seen_turns = seen;
         let mut statement = self
             .0
             .prepare("SELECT id,space_id,title,description,runtime FROM tasks ORDER BY rowid")
@@ -483,6 +496,13 @@ impl Store {
                     params![id, i64::try_from(position).map_err(db_error)?],
                 )
                 .map_err(db_error)?;
+            }
+        }
+        if before.seen_turns != w.seen_turns {
+            tx.execute("DELETE FROM seen_turns", []).map_err(db_error)?;
+            for (id, turn) in &w.seen_turns {
+                tx.execute("INSERT INTO seen_turns VALUES(?1,?2)", [id, turn])
+                    .map_err(db_error)?;
             }
         }
         for t in removed(&before.tabs, &w.tabs, |t| &t.id) {

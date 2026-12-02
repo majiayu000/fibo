@@ -23,6 +23,7 @@ macro_rules! rest_fields {
             quiet_spaces,
             space_last_cwd,
             pinned_terminals,
+            seen_turns,
             spaces,
             tasks,
             tabs,

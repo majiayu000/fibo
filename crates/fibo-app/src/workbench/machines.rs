@@ -229,6 +229,7 @@ impl Workbench {
                 }),
             });
         }
+        self.see_remote_peek(cx);
         if let Some(peek) = &self.peek {
             window.focus(&peek.pane.focus_handle(cx), cx);
         }
