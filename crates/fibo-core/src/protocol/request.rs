@@ -95,6 +95,12 @@ pub enum Request {
         request: Option<RequestId>,
         edit: Edit,
     },
+    /// A phone decision using an exact outcome version. Replays return its original version.
+    DecideOutcome {
+        edit: Edit,
+        version: String,
+        request: Option<RequestId>,
+    },
     /// Makes this directory a space or uses the existing one. A named replay looks up
     /// the original space by ID, including after it moves to another directory.
     AddFolderSpace {

@@ -14,6 +14,7 @@ macro_rules! rest_fields {
             last_left,
             settings,
             outcome_history,
+            outcome_versions,
             task_outcomes,
             task_logs,
             pending_tasks,

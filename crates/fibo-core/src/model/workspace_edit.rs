@@ -73,9 +73,10 @@ impl Workspace {
             self.change_outcome(&id, Outcome::Open, at, not_ui!("暂存到期"))
                 .expect("collected session");
         }
-        for outcome in self.task_outcomes.values_mut() {
+        for (id, outcome) in &mut self.task_outcomes {
             if matches!(outcome,Outcome::Deferred{until,..} if *until <= now) {
                 *outcome = Outcome::Open;
+                self.outcome_versions.task_changed(id);
                 changed = true;
             }
         }
@@ -231,6 +232,9 @@ impl Workspace {
                 let now = self.task_outcomes.get(&id).cloned().unwrap_or_default();
                 if seen.is_some_and(|seen| seen != now) {
                     return Err(t!("这个待办的结局刚被改过，看一眼再定").into());
+                }
+                if now != outcome {
+                    self.outcome_versions.task_changed(&id);
                 }
                 self.stamp_task_closed(&id, &outcome);
                 self.task_outcomes.insert(id, outcome);

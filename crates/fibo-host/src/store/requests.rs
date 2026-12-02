@@ -12,11 +12,16 @@ pub(super) const TABLE: &str = "CREATE TABLE IF NOT EXISTS requests (client TEXT
     CREATE TABLE IF NOT EXISTS addspace_requests (
         client TEXT NOT NULL, id TEXT NOT NULL, space_id TEXT NOT NULL,
         PRIMARY KEY(client,id), FOREIGN KEY(client,id) REFERENCES requests(client,id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS outcome_requests (
+        client TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL,
+        PRIMARY KEY(client,id), FOREIGN KEY(client,id) REFERENCES requests(client,id) ON DELETE CASCADE
     );";
 
 pub(crate) struct AppliedRequest<'a> {
     pub id: &'a RequestId,
     pub space: Option<&'a str>,
+    pub outcome_version: Option<&'a str>,
 }
 
 /// Stands in the error column while a named act runs: found later, the host stopped in
@@ -56,6 +61,18 @@ impl Store {
             .map_err(db_error)
     }
 
+    /// The exact version delivered by the first execution, if it changed the outcome.
+    pub fn outcome_version(&self, request: &RequestId) -> io::Result<Option<String>> {
+        self.0
+            .query_row(
+                "SELECT version FROM outcome_requests WHERE client=?1 AND id=?2",
+                params![request.client, request.id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_error)
+    }
+
     pub fn record_existing_space(&mut self, id: &RequestId, space: &str) -> io::Result<()> {
         let tx = self.0.transaction().map_err(db_error)?;
         record_applied(
@@ -63,6 +80,7 @@ impl Store {
             AppliedRequest {
                 id,
                 space: Some(space),
+                outcome_version: None,
             },
         )?;
         tx.commit().map_err(db_error)
@@ -98,6 +116,13 @@ pub(super) fn record_applied(db: &Connection, request: AppliedRequest<'_>) -> io
         db.execute(
             "INSERT INTO addspace_requests VALUES(?1,?2,?3)",
             params![request.id.client, request.id.id, space],
+        )
+        .map_err(db_error)?;
+    }
+    if let Some(version) = request.outcome_version {
+        db.execute(
+            "INSERT INTO outcome_requests VALUES(?1,?2,?3)",
+            params![request.id.client, request.id.id, version],
         )
         .map_err(db_error)?;
     }
@@ -148,6 +173,7 @@ mod tests {
             Some(AppliedRequest {
                 id: &created,
                 space: Some(&space.id),
+                outcome_version: None,
             })
         };
         store.0.execute_batch("CREATE TEMP TRIGGER refuse_space BEFORE INSERT ON spaces BEGIN SELECT RAISE(ABORT,'space write failed'); END;").unwrap();

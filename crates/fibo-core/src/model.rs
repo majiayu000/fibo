@@ -12,6 +12,8 @@ pub struct Workspace {
     #[serde(default)]
     pub outcome_history: History,
     #[serde(default)]
+    pub outcome_versions: OutcomeVersions,
+    #[serde(default)]
     pub task_outcomes: std::collections::HashMap<String, Outcome>,
     /// When each todo was written down and closed, and the progress written back.
     #[serde(default)]
@@ -549,8 +551,10 @@ impl Workspace {
 
 mod agent_start;
 mod history;
+mod outcome_versions;
 pub use agent_start::AgentStart;
 pub use history::History;
+pub use outcome_versions::OutcomeVersions;
 mod edit;
 pub use edit::{Edit, SeenSession};
 mod pins;

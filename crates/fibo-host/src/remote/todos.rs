@@ -2,7 +2,7 @@
 //! (`fibo todo` refuses it to Agents); a phone is the user's own hand, so it may.
 use super::{
     text,
-    writes::{edit_once, seen_outcome},
+    writes::{decide_once, edit_once, next_outcome, seen_outcome},
 };
 use fibo_core::model::*;
 use serde_json::Value;
@@ -42,8 +42,8 @@ pub(super) fn add(socket: &Path, request: &Value, client: Option<&str>) -> io::R
 pub(super) fn outcome(socket: &Path, request: &Value, client: Option<&str>) -> io::Result<Value> {
     let id = text(request, "task")?.to_owned();
     let seen = Some(seen_outcome(request)?);
-    let outcome = serde_json::from_value(request["outcome"].clone())?;
-    edit_once(
+    let outcome = next_outcome(request)?;
+    decide_once(
         socket,
         request,
         client,

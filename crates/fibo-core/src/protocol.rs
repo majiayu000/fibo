@@ -150,6 +150,9 @@ pub enum Reply {
     },
     Workspace(Workspace),
     Space(crate::model::Space),
+    OutcomeApplied {
+        version: Option<String>,
+    },
     /// [`Request::Brief`]'s workspace reply.
     WorkspaceDelta(Box<crate::workspace_delta::Delta>),
     Cwd(String),

@@ -49,6 +49,7 @@ pub(super) fn list(
             card.branch = branch(&card.cwd);
             if !role.allows("outcome") {
                 card.outcome_seen = None;
+                card.outcome_version = None;
             }
             card
         })
@@ -106,6 +107,7 @@ fn todo(w: &Workspace, t: &Task, now: u64, can_settle: bool) -> rp::Todo {
         state_label: Some(state.label().to_owned()),
         outcome_seen: can_settle
             .then(|| json!(w.task_outcomes.get(&t.id).cloned().unwrap_or_default())),
+        outcome_version: can_settle.then(|| w.task_outcome_version(&t.id)).flatten(),
         said: t.description.trim().to_owned(),
         acceptance: t.acceptance.iter().map(|c| c.description.clone()).collect(),
         notes: (log.map(|l| l.notes.as_slice()).unwrap_or_default().iter())

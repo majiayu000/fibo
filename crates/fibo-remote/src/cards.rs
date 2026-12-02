@@ -73,6 +73,9 @@ pub struct Todo {
     /// The exact workspace outcome to echo as `seen` in `todooutcome`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome_seen: Option<Value>,
+    /// The host's version of that particular decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome_version: Option<String>,
     /// What you wrote when you noted it.
     #[serde(default)]
     pub said: String,

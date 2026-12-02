@@ -191,8 +191,10 @@ pub enum Op {
     /// Sets a conversation's exact outcome using the card's observed outcome and turn.
     Outcome {
         session: String,
+        #[serde(rename = "next_outcome")]
         outcome: Value,
         seen: Value,
+        version: String,
         /// An empty string is what a card without a turn observed.
         turn: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -543,6 +545,9 @@ pub struct Card {
     /// The exact workspace outcome to echo as `seen` in `outcome`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome_seen: Option<Value>,
+    /// The host's version of that particular decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome_version: Option<String>,
     /// When the conversation last changed, in Unix seconds, so a board can mix its card
     /// with the desktop's own in time order.
     #[serde(default, skip_serializing_if = "Option::is_none")]

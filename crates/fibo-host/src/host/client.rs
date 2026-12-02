@@ -344,6 +344,11 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Size { cols, rows })
         }
         Request::Edit { edit, request } => edit::edit(shared, edit, request),
+        Request::DecideOutcome {
+            edit,
+            version,
+            request,
+        } => edit::decide_outcome(shared, edit, &version, request),
         Request::AddFolderSpace { path, request } => edit::add_folder_space(shared, &path, request),
         Request::Once { request, inner } => once::once(shared, request, *inner),
         request @ Request::Launch { .. } => launch::dispatch(shared, request),

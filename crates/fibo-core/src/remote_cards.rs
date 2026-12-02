@@ -132,6 +132,7 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
             .filter(|t| !t.is_empty()),
         outcome: session.map(|s| outcome_key(&s.outcome).to_owned()),
         outcome_seen: session.map(|s| serde_json::json!(&s.outcome)),
+        outcome_version: session.and_then(|s| w.session_outcome_version(&s.id)),
         updated: session.map(|s| w.session_updated(s)),
         branch: None,
         running_since: session.and_then(|s| status::running_since(w, s, now)),

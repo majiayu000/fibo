@@ -226,6 +226,8 @@ pub(super) fn serve_runtime(
     let db = store.startup_connection();
     crate::log_index::Index::create_schema(db)?;
     let mut workspace = store.prepare_keeping(&kept)?;
+    let instance = uuid::Uuid::new_v4().to_string();
+    workspace.outcome_versions = fibo_core::model::OutcomeVersions::begin(instance.clone());
     let mut index = crate::log_index::Index::connect(root, roots)?;
     index.recent_days = recent_days;
     for s in &workspace.agent_sessions {
@@ -276,7 +278,7 @@ pub(super) fn serve_runtime(
         workspace,
         terminals: HashMap::new(),
         closed: Default::default(),
-        instance: uuid::Uuid::new_v4().to_string(),
+        instance,
     }));
     lock(&host)?.myself = Arc::downgrade(&host);
     let weak = Arc::downgrade(&host);

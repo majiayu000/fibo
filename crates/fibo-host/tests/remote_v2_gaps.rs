@@ -71,6 +71,7 @@ fn cards_say_branch_time_doing_model_and_permission_for_a_running_turn() {
     });
     let c = card(&mut r, "work");
     assert!(c.get("outcome_seen").is_none());
+    assert!(c.get("outcome_version").is_none());
     for role in [Some("answer"), None] {
         let mut client = Remote::open(&h, role, &[]);
         let cards = client.ok(json!({ "op": "cards" }));
@@ -81,6 +82,7 @@ fn cards_say_branch_time_doing_model_and_permission_for_a_running_turn() {
             .find(|c| c["id"] == "work")
             .unwrap();
         assert_eq!(card.get("outcome_seen").is_some(), role.is_none());
+        assert_eq!(card.get("outcome_version").is_some(), role.is_none());
     }
     assert_eq!(c["branch"], "feat/linked", "a linked work tree: {c}");
     assert_eq!(c["running_since"], began, "{c}");

@@ -297,11 +297,12 @@ fn another_desktop_opens_settles_and_ends() {
     let codex = m.root.join("codex");
     std::os::unix::fs::symlink("/bin/sh", &codex).unwrap();
     let log = m.root.join("log.jsonl");
-    std::fs::write(
-        &log,
-        "{\"type\":\"session_meta\",\"payload\":{\"id\":\"far-codex\",\"cwd\":\"/tmp\"}}\n",
-    )
-    .unwrap();
+    let meta = json!({"type": "session_meta", "payload": {"id": "far-codex", "cwd": "/tmp"}});
+    let started = json!({
+        "type": "event_msg", "timestamp": "2026-12-02T12:00:00Z",
+        "payload": {"type": "task_started", "turn_id": "unchanged-turn"},
+    });
+    std::fs::write(&log, format!("{meta}\n{started}\n")).unwrap();
     let pid_file = m.root.join("pid");
     let launch = Request::Launch {
         id: "agent".into(),
@@ -350,14 +351,26 @@ fn another_desktop_opens_settles_and_ends() {
             .unwrap()
             .clone()
     };
-    let first = card();
-    let turn = first["turn"].as_str().unwrap_or_default();
+    let until = Instant::now() + Duration::from_secs(10);
+    let first = loop {
+        let snapshot = card();
+        if snapshot["turn"].as_str().is_some() {
+            break snapshot;
+        }
+        assert!(
+            Instant::now() < until,
+            "the conversation turn never appeared"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let turn = first["turn"].as_str().unwrap();
     assert_eq!(first["outcome_seen"], "Open");
-    let settle = |seen: Value, outcome: Value, turn: &str, request: &str| Op::Outcome {
+    let settle = |shown: &Value, outcome: Value, turn: &str, request: &str| Op::Outcome {
         session: session.clone(),
-        seen,
+        seen: shown["outcome_seen"].clone(),
         outcome,
         turn: turn.to_owned(),
+        version: shown["outcome_version"].as_str().unwrap().to_owned(),
         request: Some(request.into()),
     };
     let desktop = |outcome| {
@@ -375,61 +388,54 @@ fn another_desktop_opens_settles_and_ends() {
         .unwrap();
     };
     let outcome = || workspace().agent_sessions[0].outcome.clone();
-    let done = || {
-        settle(
-            first["outcome_seen"].clone(),
-            json!("Completed"),
-            turn,
-            "done",
-        )
-    };
+    let completed = json!("Completed");
+    let open = json!("Open");
 
     let refused = c.request(
-        settle(
-            json!("Open"),
-            json!("Completed"),
-            "older-turn",
-            "wrong-turn",
-        ),
+        settle(&first, completed.clone(), "older-turn", "wrong-turn"),
         T,
     );
     assert!(refused.unwrap_err().to_string().contains("新的一轮"));
     desktop(Outcome::Abandoned);
-    let refused = c.request(
-        settle(
-            first["outcome_seen"].clone(),
-            json!("Completed"),
-            turn,
-            "stale",
-        ),
-        T,
-    );
-    assert!(refused.unwrap_err().to_string().contains("结局刚被改过"));
+    let refused = c.request(settle(&first, completed.clone(), turn, "stale"), T);
+    assert!(refused.unwrap_err().to_string().contains("结局已变"));
     assert_eq!(outcome(), Outcome::Abandoned);
     desktop(Outcome::Completed);
     assert!(
-        c.request(
-            settle(
-                first["outcome_seen"].clone(),
-                json!("Completed"),
-                turn,
-                "same-target"
-            ),
-            T
-        )
-        .is_err(),
-        "a stale click cannot undo a desktop decision"
+        c.request(settle(&first, completed.clone(), turn, "same-target"), T)
+            .is_err(),
+        "a stale click does not get ownership of a desktop decision"
     );
     desktop(Outcome::Open);
-    c.request(done(), T).unwrap();
+    let reopened = card();
+    let done = || settle(&reopened, completed.clone(), turn, "done");
+    let receipt = c.request(done(), T).unwrap();
+    let closed = json!({ "outcome_seen": completed, "outcome_version": receipt["version"] });
+    assert!(receipt["version"].is_string());
     assert_eq!(outcome(), Outcome::Completed);
     desktop(Outcome::Open);
-    c.request(done(), T).unwrap();
+    desktop(Outcome::Completed);
+    assert_eq!(
+        c.request(done(), T).unwrap(),
+        receipt,
+        "the retry returns its own original receipt"
+    );
+    let current = card();
+    assert_eq!(current["turn"], turn, "the ABA stays within one turn");
+    assert_ne!(current["outcome_version"], receipt["version"]);
+    assert!(c
+        .request(settle(&closed, open.clone(), turn, "undo-old-done"), T)
+        .is_err());
     assert_eq!(
         outcome(),
-        Outcome::Open,
-        "the same request only replays its receipt"
+        Outcome::Completed,
+        "the newer desktop decision remains"
     );
+    assert!(c
+        .request(settle(&current, completed.clone(), turn, "same-value"), T)
+        .unwrap()["version"]
+        .is_null());
+    desktop(Outcome::Open);
 
     let first_reminder = Outcome::Deferred {
         reason: "first reminder".into(),
@@ -439,35 +445,25 @@ fn another_desktop_opens_settles_and_ends() {
         reason: "later reminder".into(),
         until: fibo_core::time::now() + 7200,
     };
-    c.request(
-        settle(json!("Open"), json!(first_reminder), turn, "snooze"),
-        T,
-    )
-    .unwrap();
-    assert_eq!(card()["outcome_seen"], json!(first_reminder));
-    c.request(
-        settle(
-            json!(first_reminder),
-            json!("Completed"),
-            turn,
-            "settle-snoozed",
-        ),
-        T,
-    )
-    .unwrap();
+    c.request(settle(&card(), json!(first_reminder), turn, "snooze"), T)
+        .unwrap();
+    let snoozed = card();
+    assert_eq!(snoozed["outcome_seen"], json!(first_reminder));
+    let receipt = c
+        .request(
+            settle(&snoozed, completed.clone(), turn, "settle-snoozed"),
+            T,
+        )
+        .unwrap();
+    let closed = json!({ "outcome_seen": completed, "outcome_version": receipt["version"] });
     assert!(c
         .request(
-            settle(
-                json!("Completed"),
-                json!("Open"),
-                "older-turn",
-                "stale-reopen"
-            ),
+            settle(&closed, open.clone(), "older-turn", "stale-reopen"),
             T
         )
         .is_err());
     c.request(
-        settle(json!("Completed"), json!(first_reminder), turn, "undo-done"),
+        settle(&closed, snoozed["outcome_seen"].clone(), turn, "undo-done"),
         T,
     )
     .unwrap();
@@ -476,12 +472,10 @@ fn another_desktop_opens_settles_and_ends() {
         first_reminder,
         "undo keeps the original reason and deadline"
     );
+    let old_reminder = card();
     desktop(second_reminder.clone());
-    let refused = c.request(
-        settle(json!(first_reminder), json!("Open"), turn, "stale-reminder"),
-        T,
-    );
-    assert!(refused.unwrap_err().to_string().contains("结局刚被改过"));
+    let refused = c.request(settle(&old_reminder, open, turn, "stale-reminder"), T);
+    assert!(refused.unwrap_err().to_string().contains("结局已变"));
     assert_eq!(
         outcome(),
         second_reminder,

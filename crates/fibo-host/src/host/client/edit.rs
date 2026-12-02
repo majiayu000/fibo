@@ -1,7 +1,10 @@
 //! `Request::Edit`: one change to the workspace, and what a resend of it gets.
 use super::*;
 use crate::store::AppliedRequest;
-use fibo_core::{model::Space, protocol::RequestId};
+use fibo_core::{
+    model::{Space, Workspace},
+    protocol::RequestId,
+};
 
 /// Each edit names the objects it changes and, where it depends on what its sender saw,
 /// says so itself (`Edit::SetOutcome`'s `seen`); the workspace revision moves with every
@@ -24,6 +27,54 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
         host.store.refused(r, &refused)?;
     }
     Err(io::Error::other(refused))
+}
+
+/// Read, validate and apply the decision under the same lock as native edits.
+pub(super) fn decide_outcome(
+    shared: &Shared,
+    edit: Edit,
+    seen_version: &str,
+    request: Option<RequestId>,
+) -> io::Result<Reply> {
+    let mut host = lock(shared)?;
+    if let Some(request) = &request {
+        if let Some(first) = host.store.settled(request)? {
+            first.map_err(io::Error::other)?;
+            return Ok(Reply::OutcomeApplied {
+                version: host.store.outcome_version(request)?,
+            });
+        }
+    }
+    let version = |w: &Workspace| match &edit {
+        Edit::SetOutcome {
+            id, seen: Some(_), ..
+        } => w.session_outcome_version(id),
+        Edit::SetTaskOutcome {
+            id, seen: Some(_), ..
+        } => w.task_outcome_version(id),
+        _ => None,
+    };
+    let mut next = host.workspace.clone();
+    let result = if version(&host.workspace).as_deref() == Some(seen_version) {
+        next.edit(edit.clone())
+    } else {
+        Err(t!("这次看到的结局已变，请刷新后再操作").into())
+    };
+    if let Err(reason) = result {
+        if let Some(request) = &request {
+            host.store.refused(request, &reason)?;
+        }
+        return Err(io::Error::other(reason));
+    }
+    // A no-op did not give the phone ownership of the existing decision.
+    let version = version(&next).filter(|version| version != seen_version);
+    let applied = request.as_ref().map(|id| AppliedRequest {
+        id,
+        space: None,
+        outcome_version: version.as_deref(),
+    });
+    host.commit_applying(next, applied)?;
+    Ok(Reply::OutcomeApplied { version })
 }
 
 /// Resolves folder reuse and the original request target under the same lock as edits.
@@ -72,6 +123,7 @@ pub(super) fn add_folder_space(
     let applied = request.as_ref().map(|id| AppliedRequest {
         id,
         space: Some(&space.id),
+        outcome_version: None,
     });
     host.commit_applying(next, applied)?;
     Ok(Reply::Space(space))
@@ -139,7 +191,11 @@ fn apply(
         return Ok(Err(e));
     }
     super::last_dir::remember(host, &stopped, &mut next);
-    let applied = request.map(|id| AppliedRequest { id, space: None });
+    let applied = request.map(|id| AppliedRequest {
+        id,
+        space: None,
+        outcome_version: None,
+    });
     host.commit_applying(next, applied)?;
     for id in &stopped {
         if let Some(Err(e)) = host.terminals.get(id).map(stop_terminal) {

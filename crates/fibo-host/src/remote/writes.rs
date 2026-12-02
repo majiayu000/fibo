@@ -295,6 +295,14 @@ pub(super) fn seen_outcome(request: &Value) -> io::Result<Outcome> {
         .map_err(|_| io::Error::other(t!("手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本")))
 }
 
+/// The field name is intentionally new so an older proxy cannot apply a versioned edit.
+pub(super) fn next_outcome(request: &Value) -> io::Result<Outcome> {
+    let value = request.get("next_outcome").ok_or_else(|| {
+        io::Error::other(t!("手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本"))
+    })?;
+    Ok(serde_json::from_value(value.clone())?)
+}
+
 /// Settlement and undo both use the outcome and turn the phone acted on.
 pub(super) fn outcome(socket: &Path, request: &Value, client: Option<&str>) -> io::Result<Value> {
     let id = text(request, "session")?.to_owned();
@@ -302,13 +310,33 @@ pub(super) fn outcome(socket: &Path, request: &Value, client: Option<&str>) -> i
         outcome: seen_outcome(request)?,
         turn: text(request, "turn")?.to_owned(),
     });
-    let outcome = serde_json::from_value(request["outcome"].clone())?;
-    edit_once(
+    let outcome = next_outcome(request)?;
+    decide_once(
         socket,
         request,
         client,
         Edit::SetOutcome { id, outcome, seen },
     )
+}
+
+pub(super) fn decide_once(
+    socket: &Path,
+    request: &Value,
+    client: Option<&str>,
+    edit: Edit,
+) -> io::Result<Value> {
+    let version = request["version"].as_str().ok_or_else(|| {
+        io::Error::other(t!("手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本"))
+    })?;
+    let write = Request::DecideOutcome {
+        edit,
+        version: version.to_owned(),
+        request: named_id(client, request),
+    };
+    match rpc(socket, &write)? {
+        Reply::OutcomeApplied { version } => Ok(json!({ "version": version })),
+        other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
+    }
 }
 
 pub(super) fn edit_once(

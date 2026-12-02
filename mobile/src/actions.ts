@@ -5,7 +5,7 @@ import { Alert, Platform } from 'react-native';
 import { tr } from './i18n';
 import { type Card, getMachine, NOT_YET, refresh, write } from './remote/hub';
 import { type ControlTarget, controlRemote, writeAgentControl } from './remote/agentControl';
-import { type Outcome, sessionOutcome } from './remote/outcome';
+import { type Outcome, outcomeUndo, sessionOutcome } from './remote/outcome';
 import { readSettings } from './store/settings';
 import { FULL_CONFIRM, type ModeKind, type ModeOption } from './ui/modes';
 import { type Ask, asksTwice } from './ui/parse';
@@ -127,11 +127,11 @@ export function sendToConversation(machine: string, card: Pick<Card, 'id' | 'ses
 }
 
 /** Writes against the card shown by the phone and returns the outcome that undo restores. */
-export async function settle(machine: string, card: Card, outcome: Outcome) {
+export async function settle(machine: string, card: Card & { outcome_version?: string }, outcome: Outcome) {
   const fields = sessionOutcome(card, outcome);
   try {
-    await write(machine, 'outcome', fields);
-    return fields.seen;
+    const receipt = await write(machine, 'outcome', fields);
+    return outcomeUndo(fields.seen, receipt);
   } finally {
     setTimeout(() => refresh(machine), 200);
   }

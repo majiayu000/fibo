@@ -185,9 +185,10 @@ export default function Inbox() {
   useEffect(() => () => clearTimeout(undoTimer.current), []);
   const onSettle: Settler = (m, c, outcome) => {
     const next = outcome === 'done' ? 'Completed' : snooze();
-    settle(m.id, c, next).then((before) => {
+    settle(m.id, c, next).then((receipt) => {
+      if (!receipt) return;
       clearTimeout(undoTimer.current);
-      setUndo({ text: tr(UNDO_WORDS[outcome]), back: () => run(settle(m.id, { ...c, outcome_seen: next }, before)) });
+      setUndo({ text: tr(UNDO_WORDS[outcome]), back: () => run(settle(m.id, { ...c, outcome_seen: next, outcome_version: receipt.version }, receipt.before)) });
       undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
     }, (e) => oops((e as Error).message));
   };

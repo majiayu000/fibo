@@ -69,11 +69,12 @@ fn list_carries_every_unfinished_todo_with_its_state_words_and_progress() {
     // No session runs it but it has progress: 有进展, not 未开始.
     assert_eq!(t["state"], "noted");
     assert!(t.get("outcome_seen").is_none());
+    assert!(t.get("outcome_version").is_none());
     for role in ["view", "answer"] {
         let mut lesser = Remote::open(&h, Some(role), &[]);
-        assert!(lesser.ok(json!({ "op": "cards" }))["todos"][0]
-            .get("outcome_seen")
-            .is_none());
+        let cards = lesser.ok(json!({ "op": "cards" }));
+        assert!(cards["todos"][0].get("outcome_seen").is_none());
+        assert!(cards["todos"][0].get("outcome_version").is_none());
     }
     assert_eq!(
         t["state_label"],
@@ -124,9 +125,19 @@ fn a_phone_notes_closes_and_reopens_a_todo_and_only_with_full_control() {
 
     let listed = |r: &mut Remote| r.ok(json!({ "op": "list" }))["todos"].clone();
     assert_eq!(listed(&mut r).as_array().unwrap().len(), 1);
-    let seen = listed(&mut r)[0]["outcome_seen"].clone();
-    assert_eq!(seen, "Open");
-    let close = json!({ "op": "todooutcome", "task": id, "outcome": "Completed", "seen": seen, "request": "done" });
+    let row = &listed(&mut r)[0];
+    let version = row["outcome_version"].clone();
+    assert!(version.is_string());
+    assert_eq!(row["outcome_seen"], "Open");
+    let set = |seen: serde_json::Value,
+               outcome: serde_json::Value,
+               version: &serde_json::Value,
+               request: &str| {
+        json!({ "op": "todooutcome", "task": id, "next_outcome": outcome, "seen": seen, "version": version, "request": request })
+    };
+    let open = json!("Open");
+    let done = json!("Completed");
+    let close = set(open.clone(), done.clone(), &version, "done");
     let desktop = |outcome| {
         edit(
             &h,
@@ -144,35 +155,86 @@ fn a_phone_notes_closes_and_reopens_a_todo_and_only_with_full_control() {
             .cloned()
             .unwrap_or_default()
     };
-    r.error(json!({ "op": "todooutcome", "task": id, "outcome": "done", "request": "old-phone" }));
+    let current_version = || json!(h.workspace().task_outcome_version(&id).unwrap());
+
+    let legacy = json!({ "op": "todooutcome", "task": id, "outcome": "Completed", "seen": "Open", "request": "old-phone" });
+    assert!(r.error(legacy).contains("协议不一致"));
     assert_eq!(
         current(),
         Outcome::Open,
-        "an older phone cannot change what it never observed"
+        "a phone without a decision proof cannot close a todo"
     );
-    r.ok(close.clone());
+    let receipt = r.ok(close.clone());
+    assert!(receipt["version"].is_string());
     assert_eq!(current(), Outcome::Completed);
     assert_eq!(listed(&mut r), json!([]));
-    let undo = json!({ "op": "todooutcome", "task": id, "outcome": "Open", "seen": "Completed", "request": "undo" });
-    r.ok(undo.clone());
+
+    desktop(Outcome::Open);
+    desktop(Outcome::Completed);
+    assert_eq!(r.ok(close.clone()), receipt);
+    assert_ne!(current_version(), receipt["version"]);
+    let old_undo = set(
+        done.clone(),
+        open.clone(),
+        &receipt["version"],
+        "undo-first-done",
+    );
+    assert!(r.error(old_undo).contains("结局已变"));
+    assert_eq!(
+        current(),
+        Outcome::Completed,
+        "the newer desktop decision remains"
+    );
+    assert!(r.ok(set(
+        done.clone(),
+        done.clone(),
+        &current_version(),
+        "same-value"
+    ))["version"]
+        .is_null());
+
+    desktop(Outcome::Open);
+    let close_again = set(open.clone(), done.clone(), &current_version(), "done-again");
+    let receipt_again = r.ok(close_again);
+    edit(
+        &h,
+        Edit::AddTaskNote {
+            task: id.clone(),
+            session: None,
+            text: "New note in the same todo".into(),
+            done: false,
+        },
+    );
+    let undo = set(
+        done.clone(),
+        open.clone(),
+        &receipt_again["version"],
+        "undo",
+    );
+    let reopened = r.ok(undo.clone());
     assert_eq!(current(), Outcome::Open);
-    r.ok(close);
+    assert_eq!(r.ok(close), receipt);
     assert_eq!(
         current(),
         Outcome::Open,
         "a retried completion does not undo the reopen"
     );
+
     desktop(Outcome::Abandoned);
-    r.ok(undo);
+    assert_eq!(r.ok(undo), reopened);
     assert_eq!(
         current(),
         Outcome::Abandoned,
-        "a retried undo does not undo the desktop decision"
+        "a retried undo preserves the desktop decision"
     );
-    let stale =
-        |outcome| json!({ "op": "todooutcome", "task": id, "outcome": outcome, "seen": "Open" });
-    assert!(r.error(stale("Completed")).contains("结局刚被改过"));
-    assert!(r.error(stale("Abandoned")).contains("结局刚被改过"));
+    assert!(r
+        .error(set(
+            open.clone(),
+            done.clone(),
+            &reopened["version"],
+            "stale"
+        ))
+        .contains("结局已变"));
     assert_eq!(current(), Outcome::Abandoned);
     let reminder = Outcome::Deferred {
         reason: "check later".into(),
@@ -185,10 +247,15 @@ fn a_phone_notes_closes_and_reopens_a_todo_and_only_with_full_control() {
         "a sleeping todo is absent from the board"
     );
     let exact = json!(reminder);
-    r.ok(json!({ "op": "todooutcome", "task": id, "outcome": "Completed", "seen": exact }));
-    r.ok(json!({ "op": "todooutcome", "task": id, "outcome": exact, "seen": "Completed" }));
+    let receipt = r.ok(set(
+        exact.clone(),
+        done.clone(),
+        &current_version(),
+        "done-deferred",
+    ));
+    r.ok(set(done, exact, &receipt["version"], "undo-deferred"));
     assert_eq!(current(), reminder, "undo restores a deferred todo exactly");
-    r.error(json!({ "op": "todooutcome", "task": "gone", "outcome": "Completed", "seen": "Open" }));
+    r.error(json!({ "op": "todooutcome", "task": "gone", "next_outcome": "Completed", "seen": "Open", "version": version }));
 }
 
 /// 接着做 with nothing working on it: its Agent in a new tab of its space, the tab working

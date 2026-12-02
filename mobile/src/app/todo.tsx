@@ -6,7 +6,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { oops } from '@/actions';
 import { tr } from '@/i18n';
 import { type Todo, refresh, supports, useHub, write } from '@/remote/hub';
-import { type Outcome, todoOutcome } from '@/remote/outcome';
+import { type OutcomeUndo, outcomeUndo, todoOutcome } from '@/remote/outcome';
 import { Nav, Notice, Wide, useBottom } from '@/ui/kit';
 import { agentName } from '@/ui/status';
 import { ago, useTheme } from '@/ui/theme';
@@ -23,7 +23,7 @@ export default function TodoScreen() {
   const seen = useRef<Todo | undefined>(undefined);
   if (live) seen.current = live;
   const todo = live ?? seen.current;
-  const [closed, setClosed] = useState<Outcome | null>(null);
+  const [closed, setClosed] = useState<OutcomeUndo | null>(null);
   const [busy, setBusy] = useState(false);
   const bottom = useBottom();
 
@@ -44,10 +44,10 @@ export default function TodoScreen() {
     setBusy(true);
     try {
       const fields = closed
-        ? todoOutcome({ id: todo!.id, outcome_seen: 'Completed' }, closed)
+        ? todoOutcome({ id: todo!.id, outcome_seen: 'Completed', outcome_version: closed.version }, closed.before)
         : todoOutcome(todo!, 'Completed');
-      await write(m!.id, 'todooutcome', fields);
-      setClosed(closed ? null : fields.seen);
+      const receipt = await write(m!.id, 'todooutcome', fields);
+      setClosed(closed ? null : outcomeUndo(fields.seen, receipt));
     } catch (e) {
       oops((e as Error).message);
     } finally {
