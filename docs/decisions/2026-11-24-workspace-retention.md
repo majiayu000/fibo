@@ -15,6 +15,7 @@ decision-makers: majiayu000
 
 - 会话留在内存，只要满足其一：它的终端还在标签里、被置顶、在跑或在等收尾；暂存（Deferred）；挂在没关的待办上；`session_updated` 在 30 天内；`needs_you`。
 - 终端只和它的会话一起走：不在标签、不置顶、已结束、没有留下的会话指着它。没有会话的普通 shell 终端，结束且不在标签就走。
+- 宿主重启中断的普通 shell 在恢复标记里有单独的中断时刻。该时刻满 30 天且终端满足上面的离开条件时，归档并移除恢复标记。没有记录过时刻的旧标记继续可恢复。
 - **不删库**：只是不装入、不克隆、不发送。`agent_launch`、`session_names`、`outcome_history` 等表不动，内存里的这些表也不动（从内存表里删键会被 `save_applying` 当成删除）。
 - 归档后日志又动了：任何入口新建的会话，在 `Host::commit_applying` 里按 `(runtime, cli_session_id)` 查库，有归档行就用原 id、原结局、名字、待办合并（`retention::readopt`），终端行一起读回。
 - host 启动时装完内容就归档一次，之后每小时一次。
