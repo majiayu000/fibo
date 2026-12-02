@@ -359,12 +359,12 @@ test('the relays hello names are kept with the pairing for the next dial', async
   await answerAll();
   expect(hub.getMachine('m1')?.link.alts).toEqual(['ws://y']);
   expect(saved.map((l) => l.alts)).toEqual([['ws://y']]);
-  // The next dial is handed both; the same list again is not saved again.
+  // The next dial is handed both. Its equal list is still checked by the store.
   dials[dials.length - 1].socket!.end({ code: 1012, reason: '' });
   hub.reconnect('m1');
   expect(dials[dials.length - 1].link.alts).toEqual(['ws://y']);
   await answerAll();
-  expect(saved.length).toBe(1);
+  expect(saved.map((l) => l.alts)).toEqual([['ws://y'], ['ws://y']]);
   helloRelays = undefined;
 });
 

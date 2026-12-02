@@ -364,7 +364,7 @@ function learnRelays(id: string, r: Remote, relays: unknown, migration: unknown)
   if (!m || !Array.isArray(relays)) return;
   const alts = relays.filter((r): r is string => typeof r === 'string' && !!r && r !== m.link.relay);
   const changed = JSON.stringify(alts) !== JSON.stringify(m.link.alts ?? []);
-  if (!changed && typeof migration !== 'string') return;
+  // Even an equal list must repair a late save started by the previous connection.
   const link = { ...m.link, alts };
   void saveMachineRelays(link).then(async (saved) => {
     if (!saved || remotes.get(id) !== r) return;
