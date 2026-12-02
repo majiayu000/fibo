@@ -413,10 +413,10 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     });
     try {
       const images: string[] = [];
-      for (const p of pictures) images.push((await write(machine, 'image', { terminal, data: p.base64 })).path);
+      for (const p of pictures) images.push((await write(machine, 'image', { terminal, data: p.base64 }, { device })).path);
       // A line separate from the pictures: each CLI shows them as [Image #1] right before it.
       const words = images.length && text ? ` ${text}` : text;
-      await write(machine, 'send', { terminal, session: to, text: words, enter: true, ...(images.length ? { images } : {}), ...(how ? { how } : {}) });
+      await write(machine, 'send', { terminal, session: to, text: words, enter: true, ...(images.length ? { images } : {}), ...(how ? { how } : {}) }, { device });
       rememberSent(machine, terminal, to, images, pictures);
       showActionNotice('');
       return true;
