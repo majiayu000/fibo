@@ -14,6 +14,7 @@ pub const OPS: &[&str] = &[
     "cards",
     "read",
     "send",
+    "receipt",
     "keys",
     "input",
     "answer",

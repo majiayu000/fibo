@@ -40,6 +40,10 @@ pub enum Request {
     /// From a newer host: hand over every running terminal, then exit.
     Handoff,
     Workspace,
+    /// Read an original write's result without running it again.
+    WriteReceipt {
+        request: RequestId,
+    },
     ClientLeft {
         at: u64,
     },

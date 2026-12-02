@@ -62,6 +62,10 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<String>,
     },
+    /// Result of a write previously named by this client.
+    Receipt {
+        request: String,
+    },
     /// Presses named keys, all or none: `enter` `esc` `tab` `shift-tab` `backspace`
     /// `space` `up` `down` `left` `right` `home` `end` `page-up` `page-down` `delete`,
     /// `ctrl-a`…`ctrl-z`, or any single character.
@@ -316,6 +320,7 @@ impl Op {
             Self::List => "list",
             Self::Read { .. } => "read",
             Self::Send { .. } => "send",
+            Self::Receipt { .. } => "receipt",
             Self::Keys { .. } => "keys",
             Self::Input { .. } => "input",
             Self::Answer { .. } => "answer",

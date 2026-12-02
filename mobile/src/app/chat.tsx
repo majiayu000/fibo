@@ -13,7 +13,8 @@ import { useAsk } from '@/remote/useAsk';
 import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
 import { type ChatDraft, chatDraft, keepChatDraft } from '@/store/chatDraft';
-import { drop, enqueue, retry, useOutbox } from '@/store/outbox';
+import { drop, enqueue, outboxState, retry, useOutbox, type Unsent } from '@/store/outbox';
+import { checkOutbox } from '@/remote/pump';
 import { type Pending, updatePending, usePending } from '@/store/pending';
 import { rememberSent, useSentPictures } from '@/store/sentPictures';
 import { countUse } from '@/store/suggestionCounts';
@@ -52,7 +53,30 @@ const POLL_MS = 2000;
 /** A message on its way, as its bubble shows it. */
 const pendingText = (p: Pending) => (p.pictures ? `${tr('[{n} 张图片]', { n: p.pictures })} ${p.text}`.trim() : p.text);
 
-type Line = { kind: 'msg'; m: Message } | { kind: 'pending'; p: Pending } | { kind: 'unsent'; id: string; text: string; error?: string } | { kind: 'live'; p: LiveProps };
+type Line = { kind: 'msg'; m: Message } | { kind: 'pending'; p: Pending } | { kind: 'unsent'; u: Unsent } | { kind: 'live'; p: LiveProps };
+
+function OutboxBubble({ u }: { u: Unsent }) {
+  const state = outboxState(u);
+  const note = state === 'refused'
+    ? tr('主机拒绝（轻点重试，按住删除）：{why}', { why: u.error ?? '' })
+    : state === 'unconfirmed'
+      ? tr('发送结果待确认（轻点查回执，按住删除）')
+      : tr('重连后发送（按住删除）');
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={u.text}
+      accessibilityHint={note}
+      onPress={() => {
+        if (state === 'refused') retry(u.id).catch(() => oops(tr('未能保存重试状态，请重试')));
+        if (state === 'unconfirmed') checkOutbox(u).catch((e) => oops((e as Error).message));
+      }}
+      onLongPress={() => drop(u.id).catch(() => oops(tr('未能删除待发送消息，请重试')))}
+    >
+      <Mine text={u.text} note={note} tone={state === 'refused' ? 'error' : 'pending'} />
+    </Pressable>
+  );
+}
 
 export default function Chat() {
   const t = useTheme();
@@ -393,7 +417,7 @@ export default function Chat() {
   // Inverted list: index 0 sits at the bottom.
   const rows: Line[] = useMemo(
     () => [
-      ...outbox.map((u) => ({ kind: 'unsent' as const, id: u.id, text: u.text, error: u.error })).reverse(),
+      ...outbox.map((u) => ({ kind: 'unsent' as const, u })).reverse(),
       ...pending.map((p) => ({ kind: 'pending' as const, p })).reverse(),
       ...(live ? [{ kind: 'live' as const, p: live }] : []),
       ...[...messages].reverse().map((m) => ({ kind: 'msg' as const, m })),
@@ -419,16 +443,7 @@ export default function Chat() {
           <Mine text={pendingText(l.p)} note={l.p.now ? tr(SENT_NOW) : l.p.how ? tr(HOW_NOTE[l.p.how]) : l.p.queued ? tr(whileBusy(card?.controls).note) : tr('发送中…')} tone="pending" />
         )
       ) : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={l.text}
-          accessibilityHint={l.error ? tr('点一下重发，按住删除') : tr('重连后发送（按住删除）')}
-          onPress={() => l.error && retry(l.id).catch(() => oops(tr('未能保存重试状态，请重试')))}
-          onLongPress={() => drop(l.id).catch(() => oops(tr('未能删除待发送消息，请重试')))}
-        >
-          {/* What a tap does first: a long reason after it must not push it out of sight (11-16 walk). */}
-          <Mine text={l.text} note={l.error ? tr('没发出去（点一下重发，按住删除）：{why}', { why: l.error }) : tr('重连后发送（按住删除）')} tone={l.error ? 'error' : 'pending'} />
-        </Pressable>
+        <OutboxBubble u={l.u} />
       ),
     [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal, session],
   );
@@ -488,7 +503,7 @@ export default function Chat() {
         <FlatList
           inverted
           data={rows}
-          keyExtractor={(l) => (l.kind === 'live' ? 'live' : l.kind === 'msg' ? `m${l.m.seq}` : l.kind === 'pending' ? `p${l.p.at}${l.p.text}` : `u${l.id}`)}
+          keyExtractor={(l) => (l.kind === 'live' ? 'live' : l.kind === 'msg' ? `m${l.m.seq}` : l.kind === 'pending' ? `p${l.p.at}${l.p.text}` : `u${l.u.id}`)}
           renderItem={renderItem}
           initialNumToRender={8}
           maxToRenderPerBatch={6}

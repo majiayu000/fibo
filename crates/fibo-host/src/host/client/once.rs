@@ -32,6 +32,7 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
         return first.map(|()| Reply::Ok).map_err(io::Error::other);
     }
     lock(shared)?.store.started(&request)?;
+    let typing_text = matches!(inner, Request::SendText { .. } | Request::SendTurn(..));
     let result = dispatch(shared, inner);
     let mut host = lock(shared)?;
     match &result {
@@ -41,6 +42,13 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
         Err(e) if e.get_ref().is_some_and(|inner| inner.is::<NotTyped>()) => {
             host.store.forgotten(&request)?
         }
+        Err(e)
+            if e.get_ref()
+                .is_some_and(|inner| inner.is::<super::typing::MaybeTyped>()) =>
+        {
+            // Preserve the pending row. A paste or Enter may already have reached the PTY.
+        }
+        Err(e) if typing_text => host.store.refused_before_typing(&request, &e.to_string())?,
         Err(e) => host.store.refused(&request, &e.to_string())?,
     }
     result

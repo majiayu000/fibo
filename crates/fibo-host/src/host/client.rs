@@ -336,6 +336,10 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Ok)
         }
         Request::Workspace => Ok(Reply::Workspace(lock(shared)?.snapshot())),
+        Request::WriteReceipt { request } => {
+            let receipt = lock(shared)?.store.receipt(&request)?;
+            Ok(Reply::WriteReceipt(receipt))
+        }
         Request::SplitRoom {
             target,
             axis,

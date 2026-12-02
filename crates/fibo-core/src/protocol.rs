@@ -139,6 +139,16 @@ pub struct RequestId {
 }
 pub const REQUEST_KEPT_SECS: u64 = 24 * 60 * 60;
 
+/// What the original request's host knows. Missing and uncertain are both read-only answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum WriteReceipt {
+    Applied,
+    Refused { error: String },
+    Uncertain,
+    Missing,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
     Hello {
@@ -149,6 +159,7 @@ pub enum Reply {
         build: Build,
     },
     Workspace(Workspace),
+    WriteReceipt(WriteReceipt),
     /// [`Request::Brief`]'s workspace reply.
     WorkspaceDelta(Box<crate::workspace_delta::Delta>),
     Cwd(String),

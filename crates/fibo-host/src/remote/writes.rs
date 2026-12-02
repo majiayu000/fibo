@@ -11,6 +11,16 @@ use serde_json::{json, Value};
 use std::io;
 use std::path::Path;
 
+/// A named write's original result, scoped to the client bound by hello.
+pub(super) fn receipt(socket: &Path, request: &Value, client: Option<&str>) -> io::Result<Value> {
+    let request = named_id(client, request)
+        .ok_or_else(|| io::Error::other(t!("缺少 {key}", key = "request")))?;
+    match rpc(socket, &Request::WriteReceipt { request })? {
+        Reply::WriteReceipt(receipt) => Ok(json!(receipt)),
+        other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
+    }
+}
+
 /// An Agent as cards name it (`claude`, `codex`): any CLI the registry knows.
 pub(super) fn agent_named(name: &str) -> io::Result<Agent> {
     (Agent::all().into_iter())

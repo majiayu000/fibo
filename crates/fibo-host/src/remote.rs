@@ -210,7 +210,7 @@ pub fn serve(
         })
     };
     let mut greeted = false;
-    // What `hello` named this client, for the ids its writes carry.
+    // A paired device uses its authenticated id; SSH names its own client.
     let mut client: Option<String> = None;
     let mut line = Vec::new();
     loop {
@@ -252,9 +252,16 @@ pub fn serve(
                     fail(t!("手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本").into());
                     continue;
                 }
-                client = (request["client"].as_str())
-                    .filter(|c| !c.is_empty())
-                    .map(str::to_owned);
+                client = access
+                    .device
+                    .as_ref()
+                    .map(|(id, _)| id.clone())
+                    .or_else(|| {
+                        request["client"]
+                            .as_str()
+                            .filter(|c| !c.is_empty())
+                            .map(str::to_owned)
+                    });
                 match hello(socket, access.role) {
                     Ok(ok) => {
                         greeted = true;
@@ -457,6 +464,7 @@ fn unary(socket: &Path, request: &Value, client: Option<&str>, role: Role) -> io
                 other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
             }
         }
+        "receipt" => writes::receipt(socket, request, client),
         "send" => {
             let session = match request.get("session") {
                 None => None,

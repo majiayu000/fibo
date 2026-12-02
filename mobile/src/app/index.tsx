@@ -12,7 +12,7 @@ import { tk, tr } from '@/i18n';
 import { type Card, type Machine, reconnect, supports, useHub } from '@/remote/hub';
 import { useAsk } from '@/remote/useAsk';
 import { setInboxView, useInboxView } from '@/store/inboxView';
-import { drop, useOutbox } from '@/store/outbox';
+import { drop, outboxState, useOutbox } from '@/store/outbox';
 import { rowAnswers } from '@/ui/answers';
 import { BlurTop } from '@/ui/blurtop';
 import { CmdPreview } from '@/ui/cmdpreview';
@@ -256,10 +256,11 @@ export default function Inbox() {
         {shelf.filter === null ? tr('没有要处理的事') : tr('这个空间没有要处理的事')}
       </Text>,
     );
-  if (unsent.length > 0) stick('g-unsent', <Group label={tr('未发送')} />);
+  if (unsent.length > 0) stick('g-unsent', <Group label={tr('待发送与待确认')} />);
   unsent.forEach((u, i) => {
     const { m, c } = where(u.machine, u.terminal);
     const space = m && c ? spaceName(m, c) : '';
+    const state = outboxState(u);
     nodes.push(
       <Swipe key={u.id} left={{ label: tr('删除'), color: t.errBg, fg: t.err, run: () => drop(u.id).catch(() => oops(tr('未能删除待发送消息，请重试'))) }}>
         <Pressable
@@ -271,7 +272,7 @@ export default function Inbox() {
             <Text numberOfLines={1} style={[rowStyles.where, { color: t.dim }]}>
               {[space, m?.name].filter(Boolean).join(' · ') || tr('电脑')}
             </Text>
-            <Text style={[rowStyles.state, { color: u.error ? t.err : t.dim }]}>{u.error ? tr('没发出去') : tr('重连后发送')}</Text>
+            <Text style={[rowStyles.state, { color: state === 'refused' ? t.err : t.dim }]}>{state === 'refused' ? tr('主机拒绝') : state === 'unconfirmed' ? tr('待确认') : tr('重连后发送')}</Text>
           </View>
           <Text numberOfLines={2} style={[rowStyles.title, { color: t.dim }]}>
             {u.text}

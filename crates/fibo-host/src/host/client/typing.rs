@@ -97,30 +97,50 @@ fn send_message(
         }
     };
     drop(host);
-    // With no lock held: a program busy printing reads this only once its output is taken.
-    if let Some((input, bytes)) = typing {
-        input.write(bytes)?;
-    }
-    // Same as typing in the app: the prompt on screen is no longer waiting on the user.
-    lock(shared)?.answer_screen_wait(id)?;
-    let Some(submit) = submit else {
-        return Ok(());
-    };
-    // Long enough for an Agent's paste handling to finish before Enter arrives.
-    thread::sleep(Duration::from_millis(150));
-    let input = {
-        let host = lock(shared)?;
-        check_session(&host.workspace, id, session)?;
-        let live = lock(&terminal)?;
-        if live.exited {
-            return Err(io::Error::other("terminal has exited"));
+    let mut maybe_typed = false;
+    let result = (|| {
+        // With no lock held: a program busy printing reads this only once its output is taken.
+        if let Some((input, bytes)) = typing {
+            maybe_typed = true;
+            input.write(bytes)?;
         }
-        message_allowed(&host, &live, id)?;
-        live.input.clone()
-    };
-    input.write(submit)?;
-    typed(shared, id, submit.contains(&b'\r'))
+        // Same as typing in the app: the prompt on screen is no longer waiting on the user.
+        lock(shared)?.answer_screen_wait(id)?;
+        let Some(submit) = submit else {
+            return Ok(());
+        };
+        // Long enough for the Agent to finish handling the paste.
+        thread::sleep(Duration::from_millis(150));
+        let input = {
+            let host = lock(shared)?;
+            check_session(&host.workspace, id, session)?;
+            let live = lock(&terminal)?;
+            if live.exited {
+                return Err(io::Error::other("terminal has exited"));
+            }
+            message_allowed(&host, &live, id)?;
+            live.input.clone()
+        };
+        maybe_typed = true;
+        input.write(submit)?;
+        typed(shared, id, submit.contains(&b'\r'))
+    })();
+    if maybe_typed {
+        result.map_err(|e| io::Error::other(MaybeTyped(e)))
+    } else {
+        result
+    }
 }
+
+/// The PTY might have accepted bytes before a later step failed.
+#[derive(Debug)]
+pub(super) struct MaybeTyped(io::Error);
+impl std::fmt::Display for MaybeTyped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl std::error::Error for MaybeTyped {}
 
 /// A message refused before any of it was typed. Its request id is not used up
 /// (`once`): the same message sent again after the prompt is answered gets typed.
