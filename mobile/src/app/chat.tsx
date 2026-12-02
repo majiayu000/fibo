@@ -116,18 +116,18 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const draftSession = sendTarget(session, online, card?.session);
+  const draftTarget = useMemo(() => ({ machine, device, terminal, session: draftSession }), [machine, device, terminal, draftSession]);
   const outbox = useMemo(
     () => unsentItems.filter((u) => u.machine === machine && u.terminal === terminal && u.session === draftSession),
     [unsentItems, machine, terminal, draftSession],
   );
-  const pending = usePending(machine, terminal, draftSession);
+  const pending = usePending(draftTarget);
   const setPending = useCallback(
-    (change: (p: Pending[]) => Pending[]) => updatePending(machine, terminal, draftSession, change),
-    [machine, terminal, draftSession],
+    (change: (p: Pending[]) => Pending[]) => updatePending(draftTarget, change),
+    [draftTarget],
   );
   const displayedSession = session && card?.session === session && !fromCache ? session : null;
   const displayedTurn = card?.turn ?? '';
-  const draftTarget = { machine, device, terminal, session: draftSession };
   const activeKey = chatDraftKey(draftTarget);
   const noticeScope = useMemo(() => ({ key: activeKey }), [activeKey]);
   const activeNotice = useRef<{ scope: typeof noticeScope; turnStamp: string } | null>(null);
@@ -407,7 +407,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         return false;
       }
     }
-    const sending = addPending(machine, terminal, to, {
+    const sending = addPending(draftTarget, {
       text, at: Date.now() / 1000, queued: working, pictures: pictures.length, how,
       after: last.current, generation: generation.current,
     });
