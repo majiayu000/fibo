@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react';
 
 export type Draft = {
   machine?: string;
+  device?: string;
   cwd?: string;
   /** What the picker knew of the directory: 「git · main · 2 个改动」. */
   about?: string;

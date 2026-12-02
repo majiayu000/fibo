@@ -32,7 +32,9 @@ export default function NewTask() {
   const [note, setNote] = useState('');
   const lastLookup = useRef(0);
   const online = machines.filter((m) => m.status === 'online');
-  const m = draft.machine ? machines.find((x) => x.id === draft.machine) : online[0] ?? machines[0];
+  const previous = machines.find((x) => x.id === draft.machine);
+  const chosen = previous?.link.device === draft.device ? previous : undefined;
+  const m = draft.machine ? chosen : online[0] ?? machines[0];
   const needsComputer = !m && machines.length > 0;
   const transcribe = m && supports(m, 'transcribe') ? (audio: string) => write(m.id, 'transcribe', { audio, lang: lang() }, { device: m.link.device }).then((r) => String(r?.text ?? '')) : undefined;
   const keep = useCallback((d: { text: string }) => {
@@ -44,8 +46,8 @@ export default function NewTask() {
   const resume = m ? draft.resume : undefined;
   const resumeId = resume?.id;
   useEffect(() => {
-    if (selectedMachine && !draft.machine) setDraft({ machine: selectedMachine });
-  }, [selectedMachine, draft.machine]);
+    if (selectedMachine && !draft.machine) setDraft({ machine: selectedMachine, device });
+  }, [selectedMachine, device, draft.machine]);
 
   const able = supports(m, 'open') && speaksV2(m);
   const spaces = m?.spaceList ?? [];
@@ -64,7 +66,9 @@ export default function NewTask() {
   const missing = busy
     ? ''
     : !m
-      ? needsComputer ? tr('选中的电脑已移除，请重新选择。') : tr('先在「我的」里配对一台电脑')
+      ? needsComputer
+        ? (previous ? tr('选中电脑的配对已更改，请重新选择。') : tr('选中的电脑已移除，请重新选择。'))
+        : tr('先在「我的」里配对一台电脑')
       : m.status !== 'online'
         ? tr('电脑没连上')
         : !able
@@ -90,7 +94,7 @@ export default function NewTask() {
   function currentForm(started: typeof visit.current) {
     if (!started || visit.current !== started || started.form !== form || !form.machine) return false;
     const now = getDraft();
-    return now.machine === form.machine && now.cwd === form.cwd && now.space === form.space
+    return now.machine === form.machine && now.device === form.device && now.cwd === form.cwd && now.space === form.space
       && now.agent === form.agent && now.resume?.id === form.resumeId
       && getMachine(form.machine)?.link.device === form.device;
   }
@@ -108,7 +112,7 @@ export default function NewTask() {
     const lookup = ++lastLookup.current;
     const current = () => {
       const chosen = getDraft();
-      return lookup === lastLookup.current && chosen.machine === m.id
+      return lookup === lastLookup.current && chosen.machine === m.id && chosen.device === m.link.device
         && chosen.cwd === draft.cwd && chosen.agent === draft.agent && chosen.space === draft.space
         && getMachine(m.id)?.link.device === m.link.device;
     };
@@ -197,7 +201,7 @@ export default function NewTask() {
               <Pressable
                 key={x.id}
                 onPress={() => {
-                  setDraft({ machine: x.id, cwd: undefined, about: undefined, space: undefined, resume: undefined });
+                  setDraft({ machine: x.id, device: x.link.device, cwd: undefined, about: undefined, space: undefined, resume: undefined });
                   setPicking(false);
                 }}
                 style={[s.sel, { backgroundColor: t.bg, borderColor: x.id === m?.id ? t.focus : t.line }]}

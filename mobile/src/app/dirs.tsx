@@ -149,7 +149,11 @@ function DirectoryPicker({ machine, at, m }: { machine: string; at?: string; m?:
     if (!current(visit.current)) return;
     const space = m?.spaceDirs?.[cwd];
     const known = [d && about(d), space && tr('空间 {name}', { name: space })].filter(Boolean).join(' · ');
-    setDraft({ machine, cwd, about: known || undefined, space: pickDir(m?.spaceList ?? [], draft.space, cwd) });
+    const sameTarget = draft.machine === machine && draft.device === device;
+    setDraft({ machine, device, cwd, about: known || undefined,
+      space: pickDir(m?.spaceList ?? [], sameTarget ? draft.space : undefined, cwd),
+      resume: sameTarget ? draft.resume : undefined,
+    });
     router.back();
   }
 
