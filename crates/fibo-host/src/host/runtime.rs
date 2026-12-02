@@ -315,12 +315,6 @@ pub(super) fn serve_runtime(
             retry = (retry * 2).min(SUBSCRIPTION_RETRY_MAX);
         }
     }
-    // Only the working set stays in memory; the store keeps the rest.
-    fibo_core::retention::archive(
-        &mut lock(&host)?.workspace,
-        fibo_core::content::now(),
-        &Default::default(),
-    );
     // Without these, hooks fall back to the process tree and shells start
     // without directory reports.
     if let Err(e) = pty::announce_host(root) {
@@ -328,6 +322,11 @@ pub(super) fn serve_runtime(
     }
     if let Err(e) = pty::install_shell_integration(root) {
         eprintln!("install shell integration: {e}");
+    }
+    // Persist the removal of stale recovery markers with the same archive path as the
+    // hourly sweep, once this host owns the runtime. The archived rows themselves stay.
+    if let Err(e) = lock(&host)?.archive_idle() {
+        eprintln!("archiving idle conversations at start: {e}");
     }
     wait_log::start(root);
     super::exit_log::start(root);
