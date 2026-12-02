@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
+
 import { mergeChat, readChatPage, type HistoryPage, type HistoryMessage } from '../src/remote/chatHistory';
 
 const message = (seq: number, text: string): HistoryMessage => ({ seq, text, at: seq, role: 'agent' });
@@ -35,4 +37,19 @@ test('reconnect already has the newest page, including another rewrite during re
   const again = await readChatPage(async () => page(++calls === 2 ? 'b' : 'c', []), { after: 10 }, 'a');
   expect(again.generation).toBe('c');
   expect(again.reset).toBe(true);
+});
+
+test('distinct same-second messages survive overlapping pages', () => {
+  const a = { seq: 21, at: 100, role: 'user', text: 'Continue' };
+  const b = { ...a, seq: 42 };
+  expect(mergeChat([a], [a, b, b])).toEqual([a, b]);
+  expect(mergeChat([b], [a, b])).toEqual([a, b]);
+  expect(mergeChat([a], [a])).toEqual([a]);
+});
+
+test('an authoritative empty page removes the previously cached conversation', () => {
+  const output = execFileSync(process.execPath, [new URL('./native/chat-cache.ts', import.meta.url).pathname], {
+    cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', timeout: 5000,
+  });
+  expect(JSON.parse(output)).toEqual({ before: 'original', offline: 'original', cleared: null, newSession: 'replacement' });
 });

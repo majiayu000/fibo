@@ -1,6 +1,6 @@
 // The last messages of each conversation seen, kept on this phone: opened while the computer
 // is away, a conversation shows what it said last time instead of nothing (2026-11-10 walk).
-import { keepNewestFiles, readJson, writeJson } from './files';
+import { dropJson, keepNewestFiles, readJson, writeJson } from './files';
 
 const DIR = 'chat-cache';
 /** Conversations kept: the ones opened most lately. */
@@ -18,7 +18,10 @@ export function cachedChat<M>(machine: string, terminal: string): Cached<M> | nu
 }
 
 export function cacheChat<M>(machine: string, terminal: string, session: string, messages: M[]) {
-  if (!messages.length) return;
+  if (!messages.length) {
+    dropJson(DIR, file(machine, terminal));
+    return;
+  }
   writeJson(DIR, file(machine, terminal), { session, messages: messages.slice(-CACHED), saved: Date.now() / 1000 });
   keepNewestFiles(DIR, MOST_CHATS);
 }

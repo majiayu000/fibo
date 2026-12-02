@@ -128,7 +128,11 @@ export default function Chat() {
         const had = same && !page.reset ? last.current : 0;
         generation.current = page.generation;
         shown.current = page.session;
-        if (!same || page.reset) setReadAll(false);
+        if (!same || page.reset) {
+          setReadAll(false);
+          // Clear an authoritative empty history before the screen can close or go offline again.
+          if (!page.messages.length) cacheChat(machine, terminal, page.session, []);
+        }
         setSession(page.session);
         setMore(page.more);
         setPartial(!!page.partial);
@@ -178,14 +182,19 @@ export default function Chat() {
         // Drop a late answer after another request reset the history or left this screen.
         if (!live || shown.current !== session || generation.current !== requestedGeneration) return;
         generation.current = page.generation;
-        if (page.reset) { setMore(page.more); setPartial(!!page.partial); setReadAll(false); }
+        if (page.reset) {
+          setMore(page.more);
+          setPartial(!!page.partial);
+          setReadAll(false);
+          if (!page.messages.length) cacheChat(machine, terminal, page.session, []);
+        }
         if (page.messages.length || page.reset) setMessages((have) => merge(have, page.messages, page.reset));
       } catch {
         // The next tick or the reconnect tries again.
       } finally { polling = false; }
     }, POLL_MS);
     return () => { live = false; clearInterval(timer); };
-  }, [session, online, machine, tools, focused]);
+  }, [session, online, machine, terminal, tools, focused]);
 
   // A sent message shows until the log has it. Sent while the Agent works, it waits in the
   // Agent's own queue until the step at hand is done, which can take minutes: it stays as long
@@ -229,7 +238,10 @@ export default function Chat() {
         { session, ...before, ...extra }, requestedGeneration);
       if (shown.current !== session || generation.current !== requestedGeneration) return;
       generation.current = page.generation;
-      if (page.reset) setReadAll(false);
+      if (page.reset) {
+        setReadAll(false);
+        if (!page.messages.length) cacheChat(machine, terminal, page.session, []);
+      }
       setMore(page.more);
       setPartial(!!page.partial);
       setMessages((have) => merge(have, page.messages, page.reset));
@@ -239,7 +251,7 @@ export default function Chat() {
       paging.current = false;
       setReadingBack(false);
     }
-  }, [machine, session, more, messages, tools, canReadBack]);
+  }, [machine, terminal, session, more, messages, tools, canReadBack]);
 
   /**
    * Sends `text`; while the computer is away it waits in the outbox instead. Pictures go to the
