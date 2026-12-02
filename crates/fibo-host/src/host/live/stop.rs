@@ -76,15 +76,20 @@ pub(in crate::host) fn prepare_close(
     terminal: &LiveTerminal,
     started_micros: Option<u64>,
 ) -> io::Result<Option<HandedClose>> {
+    let Some(expected) = started_micros else {
+        return Ok(None);
+    };
     let Some((shell, groups)) = terminal_groups(terminal)? else {
         return Ok(None);
     };
-    if let Some(expected) = started_micros {
-        // Check the shell again after taking the group snapshot. A reused PID
-        // must not supply evidence about the original terminal.
-        if inspect::started_micros(shell as u32).is_some_and(|current| current != expected) {
-            return Err(io::Error::other(t!("原终端未连接，无法确认停止")));
-        }
+    let pid = shell as u32;
+    // A shell may leave during the scan, but its original birth must have
+    // anchored the snapshot before the rest of the group can be stopped.
+    let anchored = groups
+        .iter()
+        .any(|group| group.id == shell && group.members.contains(&(pid, expected)));
+    if !anchored || inspect::started_micros(pid).is_some_and(|current| current != expected) {
+        return Err(io::Error::other(t!("原终端未连接，无法确认停止")));
     }
     let plan = HandedClose {
         terminal: id.into(),
