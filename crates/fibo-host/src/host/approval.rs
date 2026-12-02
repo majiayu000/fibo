@@ -183,7 +183,7 @@ mod tests {
             .is_some_and(|error| error.contains("fixture approval display failed")));
         host.store.applied(&receipt).unwrap();
         drop(host);
-        let (reopened, _) = Store::open(&root).unwrap();
+        let (reopened, _) = Store::open_existing_for_handoff(&root, &Default::default()).unwrap();
         assert_eq!(reopened.settled(&receipt).unwrap(), Some(Ok(())));
         drop((reopened, disk));
         fs::remove_dir_all(root).unwrap();
