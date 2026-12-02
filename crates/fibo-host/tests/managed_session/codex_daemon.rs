@@ -665,3 +665,62 @@ fn silent_subagent_releases_parent(h: &Host) {
         Some(fibo_core::content::Turn::Completed)
     );
 }
+
+#[test]
+fn backfilled_codex_prompt_associates_without_another_terminal_input() {
+    let h = Host::start();
+    h.setup();
+    let prompt = "请用旧日志里的这条消息恢复原来的会话关联";
+    let cli = h.root.join("codex");
+    std::os::unix::fs::symlink("/bin/sh", &cli).unwrap();
+    let script = format!("printf '› %s\\n' {}; read -r line", shell_quote(prompt));
+    h.call(h.launch(
+        "pane",
+        &format!(
+            "exec {} -c {}",
+            shell_quote(&cli.to_string_lossy()),
+            shell_quote(&script)
+        ),
+    ))
+    .unwrap();
+    let (mut screen, mut vt, _) = h.attach("pane", false);
+    read_until(&mut screen, &mut vt, prompt);
+    let [id] = ids();
+    let logs = h.root.join("logs/codex");
+    fs::create_dir_all(&logs).unwrap();
+    let reads_before = recognition(&h).metrics.log_opens;
+    let header = serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":"/tmp","source":"cli","originator":"codex-tui"}});
+    let filler = serde_json::json!({"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"x".repeat(255*1024)}]}});
+    let ask = serde_json::json!({"timestamp":fibo_core::content::now(),"type":"response_item","payload":{"type":"message","role":"user","content":[
+        {"type":"input_image","image_url":format!("data:image/png;base64,{}", "A".repeat(195*1024))},
+        {"type":"input_text","text":prompt}
+    ]}});
+    fs::write(
+        logs.join(format!("{id}.jsonl")),
+        format!("{header}\n{filler}\n{ask}\n"),
+    )
+    .unwrap();
+    wait_for(&h, "log metadata is visible", |w| {
+        w.agent_sessions.iter().any(|s| s.cli_session_id == id)
+            && recognition(&h).metrics.log_opens > reads_before
+    });
+    let w = h.workspace();
+    assert!(w.current_agent("pane").is_none());
+    let session = w
+        .agent_sessions
+        .iter()
+        .find(|s| s.cli_session_id == id)
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        h.call(Request::Backfill { session }).unwrap(),
+        Reply::Backfilled {
+            added: 1,
+            done: true
+        }
+    ));
+    wait_for(&h, "backfill must retry association", |w| {
+        current_is(w, "pane", &id)
+    });
+}

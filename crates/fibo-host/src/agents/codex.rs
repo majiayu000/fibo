@@ -414,6 +414,38 @@ impl Adapter for Codex {
     fn outside_pty(&self) -> bool {
         true
     }
+    /// The shared daemon can hold a new log open before the filesystem watcher knows
+    /// its path. Consult Codex's registry once on subscription startup.
+    fn live_rollouts(
+        &self,
+        root: &Path,
+        directories: &[(String, u64)],
+        bound_ids: &[String],
+    ) -> Vec<PathBuf> {
+        let (Ok(directories), Ok(bound_ids)) = (
+            serde_json::to_string(directories),
+            serde_json::to_string(bound_ids),
+        ) else {
+            return vec![];
+        };
+        read_state(root, |db| {
+            // Start from the pane directories so SQLite can seek by cwd.
+            let mut query = db.prepare_cached(
+                "SELECT rollout_path FROM json_each(?1) AS pane
+                 CROSS JOIN threads ON cwd=json_extract(pane.value,'$[0]')
+                 WHERE archived=0 AND source IN ('cli','vscode')
+                   AND updated_at>=json_extract(pane.value,'$[1]')
+                   AND threads.id NOT IN (SELECT value FROM json_each(?2))
+                 GROUP BY rollout_path
+                 ORDER BY MAX(updated_at) DESC LIMIT 16",
+            )?;
+            let rows = query.query_map([directories, bound_ids], |row| {
+                row.get::<_, String>(0).map(PathBuf::from)
+            })?;
+            rows.collect()
+        })
+        .unwrap_or_default()
+    }
     /// A Codex thread id is its session id; `--no-daemon` threads are not loaded there.
     fn official(&self, due: &[&(AgentSession, Option<u32>)]) -> Option<OfficialAnswer> {
         let threads: Vec<String> = due.iter().map(|(s, _)| s.cli_session_id.clone()).collect();
@@ -467,7 +499,7 @@ fn quota(v: &Value, at: u64) -> Option<Quota> {
 /// `sessions/`, which also names threads `session_index.jsonl` never got. One read-only
 /// connection to the newest schema is kept; one that stops answering is dropped and found
 /// again, and a schema without the column leaves naming to the index.
-fn state_name(root: &Path, id: &str) -> Option<String> {
+fn read_state<T>(root: &Path, read: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Option<T> {
     static STATE: Mutex<Option<(PathBuf, Connection)>> = Mutex::new(None);
     let dir = root.parent()?;
     let mut state = STATE.lock().ok()?;
@@ -494,23 +526,26 @@ fn state_name(root: &Path, id: &str) -> Option<String> {
         *state = Some((dir.to_owned(), db));
     }
     let (_, db) = state.as_ref()?;
-    let found = db
-        .prepare_cached("SELECT name FROM threads WHERE id=?1")
-        .and_then(|mut q| {
-            q.query_row([id], |r| r.get::<_, Option<String>>(0))
-                .optional()
-        });
-    match found {
-        Ok(name) => name
-            .flatten()
-            .map(|n| n.trim().to_owned())
-            .filter(|n| !n.is_empty()),
+    match read(db) {
+        Ok(value) => Some(value),
         Err(_) => {
             *state = None;
             None
         }
     }
 }
+
+fn state_name(root: &Path, id: &str) -> Option<String> {
+    read_state(root, |db| {
+        db.prepare_cached("SELECT name FROM threads WHERE id=?1")?
+            .query_row([id], |r| r.get::<_, Option<String>>(0))
+            .optional()
+    })?
+    .flatten()
+    .map(|name| name.trim().to_owned())
+    .filter(|name| !name.is_empty())
+}
+
 /// Codex names each thread in `session_index.jsonl` beside `sessions/`, appending a line
 /// whenever it is named or renamed, so the last line for a thread wins. The file is read
 /// once, then only what was appended since.
