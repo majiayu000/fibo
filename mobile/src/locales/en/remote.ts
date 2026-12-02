@@ -75,6 +75,7 @@ export const remote: Record<string, Entry> = {
   连接已断开: 'Disconnected',
   '电脑上的 Fibo 没接受这台手机：{why}': 'Fibo on the computer turned this phone away: {why}',
   '这台电脑的 Fibo 还不支持，更新后可用': 'Fibo on this computer doesn’t support this yet. Update it to use this',
+  '在手机上选了稍后提醒': 'Snoozed on the phone',
   '连接断了，不确定发出去没有；看一眼对话再决定要不要重发': 'The connection dropped; not sure it was sent. Check the conversation before sending again',
   '看不懂的中继地址 {relay}': 'Unrecognized relay address {relay}',
 };

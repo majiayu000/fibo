@@ -96,6 +96,11 @@ fn todo(w: &Workspace, t: &Task, now: u64) -> rp::Todo {
         agent_name: t.agent.name().to_owned(),
         state: Some(state.key().to_owned()),
         state_label: Some(state.label().to_owned()),
+        outcome_seen: Some(json!(w
+            .task_outcomes
+            .get(&t.id)
+            .cloned()
+            .unwrap_or_default())),
         said: t.description.trim().to_owned(),
         acceptance: t.acceptance.iter().map(|c| c.description.clone()).collect(),
         notes: (log.map(|l| l.notes.as_slice()).unwrap_or_default().iter())

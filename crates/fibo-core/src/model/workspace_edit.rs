@@ -11,16 +11,13 @@ fn validate_outcome(outcome: &Outcome) -> Result<(), String> {
 }
 impl Workspace {
     /// An outcome edit made on what the sender saw: refused once the session's outcome
-    /// changed or its Agent began another turn, unless it already is what was asked.
-    fn check_seen(&self, id: &str, seen: &SeenSession, outcome: &Outcome) -> Result<(), String> {
+    /// changed or its Agent began another turn. A resend uses its original receipt.
+    fn check_seen(&self, id: &str, seen: &SeenSession) -> Result<(), String> {
         let session = self
             .agent_sessions
             .iter()
             .find(|s| s.id == id)
             .ok_or(t!("Agent 会话不存在"))?;
-        if &session.outcome == outcome {
-            return Ok(());
-        }
         if session.outcome != seen.outcome {
             return Err(t!("这个会话的结局刚被改过，看一眼再定").into());
         }
@@ -234,7 +231,7 @@ impl Workspace {
                 }
                 validate_outcome(&outcome)?;
                 let now = self.task_outcomes.get(&id).cloned().unwrap_or_default();
-                if seen.is_some_and(|seen| seen != now) && now != outcome {
+                if seen.is_some_and(|seen| seen != now) {
                     return Err(t!("这个待办的结局刚被改过，看一眼再定").into());
                 }
                 self.stamp_task_closed(&id, &outcome);
@@ -371,7 +368,7 @@ impl Workspace {
             Edit::SeeTurn { session, turn } => self.see_turn(&session, turn)?,
             Edit::SetOutcome { id, outcome, seen } => {
                 if let Some(seen) = seen {
-                    self.check_seen(&id, &seen, &outcome)?;
+                    self.check_seen(&id, &seen)?;
                 }
                 self.change_outcome(&id, outcome, crate::content::now(), not_ui!("用户操作"))?;
             }

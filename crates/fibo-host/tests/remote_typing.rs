@@ -6,6 +6,7 @@ use base64::Engine;
 use fibo_core::{model::*, protocol::*};
 use fibo_remote::client::Client;
 use fibo_remote::protocol::{Hello, Op, StreamBody};
+use serde_json::{json, Value};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -339,39 +340,153 @@ fn another_desktop_opens_settles_and_ends() {
     };
     rpc(&socket, &hook).unwrap();
     let session = workspace().agent_sessions[0].id.clone();
-    let settle = |outcome: &str, turn: Option<&str>, request: &str| Op::Outcome {
+    let card = || -> Value {
+        let list = c.request(Op::List, T).unwrap();
+        list["terminals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|card| card["session"] == session)
+            .unwrap()
+            .clone()
+    };
+    let first = card();
+    let turn = first["turn"].as_str().unwrap_or_default();
+    assert_eq!(first["outcome_seen"], "Open");
+    let settle = |seen: Value, outcome: Value, turn: &str, request: &str| Op::Outcome {
         session: session.clone(),
-        outcome: outcome.into(),
-        turn: turn.map(str::to_owned),
+        seen,
+        outcome,
+        turn: turn.to_owned(),
         request: Some(request.into()),
     };
-    let refused = c.request(settle("done", Some("an older turn"), "s1"), T);
-    assert!(refused.unwrap_err().to_string().contains("新的一轮"));
-    c.request(settle("done", None, "s2"), T).unwrap();
-    let outcome = |w: Workspace| w.agent_sessions[0].outcome.clone();
-    assert_eq!(outcome(workspace()), Outcome::Completed);
-    // Resent after the user reopened it here: the first answer, not a second done.
-    rpc(
-        &socket,
-        &Request::Edit {
-            request: None,
-            edit: Edit::SetOutcome {
-                id: session.clone(),
-                outcome: Outcome::Open,
-                seen: None,
+    let desktop = |outcome| {
+        rpc(
+            &socket,
+            &Request::Edit {
+                request: None,
+                edit: Edit::SetOutcome {
+                    id: session.clone(),
+                    outcome,
+                    seen: None,
+                },
             },
-        },
+        )
+        .unwrap();
+    };
+    let outcome = || workspace().agent_sessions[0].outcome.clone();
+    let done = || {
+        settle(
+            first["outcome_seen"].clone(),
+            json!("Completed"),
+            turn,
+            "done",
+        )
+    };
+
+    let refused = c.request(
+        settle(
+            json!("Open"),
+            json!("Completed"),
+            "older-turn",
+            "wrong-turn",
+        ),
+        T,
+    );
+    assert!(refused.unwrap_err().to_string().contains("新的一轮"));
+    desktop(Outcome::Abandoned);
+    let refused = c.request(
+        settle(
+            first["outcome_seen"].clone(),
+            json!("Completed"),
+            turn,
+            "stale",
+        ),
+        T,
+    );
+    assert!(refused.unwrap_err().to_string().contains("结局刚被改过"));
+    assert_eq!(outcome(), Outcome::Abandoned);
+    desktop(Outcome::Completed);
+    assert!(
+        c.request(
+            settle(
+                first["outcome_seen"].clone(),
+                json!("Completed"),
+                turn,
+                "same-target"
+            ),
+            T
+        )
+        .is_err(),
+        "a stale click cannot undo a desktop decision"
+    );
+    desktop(Outcome::Open);
+    c.request(done(), T).unwrap();
+    assert_eq!(outcome(), Outcome::Completed);
+    desktop(Outcome::Open);
+    c.request(done(), T).unwrap();
+    assert_eq!(
+        outcome(),
+        Outcome::Open,
+        "the same request only replays its receipt"
+    );
+
+    let first_reminder = Outcome::Deferred {
+        reason: "first reminder".into(),
+        until: fibo_core::time::now() + 3600,
+    };
+    let second_reminder = Outcome::Deferred {
+        reason: "later reminder".into(),
+        until: fibo_core::time::now() + 7200,
+    };
+    c.request(
+        settle(json!("Open"), json!(first_reminder), turn, "snooze"),
+        T,
     )
     .unwrap();
-    c.request(settle("done", None, "s2"), T).unwrap();
-    assert_eq!(outcome(workspace()), Outcome::Open);
-    // Put off from a phone: comes back by itself, an hour on.
-    c.request(settle("deferred", None, "s3"), T).unwrap();
-    let Outcome::Deferred { until, .. } = outcome(workspace()) else {
-        panic!("not deferred");
-    };
-    let left = until.saturating_sub(fibo_core::time::now());
-    assert!((3500..=3600).contains(&left), "{left}");
+    assert_eq!(card()["outcome_seen"], json!(first_reminder));
+    c.request(
+        settle(
+            json!(first_reminder),
+            json!("Completed"),
+            turn,
+            "settle-snoozed",
+        ),
+        T,
+    )
+    .unwrap();
+    assert!(c
+        .request(
+            settle(
+                json!("Completed"),
+                json!("Open"),
+                "older-turn",
+                "stale-reopen"
+            ),
+            T
+        )
+        .is_err());
+    c.request(
+        settle(json!("Completed"), json!(first_reminder), turn, "undo-done"),
+        T,
+    )
+    .unwrap();
+    assert_eq!(
+        outcome(),
+        first_reminder,
+        "undo keeps the original reason and deadline"
+    );
+    desktop(second_reminder.clone());
+    let refused = c.request(
+        settle(json!(first_reminder), json!("Open"), turn, "stale-reminder"),
+        T,
+    );
+    assert!(refused.unwrap_err().to_string().contains("结局刚被改过"));
+    assert_eq!(
+        outcome(),
+        second_reminder,
+        "a different reminder is a different outcome"
+    );
 
     let end = || Op::End {
         terminal: terminal.clone(),

@@ -279,10 +279,6 @@ export function offlineRows<T extends Linked>(machines: T[]): T[] {
 /** The computer's name beside each conversation only when it tells conversations apart. */
 export const namesComputer = (machines: Linked[]) => machines.filter((m) => m.status === 'online').length > 1;
 
-/** What 撤销 puts back: where the conversation was before it was swiped. */
-export const undoTo = (c: Pick<Card, 'outcome'>): 'done' | 'deferred' | 'abandoned' | 'open' =>
-  c.outcome === 'done' || c.outcome === 'deferred' || c.outcome === 'abandoned' ? c.outcome : 'open';
-
 /** Every conversation, 稍后提醒 and 已处理 too, narrowed to a space and to words in its title, space or directory. */
 export function searchCards(a: Arranged, query: string, space: string | null): Item[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);

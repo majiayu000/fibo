@@ -1,6 +1,9 @@
 //! Todos from a phone: note one down, and close or reopen one. Closing is the user's call
 //! (`fibo todo` refuses it to Agents); a phone is the user's own hand, so it may.
-use super::{text, writes::edit_once};
+use super::{
+    text,
+    writes::{edit_once, seen_outcome},
+};
 use fibo_core::model::*;
 use serde_json::Value;
 use std::io;
@@ -35,32 +38,16 @@ pub(super) fn add(socket: &Path, request: &Value, client: Option<&str>) -> io::R
     )
 }
 
-/// `todooutcome`: `task` and `outcome`, `done`, `abandoned` or `open` (to undo either).
+/// `todooutcome`: the exact outcome and the one shown before this edit.
 pub(super) fn outcome(socket: &Path, request: &Value, client: Option<&str>) -> io::Result<Value> {
     let id = text(request, "task")?.to_owned();
-    let outcome = match text(request, "outcome")? {
-        "done" => Outcome::Completed,
-        "abandoned" => Outcome::Abandoned,
-        "open" => Outcome::Open,
-        other => {
-            return Err(io::Error::other(t!(
-                "outcome 只能是 done、abandoned 或 open，不是 {other}",
-                other
-            )));
-        }
-    };
-    if !workspace(socket)?.tasks.iter().any(|t| t.id == id) {
-        return Err(io::Error::other(t!("这个待办不在了")));
-    }
+    let seen = Some(seen_outcome(request)?);
+    let outcome = serde_json::from_value(request["outcome"].clone())?;
     edit_once(
         socket,
         request,
         client,
-        Edit::SetTaskOutcome {
-            id,
-            outcome,
-            seen: None,
-        },
+        Edit::SetTaskOutcome { id, outcome, seen },
     )
 }
 

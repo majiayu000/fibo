@@ -188,13 +188,13 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
-    /// `done`, `deferred`, `abandoned` or `open` for a conversation; with the card's `turn`, refused
-    /// once the Agent began another.
+    /// Sets a conversation's exact outcome using the card's observed outcome and turn.
     Outcome {
         session: String,
-        outcome: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        turn: Option<String>,
+        outcome: Value,
+        seen: Value,
+        /// An empty string is what a card without a turn observed.
+        turn: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
@@ -469,42 +469,6 @@ pub struct List {
     pub todos: Vec<Todo>,
 }
 
-/// A todo you have not closed. Hosts before 11-08 sent only those no conversation worked
-/// on yet, with only the first four fields.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Todo {
-    #[serde(default)]
-    pub agent_name: String,
-    pub id: String,
-    pub space: String,
-    pub title: String,
-    pub agent: String,
-    /// `status::TaskState::key`, and its words (`label`).
-    #[serde(default)]
-    pub state: Option<String>,
-    #[serde(default)]
-    pub state_label: Option<String>,
-    /// What you wrote when you noted it.
-    #[serde(default)]
-    pub said: String,
-    #[serde(default)]
-    pub acceptance: Vec<String>,
-    /// Progress written back, oldest first.
-    #[serde(default)]
-    pub notes: Vec<TodoNote>,
-    #[serde(default)]
-    pub created: Option<u64>,
-    /// The open terminal of a conversation working on it, to go to instead of starting one.
-    #[serde(default)]
-    pub terminal: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TodoNote {
-    pub at: u64,
-    pub text: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Space {
     pub id: String,
@@ -561,6 +525,9 @@ pub struct Card {
     /// How the conversation was settled: open, done, deferred or abandoned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<String>,
+    /// The exact workspace outcome to echo as `seen` in `outcome`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome_seen: Option<Value>,
     /// When the conversation last changed, in Unix seconds, so a board can mix its card
     /// with the desktop's own in time order.
     #[serde(default, skip_serializing_if = "Option::is_none")]

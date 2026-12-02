@@ -4,6 +4,7 @@
 import { Alert, Platform } from 'react-native';
 import { tr } from './i18n';
 import { type Card, getMachine, NOT_YET, refresh, write } from './remote/hub';
+import { type Outcome, sessionOutcome } from './remote/outcome';
 import { readSettings } from './store/settings';
 import { FULL_CONFIRM, type ModeKind, type ModeOption } from './ui/modes';
 import { type Ask, asksTwice } from './ui/parse';
@@ -121,15 +122,15 @@ export function sendToConversation(machine: string, card: Pick<Card, 'id' | 'ses
   return write(machine, 'send', { terminal: card.id, session: card.session ?? '', text, enter: true });
 }
 
-/** Settles a conversation: 已处理 is `done`, 稍后提醒 `deferred` (the machine brings it back in an hour), back to the inbox `open`. */
-export async function settle(machine: string, card: Card, outcome: 'done' | 'deferred' | 'abandoned' | 'open') {
-  if (!card.session) throw new Error(tr('这个终端里没有 Agent 对话'));
-  await write(machine, 'outcome', {
-    session: card.session,
-    outcome,
-    ...(card.turn && outcome !== 'open' ? { turn: card.turn } : {}),
-  });
-  setTimeout(() => refresh(machine), 200);
+/** Writes against the card shown by the phone and returns the outcome that undo restores. */
+export async function settle(machine: string, card: Card, outcome: Outcome) {
+  const fields = sessionOutcome(card, outcome);
+  try {
+    await write(machine, 'outcome', fields);
+    return fields.seen;
+  } finally {
+    setTimeout(() => refresh(machine), 200);
+  }
 }
 
 /** Shows an error the way the platform does. */

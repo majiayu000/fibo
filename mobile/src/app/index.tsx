@@ -10,6 +10,7 @@ import { BlurTargetView } from 'expo-blur';
 import { approve, deny, oops, settle } from '@/actions';
 import { tk, tr } from '@/i18n';
 import { type Card, type Machine, reconnect, supports, useHub } from '@/remote/hub';
+import { snooze } from '@/remote/outcome';
 import { useAsk } from '@/remote/useAsk';
 import { setInboxView, useInboxView } from '@/store/inboxView';
 import { drop, useOutbox } from '@/store/outbox';
@@ -25,7 +26,7 @@ import { StickyBelow, StickyOffset } from '@/ui/sticky';
 import { chipSpace } from '@/ui/spaces';
 import { FiboTitle } from '@/ui/fibomark';
 import { getDraft, setDraft } from '@/store/draft';
-import { type Arranged, type Item, arrange, connectionLine, elsewhereLine, foldLabel, itemKey, pulse, namesComputer, offlineRows, restLabel, runningShown, shelve, undoTo } from '@/ui/inbox';
+import { type Arranged, type Item, arrange, connectionLine, elsewhereLine, foldLabel, itemKey, pulse, namesComputer, offlineRows, restLabel, runningShown, shelve } from '@/ui/inbox';
 import { TabBar } from '@/ui/tabs';
 import { statusColor } from '@/ui/status';
 import { Swipe, justSwiped } from '@/ui/swipe';
@@ -183,10 +184,10 @@ export default function Inbox() {
   const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(undoTimer.current), []);
   const onSettle: Settler = (m, c, outcome) => {
-    const before = undoTo(c);
-    settle(m.id, c, outcome).then(() => {
+    const next = outcome === 'done' ? 'Completed' : snooze();
+    settle(m.id, c, next).then((before) => {
       clearTimeout(undoTimer.current);
-      setUndo({ text: tr(UNDO_WORDS[outcome]), back: () => run(settle(m.id, c, before)) });
+      setUndo({ text: tr(UNDO_WORDS[outcome]), back: () => run(settle(m.id, { ...c, outcome_seen: next }, before)) });
       undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
     }, (e) => oops((e as Error).message));
   };
@@ -297,7 +298,7 @@ export default function Inbox() {
     if (showDone)
       done.forEach(({ m, c }) =>
         nodes.push(
-          <Swipe key={`${m.id}/${c.id}`} right={{ label: tr('放回收件箱'), color: t.well, fg: t.text, run: () => run(settle(m.id, c, 'open')) }}>
+          <Swipe key={`${m.id}/${c.id}`} right={{ label: tr('放回收件箱'), color: t.well, fg: t.text, run: () => run(settle(m.id, c, 'Open')) }}>
             <Row m={m} c={c} named={named} dim right={{ text: tr('已处理') }} onPress={() => open(m, c)} />
           </Swipe>,
         ),

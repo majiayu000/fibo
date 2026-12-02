@@ -6,6 +6,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { oops } from '@/actions';
 import { tr } from '@/i18n';
 import { type Todo, refresh, supports, useHub, write } from '@/remote/hub';
+import { type Outcome, todoOutcome } from '@/remote/outcome';
 import { Nav, Notice, Wide, useBottom } from '@/ui/kit';
 import { agentName } from '@/ui/status';
 import { ago, useTheme } from '@/ui/theme';
@@ -22,7 +23,7 @@ export default function TodoScreen() {
   const seen = useRef<Todo | undefined>(undefined);
   if (live) seen.current = live;
   const todo = live ?? seen.current;
-  const [closed, setClosed] = useState(false);
+  const [closed, setClosed] = useState<Outcome | null>(null);
   const [busy, setBusy] = useState(false);
   const bottom = useBottom();
 
@@ -39,15 +40,18 @@ export default function TodoScreen() {
   const canStart = !!todo.terminal || (supports(m, 'open') && supports(m, 'todoadd'));
   const notes = [...(todo.notes ?? [])].reverse();
 
-  async function settle(outcome: 'done' | 'open') {
+  async function settle() {
     setBusy(true);
     try {
-      await write(m!.id, 'todooutcome', { task: todo!.id, outcome });
-      setClosed(outcome === 'done');
-      await refresh(m!.id);
+      const fields = closed
+        ? todoOutcome({ id: todo!.id, outcome_seen: 'Completed' }, closed)
+        : todoOutcome(todo!, 'Completed');
+      await write(m!.id, 'todooutcome', fields);
+      setClosed(closed ? null : fields.seen);
     } catch (e) {
       oops((e as Error).message);
     } finally {
+      await refresh(m!.id);
       setBusy(false);
     }
   }
@@ -115,14 +119,14 @@ export default function TodoScreen() {
       {closed ? (
         <View style={[s.btns, { borderColor: t.sep, paddingBottom: bottom + 12 }]}>
           <Text style={{ flex: 1, fontSize: 15, color: t.text }}>{tr('已标记完成')}</Text>
-          <Wide kind="outline" label={tr('撤销')} disabled={busy} onPress={() => settle('open')} height={44} />
+          <Wide kind="outline" label={tr('撤销')} disabled={busy} onPress={settle} height={44} />
         </View>
       ) : (
         (canClose || canStart) && (
           <View style={[s.btns, { borderColor: t.sep, paddingBottom: bottom + 12 }]}>
             {canClose && (
               <View style={{ flex: 1 }}>
-                <Wide kind="outline" label={tr('标记完成')} disabled={busy} onPress={() => settle('done')} />
+                <Wide kind="outline" label={tr('标记完成')} disabled={busy} onPress={settle} />
               </View>
             )}
             {canStart && (

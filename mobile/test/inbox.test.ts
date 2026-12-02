@@ -2,7 +2,7 @@
 // And it reads 要你处理 off the host, so what the host brings back shows here too.
 import { describe, expect, test } from 'bun:test';
 import type { Card, Machine } from '../src/remote/hub';
-import { HOLD_NONE, RUNNING_PREVIEW, asksElsewhere, asksElsewhereLine, connectionLine, elsewhereLine, namesComputer, pulse, offlineRows, runningShown, searchCards, undoTo, SCROLL_QUIET_MS, SETTLE_MS, TOUCH_LIMIT_MS, arrange, foldLabel, holdLeft, restLabel, revealX, settleLeft, settleNext, shelve, sort } from '../src/ui/inbox';
+import { HOLD_NONE, RUNNING_PREVIEW, asksElsewhere, asksElsewhereLine, connectionLine, elsewhereLine, namesComputer, pulse, offlineRows, runningShown, searchCards, SCROLL_QUIET_MS, SETTLE_MS, TOUCH_LIMIT_MS, arrange, foldLabel, holdLeft, restLabel, revealX, settleLeft, settleNext, shelve, sort } from '../src/ui/inbox';
 import { spaceName } from '../src/ui/status';
 
 const card = (id: string, status: string, updated = 0, more: Partial<Card> = {}) =>
@@ -374,14 +374,6 @@ describe('the home screen', () => {
   test('the computer is named on a row only when more than one is online', () => {
     expect(namesComputer([{ name: 'a', status: 'online' }, { name: 'b', status: 'offline' }])).toBe(false);
     expect(namesComputer([{ name: 'a', status: 'online' }, { name: 'b', status: 'online' }])).toBe(true);
-  });
-
-  test('撤销 puts it back where it was', () => {
-    expect(undoTo({})).toBe('open');
-    expect(undoTo({ outcome: null })).toBe('open');
-    expect(undoTo({ outcome: 'deferred' })).toBe('deferred');
-    expect(undoTo({ outcome: 'done' })).toBe('done');
-    expect(undoTo({ outcome: 'abandoned' })).toBe('abandoned');
   });
 
   test('search finds title, space and directory, in 稍后提醒 and 已处理 too, narrowed to a space', () => {

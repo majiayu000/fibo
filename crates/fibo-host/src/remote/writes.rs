@@ -291,41 +291,20 @@ pub(super) fn end(socket: &Path, request: &Value, client: Option<&str>) -> io::R
     edit_once(socket, request, client, edit)
 }
 
-/// How long a conversation put off from a client stays out of the way.
-const DEFERRED_FOR: u64 = 3600;
+/// The phone must echo what it read. Old clients leave `seen` out and cannot settle.
+pub(super) fn seen_outcome(request: &Value) -> io::Result<Outcome> {
+    serde_json::from_value(request["seen"].clone())
+        .map_err(|_| io::Error::other(t!("手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本")))
+}
 
-/// `outcome`: `done`, `deferred` (back in an hour), `abandoned` or `open` for a
-/// conversation. With the `turn` the client saw (a card's `turn`), refused once the Agent began another turn.
+/// Settlement and undo both use the outcome and turn the phone acted on.
 pub(super) fn outcome(socket: &Path, request: &Value, client: Option<&str>) -> io::Result<Value> {
     let id = text(request, "session")?.to_owned();
-    let outcome = match text(request, "outcome")? {
-        "done" => Outcome::Completed,
-        "deferred" => Outcome::Deferred {
-            reason: t!("在手机上选了稍后提醒").into(),
-            until: fibo_core::time::now() + DEFERRED_FOR,
-        },
-        "abandoned" => Outcome::Abandoned,
-        "open" => Outcome::Open,
-        other => {
-            return Err(io::Error::other(t!(
-                "outcome 只能是 done、deferred、abandoned 或 open，不是 {other}",
-                other
-            )));
-        }
-    };
-    let seen = match request["turn"].as_str() {
-        None => None,
-        Some(turn) => {
-            let w = super::held::workspace(socket)?;
-            let now = (w.agent_sessions.iter().find(|s| s.id == id))
-                .ok_or_else(|| io::Error::other(t!("会话不存在")))?;
-            // The turn is what the client saw; who else changed the outcome it cannot say.
-            Some(SeenSession {
-                outcome: now.outcome.clone(),
-                turn: turn.to_owned(),
-            })
-        }
-    };
+    let seen = Some(SeenSession {
+        outcome: seen_outcome(request)?,
+        turn: text(request, "turn")?.to_owned(),
+    });
+    let outcome = serde_json::from_value(request["outcome"].clone())?;
     edit_once(
         socket,
         request,

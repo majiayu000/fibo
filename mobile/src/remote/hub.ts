@@ -13,6 +13,7 @@ import { HEARTBEAT_MS, Remote, type RemoteError } from './client';
 import { named } from './named';
 import { closeOutcome } from './close';
 import type { Link } from './link';
+import type { Outcome } from './outcome';
 import type { Space } from '../ui/spaces';
 
 export type Phase = 'working' | 'waiting' | 'idle' | 'shell';
@@ -51,6 +52,7 @@ export type Card = {
   turn?: string | null;
   /** open, done, deferred or abandoned. */
   outcome?: string | null;
+  outcome_seen?: Outcome;
   /** When the conversation last changed, Unix seconds. */
   updated?: number | null;
   /** The branch checked out in its directory. */
@@ -78,6 +80,7 @@ export type Todo = {
   state?: string | null;
   /** Its words for that state, shown as they are. */
   state_label?: string | null;
+  outcome_seen?: Outcome;
   /** What you wrote when you noted it. */
   said?: string;
   acceptance?: string[];

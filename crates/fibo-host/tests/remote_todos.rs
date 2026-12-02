@@ -68,6 +68,7 @@ fn list_carries_every_unfinished_todo_with_its_state_words_and_progress() {
     );
     // No session runs it but it has progress: 有进展, not 未开始.
     assert_eq!(t["state"], "noted");
+    assert_eq!(t["outcome_seen"], "Open");
     assert_eq!(
         t["state_label"],
         fibo_core::status::TaskState::Noted.label()
@@ -115,23 +116,69 @@ fn a_phone_notes_closes_and_reopens_a_todo_and_only_with_full_control() {
         ("修键盘", "输入法挡住了", "p")
     );
 
-    let listed = |r: &mut Remote| {
-        r.ok(json!({ "op": "list" }))["todos"]
-            .as_array()
-            .unwrap()
-            .len()
+    let listed = |r: &mut Remote| r.ok(json!({ "op": "list" }))["todos"].clone();
+    assert_eq!(listed(&mut r).as_array().unwrap().len(), 1);
+    let seen = listed(&mut r)[0]["outcome_seen"].clone();
+    assert_eq!(seen, "Open");
+    let close = json!({ "op": "todooutcome", "task": id, "outcome": "Completed", "seen": seen, "request": "done" });
+    let desktop = |outcome| {
+        edit(
+            &h,
+            Edit::SetTaskOutcome {
+                id: id.clone(),
+                outcome,
+                seen: None,
+            },
+        )
     };
-    assert_eq!(listed(&mut r), 1);
-    r.ok(json!({ "op": "todooutcome", "task": id, "outcome": "done", "request": "d1" }));
+    let current = || {
+        h.workspace()
+            .task_outcomes
+            .get(&id)
+            .cloned()
+            .unwrap_or_default()
+    };
+    r.error(json!({ "op": "todooutcome", "task": id, "outcome": "done", "request": "old-phone" }));
     assert_eq!(
-        h.workspace().task_outcomes.get(&id),
-        Some(&Outcome::Completed)
+        current(),
+        Outcome::Open,
+        "an older phone cannot change what it never observed"
     );
-    assert_eq!(listed(&mut r), 0);
-    r.ok(json!({ "op": "todooutcome", "task": id, "outcome": "open", "request": "d2" }));
-    assert_eq!(listed(&mut r), 1, "undone");
-    r.error(json!({ "op": "todooutcome", "task": id, "outcome": "deferred" }));
-    r.error(json!({ "op": "todooutcome", "task": "gone", "outcome": "done" }));
+    r.ok(close.clone());
+    assert_eq!(current(), Outcome::Completed);
+    assert_eq!(listed(&mut r), json!([]));
+    let undo = json!({ "op": "todooutcome", "task": id, "outcome": "Open", "seen": "Completed", "request": "undo" });
+    r.ok(undo.clone());
+    assert_eq!(current(), Outcome::Open);
+    r.ok(close);
+    assert_eq!(
+        current(),
+        Outcome::Open,
+        "a retried completion does not undo the reopen"
+    );
+    desktop(Outcome::Abandoned);
+    r.ok(undo);
+    assert_eq!(
+        current(),
+        Outcome::Abandoned,
+        "a retried undo does not undo the desktop decision"
+    );
+    let stale =
+        |outcome| json!({ "op": "todooutcome", "task": id, "outcome": outcome, "seen": "Open" });
+    assert!(r.error(stale("Completed")).contains("结局刚被改过"));
+    assert!(r.error(stale("Abandoned")).contains("结局刚被改过"));
+    assert_eq!(current(), Outcome::Abandoned);
+    let reminder = Outcome::Deferred {
+        reason: "check later".into(),
+        until: fibo_core::time::now() + 3600,
+    };
+    desktop(reminder.clone());
+    assert_eq!(listed(&mut r), json!([]), "a sleeping todo is absent from the board");
+    let exact = json!(reminder);
+    r.ok(json!({ "op": "todooutcome", "task": id, "outcome": "Completed", "seen": exact }));
+    r.ok(json!({ "op": "todooutcome", "task": id, "outcome": exact, "seen": "Completed" }));
+    assert_eq!(current(), reminder, "undo restores a deferred todo exactly");
+    r.error(json!({ "op": "todooutcome", "task": "gone", "outcome": "Completed", "seen": "Open" }));
 }
 
 /// 接着做 with nothing working on it: its Agent in a new tab of its space, the tab working
