@@ -107,7 +107,8 @@ class PhoneTarget(unittest.TestCase):
             if self.connected.get(serial) != "device":
                 raise subprocess.CalledProcessError(1, cmd)
             if args == ["shell", "dumpsys", "package", walk.PACKAGE]:
-                output = "lastUpdateTime=2026-12-02\n" if self.app_installed else "Unable to find package\n"
+                output = ("lastUpdateTime=2026-12-02\n    versionCode=4 minSdk=24 targetSdk=36\n"
+                          "    versionName=0.1.5\n") if self.app_installed else "Unable to find package\n"
             elif args == ["shell", "dumpsys", "window"]:
                 output = f"mCurrentFocus={walk.PACKAGE}/.MainActivity"
                 if self.replace_on_focus:
@@ -147,7 +148,10 @@ class PhoneTarget(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             walk.main(["start"])
         run = Path(self.current.read_text())
-        self.assertEqual(json.loads((run / "results.json").read_text())["device_serial"], "phone-a")
+        record = json.loads((run / "results.json").read_text())
+        self.assertEqual(record["device_serial"], "phone-a")
+        self.assertEqual(record["apk_version_name"], "0.1.5")
+        self.assertEqual(record["apk_version_code"], "4")
         self.assertEqual(self.calls, [("phone-a", ["shell", "dumpsys", "package", walk.PACKAGE])])
 
     def test_tap_cannot_jump_to_the_only_other_connected_phone(self):
@@ -245,6 +249,23 @@ class PhoneTarget(unittest.TestCase):
         self.screen_marker = walk.MARKER
         walk.main(["tap", "发送"])
         self.assertEqual(self.calls[-1], ("phone-a", ["shell", "input", "tap", "10", "10"]))
+
+
+class ReportProvenance(unittest.TestCase):
+    def test_report_keeps_the_local_receipt_separate_from_the_running_desktop(self):
+        legacy = {"started": "fixture", "origin_main": "18bc59a8", "app": "1234567",
+                  "apk_installed": "2026-12-02", "items": {}}
+        for apk, expected in (({}, "手机包版本 未记录"),
+                              ({"apk_version_name": "0.1.5", "apk_version_code": "4"},
+                               "手机包版本 0.1.5（构建 4）")):
+            with self.subTest(apk=apk), patch.object(walk, "state", return_value={**legacy, **apk}), \
+                    patch.object(walk, "run_dir", return_value=Path("/unused")), \
+                    patch.object(Path, "write_text", autospec=True) as write, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                walk.report()
+                report = write.call_args.args[1]
+                self.assertIn("电脑本地打包回执 1234567（运行版本待核）", report)
+                self.assertIn(expected, report)
 
 
 if __name__ == "__main__":

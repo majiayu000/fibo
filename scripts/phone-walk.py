@@ -171,10 +171,15 @@ def start():
     apk = re.search(r"lastUpdateTime=(.+)", pkg)
     if not apk:
         die(f"{serial} 上未读取到 Fibo 安装信息（{PACKAGE}）")
+    version_name = re.search(r"^\s*versionName=([^\r\n]+)", pkg, re.M)
+    version_code = re.search(r"^\s*versionCode=(\d+)\b", pkg, re.M)
     head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "origin/main"],
                           capture_output=True, text=True).stdout.strip()
     record = {"started": time.strftime("%F %T"), "origin_main": head, "app": app_head(),
-              "apk_installed": apk.group(1).strip(), "device_serial": serial, "items": {}, "tests": []}
+              "apk_installed": apk.group(1).strip(),
+              "apk_version_name": version_name.group(1).strip() if version_name else None,
+              "apk_version_code": version_code.group(1) if version_code else None,
+              "device_serial": serial, "items": {}, "tests": []}
     # 11-18 a walk stopped mid-way waiting for the user; its two test sessions sat in
     # 要你处理 the next day, one of them at an approval. This run takes the phone over, so the
     # stopped one cannot go on anyway.
@@ -194,6 +199,7 @@ def start():
 
 
 def app_head():
+    # This is a local build receipt. It does not identify the desktop process under test.
     for p in (REPO.parent / "mooring/target/bundle-here/Fibo.app/Contents/Resources/receipt.json",
               REPO.parent / "mooring/target/bundle-here/Mooring.app/Contents/Resources/receipt.json",
               REPO.parent / "mooring/target/bundle-here/receipt.json"):
@@ -427,8 +433,12 @@ def report():
     count = {v: sum(1 for c in checklist() if s["items"].get(c["id"], {}).get("verdict", "没验") == v)
              for v in ("过", "不过", "跳过", "没验")}
     summary = " · ".join(f"{k} {v}" for k, v in count.items())
+    apk_version = s.get("apk_version_name") or "未记录"
+    if code := s.get("apk_version_code"):
+        apk_version += f"（构建 {code}）"
     head = (f'<h1>手机走查 {html.escape(s["started"])}</h1>'
-            f'<p>电脑 App {s["app"]} · origin/main {s["origin_main"]} · 手机包安装于 {html.escape(s["apk_installed"])}</p>'
+            f'<p>电脑本地打包回执 {html.escape(s["app"])}（运行版本待核） · origin/main {html.escape(s["origin_main"])}'
+            f' · 手机包版本 {html.escape(apk_version)} · 安装于 {html.escape(s["apk_installed"])}</p>'
             f'<p><b>{summary}</b> <button id="all">从第一张开始看 {len(shots)} 张图</button></p>')
     data = json.dumps(shots, ensure_ascii=False).replace("</", "<\\/")
     (d / "index.html").write_text(REPORT_HEAD + head + f'<table>{"".join(rows)}</table>'
