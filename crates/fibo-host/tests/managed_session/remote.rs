@@ -342,6 +342,7 @@ fn a_stalled_remote_watcher_slows_nobody_and_gets_the_screen_again() {
     app.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     // A viewer this busy falls behind too; the host then sends it the screen again.
     let flood = |app: &mut UnixStream, vt: &mut Vt, done: &str| {
+        let last = *done.as_bytes().last().unwrap();
         let started = Instant::now();
         send(
             app,
@@ -353,16 +354,29 @@ fn a_stalled_remote_watcher_slows_nobody_and_gets_the_screen_again() {
         )
         .unwrap();
         let mut snapshot = Vec::new();
-        while !vt.tail_text(24).unwrap().contains(done) {
+        loop {
             assert!(
                 started.elapsed() < Duration::from_secs(10),
                 "{done} never appeared"
             );
-            match read_frame(app).unwrap() {
-                (OUTPUT, bytes) => vt.feed(&bytes),
-                (SNAPSHOT, bytes) => snapshot.extend(bytes),
-                (READY, _) => *vt = Vt::restore(&std::mem::take(&mut snapshot)).unwrap(),
-                _ => (),
+            let might_show_marker = match read_frame(app).unwrap() {
+                (OUTPUT, bytes) => {
+                    vt.feed(&bytes);
+                    // A split marker can only become visible when its final byte arrives.
+                    bytes.contains(&last)
+                }
+                (SNAPSHOT, bytes) => {
+                    snapshot.extend(bytes);
+                    false
+                }
+                (READY, _) => {
+                    *vt = Vt::restore(&std::mem::take(&mut snapshot)).unwrap();
+                    true
+                }
+                _ => false,
+            };
+            if might_show_marker && vt.tail_text(24).unwrap().contains(done) {
+                break;
             }
         }
         started.elapsed()
@@ -420,7 +434,8 @@ fn a_stalled_remote_watcher_slows_nobody_and_gets_the_screen_again() {
         }
     }
     // From here the remote client reads nothing.
-    let stalled = flood(&mut app, &mut vt, "flood-done");
+    let done = "flood-done";
+    let stalled = flood(&mut app, &mut vt, done);
     eprintln!(
         "1M lines to the workbench: alone {alone:?}, beside a stalled remote watcher {stalled:?}"
     );
@@ -432,7 +447,8 @@ fn a_stalled_remote_watcher_slows_nobody_and_gets_the_screen_again() {
     // the backlog it missed is skipped for the screen as it was then. Either way it catches up,
     // as any phone does.
     let (mut screens, mut outputs) = (0, 0);
-    while !phone.tail_text(24).unwrap().contains("flood-done") {
+    let last = *done.as_bytes().last().unwrap();
+    loop {
         let Some(v) = read() else {
             panic!(
                 "quiet with flood-done unseen: {screens} screens again, {outputs} outputs; \
@@ -440,17 +456,23 @@ fn a_stalled_remote_watcher_slows_nobody_and_gets_the_screen_again() {
                 phone.tail_text(24).unwrap()
             );
         };
-        match v["type"].as_str() {
+        let might_show_marker = match v["type"].as_str() {
             Some("screen") => {
                 screens += 1;
                 phone = Vt::new(80, 24).unwrap();
                 phone.feed(&b64.decode(v["vt"].as_str().unwrap()).unwrap());
+                true
             }
             Some("output") => {
                 outputs += 1;
-                phone.feed(&b64.decode(v["vt"].as_str().unwrap()).unwrap());
+                let bytes = b64.decode(v["vt"].as_str().unwrap()).unwrap();
+                phone.feed(&bytes);
+                bytes.contains(&last)
             }
-            _ => (),
+            _ => false,
+        };
+        if might_show_marker && phone.tail_text(24).unwrap().contains(done) {
+            break;
         }
     }
     eprintln!("caught up with {screens} screens again, {outputs} outputs");
