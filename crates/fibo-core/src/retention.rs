@@ -9,11 +9,13 @@ use std::collections::HashSet;
 pub const KEEP_FOR: u64 = 30 * 86_400;
 
 /// What can go: (conversations, terminals). `held` are terminals the host still waits on
-/// (a closed pane whose process has not ended).
+/// (a closed pane whose process has not ended). `expired_shells` comes from the host's
+/// persisted interruption time, so an undated shell still has recovery.
 pub fn archivable(
     w: &Workspace,
     now: u64,
     held: &HashSet<String>,
+    expired_shells: &HashSet<String>,
 ) -> (HashSet<String>, HashSet<String>) {
     let in_tabs: HashSet<String> = w
         .tabs
@@ -55,16 +57,19 @@ pub fn archivable(
             sessions.insert(s.id.clone());
         }
     }
-    // A terminal goes with its conversations, never before them: a kept one that failed
-    // reads its 出错了 from the terminal's row. One a restart interrupted stays while it
-    // is listed to reopen (`lost_agents`).
+    // A terminal goes with its conversations, never before them. A restart marker can
+    // expire with its archived conversation or a recorded bare-shell interruption.
     let terminals = w
         .terminals
         .iter()
         .filter(|t| {
             !open_terminal(&t.id)
                 && !kept_terminals.contains(&t.id)
-                && !w.lost_agents.contains_key(&t.id)
+                && match w.lost_agents.get(&t.id) {
+                    None => true,
+                    Some(Some(id)) => sessions.contains(id),
+                    Some(None) => expired_shells.contains(&t.id),
+                }
         })
         .map(|t| t.id.clone())
         .collect();
@@ -73,7 +78,7 @@ pub fn archivable(
 
 /// Leaves out what `archivable` found; whether anything went.
 pub fn archive(w: &mut Workspace, now: u64, held: &HashSet<String>) -> bool {
-    let (sessions, terminals) = archivable(w, now, held);
+    let (sessions, terminals) = archivable(w, now, held, &HashSet::new());
     leave_out(w, &sessions, &terminals)
 }
 /// Leaves these conversations, their content and these terminals out of `w`.
@@ -88,6 +93,7 @@ pub fn leave_out(
     w.agent_sessions.retain(|s| !sessions.contains(&s.id));
     w.content.retain(|id, _| !sessions.contains(id));
     w.terminals.retain(|t| !terminals.contains(&t.id));
+    w.lost_agents.retain(|id, _| !terminals.contains(id));
     true
 }
 

@@ -73,7 +73,8 @@ impl Store {
     /// Load a superset of the working conversations before allocating their cards.
     /// The final retention sweep still decides what stays. A conversation can ask
     /// for input only in an open tab. Active terminals must be read before startup
-    /// can mark them interrupted.
+    /// can mark them interrupted. A recovery marker's session must be read so the
+    /// sweep can retire the marker when that session is archived.
     pub(super) fn load_working_rows(
         &self,
         w: &mut Workspace,
@@ -88,6 +89,7 @@ impl Store {
                 {SESSIONS}
                 WHERE ?1 IS NULL OR a.is_current OR a.updated >= ?1 OR a.outcome = 'Deferred'
                     OR a.terminal_id IN occupied
+                    OR a.id IN (SELECT session_id FROM lost_agents WHERE session_id IS NOT NULL)
                     OR (a.task_id IS NOT NULL AND NOT EXISTS (
                         SELECT 1 FROM task_outcomes
                         WHERE task_id = a.task_id AND outcome IN ('\"Completed\"','\"Abandoned\"')
@@ -151,6 +153,18 @@ impl Store {
             .map_err(db_error)?
             .transpose()
     }
+
+    pub(crate) fn expired_shell_recovery(&self, cutoff: u64) -> io::Result<HashSet<String>> {
+        let cutoff = i64::try_from(cutoff).map_err(db_error)?;
+        let mut statement = self
+            .0
+            .prepare("SELECT terminal_id FROM lost_shell_since WHERE interrupted_at <= ?1")
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map([cutoff], |row| row.get(0))
+            .map_err(db_error)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db_error)
+    }
 }
 
 #[cfg(test)]
@@ -168,6 +182,7 @@ mod tests {
         db.execute_batch(
             "INSERT INTO spaces VALUES('s','Space','/tmp');
              INSERT INTO terminals VALUES('cold','s','[\"/bin/sh\"]','/tmp',NULL,'Exited',0,NULL);
+             INSERT INTO terminals VALUES('lost','s','[\"/bin/sh\"]','/tmp',NULL,'Interrupted',NULL,NULL);
              INSERT INTO terminals VALUES('for-card','s','[\"/bin/sh\"]','/tmp',NULL,'Exited',0,NULL);
              INSERT INTO terminals VALUES('visible','s','[\"/bin/sh\"]','/tmp',17,'Running',NULL,NULL);
              INSERT INTO terminals VALUES('pinned','s','[\"/bin/sh\"]','/tmp',NULL,'Exited',0,NULL);
@@ -184,6 +199,14 @@ mod tests {
         let cutoff = 1_000_000;
         for (id, terminal, current, task, outcome, updated) in [
             ("archive", Some("cold"), false, Some("done"), "Completed", 1),
+            (
+                "recoverable",
+                Some("lost"),
+                false,
+                Some("done"),
+                "Completed",
+                1,
+            ),
             ("below", None, false, None, "Open", cutoff - 1),
             ("boundary", None, false, None, "Open", cutoff),
             ("projected", Some("for-card"), false, None, "Open", 1),
@@ -198,6 +221,8 @@ mod tests {
             )
             .unwrap();
         }
+        db.execute("INSERT INTO lost_agents VALUES('lost','recoverable')", [])
+            .unwrap();
         db.execute("INSERT INTO session_content VALUES('projected.jsonl','Projected','Completed',?1,'{}','{}')", [cutoff])
             .unwrap();
         db.execute(
@@ -216,11 +241,19 @@ mod tests {
         let sessions: Vec<_> = w.agent_sessions.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(
             sessions,
-            ["boundary", "projected", "working", "awaiting", "deferred"]
+            [
+                "recoverable",
+                "boundary",
+                "projected",
+                "working",
+                "awaiting",
+                "deferred"
+            ]
         );
         let terminals: Vec<_> = w.terminals.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(terminals, ["for-card", "visible", "pinned"]);
-        assert_eq!(w.terminals[1].state, ProcessState::Interrupted);
+        assert_eq!(terminals, ["lost", "for-card", "visible", "pinned"]);
+        assert_eq!(w.terminals[2].state, ProcessState::Interrupted);
+        assert_eq!(w.lost_agents["lost"].as_deref(), Some("recoverable"));
         assert_eq!(w.lost_agents["visible"].as_deref(), Some("working"));
         assert_eq!(w.lost_agents["pinned"], None);
         let archived = store

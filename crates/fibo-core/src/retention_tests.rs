@@ -17,20 +17,20 @@ fn ended() -> Workspace {
 #[test]
 fn nothing_open_or_recent_goes() {
     let w = crate::sample::every_state();
-    let (sessions, terminals) = archivable(&w, now(), &HashSet::new());
+    let (sessions, terminals) = archivable(&w, now(), &HashSet::new(), &HashSet::new());
     assert!(
         sessions.is_empty() && terminals.is_empty(),
         "{sessions:?} {terminals:?}"
     );
     // Closed and ended, but moved less than 30 days ago: still here.
-    let (sessions, _) = archivable(&ended(), now() + 29 * DAY, &HashSet::new());
+    let (sessions, _) = archivable(&ended(), now() + 29 * DAY, &HashSet::new(), &HashSet::new());
     assert!(sessions.is_empty(), "{sessions:?}");
 }
 
 #[test]
 fn after_thirty_days_only_what_still_holds_you_stays() {
     let w = ended();
-    let (sessions, terminals) = archivable(&w, now() + 31 * DAY, &HashSet::new());
+    let (sessions, terminals) = archivable(&w, now() + 31 * DAY, &HashSet::new(), &HashSet::new());
     for s in &w.agent_sessions {
         let stays = matches!(s.outcome, Outcome::Deferred { .. }) || s.task.is_some();
         assert_eq!(!sessions.contains(&s.id), stays, "{}", s.id);
@@ -50,7 +50,7 @@ fn a_terminal_still_open_or_awaited_keeps_its_conversation() {
         .state = ProcessState::Running;
     let held = HashSet::from(["pty-error".to_owned()]);
     w.pinned_terminals = Some(vec!["pty-renamed".into()]);
-    let (sessions, terminals) = archivable(&w, now() + 60 * DAY, &held);
+    let (sessions, terminals) = archivable(&w, now() + 60 * DAY, &held, &HashSet::new());
     for id in ["waiting", "error", "renamed"] {
         assert!(!sessions.contains(id), "{id}");
         assert!(!terminals.contains(&format!("pty-{id}")), "{id}");
@@ -61,7 +61,7 @@ fn a_terminal_still_open_or_awaited_keeps_its_conversation() {
 fn a_closed_todo_no_longer_holds_its_conversation() {
     let mut w = ended();
     w.task_outcomes.insert("task".into(), Outcome::Completed);
-    let (sessions, _) = archivable(&w, now() + 31 * DAY, &HashSet::new());
+    let (sessions, _) = archivable(&w, now() + 31 * DAY, &HashSet::new(), &HashSet::new());
     assert!(sessions.contains("tasked"));
 }
 
@@ -119,13 +119,30 @@ fn a_conversation_back_from_the_archive_keeps_what_you_gave_it() {
 }
 
 #[test]
-fn a_terminal_a_restart_interrupted_stays_to_be_reopened() {
+fn restart_markers_stay_for_recoverable_terminals_and_go_when_archived() {
     let mut w = ended();
-    w.agent_sessions.clear();
+    w.pinned_terminals = Some(vec!["pty-waiting".into()]);
     w.lost_agents.insert("pty-waiting".into(), None);
-    let (_, terminals) = archivable(&w, now(), &HashSet::new());
+    w.lost_agents
+        .insert("pty-closed".into(), Some("closed".into()));
+    let mut shell = w.terminals[0].clone();
+    shell.id = "pty-shell".into();
+    shell.state = ProcessState::Interrupted;
+    w.lost_agents.insert(shell.id.clone(), None);
+    w.terminals.push(shell);
+
+    let (_, recent) = archivable(&w, now() + 29 * DAY, &HashSet::new(), &HashSet::new());
+    assert!(!recent.contains("pty-closed"));
+
+    let (sessions, terminals) = archivable(&w, now() + 31 * DAY, &HashSet::new(), &HashSet::new());
     assert!(!terminals.contains("pty-waiting"));
     assert!(terminals.contains("pty-closed"));
+    assert!(!terminals.contains("pty-shell"));
+
+    assert!(leave_out(&mut w, &sessions, &terminals));
+    assert!(w.lost_agents.contains_key("pty-waiting"));
+    assert!(!w.lost_agents.contains_key("pty-closed"));
+    assert_eq!(w.lost_agents.get("pty-shell"), Some(&None));
 }
 
 #[test]

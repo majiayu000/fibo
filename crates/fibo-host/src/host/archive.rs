@@ -7,12 +7,16 @@ use fibo_core::retention;
 const EVERY: Duration = Duration::from_secs(3600);
 
 impl Host {
-    /// Leaves out what is archivable now. The store keeps every row: nothing is written but
-    /// the revision, so windows drop them too.
+    /// Leaves out what is archivable now. The store retains history and retires recovery
+    /// markers in the same commit that advances the visible workspace.
     pub(super) fn archive_idle(&mut self) -> io::Result<()> {
         let now = fibo_core::content::now();
         let closed = self.closed.keys().cloned().collect();
-        let (sessions, terminals) = retention::archivable(&self.workspace, now, &closed);
+        let expired_shells = self
+            .store
+            .expired_shell_recovery(now.saturating_sub(retention::KEEP_FOR))?;
+        let (sessions, terminals) =
+            retention::archivable(&self.workspace, now, &closed, &expired_shells);
         if sessions.is_empty() && terminals.is_empty() {
             return Ok(());
         }

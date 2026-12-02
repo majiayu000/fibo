@@ -67,6 +67,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS task_logs (task_id TEXT PRIMARY KEY REFERENCES tasks(id), log TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS pending_tasks (terminal_id TEXT PRIMARY KEY REFERENCES terminals(id), task_id TEXT REFERENCES tasks(id));
             CREATE TABLE IF NOT EXISTS lost_agents (terminal_id TEXT PRIMARY KEY REFERENCES terminals(id), session_id TEXT REFERENCES agent_sessions(id));
+            CREATE TABLE IF NOT EXISTS lost_shell_since (terminal_id TEXT PRIMARY KEY REFERENCES lost_agents(terminal_id) ON DELETE CASCADE, interrupted_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS agent_launch (session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id), flags TEXT NOT NULL);
             -- A removed space keeps its row: its terminals and settled tasks still point at it.
             CREATE TABLE IF NOT EXISTS removed_spaces (space_id TEXT PRIMARY KEY REFERENCES spaces(id));
