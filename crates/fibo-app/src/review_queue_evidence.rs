@@ -90,10 +90,11 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
             s.contains("queue=6") && s.contains("review=true") && s.contains("index=0"),
             s
         );
-        if std::env::var_os("FIBO_REVIEW_CHANGES_EVIDENCE").is_some() {
+        if let Ok(point) = std::env::var("FIBO_REVIEW_CHANGES_EVIDENCE") {
+            let (x, y) = if point == "1" { (570., 456.) } else { fixture_point(&point) };
             frame!();
             cx.update_window(handle.into(), |_, w, a| {
-                native_click(w, a, gpui::point(px(570.), px(456.)), gpui::MouseButton::Left)
+                native_click(w, a, gpui::point(px(x), px(y)), gpui::MouseButton::Left)
             })
             .unwrap();
             let s = state!("");
@@ -101,6 +102,26 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
             check!(
                 "the tile's turn changes button opens the diff and keeps the remaining queue",
                 s.contains("overview=false") && s.contains("rest=6") && s.contains("changes=true"),
+                s
+            );
+            state!("board");
+            state!("start");
+        }
+        if let Ok(point) = std::env::var("FIBO_REVIEW_CHILD_EVIDENCE") {
+            let (x, y) = fixture_point(&point);
+            frame!();
+            cx.update_window(handle.into(), |_, w, a| {
+                native_click(w, a, gpui::point(px(x), px(y)), gpui::MouseButton::Left)
+            })
+            .unwrap();
+            let s = state!("");
+            shot!("2-review-child");
+            check!(
+                "the child's record opens without changing the review decision",
+                s.contains("queue=6")
+                    && s.contains("index=0")
+                    && s.contains("child=Some(\"demo-review-child\")")
+                    && s.contains("child_reply=true"),
                 s
             );
             state!("board");
@@ -268,4 +289,9 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
     })
     .detach();
     true
+}
+
+fn fixture_point(point: &str) -> (f32, f32) {
+    let (x, y) = point.split_once(',').expect("fixture point x,y");
+    (x.parse().expect("fixture x"), y.parse().expect("fixture y"))
 }

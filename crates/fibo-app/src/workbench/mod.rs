@@ -266,6 +266,7 @@ mod menu_bar;
 mod recent_dirs;
 mod remote_folder;
 mod review_queue;
+mod review_receipts;
 #[cfg(feature = "visual-test")]
 pub use layout::ChangesProbe;
 use layout::LayoutState;
@@ -520,6 +521,7 @@ impl Workbench {
                 cleanup_review: false,
                 review_rest: Vec::new(),
                 review_closing: None,
+                review_child: None,
                 scroll: gpui::ScrollHandle::new(),
                 columns: Default::default(),
                 welcome: overview,
