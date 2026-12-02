@@ -156,7 +156,18 @@ impl Store {
         db.execute_batch(starts::TABLE).map_err(db_error)
     }
 
-    pub fn recover_unhanded(
+    /// Only after taking the runtime lock: a compatible older host may not have
+    /// the ancillary tables this version maintains.
+    pub fn recover_handoff(
+        &mut self,
+        before: &mut Workspace,
+        kept: &std::collections::HashSet<String>,
+    ) -> io::Result<()> {
+        Self::initialize(&self.0)?;
+        self.recover_unhanded(before, kept)
+    }
+
+    fn recover_unhanded(
         &mut self,
         before: &mut Workspace,
         kept: &std::collections::HashSet<String>,

@@ -306,7 +306,10 @@ pub(super) fn serve_runtime(
         let Host {
             store, workspace, ..
         } = &mut *guard;
-        while let Err(e) = store.recover_unhanded(workspace, &kept) {
+        while let Err(e) = index
+            .initialize_schema()
+            .and_then(|()| store.recover_handoff(workspace, &kept))
+        {
             eprintln!("persist handoff recovery failed, retrying in {retry:?}: {e}");
             thread::sleep(retry);
             retry = (retry * 2).min(SUBSCRIPTION_RETRY_MAX);

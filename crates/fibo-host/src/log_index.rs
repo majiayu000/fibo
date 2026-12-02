@@ -131,8 +131,26 @@ impl Index {
         // whose lines are read again from the logs.
         db.execute_batch("PRAGMA synchronous=NORMAL;")
             .map_err(err)?;
+        let roots = roots
+            .into_iter()
+            .map(|(a, p)| Ok((a, normalized(&p)?)))
+            .collect::<io::Result<Vec<_>>>()?;
+        let index = Self {
+            db,
+            roots,
+            recent_days: 7,
+            counts: IoCounts::default(),
+            gate: std::sync::Arc::new(std::sync::Mutex::new(Held::default())),
+            touched: Vec::new(),
+        };
         if initialize {
-            db.execute_batch("PRAGMA journal_mode=WAL;
+            index.initialize_schema()?;
+        }
+        Ok(index)
+    }
+
+    pub fn initialize_schema(&self) -> io::Result<()> {
+        self.db.execute_batch("PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS log_index (id INTEGER PRIMARY KEY CHECK(id=1), event_id INTEGER NOT NULL, error TEXT);
             CREATE TABLE IF NOT EXISTS log_scan_dirs(path TEXT PRIMARY KEY,runtime TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS log_generations(path TEXT PRIMARY KEY,generation TEXT NOT NULL);
@@ -140,20 +158,7 @@ impl Index {
             CREATE INDEX IF NOT EXISTS log_identity ON log_files(runtime,cli_id);
             CREATE INDEX IF NOT EXISTS log_recent ON log_files(updated) WHERE cli_id IS NOT NULL;
             CREATE TABLE IF NOT EXISTS log_scan_roots(runtime TEXT NOT NULL,path TEXT NOT NULL,PRIMARY KEY(runtime,path));").map_err(err)?;
-            crate::content::schema(&db)?;
-        }
-        let roots = roots
-            .into_iter()
-            .map(|(a, p)| Ok((a, normalized(&p)?)))
-            .collect::<io::Result<Vec<_>>>()?;
-        Ok(Self {
-            db,
-            roots,
-            recent_days: 7,
-            counts: IoCounts::default(),
-            gate: std::sync::Arc::new(std::sync::Mutex::new(Held::default())),
-            touched: Vec::new(),
-        })
+        crate::content::schema(&self.db)
     }
     /// A second connection to this same index. Under the host lock, take
     /// [`Index::forker`] and open it after the lock is let go.
