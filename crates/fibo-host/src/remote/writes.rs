@@ -149,24 +149,6 @@ pub(super) fn open(socket: &Path, request: &Value, client: Option<&str>) -> io::
         }
     };
     let space = &space;
-    // Asked for by hand, so it is back; and the list leaves a space put aside out, so what
-    // opened there would vanish from the phone.
-    if w.space_quiet(&space.id) {
-        let edit = Edit::SetSpaceQuiet {
-            id: space.id.clone(),
-            quiet: false,
-        };
-        match rpc(
-            socket,
-            &Request::Edit {
-                edit,
-                request: None,
-            },
-        )? {
-            Reply::Workspace(_) => (),
-            other => return Err(io::Error::other(format!("unexpected reply: {other:?}"))),
-        }
-    }
     // A conversation's log belongs to its directory: resumed anywhere else, the CLI would
     // not find it.
     if session.is_some() && !asked.is_some_and(|c| Path::new(c).is_dir()) {
@@ -193,33 +175,27 @@ pub(super) fn open(socket: &Path, request: &Value, client: Option<&str>) -> io::
         colors: None,
         start: agent_start,
     };
-    rpc(socket, &launch)?;
-    if !w.tabs.iter().any(|t| t.id == tab) {
-        let place = Edit::CreateTab {
+    let reply = rpc(
+        socket,
+        &Request::LaunchTab {
+            launch: Box::new(launch),
             tab: Tab {
-                id: tab.clone(),
+                id: tab,
                 space: space.id.clone(),
                 default_task: (task.map(|t| t.id.clone()))
                     .or_else(|| session.and_then(|s| s.task.clone())),
                 title: String::new(),
                 layout: Some(fibo_core::layout::Layout::Leaf(terminal.clone())),
             },
-        };
-        let placed = rpc(
-            socket,
-            &Request::Edit {
-                request: None,
-                edit: place,
-            },
-        );
-        // A resend that raced the first one finds the tab already there.
-        if let Err(e) = placed {
-            if !e.to_string().contains(t!("标签已存在")) {
-                return Err(e);
-            }
-        }
-    }
-    Ok(json!({ "terminal": terminal, "tab": tab, "space": space.id }))
+        },
+    )?;
+    let Reply::Workspace(workspace) = reply else {
+        return Err(io::Error::other(format!("unexpected reply: {reply:?}")));
+    };
+    let placed = workspace
+        .terminal_tab(&terminal)
+        .ok_or_else(|| io::Error::other(t!("画面不存在")))?;
+    Ok(json!({ "terminal": terminal, "tab": placed.id, "space": placed.space }))
 }
 
 /// `addspace`: the host remembers which space it made or matched for this request.

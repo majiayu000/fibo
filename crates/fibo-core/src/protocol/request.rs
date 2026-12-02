@@ -125,6 +125,12 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         start: Option<crate::model::AgentStart>,
     },
+    /// Starts a terminal and places its tab in one host transaction. An older host rejects
+    /// the whole request before starting a shell.
+    LaunchTab {
+        launch: Box<Request>,
+        tab: crate::model::Tab,
+    },
     Attach {
         id: String,
         takeover: bool,

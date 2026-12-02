@@ -2,7 +2,11 @@
 use super::*;
 
 pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
-    match request {
+    let (launch, tab) = match request {
+        Request::LaunchTab { launch, tab } => (*launch, Some(tab)),
+        launch => (launch, None),
+    };
+    match launch {
         Request::Launch {
             id,
             space,
@@ -14,6 +18,16 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             colors,
             start,
         } => {
+            if let Some(tab) = &tab {
+                let own_terminal = matches!(
+                    &tab.layout,
+                    Some(fibo_core::layout::Layout::Leaf(terminal)) if terminal == &id
+                );
+                if tab.space != space || !own_terminal {
+                    return Err(io::Error::other("launch tab must contain its new terminal"));
+                }
+            }
+            let placed = tab.is_some();
             let colors = colors.unwrap_or(scheme.colors());
             geometry(cols, rows)?;
             let mut host = lock(shared)?;
@@ -34,6 +48,16 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                     return Err(io::Error::other(
                         existing.error.as_deref().unwrap_or(t!("终端启动结果未知")),
                     ));
+                }
+                // Replays keep whichever tab now owns the terminal. An older launcher
+                // may have started this exact terminal before failing to place it.
+                if let Some(tab) = tab.filter(|_| host.workspace.terminal_tab(&id).is_none()) {
+                    if existing.state != ProcessState::Running || host.closed.contains(&id) {
+                        return Err(io::Error::other(t!("画面不存在")));
+                    }
+                    let mut next = host.workspace.clone();
+                    place_tab(&mut next, tab)?;
+                    host.commit(next)?;
                 }
                 return Ok(Reply::Workspace(host.snapshot()));
             }
@@ -78,12 +102,19 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 next.agent_starts
                     .insert(id.clone(), AgentStart { at, ..start });
             }
-            host.commit(next)?;
+            if let Some(tab) = tab {
+                place_tab(&mut next, tab)?;
+            } else {
+                host.commit(next)?;
+                next = host.workspace.clone();
+            }
             let (mut child, master) =
                 match pty::spawn(&argv, Path::new(&cwd), cols, rows, &id, colors.colorfgbg()) {
                     Ok(result) => result,
                     Err(error) => {
-                        failed(&mut host, &id, &error)?;
+                        if !placed {
+                            failed(&mut host, &id, &error)?;
+                        }
                         return Err(error);
                     }
                 };
@@ -93,23 +124,24 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             {
                 Ok(started) => started,
                 Err(e) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    failed(&mut host, &id, &e)?;
+                    cancel_start(&mut child, &master);
+                    if !placed {
+                        failed(&mut host, &id, &e)?;
+                    }
                     return Err(e);
                 }
             };
             let pid = child.id();
-            let mut next = host.workspace.clone();
             let session = next.terminals.last_mut().unwrap();
             session.pid = Some(pid);
             session.state = ProcessState::Running;
             if let Err(e) = host.commit(next) {
-                let _ = child.kill();
-                let _ = child.wait();
-                // The store just refused a write; the row is still worth trying to end.
-                if let Err(also) = failed(&mut host, &id, &e) {
-                    eprintln!("terminal {id}: could not record its failed start: {also}");
+                cancel_start(&mut child, &master);
+                // Standalone launch already wrote its Starting row.
+                if !placed {
+                    if let Err(also) = failed(&mut host, &id, &e) {
+                        eprintln!("terminal {id}: could not record its failed start: {also}");
+                    }
                 }
                 return Err(e);
             }
@@ -152,8 +184,33 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             }
             Ok(Reply::Workspace(host.snapshot()))
         }
-        _ => unreachable!("request routed by client::dispatch"),
+        _ => Err(io::Error::other("launch tab requires a launch request")),
     }
+}
+
+fn place_tab(next: &mut Workspace, tab: fibo_core::model::Tab) -> io::Result<()> {
+    // A tab opened from the phone is visible again. Keep the quiet bit in the same
+    // transaction so a refused launch cannot wake a space without opening anything.
+    if next.space_quiet(&tab.space) {
+        next.edit(Edit::SetSpaceQuiet {
+            id: tab.space.clone(),
+            quiet: false,
+        })
+        .map_err(io::Error::other)?;
+    }
+    next.edit(Edit::CreateTab { tab }).map_err(io::Error::other)
+}
+
+fn cancel_start(child: &mut term::Child, master: &term::Master) {
+    // The PTY can already have a foreground job distinct from its shell. Both groups
+    // still belong to this just-started terminal, and the child has not been reaped.
+    let shell = child.id() as i32;
+    if let Some(group) = master.foreground_group().filter(|group| *group != shell) {
+        let _ = fibo_platform::process::kill_group(group);
+    }
+    let _ = fibo_platform::process::kill_group(shell);
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// A start that went wrong after its row was written: the row says so, rather than staying
