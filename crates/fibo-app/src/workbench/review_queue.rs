@@ -37,7 +37,9 @@ impl Workbench {
         self.start_cleanup(resumed(rest, queue), cx);
         self.overview.cleanup_review = true;
     }
-    /// 继续 leaves the queue for one of its sessions: see `leave_queue`.
+    /// Opening a session leaves the queue, by its 继续 or from outside it (a sidebar row,
+    /// ⌘J, 回到刚才), whose page would cover the session again each frame (#614). See
+    /// `leave_queue`.
     pub(super) fn leave_for_one(&mut self) {
         let o = &mut self.overview;
         leave_queue(
@@ -102,7 +104,15 @@ impl Workbench {
 #[cfg(feature = "visual-test")]
 impl Workbench {
     /// For review_queue_evidence: what the table of states checks after each key.
-    pub fn visual_review(&mut self, step: &str, cx: &mut Context<Self>) -> String {
+    /// `open:<title>` and `enter:<title>` reach a session from outside the queue, as a
+    /// sidebar row and ⌘J do.
+    pub fn visual_review(
+        &mut self,
+        step: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> String {
+        let (step, title) = step.split_once(':').unwrap_or((step, ""));
         match step {
             "board" => self.show_overview(cx),
             "start" => self.start_review(now(), cx),
@@ -113,32 +123,49 @@ impl Workbench {
                 }
                 self.save_form(false, cx);
             }
+            "open" | "enter" => {
+                let s = (self.workspace.agent_sessions.iter())
+                    .find(|s| self.workspace.session_title(s) == title)
+                    .cloned()
+                    .expect("a session of that title");
+                if step == "open" {
+                    self.open_session(&s, window, cx);
+                } else {
+                    self.enter_card(&s, window, cx);
+                }
+            }
             "" => (),
             _ => panic!("unknown step {step}"),
         }
         cx.notify();
         let at = now();
-        let queued = self.overview.cleanup.get(self.overview.cleanup_index);
-        let current =
-            queued.and_then(|id| (self.workspace.agent_sessions.iter()).find(|s| &s.id == id));
+        let session = |id: &String| (self.workspace.agent_sessions.iter()).find(|s| &s.id == id);
+        let current = (self.overview.cleanup.get(self.overview.cleanup_index)).and_then(session);
+        let here = self.overview.here.as_ref().and_then(session);
         let needs = self.column_sessions(Column::Needs, at);
+        // `tab`: its terminal's tab is the window's tab.
         let row = |s: &AgentSession| {
+            let live = live_terminal(&self.workspace, s);
+            let tab = live.and_then(|t| self.workspace.terminal_tab(&t.id));
             format!(
-                "{}|{:?}|{}|live={}",
+                "{}|{:?}|{}|live={}|tab={}",
                 self.workspace.session_title(s),
                 s.outcome,
                 status_of(&self.workspace, s).key(),
-                live_terminal(&self.workspace, s).is_some()
+                live.is_some(),
+                tab.is_some_and(|t| self.nav.tab.as_ref() == Some(&t.id))
             )
         };
         let sessions: Vec<String> = (self.workspace.agent_sessions.iter()).map(row).collect();
         format!(
-            "overview={} queue={} index={} review={} current={:?} blocked={:?} defer_form={} button={} sessions={sessions:?}",
+            "overview={} queue={} index={} review={} rest={} current={:?} here={:?} blocked={:?} defer_form={} button={} sessions={sessions:?}",
             self.nav.overview,
             self.overview.cleanup.len(),
             self.overview.cleanup_index,
             self.overview.cleanup_review,
+            self.overview.review_rest.len(),
             current.map(|s| self.workspace.session_title(s)),
+            here.map(|s| self.workspace.session_title(s)),
             current
                 .and_then(|s| self.review_blocked(s))
                 .map(Status::key),
@@ -181,9 +208,14 @@ mod tests {
     }
 }
 
-/// 继续 opens one session out of the queue, which empties it. In 逐个验收 the one in hand
-/// and what came after it are kept as `rest`, so coming back does not start over (#514).
+/// Opening one session out of the queue empties it. In 逐个验收 the one in hand and what
+/// came after it are kept as `rest`, so coming back does not start over (#514). With no
+/// queue there is nothing to leave: 继续 leaves first and then opens the session, whose own
+/// leaving must not wipe that `rest` (#614).
 fn leave_queue(queue: &mut Vec<String>, at: usize, review: bool, rest: &mut Vec<String>) {
+    if queue.is_empty() {
+        return;
+    }
     if review {
         *rest = left_from(queue, at);
     }
@@ -240,6 +272,17 @@ mod resume_tests {
         let mut rest = ids(&["x"]);
         leave_queue(&mut queue, 1, false, &mut rest);
         assert_eq!(rest, ids(&["x"]));
+        assert!(queue.is_empty());
+    }
+    #[test]
+    fn opening_the_session_after_continue_keeps_what_continue_kept() {
+        // 继续 leaves the queue, then opens the session, which leaves it again (#614): the
+        // second finds no queue and keeps what 接着验收 comes back to.
+        let mut queue = ids(&["a", "b", "c", "d"]);
+        let mut rest = Vec::new();
+        leave_queue(&mut queue, 2, true, &mut rest);
+        leave_queue(&mut queue, 2, true, &mut rest);
+        assert_eq!(rest, ids(&["c", "d"]));
         assert!(queue.is_empty());
     }
 }

@@ -42,6 +42,9 @@ impl Workbench {
         self.nav.space = tab.space.clone();
         self.nav.tab = Some(tab.id.clone());
         self.leave_host(cx);
+        // The queue's page covers the panes and comes back each frame: showing one leaves
+        // the queue, as its 继续 does (#614).
+        self.leave_for_one();
         self.nav.overview = false;
         self.sync_panes(cx);
         if let Some(pane) = self.layout.panes.get(terminal_id) {
@@ -191,6 +194,8 @@ impl Workbench {
         if live_terminal(&self.workspace, s).is_some() {
             self.open_session(s, window, cx);
         } else {
+            // The board's 你在这里 card, which the queue's page would cover (#614).
+            self.leave_for_one();
             self.nav.overview = true;
             self.sync_panes(cx);
             self.overview.here = Some(s.id.clone());

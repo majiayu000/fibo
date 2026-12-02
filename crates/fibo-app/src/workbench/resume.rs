@@ -19,6 +19,9 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // From outside 逐个清理 / 逐个验收 (a sidebar row, ⌘J, ⌘P), the queue's page would
+        // cover the session and a resume would start behind it: leave it as 继续 does (#614).
+        self.leave_for_one();
         self.search.hide();
         self.nav.task_detail = None;
         self.overview.here = None;

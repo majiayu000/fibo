@@ -43,11 +43,11 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
         macro_rules! state {
             ($step:expr) => {{
                 handle
-                    .update(cx, |v, _, c| v.visual_review($step, c))
+                    .update(cx, |v, w, c| v.visual_review($step, w, c))
                     .unwrap();
                 wait(700).await;
                 frame!();
-                handle.update(cx, |v, _, c| v.visual_review("", c)).unwrap()
+                handle.update(cx, |v, w, c| v.visual_review("", w, c)).unwrap()
             }};
         }
         macro_rules! key {
@@ -172,10 +172,51 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
             s.contains("queue=3") && s.contains("index=0"),
             s
         );
+        // Reached from outside the queue, a session leaves it as 继续 does, the 3 kept to
+        // come back to; before #614 the queue's page came back over it the next frame.
+        let s = state!("open:给列表加键盘导航");
+        shot!("3-opened");
+        check!(
+            "a session opened from outside the queue shows in its tab, the 3 kept",
+            s.contains("overview=false")
+                && s.contains("queue=0")
+                && s.contains("rest=3")
+                && has(&s, "给列表加键盘导航", "tab=true"),
+            s
+        );
+        state!("board");
+        state!("start");
+        let s = key!("cmd-j");
+        check!(
+            "cmd-j in the queue lands on the question it picks, out of the queue",
+            s.contains("overview=false")
+                && s.contains("queue=0")
+                && s.contains("rest=3")
+                && (has(&s, "推送前确认 PR 标题", "tab=true") || has(&s, "确认迁移脚本权限", "tab=true")),
+            s
+        );
+        state!("board");
+        state!("start");
+        let s = state!(&format!("enter:{first}"));
+        check!(
+            "the card of a session with no terminal leaves the queue for the board's",
+            s.contains("overview=true")
+                && s.contains("queue=0")
+                && s.contains("rest=3")
+                && s.contains(&format!("here=Some({first:?})")),
+            s
+        );
+        state!("board");
+        let s = state!("start");
+        check!(
+            "coming back to the queue finds the same 3",
+            s.contains("queue=3") && s.contains("index=0"),
+            s
+        );
         let s = key!("c");
         check!(
-            "C opens the conversation and leaves the queue",
-            s.contains("overview=false") && s.contains("queue=0"),
+            "C opens the conversation, leaves the queue and keeps the 3",
+            s.contains("overview=false") && s.contains("queue=0") && s.contains("rest=3"),
             s
         );
         state!("board");

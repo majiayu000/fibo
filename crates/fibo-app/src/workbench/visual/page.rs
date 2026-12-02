@@ -278,7 +278,7 @@ impl Workbench {
                 self.layout.panes["pstart"]
                     .update(cx, |pane, cx| pane.start_agent(&command, Some(text), cx));
             }
-            "Cleanup" => {
+            "Cleanup" | "CleanupOpen" => {
                 self.overview.cleanup = self
                     .workspace
                     .agent_sessions
@@ -288,6 +288,16 @@ impl Workbench {
                     .collect();
                 self.overview.cleanup_index = 0;
                 assert!(!self.overview.cleanup.is_empty());
+                // 逐个清理 under way, a click on p2's sidebar row, which it does not hold
+                // (#614): where it landed, its ring as FocusJump holds it.
+                if name == "CleanupOpen" {
+                    Self::visual_hold_landing(Some(150));
+                    let row = self.workspace.agent_sessions.iter();
+                    let row = row.into_iter().find(|s| s.cli_session_id == "visual-2");
+                    let s = row.cloned().expect("visual-2's session");
+                    assert!(!self.overview.cleanup.contains(&s.id));
+                    self.click_row(&s, false, window, cx);
+                }
             }
             "QuickTask" => {
                 self.show_quick_task(window, cx);
