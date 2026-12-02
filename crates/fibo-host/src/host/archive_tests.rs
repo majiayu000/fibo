@@ -70,3 +70,36 @@ fn archiving_writes_no_row_away() {
     drop(host); // Windows 不删还开着的文件.
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_closed_interrupted_terminal_does_not_leave_a_recovery_marker_on_disk() {
+    let (mut host, root) = fixture();
+    stored(&mut host);
+    let mut next = host.workspace.clone();
+    next.terminals[0].state = ProcessState::Running;
+    next.agent_sessions[0].current = true;
+    host.commit(next).unwrap();
+    drop(host);
+
+    // A cold start records which conversation an interrupted terminal had been running.
+    let (_, interrupted) = Store::open(&root).unwrap();
+    assert_eq!(interrupted.lost_agents.get("t"), Some(&Some("old".into())));
+
+    // The archive sweep retires the stale recovery marker after the pane and conversation
+    // stop holding the terminal. The history stays available in SQLite.
+    let (mut store, old) = Store::open(&root).unwrap();
+    let mut archived = old.clone();
+    assert!(retention::archive(
+        &mut archived,
+        fibo_core::content::now(),
+        &Default::default(),
+    ));
+    store.save(&old, &archived).unwrap();
+    drop(store);
+
+    let (_, reopened) = Store::open(&root).unwrap();
+    assert!(reopened.lost_agents.is_empty());
+    assert_eq!(reopened.terminals.len(), 1);
+    assert_eq!(reopened.agent_sessions[0].id, "old");
+    fs::remove_dir_all(root).unwrap();
+}

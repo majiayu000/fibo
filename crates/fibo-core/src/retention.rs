@@ -55,16 +55,18 @@ pub fn archivable(
             sessions.insert(s.id.clone());
         }
     }
-    // A terminal goes with its conversations, never before them: a kept one that failed
-    // reads its 出错了 from the terminal's row. One a restart interrupted stays while it
-    // is listed to reopen (`lost_agents`).
+    // A terminal goes with its conversations, never before them. A restart marker can
+    // expire with its archived conversation. Bare shells have no recovery timestamp,
+    // so a restart marker without an archived conversation still keeps its terminal.
     let terminals = w
         .terminals
         .iter()
         .filter(|t| {
             !open_terminal(&t.id)
                 && !kept_terminals.contains(&t.id)
-                && !w.lost_agents.contains_key(&t.id)
+                && w.lost_agents
+                    .get(&t.id)
+                    .is_none_or(|lost| lost.as_ref().is_some_and(|id| sessions.contains(id)))
         })
         .map(|t| t.id.clone())
         .collect();
@@ -88,6 +90,7 @@ pub fn leave_out(
     w.agent_sessions.retain(|s| !sessions.contains(&s.id));
     w.content.retain(|id, _| !sessions.contains(id));
     w.terminals.retain(|t| !terminals.contains(&t.id));
+    w.lost_agents.retain(|id, _| !terminals.contains(id));
     true
 }
 

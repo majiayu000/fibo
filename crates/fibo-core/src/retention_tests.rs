@@ -119,11 +119,28 @@ fn a_conversation_back_from_the_archive_keeps_what_you_gave_it() {
 }
 
 #[test]
-fn a_terminal_a_restart_interrupted_stays_to_be_reopened() {
+fn restart_markers_stay_for_recoverable_terminals_and_go_when_archived() {
     let mut w = ended();
-    w.agent_sessions.clear();
+    w.pinned_terminals = Some(vec!["pty-waiting".into()]);
     w.lost_agents.insert("pty-waiting".into(), None);
-    let (_, terminals) = archivable(&w, now(), &HashSet::new());
+    w.lost_agents
+        .insert("pty-closed".into(), Some("closed".into()));
+    let mut shell = w.terminals[0].clone();
+    shell.id = "pty-shell".into();
+    shell.state = ProcessState::Interrupted;
+    w.lost_agents.insert(shell.id.clone(), None);
+    w.terminals.push(shell);
+
+    let (_, recent) = archivable(&w, now() + 29 * DAY, &HashSet::new());
+    assert!(!recent.contains("pty-closed"));
+
+    let (sessions, terminals) = archivable(&w, now() + 31 * DAY, &HashSet::new());
     assert!(!terminals.contains("pty-waiting"));
     assert!(terminals.contains("pty-closed"));
+    assert!(!terminals.contains("pty-shell"));
+
+    assert!(leave_out(&mut w, &sessions, &terminals));
+    assert!(w.lost_agents.contains_key("pty-waiting"));
+    assert!(!w.lost_agents.contains_key("pty-closed"));
+    assert_eq!(w.lost_agents.get("pty-shell"), Some(&None));
 }
