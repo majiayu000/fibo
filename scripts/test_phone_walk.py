@@ -6,7 +6,9 @@ import json
 import subprocess
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("phone_walk", Path(__file__).with_name("phone-walk.py"))
@@ -68,6 +70,13 @@ class StoppedRun(unittest.TestCase):
         walk.teardown(str(self.run))
         self.assertTrue(self.lock.exists())
 
+    def test_a_lock_for_the_same_owner_but_a_different_run_stays(self):
+        other = self.pages / "other-run"
+        other.mkdir()
+        self.lock.write_text(f"{walk.WHO}\n{other}\n")
+        walk.teardown(str(self.run))
+        self.assertEqual(self.lock.read_text(), f"{walk.WHO}\n{other}\n")
+
 
 class PhoneTarget(unittest.TestCase):
     def setUp(self):
@@ -82,6 +91,7 @@ class PhoneTarget(unittest.TestCase):
         self.calls = []
         self.replace_on_focus = False
         self.app_installed = True
+        self.package_barrier = None
         self.ui_label = "目标"
         self.screen_marker = ""
         for key, value in {
@@ -107,6 +117,8 @@ class PhoneTarget(unittest.TestCase):
             if self.connected.get(serial) != "device":
                 raise subprocess.CalledProcessError(1, cmd)
             if args == ["shell", "dumpsys", "package", walk.PACKAGE]:
+                if self.package_barrier is not None:
+                    self.package_barrier.wait(timeout=5)
                 output = ("lastUpdateTime=2026-12-02\n    versionCode=4 minSdk=24 targetSdk=36\n"
                           "    versionName=0.1.5\n") if self.app_installed else "Unable to find package\n"
             elif args == ["shell", "dumpsys", "window"]:
@@ -153,6 +165,71 @@ class PhoneTarget(unittest.TestCase):
         self.assertEqual(record["apk_version_name"], "0.1.5")
         self.assertEqual(record["apk_version_code"], "4")
         self.assertEqual(self.calls, [("phone-a", ["shell", "dumpsys", "package", walk.PACKAGE])])
+
+    def test_start_cannot_take_over_a_fresh_walk_with_the_same_owner(self):
+        self.active_run(device_serial="phone-a")
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(SystemExit, "正在走查"):
+            walk.main(["start"])
+        self.assertEqual(self.current.read_text(), str(self.run))
+        self.assertEqual(self.lock.read_text(), f"test\n{self.run}\n")
+        self.assertNotIn("torn_down", json.loads(self.results.read_text()))
+
+    def test_two_starts_competing_after_package_readiness_admit_one_run(self):
+        self.package_barrier = Barrier(2)
+
+        def start():
+            try:
+                walk.main(["start"])
+            except SystemExit as error:
+                return str(error)
+            return "started"
+
+        with contextlib.redirect_stdout(io.StringIO()), ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(lambda _: start(), range(2)))
+        self.assertEqual(outcomes.count("started"), 1, outcomes)
+        self.assertTrue(any("正在走查" in outcome for outcome in outcomes), outcomes)
+        run_dirs = [p for p in self.pages.iterdir() if p.is_dir()]
+        self.assertEqual(len(run_dirs), 1)
+        self.assertEqual(self.current.read_text(), str(run_dirs[0]))
+        self.assertEqual(self.lock.read_text(), f"test\n{run_dirs[0]}\n")
+        self.assertNotIn("torn_down", json.loads((run_dirs[0] / "results.json").read_text()))
+
+    def test_a_forced_start_can_take_over_and_finish_the_old_walk(self):
+        self.active_run(device_serial="phone-a")
+        with (
+            patch.object(walk.sys, "argv", ["phone-walk.py", "start", "--force"]),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            walk.main(["start"])
+        self.assertIn("torn_down", json.loads(self.results.read_text()))
+        new = Path(self.current.read_text())
+        self.assertNotEqual(new, self.run)
+        self.assertEqual(self.lock.read_text(), f"test\n{new}\n")
+
+    def test_start_can_finish_a_stale_walk_saved_before_device_binding(self):
+        self.active_run()
+        later = self.results.stat().st_mtime + walk.STALE_S + 1
+        with patch.object(walk.time, "time", return_value=later), contextlib.redirect_stdout(io.StringIO()):
+            walk.main(["start"])
+        self.assertIn("torn_down", json.loads(self.results.read_text()))
+        new = Path(self.current.read_text())
+        self.assertNotEqual(new, self.run)
+        self.assertEqual(json.loads((new / "results.json").read_text())["device_serial"], "phone-a")
+
+    def test_explicit_teardown_can_finish_its_own_walk(self):
+        self.active_run(device_serial="phone-a")
+        with contextlib.redirect_stdout(io.StringIO()):
+            walk.main(["teardown", str(self.run)])
+        self.assertIn("torn_down", json.loads(self.results.read_text()))
+        self.assertFalse(self.lock.exists())
+
+    def test_explicit_teardown_cannot_take_another_owners_fresh_walk_by_path_alias(self):
+        self.active_run(device_serial="phone-a")
+        self.lock.write_text(f"other\n{self.run}\n")
+        with self.assertRaisesRegex(SystemExit, "还有人在走"):
+            walk.main(["teardown", str(self.run) + "/"])
+        self.assertEqual(self.lock.read_text(), f"other\n{self.run}\n")
+        self.assertNotIn("torn_down", json.loads(self.results.read_text()))
 
     def test_tap_cannot_jump_to_the_only_other_connected_phone(self):
         self.active_run(device_serial="phone-a")

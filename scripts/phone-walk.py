@@ -26,6 +26,7 @@ content: they stay out of the repo.
 touched it for 10 minutes): its test terminals would otherwise wait in 要你处理 for good.
 """
 import datetime
+import fcntl
 import html
 import json
 import os
@@ -35,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 
@@ -134,13 +136,20 @@ def save(s, run=None):
     ((run or run_dir()) / "results.json").write_text(json.dumps(s, ensure_ascii=False, indent=1))
 
 
+@contextmanager
+def admission():
+    # The walk marker is removed at teardown. Keep its guard on a stable inode.
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with LOCK.with_name(f"{LOCK.name}.guard").open("a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        yield
+
+
 def holder():
-    """Who else walks the phone now: (terminal, run dir), or None."""
+    """The fresh walk (terminal, run dir), including one with the same terminal label."""
     try:
         who, run = LOCK.read_text().split("\n")[:2]
     except (OSError, ValueError):
-        return None
-    if who == WHO:
         return None
     results = Path(run) / "results.json"
     touched = results.stat().st_mtime if results.exists() else LOCK.stat().st_mtime
@@ -159,10 +168,6 @@ def unfinished():
 
 def start():
     serial = device()
-    other = holder()
-    if other and "--force" not in sys.argv:
-        die(f"终端 {other[0]} 正在走查这台手机（{other[1]}，{STALE_S // 60} 分钟内有动静）。"
-            "两个会话同时点同一台手机会互相打乱：等它走完，或确认它已停下再加 --force")
     # The phone and its package must be ready before a new run can take over the lock.
     try:
         pkg = adb("shell", "dumpsys", "package", PACKAGE, out=True, serial=serial).decode()
@@ -180,21 +185,26 @@ def start():
               "apk_version_name": version_name.group(1).strip() if version_name else None,
               "apk_version_code": version_code.group(1) if version_code else None,
               "device_serial": serial, "items": {}, "tests": []}
-    # 11-18 a walk stopped mid-way waiting for the user; its two test sessions sat in
-    # 要你处理 the next day, one of them at an approval. This run takes the phone over, so the
-    # stopped one cannot go on anyway.
-    left = unfinished()
-    if left:
-        print(f"上一次走查 {left} 没收尾，先替它收尾：")
-        teardown(left)
-    day = datetime.date.today().isoformat()
-    d, n = PAGES / f"{day}-phone-walk", 2
-    while d.exists():
-        d, n = PAGES / f"{day}-phone-walk-{n}", n + 1
-    d.mkdir(parents=True)
-    save(record, d)
-    CURRENT.write_text(str(d))
-    LOCK.write_text(f"{WHO}\n{d}\n")
+    with admission():
+        other = holder()
+        if other and "--force" not in sys.argv:
+            die(f"终端 {other[0]} 正在走查这台手机（{other[1]}，{STALE_S // 60} 分钟内有动静）。"
+                "两个会话同时点同一台手机会互相打乱：等它走完，或确认它已停下再加 --force")
+        # 11-18 a walk stopped mid-way waiting for the user; its two test sessions sat in
+        # 要你处理 the next day, one of them at an approval. This run takes the phone over, so the
+        # stopped one cannot go on anyway.
+        left = unfinished()
+        if left:
+            print(f"上一次走查 {left} 没收尾，先替它收尾：")
+            teardown(left)
+        day = datetime.date.today().isoformat()
+        d, n = PAGES / f"{day}-phone-walk", 2
+        while d.exists():
+            d, n = PAGES / f"{day}-phone-walk-{n}", n + 1
+        d.mkdir(parents=True)
+        save(record, d)
+        CURRENT.write_text(str(d))
+        LOCK.write_text(f"{WHO}\n{d}\n")
     print(d)
 
 
@@ -587,6 +597,7 @@ def walk_terminal(t):
 
 
 def teardown(run=None):
+    # Start and the teardown command both hold admission() while calling this.
     if run:
         results = Path(run) / "results.json"
         if not results.exists():
@@ -665,7 +676,7 @@ def teardown(run=None):
     s["torn_down"] = f"{time.strftime('%F %T')} by {WHO}"
     save(s, results.parent)
     lock = LOCK.read_text().split("\n")[:2] if LOCK.exists() else []
-    if lock and (lock[0] == WHO or (len(lock) > 1 and lock[1] == str(results.parent))):
+    if len(lock) > 1 and lock[1] and Path(lock[1]).resolve() == results.parent.resolve():
         LOCK.unlink()
     print(f"关了 {len(closing)} 个测试终端，删了 {len(dirs) - len(keep_dirs)} 个测试目录和 {removed} 张测试图")
 
@@ -713,9 +724,12 @@ def main(argv):
     elif cmd == "report":
         report()
     elif cmd == "teardown":
-        if rest and holder() and holder()[1] == rest[0]:
-            die(f"{rest[0]} 还有人在走（{STALE_S // 60} 分钟内有动静），等它自己收尾")
-        teardown(rest[0] if rest else None)
+        with admission():
+            run = (Path(rest[0]) if rest else run_dir()).resolve()
+            other = holder()
+            if other and other[0] != WHO and Path(other[1]).resolve() == run:
+                die(f"{run} 还有人在走（{STALE_S // 60} 分钟内有动静），等它自己收尾")
+            teardown(run)
     else:
         sys.exit(__doc__)
 
