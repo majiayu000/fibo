@@ -144,3 +144,65 @@ fn output_emitted_after_the_handoff_snapshot_stays_on_the_transferred_pty() {
     };
     assert!(String::from_utf8_lossy(&buf[..n]).contains("after-snapshot"));
 }
+
+#[test]
+fn takeover_finishes_the_grace_period_of_a_closed_pty() {
+    use fibo_core::layout::Layout;
+    use fibo_platform::{process, shell::quote_posix, terminal};
+    if !terminal::CAN_HAND_OVER {
+        return;
+    }
+    let mut h = Host::measured();
+    h.setup();
+    let id = "closing";
+    let marker = h.root.join("ignore-hangup");
+    h.call(h.launch(
+        id,
+        &format!(
+            "trap '' HUP; printf ready > {}; exec sleep 60",
+            quote_posix(&marker.to_string_lossy())
+        ),
+    ))
+    .unwrap();
+    assert_eq!(wait_file(&marker), "ready");
+    let pid = h.workspace().terminals[0].pid.unwrap();
+    h.call(Request::Edit {
+        request: None,
+        edit: Edit::CreateTab {
+            tab: Tab {
+                id: "closing-tab".into(),
+                space: "s".into(),
+                title: String::new(),
+                default_task: None,
+                layout: Some(Layout::Leaf(id.into())),
+            },
+        },
+    })
+    .unwrap();
+    let began = Instant::now();
+    h.call(Request::Edit {
+        request: Some(RequestId {
+            client: "handoff-fixture".into(),
+            id: "close-once".into(),
+        }),
+        edit: Edit::ClosePane {
+            terminal: id.into(),
+        },
+    })
+    .unwrap();
+    assert!(process::exists(pid as i32), "close is asynchronous");
+    let _next = super::restart_binding::take_over(&mut h);
+    assert!(
+        began.elapsed() < Duration::from_secs(5) && process::exists(pid as i32),
+        "the PTY must have been handed over during its grace period"
+    );
+    let until = began + Duration::from_secs(11);
+    while process::exists(pid as i32) {
+        assert!(
+            Instant::now() < until,
+            "the next host left the closed PTY running"
+        );
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert!(h.workspace().terminal_tab(id).is_none());
+}

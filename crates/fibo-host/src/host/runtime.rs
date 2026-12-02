@@ -84,6 +84,7 @@ pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
 /// A terminal fully prepared while the previous host still owns its process.
 struct Taken {
     id: String,
+    closing: Option<HandedClose>,
     live: Live,
     reader: term::Reader,
     replies: Arc<Mutex<Vec<u8>>>,
@@ -139,6 +140,7 @@ fn take_over(root: &Path) -> io::Result<(local::Stream, Vec<Taken>)> {
             let input = Input::start(&master, &handed.id)?;
             Ok(Taken {
                 id: handed.id,
+                closing: handed.closing,
                 live: Live {
                     vt,
                     master,
@@ -319,6 +321,7 @@ pub(super) fn serve_runtime(
     for t in taken {
         let pid = t.live.pid;
         let mut guard = lock(&host)?;
+        let id = t.id.clone();
         run_live(
             &mut guard,
             &host,
@@ -328,6 +331,11 @@ pub(super) fn serve_runtime(
             t.replies,
             Reaper::Pid(pid),
         );
+        if let Some(closing) = t.closing {
+            if let Err(error) = resume_closed_terminal(&mut guard, &id, pid, closing) {
+                eprintln!("resume close for {id}: {error}");
+            }
+        }
     }
     // A terminal the older host started with an Agent may still wait on it, and nothing here
     // announces that Agent either: no Enter, and a CLI resuming a conversation writes nothing

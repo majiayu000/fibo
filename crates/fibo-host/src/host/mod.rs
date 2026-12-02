@@ -63,7 +63,7 @@ struct Host {
     workspace: Workspace,
     terminals: HashMap<String, LiveTerminal>,
     /// Terminals whose tab or pane was closed, let go of once they have ended.
-    closed: std::collections::HashSet<String>,
+    closed: HashMap<String, Arc<Closing>>,
     instance: String,
     index: crate::log_index::Index,
     /// Its own connection to the same index, for reading every known transcript without
@@ -703,6 +703,14 @@ impl Host {
             let before = self.snapshot();
             self.hooks.changes(&before);
         }
+        // Reopening a pane supersedes its close, including any armed grace timer.
+        self.closed.retain(|id, closing| {
+            let unplaced = next.terminal_tab(id).is_none();
+            if !unplaced {
+                closing.cancel();
+            }
+            unplaced
+        });
         self.workspace = next;
         let reporting = !self.report_back.is_empty();
         if hooked || !self.event_subscribers.is_empty() || reporting {

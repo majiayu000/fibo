@@ -57,18 +57,19 @@ fn stop_original(host: &mut Host, instance: &str, target: &StopTarget) -> io::Re
         .is_some_and(|(first, current)| first != current);
     let same_start = target.started.is_some() && target.started == current_start;
     let original_exists = same_start || (!reused && process::exists(target.pid as i32));
-    if let Some(terminal) = host.terminals.get(&target.terminal) {
+    if let Some(terminal) = host.terminals.get(&target.terminal).cloned() {
         let same_host =
             host.instance == instance && !reused && (target.started.is_none() || !original_exists);
-        let same_live = lock(terminal)?.pid == target.pid && (same_start || same_host);
+        let same_live = lock(&terminal)?.pid == target.pid && (same_start || same_host);
         if same_live {
             // A deliberate re-placement supersedes this close. A lost reply must
             // not stop the original shell after the user has recovered the pane.
             if host.workspace.terminal_tab(&target.terminal).is_none() {
-                host.closed.insert(target.terminal.clone());
-                return stop_terminal(terminal);
+                return stop_closed_terminal(host, &target.terminal, &terminal, target.started);
             }
-            host.closed.remove(&target.terminal);
+            if let Some(closing) = host.closed.remove(&target.terminal) {
+                closing.cancel();
+            }
             return Ok(());
         }
     }

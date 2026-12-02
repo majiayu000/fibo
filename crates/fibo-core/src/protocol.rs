@@ -297,6 +297,17 @@ pub struct Handed {
     pub rows: u16,
     pub title: String,
     pub cell: (u32, u32),
+    /// A closed pane whose still-running terminal needs the rest of its grace period.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closing: Option<HandedClose>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedClose {
+    /// The shell's original process birth, checked again before taking over the timer.
+    pub started_micros: Option<u64>,
+    /// Unix milliseconds at which the first host would finish the stop.
+    pub deadline_ms: u64,
 }
 /// The program a host runs, fixed when it started: a rebuilt binary does not change a
 /// running host, so a client compares this with the host it would start itself.

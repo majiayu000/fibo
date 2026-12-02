@@ -56,7 +56,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 // Replays keep whichever tab now owns the terminal. An older launcher
                 // may have started this exact terminal before failing to place it.
                 if let Some(tab) = tab.filter(|_| host.workspace.terminal_tab(&id).is_none()) {
-                    if existing.state != ProcessState::Running || host.closed.contains(&id) {
+                    if existing.state != ProcessState::Running || host.closed.contains_key(&id) {
                         return Err(io::Error::other(t!("画面不存在")));
                     }
                     let mut next = host.workspace.clone();

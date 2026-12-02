@@ -11,7 +11,8 @@ impl Host {
     /// the revision, so windows drop them too.
     pub(super) fn archive_idle(&mut self) -> io::Result<()> {
         let now = fibo_core::content::now();
-        let (sessions, terminals) = retention::archivable(&self.workspace, now, &self.closed);
+        let closed = self.closed.keys().cloned().collect();
+        let (sessions, terminals) = retention::archivable(&self.workspace, now, &closed);
         if sessions.is_empty() && terminals.is_empty() {
             return Ok(());
         }

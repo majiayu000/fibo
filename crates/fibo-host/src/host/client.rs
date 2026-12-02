@@ -186,7 +186,7 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
             held.push((id.clone(), live));
         }
         let Some(pending) = pending else {
-            let result = hand_over_paused(stream, &mut held, frozen);
+            let result = hand_over_paused(stream, &mut held, &host.closed, frozen);
             // On failure, resume replies before the read pumps can take the terminal locks.
             drop(paused);
             return result;
@@ -203,6 +203,7 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
 fn hand_over_paused(
     mut stream: local::Stream,
     held: &mut [(String, std::sync::MutexGuard<'_, Live>)],
+    closed: &HashMap<String, Arc<Closing>>,
     frozen: Instant,
 ) -> io::Result<()> {
     let terminals: Vec<_> = held
@@ -214,6 +215,10 @@ fn hand_over_paused(
             rows: live.rows,
             title: live.title.clone(),
             cell: live.cell.get(),
+            closing: closed
+                .get(id)
+                .filter(|closing| closing.handed.started_micros.is_some())
+                .map(|closing| closing.handed.clone()),
         })
         .collect();
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
