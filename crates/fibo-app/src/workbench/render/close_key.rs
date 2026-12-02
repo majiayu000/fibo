@@ -69,10 +69,7 @@ impl Workbench {
     /// The keymap's 关闭 (Action::Close), from the key or the menu bar.
     pub(in crate::workbench) fn close_key(&mut self, cx: &mut Context<Self>) {
         match close_target(&self.over()) {
-            CloseTarget::Settings => {
-                self.settings = None;
-                self.nav.pending_focus = true;
-            }
+            CloseTarget::Settings => return self.close_settings(cx),
             CloseTarget::Diagnostics => self.hide_diagnostics(cx),
             CloseTarget::Search => self.close_search(cx),
             CloseTarget::Nothing => {}

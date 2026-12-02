@@ -189,11 +189,7 @@ impl Workbench {
         let remote = self.store.recognition().remote.clone();
         let view = cx.new(|cx| SettingsView::new(values, busy, runtime, remote, cx));
         cx.subscribe(&view, |this, view, action, cx| match action {
-            SettingsAction::Close => {
-                this.settings = None;
-                this.nav.pending_focus = true;
-                cx.notify();
-            }
+            SettingsAction::Close => this.close_settings(cx),
             SettingsAction::HooksChanged => this.read_hooks(cx),
             SettingsAction::MachinesChanged => {
                 // The list as the file now has it; machines new to it are reached next frame.
@@ -207,15 +203,14 @@ impl Workbench {
             }
             SettingsAction::PreviewComplete(effect) => {
                 if this.preview_complete(*effect, cx) {
-                    this.settings = None;
-                    this.nav.pending_focus = true;
+                    this.close_settings(cx);
                 } else {
                     view.update(cx, |v, cx| {
                         v.text_error = Some(t!("先打开一个终端窗格，再回来试播").into());
                         cx.notify();
                     });
+                    cx.notify();
                 }
-                cx.notify();
             }
             SettingsAction::Change(values) => {
                 if !this.store.busy() {
@@ -241,6 +236,18 @@ impl Workbench {
         let focus = view.read(cx).focus.clone();
         window.focus(&focus, cx);
         self.settings = Some(view);
+        cx.notify();
+    }
+    pub(in crate::workbench) fn close_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings = None;
+        if let Some(view) = self.hosted_view() {
+            view.update(cx, |shown, cx| {
+                shown.nav.pending_focus = true;
+                cx.notify();
+            });
+        } else {
+            self.nav.pending_focus = true;
+        }
         cx.notify();
     }
     /// Opens settings on one page, as the sidebar's 「提醒」 does for notifications.
