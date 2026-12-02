@@ -297,14 +297,17 @@ impl Connection {
 /// read); only `Lost` means the window cannot reach the host.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StatusLink {
-    Status(Box<RecognitionStatus>),
+    Status {
+        instance: String,
+        status: Box<RecognitionStatus>,
+    },
     Lost(String),
 }
 impl StatusLink {
     /// For a reader that only wants a phase: a lost link reads as Interrupted.
     pub fn into_status(self) -> RecognitionStatus {
         match self {
-            Self::Status(status) => *status,
+            Self::Status { status, .. } => *status,
             Self::Lost(detail) => RecognitionStatus {
                 phase: RecognitionPhase::Interrupted,
                 detail,
@@ -346,19 +349,24 @@ impl RecognitionConnection {
                     }
                     stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
                     send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
-                    if !matches!(
-                        receive::<Reply>(&mut stream)?,
-                        Reply::Hello { major: MAJOR, .. }
-                    ) {
+                    let Reply::Hello {
+                        major: MAJOR,
+                        instance,
+                        ..
+                    } = receive::<Reply>(&mut stream)?
+                    else {
                         return Err(io::Error::other(t!("识别状态协议不匹配")));
-                    }
+                    };
                     send(&mut stream, CONTROL, &Request::WatchRecognition)?;
                     loop {
                         match receive::<Reply>(&mut stream)? {
                             Reply::Recognition(status) => {
                                 subscribed = true;
                                 if wake
-                                    .unbounded_send(StatusLink::Status(Box::new(status)))
+                                    .unbounded_send(StatusLink::Status {
+                                        instance: instance.clone(),
+                                        status: Box::new(status),
+                                    })
                                     .is_err()
                                 {
                                     return Ok(());
@@ -638,15 +646,20 @@ mod tests {
     }
 
     /// Plays one host lifetime: greets a single subscriber, reports `phase`, then exits.
-    fn host_once(path: &Path, phase: RecognitionPhase) -> std::thread::JoinHandle<()> {
+    fn host_once(
+        path: &Path,
+        instance: &str,
+        phase: RecognitionPhase,
+    ) -> std::thread::JoinHandle<()> {
         let _ = std::fs::remove_file(path);
         let listener = local::Listener::bind(path).unwrap();
+        let instance = instance.to_owned();
         std::thread::spawn(move || {
             let mut stream = listener.accept().unwrap();
             let _: Request = receive(&mut stream).unwrap();
             let hello = Reply::Hello {
                 major: MAJOR,
-                instance: "test".into(),
+                instance,
                 build: Build::default(),
             };
             send(&mut stream, CONTROL, &hello).unwrap();
@@ -665,18 +678,26 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("host.sock");
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
-        let first = host_once(&path, RecognitionPhase::Starting);
+        let first = host_once(&path, "before", RecognitionPhase::Starting);
         let _connection = RecognitionConnection::new(&path, tx);
         let mut next = || futures::executor::block_on(rx.next()).unwrap();
-        let phase = |link: StatusLink| match link {
-            StatusLink::Status(status) => status.phase,
+        let received = |link: StatusLink| match link {
+            StatusLink::Status { instance, status } => (instance, status.phase),
             StatusLink::Lost(detail) => panic!("lost: {detail}"),
         };
-        assert_eq!(phase(next()), RecognitionPhase::Starting);
+        assert_eq!(
+            received(next()),
+            ("before".into(), RecognitionPhase::Starting)
+        );
         first.join().unwrap();
         assert!(matches!(next(), StatusLink::Lost(_)));
-        host_once(&path, RecognitionPhase::Healthy).join().unwrap();
-        assert_eq!(phase(next()), RecognitionPhase::Healthy);
+        host_once(&path, "after", RecognitionPhase::Healthy)
+            .join()
+            .unwrap();
+        assert_eq!(
+            received(next()),
+            ("after".into(), RecognitionPhase::Healthy)
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

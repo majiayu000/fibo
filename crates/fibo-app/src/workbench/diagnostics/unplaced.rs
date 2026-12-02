@@ -13,7 +13,7 @@ impl DiagnosticView {
         let terminal = id.clone();
         let task = cx.background_spawn(async move {
             let connection = DiagnosticConnection::default();
-            let mut stream = connection.state.connect(path, Some(REPLY_WAIT))?;
+            let (mut stream, instance) = connection.state.connect(path, Some(REPLY_WAIT))?;
             send(
                 &mut stream,
                 CONTROL,
@@ -22,25 +22,29 @@ impl DiagnosticView {
                     place,
                 },
             )?;
-            receive::<Reply>(&mut stream)
+            receive::<Reply>(&mut stream).map(|reply| (instance, reply))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.unplaced_busy = false;
                 match result {
-                    Ok(Reply::Workspace(workspace)) if place => {
+                    Ok((instance, Reply::Workspace(workspace))) if place => {
                         if let Some(report) = &mut this.report {
                             report.unplaced.retain(|t| t.id != id);
                         }
-                        cx.emit(DiagnosticAction::Recovered(Box::new(workspace), id));
+                        cx.emit(DiagnosticAction::Recovered(
+                            Box::new(workspace),
+                            id,
+                            instance,
+                        ));
                     }
-                    Ok(Reply::Ok) if !place => {
+                    Ok((_, Reply::Ok)) if !place => {
                         if let Some(report) = &mut this.report {
                             report.unplaced.retain(|t| t.id != id);
                         }
                     }
-                    Ok(Reply::Error(e)) => this.unplaced_error = Some(e),
+                    Ok((_, Reply::Error(e))) => this.unplaced_error = Some(e),
                     Err(e) => this.unplaced_error = Some(e.to_string()),
                     _ => this.unplaced_error = Some(t!("诊断响应无效").into()),
                 }

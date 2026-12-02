@@ -2,7 +2,7 @@
 //! or a launch asks the host for only what changed since the workspace this window last
 //! got, and gets the whole workspace back here, so nothing past the store sees the
 //! difference.
-use fibo_core::delivery::{PATIENCE, Settled, deliver};
+use fibo_core::delivery::{PATIENCE, Settled, deliver_with_hello};
 use fibo_core::model::Workspace;
 use fibo_core::protocol::{RecognitionStatus, Reply, Request};
 use fibo_core::workspace_delta::{Delta, Kept, apply};
@@ -16,8 +16,8 @@ const KEPT: usize = 3;
 
 /// The workspaces this window got lately, by stamp, as the host sent them (the window
 /// edits its own copy).
-#[derive(Clone, Default)]
-pub struct Held(Arc<Mutex<VecDeque<Stamped>>>);
+#[derive(Default)]
+pub struct Held(Mutex<VecDeque<Stamped>>);
 type Stamped = (u64, Arc<Kept>);
 
 /// Which of the two the host understands, from its status.
@@ -43,32 +43,46 @@ impl Understood {
 
 impl Held {
     /// Delivers `request`, asking for a delta when the host understands one.
-    pub fn deliver(&self, socket: &Path, request: Request, host: Understood) -> Settled {
+    pub fn deliver(
+        &self,
+        socket: &Path,
+        request: Request,
+        host: Understood,
+        expected: Option<&str>,
+    ) -> (Option<String>, Settled) {
         let briefed = matches!(
             request,
             Request::Workspace | Request::Edit { .. } | Request::Launch { .. }
         );
-        if !(host.brief && briefed) {
-            return deliver(socket, &request, PATIENCE);
-        }
-        let since = self.latest();
-        let settled = deliver(socket, &host.ask(since, request.clone()), PATIENCE);
-        let Settled::Confirmed(Reply::WorkspaceDelta(delta)) = settled else {
-            return settled;
+        let mut observed = None;
+        let mut send = |since| {
+            let wrapped = host.ask(since, request.clone());
+            deliver_with_hello(socket, &request, PATIENCE, |instance| {
+                // An ordinary rollover may happen between retries. The request still
+                // belongs to this machine, but only its previous instance knows our base.
+                let brief = host.brief && briefed && Some(instance.as_str()) == expected;
+                observed = Some(instance);
+                if brief { &wrapped } else { &request }
+            })
         };
-        match self.take(*delta) {
-            Ok(w) => Settled::Confirmed(Reply::Workspace(w)),
-            // The one it was taken against is gone here: the resend is once as the first
-            // was, and comes back whole.
-            Err(_) => match deliver(socket, &host.ask(None, request), PATIENCE) {
-                Settled::Confirmed(Reply::WorkspaceDelta(delta)) => match self.take(*delta) {
-                    Ok(w) => Settled::Confirmed(Reply::Workspace(w)),
-                    Err(e) => Settled::Refused(e),
+        let settled = match send(self.latest()) {
+            Settled::Confirmed(Reply::WorkspaceDelta(delta)) => match self.take(*delta) {
+                Ok(w) => Settled::Confirmed(Reply::Workspace(w)),
+                // The base was evicted while the request was in flight. Ask again
+                // with the same request id, this time for the whole workspace.
+                Err(_) => match send(None) {
+                    Settled::Confirmed(Reply::WorkspaceDelta(delta)) => match self.take(*delta) {
+                        Ok(w) => Settled::Confirmed(Reply::Workspace(w)),
+                        Err(e) => Settled::Refused(e),
+                    },
+                    other => other,
                 },
-                other => other,
             },
-        }
+            other => other,
+        };
+        (observed, settled)
     }
+
     /// The newest workspace held at `revision` or later, as the host sent it.
     pub fn newest(&self, revision: u64) -> Option<Workspace> {
         let kept = self

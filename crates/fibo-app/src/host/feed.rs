@@ -4,17 +4,19 @@
 //! whichever of the two asks first fetches, and the other takes the same workspace: from
 //! the fetch in flight, or from what this process already holds at that revision.
 use super::brief::{Held, Understood};
+use fibo_core::delivery::Settled;
 use fibo_core::protocol::{Reply, Request};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 
-/// The refreshes of the host at one socket, shared by everyone in this process that
+/// One instance of the host at one socket, shared by everyone in this process that
 /// follows it; edits and launches go through the same `Held`.
 #[derive(Clone)]
 pub struct Feed(Arc<Inner>);
 struct Inner {
     socket: PathBuf,
+    instance: Option<String>,
     held: Held,
     flight: Mutex<Flight>,
     landed: Condvar,
@@ -28,7 +30,7 @@ struct Flight {
     /// How the last one ended: a failure is the answer for those who waited on it too.
     failed: Option<(io::ErrorKind, String)>,
 }
-/// Feeds alive in this process, by socket. Weak: the last window or panel to let go of a
+/// Feeds alive in this process, per socket and instance. Weak: the last window or panel to let go of a
 /// host ends its feed.
 static FEEDS: Mutex<Vec<(PathBuf, Weak<Inner>)>> = Mutex::new(Vec::new());
 
@@ -37,19 +39,21 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Feed {
-    /// The feed of the host at `socket`, the one already alive in this process if any.
-    pub fn of(socket: &Path) -> Self {
+    /// The feed of this host instance at `socket`, shared while it is in use.
+    pub fn of(socket: &Path, instance: Option<&str>) -> Self {
         let mut feeds = lock(&FEEDS);
         feeds.retain(|(_, feed)| feed.strong_count() > 0);
         if let Some(inner) = feeds
             .iter()
-            .find(|(path, _)| path == socket)
-            .and_then(|(_, feed)| feed.upgrade())
+            .filter(|(path, _)| path == socket)
+            .filter_map(|(_, feed)| feed.upgrade())
+            .find(|feed| feed.instance.as_deref() == instance)
         {
             return Self(inner);
         }
         let inner = Arc::new(Inner {
             socket: socket.to_owned(),
+            instance: instance.map(str::to_owned),
             held: Held::default(),
             flight: Mutex::default(),
             landed: Condvar::new(),
@@ -57,8 +61,13 @@ impl Feed {
         feeds.push((socket.to_owned(), Arc::downgrade(&inner)));
         Self(inner)
     }
-    pub fn held(&self) -> &Held {
-        &self.0.held
+    pub fn instance(&self) -> Option<&str> {
+        self.0.instance.as_deref()
+    }
+    pub(super) fn deliver(&self, request: Request, host: Understood) -> (Option<String>, Settled) {
+        self.0
+            .held
+            .deliver(&self.0.socket, request, host, self.instance())
     }
     /// The host's workspace at revision `at_least` or newer: one this process already got,
     /// the one a fetch in flight brings, or a fetch of its own. `None` always asks the host:
@@ -89,10 +98,16 @@ impl Feed {
         }
         flight.fetching += 1;
         drop(flight);
-        let result = inner
-            .held
-            .deliver(&inner.socket, Request::Workspace, host)
-            .into_result();
+        let (instance, settled) = self.deliver(Request::Workspace, host);
+        let result = settled.into_result().and_then(|reply| {
+            if self.instance().is_some() && instance.as_deref() != self.instance() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "host instance changed",
+                ));
+            }
+            Ok(reply)
+        });
         let mut flight = lock(&inner.flight);
         flight.fetching -= 1;
         flight.landed += 1;

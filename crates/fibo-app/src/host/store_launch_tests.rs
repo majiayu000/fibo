@@ -96,7 +96,7 @@ fn launch(socket: PathBuf, task: Option<&str>) -> std::io::Result<Reply> {
         start: None,
     };
     let place = Edit::CreateTab { tab: tab() };
-    futures::executor::block_on(store.launch(None, None, request, place, task.map(Into::into)))
+    futures::executor::block_on(store.launch(None, None, request, place, task.map(Into::into))).1
 }
 /// What the host was asked, by kind, in order.
 fn asked(fake: &Fake) -> Vec<&'static str> {

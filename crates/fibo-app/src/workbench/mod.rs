@@ -308,6 +308,7 @@ mod statusbar_update;
 mod tabs;
 mod task_detail;
 mod tasks;
+mod workspace_sync;
 use tasks::TaskUi;
 #[cfg(test)]
 mod folder_tests;
@@ -376,7 +377,8 @@ impl Workbench {
             while let Some(link) = status_rx.next().await {
                 if this
                     .update(cx, |this, cx| {
-                        let crate::connection::StatusLink::Status(status) = link else {
+                        let crate::connection::StatusLink::Status { instance, status } = link
+                        else {
                             this.store.take_link(link);
                             // Once the outage is long enough for its strip, show it and
                             // start a host if none answers.
@@ -388,7 +390,9 @@ impl Workbench {
                             cx.notify();
                             return;
                         };
-                        this.receive_recognition(*status, cx);
+                        if this.store.observe_instance(&instance) {
+                            this.receive_recognition(*status, cx);
+                        }
                     })
                     .is_err()
                 {
@@ -599,10 +603,26 @@ impl Workbench {
         this
     }
     /// Takes a snapshot unless a newer one already arrived by another reply.
-    fn apply_workspace(&mut self, mut w: Workspace, cx: &mut Context<Self>) {
-        if w.revision < self.workspace.revision {
-            return;
+    #[cfg(feature = "visual-test")]
+    fn apply_workspace(&mut self, w: Workspace, cx: &mut Context<Self>) {
+        if w.revision >= self.workspace.revision {
+            self.replace_workspace(w, cx);
         }
+    }
+    fn apply_host_workspace(
+        &mut self,
+        instance: Option<&str>,
+        w: Workspace,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .store
+            .accept_workspace(instance, w.revision, self.workspace.revision)
+        {
+            self.replace_workspace(w, cx);
+        }
+    }
+    fn replace_workspace(&mut self, mut w: Workspace, cx: &mut Context<Self>) {
         if let Some(id) = self.overview.cleanup.get(self.overview.cleanup_index) {
             let old = self.workspace.agent_sessions.iter().find(|s| &s.id == id);
             let new = w.agent_sessions.iter().find(|s| &s.id == id);
@@ -689,46 +709,6 @@ impl Workbench {
         }
     }
 
-    /// Background refresh after the host publishes a newer revision. Runs beside user
-    /// actions and coalesces bursts into one follow-up fetch.
-    pub(super) fn sync(&mut self, cx: &mut Context<Self>) {
-        if !self.store.begin_sync() {
-            return;
-        }
-        // Resent while the host is away for a moment (a newer one taking over drops the
-        // replies in flight), as a read safely is; fetched once with the menu bar.
-        let started = std::time::Instant::now();
-        let task = cx.background_spawn(self.store.refresh());
-        cx.spawn(async move |this, cx| {
-            let reply = task.await;
-            let rest = this.update(cx, |this, cx| {
-                let failure = match reply {
-                    Ok(Reply::Workspace(w)) => {
-                        this.apply_workspace(w, cx);
-                        None
-                    }
-                    Ok(_) => None,
-                    Err(e) => Some(e.to_string()),
-                };
-                this.store.settle_sync(&mut this.error, failure);
-                cx.notify();
-                this.store.rest_after(started.elapsed())
-            });
-            // Still syncing while it rests: changes meanwhile wait for the one after.
-            if let Ok(rest) = rest
-                && !rest.is_zero()
-            {
-                cx.background_executor().timer(rest).await;
-            }
-            let _ = this.update(cx, |this, cx| {
-                let again = this.store.end_sync();
-                if again || this.store.behind(this.workspace.revision) {
-                    this.sync(cx);
-                }
-            });
-        })
-        .detach();
-    }
     pub(super) fn launch(&mut self, split: bool, task_id: Option<String>, cx: &mut Context<Self>) {
         if !split
             && self.resuming.resume.is_none()

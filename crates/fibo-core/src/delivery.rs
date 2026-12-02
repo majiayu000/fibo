@@ -97,6 +97,10 @@ pub fn host_absent(error: &io::Error) -> bool {
 
 /// One try. The error keeps its kind and says at which step it failed.
 pub fn attempt(socket: &Path, request: &Request) -> Settled {
+    attempt_with_hello(socket, |_| request)
+}
+
+fn attempt_with_hello<'a>(socket: &Path, request: impl FnOnce(String) -> &'a Request) -> Settled {
     let stage = |name, e: io::Error| io::Error::new(e.kind(), format!("RPC {name}: {e}"));
     let unsent = |name, e| Settled::Unknown {
         sent: false,
@@ -115,11 +119,15 @@ pub fn attempt(socket: &Path, request: &Request) -> Settled {
     if let Err(e) = send(&mut stream, CONTROL, &Request::Hello { major: MAJOR }) {
         return unsent("send hello", e);
     }
-    match receive::<Reply>(&mut stream) {
-        Ok(Reply::Hello { major: MAJOR, .. }) => (),
+    let request = match receive::<Reply>(&mut stream) {
+        Ok(Reply::Hello {
+            major: MAJOR,
+            instance,
+            ..
+        }) => request(instance),
         Ok(reply) => return Settled::Refused(format!("handshake: {reply:?}")),
         Err(e) => return unsent("receive hello", e),
-    }
+    };
     if let Err(e) = send(&mut stream, CONTROL, request) {
         return Settled::Unknown {
             sent: true,
@@ -138,11 +146,22 @@ pub fn attempt(socket: &Path, request: &Request) -> Settled {
 
 /// Tries until it is settled, resending while that is safe and `patience` lasts.
 pub fn deliver(socket: &Path, request: &Request, patience: Duration) -> Settled {
+    deliver_with_hello(socket, request, patience, |_| request)
+}
+
+/// Choose the envelope after seeing each connection's host instance. All choices must
+/// carry the same request, which governs whether the operation can be retried.
+pub fn deliver_with_hello<'a>(
+    socket: &Path,
+    request: &Request,
+    patience: Duration,
+    mut envelope: impl FnMut(String) -> &'a Request,
+) -> Settled {
     let start = Instant::now();
     let mut wait = Duration::from_millis(100);
     let mut ever_sent = false;
     loop {
-        let mut settled = attempt(socket, request);
+        let mut settled = attempt_with_hello(socket, &mut envelope);
         if let Settled::Unknown { sent, .. } = &mut settled {
             ever_sent |= *sent;
             *sent = ever_sent;

@@ -214,6 +214,7 @@ impl Workbench {
         }
         self.begin_busy(None, cx);
         let spaces = new_tab.then(|| self.workspace.spaces.clone());
+        let sent = self.store.instance().map(str::to_owned);
         let job = cx.background_spawn(self.store.launch(
             cwd_source,
             spaces,
@@ -222,12 +223,16 @@ impl Workbench {
             task_id.clone(),
         ));
         cx.spawn(async move |this, cx| {
-            let reply = job.await;
+            let (instance, reply) = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.end_busy();
                 match reply {
-                    Ok(Reply::Workspace(w)) => {
-                        this.apply_workspace(w, cx);
+                    Ok(Reply::Workspace(w))
+                        if this
+                            .store
+                            .observe_receipt(sent.as_deref(), instance.as_deref()) =>
+                    {
+                        this.apply_host_workspace(instance.as_deref(), w, cx);
                         if let Some(session) = resuming {
                             this.resuming.resumed.insert(session, terminal.clone());
                         }
@@ -260,6 +265,7 @@ impl Workbench {
                             this.sync(cx);
                         }
                     }
+                    Ok(Reply::Workspace(_)) => this.sync(cx),
                     Ok(_) => {
                         this.error = Some(t!("后台没有回话，Agent 可能没启动；再点一次试试").into())
                     }

@@ -7,7 +7,7 @@ use fibo_core::delivery::Settled;
 use fibo_core::{model::*, protocol::*};
 use futures::channel::mpsc::UnboundedSender;
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     future::Future,
     io,
     path::{Path, PathBuf},
@@ -49,13 +49,15 @@ pub struct Store {
     host_start_failed: bool,
     /// This host's refreshes, shared with the menu bar; edits go through its `Held`.
     feed: Feed,
+    workspace_pending: bool,
+    retired_instances: HashSet<String>,
     _recognition_connection: RecognitionConnection,
 }
 
 impl Store {
     pub fn new(socket: PathBuf, status: UnboundedSender<StatusLink>) -> Self {
         let recognition_connection = RecognitionConnection::new(&socket, status);
-        let feed = Feed::of(&socket);
+        let feed = Feed::of(&socket, None);
         Self {
             socket,
             busy: false,
@@ -72,6 +74,8 @@ impl Store {
             host_started: false,
             host_start_failed: false,
             feed,
+            workspace_pending: false,
+            retired_instances: HashSet::new(),
             _recognition_connection: recognition_connection,
         }
     }
@@ -99,7 +103,11 @@ impl Store {
     /// down; reconnecting brings a whole new one.
     pub fn take_link(&mut self, link: StatusLink) {
         match link {
-            StatusLink::Status(status) => self.set_recognition(*status),
+            StatusLink::Status { instance, status } => {
+                if self.observe_instance(&instance) {
+                    self.set_recognition(*status);
+                }
+            }
             StatusLink::Lost(error) => self.lost_at(error, Instant::now()),
         }
     }
@@ -139,16 +147,53 @@ impl Store {
     pub fn cut_off_reason(&self) -> Option<&str> {
         self.cut_off_at.as_ref().map(|(_, why)| why.as_str())
     }
+    /// The revision counter and the delta cache are scoped to a host process.
+    pub fn observe_instance(&mut self, instance: &str) -> bool {
+        if self.instance() == Some(instance) {
+            return true;
+        }
+        if self.retired_instances.contains(instance) {
+            return false;
+        }
+        if let Some(previous) = self.instance().map(str::to_owned) {
+            self.retired_instances.insert(previous);
+        }
+        self.feed = Feed::of(&self.socket, Some(instance));
+        self.recognition.workspace_revision = 0;
+        self.workspace_pending = true;
+        self.sync_again |= self.syncing;
+        true
+    }
+    /// A retried write can confirm on the new host before its subscription answers.
+    /// Only an action dispatched from the still-current instance may advance it.
+    pub fn observe_receipt(&mut self, sent: Option<&str>, received: Option<&str>) -> bool {
+        self.current_instance(received)
+            || (sent == self.instance()
+                && received.is_some_and(|instance| self.observe_instance(instance)))
+    }
+    pub fn instance(&self) -> Option<&str> {
+        self.feed.instance()
+    }
+    pub fn current_instance(&self, received: Option<&str>) -> bool {
+        self.instance().is_none() || self.instance() == received
+    }
+    pub fn accept_workspace(&mut self, received: Option<&str>, revision: u64, have: u64) -> bool {
+        if !self.current_instance(received) || (!self.workspace_pending && revision < have) {
+            return false;
+        }
+        self.workspace_pending = false;
+        true
+    }
     /// The host has published a newer workspace than the one at `revision`.
     pub fn behind(&self, revision: u64) -> bool {
-        self.recognition.workspace_revision > revision
+        self.workspace_pending || self.recognition.workspace_revision > revision
     }
     /// Whether a status at `revision`, while the window holds `have`, starts a refresh. One
     /// in flight looks at the host's revision again once it lands (`behind`): the host sends
     /// several statuses per change (titles, hints, commands), and each queued another fetch
     /// of the same revision.
     pub fn follow(&self, revision: u64, have: u64) -> bool {
-        revision > have && !self.syncing
+        (self.workspace_pending || revision > have) && !self.syncing
     }
     /// Marks a user action in flight and returns its sequence number.
     pub fn begin_busy(&mut self, request: Option<&Request>) -> u64 {
@@ -238,10 +283,12 @@ impl Store {
     }
     /// A user's request: resent with the same id while the host is away, until it is
     /// confirmed, refused, or `PATIENCE` says its outcome is unknown.
-    pub fn deliver(&self, request: Request) -> impl Future<Output = Settled> + use<> {
-        let socket = self.socket.clone();
-        let (held, brief) = (self.feed.held().clone(), Understood::of(&self.recognition));
-        async move { held.deliver(&socket, request, brief) }
+    pub fn deliver(
+        &self,
+        request: Request,
+    ) -> impl Future<Output = (Option<String>, Settled)> + use<> {
+        let (feed, brief) = (self.feed.clone(), Understood::of(&self.recognition));
+        async move { feed.deliver(request, brief) }
     }
     /// A background refresh: the workspace at the revision the host last announced or newer,
     /// fetched once for this window and the menu bar together (`Feed`).
@@ -275,10 +322,11 @@ impl Store {
         mut request: Request,
         mut place: Edit,
         task: Option<String>,
-    ) -> impl Future<Output = io::Result<Reply>> + use<> {
+    ) -> impl Future<Output = (Option<String>, io::Result<Reply>)> + use<> {
         let socket = self.socket.clone();
-        let (held, brief) = (self.feed.held().clone(), Understood::of(&self.recognition));
+        let (feed, brief) = (self.feed.clone(), Understood::of(&self.recognition));
         async move {
+            let deliver = |request| feed.deliver(request, brief);
             // A shell that ended or moved somewhere unreadable keeps the recorded directory.
             if let Some(id) = cwd_source
                 && let Ok(Reply::Cwd(current)) = rpc(&socket, &Request::TerminalCwd { id })
@@ -300,7 +348,7 @@ impl Store {
                 Request::Launch { id, .. } => Some(id.clone()),
                 _ => None,
             };
-            let launched = held.deliver(&socket, request, brief);
+            let (mut instance, launched) = deliver(request);
             // Lost on the way back, it may be running all the same.
             let maybe = matches!(launched, Settled::Unknown { sent: true, .. });
             let placed = match launched.into_result() {
@@ -313,16 +361,18 @@ impl Store {
                                 task: Some(task),
                             },
                         };
-                        held.deliver(&socket, pending, brief).into_result()?;
+                        deliver(pending).1.into_result()?;
                     }
                     let place = Request::Edit {
                         request: Some(RequestId::fresh()),
                         edit: place,
                     };
-                    held.deliver(&socket, place, brief).into_result()
+                    let (landed, placed) = deliver(place);
+                    instance = landed;
+                    placed.into_result()
                 })(),
                 Ok(_) => Err(io::Error::other("launch response missing")),
-                Err(e) if !maybe => return Err(e),
+                Err(e) if !maybe => return (instance, Err(e)),
                 Err(e) => Err(e),
             };
             if placed.is_err()
@@ -330,7 +380,7 @@ impl Store {
             {
                 stop_unplaced(&socket, terminal);
             }
-            placed
+            (instance, placed)
         }
     }
 }

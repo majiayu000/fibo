@@ -42,9 +42,10 @@ impl Workbench {
             return;
         }
         self.begin_busy(Some(&request), cx);
+        let sent = self.store.instance().map(str::to_owned);
         let task = cx.background_spawn(self.store.deliver(request.clone()));
         cx.spawn(async move |this, cx| {
-            let settled = task.await;
+            let (instance, settled) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.end_busy();
                 let id = match &request {
@@ -52,13 +53,17 @@ impl Workbench {
                     _ => None,
                 };
                 let confirmed = matches!(settled, Settled::Confirmed(_));
+                let received_workspace =
+                    matches!(&settled, Settled::Confirmed(Reply::Workspace(_)));
+                let current = received_workspace
+                    && this
+                        .store
+                        .observe_receipt(sent.as_deref(), instance.as_deref());
                 let confirmed_revision = match &settled {
-                    Settled::Confirmed(Reply::Workspace(w)) => Some(w.revision),
+                    Settled::Confirmed(Reply::Workspace(w)) if current => Some(w.revision),
                     _ => None,
                 };
                 let resized = this.settle_resize(id.as_ref(), confirmed_revision);
-                let received_workspace =
-                    matches!(&settled, Settled::Confirmed(Reply::Workspace(_)));
                 if let Some(words) = settled.words() {
                     this.tasks.start_after_save = None;
                     this.error = Some(words);
@@ -66,8 +71,10 @@ impl Workbench {
                         this.unsure = Some(request);
                     }
                 } else if let Settled::Confirmed(Reply::Workspace(w)) = settled {
-                    this.apply_workspace(w, cx);
-                    if let Some(task) = this.tasks.start_after_save.take() {
+                    this.apply_host_workspace(instance.as_deref(), w, cx);
+                    if let Some(task) = this.tasks.start_after_save.take()
+                        && current
+                    {
                         this.launch(false, Some(task), cx);
                     }
                 }

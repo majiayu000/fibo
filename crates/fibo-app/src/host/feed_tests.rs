@@ -11,6 +11,7 @@ use std::time::Duration;
 /// snapshot and diff a big workspace costs. `brief: false` is a host from before `Brief`;
 /// `refuse` answers with an error instead.
 struct Fake {
+    instance: Mutex<String>,
     now: Mutex<Workspace>,
     sent: Mutex<Vec<Index>>,
     asked: Mutex<usize>,
@@ -25,6 +26,7 @@ fn serve(name: &str, brief: bool, slow: Duration) -> (std::path::PathBuf, Arc<Fa
     let mut now = fibo_core::sample::every_state();
     now.revision = 7;
     let fake = Arc::new(Fake {
+        instance: Mutex::new("fake".into()),
         now: Mutex::new(now),
         sent: Mutex::default(),
         asked: Mutex::default(),
@@ -39,7 +41,7 @@ fn serve(name: &str, brief: bool, slow: Duration) -> (std::path::PathBuf, Arc<Fa
                 let _: Request = receive(&mut stream).unwrap();
                 let hello = Reply::Hello {
                     major: MAJOR,
-                    instance: "fake".into(),
+                    instance: host.instance.lock().unwrap().clone(),
                     build: Default::default(),
                 };
                 send(&mut stream, CONTROL, &hello).unwrap();
@@ -56,7 +58,7 @@ fn serve(name: &str, brief: bool, slow: Duration) -> (std::path::PathBuf, Arc<Fa
                         sent.push(index);
                         Reply::WorkspaceDelta(Box::new(delta))
                     }
-                    (Request::Workspace, false) => Reply::Workspace(w),
+                    (Request::Workspace, _) => Reply::Workspace(w),
                     (other, _) => panic!("not a refresh: {other:?}"),
                 };
                 send(&mut stream, CONTROL, &reply).unwrap();
@@ -81,7 +83,10 @@ fn revision(reply: std::io::Result<Reply>) -> u64 {
 type Asked = std::io::Result<Reply>;
 /// The window and the menu bar asking for one revision at once, as they do on each status.
 fn both_ask(socket: &std::path::Path, brief: bool, at: u64) -> (Asked, Asked) {
-    let (window, panel) = (Feed::of(socket), Feed::of(socket));
+    let (window, panel) = (
+        Feed::of(socket, Some("fake")),
+        Feed::of(socket, Some("fake")),
+    );
     let first = std::thread::spawn(move || window.workspace(understood(brief), Some(at)));
     std::thread::sleep(Duration::from_millis(60));
     let second = panel.workspace(understood(brief), Some(at));
@@ -99,7 +104,7 @@ fn both(socket: &std::path::Path, brief: bool, at: u64) -> (u64, u64) {
 fn the_window_and_the_menu_bar_fetch_each_revision_once() {
     let (socket, fake) = serve("feed-once", true, Duration::from_millis(300));
     // The window's store and the menu bar each keep the feed for the app's life.
-    let _kept = Feed::of(&socket);
+    let _kept = Feed::of(&socket, Some("fake"));
     assert_eq!(both(&socket, true, 7), (7, 7));
     assert_eq!(
         *fake.asked.lock().unwrap(),
@@ -108,11 +113,11 @@ fn the_window_and_the_menu_bar_fetch_each_revision_once() {
     );
     // A status that queued behind the refresh, and a refresh after one that just landed.
     assert_eq!(
-        revision(Feed::of(&socket).workspace(understood(true), Some(7))),
+        revision(Feed::of(&socket, Some("fake")).workspace(understood(true), Some(7))),
         7
     );
     assert_eq!(
-        revision(Feed::of(&socket).workspace(understood(true), Some(3))),
+        revision(Feed::of(&socket, Some("fake")).workspace(understood(true), Some(3))),
         7
     );
     assert_eq!(
@@ -130,7 +135,7 @@ fn the_window_and_the_menu_bar_fetch_each_revision_once() {
 #[test]
 fn a_refresh_after_a_dropped_link_asks_the_host() {
     let (socket, fake) = serve("feed-relink", true, Duration::ZERO);
-    let feed = Feed::of(&socket);
+    let feed = Feed::of(&socket, Some("fake"));
     assert_eq!(revision(feed.workspace(understood(true), Some(7))), 7);
     assert_eq!(revision(feed.workspace(understood(true), None)), 7);
     assert_eq!(*fake.asked.lock().unwrap(), 2);
@@ -158,8 +163,30 @@ fn a_failed_refresh_is_the_answer_for_whoever_waited_on_it() {
     assert_eq!(*fake.asked.lock().unwrap(), 1);
     *fake.refuse.lock().unwrap() = false;
     assert_eq!(
-        revision(Feed::of(&socket).workspace(understood(true), Some(7))),
+        revision(Feed::of(&socket, Some("fake")).workspace(understood(true), Some(7))),
         7
     );
     assert_eq!(*fake.asked.lock().unwrap(), 2);
+}
+
+/// Recovering a backup can move revisions backwards on the same machine and socket.
+#[test]
+fn a_restored_host_does_not_reuse_the_previous_instances_workspace() {
+    let (socket, fake) = serve("feed-restored", true, Duration::ZERO);
+    let old = Feed::of(&socket, Some("fake"));
+    assert_eq!(revision(old.workspace(understood(true), Some(7))), 7);
+
+    fake.now.lock().unwrap().revision = 2;
+    *fake.instance.lock().unwrap() = "restored".into();
+    let changed = old.workspace(understood(true), None).unwrap_err();
+    assert_eq!(changed.kind(), std::io::ErrorKind::Interrupted);
+
+    let restored = Feed::of(&socket, Some("restored"));
+    assert_eq!(revision(restored.workspace(understood(true), Some(2))), 2);
+    assert_eq!(revision(restored.workspace(understood(true), Some(2))), 2);
+    assert_eq!(
+        *fake.asked.lock().unwrap(),
+        3,
+        "both readers share the restored snapshot"
+    );
 }
