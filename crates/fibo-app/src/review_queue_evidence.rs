@@ -90,6 +90,22 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
             s.contains("queue=6") && s.contains("review=true") && s.contains("index=0"),
             s
         );
+        if std::env::var_os("FIBO_REVIEW_CHANGES_EVIDENCE").is_some() {
+            frame!();
+            cx.update_window(handle.into(), |_, w, a| {
+                native_click(w, a, gpui::point(px(570.), px(456.)), gpui::MouseButton::Left)
+            })
+            .unwrap();
+            let s = state!("");
+            shot!("2-review-changes");
+            check!(
+                "the tile's turn changes button opens the diff and keeps the remaining queue",
+                s.contains("overview=false") && s.contains("rest=6") && s.contains("changes=true"),
+                s
+            );
+            state!("board");
+            state!("start");
+        }
         let first = s.split("current=Some(\"").nth(1).unwrap().split('"').next().unwrap().to_owned();
         let s = key!("enter");
         check!(

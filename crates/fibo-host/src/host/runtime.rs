@@ -155,6 +155,7 @@ fn take_over(root: &Path) -> io::Result<(local::Stream, Vec<Taken>)> {
                     title: handed.title,
                     cell,
                     input_at: None,
+                    answered_approval: None,
                     marks: crate::command_marks::Marks::after_handoff(),
                     reports: Default::default(),
                     pwd: String::new(),

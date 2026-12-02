@@ -268,6 +268,14 @@ impl Content {
             .then_some((self.signal_at, self.turn_key.as_str()))
     }
 
+    /// Recorded results from checks in the current turn, newest first.
+    pub fn turn_tests(&self) -> impl Iterator<Item = &Evidence> {
+        self.evidence
+            .iter()
+            .rev()
+            .filter(|e| e.kind == "test" && self.turn_started != 0 && e.at >= self.turn_started)
+    }
+
     /// The files the current turn touched, oldest first.
     pub fn turn_files(&self) -> impl DoubleEndedIterator<Item = &Touch> {
         self.files.iter().filter(|t| t.at >= self.turn_started)

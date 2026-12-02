@@ -188,6 +188,9 @@ fn paragraphs<'a>(lines: &[&'a str]) -> Vec<Vec<&'a str>> {
     out
 }
 
+/// A long command can start well above the approval menu.
+pub const APPROVAL_ROWS: usize = 400;
+
 /// Reads the approval whose question is the lowest on `tail`. None without a question.
 pub fn approval_ask(tail: &str) -> Option<ApprovalAsk> {
     let lines: Vec<&str> = tail.lines().map(unbox).collect();

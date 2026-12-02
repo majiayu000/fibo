@@ -14,12 +14,15 @@ let sent: SentPictures[] = readJson<SentPictures[]>(DIR, INDEX, []);
 const listeners = new Set<() => void>();
 
 /** Keeps copies of `pictures`, sent with `words` to the terminal's conversation. */
-export function rememberSent(machine: string, terminal: string, words: string, pictures: Picture[]) {
+export function rememberSent(machine: string, terminal: string, session: string | null, words: string, pictures: Picture[], sources: string[]) {
   if (!pictures.length) return;
   const stamp = Date.now().toString(36);
   const files = pictures.map((p, i) => keepCopy(DIR, p.uri, `${stamp}-${i}.jpg`)).filter((f): f is string => !!f);
-  if (!files.length) return;
-  const { kept, dropped } = keepNewest([...sent, { machine, terminal, words, at: Date.now() / 1000, files }], MOST);
+  if (files.length !== pictures.length) {
+    for (const file of files) remove(file);
+    return;
+  }
+  const { kept, dropped } = keepNewest([...sent, { machine, terminal, session, words, at: Date.now() / 1000, files, sources }], MOST);
   for (const d of dropped) d.files.forEach(remove);
   sent = kept;
   writeJson(DIR, INDEX, sent);

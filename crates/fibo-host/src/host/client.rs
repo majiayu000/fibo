@@ -425,11 +425,29 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             question,
             allow,
         } => {
-            answer_approval(shared, &id, &question, allow, false)?;
+            answer_approval(shared, &id, &question, allow, false, (None, None))?;
             Ok(Reply::Ok)
         }
         Request::AnswerAlways { id, question } => {
-            answer_approval(shared, &id, &question, true, true)?;
+            answer_approval(shared, &id, &question, true, true, (None, None))?;
+            Ok(Reply::Ok)
+        }
+        Request::AnswerShownApproval {
+            id,
+            question,
+            allow,
+            always,
+            subject,
+            always_label,
+        } => {
+            answer_approval(
+                shared,
+                &id,
+                &question,
+                allow,
+                always,
+                (subject.as_deref(), always_label.as_deref()),
+            )?;
             Ok(Reply::Ok)
         }
         Request::AnswerTrust { id, folder, trust } => {

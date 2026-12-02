@@ -36,24 +36,40 @@ test('written while the computer is away, a message still knows its conversation
 
 test('a bubble shows the pictures this phone sent with it, and only those', () => {
   const sent: SentPictures[] = [
-    { machine: 'm', terminal: 't', words: '看这两张', at: 1000, files: ['a.jpg', 'b.jpg'] },
-    { machine: 'm', terminal: 't', words: '再看一张', at: 1100, files: ['c.jpg'] },
+    { machine: 'm', terminal: 't', session: 's', words: '看这两张', at: 1000, files: ['a.jpg', 'b.jpg'] },
+    { machine: 'm', terminal: 't', session: 's', words: '再看一张', at: 1100, files: ['c.jpg'], sources: ['/u/fibo/phone-images/x.jpg'] },
   ];
   // Claude Code in a chat logs the words, then the tags.
-  expect(picturesFor(sent, 'm', 't', '看这两张[Image #1][Image #2]', 1003)).toEqual(['a.jpg', 'b.jpg']);
+  expect(picturesFor(sent, 'm', 't', 's', '看这两张[Image #1][Image #2]', 1003)).toEqual(['a.jpg', 'b.jpg']);
   // A new task: Claude Code's `@path` after the words, Codex's tag before them.
-  expect(picturesFor(sent, 'm', 't', '再看一张\n\n@/u/fibo/phone-images/x.jpg', 1104)).toEqual(['c.jpg']);
-  expect(picturesFor(sent, 'm', 't', '[Image #1]\n再看一张', 1104)).toEqual(['c.jpg']);
+  expect(picturesFor(sent, 'm', 't', null, '再看一张\n\n@/u/fibo/phone-images/x.jpg', 1104)).toEqual(['c.jpg']);
+  expect(picturesFor(sent, 'm', 't', 's', '[Image #1]\n再看一张', 1104)).toEqual(['c.jpg']);
   // The same words without a picture, another terminal, or long after: not this send.
-  expect(picturesFor(sent, 'm', 't', '看这两张', 1003)).toBe(null);
-  expect(picturesFor(sent, 'm', 'other', '看这两张[Image #1][Image #2]', 1003)).toBe(null);
-  expect(picturesFor(sent, 'm', 't', '看这两张[Image #1][Image #2]', 5000)).toBe(null);
+  expect(picturesFor(sent, 'm', 't', 's', '看这两张', 1003)).toBe(null);
+  expect(picturesFor(sent, 'm', 'other', 's', '看这两张[Image #1][Image #2]', 1003)).toBe(null);
+  expect(picturesFor(sent, 'm', 't', 's', '看这两张[Image #1][Image #2]', 5000)).toBe(null);
   expect(wordsBeside('[Image #1] [Image #2] 看这两张')).toBe('看这两张');
 });
 
 test('the oldest sends fall off, so their copies can be deleted', () => {
-  const s = (n: number): SentPictures => ({ machine: 'm', terminal: 't', words: String(n), at: n, files: [`${n}.jpg`] });
+  const s = (n: number): SentPictures => ({ machine: 'm', terminal: 't', session: 's', words: String(n), at: n, files: [`${n}.jpg`] });
   const { kept, dropped } = keepNewest([s(1), s(2), s(3)], 2);
   expect(kept.map((x) => x.at)).toEqual([2, 3]);
   expect(dropped.map((x) => x.at)).toEqual([1]);
+});
+
+
+test('interleaved picture-only sends never reuse a different message’s pictures', () => {
+  const sent: SentPictures[] = [
+    { machine: 'm', terminal: 't', session: 's', words: '', at: 1000, files: ['first.jpg'] },
+    { machine: 'm', terminal: 't', session: 's', words: 'unique', at: 1002, files: ['middle.jpg'] },
+    { machine: 'm', terminal: 't', session: 's', words: '', at: 1003, files: ['last.jpg'] },
+    { machine: 'm', terminal: 't', session: 'after-resume', words: 'unique', at: 1004, files: ['new.jpg'] },
+  ];
+  expect(picturesFor(sent, 'm', 't', 's', '[Image #1]', 1000)).toBeNull();
+  expect(picturesFor(sent, 'm', 't', 's', '[Image #1] unique', 1002)).toEqual(['middle.jpg']);
+  expect(picturesFor(sent, 'm', 't', 's', '[Image #1]', 1003)).toBeNull();
+  expect(picturesFor(sent, 'm', 't', 's', '[Image #1][Image #2] unique', 1005)).toBeNull();
+  expect(picturesFor(sent, 'm', 't', 'after-resume', '[Image #1] unique', 1004)).toEqual(['new.jpg']);
+  expect(picturesFor(sent, 'm', 't', null, '[Image #1]', 1003)).toBeNull();
 });

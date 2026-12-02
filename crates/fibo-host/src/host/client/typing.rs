@@ -401,8 +401,9 @@ pub(in crate::host) fn answer_approval(
     question: &str,
     allow: bool,
     always: bool,
+    shown: (Option<&str>, Option<&str>),
 ) -> io::Result<()> {
-    if let Some(done) = http_ask::answer(shared, id, question, allow, always) {
+    if let Some(done) = http_ask::answer(shared, id, question, allow, always, shown) {
         return done;
     }
     let (terminal, rules) = {
@@ -434,6 +435,26 @@ pub(in crate::host) fn answer_approval(
                 "画面上已经没有这个审批了，可能已经答过"
             )));
         }
+        if live.answered_approval.as_deref() == Some(&tail) {
+            return Err(io::Error::other(t!(
+                "画面上已经没有这个审批了，可能已经答过"
+            )));
+        }
+        let subject = if shown.0.is_some() {
+            let approval = live.vt.tail_text(crate::screen_ask::APPROVAL_ROWS)?;
+            crate::screen_ask::approval_ask(&approval)
+        } else {
+            None
+        };
+        let always_label = shown.1.and_then(|_| {
+            seen.always_option()
+                .map(|o| crate::screen_ask::always_words(&o.text))
+        });
+        http_ask::check_shown(
+            shown,
+            subject.as_ref().map_or("", |a| a.subject.as_str()),
+            always_label.as_deref(),
+        )?;
         // Enter takes whichever option the cursor is on; only the first one is 允许一次.
         let key = if always {
             let key = seen.always_key();
@@ -443,10 +464,18 @@ pub(in crate::host) fn answer_approval(
         } else {
             (if allow { "\r" } else { "\x1b" }).to_owned()
         };
-        live.input_at = Some(Instant::now());
+        let at = Instant::now();
+        live.input_at = Some(at);
+        live.answered_approval = Some(tail);
         let input = live.input.clone();
         drop(live);
-        input.write(key)?;
+        if let Err(error) = input.write(key) {
+            let mut live = lock(&terminal)?;
+            if live.input_at == Some(at) {
+                live.answered_approval = None;
+            }
+            return Err(error);
+        }
     }
     lock(shared)?.answer_screen_wait(id)
 }

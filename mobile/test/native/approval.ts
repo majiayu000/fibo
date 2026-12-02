@@ -10,13 +10,14 @@ let sent: {op:string; fields:any}[] = [];
 let answer: (() => Promise<void>) | null = null;
 let send: (() => Promise<void>) | null = null;
 let refreshes = 0;
+const refreshedMachines: string[] = [];
 let clearAfter = 1;
 let changed = false;
 const card = {id:'t',session:'s',approval:'approve?'} as Card;
 mock.module('../../src/remote/hub', () => ({
   NOT_YET:'old',
   write: async (_machine:string, op:string, fields:any) => { sent.push({op,fields}); if(op==='answer') await answer?.(); if(op==='send') await send?.(); },
-  refresh: async () => { refreshes++; },
+  refresh: async (machine: string) => { refreshes++; refreshedMachines.push(machine); },
   getMachine: () => ({status:'online',cards:[{...card,session:changed?'different':'s',approval:refreshes>=clearAfter?'':card.approval}]}),
 }));
 const {approve,deny} = await import('../../src/actions');
@@ -37,6 +38,12 @@ test('failed denial sends no explanation', async()=>{
   answer=async()=>{throw new Error('refused');};
   await expect(deny('m',card,ask,'stop')).rejects.toThrow('refused');
   expect(sent.map(x=>x.op)).toEqual(['answer']);
+});
+test('a stale approval refreshes its own computer after the host refuses it', async () => {
+  answer = async () => { throw new Error('already answered'); };
+  await expect(approve('stale-computer', card, ask)).rejects.toThrow('already answered');
+  await new Promise(resolve => setTimeout(resolve, 350));
+  expect(refreshedMachines).toContain('stale-computer');
 });
 test('waits for the menu to close, then sends to the original conversation', async()=>{
   clearAfter=3;

@@ -14,7 +14,7 @@ fn remote_answer_always_takes_dont_ask_again_and_refuses_a_menu_without_it() {
     let user = json!({"type":"user","uuid":"u0","cwd":"/project","entrypoint":"cli","userType":"external","message":{"content":"push it"}});
     // Claude Code's menu: option 2 is chosen by its number, without Enter. Then a menu
     // with no such option.
-    let script = "stty -icanon -echo; printf '%s\\n' 'Bash command' '  git push origin main' 'Do you want to proceed?' '❯ 1. Yes' \"  2. Yes, and don't ask again for git push commands\" '  3. No, and tell Claude what to do differently (esc)'; k=$(dd bs=1 count=1 2>/dev/null); printf '\\033[2J\\033[Hkey=[%s]\\n' \"$k\"; printf '%s\\n' 'Bash command' '  rm -rf build' 'Do you want to remove?' '❯ 1. Yes' '  2. No'; k=$(dd bs=1 count=1 2>/dev/null); printf 'second=[%s]\\n' \"$k\"; sleep 60";
+    let script = "stty -icanon -echo; printf '%s\\n' 'Bash command' '  git push origin main' 'Do you want to proceed?' '❯ 1. Yes' \"  2. Yes, and don't ask again for git push commands\" '  3. No, and tell Claude what to do differently (esc)'; k=$(dd bs=1 count=1 2>/dev/null); printf '\\033[2J\\033[Hkey=[%s]\\n' \"$k\"; printf '%s\\n' 'Bash command' '  rm -rf build' 'Do you want to remove?' '❯ 1. Yes' '  2. No'; k=$(dd bs=1 count=1 2>/dev/null); printf '\\033[2J\\033[Hsecond=[%s]\\n' \"$k\"; sleep 60";
     h.claude("approve", Path::new("/tmp"), &[user], script);
     let approval = |h: &Host| {
         let w = h.workspace();
@@ -62,8 +62,71 @@ fn remote_answer_always_takes_dont_ask_again_and_refuses_a_menu_without_it() {
         "a refused always types nothing"
     );
     // A plain allow still answers it.
-    r.ok(json!({ "op": "answer", "terminal": "approve", "question": "Do you want to remove?", "allow": true, "request": "a3" }));
+    r.ok(json!({ "op": "answer", "terminal": "approve", "question": "Do you want to remove?", "allow": true, "subject": "rm -rf build", "request": "a3" }));
     h.wait_screen("approve", "second=[]");
+    // The acknowledgement could have been lost on the way to the phone. Even after
+    // the approval is gone, the same named write returns the original result.
+    r.ok(json!({ "op": "answer", "terminal": "approve", "question": "Do you want to remove?", "allow": true, "subject": "rm -rf build", "request": "a3" }));
+    let stale = r.error(json!({ "op": "answer", "terminal": "approve", "question": "Do you want to remove?", "allow": true, "subject": "rm -rf build", "request": "another-device" }));
+    assert!(
+        stale.contains("已经没有这个审批") || stale.contains("换了一条"),
+        "{stale}"
+    );
+}
+
+#[test]
+fn desktop_answer_is_not_repeated_from_an_old_phone_card_before_the_screen_redraws() {
+    let h = Host::start();
+    let user = json!({"type":"user","uuid":"u0","cwd":"/project","entrypoint":"cli","userType":"external","message":{"content":"Review fixture"}});
+    let marker = h.root.join("answer-key");
+    let release = h.root.join("draw-next");
+    let script = format!(
+        r#"stty -icanon -echo
+printf '%s\n' 'Bash command' '  touch first.txt' 'Do you want to proceed?' '❯ 1. Yes' '  2. No'
+dd bs=1 count=1 of={} 2>/dev/null
+while [ ! -f {} ]; do sleep .05; done
+printf '\033[2J\033[H'; printf '%s\n' 'Bash command' '  touch second.txt' 'Do you want to proceed?' '❯ 1. Yes' '  2. No'
+dd bs=1 count=1 2>/dev/null | od -An -c
+printf '\033[2J\033[HAPPROVED\n'
+sleep 60"#,
+        shell_quote(&marker.to_string_lossy()),
+        shell_quote(&release.to_string_lossy()),
+    );
+    h.claude("stale", Path::new("/tmp"), &[user], &script);
+    h.wait_screen("stale", "touch first.txt");
+    let question = "Do you want to proceed?";
+    let mut phone = Remote::open(&h, None, &[]);
+    let answer = |subject: &str, request: &str| {
+        json!({
+            "op": "answer", "terminal": "stale", "question": question, "allow": true,
+            "subject": subject, "request": request
+        })
+    };
+    assert!(matches!(
+        h.call(Request::AnswerApproval {
+            id: "stale".into(),
+            question: question.into(),
+            allow: true,
+        }),
+        Ok(Reply::Ok)
+    ));
+    let limit = Instant::now() + Duration::from_secs(5);
+    while std::fs::metadata(&marker).map_or(true, |m| m.len() == 0) {
+        assert!(
+            Instant::now() < limit,
+            "the terminal did not receive the desktop key"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(h.screen("stale").contains("touch first.txt"));
+    let stale = phone.error(answer("touch first.txt", "stale-before-redraw"));
+    assert!(stale.contains("已经没有这个审批"), "{stale}");
+    std::fs::write(release, "").unwrap();
+    h.wait_screen("stale", "touch second.txt");
+    let stale = phone.error(answer("touch first.txt", "stale-after-redraw"));
+    assert!(stale.contains("换了一条"), "{stale}");
+    phone.ok(answer("touch second.txt", "fresh"));
+    h.wait_screen("stale", "APPROVED");
 }
 
 /// The real Claude Code screen a phone showed the wrong card for: `ask` names the command,

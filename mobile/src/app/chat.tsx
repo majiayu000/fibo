@@ -282,7 +282,7 @@ export default function Chat() {
       // A line separate from the pictures: each CLI shows them as [Image #1] right before it.
       const words = images.length && text ? ` ${text}` : text;
       await write(machine, 'send', { terminal, session, text: words, enter: true, ...(images.length ? { images } : {}), ...(how ? { how } : {}) });
-      rememberSent(machine, terminal, text, pictures);
+      rememberSent(machine, terminal, to, text, pictures, images);
       setError('');
       return true;
     } catch (e) {
@@ -408,7 +408,7 @@ export default function Chat() {
         <LiveWork {...l.p} />
       ) : l.kind === 'msg' ? (
         l.m.role === 'user' ? (
-          <UserLine m={l.m} files={picturesFor(sentPictures, machine, terminal, l.m.text, l.m.at)} />
+          <UserLine m={l.m} files={picturesFor(sentPictures, machine, terminal, session, l.m.text, l.m.at)} />
         ) : (
           <Theirs m={l.m} agent={agent} onTools={toTools} onFile={toFile} />
         )
@@ -430,7 +430,7 @@ export default function Chat() {
           <Mine text={l.text} note={l.error ? tr('没发出去（点一下重发，按住删除）：{why}', { why: l.error }) : tr('重连后发送（按住删除）')} tone={l.error ? 'error' : 'pending'} />
         </Pressable>
       ),
-    [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal],
+    [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal, session],
   );
 
   return (

@@ -505,21 +505,22 @@ fn unary(socket: &Path, request: &Value, client: Option<&str>, role: Role) -> io
         }
         "answer" => {
             let (id, question) = (terminal()?, text(request, "question")?.to_owned());
-            asks::same_subject(socket, &id, request)?;
-            let allow = request["allow"].as_bool();
-            let answer = match request["always"].as_bool().unwrap_or(false) {
-                true if allow == Some(false) => {
-                    Err(io::Error::other(t!("always 只能和 allow: true 一起")))
-                }
-                true => Ok(Request::AnswerAlways { id, question }),
-                false => allow
-                    .map(|allow| Request::AnswerApproval {
-                        id,
-                        question,
-                        allow,
-                    })
-                    .ok_or_else(|| io::Error::other(t!("answer 需要 allow: true 或 false"))),
-            }?;
+            let always = request["always"].as_bool().unwrap_or(false);
+            let allow = request["allow"]
+                .as_bool()
+                .or(always.then_some(true))
+                .ok_or_else(|| io::Error::other(t!("answer 需要 allow: true 或 false")))?;
+            if always && !allow {
+                return Err(io::Error::other(t!("always 只能和 allow: true 一起")));
+            }
+            let answer = Request::AnswerShownApproval {
+                id,
+                question,
+                allow,
+                always,
+                subject: request["subject"].as_str().map(str::to_owned),
+                always_label: request["always_label"].as_str().map(str::to_owned),
+            };
             ok_reply(rpc(socket, &named(client, request, answer))?)
         }
         "ask" => asks::ask(socket, &terminal()?),

@@ -85,6 +85,7 @@ pub(super) fn answer(
     question: &str,
     allow: bool,
     always: bool,
+    shown: (Option<&str>, Option<&str>),
 ) -> Option<io::Result<()>> {
     let (api, pid) = lock(shared).ok()?.answers_of(id)?;
     let at = pid.and_then(|pid| cli_http::endpoint(api, pid))?;
@@ -94,6 +95,11 @@ pub(super) fn answer(
         if asked.question != question {
             return Err(gone());
         }
+        check_shown(
+            shown,
+            &asked.question,
+            (!asked.always.is_empty()).then_some(asked.always.as_str()),
+        )?;
         if always && asked.always.is_empty() {
             return Err(io::Error::other("这个审批没有「不再询问」这一项"));
         }
@@ -102,4 +108,21 @@ pub(super) fn answer(
         host.http_asks.remove(id);
         host.answer_screen_wait(id)
     })())
+}
+
+/// The menu question often repeats verbatim. Check the command and the displayed grant too.
+pub(super) fn check_shown(
+    (subject, always): (Option<&str>, Option<&str>),
+    current_subject: &str,
+    current_always: Option<&str>,
+) -> io::Result<()> {
+    if subject.is_some_and(|s| s != current_subject) {
+        return Err(io::Error::other(t!(
+            "画面上的审批已经换了一条，请重新看一眼"
+        )));
+    }
+    if always.is_some() && always != current_always {
+        return Err(io::Error::other(t!("菜单上这一项已经变了，请重新看一眼")));
+    }
+    Ok(())
 }

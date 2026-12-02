@@ -264,6 +264,7 @@ fn terminal(pid: u32, master: term::Master) -> LiveTerminal {
         title: String::new(),
         cell: CellPixels::default(),
         input_at: None,
+        answered_approval: None,
         marks: Default::default(),
         reports: Default::default(),
         pwd: String::new(),

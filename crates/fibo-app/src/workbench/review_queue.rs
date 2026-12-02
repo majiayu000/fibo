@@ -6,7 +6,6 @@
 //! opened or skipped, and is never marked.
 use super::board::Column;
 use super::*;
-
 /// What 逐个验收 may mark and queue.
 pub(super) fn reviewable(status: Status, left_behind: bool) -> bool {
     status == Status::Review && !left_behind
@@ -63,6 +62,103 @@ impl Workbench {
         (self.overview.cleanup_review && !self.session_reviewable(s))
             .then(|| status_of(&self.workspace, s))
     }
+    /// Recorded facts for the one turn on display. The review decision stays with the user.
+    pub(super) fn review_evidence(&self, s: &AgentSession, cx: &Context<Self>) -> gpui::Div {
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .gap(px(T::S8))
+            .border_t(px(T::BORDER_WIDTH))
+            .border_color(T::color(T::chip()))
+            .pt(px(T::S12));
+        let content = self.workspace.content.get(&s.id);
+        let task = s
+            .task
+            .as_ref()
+            .and_then(|id| self.workspace.tasks.iter().find(|t| &t.id == id));
+        if let Some(task) = task.filter(|t| !t.acceptance.is_empty()) {
+            section = section.child(label(t!(
+                "验收条件有凭据 {proven}/{total}",
+                proven = task.proven(),
+                total = task.acceptance.len()
+            )));
+        }
+        let mut tests = content.into_iter().flat_map(|c| c.turn_tests()).peekable();
+        if tests.peek().is_none() {
+            section = section.child(label(t!("本轮未记录测试")));
+        } else {
+            for e in tests {
+                let result = match e.exit_code {
+                    Some(0) => t!("退出码 0").to_owned(),
+                    Some(code) => t!("失败（退出码 {code}）", code),
+                    None => t!("未记录退出码").to_owned(),
+                };
+                section = section.child(
+                    label(format!(
+                        "{} · {}",
+                        result,
+                        fibo_core::content::short(&e.summary, 160),
+                    ))
+                    .when(e.exit_code.is_some_and(|code| code != 0), |d| {
+                        d.text_color(Tone::Danger.ink())
+                    }),
+                );
+            }
+        }
+        if let Some(c) = content.filter(|c| !c.subagents.is_empty()) {
+            let live = live_terminal(&self.workspace, s).is_some();
+            let session = s.clone();
+            let open = std::rc::Rc::new(
+                move |this: &mut Workbench, window: &mut Window, cx: &mut Context<Workbench>| {
+                    this.open_session(&session, window, cx);
+                },
+            );
+            section = section.child(self.subagent_tree(&s.id, open, &c.subagents, live, cx));
+        }
+        let terminal = live_terminal(&self.workspace, s)
+            .filter(|t| self.workspace.terminal_tab(&t.id).is_some());
+        let mut links = div().flex().flex_wrap().gap(px(T::S8));
+        if let Some((terminal, files)) = terminal
+            .zip(content.map(|c| c.turn_file_count()))
+            .filter(|(_, n)| *n > 0)
+        {
+            let (terminal, session) = (terminal.id.clone(), s.id.clone());
+            links = links.child(super::overview::quiet(
+                button("review-changes", t!("看本轮改动 · {files} 个文件", files)).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        let Some(current) = this
+                            .pane_session(&terminal)
+                            .filter(|s| s.id == session)
+                            .cloned()
+                        else {
+                            return;
+                        };
+                        if this.session_reviewable(&current)
+                            && this.focus_terminal(&terminal, window, cx)
+                            && !this.changes_shown(&terminal)
+                        {
+                            this.toggle_changes(&terminal, &current, window, cx);
+                        }
+                    }),
+                ),
+            ));
+        }
+        let log = std::path::PathBuf::from(&s.transcript);
+        if log.is_absolute() {
+            links = links.child(super::overview::quiet(
+                button("review-log", t!("看原文 ↗")).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if let Err(e) = fibo_platform::desktop::open_as_text(&log) {
+                            this.error = Some(t!("无法打开会话原文：{e}", e));
+                            cx.notify();
+                        }
+                    },
+                )),
+            ));
+        }
+        section.child(links)
+    }
+
     /// 完成 on the queue's page. In 逐个验收 the terminal closes after the host accepts the
     /// mark, as it refuses one made on a turn the window had not seen start yet.
     pub(super) fn complete_queued(&mut self, id: String, cx: &mut Context<Self>) {
@@ -158,7 +254,7 @@ impl Workbench {
         };
         let sessions: Vec<String> = (self.workspace.agent_sessions.iter()).map(row).collect();
         format!(
-            "overview={} queue={} index={} review={} rest={} current={:?} here={:?} blocked={:?} defer_form={} button={} sessions={sessions:?}",
+            "overview={} queue={} index={} review={} rest={} current={:?} here={:?} blocked={:?} defer_form={} button={} changes={} sessions={sessions:?}",
             self.nav.overview,
             self.overview.cleanup.len(),
             self.overview.cleanup_index,
@@ -171,6 +267,10 @@ impl Workbench {
                 .map(Status::key),
             self.tasks.form.is_some(),
             needs.iter().any(|s| self.session_reviewable(s)),
+            self.nav
+                .focused
+                .as_ref()
+                .is_some_and(|id| self.changes_shown(id)),
         )
     }
     /// The transcript of the queue's current session, to start a turn in it from outside.

@@ -37,23 +37,32 @@ export function sendTarget(read: string | null, online: boolean, card: string | 
 }
 
 /** Pictures this phone sent with a message: copies kept here, as the log holds only a tag. */
-export type SentPictures = { machine: string; terminal: string; words: string; at: number; files: string[] };
+export type SentPictures = { machine: string; terminal: string; session: string | null; words: string; at: number; files: string[]; sources?: string[] };
 
 /** How far apart the send and the logged message may be and still be the same one. */
 const SAME_SEND_S = 600;
 
 /**
  * The copies of the pictures a logged message was sent with, from this phone: same
- * conversation's terminal, the same words, a picture tag in the log, close in time.
- * Pictures sent from elsewhere have none here, and keep their 「[N 张图片]」.
+ * conversation, the same words and count, close in time. A generic image tag carries
+ * no identity when several sends match. Keep the picture count visible in that case.
  */
-export function picturesFor(sent: SentPictures[], machine: string, terminal: string, logged: string, at: number): string[] | null {
-  for (let i = sent.length - 1; i >= 0; i--) {
-    const s = sent[i];
-    if (s.machine !== machine || s.terminal !== terminal || Math.abs(at - s.at) > SAME_SEND_S) continue;
-    if (sameWords(logged, s.words, s.files.length)) return s.files;
+export function picturesFor(sent: SentPictures[], machine: string, terminal: string, session: string | null, logged: string, at: number): string[] | null {
+  const tags = logged.match(new RegExp(PICTURE, 'g')) ?? [];
+  if (!tags.length) return null;
+  const explicit = tags.every((tag) => tag.startsWith('@'));
+  let files: string[] | null = null;
+  for (const s of sent) {
+    if (s.machine !== machine || s.terminal !== terminal || tags.length !== s.files.length) continue;
+    if (explicit) {
+      if (!tags.every((tag, i) => tag.slice(1) === s.sources?.[i])) continue;
+    } else if (!session || s.session !== session || Math.abs(at - s.at) > SAME_SEND_S || !sameWords(logged, s.words, tags.length)) {
+      continue;
+    }
+    if (files) return null;
+    files = s.files;
   }
-  return null;
+  return files;
 }
 
 /** The words a bubble shows next to its own thumbnails: the tags, and the count, go. */

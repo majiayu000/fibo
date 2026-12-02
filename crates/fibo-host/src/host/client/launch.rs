@@ -139,6 +139,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                     title: String::new(),
                     cell,
                     input_at: None,
+                    answered_approval: None,
                     marks: Default::default(),
                     reports: Default::default(),
                     pwd: String::new(),

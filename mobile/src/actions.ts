@@ -32,6 +32,15 @@ async function answerOnce(machine: string, terminal: string, run: () => Promise<
   }
 }
 
+/** Refresh the card on a refusal too: the desktop may already have answered it. */
+async function sendApproval(machine: string, fields: Record<string, unknown>) {
+  try {
+    await write(machine, 'answer', fields);
+  } finally {
+    setTimeout(() => refresh(machine), 300);
+  }
+}
+
 /**
  * Allows the approval `card` shows. `ask` is what it asks about, for the second
  * confirmation; the machine refuses if the screen has moved on to another. `always` picks
@@ -44,14 +53,13 @@ export async function approve(machine: string, card: Card, ask: Ask, always = fa
       const sure = await confirm(tr('确定允许？'), always ? `${what}\n\n${ask.always}` : what, tr('允许'));
       if (!sure) return false;
     }
-    await write(machine, 'answer', {
+    await sendApproval(machine, {
       terminal: card.id,
       question: card.approval,
       allow: true,
       ...(ask.known ? { subject: ask.subject } : {}),
       ...(always ? { always: true, always_label: ask.always } : {}),
     });
-    setTimeout(() => refresh(machine), 300);
     return true;
   });
   return done === true;
@@ -61,8 +69,7 @@ export async function approve(machine: string, card: Card, ask: Ask, always = fa
 export async function deny(machine: string, card: Card, ask: Ask, feedback?: string): Promise<boolean> {
   const target = { id: card.id, session: card.session };
   return answerOnce(machine, card.id, async () => {
-    await write(machine, 'answer', { terminal: card.id, question: card.approval, allow: false, ...(ask.known ? { subject: ask.subject } : {}) });
-    setTimeout(() => refresh(machine), 300);
+    await sendApproval(machine, { terminal: card.id, question: card.approval, allow: false, ...(ask.known ? { subject: ask.subject } : {}) });
     if (!feedback) return true;
     // Keep the shared lock through the acknowledgement, menu exit, and feedback delivery.
     const until = Date.now() + 5000;

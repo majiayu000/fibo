@@ -280,11 +280,18 @@ pub(super) fn check_screen_wait(
         crate::screen_rules::rules,
     );
     let (tail, input_at, read_at) = {
-        let live = lock(terminal)?;
+        let mut live = lock(terminal)?;
         if live.exited {
             return Ok(None);
         }
         let tail = live.vt.tail_text(usize::from(live.rows))?;
+        if live
+            .answered_approval
+            .as_ref()
+            .is_some_and(|answered| answered != &tail)
+        {
+            live.answered_approval = None;
+        }
         (tail, live.input_at, Instant::now())
     };
     let seen = crate::screen_rules::explain(rules, &tail);

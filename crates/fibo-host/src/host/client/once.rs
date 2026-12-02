@@ -18,6 +18,7 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
             | Request::SendInput { .. }
             | Request::AnswerApproval { .. }
             | Request::AnswerAlways { .. }
+            | Request::AnswerShownApproval { .. }
             | Request::AnswerTrust { .. }
             | Request::Interrupt { .. }
             | Request::Modes(_)

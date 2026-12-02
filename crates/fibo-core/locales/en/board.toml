@@ -221,3 +221,12 @@
 "跳过 →" = "Skip →"
 "{machine}没连上，不能在这里标" = "{machine} isn't connected; can't mark it from here"
 "接着验收 →" = "Resume review →"
+
+
+[board.review_evidence]
+"验收条件有凭据 {proven}/{total}" = "Checks with evidence {proven}/{total}"
+"本轮未记录测试" = "No tests recorded for this turn"
+"退出码 0" = "Exit code 0"
+"失败（退出码 {code}）" = "Failed (exit code {code})"
+"未记录退出码" = "Exit code unavailable"
+"看本轮改动 · {files} 个文件" = "Turn changes · {files} {files|file|files}"

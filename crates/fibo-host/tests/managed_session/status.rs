@@ -98,6 +98,38 @@ fn a_program_reports_its_status_until_it_ends() {
     }
 }
 
+#[test]
+fn program_status_probe_answers_before_the_device_attributes_fallback() {
+    let h = Host::start();
+    h.setup();
+    h.call(h.launch(
+        "status-probe",
+        r#"stty -icanon -echo; printf '\033]7501;?\033\\\033[c'; first=$(dd bs=1 count=8 2>/dev/null | od -An -tx1 | tr -d ' \n'); printf 'first-reply=%s\n' "$first"; sleep 30"#,
+    ))
+    .unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let Reply::Text(screen) = h
+            .call(Request::ReadScreen {
+                id: "status-probe".into(),
+                rows: 24,
+            })
+            .unwrap()
+        else {
+            panic!("expected the program screen");
+        };
+        if screen.contains("first-reply=") {
+            assert!(
+                screen.contains("first-reply=1b5d373530313b3f"),
+                "{screen:?}"
+            );
+            break;
+        }
+        assert!(Instant::now() < until, "{screen:?}");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// `fibo run`'s report back: a child Agent's finished turn goes into its starter's
 /// input, wrapped, once the starter is idle.
 #[test]

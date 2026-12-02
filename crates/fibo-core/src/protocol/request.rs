@@ -291,6 +291,16 @@ pub enum Request {
         id: String,
         question: String,
     },
+    /// An approval shown on the phone. The host compares the visible subject and menu
+    /// choice on the first attempt. A resend reads its stored outcome first.
+    AnswerShownApproval {
+        id: String,
+        question: String,
+        allow: bool,
+        always: bool,
+        subject: Option<String>,
+        always_label: Option<String>,
+    },
     /// Answers an Agent's 「trust this folder?」, read off the screen before and after the
     /// keys go out; refused when that prompt about `folder` is not what it shows.
     AnswerTrust {
