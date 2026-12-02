@@ -1,6 +1,7 @@
 //! Native control requests and the hook facts they carry.
 use super::*;
 use crate::model::Edit;
+use crate::scheme::{Scheme, TermColors};
 
 /// The few hook payload facts the status rules read. Prompt and reply text stay out.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,10 +119,10 @@ pub enum Request {
         rows: u16,
         /// Hosts before it start every terminal dark.
         #[serde(default)]
-        scheme: crate::terminal::Scheme,
+        scheme: Scheme,
         /// A user's theme; hosts before it read `scheme`, the nearest built-in.
         #[serde(default)]
-        colors: Option<crate::terminal::TermColors>,
+        colors: Option<TermColors>,
         /// The Agent `argv` starts and with what: kept as evidence of the conversation it
         /// runs (`Workspace::agent_starts`). Hosts before it ignore it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -161,10 +162,10 @@ pub enum Request {
         cell_height: u32,
     },
     /// The window switched between light and dark: repaint this terminal's defaults.
-    Scheme(crate::terminal::Scheme),
+    Scheme(Scheme),
     /// The same for a user's theme. Sent only to a host of this build: one before it
     /// would drop the connection on a request it cannot read.
-    Colors(crate::terminal::TermColors),
+    Colors(TermColors),
     /// Cmd+K: drop scrollback and the rows above the cursor (no-op in the alternate screen).
     ClearHistory,
     /// The request, its workspace reply as a `WorkspaceDelta` against the stamp given.
