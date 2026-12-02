@@ -13,7 +13,7 @@ import { UNSURE } from '@/remote/named';
 import { useAsk } from '@/remote/useAsk';
 import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
-import { type ChatDraft, chatDraft, chatDraftKey, keepChatDraft } from '@/store/chatDraft';
+import { chatDraftKey } from '@/store/chatDraft';
 import { drop, enqueue, retry, useOutbox } from '@/store/outbox';
 import { type Pending, addPending, retireLogged, updatePending, usePending } from '@/store/pending';
 import { rememberSent, useSentPictures } from '@/store/sentPictures';
@@ -95,10 +95,6 @@ export default function Chat() {
   const displayedSession = session && card?.session === session && !fromCache ? session : null;
   const displayedTurn = card?.turn ?? '';
   const scopedControls = supports(m, 'agentcontrol');
-  const keepDraft = useCallback(
-    (d: ChatDraft) => keepChatDraft(machine, terminal, draftSession, d),
-    [machine, terminal, draftSession],
-  );
   // What asks you in another conversation: said here, or it waits until you go back home.
   const elsewhere = useMemo(() => asksElsewhereLine(asksElsewhere(machines, machine, terminal)), [machines, machine, terminal]);
   const [term, setTerm] = useState(false);
@@ -305,7 +301,7 @@ export default function Chat() {
         setError('');
         return true;
       } catch {
-        setError(tr('未能保存待发送消息，文字还留在输入框里，请重试'));
+        setError(tr('未能保存待发送消息，草稿已保留，请重试'));
         return false;
       }
     }
@@ -602,8 +598,7 @@ export default function Chat() {
         <Composer
           // Its own box per conversation: a link to another one must not bring these words along.
           key={chatDraftKey(machine, terminal, draftSession)}
-          kept={chatDraft(machine, terminal, draftSession)}
-          onKeep={keepDraft}
+          draftTarget={{ machine, terminal, session: draftSession }}
           agent={agent}
           model={card?.model}
           permission={card?.permission}

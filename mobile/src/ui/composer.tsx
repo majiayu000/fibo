@@ -22,7 +22,7 @@ import { useTheme } from './theme';
 import { tr } from '../i18n';
 import { remembered } from '../store/kv';
 import type { AgentControls } from '../remote/hub';
-import type { ChatDraft } from '../store/chatDraft';
+import { type ChatDraft, type ChatDraftTarget, type UpdateChatDraft, EMPTY_DRAFT, keepChatDraft, sendDraft, takeSavedDraft, useChatDraft } from '../store/chatDraft';
 
 /** Talking or typing, the same in every box: the one picked last. */
 const mode = remembered('composer.mode', { talk: false });
@@ -47,6 +47,7 @@ export function Composer({
   onError,
   kept,
   onKeep,
+  draftTarget,
   onTranscribe,
   placeholder,
   sendsEmpty,
@@ -74,7 +75,8 @@ export function Composer({
   onError?: (why: string) => void;
   onStop: () => void;
   onUseSuggestion?: () => void;
-  /** What this conversation's box held last time, read once; `onKeep` hears every change to it. */
+  /** A chat uses the shared draft, while a new session starts with `kept`. */
+  draftTarget?: ChatDraftTarget;
   kept?: ChatDraft;
   onKeep?: (draft: ChatDraft) => void;
   /** The computer turns a recording into text, for a phone without its own recognizer. */
@@ -88,12 +90,23 @@ export function Composer({
 }) {
   const t = useTheme();
   const bottom = useBottomOverKeyboard();
-  const [draft, setDraft] = useState(kept?.text ?? '');
-  const [pictures, setPictures] = useState<Picture[]>(kept?.pictures ?? []);
-  // The box goes with the screen; what is written in it must not.
-  useEffect(() => {
-    onKeep?.({ text: draft, pictures });
-  }, [draft, pictures, onKeep]);
+  const [local, setLocal] = useState(kept ?? EMPTY_DRAFT);
+  const latestLocal = useRef(local);
+  const shared = useChatDraft(draftTarget);
+  const { text: draft, pictures, saved } = draftTarget ? shared : local;
+  const update: UpdateChatDraft = (edit) => {
+    if (draftTarget) {
+      keepChatDraft(draftTarget.machine, draftTarget.terminal, draftTarget.session, edit);
+    } else {
+      const next = edit(latestLocal.current);
+      latestLocal.current = next;
+      setLocal(next);
+      onKeep?.(next);
+    }
+  };
+  const setDraft = (text: string) => update((current) => ({ ...current, text }));
+  const setPictures = (edit: (pictures: Picture[]) => Picture[]) =>
+    update((current) => ({ ...current, pictures: edit(current.pictures) }));
   const [choosing, setChoosing] = useState(false);
   const [picking, setPicking] = useState(false);
   const input = useRef<ComponentRef<typeof TextInput>>(null);
@@ -119,15 +132,10 @@ export function Composer({
     setJustSent(true);
     clearTimeout(sentTimer.current);
     sentTimer.current = setTimeout(() => setJustSent(false), STOP_AFTER_SEND_MS);
-    setDraft('');
-    setPictures([]);
     try {
-      if (!(await onSend(text.trim(), with_, how))) {
-        setDraft(text);
-        setPictures(with_);
-        // Left while it was on its way: this box is gone, the words are back for the next one.
-        onKeep?.({ text, pictures: with_ });
-      }
+      await sendDraft(update, { text, pictures: with_ }, () => onSend(text.trim(), with_, how));
+    } catch (error) {
+      onError?.((error as Error).message);
     } finally {
       sending.current = false;
     }
@@ -162,6 +170,16 @@ export function Composer({
     <View style={[s.card, { borderColor: t.line, backgroundColor: t.card, marginBottom: bottom + 8, shadowColor: '#000' }, hold.shown && s.under]}>
       {hold.shown && <VoiceGlow hold={hold} dictation={dictation} letGo={tr('松手发送，上移取消')} style={{ left: -13, right: -13, bottom: -(bottom + 9) }} />}
       <View style={[s.body, hold.shown && { opacity: 0 }]}>
+      {!!saved?.length && (
+        <Pressable
+          accessibilityRole="button"
+          disabled={picking}
+          onPress={() => update(takeSavedDraft)}
+          style={({ pressed }) => [s.suggestion, { backgroundColor: t.well, opacity: picking ? 0.35 : pressed ? 0.6 : 1 }]}
+        >
+          <Text style={{ color: t.text, fontSize: 13 }}>{tr('取回保留的草稿（{n}）', { n: saved.length })}</Text>
+        </Pressable>
+      )}
       {!!suggestion && !draft && (
         <Pressable
           accessibilityRole="button"

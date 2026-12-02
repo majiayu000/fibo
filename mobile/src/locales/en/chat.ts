@@ -73,6 +73,7 @@ export const chat: Record<string, Entry> = {
   建议: 'Suggestion',
   '第 {n} 张图片': 'Image {n}',
   '去掉第 {n} 张图片': 'Remove image {n}',
+  '取回保留的草稿（{n}）': 'Open a saved draft ({n})',
   '电脑没连上，写的话会在重连后发送': 'Computer not connected. What you write sends after reconnecting',
   '回复，或者让它接着做…': 'Reply, or tell it to keep going…',
   '给 Agent 发消息': 'Message the Agent',
@@ -195,7 +196,7 @@ export const chat: Record<string, Entry> = {
   这个终端已经关了: 'This terminal is closed',
   '这台手机的权限是「只看」，不能发消息': 'This phone is View only and can’t send messages',
   '这台手机的权限是「能答审批」，不能发消息': 'This phone can approve but can’t send messages',
-  '未能保存待发送消息，文字还留在输入框里，请重试': "Couldn't save the message to send later. Your words are still in the box; try again.",
+  '未能保存待发送消息，草稿已保留，请重试': "Couldn't save the message to send later. Your draft was kept. Try again.",
   '未能保存重试状态，请重试': "Couldn't save the retry. Try again.",
   '未能删除待发送消息，请重试': "Couldn't delete the unsent message. Try again.",
   '未能保存待发送消息的状态，已暂停自动重试。请重启 Fibo 后再试；原消息编号会保留，避免重复执行。':
