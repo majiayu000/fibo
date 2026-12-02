@@ -54,7 +54,7 @@ impl Store {
     ) -> io::Result<(Self, Workspace)> {
         let store = Self::begin_startup(root)?;
         crate::log_index::Index::create_schema(store.startup_connection())?;
-        let workspace = store.prepare_keeping(kept)?;
+        let workspace = store.prepare_keeping_at(kept, None)?;
         store.finish_startup()?;
         Ok((store, workspace))
     }
@@ -174,7 +174,16 @@ impl Store {
         &self,
         kept: &std::collections::HashSet<String>,
     ) -> io::Result<Workspace> {
-        let mut workspace = self.load()?;
+        let cutoff = fibo_core::content::now().saturating_sub(fibo_core::retention::KEEP_FOR - 1);
+        self.prepare_keeping_at(kept, Some(i64::try_from(cutoff).map_err(db_error)?))
+    }
+
+    fn prepare_keeping_at(
+        &self,
+        kept: &std::collections::HashSet<String>,
+        cutoff: Option<i64>,
+    ) -> io::Result<Workspace> {
+        let mut workspace = self.load(kept, cutoff)?;
         let before = workspace.clone();
         // Names pinned on tabs before a name had one owner move onto their conversation.
         workspace.adopt_tab_names();
@@ -220,7 +229,11 @@ impl Store {
             .map_err(db_error)?
             .flatten())
     }
-    fn load(&self) -> io::Result<Workspace> {
+    fn load(
+        &self,
+        kept: &std::collections::HashSet<String>,
+        cutoff: Option<i64>,
+    ) -> io::Result<Workspace> {
         let mut w = Workspace {
             revision: u64::try_from(
                 self.0
@@ -420,37 +433,10 @@ impl Store {
         for row in rows {
             w.tabs.push(row.map_err(db_error)?);
         }
-        let mut statement = self
-            .0
-            .prepare(&format!("{} ORDER BY rowid", archive::TERMINALS))
-            .map_err(db_error)?;
-        let mut rows = statement.query([]).map_err(db_error)?;
-        while let Some(r) = rows.next().map_err(db_error)? {
-            w.terminals.push(archive::terminal(r)?);
-        }
         for tab in &mut w.tabs {
             tab.layout = load_layout(&self.0, &tab.id, "")?;
         }
-        let mut statement = self
-            .0
-            .prepare(&format!("{} ORDER BY a.rowid", archive::SESSIONS))
-            .map_err(db_error)?;
-        let mut rows = statement.query([]).map_err(db_error)?;
-        while let Some(r) = rows.next().map_err(db_error)? {
-            w.agent_sessions.push(archive::session(r)?);
-        }
-        // A table of its own, so a daemon from before naming still writes agent_sessions.
-        let mut statement = self
-            .0
-            .prepare("SELECT session_id,name FROM session_names")
-            .map_err(db_error)?;
-        let mut rows = statement.query([]).map_err(db_error)?;
-        while let Some(r) = rows.next().map_err(db_error)? {
-            let id: String = r.get(0).map_err(db_error)?;
-            if let Some(s) = w.agent_sessions.iter_mut().find(|s| s.id == id) {
-                s.name = r.get(1).map_err(db_error)?;
-            }
-        }
+        self.load_working_rows(&mut w, kept, cutoff)?;
         starts::load(&self.0, &mut w)?;
         Ok(w)
     }
