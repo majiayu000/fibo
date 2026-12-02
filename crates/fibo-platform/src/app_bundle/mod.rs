@@ -69,6 +69,12 @@ pub fn same_owner(a: &Path, b: &Path) -> std::io::Result<bool> {
     imp::same_owner(a, b)
 }
 
+/// Atomically exchanges two bundle directory entries on the same macOS volume.
+#[cfg(target_os = "macos")]
+pub fn exchange(installed: &Path, staged: &Path) -> std::io::Result<()> {
+    imp::exchange(installed, staged)
+}
+
 /// Where Homebrew keeps its casks, most likely first.
 pub fn homebrew_prefixes() -> Vec<PathBuf> {
     imp::homebrew_prefixes()

@@ -100,6 +100,29 @@ pub fn same_owner(a: &Path, b: &Path) -> std::io::Result<bool> {
     Ok(std::fs::metadata(a)?.uid() == std::fs::metadata(b)?.uid())
 }
 
+pub fn exchange(installed: &Path, staged: &Path) -> std::io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let installed = CString::new(installed.as_os_str().as_bytes())?;
+    let staged = CString::new(staged.as_os_str().as_bytes())?;
+    // SAFETY: both paths are NUL-terminated and live for the call.
+    let swapped = unsafe {
+        libc::renameatx_np(
+            libc::AT_FDCWD,
+            installed.as_ptr(),
+            libc::AT_FDCWD,
+            staged.as_ptr(),
+            libc::RENAME_SWAP,
+        )
+    };
+    if swapped == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 pub fn homebrew_prefixes() -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = std::env::var_os("HOMEBREW_PREFIX")
         .map(PathBuf::from)
