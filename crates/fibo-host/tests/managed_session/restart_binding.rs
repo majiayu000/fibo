@@ -102,6 +102,53 @@ fn a_new_host_finds_the_process_of_a_quiet_plain_claude() {
     assert_eq!(bound, [p.id.as_str()]);
 }
 
+#[test]
+fn a_duplicate_resume_does_not_block_codex_after_host_takeover() {
+    let mut p = plain_claude();
+    // The original pane keeps its stored binding even when the CLI list stops naming its PID.
+    fs::write(p.h.root.join("claude-agents"), "#!/bin/sh\nprintf '[]'\n").unwrap();
+    let ready = p.h.root.join("resume-ready");
+    let script = format!(
+        "echo ready > {}; read -r line",
+        shell_quote(&ready.to_string_lossy())
+    );
+    p.h.call(p.h.launch(
+        "duplicate",
+        &format!(
+            "exec {} -c {} fixture --resume {}",
+            shell_quote(&p.h.root.join("claude").to_string_lossy()),
+            shell_quote(&script),
+            p.id
+        ),
+    ))
+    .unwrap();
+    wait_file(&ready);
+
+    let next = take_over(&mut p.h);
+    p.h.child = next;
+    let [codex] = ids();
+    daemon_codex(
+        &p.h,
+        "codex",
+        "project",
+        &[step(
+            "Read the new Codex conversation after takeover",
+            &codex,
+            None,
+        )],
+        "",
+    );
+    wait_for(
+        &p.h,
+        "new Codex log binds despite the duplicate resume",
+        |w| current_is(w, "codex", &codex),
+    );
+    let w = p.h.workspace();
+    assert!(current_is(&w, "plain", &p.id));
+    assert!(w.current_agent("duplicate").is_none());
+    assert_eq!(recognition(&p.h).phase, RecognitionPhase::Healthy);
+}
+
 /// What the list says only finds the process of the pane's conversation. A pane whose
 /// process is listed under another conversation (a nested `claude -p`, a log it handed on)
 /// stays bound as it was, and its process stays unknown.
