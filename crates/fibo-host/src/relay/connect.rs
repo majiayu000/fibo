@@ -603,6 +603,8 @@ fn relay_routes(socket: &Path, paired: &[Device]) -> (Vec<String>, Vec<String>) 
     if !revoked.is_empty() {
         let paired_routes: HashSet<_> = paired.iter().filter_map(Device::route_hash).collect();
         revoked.retain(|route| !paired_routes.contains(route));
+        let older = revoked.len().saturating_sub(wire::MAX_ROUTES);
+        revoked.drain(..older);
     }
     (devices::routes(paired), revoked)
 }

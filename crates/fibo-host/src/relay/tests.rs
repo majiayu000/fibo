@@ -50,17 +50,20 @@ fn ready_routes_exclude_staged_revocations_until_the_device_table_removes_them()
     let (device, _) = devices::add(&socket, "phone", Role::Full).unwrap();
     let route = device.route_hash().unwrap();
     let revoked = socket.with_file_name("remote-routes-revoked");
-    std::fs::write(&revoked, &route).unwrap();
+    let history: Vec<_> = (0..wire::MAX_ROUTES).map(|n| format!("{n:064x}")).collect();
+    let mut prepared = history.clone();
+    prepared.push(route.clone());
+    std::fs::write(&revoked, prepared.join("\n")).unwrap();
 
     let mut paired = Paired::default();
     assert_eq!(
         relay_routes(&socket, paired.load(&socket).unwrap()),
-        (vec![route.clone()], vec![])
+        (vec![route], history)
     );
     devices::remove(&socket, &device.id).unwrap();
     assert_eq!(
         relay_routes(&socket, paired.load(&socket).unwrap()),
-        (vec![], vec![route])
+        (vec![], prepared[1..].to_vec())
     );
     std::fs::remove_dir_all(root).unwrap();
 }

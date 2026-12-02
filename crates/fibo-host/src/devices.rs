@@ -17,7 +17,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub use fibo_remote::role::{acts, Role};
 
 mod lock;
+mod revocation;
 use lock::lock;
+pub use revocation::revoked;
+#[cfg(test)]
+use revocation::revoked_file;
+use revocation::stage_revocations;
 
 /// What a paired device is. A phone speaks the remote protocol; a computer's session is
 /// this machine's own native protocol, the same as `ssh -L` to its socket gives, so only
@@ -119,32 +124,6 @@ pub fn routes(devices: &[Device]) -> Vec<String> {
         .collect();
     all.truncate(wire::MAX_ROUTES);
     all
-}
-
-fn revoked_file(socket: &Path) -> PathBuf {
-    socket.with_file_name("remote-routes-revoked")
-}
-
-/// Stored revoke route hashes, newest last. A record can precede its device-table commit.
-pub fn revoked(socket: &Path) -> Vec<String> {
-    std::fs::read_to_string(revoked_file(socket))
-        .unwrap_or_default()
-        .lines()
-        .filter(|l| wire::is_token_hash(l))
-        .map(str::to_owned)
-        .collect()
-}
-
-/// Prepare the revocation records before saving the device table that commits them.
-fn revocations(socket: &Path, gone: &[Device]) -> io::Result<Vec<u8>> {
-    let mut list = hashes_for_update(&revoked_file(socket))?;
-    for route in gone.iter().filter_map(Device::route_hash) {
-        if !list.contains(&route) {
-            list.push(route);
-        }
-    }
-    let start = list.len().saturating_sub(wire::MAX_ROUTES);
-    Ok(list[start..].join("\n").into_bytes())
 }
 
 /// These lists are line-based, unlike the JSON device file. An invalid line is not empty.
@@ -347,8 +326,7 @@ pub fn remove(socket: &Path, needle: &str) -> io::Result<Device> {
     let _held = lock(socket)?;
     let mut devices = load_for_update(socket)?;
     let gone = devices.remove(find(&devices, needle)?);
-    let revoked = revocations(socket, std::slice::from_ref(&gone))?;
-    write_private(&revoked_file(socket), &revoked)?;
+    stage_revocations(socket, &devices, std::slice::from_ref(&gone))?;
     save(socket, &devices)?;
     Ok(gone)
 }
@@ -378,8 +356,7 @@ pub fn kick(socket: &Path, needle: &str) -> io::Result<Device> {
 pub fn clear(socket: &Path) -> io::Result<()> {
     let _held = lock(socket)?;
     let gone = load_for_update(socket)?;
-    let revoked = revocations(socket, &gone)?;
-    write_private(&revoked_file(socket), &revoked)?;
+    stage_revocations(socket, &[], &gone)?;
     save(socket, &[])
 }
 
