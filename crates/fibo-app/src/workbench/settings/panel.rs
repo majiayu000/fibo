@@ -240,14 +240,7 @@ impl Workbench {
     }
     pub(in crate::workbench) fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.settings = None;
-        if let Some(view) = self.hosted_view() {
-            view.update(cx, |shown, cx| {
-                shown.nav.pending_focus = true;
-                cx.notify();
-            });
-        } else {
-            self.nav.pending_focus = true;
-        }
+        self.restore_shown_focus(cx);
         cx.notify();
     }
     /// Opens settings on one page, as the sidebar's 「提醒」 does for notifications.

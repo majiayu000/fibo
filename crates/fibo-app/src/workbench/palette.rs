@@ -531,7 +531,7 @@ impl Workbench {
     }
     pub(super) fn close_search(&mut self, cx: &mut Context<Self>) {
         self.search.hide();
-        self.nav.pending_focus = true;
+        self.restore_shown_focus(cx);
         cx.notify();
     }
 }

@@ -91,6 +91,17 @@ impl Workbench {
             .find(|(h, _)| h == host)
             .map(|(_, v)| v.clone())
     }
+    /// Restore focus after a window layer closes over the currently shown workbench.
+    pub(super) fn restore_shown_focus(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.hosted_view() {
+            view.update(cx, |shown, cx| {
+                shown.nav.pending_focus = true;
+                cx.notify();
+            });
+        } else {
+            self.nav.pending_focus = true;
+        }
+    }
     /// `host`'s own workbench in this window's place, at `go`; reached the first time.
     pub(super) fn show_host(
         &mut self,
