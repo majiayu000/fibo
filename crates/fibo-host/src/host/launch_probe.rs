@@ -141,11 +141,19 @@ pub(super) fn cli_exited(host: &mut Host, pid: u32) -> io::Result<()> {
     let Some(terminal) = host.started_clis.remove(&pid) else {
         return Ok(());
     };
-    if !waiting(host, &terminal) || host.started_clis.values().any(|t| *t == terminal) {
+    if host.started_clis.values().any(|t| *t == terminal) {
+        return Ok(());
+    }
+    finish_waiting(host, &terminal)
+}
+
+/// The shell's launch exit also covers a CLI that failed before process observation.
+pub(super) fn finish_waiting(host: &mut Host, terminal: &str) -> io::Result<()> {
+    if !waiting(host, terminal) {
         return Ok(());
     }
     let mut next = host.workspace.clone();
-    next.agent_starts.remove(&terminal);
+    next.agent_starts.remove(terminal);
     host.commit(next)
 }
 
