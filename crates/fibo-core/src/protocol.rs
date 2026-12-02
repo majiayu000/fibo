@@ -5,7 +5,7 @@ mod frame;
 mod input;
 mod request;
 pub use frame::*;
-pub use input::{TrustPrompt, TurnInput, UpdatePrompt};
+pub use input::{AgentControl, ControlTarget, TrustPrompt, TurnInput, UpdatePrompt};
 pub use request::{HookFacts, HookShell, Request};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

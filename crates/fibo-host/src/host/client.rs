@@ -2,6 +2,7 @@
 //! newer host.
 use super::*;
 use fibo_platform::local;
+mod agent_control;
 mod edit;
 mod hook;
 mod last_dir;
@@ -387,7 +388,10 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Text(text))
         }
         Request::InputSuggestion { id } => suggestion::read(shared, &id),
-        Request::Modes(ask) => modes::run(shared, ask),
+        Request::Modes(ask) => modes::run(shared, ask, None),
+        Request::ControlAgent { id, target, action } => {
+            agent_control::run(shared, id, target, action)
+        }
         Request::AssociateScreen { id } => super::screen_match::associate_pane(shared, &id),
         Request::HandingOver { id, start } => {
             super::launch_probe::handing_over(shared, &id, start).map(|()| Reply::Ok)
@@ -445,10 +449,10 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Ok)
         }
         Request::Interrupt { id } => {
-            interrupt(shared, &id)?;
+            interrupt(shared, &id, None)?;
             Ok(Reply::Ok)
         }
-        Request::AwaitInterrupt { id } => stop::await_interrupt(shared, &id),
+        Request::AwaitInterrupt { id } => stop::await_interrupt(shared, &id, None),
         Request::RemoteConfigure {
             enabled,
             relay,

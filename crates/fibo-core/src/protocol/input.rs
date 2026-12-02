@@ -9,6 +9,26 @@ pub struct TurnInput {
     pub steer: bool,
 }
 
+/// The session and turn the client saw. An empty turn names a session before its first turn.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ControlTarget {
+    pub session: String,
+    pub turn: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum AgentControl {
+    Interrupt,
+    AwaitInterrupt,
+    SendNow,
+    ModeOptions(crate::modes::ModeKind),
+    SetMode {
+        kind: crate::modes::ModeKind,
+        choice: String,
+        allow_full: bool,
+    },
+}
+
 /// An Agent asking to be trusted with a folder before it does anything.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustPrompt {

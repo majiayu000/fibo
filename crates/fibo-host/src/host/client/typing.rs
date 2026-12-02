@@ -16,6 +16,7 @@ pub(in crate::host) fn send_text(
         text,
         submit.then_some(b"\r".as_slice()),
         session,
+        None,
     )
 }
 
@@ -48,7 +49,52 @@ pub(in crate::host) fn send_turn(
         text,
         Some(if steer { keys.steer } else { keys.queue }),
         session,
+        None,
     )
+}
+
+pub(super) fn paste_for(
+    shared: &Shared,
+    id: &str,
+    text: &str,
+    target: Option<&ControlTarget>,
+) -> io::Result<()> {
+    send_message(shared, id, text, None, None, target)
+}
+
+pub(super) fn send_queued_turn(
+    shared: &Shared,
+    id: &str,
+    target: &ControlTarget,
+) -> io::Result<()> {
+    let (input, key) = {
+        let host = lock(shared)?;
+        let session = agent_control::session(&host.workspace, id, target)?;
+        let state = fibo_core::status::of(&host.workspace, session, fibo_core::content::now());
+        if state.phase() != fibo_core::status::Phase::Working {
+            return Err(io::Error::other(t!(
+                "这一轮已经结束，排队的消息没有立刻发送"
+            )));
+        }
+        let key = crate::agent_adapter(session.runtime)
+            .turn_keys()
+            .filter(|keys| keys.send_now)
+            .ok_or_else(|| io::Error::other(t!("这个 Agent 要等手头这一步做完才会读排队的消息")))?
+            .steer;
+        let terminal = host
+            .terminals
+            .get(id)
+            .ok_or_else(|| io::Error::other("terminal not found"))?;
+        let mut live = lock(terminal)?;
+        if live.exited {
+            return Err(io::Error::other("terminal has exited"));
+        }
+        message_allowed(&host, &live, id).map_err(|e| io::Error::other(NotTyped(e.to_string())))?;
+        live.input_at = Some(Instant::now());
+        (live.input.clone(), key)
+    };
+    agent_control::write(shared, &input, id, Some(target), key, true)?;
+    typed_control(shared, id, key.contains(&b'\r'), Some(target))
 }
 
 fn send_message(
@@ -57,6 +103,7 @@ fn send_message(
     text: &str,
     submit: Option<&[u8]>,
     session: Option<&str>,
+    target: Option<&ControlTarget>,
 ) -> io::Result<()> {
     if text.contains('\x1b') {
         return Err(io::Error::other(t!("文本包含终端控制字符")));
@@ -66,6 +113,9 @@ fn send_message(
     }
     let host = lock(shared)?;
     check_session(&host.workspace, id, session)?;
+    if let Some(target) = target {
+        agent_control::session(&host.workspace, id, target)?;
+    }
     let terminal = host
         .terminals
         .get(id)
@@ -99,10 +149,10 @@ fn send_message(
     drop(host);
     // With no lock held: a program busy printing reads this only once its output is taken.
     if let Some((input, bytes)) = typing {
-        input.write(bytes)?;
+        agent_control::write(shared, &input, id, target, bytes, false)?;
     }
     // Same as typing in the app: the prompt on screen is no longer waiting on the user.
-    lock(shared)?.answer_screen_wait(id)?;
+    typed_control(shared, id, false, target)?;
     let Some(submit) = submit else {
         return Ok(());
     };
@@ -136,7 +186,7 @@ impl std::error::Error for NotTyped {}
 /// Inspect the current screen under the same locks used to write the message.
 /// The second call catches an approval appearing while the paste is being handled.
 fn message_allowed(host: &Host, live: &live::Live, id: &str) -> io::Result<()> {
-    use crate::screen_lines::{open_menu_at_bottom, OpenMenu};
+    use crate::screen_lines::{OpenMenu, open_menu_at_bottom};
     let tail = live.vt.tail_text(usize::from(live.rows))?;
     // An open menu counts even when no rule read its question: a narrow pane once wrapped
     // Codex's question, and the message's Enter approved a command (11-17 walk).
@@ -215,14 +265,28 @@ pub(in crate::host) fn key_bytes(key: &str, application_cursor: bool) -> io::Res
     })
 }
 pub(in crate::host) fn send_keys(shared: &Shared, id: &str, keys: &[String]) -> io::Result<()> {
+    send_keys_for(shared, id, keys, None)
+}
+
+pub(super) fn send_keys_for(
+    shared: &Shared,
+    id: &str,
+    keys: &[String],
+    target: Option<&ControlTarget>,
+) -> io::Result<()> {
     if keys.is_empty() || keys.len() > 64 {
         return Err(io::Error::other(t!("一次发 1 到 64 个按键")));
     }
-    let terminal = lock(shared)?
-        .terminals
-        .get(id)
-        .cloned()
-        .ok_or_else(|| io::Error::other("terminal not found"))?;
+    let terminal = {
+        let host = lock(shared)?;
+        if let Some(target) = target {
+            agent_control::session(&host.workspace, id, target)?;
+        }
+        host.terminals
+            .get(id)
+            .cloned()
+            .ok_or_else(|| io::Error::other("terminal not found"))?
+    };
     let (input, bytes) = {
         let mut live = lock(&terminal)?;
         if live.exited {
@@ -242,8 +306,8 @@ pub(in crate::host) fn send_keys(shared: &Shared, id: &str, keys: &[String]) -> 
         live.input_at = Some(Instant::now());
         (live.input.clone(), bytes)
     };
-    input.write(bytes)?;
-    typed(shared, id, keys.iter().any(|k| k == "enter"))
+    agent_control::write(shared, &input, id, target, bytes, false)?;
+    typed_control(shared, id, keys.iter().any(|k| k == "enter"), target)
 }
 /// Raw input from another desktop's pane, written as it came.
 pub(in crate::host) fn type_input(shared: &Shared, id: &str, bytes: &[u8]) -> io::Result<()> {
@@ -330,10 +394,18 @@ pub(in crate::host) fn answer_trust(
 /// key goes out under: Enter only with the cursor on 「Cancel task」, since its other
 /// options leave the task running or quit the Agent.
 const PRESS_GAP_MS: u64 = 150;
-pub(in crate::host) fn interrupt(shared: &Shared, id: &str) -> io::Result<()> {
+pub(super) fn interrupt(
+    shared: &Shared,
+    id: &str,
+    target: Option<&ControlTarget>,
+) -> io::Result<()> {
     let w = lock(shared)?.snapshot();
-    let session =
-        (w.current_agent(id)).ok_or_else(|| io::Error::other(t!("这个终端里没有 Agent 对话")))?;
+    let session = match target {
+        Some(target) => agent_control::session(&w, id, target)?,
+        None => w
+            .current_agent(id)
+            .ok_or_else(|| io::Error::other(t!("这个终端里没有 Agent 对话")))?,
+    };
     let state = fibo_core::status::of(&w, session, fibo_core::content::now());
     if state.phase() != fibo_core::status::Phase::Working {
         return Err(io::Error::other(t!(
@@ -370,22 +442,37 @@ pub(in crate::host) fn interrupt(shared: &Shared, id: &str) -> io::Result<()> {
         live.input_at = Some(Instant::now());
         let input = live.input.clone();
         drop(live);
-        input.write(bytes)?;
+        agent_control::write(shared, &input, id, target, bytes, true)?;
         input
     };
     // Apart, or a CLI reads them as one Alt-Esc; the lock stays free for its output.
     for _ in 1..presses {
         thread::sleep(Duration::from_millis(PRESS_GAP_MS));
         if !lock(&terminal)?.exited {
-            input.write(key)?;
+            agent_control::write(shared, &input, id, target, key, false)?;
         }
     }
-    typed(shared, id, false)
+    typed_control(shared, id, false, target)
 }
 /// Same as typing in the app: the prompt on screen is no longer waiting on the user, and
 /// Enter submits.
 fn typed(shared: &Shared, id: &str, entered: bool) -> io::Result<()> {
-    lock(shared)?.answer_screen_wait(id)?;
+    typed_control(shared, id, entered, None)
+}
+
+fn typed_control(
+    shared: &Shared,
+    id: &str,
+    entered: bool,
+    target: Option<&ControlTarget>,
+) -> io::Result<()> {
+    {
+        let mut host = lock(shared)?;
+        if let Some(target) = target {
+            agent_control::session(&host.workspace, id, target)?;
+        }
+        host.answer_screen_wait(id)?;
+    }
     if entered {
         record_submission(shared, id)?;
     }

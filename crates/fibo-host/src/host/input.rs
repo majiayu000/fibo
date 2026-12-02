@@ -6,18 +6,20 @@
 //! after five seconds, with a paste cut in the middle. Here one thread per terminal types, in
 //! the order asked, and whoever asked waits with no lock held.
 use std::io;
-use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::Instant;
 
 use super::lock;
 use fibo_platform::terminal as term;
 
 type Done = mpsc::SyncSender<io::Result<()>>;
+type Check = Box<dyn FnOnce() -> io::Result<()> + Send>;
 
 struct Write {
     bytes: Vec<u8>,
     pointer: bool,
     done: Option<Done>,
+    check: Option<Check>,
 }
 
 const REPLY_BUDGET: usize = 64 * 1024;
@@ -87,14 +89,18 @@ impl Input {
                     bytes,
                     pointer,
                     done,
+                    check,
                 } in rx
                 {
                     let reply_bytes = if done.is_none() { bytes.len() } else { 0 };
-                    let result = if pointer {
-                        write_pointer(&mut writer, &bytes)
-                    } else {
-                        writer.write(&bytes)
-                    };
+                    // Check only when this write reaches the PTY, after any queued input.
+                    let result = check.map_or(Ok(()), |check| check()).and_then(|()| {
+                        if pointer {
+                            write_pointer(&mut writer, &bytes)
+                        } else {
+                            writer.write(&bytes)
+                        }
+                    });
                     match done {
                         Some(done) => {
                             let _ = done.send(result);
@@ -116,19 +122,28 @@ impl Input {
     /// Types `bytes` and waits until all were taken or the write gave up. Hold no terminal
     /// or host lock while calling this: the wait can be as long as the program takes to read.
     pub(super) fn write(&self, bytes: impl Into<Vec<u8>>) -> io::Result<()> {
-        self.send(bytes.into(), false)
+        self.send(bytes.into(), false, None)
     }
 
     pub(super) fn write_pointer(&self, bytes: Vec<u8>) -> io::Result<()> {
-        self.send(bytes, true)
+        self.send(bytes, true, None)
     }
 
-    fn send(&self, bytes: Vec<u8>, pointer: bool) -> io::Result<()> {
+    pub(super) fn write_checked(
+        &self,
+        bytes: impl Into<Vec<u8>>,
+        check: impl FnOnce() -> io::Result<()> + Send + 'static,
+    ) -> io::Result<()> {
+        self.send(bytes.into(), false, Some(Box::new(check)))
+    }
+
+    fn send(&self, bytes: Vec<u8>, pointer: bool, check: Option<Check>) -> io::Result<()> {
         let (done, wait) = mpsc::sync_channel(1);
         self.enqueue(Write {
             bytes,
             pointer,
             done: Some(done),
+            check,
         })?;
         wait.recv().map_err(|_| closed())?
     }
@@ -141,6 +156,7 @@ impl Input {
                 bytes,
                 pointer: false,
                 done: None,
+                check: None,
             });
         }
     }
@@ -232,6 +248,7 @@ mod tests {
                 bytes: vec![2],
                 pointer: true,
                 done: Some(done),
+                check: None,
             })
             .unwrap();
         let pointer = rx.try_recv().unwrap();
@@ -259,6 +276,7 @@ mod tests {
                 bytes: vec![2],
                 pointer: false,
                 done: Some(done),
+                check: None,
             })
             .unwrap_err();
         assert_eq!(rejected.kind(), io::ErrorKind::WouldBlock);

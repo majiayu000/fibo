@@ -38,16 +38,30 @@ pub(super) fn send(
     ok_reply(rpc(socket, &named(client, request, input))?)
 }
 
-/// Sends what the Agent has queued now, without waiting for the step at hand: its steer key
-/// with nothing typed. On Claude Code 2.1 the queue says `ctrl+enter to send now`, and that
-/// key on an empty box sends every queued message at once (measured 2026-11-09).
+/// A complete scope is mandatory for controls. Stop and send-now require a known turn;
+/// mode menus also work in a bound session that has not started a turn yet.
+pub(super) fn target(request: &Value, known_turn: bool) -> io::Result<ControlTarget> {
+    let session = request["session"].as_str().filter(|s| !s.is_empty());
+    let turn = request["turn"]
+        .as_str()
+        .filter(|turn| !known_turn || !turn.is_empty());
+    match (session, turn) {
+        (Some(session), Some(turn)) => Ok(ControlTarget {
+            session: session.to_owned(),
+            turn: turn.to_owned(),
+        }),
+        _ => Err(io::Error::other(t!(
+            "没有收到对话和轮次，请刷新后再试；旧版手机需要更新"
+        ))),
+    }
+}
+
 pub(super) fn send_now(socket: &Path, request: &Value, client: Option<&str>) -> io::Result<Value> {
-    let input = Request::SendTurn(TurnInput {
-        session: request["session"].as_str().map(str::to_owned),
+    let input = Request::ControlAgent {
         id: text(request, "terminal")?.to_owned(),
-        text: String::new(),
-        steer: true,
-    });
+        target: target(request, true)?,
+        action: AgentControl::SendNow,
+    };
     ok_reply(rpc(socket, &named(client, request, input))?)
 }
 
@@ -55,7 +69,7 @@ pub(super) fn send_now(socket: &Path, request: &Value, client: Option<&str>) -> 
 mod tests {
     use super::*;
     use fibo_core::agent::Agent;
-    use fibo_host::{agent_adapter, TurnKeys};
+    use fibo_host::{TurnKeys, agent_adapter};
     use serde_json::json;
 
     #[test]

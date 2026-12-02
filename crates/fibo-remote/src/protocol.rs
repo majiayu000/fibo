@@ -235,6 +235,16 @@ pub enum Op {
     /// Interrupts the Agent's turn, as the desktop's 中断 does; refused unless it runs.
     Stop {
         terminal: String,
+        session: String,
+        turn: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
+    /// Sends the messages already queued for this Agent, scoped to its current turn.
+    SendNow {
+        terminal: String,
+        session: String,
+        turn: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
@@ -247,6 +257,8 @@ pub enum Op {
     /// error says when it cannot: the Agent is busy, asking something, or no CLI it knows.
     Modes {
         terminal: String,
+        session: String,
+        turn: String,
         kind: String,
     },
     /// Picks an option's `key`; replies `{model, permission}`, what the CLI then shows. An
@@ -254,6 +266,8 @@ pub enum Op {
     /// the only way to it.
     SetMode {
         terminal: String,
+        session: String,
+        turn: String,
         kind: String,
         choice: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -335,6 +349,7 @@ impl Op {
             Self::Dirs { .. } => "dirs",
             Self::Mkdir { .. } => "mkdir",
             Self::Stop { .. } => "stop",
+            Self::SendNow { .. } => "sendnow",
             Self::Quota => "quota",
             Self::LastSession { .. } => "lastsession",
             Self::AddSpace { .. } => "addspace",
@@ -519,7 +534,7 @@ pub struct Card {
     /// daemon): `agent` says which, this says so in the user's words. Phase stays `shell`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
-    /// The conversation's current turn, for `outcome`'s `turn`.
+    /// The conversation’s current turn, for settlement and Agent controls.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<String>,
     /// How the conversation was settled: open, done, deferred or abandoned.

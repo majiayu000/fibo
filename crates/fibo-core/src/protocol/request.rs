@@ -318,6 +318,12 @@ pub enum Request {
     AwaitInterrupt {
         id: String,
     },
+    /// An Agent action bound to what its client saw, including across its individual keys.
+    ControlAgent {
+        id: String,
+        target: ControlTarget,
+        action: AgentControl,
+    },
     Modes(crate::modes::ModeRequest),
     /// Typing, keys or an approval answer (`SendText`, `SendKeys`, `SendInput`,
     /// `AnswerApproval`, `AnswerAlways`, `AnswerTrust`, `Interrupt`) run

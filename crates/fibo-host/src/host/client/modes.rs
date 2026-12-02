@@ -6,10 +6,14 @@ use crate::agents::modes_drive::{self as drive, Changed, Terminal};
 use fibo_core::modes::{ModeReply, ModeRequest};
 use fibo_core::status;
 
-pub(super) fn run(shared: &Shared, ask: ModeRequest) -> io::Result<Reply> {
+pub(super) fn run(
+    shared: &Shared,
+    ask: ModeRequest,
+    target: Option<&ControlTarget>,
+) -> io::Result<Reply> {
     match ask {
         ModeRequest::Options { id, kind } => {
-            let s = Steps::start(shared, &id)?;
+            let s = Steps::start(shared, &id, target)?;
             let options = drive::options(&s, s.agent, kind)?;
             Ok(Reply::Modes(ModeReply::Options(options)))
         }
@@ -19,7 +23,7 @@ pub(super) fn run(shared: &Shared, ask: ModeRequest) -> io::Result<Reply> {
             choice,
             allow_full,
         } => {
-            let s = Steps::start(shared, &id)?;
+            let s = Steps::start(shared, &id, target)?;
             let changed = drive::set(&s, s.agent, kind, &choice, allow_full)?;
             s.record(changed)
         }
@@ -29,6 +33,7 @@ pub(super) fn run(shared: &Shared, ask: ModeRequest) -> io::Result<Reply> {
 struct Steps<'a> {
     shared: &'a Shared,
     id: &'a str,
+    target: Option<&'a ControlTarget>,
     agent: fibo_core::model::Agent,
 }
 
@@ -43,10 +48,10 @@ impl Terminal for Steps<'_> {
     }
     fn keys(&self, keys: &[&str]) -> io::Result<()> {
         let keys: Vec<String> = keys.iter().map(|k| (*k).to_owned()).collect();
-        send_keys(self.shared, self.id, &keys)
+        send_keys_for(self.shared, self.id, &keys, self.target)
     }
     fn paste(&self, text: &str) -> io::Result<()> {
-        send_text(self.shared, self.id, text, false, None)
+        paste_for(self.shared, self.id, text, self.target)
     }
     fn commands(&self) -> io::Result<Vec<String>> {
         let terminal = self.terminal()?;
@@ -57,11 +62,18 @@ impl Terminal for Steps<'_> {
 
 impl<'a> Steps<'a> {
     /// Says why not when it is working or asks, or no Agent runs here that this can change.
-    fn start(shared: &'a Shared, id: &'a str) -> io::Result<Self> {
+    fn start(
+        shared: &'a Shared,
+        id: &'a str,
+        target: Option<&'a ControlTarget>,
+    ) -> io::Result<Self> {
         let (agent, ok) = {
             let host = lock(shared)?;
             let w = &host.workspace;
-            let session = w.current_agent(id);
+            let session = match target {
+                Some(target) => Some(agent_control::session(w, id, target)?),
+                None => w.current_agent(id),
+            };
             let agent = session
                 .map(|s| s.runtime)
                 .or_else(|| host.recognition.terminal_agents.get(id).copied())
@@ -80,12 +92,20 @@ impl<'a> Steps<'a> {
             return Err(io::Error::other(t!("这个 Agent 还不支持在手机上换")));
         }
         ok.map_err(io::Error::other)?;
-        Ok(Self { shared, id, agent })
+        Ok(Self {
+            shared,
+            id,
+            target,
+            agent,
+        })
     }
 
     fn terminal(&self) -> io::Result<Arc<Mutex<Live>>> {
-        lock(self.shared)?
-            .terminals
+        let host = lock(self.shared)?;
+        if let Some(target) = self.target {
+            agent_control::session(&host.workspace, self.id, target)?;
+        }
+        host.terminals
             .get(self.id)
             .cloned()
             .ok_or_else(|| io::Error::other("terminal not found"))
@@ -100,6 +120,9 @@ impl<'a> Steps<'a> {
             effort,
         } = changed;
         let mut host = lock(self.shared)?;
+        if let Some(target) = self.target {
+            agent_control::session(&host.workspace, self.id, target)?;
+        }
         let w = host.workspace.clone();
         let session = w.current_agent(self.id);
         let content = session.and_then(|s| w.content.get(&s.id));

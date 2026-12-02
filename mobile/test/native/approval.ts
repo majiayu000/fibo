@@ -17,6 +17,8 @@ mock.module('../../src/remote/hub', () => ({
   NOT_YET:'old',
   write: async (_machine:string, op:string, fields:any) => { sent.push({op,fields}); if(op==='answer') await answer?.(); if(op==='send') await send?.(); },
   refresh: async () => { refreshes++; },
+  supports: () => false,
+  remote: () => null,
   getMachine: () => ({status:'online',cards:[{...card,session:changed?'different':'s',approval:refreshes>=clearAfter?'':card.approval}]}),
 }));
 const {approve,deny} = await import('../../src/actions');

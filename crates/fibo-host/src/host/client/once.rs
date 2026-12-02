@@ -21,6 +21,12 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
             | Request::AnswerTrust { .. }
             | Request::Interrupt { .. }
             | Request::Modes(_)
+            | Request::ControlAgent {
+                action: AgentControl::Interrupt
+                    | AgentControl::SendNow
+                    | AgentControl::SetMode { .. },
+                ..
+            }
     ) {
         return Err(io::Error::other(t!(
             "只有打字、按键和回答审批能这样带请求 id；编辑用 Edit 自己的 request"

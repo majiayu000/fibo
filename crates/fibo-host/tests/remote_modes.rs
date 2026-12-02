@@ -5,7 +5,7 @@
 mod common;
 use common::*;
 use fibo_core::model::shell_quote;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 const FAKE: &str = include_str!("remote_modes_fake.py");
@@ -54,13 +54,13 @@ fn labels(o: &Value) -> Vec<String> {
         .collect()
 }
 fn set(r: &mut Remote, id: &str, kind: &str, choice: &str) -> Value {
-    r.ok(json!({ "op": "setmode", "terminal": id, "kind": kind, "choice": choice }))
+    r.ok_control(json!({ "op": "setmode", "terminal": id, "kind": kind, "choice": choice }))
 }
 fn refused(r: &mut Remote, id: &str, kind: &str, choice: &str) -> String {
-    r.error(json!({ "op": "setmode", "terminal": id, "kind": kind, "choice": choice }))
+    r.error_control(json!({ "op": "setmode", "terminal": id, "kind": kind, "choice": choice }))
 }
 fn full(r: &mut Remote, id: &str, choice: &str) -> Value {
-    r.ok(json!({ "op": "setmode", "terminal": id, "kind": "permission", "choice": choice, "allow_full": true }))
+    r.ok_control(json!({ "op": "setmode", "terminal": id, "kind": "permission", "choice": choice, "allow_full": true }))
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn claude_model_comes_from_its_menu_and_changes_for_this_session_only() {
     let h = Host::start();
     let keys = start(&h, "c", "claude", "");
     let mut r = Remote::open(&h, None, &[]);
-    let o = r.ok(json!({ "op": "modes", "terminal": "c", "kind": "model" }));
+    let o = r.ok_control(json!({ "op": "modes", "terminal": "c", "kind": "model" }));
     assert_eq!(
         labels(&o),
         ["Default (recommended)", "Opus 5.5", "Sonnet 5.5"],
@@ -138,7 +138,7 @@ fn nothing_is_pressed_while_it_works_or_asks() {
         let e = refused(&mut r, "c", kind, choice);
         assert!(e.contains("等它停下"), "{e}");
     }
-    let e = r.error(json!({ "op": "modes", "terminal": "c", "kind": "model" }));
+    let e = r.error_control(json!({ "op": "modes", "terminal": "c", "kind": "model" }));
     assert!(e.contains("等它停下"), "{e}");
     assert_eq!(pressed(&keys), "", "not one key");
 
@@ -172,7 +172,7 @@ fn claude_permission_walks_shift_tab_and_reads_the_footer() {
     let keys = start(&h, "c", "claude", "");
     let mut r = Remote::open(&h, None, &[]);
     h.wait_screen("c", "manual mode on");
-    let o = r.ok(json!({ "op": "modes", "terminal": "c", "kind": "permission" }));
+    let o = r.ok_control(json!({ "op": "modes", "terminal": "c", "kind": "permission" }));
     assert_eq!(labels(&o), ["manual", "acceptEdits", "plan", "auto"], "{o}");
     assert!(
         o["note"].as_str().unwrap().contains("--allow-dangerously"),
@@ -195,19 +195,19 @@ fn claude_goes_to_bypass_only_when_asked_and_able() {
     h.wait_screen("n", "manual mode on");
     let e = refused(&mut r, "n", "permission", "bypassPermissions");
     assert!(e.contains("确认"), "{e}");
-    let e = r.error(json!({ "op": "setmode", "terminal": "n", "kind": "permission", "choice": "bypassPermissions", "allow_full": true }));
+    let e = r.error_control(json!({ "op": "setmode", "terminal": "n", "kind": "permission", "choice": "bypassPermissions", "allow_full": true }));
     assert!(e.contains("--allow-dangerously"), "{e}");
     assert_eq!(pressed(&keys), "", "not one key");
 
     let keys = start(&h, "y", "claude", "--allow-dangerously-skip-permissions");
     h.wait_screen("y", "manual mode on");
-    let o = r.ok(json!({ "op": "modes", "terminal": "y", "kind": "permission" }));
+    let o = r.ok_control(json!({ "op": "modes", "terminal": "y", "kind": "permission" }));
     let bypass = (o["options"].as_array().unwrap().iter())
         .find(|x| x["key"] == "bypassPermissions")
         .unwrap();
     assert_eq!(bypass["full"], true);
     for loose in [json!("true"), json!(1), json!(null), json!(false)] {
-        let e = r.error(json!({ "op": "setmode", "terminal": "y", "kind": "permission", "choice": "bypassPermissions", "allow_full": loose }));
+        let e = r.error_control(json!({ "op": "setmode", "terminal": "y", "kind": "permission", "choice": "bypassPermissions", "allow_full": loose }));
         assert!(e.contains("确认"), "{loose}: {e}");
     }
     assert_eq!(pressed(&keys), "");
@@ -257,7 +257,7 @@ fn codex_model_scrolls_its_menu_and_reads_the_footer() {
     let keys = start(&h, "c", "codex", "");
     let mut r = Remote::open(&h, None, &[]);
     h.wait_screen("c", "GPT-6.1-Sol default");
-    let o = r.ok(json!({ "op": "modes", "terminal": "c", "kind": "model" }));
+    let o = r.ok_control(json!({ "op": "modes", "terminal": "c", "kind": "model" }));
     assert_eq!(
         labels(&o).len(),
         4,
@@ -287,7 +287,7 @@ fn codex_full_access_answers_its_question_and_reads_back_what_is_current() {
     let keys = start(&h, "c", "codex", "");
     let mut r = Remote::open(&h, None, &[]);
     h.wait_screen("c", "GPT-6.1-Sol default");
-    let o = r.ok(json!({ "op": "modes", "terminal": "c", "kind": "permission" }));
+    let o = r.ok_control(json!({ "op": "modes", "terminal": "c", "kind": "permission" }));
     assert_eq!(
         labels(&o),
         [
@@ -338,7 +338,7 @@ fn a_question_unlike_the_one_read_gets_no_yes() {
     let keys = start(&h, "c", "codex", "--other-confirm");
     let mut r = Remote::open(&h, None, &[]);
     h.wait_screen("c", "GPT-6.1-Sol default");
-    let e = r.error(json!({ "op": "setmode", "terminal": "c", "kind": "permission", "choice": "Full Access", "allow_full": true }));
+    let e = r.error_control(json!({ "op": "setmode", "terminal": "c", "kind": "permission", "choice": "Full Access", "allow_full": true }));
     assert!(e.contains("没有放行") || e.contains("没见过"), "{e}");
     assert!(!pressed(&keys).contains("FULL-YES"), "{}", pressed(&keys));
 }
@@ -349,11 +349,11 @@ fn other_terminals_and_lesser_devices_cannot() {
     h.launch("s", std::path::Path::new("/tmp"), "exec sleep 60");
     let mut r = Remote::open(&h, None, &[]);
     let e = r.error(json!({ "op": "modes", "terminal": "s", "kind": "model" }));
-    assert!(e.contains("没有 Agent"), "{e}");
+    assert!(e.contains("没有收到对话和轮次"), "{e}");
     let keys = start(&h, "c", "claude", "");
     for role in ["view", "answer"] {
         let mut lesser = Remote::open(&h, Some(role), &[]);
-        let e = lesser.error(json!({ "op": "modes", "terminal": "c", "kind": "model" }));
+        let e = lesser.error_control(json!({ "op": "modes", "terminal": "c", "kind": "model" }));
         assert!(e.contains("不能 modes"), "{e}");
         let e = lesser.error(
             json!({ "op": "setmode", "terminal": "c", "kind": "permission", "choice": "plan" }),
@@ -384,7 +384,7 @@ fn a_resend_of_a_named_change_does_not_press_again() {
     let keys = start(&h, "c", "claude", "");
     let mut r = Remote::open(&h, None, &[]);
     h.wait_screen("c", "manual mode on");
-    let ask = json!({ "op": "setmode", "terminal": "c", "kind": "permission", "choice": "acceptEdits", "request": "m1" });
+    let ask = r.scoped(json!({ "op": "setmode", "terminal": "c", "kind": "permission", "choice": "acceptEdits", "request": "m1" }));
     r.ok(ask.clone());
     let once = pressed(&keys);
     r.ok(ask);
@@ -393,4 +393,29 @@ fn a_resend_of_a_named_change_does_not_press_again() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(pressed(&keys), once);
+}
+
+#[test]
+fn a_mode_chosen_for_another_conversation_or_turn_presses_nothing() {
+    let h = Host::start();
+    let keys = start(&h, "c", "claude", "");
+    let mut r = Remote::open(&h, None, &[]);
+    h.wait_screen("c", "manual mode on");
+    assert!(r.ops().contains(&"agentcontrol".to_owned()));
+    let original = r.scoped(json!({
+        "op": "setmode", "terminal": "c", "kind": "permission", "choice": "plan",
+    }));
+    for field in ["session", "turn"] {
+        let mut old = original.clone();
+        old[field] = "different".into();
+        let error = r.error(old);
+        assert!(error.contains("终端中的对话或轮次已变"), "{error}");
+    }
+    let error = r.error(json!({
+        "op": "setmode", "terminal": "c", "kind": "permission", "choice": "plan",
+    }));
+    assert!(error.contains("旧版手机需要更新"), "{error}");
+    assert_eq!(pressed(&keys), "");
+    let now = r.ok(original);
+    assert_eq!(now["permission"], "只做计划");
 }

@@ -5,6 +5,7 @@ import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, Pressable, Text, View } from 'react-native';
 import { approve, deny, oops } from '@/actions';
+import { type ControlTarget, writeAgentControl } from '@/remote/agentControl';
 import { catchUp } from '@/remote/gap';
 import { mergeChat as merge, readChatPage } from '@/remote/chatHistory';
 import { refresh, remote, speaksV2, supports, useHub, write } from '@/remote/hub';
@@ -48,6 +49,7 @@ import { useSettled } from '@/ui/useHold';
 import { lang, tr } from '@/i18n';
 
 const POLL_MS = 2000;
+type ControlSelection = { machine: string; terminal: string; target: ControlTarget };
 
 /** A message on its way, as its bubble shows it. */
 const pendingText = (p: Pending) => (p.pictures ? `${tr('[{n} 张图片]', { n: p.pictures })} ${p.text}`.trim() : p.text);
@@ -85,6 +87,9 @@ export default function Chat() {
   const pending = usePending(machine, terminal);
   const setPending = useCallback((change: (p: Pending[]) => Pending[]) => updatePending(machine, terminal, change), [machine, terminal]);
   const draftSession = sendTarget(session, online, card?.session);
+  const displayedSession = session && card?.session === session && !fromCache ? session : null;
+  const displayedTurn = card?.turn ?? '';
+  const scopedControls = supports(m, 'agentcontrol');
   const keepDraft = useCallback(
     (d: ChatDraft) => keepChatDraft(machine, terminal, draftSession, d),
     [machine, terminal, draftSession],
@@ -92,14 +97,23 @@ export default function Chat() {
   // What asks you in another conversation: said here, or it waits until you go back home.
   const elsewhere = useMemo(() => asksElsewhereLine(asksElsewhere(machines, machine, terminal)), [machines, machine, terminal]);
   const [term, setTerm] = useState(false);
-  const [queuedOpen, setQueuedOpen] = useState(false);
+  const [queuedOpen, setQueuedOpen] = useState<ControlSelection | null>(null);
   // The box keeps its focus under the sheet, and Android hands it back when the sheet closes:
   // after 「立刻发送」 the keyboard came up on its own (real phone, 2026-11-11). Let go of it first.
   const openQueued = useCallback(() => {
+    if (!scopedControls || !displayedSession || !displayedTurn) return;
     Keyboard.dismiss();
-    setQueuedOpen(true);
-  }, []);
-  const [picking, setPicking] = useState<ModeKind | null>(null);
+    setQueuedOpen({ machine, terminal, target: { session: displayedSession, turn: displayedTurn } });
+  }, [scopedControls, displayedSession, displayedTurn, machine, terminal]);
+  const [picking, setPicking] = useState<(ControlSelection & { kind: ModeKind }) | null>(null);
+  function openMode(kind: ModeKind) {
+    if (!displayedSession) return;
+    if (!scopedControls) {
+      setError(tr('手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本'));
+      return;
+    }
+    setPicking({ machine, terminal, kind, target: { session: displayedSession, turn: displayedTurn } });
+  }
   const generation = useRef<string | null>(null);
   const last = useRef(0);
   /** The text a send was just held back for: sent again, it goes. */
@@ -311,10 +325,12 @@ export default function Chat() {
 
   // Queued messages go to the Agent now, not after the step at hand: its queue goes as one.
   async function sendNow() {
-    setQueuedOpen(false);
+    if (!queuedOpen || queuedOpen.machine !== machine || queuedOpen.terminal !== terminal) return;
+    const queued = new Set(pending.filter((p) => p.how === 'queue'));
+    setQueuedOpen(null);
     try {
-      await write(machine, 'sendnow', { terminal });
-      setPending((p) => p.map((x) => (x.how === 'queue' ? { ...x, now: true } : x)));
+      await writeAgentControl(machine, 'sendnow', { terminal, ...queuedOpen.target });
+      setPending((p) => p.map((x) => (queued.has(x) ? { ...x, now: true } : x)));
       setError('');
     } catch (e) {
       setError(tr('没立刻发出去：{why}', { why: (e as Error).message }));
@@ -336,8 +352,13 @@ export default function Chat() {
   }
 
   async function stop() {
+    if (!displayedSession || !displayedTurn) return;
+    if (!scopedControls) {
+      setError(tr('手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本'));
+      return;
+    }
     try {
-      const done = await write(machine, 'stop', { terminal });
+      const done = await writeAgentControl(machine, 'stop', { terminal, session: displayedSession, turn: displayedTurn });
       setError(done?.closed_background ? tr('这一轮中断了。它后台没结束的命令也一起关了。') : '');
       setTimeout(() => refresh(machine), 300);
     } catch (e) {
@@ -362,7 +383,7 @@ export default function Chat() {
   }, [blocks]);
   const agent = agentName(card);
   const running = online && card?.phase === 'working';
-  const canSendNow = !!running && supports(m, 'sendnow') && sendsNow(card?.controls);
+  const canSendNow = !!running && !!displayedSession && !!displayedTurn && scopedControls && supports(m, 'sendnow') && sendsNow(card?.controls);
   // Only Claude offers one, only between turns with nothing else being asked. The card names
   // the turn, so this does not wait on the messages of a conversation still being read.
   const turnEnded = online && card?.controls?.suggestion && card.phase === 'idle' && !card.trust && supports(m, 'suggestion');
@@ -582,7 +603,7 @@ export default function Chat() {
           permissionFull={card?.permission_full}
           running={!!running}
           controls={card?.controls}
-          canStop={supports(m, 'stop')}
+          canStop={!!displayedSession && !!displayedTurn && supports(m, 'stop')}
           offline={!online}
           suggestion={suggestion}
           onSend={send}
@@ -592,23 +613,24 @@ export default function Chat() {
           onError={setError}
           onStop={() => stop()}
           onUseSuggestion={() => suggestionStats.set(countUse)}
-          onModel={supports(m, 'setmode') ? () => setPicking('model') : undefined}
-          onPermission={supports(m, 'setmode') ? () => setPicking('permission') : undefined}
+          onModel={!!displayedSession && supports(m, 'setmode') ? () => openMode('model') : undefined}
+          onPermission={!!displayedSession && supports(m, 'setmode') ? () => openMode('permission') : undefined}
         />
       )}
-      {queuedOpen && (
+      {queuedOpen?.machine === machine && queuedOpen.terminal === terminal && (
         <QueuedSheet
           texts={pending.filter((p) => p.how === 'queue' && !p.now).map(pendingText)}
           onSendNow={sendNow}
-          onClose={() => setQueuedOpen(false)}
+          onClose={() => setQueuedOpen(null)}
         />
       )}
       <TerminalSheet visible={term} machine={machine} terminal={terminal} onClose={() => setTerm(false)} />
-      {!!picking && <ModeSheet
+      {picking?.machine === machine && picking.terminal === terminal && <ModeSheet
           machine={machine}
           terminal={terminal}
-          kind={picking}
-          effort={picking === 'model' && supports(m, 'effort') && hasEffort(card?.controls)}
+          target={picking.target}
+          kind={picking.kind}
+          effort={picking.kind === 'model' && supports(m, 'effort') && hasEffort(card?.controls)}
           onClose={() => setPicking(null)}
         />}
     </KeyboardSafe>

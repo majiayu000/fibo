@@ -4,6 +4,7 @@
 import { Alert, Platform } from 'react-native';
 import { tr } from './i18n';
 import { type Card, getMachine, NOT_YET, refresh, write } from './remote/hub';
+import { type ControlTarget, controlRemote, writeAgentControl } from './remote/agentControl';
 import { type Outcome, sessionOutcome } from './remote/outcome';
 import { readSettings } from './store/settings';
 import { FULL_CONFIRM, type ModeKind, type ModeOption } from './ui/modes';
@@ -108,11 +109,14 @@ export async function answerUpdate(machine: string, card: Card, update: boolean)
  * shows then. The one that stops asking goes through a second confirmation first, and
  * only then carries `allow_full`, without which the computer refuses it. False: the person said no.
  */
-export async function switchMode(machine: string, terminal: string, kind: ModeKind, option: ModeOption): Promise<boolean> {
+export async function switchMode(machine: string, terminal: string, target: ControlTarget, kind: ModeKind, option: ModeOption): Promise<boolean> {
+  if (!controlRemote(machine)) {
+    throw new Error(tr('手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本'));
+  }
   if (option.full) {
     if (!(await confirm(FULL_CONFIRM.title, FULL_CONFIRM.detail, FULL_CONFIRM.ok, true))) return false;
   }
-  await write(machine, 'setmode', { terminal, kind, choice: option.key, ...(option.full ? { allow_full: true } : {}) });
+  await writeAgentControl(machine, 'setmode', { terminal, ...target, kind, choice: option.key, ...(option.full ? { allow_full: true } : {}) });
   setTimeout(() => refresh(machine), 200);
   return true;
 }

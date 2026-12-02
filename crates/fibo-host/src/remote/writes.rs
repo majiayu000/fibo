@@ -7,7 +7,7 @@ use super::{named, named_id, ok_reply, text};
 use crate::control;
 use fibo_core::{agent::Agent, model::*, protocol::*, status};
 use fibo_platform::shell;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io;
 use std::path::Path;
 
@@ -254,9 +254,19 @@ pub(super) fn space_quiet(
 /// since. A key sent is not a turn stopped: this replies once the host says so.
 pub(super) fn stop(socket: &Path, request: &Value, client: Option<&str>) -> io::Result<Value> {
     let id = text(request, "terminal")?.to_owned();
-    let interrupt = Request::Interrupt { id: id.clone() };
+    let target = super::turn_input::target(request, true)?;
+    let interrupt = Request::ControlAgent {
+        id: id.clone(),
+        target: target.clone(),
+        action: AgentControl::Interrupt,
+    };
     ok_reply(rpc(socket, &named(client, request, interrupt))?)?;
-    match rpc(socket, &Request::AwaitInterrupt { id })? {
+    let await_interrupt = Request::ControlAgent {
+        id,
+        target,
+        action: AgentControl::AwaitInterrupt,
+    };
+    match rpc(socket, &await_interrupt)? {
         Reply::Interrupted { closed_background } => {
             Ok(json!({ "closed_background": closed_background }))
         }

@@ -41,7 +41,7 @@ impl Role {
             // A file's whole text, though only in a conversation's folder: as `diff`'s patches.
             "file" => self == Self::Full,
             // Words `hello` lists to say what an op also takes: each goes with its op.
-            "steer" | "effort" | "openimages" | "transcribe" => self == Self::Full,
+            "steer" | "effort" | "agentcontrol" | "openimages" | "transcribe" => self == Self::Full,
             "toolslast" => true,
             "answer" => self != Self::View,
             "hello" | "ping" | "list" | "cards" | "read" | "chat" | "watch" | "events"
