@@ -116,7 +116,7 @@ impl Workbench {
         match step {
             "board" => self.show_overview(cx),
             "start" => self.start_review(now(), cx),
-            "skip" => self.overview.cleanup_index += 1,
+            "skip" => self.skip_cleanup(),
             "defersave" => {
                 if let Some(form) = &self.tasks.form {
                     form.fields[0].update(cx, |f, _| f.set_text(not_ui!("等周一再看")));

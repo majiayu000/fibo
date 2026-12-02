@@ -90,7 +90,12 @@ impl Workbench {
     /// 逐个清理 over these sessions, in order.
     pub(super) fn start_cleanup(&mut self, queue: Vec<String>, cx: &mut Context<Self>) {
         self.overview.cleanup = queue;
-        self.overview.cleanup_index = 0;
+        self.overview.cleanup_index = cleanup::available_step(
+            &self.workspace,
+            &self.overview.cleanup,
+            0..self.overview.cleanup.len(),
+        )
+        .unwrap_or(self.overview.cleanup.len());
         self.overview.cleanup_results.clear();
         self.overview.cleanup_review = false;
         self.overview.here = None;

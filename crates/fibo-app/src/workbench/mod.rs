@@ -627,17 +627,23 @@ impl Workbench {
         if let Some(id) = self.overview.cleanup.get(self.overview.cleanup_index) {
             let old = self.workspace.agent_sessions.iter().find(|s| &s.id == id);
             let new = w.agent_sessions.iter().find(|s| &s.id == id);
-            if old
-                .zip(new)
-                .is_some_and(|(a, b)| a.outcome != b.outcome && b.outcome != Outcome::Open)
-            {
-                // Remembered per queued session so the steps show what each one became.
-                if let Some(b) = new {
-                    self.overview
-                        .cleanup_results
-                        .insert(id.clone(), b.outcome.clone());
-                }
-                self.overview.cleanup_index += 1;
+            let settled = new.filter(|b| {
+                old.is_some_and(|a| a.outcome != b.outcome && b.outcome != Outcome::Open)
+            });
+            if let Some(b) = settled {
+                // Remember what each queued session became while its card was selected.
+                self.overview
+                    .cleanup_results
+                    .insert(id.clone(), b.outcome.clone());
+            }
+            if new.is_none() || settled.is_some() {
+                let queue = &self.overview.cleanup;
+                self.overview.cleanup_index = cleanup::available_step(
+                    &w,
+                    queue,
+                    self.overview.cleanup_index + 1..queue.len(),
+                )
+                .unwrap_or(queue.len());
             }
         }
         // The host still holds the pre-drag ratio until mouse-up. Keep the local
