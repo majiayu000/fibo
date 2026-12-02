@@ -208,6 +208,7 @@ pub fn serve(
         })
     };
     let mut greeted = false;
+    let mut relay_migration = None;
     // What `hello` named this client, for the ids its writes carry.
     let mut client: Option<String> = None;
     let mut line = Vec::new();
@@ -246,6 +247,7 @@ pub fn serve(
         match op {
             "hello" => {
                 greeted = false;
+                relay_migration = None;
                 if request["version"].as_u64() != Some(u64::from(rp::VERSION)) {
                     fail(t!("手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本").into());
                     continue;
@@ -253,9 +255,10 @@ pub fn serve(
                 client = (request["client"].as_str())
                     .filter(|c| !c.is_empty())
                     .map(str::to_owned);
-                match hello(socket, access.role) {
+                match hello(socket, &access) {
                     Ok(ok) => {
                         greeted = true;
+                        relay_migration = ok.relay_migration.clone();
                         let _ = out.send(json!({ "id": id, "ok": ok }));
                     }
                     Err(e) => fail(t!("记不住本机标识：{e}", e)),
@@ -274,6 +277,28 @@ pub fn serve(
             }
             "ping" => {
                 let _ = out.send(json!({ "id": id, "ok": {} }));
+            }
+            "relaylearned" => {
+                let learned = request["migration"].as_str();
+                let (Some((device, _)), Some(migration)) = (
+                    &access.device,
+                    relay_migration.as_deref().filter(|m| Some(*m) == learned),
+                ) else {
+                    fail("no matching relay migration in this session".into());
+                    continue;
+                };
+                match rpc(
+                    socket,
+                    &Request::RemoteDevice {
+                        device: device.clone(),
+                        change: RemoteChange::RelayLearned(migration.to_owned()),
+                    },
+                ) {
+                    Ok(_) => {
+                        let _ = out.send(json!({ "id": id, "ok": {} }));
+                    }
+                    Err(e) => fail(e.to_string()),
+                }
             }
             // Reads logs for up to seconds: beside the requests, not ahead of an answer.
             "usage" => {
@@ -345,8 +370,14 @@ pub fn serve(
 }
 
 pub(crate) use fibo_host::devices::machine;
-fn hello(socket: &Path, role: Role) -> io::Result<Value> {
-    Ok(json!(rp::Hello {
+fn hello(socket: &Path, access: &Access) -> io::Result<rp::Hello> {
+    let role = access.role;
+    let config = fibo_host::remote_config(socket.parent().unwrap_or(Path::new(".")));
+    let relays = config.advertised_relays();
+    let relay_migration = config
+        .migration
+        .filter(|_| access.device.is_some() && !relays.is_empty());
+    Ok(rp::Hello {
         version: rp::VERSION,
         machine: machine(socket)?,
         ops: OPS
@@ -362,18 +393,12 @@ fn hello(socket: &Path, role: Role) -> io::Result<Value> {
             } else {
                 "linux"
             }
-            .into()
+            .into(),
         ),
         app_version: Some(env!("CARGO_PKG_VERSION").into()),
-        relays: relays(socket),
-    }))
-}
-
-/// The relays phones may dial this machine through, as the host's setting names them.
-fn relays(socket: &Path) -> Vec<String> {
-    let c = fibo_host::remote_config(socket.parent().unwrap_or(Path::new(".")));
-    let all = std::iter::once(c.relay).chain(c.also.into_iter().map(|a| a.relay));
-    all.filter(|r| c.enabled && !r.is_empty()).collect()
+        relays,
+        relay_migration,
+    })
 }
 
 /// A write its client named: it runs once however often it comes (`Request::Once`).

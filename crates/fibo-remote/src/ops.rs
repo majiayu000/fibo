@@ -30,6 +30,7 @@ pub const OPS: &[&str] = &[
     "outcome",
     "close",
     "ping",
+    "relaylearned",
     "diff",
     "dirs",
     "mkdir",

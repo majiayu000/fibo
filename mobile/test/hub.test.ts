@@ -18,10 +18,11 @@ mock.module('react-native', () =>
 );
 let forgetFailure = false;
 const saved: any[] = [];
+let persistRelays = async (link: any) => { saved.push(link); return true; };
 mock.module('../src/store/machines', () => ({
   loadMachines: async () => [],
   saveMachine: async (l: any) => { saved.push(l); },
-  saveMachineRelays: async (l: any) => { saved.push(l); },
+  saveMachineRelays: (link: any) => persistRelays(link),
   forgetMachine: async () => { if (forgetFailure) throw new Error('Keychain delete failed'); },
   machineId: (l: any) => l.machine,
 }));
@@ -33,15 +34,18 @@ const hub = await import('../src/remote/hub');
 /** A connection a fake relay hands out; `end` is its socket closing. */
 let protocolVersion = 2;
 let helloRelays: string[] | undefined;
+let helloMigration: string | undefined;
 class Fake {
   ended: any = null;
   closed = false;
   handlers: ((e: any) => void)[] = [];
   lists = 0;
-  async request(op: string) {
+  learned: string[] = [];
+  async request(op: string, fields?: { migration: string }) {
     if (this.ended) throw new Error('gone');
-    if (op === 'hello') return { version: protocolVersion, role: 'full', ops: ['send'], machine: { name: 'mac' }, os: 'macos', relays: helloRelays };
+    if (op === 'hello') return { version: protocolVersion, role: 'full', ops: ['send'], machine: { name: 'mac' }, os: 'macos', relays: helloRelays, relay_migration: helloMigration };
     if (op === 'list') { this.lists++; return { terminals: [], spaces: [] }; }
+    if (op === 'relaylearned' && fields) this.learned.push(fields.migration);
     return {};
   }
   async stream() {
@@ -319,6 +323,49 @@ test('the relays hello names are kept with the pairing for the next dial', async
   await answerAll();
   expect(saved.length).toBe(1);
   helloRelays = undefined;
+});
+
+test('migration is confirmed only after saving for the current pairing and connection', async () => {
+  const storage = persistRelays;
+  const awaitingSave = Promise.withResolvers<boolean>();
+  let wrote: any;
+  helloRelays = ['ws://new.test'];
+  helloMigration = 'current-routes';
+  const redial = async () => {
+    dials.at(-1)!.socket!.end({ code: 1012, reason: '' });
+    await settle();
+    hub.reconnect('m1');
+    await answerAll();
+    return dials.at(-1)!.socket!;
+  };
+  try {
+    const previous = hub.getMachine('m1')!.link.alts;
+    persistRelays = async (link) => {
+      wrote = link;
+      return awaitingSave.promise;
+    };
+    const duringWrite = await redial();
+    expect(wrote.alts).toEqual(['ws://new.test']);
+    expect(duringWrite.learned).toEqual([]);
+    expect(hub.getMachine('m1')!.link.alts).toEqual(previous);
+    awaitingSave.reject(new Error('could not save routing information'));
+    await settle();
+    expect(duringWrite.learned).toEqual([]);
+    expect(hub.getMachine('m1')!.link.alts).toEqual(previous);
+
+    persistRelays = async () => false;
+    const stalePairing = await redial();
+    expect(stalePairing.learned).toEqual([]);
+
+    persistRelays = storage;
+    const current = await redial();
+    expect(current.learned).toEqual(['current-routes']);
+    expect(hub.getMachine('m1')!.link.alts).toEqual(['ws://new.test']);
+  } finally {
+    helloRelays = undefined;
+    helloMigration = undefined;
+    persistRelays = storage;
+  }
 });
 
 test('a connection waits for its live cards and labels a failed refresh as syncing', async () => {

@@ -59,15 +59,18 @@ export function saveMachine(link: Link): Promise<void> {
 }
 
 /** Apply the relay list learned by a link only while that pairing is still saved. */
-export function saveMachineRelays(link: Link): Promise<void> {
+export function saveMachineRelays(link: Link): Promise<boolean> {
   return inOrder(async () => {
     const id = machineId(link);
-    if (!(await ids()).includes(id)) return;
+    if (!(await ids()).includes(id)) return false;
     const raw = await store.get(entry(id));
-    if (!raw) return;
+    if (!raw) return false;
     const saved = parseLink(raw);
-    if (saved.device !== link.device || saved.relay !== link.relay) return;
-    await store.set(entry(id), linkText({ ...saved, alts: link.alts }));
+    if (saved.device !== link.device || saved.relay !== link.relay) return false;
+    if (JSON.stringify(saved.alts ?? []) !== JSON.stringify(link.alts ?? [])) {
+      await store.set(entry(id), linkText({ ...saved, alts: link.alts }));
+    }
+    return true;
   });
 }
 

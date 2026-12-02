@@ -50,15 +50,20 @@ impl SettingsView {
             .map(|x| {
                 let (name, note) = if x.relay == r.relay {
                     (t!("主中继"), x.relay.clone())
-                } else if r.moving.as_deref() == Some(&x.relay) || r.moving_earlier.contains(&x.relay) {
+                } else if r.moving.as_deref() == Some(&x.relay)
+                    || r.moving_earlier.contains(&x.relay)
+                {
                     let note = if r.moving_left > 0 {
                         t!(
-                            "{relay}：换地址前配对的 {n} 台还没连过；它们连上一次就会改走新地址，之后这台自动去掉",
+                            "{relay}：还有 {n} 台设备未确认新地址，旧地址继续可用",
                             relay = x.relay,
                             n = r.moving_left
                         )
                     } else {
-                        t!("{relay}：手机都已改走新地址，下次启动时去掉", relay = x.relay)
+                        t!(
+                            "{relay}：设备已确认新地址，下次保存或启动时移除旧地址",
+                            relay = x.relay
+                        )
                     };
                     (t!("旧中继"), note)
                 } else {
@@ -175,7 +180,7 @@ impl SettingsView {
                         false,
                         t!("改过的地址或密钥"),
                         if moving {
-                            t!("保存后后台按新的设置重新连接；旧地址先留着，已配对的手机连上一次就会改走新地址，不用重新配对")
+                            t!("保存后后台按新设置重新连接。旧地址保留到设备确认新地址")
                         } else {
                             t!("保存后后台按新的设置重新连接")
                         },

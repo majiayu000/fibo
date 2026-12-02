@@ -46,7 +46,7 @@ impl Role {
             "answer" => self != Self::View,
             "hello" | "ping" | "list" | "cards" | "read" | "chat" | "watch" | "events"
             | "close" | "diff" | "quota" | "usage" | "toolcalls" | "toolcall" | "backfill"
-            | "suggestion" | "ask" => true,
+            | "suggestion" | "ask" | "relaylearned" => true,
             _ => false,
         }
     }

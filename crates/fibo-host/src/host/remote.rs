@@ -37,9 +37,20 @@ pub struct Config {
         with = "moving::one_or_many"
     )]
     pub moving: Vec<Moving>,
+    /// A new identifier whenever the routes advertised during a move change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub migration: Option<String>,
 }
 
 impl Config {
+    pub fn advertised_relays(&self) -> Vec<String> {
+        std::iter::once(&self.relay)
+            .chain(self.also.iter().map(|a| &a.relay))
+            .filter(|relay| self.enabled && !relay.is_empty())
+            .cloned()
+            .collect()
+    }
+
     /// The relays the child dials beside `relay`: `also`, then those phones move off.
     fn extra(&self) -> Vec<RemoteRelay> {
         let moving = self.moving.iter().map(|m| RemoteRelay {
@@ -114,7 +125,12 @@ impl Supervisor {
         let (config, live) = match load_for_update(root) {
             Ok(mut config) => {
                 // A move every phone has made ends at the next start.
-                if settle(root, &mut config) {
+                let settled = settle(root, &mut config);
+                let needs_migration = !config.moving.is_empty() && config.migration.is_none();
+                if needs_migration {
+                    config.migration = Some(uuid::Uuid::new_v4().to_string());
+                }
+                if settled || needs_migration {
                     let _ = save(root, &config);
                 }
                 let live = RemoteLive {
@@ -165,7 +181,8 @@ impl Supervisor {
         also: Option<Vec<RemoteRelay>>,
     ) -> io::Result<()> {
         let mut inner = self.lock();
-        let saved = load_for_update(&self.root)?;
+        let mut saved = load_for_update(&self.root)?;
+        settle(&self.root, &mut saved);
         let relay = relay.trim().to_owned();
         let mut config = Config {
             enabled,
@@ -176,10 +193,18 @@ impl Supervisor {
                 Some(key) => Some(key.trim().to_owned()).filter(|key| !key.is_empty()),
             },
             moving: vec![],
+            migration: None,
         };
         let paired = !crate::devices::load(&self.root.join("workbench.sock")).is_empty();
         config.moving = moving::after_save(&saved, &config, crate::devices::now(), paired);
-        settle(&self.root, &mut config);
+        if !config.moving.is_empty() {
+            if saved.advertised_relays() == config.advertised_relays() {
+                config.migration = saved.migration;
+            }
+            if config.migration.is_none() {
+                config.migration = Some(uuid::Uuid::new_v4().to_string());
+            }
+        }
 
         if config.enabled {
             for relay in std::iter::once(&config.relay).chain(config.also.iter().map(|a| &a.relay))
@@ -220,6 +245,7 @@ impl Supervisor {
         let inner = self.lock();
         let socket = self.root.join("workbench.sock");
         let seen = crate::devices::last_seen(&socket);
+        let devices = crate::devices::load(&socket);
         RemoteStatus {
             enabled: inner.config.enabled,
             relay: inner.config.relay.clone(),
@@ -229,12 +255,12 @@ impl Supervisor {
             // The newest move waits for every phone the earlier ones wait for, and more.
             moving: inner.config.moving.last().map(|m| m.relay.clone()),
             moving_left: inner.config.moving.last().map_or(0, |m| {
-                moving::left(m, &crate::devices::load(&socket), &seen)
+                moving::left(m, &devices, inner.config.migration.as_deref())
             }),
             moving_earlier: (inner.config.moving.iter().rev().skip(1))
                 .map(|m| m.relay.clone())
                 .collect(),
-            devices: crate::devices::load(&socket)
+            devices: devices
                 .into_iter()
                 .map(|d| fibo_core::protocol::RemoteDevice {
                     last_seen: seen.get(&d.id).copied(),
@@ -253,6 +279,14 @@ impl Supervisor {
                 .collect(),
             live: inner.live.clone(),
         }
+    }
+
+    pub(crate) fn relay_learned(&self, device: &str, migration: &str) -> io::Result<bool> {
+        let inner = self.lock();
+        if !inner.config.enabled || inner.config.migration.as_deref() != Some(migration) {
+            return Err(io::Error::other("relay migration changed"));
+        }
+        crate::devices::relay_learned(&self.socket(), device, migration)
     }
 
     pub(crate) fn socket(&self) -> PathBuf {
@@ -417,16 +451,23 @@ impl Drop for Supervisor {
     }
 }
 
-/// Drops each move once every device it waited for has connected; says whether one went.
+/// Drops each move after all its devices have confirmed or been unpaired.
 fn settle(root: &Path, config: &mut Config) -> bool {
     if config.moving.is_empty() {
         return false;
     }
     let socket = root.join("workbench.sock");
-    let seen = crate::devices::last_seen(&socket);
-    let devices = crate::devices::load(&socket);
+    let Ok(devices) = crate::devices::load_for_update(&socket) else {
+        return false;
+    };
     let before = config.moving.len();
-    (config.moving).retain(|m| moving::left(m, &devices, &seen) > 0);
+    let migration = config.migration.as_deref();
+    config
+        .moving
+        .retain(|m| moving::left(m, &devices, migration) > 0);
+    if config.moving.is_empty() {
+        config.migration = None;
+    }
     config.moving.len() < before
 }
 

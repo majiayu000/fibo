@@ -211,6 +211,10 @@ pub enum Op {
     },
     /// Answered `{}` at once: a client's heartbeat, to find a link that died quietly.
     Ping,
+    /// The phone persisted the routes sent in its `hello` response.
+    RelayLearned {
+        migration: String,
+    },
     /// What changed in a git work tree against HEAD, untracked files included: [`Diff`].
     /// Names the `terminal` whose directory it is, or the `cwd`. Read only. A role without
     /// `dirs` names a `terminal` only and gets [`Diff::summary`].
@@ -347,6 +351,7 @@ impl Op {
             Self::Outcome { .. } => "outcome",
             Self::Close { .. } => "close",
             Self::Ping => "ping",
+            Self::RelayLearned { .. } => "relaylearned",
             Self::Diff { .. } => "diff",
             Self::Dirs { .. } => "dirs",
             Self::Mkdir { .. } => "mkdir",
@@ -470,6 +475,8 @@ pub struct Hello {
     /// Every relay the machine is on; a phone dials them all. Absent before 11-26.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub relays: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_migration: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

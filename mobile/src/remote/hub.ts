@@ -336,7 +336,7 @@ async function connect(id: string) {
     }, HEARTBEAT_MS);
     r.onEnded(() => clearInterval(beat));
     retry.delete(id);
-    learnRelays(id, hello.relays);
+    learnRelays(id, r, hello.relays, hello.relay_migration);
     set(id, {
       status: 'syncing',
       role: hello.role,
@@ -359,14 +359,18 @@ async function connect(id: string) {
 }
 
 /** The relays the machine says it is on, kept with its pairing for the next dial. */
-function learnRelays(id: string, relays: unknown) {
+function learnRelays(id: string, r: Remote, relays: unknown, migration: unknown) {
   const m = get(id);
   if (!m || !Array.isArray(relays)) return;
   const alts = relays.filter((r): r is string => typeof r === 'string' && !!r && r !== m.link.relay);
-  if (JSON.stringify(alts) === JSON.stringify(m.link.alts ?? [])) return;
+  const changed = JSON.stringify(alts) !== JSON.stringify(m.link.alts ?? []);
+  if (!changed && typeof migration !== 'string') return;
   const link = { ...m.link, alts };
-  set(id, { link });
-  void saveMachineRelays(link).catch(() => undefined);
+  void saveMachineRelays(link).then(async (saved) => {
+    if (!saved || remotes.get(id) !== r) return;
+    if (changed) set(id, { link });
+    if (typeof migration === 'string') await r.request('relaylearned', { migration });
+  }).catch(() => undefined);
 }
 
 /** The heartbeat, timed: the phone's own measure of the link's latency. */

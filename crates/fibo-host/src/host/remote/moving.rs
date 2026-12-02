@@ -1,10 +1,9 @@
-//! A main relay replaced in the setting stays on as `moving` until every device paired
-//! before the change has connected once: each learns the new relays from `hello` then.
+//! A main relay replaced in the setting stays on as `moving` until the devices paired
+//! before the change have saved the relays from `hello` or are unpaired.
 //! Without it a phone that only knows the old address would never find the machine again.
 use super::Config;
 use crate::devices::Device;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moving {
@@ -65,11 +64,13 @@ pub(crate) mod one_or_many {
     }
 }
 
-/// Devices paired before the move (or in its second) that have not connected since.
-pub(crate) fn left(moving: &Moving, devices: &[Device], seen: &HashMap<String, u64>) -> usize {
-    (devices.iter())
-        .filter(|d| d.paired <= moving.since)
-        .filter(|d| seen.get(&d.id).is_none_or(|&at| at < moving.since))
+/// Devices paired before the move (or in its second) without a receipt for these routes.
+pub(crate) fn left(moving: &Moving, devices: &[Device], migration: Option<&str>) -> usize {
+    let now = crate::devices::now();
+    devices
+        .iter()
+        .filter(|d| d.paired <= moving.since && !d.pairing_expired(now))
+        .filter(|d| migration.is_none_or(|id| d.relay_migration.as_deref() != Some(id)))
         .count()
 }
 
@@ -91,6 +92,7 @@ mod tests {
                 })
                 .collect(),
             moving: vec![],
+            migration: None,
         }
     }
 
@@ -183,22 +185,28 @@ mod tests {
     }
 
     #[test]
-    fn devices_paired_before_the_move_must_connect_after_it() {
-        let device = |id: &str, paired: u64| -> Device {
-            serde_json::from_value(serde_json::json!({
-                "id": id, "name": id, "key": "", "role": "full", "paired": paired,
-            }))
-            .unwrap()
-        };
+    fn only_current_receipts_satisfy_a_move_and_expired_links_do_not_block() {
+        let device =
+            |id: &str, paired: u64, migration: Option<&str>, expires: Option<u64>| -> Device {
+                serde_json::from_value(serde_json::json!({
+                    "id": id, "name": id, "key": "", "role": "full", "paired": paired,
+                    "relay_migration": migration, "pairing_expires": expires,
+                }))
+                .unwrap()
+            };
         let moving = Moving {
             relay: "https://a".into(),
             key: None,
             since: 100,
         };
-        let devices = [device("old", 100), device("seen", 10), device("new", 150)];
-        let seen = HashMap::from([("seen".to_owned(), 120), ("old".to_owned(), 90)]);
-        assert_eq!(left(&moving, &devices, &seen), 1);
-        let seen = HashMap::from([("seen".to_owned(), 120), ("old".to_owned(), 101)]);
-        assert_eq!(left(&moving, &devices, &seen), 0);
+        let devices = [
+            device("old", 100, Some("earlier"), None),
+            device("confirmed", 10, Some("current"), None),
+            device("new", 150, None, None),
+            device("expired", 10, None, Some(90)),
+        ];
+        assert_eq!(left(&moving, &devices, Some("current")), 1);
+        assert_eq!(left(&moving, &devices[1..], Some("current")), 0);
+        assert_eq!(left(&moving, &devices, None), 2);
     }
 }

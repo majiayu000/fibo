@@ -78,6 +78,9 @@ pub struct Device {
     /// A file from before computers reads as all phones.
     #[serde(default, skip_serializing_if = "Kind::is_phone")]
     pub kind: Kind,
+    /// The relay migration whose addresses this phone saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_migration: Option<String>,
 }
 
 /// How long a phone "disconnected" from the computer stays out (plan stage 4).
@@ -252,7 +255,7 @@ pub fn load(socket: &Path) -> Vec<Device> {
 
 /// For a change that is written back: a file that cannot be understood stays as it is, since
 /// saving over it would unpair every phone it holds.
-fn load_for_update(socket: &Path) -> io::Result<Vec<Device>> {
+pub(crate) fn load_for_update(socket: &Path) -> io::Result<Vec<Device>> {
     fibo_core::state_file::read_for_update(&file(socket))
 }
 
@@ -277,6 +280,7 @@ fn add_kind(socket: &Path, name: &str, role: Role, kind: Kind) -> io::Result<(De
         pairing_expires: Some(now() + 10 * 60),
         kicked: 0,
         kind,
+        relay_migration: None,
     };
     let _held = lock(socket)?;
     let mut devices = load_for_update(socket)?;
@@ -301,6 +305,21 @@ pub fn confirm_pairing(socket: &Path, id: &str) -> io::Result<()> {
         save(socket, &devices)?;
     }
     Ok(())
+}
+
+pub(crate) fn relay_learned(socket: &Path, id: &str, migration: &str) -> io::Result<bool> {
+    let _held = lock(socket)?;
+    let mut devices = load_for_update(socket)?;
+    let device = devices
+        .iter_mut()
+        .find(|d| d.id == id && d.kind == Kind::Phone)
+        .ok_or_else(|| io::Error::other("phone no longer paired"))?;
+    if device.relay_migration.as_deref() == Some(migration) {
+        return Ok(false);
+    }
+    device.relay_migration = Some(migration.to_owned());
+    save(socket, &devices)?;
+    Ok(true)
 }
 
 /// The one device whose id starts with `needle`, or whose name is `needle`.

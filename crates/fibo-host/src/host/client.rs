@@ -543,6 +543,11 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 RemoteChange::Revoke => {
                     crate::devices::remove(&socket, &device)?;
                 }
+                RemoteChange::RelayLearned(migration) => {
+                    if !remote.relay_learned(&device, &migration)? {
+                        return Ok(Reply::Ok);
+                    }
+                }
                 RemoteChange::Refresh => (),
             }
             remote.refresh();
