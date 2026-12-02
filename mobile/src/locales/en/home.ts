@@ -158,8 +158,8 @@ export const home: Record<string, Entry> = {
   能答审批: 'Can approve',
   完全控制: 'Full control',
   '从手机上移除「{name}」？': 'Remove “{name}” from this phone?',
-  '要再连这台电脑得重新扫码配对。电脑那边的配对记录不受影响。':
-    "To connect again you'll need to scan to pair. The computer's pairing record is not affected.",
+  '要再连这台电脑得重新扫码配对。电脑那边的配对记录不受影响。这台电脑在手机上的未发送消息会一并删除。':
+    "To connect again you'll need to scan to pair. The computer's pairing record is not affected. This phone will also delete unsent messages for this computer.",
   移除: 'Remove',
   '未能移除这台电脑，请重试': "Couldn't remove this computer. Try again.",
   '权限：{role}': 'Permission: {role}',
