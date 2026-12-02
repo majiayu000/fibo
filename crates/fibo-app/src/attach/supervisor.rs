@@ -13,6 +13,10 @@ fn forward_argv(forward: &Forward, via: Via) -> io::Result<Vec<String>> {
         // carries it several times faster.
         "-o".into(),
         "Compression=yes".into(),
+        // The child we supervise must own the listener whose proof we read. A
+        // configured multiplexing master could leave it behind after this child exits.
+        "-o".into(),
+        "ControlPath=none".into(),
         "-o".into(),
         "ExitOnForwardFailure=yes".into(),
         "-o".into(),
@@ -147,7 +151,9 @@ pub(super) fn supervise(forward: &Forward, via: Via, initial: Option<About>) {
                     let _ = child.wait();
                 }
                 let _ = routes::clear_socket_names(&ssh_pending(&forward.local), false);
-                *forward.ssh_problem.lock().unwrap() = Some(error.to_string());
+                if error.kind() == io::ErrorKind::PermissionDenied {
+                    *forward.ssh_problem.lock().unwrap() = Some(error.to_string());
+                }
                 if let Some(ways) = &forward.ways {
                     ways.failed(via, error.to_string());
                 }
@@ -237,9 +243,10 @@ pub(super) fn accept_identity(
         Some(actual) => {
             let expected = forward.ids.lock().unwrap()[slot(Via::Ssh)].clone();
             if expected.is_some_and(|id| !id.is_empty() && id != actual) {
-                return Err(io::Error::other(t!(
-                    "SSH 已指向另一台机器，此工作区的请求没有转发过去"
-                )));
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    t!("SSH 已指向另一台机器，此工作区的请求没有转发过去"),
+                ));
             }
             // After an initial unproven connection, even a newly reported id cannot
             // prove it belongs to that first machine.
@@ -249,9 +256,10 @@ pub(super) fn accept_identity(
                     .as_ref()
                     .is_none_or(|info| info.machine.0.is_empty())
             {
-                return Err(io::Error::other(t!(
-                    "SSH 无法确认是原来的机器，请重新打开这台机器"
-                )));
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    t!("SSH 无法确认是原来的机器，请重新打开这台机器"),
+                ));
             }
             forward.learn_identity(Via::Ssh, &actual);
             if let Some(info) = forward.info().as_mut() {
@@ -266,9 +274,10 @@ pub(super) fn accept_identity(
             }
         }
         None => {
-            return Err(io::Error::other(t!(
-                "SSH 无法确认是原来的机器，请重新打开这台机器"
-            )));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                t!("SSH 无法确认是原来的机器，请重新打开这台机器"),
+            ));
         }
     }
     Ok(())
