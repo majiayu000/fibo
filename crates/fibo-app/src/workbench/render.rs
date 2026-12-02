@@ -38,6 +38,10 @@ impl Render for Workbench {
         } else {
             None
         };
+        let empty_workspace = page.is_none()
+            && self.tasks.form.is_none()
+            && self.nav.task_detail.is_none()
+            && self.layout.panes.is_empty();
         if self.nav.pending_focus
             && page.is_some()
             // Nothing arriving through here takes the keyboard from the card being written.
@@ -65,11 +69,16 @@ impl Render for Workbench {
                 .and_then(|id| self.layout.panes.get(id))
             {
                 window.focus(&pane.focus_handle(cx), cx);
+            } else if empty_workspace && self.peek.is_none() && !self.search.is_open() {
+                // The board's handle now puts the keyboard on the empty workbench.
+                window.focus(&self.overview.focus, cx);
             }
             self.nav.pending_focus = false;
         }
         let terminal_style = crate::ui::style::current(cx) == crate::ui::style::Style::Terminal;
-        let mut root = Self::window_root(cx);
+        let mut root = Self::window_root(cx).when(empty_workspace, |root| {
+            root.track_focus(&self.overview.focus)
+        });
         let space_name = self
             .workspace
             .spaces
