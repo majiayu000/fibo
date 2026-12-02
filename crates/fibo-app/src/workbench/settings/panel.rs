@@ -9,13 +9,24 @@ impl Render for SettingsView {
         #[cfg(feature = "visual-test")]
         DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let searching = !self.query(cx).is_empty();
-        if !self.market.loaded()
-            && if searching {
-                self.page_matches(Page::Plugins, cx)
+        let shows_page = |view: &Self, page, cx: &gpui::App| {
+            if searching {
+                view.page_matches(page, cx)
             } else {
-                self.page == Page::Plugins
+                view.page == page
             }
+        };
+        if self.remote_fields.is_none() && shows_page(self, Page::Phones, cx) {
+            self.prepare_remote(cx);
+        }
+        if !self.hooks_started
+            && shows_page(self, Page::General, cx)
+            && self.shows(Page::General, "Agent Hook", cx)
         {
+            self.hooks_started = true;
+            Self::change_hooks(self.host(), None, cx);
+        }
+        if !self.market.loaded() && shows_page(self, Page::Plugins, cx) {
             let scroll = self.market.scroll.clone();
             self.market = plugins::Market::read(cx);
             self.market.scroll = scroll;
@@ -308,6 +319,20 @@ impl Workbench {
         self.settings
             .as_ref()
             .is_some_and(|v| v.read(cx).market.loaded())
+    }
+    pub(crate) fn visual_settings_started(&self, cx: &gpui::App) -> (bool, bool) {
+        self.settings.as_ref().map_or((false, false), |view| {
+            let view = view.read(cx);
+            (view.hooks_started, view.remote_fields.is_some())
+        })
+    }
+    pub(crate) fn visual_settings_relay(&self, cx: &gpui::App) -> Option<Entity<Field>> {
+        self.settings
+            .as_ref()?
+            .read(cx)
+            .remote_fields
+            .as_ref()
+            .map(|fields| fields.relay.clone())
     }
     pub(crate) fn visual_settings_open(&self) -> bool {
         self.settings.is_some()

@@ -13,7 +13,7 @@ import json, os, pathlib, shutil, signal, subprocess, sys, tempfile
 
 BIN = pathlib.Path(sys.argv[1]).resolve()
 OUT = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else tempfile.mkdtemp(prefix='scenes-')).resolve()
-SCENES = ['themes', 'editor', 'details', 'material', 'sharing', 'migrate']
+SCENES = ['sections', 'themes', 'editor', 'details', 'material', 'sharing', 'migrate']
 COLORS = {'status': {'working': '#112233'}, 'tone': {'ok': '#223344'}, 'seen': {'title': '#445566', 'dot': 'fade'}}
 TIMEOUT = 180
 

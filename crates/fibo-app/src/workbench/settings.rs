@@ -370,22 +370,18 @@ pub(super) struct SettingsView {
     pub(super) taken: Option<(Action, Chord, Action)>,
     /// Why the last recorded chord was refused, shown under its row.
     pub(super) refused: Option<(Action, &'static str)>,
-    /// The Agent CLIs' hook entries, read once when the panel opens; None while reading.
+    /// The Agent CLIs' hook entries, read on first display; None while reading.
+    hooks_started: bool,
     hooks: Option<Result<Vec<crate::agent_hooks::Hook>, String>>,
     /// The CLI whose hooks are being installed or removed after a click.
     installing: Option<String>,
     /// Phones on a relay as the host last said; kept current while the panel is open.
     pub(super) remote: fibo_core::protocol::RemoteStatus,
-    relay: Entity<Field>,
-    relay_key: Entity<Field>,
-    /// 备用中继 and its key (docs/decisions/2026-11-26-two-relays.md).
-    also: Entity<Field>,
-    also_key: Entity<Field>,
+    /// Remote draft fields and machines are used only by the phone and remote page.
+    remote_fields: Option<remote::RemoteFields>,
     /// Why the phones setting was not sent.
     remote_error: Option<&'static str>,
-    /// 其他电脑: `<config>/machines.json`, the new one's field and the last save's error.
     machines: Vec<crate::machines::Spec>,
-    machine_field: Entity<Field>,
     machines_error: Option<String>,
     /// 插件: the catalog and what the last install did.
     market: plugins::Market,
@@ -410,37 +406,6 @@ impl SettingsView {
         remote: fibo_core::protocol::RemoteStatus,
         cx: &mut Context<Self>,
     ) -> Self {
-        let relay = cx.new(|cx| {
-            Field::new(t!("中继地址"), &remote.relay, cx)
-                .compact()
-                .placeholder("https://relay.example.com")
-        });
-        let relay_key = cx.new(|cx| {
-            Field::new(t!("中继密钥"), "", cx)
-                .compact()
-                .placeholder(t!("可不填"))
-        });
-        cx.observe(&relay, |_, _, cx| cx.notify()).detach();
-        let also = cx.new(|cx| {
-            let saved = remote.also.first().map_or("", String::as_str);
-            Field::new(t!("备用中继"), saved, cx)
-                .compact()
-                .placeholder(t!("可不填"))
-        });
-        let also_key = cx.new(|cx| {
-            Field::new(t!("备用中继的密钥"), "", cx)
-                .compact()
-                .placeholder(t!("可不填"))
-        });
-        cx.observe(&also, |_, _, cx| cx.notify()).detach();
-        cx.observe(&also_key, |_, _, cx| cx.notify()).detach();
-        let machine_field = cx.new(|cx| {
-            Field::new(t!("电脑"), "", cx)
-                .compact()
-                .placeholder(t!("ssh 主机名，例如 mac2"))
-        });
-        cx.observe(&machine_field, |_, _, cx| cx.notify()).detach();
-        cx.observe(&relay_key, |_, _, cx| cx.notify()).detach();
         let query = cx.new(|cx| {
             Field::new(t!("搜索设置"), "", cx)
                 .compact()
@@ -466,18 +431,6 @@ impl SettingsView {
             }
         })
         .detach();
-        Self::change_hooks(
-            runtime
-                .as_deref()
-                .map(crate::attach::Host::of)
-                .unwrap_or_default(),
-            None,
-            cx,
-        );
-        let (machines, machines_error) = match crate::machines::load() {
-            Ok(machines) => (machines, None),
-            Err(e) => (Vec::new(), Some(t!("没读到电脑配置：{e}", e))),
-        };
         Self {
             focus: cx.focus_handle(),
             page: Page::General,
@@ -493,17 +446,14 @@ impl SettingsView {
             agent_scroll: gpui::ScrollHandle::new(),
             taken: None,
             refused: None,
+            hooks_started: false,
             hooks: None,
             installing: None,
             remote,
-            relay,
-            relay_key,
-            also,
-            also_key,
+            remote_fields: None,
             remote_error: None,
-            machines,
-            machine_field,
-            machines_error,
+            machines: Vec::new(),
+            machines_error: None,
             market: plugins::Market::default(),
             editor: None,
         }
