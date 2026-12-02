@@ -239,6 +239,8 @@ pub struct View {
     pub link: Link,
     /// Its own name and id, once it said hello.
     pub machine: Option<Machine>,
+    /// The instance and revision that supplied the workspace now projected here.
+    pub snapshot: Option<(String, u64)>,
     pub spaces: Vec<Space>,
     pub terminals: Vec<Card>,
     /// Its terminals in 置顶, as its host keeps them; None from a host before it did.
@@ -258,6 +260,7 @@ impl Remote {
             spec,
             link: Link::Connecting,
             machine: None,
+            snapshot: None,
             spaces: Vec::new(),
             terminals: Vec::new(),
             pins: None,
@@ -271,10 +274,12 @@ impl Remote {
     /// A machine that lists `terminals` and never connects: for screenshots only.
     #[cfg(feature = "visual-test")]
     pub fn fixed(spec: Spec, spaces: Vec<Space>, terminals: Vec<Card>) -> Self {
+        let snapshot = Some((format!("fixture:{}", spec.host), 0));
         let view = View {
             spec,
             link: Link::Online,
             machine: None,
+            snapshot,
             spaces,
             terminals,
             pins: None,

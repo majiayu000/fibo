@@ -174,6 +174,10 @@ impl Store {
     pub fn instance(&self) -> Option<&str> {
         self.feed.instance()
     }
+    /// The current instance only once a workspace from it has been applied.
+    pub fn workspace_instance(&self) -> Option<&str> {
+        self.instance().filter(|_| !self.workspace_pending)
+    }
     pub fn current_instance(&self, received: Option<&str>) -> bool {
         self.instance().is_none() || self.instance() == received
     }

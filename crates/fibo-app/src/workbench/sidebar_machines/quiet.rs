@@ -108,6 +108,7 @@ impl Workbench {
             return;
         };
         self.machines[index].view.lock().unwrap().spec.quiet = quiet;
+        self.refresh_remote_waiting();
         // The first launch skips quiet machines. A resume requests the same reach pass
         // as a newly added machine, which skips the ones already connected.
         self.hosts.reach_again |= !quiet;

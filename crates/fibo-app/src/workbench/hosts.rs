@@ -34,6 +34,7 @@ pub(super) struct Hosts {
     go: Option<Go>,
     /// The machines list changed: reach those new to it on the next frame.
     pub(super) reach_again: bool,
+    pub(super) remote_waiting: super::sidebar_machines::attention::RemoteWaiting,
 }
 
 /// How long a machine that could not be reached waits before it is tried again.
@@ -159,6 +160,7 @@ impl Workbench {
             crate::attach::forget(&host);
         }
         self.hosts.reach_again = true;
+        self.refresh_remote_waiting();
     }
     /// Reaches `host` in the background once; drawn when it was the one last picked. One
     /// that cannot be reached shows why in the sidebar and is tried again (`RETRY`); only a
@@ -311,7 +313,7 @@ impl Workbench {
         let Some(machine) = self.machine_of(host) else {
             return;
         };
-        let (spaces, cards, link, pins) = {
+        let (spaces, cards, link, pins, snapshot) = {
             let w = view.read(cx);
             let now = fibo_core::content::now();
             let (spaces, _) = fibo_core::remote_cards::spaces(&w.workspace);
@@ -320,16 +322,30 @@ impl Workbench {
                 Some(why) if w.store.cut_off() => Link::Offline(why.to_owned()),
                 _ => Link::Online,
             };
-            (spaces, cards, link, w.workspace.pinned_terminals.clone())
+            let snapshot = w
+                .store
+                .workspace_instance()
+                .map(|instance| (instance.to_owned(), w.workspace.revision));
+            (
+                spaces,
+                cards,
+                link,
+                w.workspace.pinned_terminals.clone(),
+                snapshot,
+            )
         };
         let mut v = machine.view.lock().unwrap();
-        let changed =
-            v.link != link || v.spaces != spaces || v.terminals != cards || v.pins != pins;
+        let waiting_changed = v.link != link || v.terminals != cards || v.snapshot != snapshot;
+        let changed = waiting_changed || v.spaces != spaces || v.pins != pins;
         v.link = link;
         v.spaces = spaces;
         v.terminals = cards;
         v.pins = pins;
+        v.snapshot = snapshot;
         drop(v);
+        if waiting_changed {
+            self.refresh_remote_waiting();
+        }
         if changed {
             cx.notify();
         }
@@ -340,6 +356,7 @@ impl Workbench {
     fn set_link(&mut self, host: &str, link: Link) {
         if let Some(machine) = self.machine_of(host) {
             machine.view.lock().unwrap().link = link;
+            self.refresh_remote_waiting();
         }
     }
     /// Its name and id as its host gives them to phones, read when it was reached.
@@ -420,6 +437,16 @@ impl Workbench {
         (self.hosts.views.iter())
             .find(|(h, _)| *h == host)
             .map(|(_, v)| v.clone())
+    }
+    /// The actual route with focus. Two configured routes can show the same remote key.
+    pub(in crate::workbench) fn front_remote_route(&self) -> Option<usize> {
+        if let Some(peek) = &self.peek {
+            return peek.remote.as_ref().map(|r| r.machine);
+        }
+        let host = self.hosts.showing.as_deref()?;
+        self.machines
+            .iter()
+            .position(|m| m.view.lock().unwrap().spec.host == host)
     }
     /// The terminal focused in the machine drawn here, as 下一个要你的 names it.
     pub(super) fn hosted_focus(&self, cx: &gpui::App) -> Option<String> {
@@ -686,5 +713,6 @@ impl Workbench {
         if let Some(view) = view {
             self.hosts.views.push((host.to_owned(), view));
         }
+        self.refresh_remote_waiting();
     }
 }

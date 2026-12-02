@@ -106,7 +106,10 @@ impl Workbench {
                 let shown = self
                     .peek
                     .as_ref()
-                    .is_some_and(|p| p.terminal == remote_key(&view, &card.id));
+                    .is_some_and(|p| {
+                        p.remote.as_ref().is_some_and(|r| r.machine == index)
+                            && p.terminal == remote_key(&view, &card.id)
+                    });
                 let open = (index, card.clone(), name.clone());
                 out.push(
                     div()
@@ -199,7 +202,9 @@ impl Workbench {
             return;
         };
         let key = remote_key(&remote.view.lock().unwrap(), &card.id);
-        if self.peek.as_ref().is_none_or(|p| p.terminal != key) {
+        if self.peek.as_ref().is_none_or(|p| {
+            p.terminal != key || p.remote.as_ref().is_none_or(|r| r.machine != index)
+        }) {
             let id = card.id.clone();
             let pane = cx.new(|cx| Pane::peek_at(&socket, &id, cx));
             cx.observe(&pane, |this, _, cx| this.pane_changed(cx))
