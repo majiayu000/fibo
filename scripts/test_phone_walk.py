@@ -82,6 +82,8 @@ class PhoneTarget(unittest.TestCase):
         self.calls = []
         self.replace_on_focus = False
         self.app_installed = True
+        self.ui_label = "目标"
+        self.screen_marker = ""
         for key, value in {
             "PAGES": self.pages, "CURRENT": self.current, "LOCK": self.lock,
             "WHO": "test", "ADB": "adb", "SERIAL": "",
@@ -111,7 +113,8 @@ class PhoneTarget(unittest.TestCase):
                 if self.replace_on_focus:
                     self.connected = {"phone-b": "device"}
             elif args[:2] == ["exec-out", "uiautomator"]:
-                output = '<hierarchy><node text="目标" content-desc="" bounds="[0,0][20,20]"/></hierarchy>'
+                output = (f'<hierarchy marker="{self.screen_marker}">'
+                          f'<node text="{self.ui_label}" content-desc="" bounds="[0,0][20,20]"/></hierarchy>')
             else:
                 output = ""
             return subprocess.CompletedProcess(cmd, 0, output.encode(), b"")
@@ -201,6 +204,47 @@ class PhoneTarget(unittest.TestCase):
             walk.main(["teardown"])
         self.assertEqual(self.calls[0], ("phone-a", ["shell", "rm", "-f", photo]))
         self.assertEqual(json.loads(self.results.read_text())["pushed"], [])
+
+    def test_tap_never_sends_the_matched_remove_button(self):
+        self.active_run(device_serial="phone-a")
+        for label, query, options in (("移除", "除", ["--contains"]), ("Remove", "Remove", [])):
+            with self.subTest(label=label):
+                self.calls.clear()
+                self.ui_label = label
+                with self.assertRaises(SystemExit):
+                    walk.main(["tap", query, *options])
+                self.assertFalse(any(args[:3] == ["shell", "input", "tap"] for _, args in self.calls))
+
+    def test_tap_allows_offline_computer_navigation_in_both_languages(self):
+        self.active_run(device_serial="phone-a")
+        for name, prefix in (("查看或移除", "1 台电脑离线, "), ("View or remove", "1 computer offline, ")):
+            for extra in ("", prefix):
+                with self.subTest(label=extra + name):
+                    self.ui_label = extra + name
+                    self.calls.clear()
+                    options = ["--contains"] if extra else []
+                    walk.main(["tap", name, *options])
+                    self.assertEqual(self.calls[-1], ("phone-a", ["shell", "input", "tap", "10", "10"]))
+
+    def test_tap_checks_existing_forbidden_labels_even_after_partial_search(self):
+        self.active_run(device_serial="phone-a")
+        for label in ("以后都允许", "换机器码", "重新扫码"):
+            with self.subTest(label=label):
+                self.calls.clear()
+                self.ui_label = label
+                with self.assertRaises(SystemExit):
+                    walk.main(["tap", label[-2:], "--contains"])
+                self.assertFalse(any(args[:3] == ["shell", "input", "tap"] for _, args in self.calls))
+
+    def test_tap_still_requires_test_marker_for_normal_guarded_buttons(self):
+        self.active_run(device_serial="phone-a")
+        self.ui_label = "发送"
+        with self.assertRaises(SystemExit):
+            walk.main(["tap", "发送"])
+        self.assertFalse(any(args[:3] == ["shell", "input", "tap"] for _, args in self.calls))
+        self.screen_marker = walk.MARKER
+        walk.main(["tap", "发送"])
+        self.assertEqual(self.calls[-1], ("phone-a", ["shell", "input", "tap", "10", "10"]))
 
 
 if __name__ == "__main__":

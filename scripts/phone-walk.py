@@ -61,7 +61,7 @@ PACKAGE = "dev.mooring.mobile"
 # i.e. inside the test session or on its card.
 GUARDED = ("允许", "拒绝", "停下", "发送", "发给它", "标为看过", "标记完成", "接着做", "开始",
            "排队", "先停下", "记下", "接着管", "已处理", "稍后提醒")
-NEVER = ("移除", "以后都允许", "换机器码", "重新扫码")
+NEVER = ("以后都允许", "换机器码", "重新扫码")
 
 
 def die(msg):
@@ -309,8 +309,6 @@ def need_front(what):
 
 def tap(text, contains=False):
     need_front(f"点「{text}」")
-    if any(w in text for w in NEVER):
-        die(f"「{text}」在永远不按的名单里")
     xml, found = nodes()
     hits = []
     for n in found:
@@ -320,9 +318,13 @@ def tap(text, contains=False):
             hits.append(n)
     if len(hits) != 1:
         die(f"「{text}」找到 {len(hits)} 个：{[h[0][:30] for h in hits]}")
-    if any(w in hits[0][0] for w in GUARDED) and MARKER not in xml:
-        die(f"屏幕上没有 {MARKER}，不按「{hits[0][0]}」：这里可能不是测试会话")
-    adb("shell", "input", "tap", str(hits[0][1]), str(hits[0][2]))
+    label, x, y = hits[0]
+    # The remove button has its own label. The offline-computer row only opens the list.
+    if label.strip().casefold() in ("移除", "remove") or any(w in label for w in NEVER):
+        die(f"「{label}」在永远不按的名单里")
+    if any(w in label for w in GUARDED) and MARKER not in xml:
+        die(f"屏幕上没有 {MARKER}，不按「{label}」：这里可能不是测试会话")
+    adb("shell", "input", "tap", str(x), str(y))
     time.sleep(1.5)
 
 
