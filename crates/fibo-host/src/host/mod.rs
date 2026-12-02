@@ -11,9 +11,9 @@ use std::fs;
 use std::io;
 use std::path::Path;
 use std::sync::{
-    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
-    mpsc::{SyncSender, sync_channel},
+    mpsc::{sync_channel, SyncSender},
+    Arc, Mutex,
 };
 use std::thread;
 use std::time::{Duration, Instant};
