@@ -78,5 +78,15 @@ test('a newer connection reconciles a delayed relay save for the same pairing', 
   execFileSync(process.execPath, [new URL('./native/hub-storage.ts', import.meta.url).pathname], {
     encoding: 'utf8',
     stdio: 'pipe',
+    timeout: 5000,
+  });
+});
+
+
+test('a cold start restores a card file only for the pairing that saved it', () => {
+  execFileSync(process.execPath, [new URL('./native/hub-storage.ts', import.meta.url).pathname, 'snapshot'], {
+    encoding: 'utf8',
+    stdio: 'pipe',
+    timeout: 5000,
   });
 });

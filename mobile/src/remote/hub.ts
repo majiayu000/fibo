@@ -182,7 +182,7 @@ const get = (id: string) => state.machines.find((m) => m.id === id);
 
 /** What a computer last listed, kept on this phone: at a cold start with the computer away
  *  its rows show as 「断开前：…」 instead of an empty home screen. */
-export type SavedCards = Pick<Machine, 'cards' | 'spaces' | 'spaceDirs' | 'seen'> & { snapshotAt?: number };
+export type SavedCards = Pick<Machine, 'cards' | 'spaces' | 'spaceDirs' | 'seen'> & { device: string; snapshotAt?: number };
 export type CardShelf = { read: (id: string) => SavedCards | null; write: (id: string, saved: SavedCards) => void; drop: (id: string) => void };
 let shelf: CardShelf | null = null;
 /** The last confirmed snapshot per machine, outside the state that redraws the screens. */
@@ -202,7 +202,7 @@ function shelve(id: string) {
   // The hub keeps the same references for equal cards and workspace names.
   if (previous?.snapshotAt === snapshotAt && previous.cards === m.cards
     && previous.spaces === m.spaces && previous.spaceDirs === m.spaceDirs && previous.seen === m.seen) return;
-  const saved: SavedCards = { cards: m.cards, spaces: m.spaces, spaceDirs: m.spaceDirs, seen: m.seen, snapshotAt };
+  const saved: SavedCards = { device: m.link.device, cards: m.cards, spaces: m.spaces, spaceDirs: m.spaceDirs, seen: m.seen, snapshotAt };
   shelved.set(id, saved);
   shelf?.write(id, saved);
 }
@@ -443,14 +443,16 @@ export async function start() {
       } catch {
         // An unreadable copy is no copy: the computer's next list replaces it.
       }
-      if (saved && Array.isArray(saved.cards)) shelved.set(id, saved);
+      // A new pairing starts cold even if the previous pairing left a file for this machine.
+      if (!saved?.device || saved.device !== link.device || !Array.isArray(saved.cards)) saved = null;
+      if (saved) shelved.set(id, saved);
       return {
         id,
         link,
         name: link.name,
         status: 'offline' as const,
         ops: [],
-        cards: Array.isArray(saved?.cards) ? saved.cards : [],
+        cards: saved?.cards ?? [],
         spaces: saved?.spaces ?? {},
         ...(saved?.spaceDirs && { spaceDirs: saved.spaceDirs }),
         ...(saved?.seen && { seen: saved.seen }),

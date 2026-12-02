@@ -75,7 +75,7 @@ class Fake {
 }
 const sleep = (ms: number) => new Promise((go) => setTimeout(go, ms));
 let fake: Fake;
-const link = { machine: 'm', name: 'mac' } as any;
+const link = { machine: 'm', device: 'fixture-phone', name: 'mac' } as any;
 const machine = () => hub.getMachine('m')!;
 async function up(ops: string[]) {
   fake = new Fake(ops);
@@ -173,7 +173,7 @@ test('one event alone still refreshes after the merge window', async () => {
 
 test('opened cold with the computer away, the rows it last listed are there, then replaced by its list', async () => {
   const kept = new Map<string, any>();
-  kept.set('m', { cards: [{ id: 'old', v: 0 }], spaces: { s: 'S' }, spaceDirs: { '/s': 'S' }, seen: 100 });
+  kept.set('m', { device: link.device, cards: [{ id: 'old', v: 0 }], spaces: { s: 'S' }, spaceDirs: { '/s': 'S' }, seen: 100 });
   const writes: string[] = [];
   const now = Date.now;
   Date.now = () => 200_000;
@@ -205,7 +205,7 @@ for (const op of ['list', 'cards']) {
     const path = join(dir, 'm.json');
     const read = () => JSON.parse(readFileSync(path, 'utf8'));
     let writes = 0;
-    writeFileSync(path, JSON.stringify({ cards: [{ id: 'old' }], spaces: {}, seen: 100 }));
+    writeFileSync(path, JSON.stringify({ device: link.device, cards: [{ id: 'old' }], spaces: {}, seen: 100 }));
     const fileShelf = { read, write: (_id: string, saved: unknown) => { writes++; writeFileSync(path, JSON.stringify(saved)); }, drop: () => rmSync(path) };
     const now = Date.now;
     let seconds = 200;
