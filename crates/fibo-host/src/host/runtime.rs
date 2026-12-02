@@ -201,24 +201,26 @@ pub(super) fn serve_runtime(
             .map_err(|_| io::Error::other("a daemon already owns this runtime"))?;
     }
     ready_to_take_over(root)?;
+    let handoff_started = Instant::now();
     let (handoff, taken) = if takeover {
         let (stream, taken) = take_over(root)?;
         (Some(stream), taken)
     } else {
         (None, vec![])
     };
-    let socket = root.join("workbench.sock");
-    // Without it hooks fall back to the process tree alone.
-    if let Err(e) = pty::announce_host(root) {
-        eprintln!("announce host to terminals: {e}");
-    }
-    // Without it shells still start; only their directory reports are missing.
-    if let Err(e) = pty::install_shell_integration(root) {
-        eprintln!("install shell integration: {e}");
-    }
+    let descriptors_received = Instant::now();
     let kept = taken.iter().map(|t| t.id.clone()).collect();
-    let (store, mut workspace) = Store::open_keeping(root, &kept)?;
-    let mut index = crate::log_index::Index::open(root, roots)?;
+    let (store, mut workspace) = if takeover {
+        Store::open_existing(root)?
+    } else {
+        Store::open_keeping(root, &kept)?
+    };
+    let workspace_loaded = Instant::now();
+    let mut index = if takeover {
+        crate::log_index::Index::open_existing(root, roots)?
+    } else {
+        crate::log_index::Index::open(root, roots)?
+    };
     index.recent_days = recent_days;
     for s in &workspace.agent_sessions {
         if let Some(card) = index.card_for(s.runtime, &s.cli_session_id, &s.transcript)? {
@@ -227,17 +229,11 @@ pub(super) fn serve_runtime(
                 .insert(s.id.clone(), std::sync::Arc::new(card));
         }
     }
-    // Only the working set stays in memory; the store keeps the rest (fibo_core::retention).
-    fibo_core::retention::archive(
-        &mut workspace,
-        fibo_core::content::now(),
-        &Default::default(),
-    );
     let host = Arc::new(Mutex::new(Host {
         remote: None,
         store,
-        index: index.fork(root)?,
-        transcripts: Arc::new(Mutex::new(index.fork(root)?)),
+        index: index.fork_current()?,
+        transcripts: Arc::new(Mutex::new(index.fork_current()?)),
         recognition: RecognitionStatus::default(),
         log_events: None,
         new_roots: None,
@@ -287,6 +283,12 @@ pub(super) fn serve_runtime(
     let listener = local::Listener::bind(&pending_socket)?;
     local::restrict(&pending_socket)?;
     if let Some(mut stream) = handoff {
+        eprintln!(
+            "handoff prepare: descriptors_ms={} workspace_ms={} index_and_listener_ms={}",
+            (descriptors_received - handoff_started).as_millis(),
+            (workspace_loaded - descriptors_received).as_millis(),
+            workspace_loaded.elapsed().as_millis(),
+        );
         write_frame(&mut stream, ACK, HANDOFF_TAKEN)?;
         let until = Instant::now() + Duration::from_secs(10);
         while instance_lock.try_lock().is_err() {
@@ -297,6 +299,32 @@ pub(super) fn serve_runtime(
             }
             thread::sleep(Duration::from_millis(20));
         }
+        // The old host has exited. Keep the adopted PTYs open if writing is
+        // temporarily impossible and retry the same recovery before serving.
+        let mut retry = SUBSCRIPTION_RETRY_MIN;
+        let mut guard = lock(&host)?;
+        let Host {
+            store, workspace, ..
+        } = &mut *guard;
+        while let Err(e) = store.recover_unhanded(workspace, &kept) {
+            eprintln!("persist handoff recovery failed, retrying in {retry:?}: {e}");
+            thread::sleep(retry);
+            retry = (retry * 2).min(SUBSCRIPTION_RETRY_MAX);
+        }
+    }
+    // Only the working set stays in memory; the store keeps the rest.
+    fibo_core::retention::archive(
+        &mut lock(&host)?.workspace,
+        fibo_core::content::now(),
+        &Default::default(),
+    );
+    // Without these, hooks fall back to the process tree and shells start
+    // without directory reports.
+    if let Err(e) = pty::announce_host(root) {
+        eprintln!("announce host to terminals: {e}");
+    }
+    if let Err(e) = pty::install_shell_integration(root) {
+        eprintln!("install shell integration: {e}");
     }
     wait_log::start(root);
     super::exit_log::start(root);
@@ -344,6 +372,7 @@ pub(super) fn serve_runtime(
         }
     }
     // bind(2) creates a pathname before listen(2): publish only after startup is ready.
+    let socket = root.join("workbench.sock");
     fs::rename(&pending_socket, &socket)?;
     eprintln!("fibo listening on {}", socket.display());
     // Serves until the process ends: nothing a client does stops the host.

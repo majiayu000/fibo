@@ -1,5 +1,5 @@
 use fibo_core::model::*;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OpenFlags};
 use std::{io, path::Path};
 mod archive;
 mod requests;
@@ -47,8 +47,28 @@ impl Store {
         root: &Path,
         kept: &std::collections::HashSet<String>,
     ) -> io::Result<(Self, Workspace)> {
-        let db = Connection::open(root.join("workbench.sqlite")).map_err(db_error)?;
+        let (mut store, mut workspace) = Self::open_workspace(root, true)?;
+        store.recover_unhanded(&mut workspace, kept)?;
+        Ok((store, workspace))
+    }
+
+    /// The active host has already initialized the database. A replacement can
+    /// prepare from those rows, but only the runtime owner may change them.
+    pub fn open_existing(root: &Path) -> io::Result<(Self, Workspace)> {
+        Self::open_workspace(root, false)
+    }
+
+    fn open_workspace(root: &Path, initialize: bool) -> io::Result<(Self, Workspace)> {
+        let path = root.join("workbench.sqlite");
+        let db = if initialize {
+            Connection::open(path)
+        } else {
+            Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        }
+        .map_err(db_error)?;
         db.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(db_error)?;
+        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;")
             .map_err(db_error)?;
         let old: bool = db
             .query_row(
@@ -70,10 +90,31 @@ impl Store {
         if old {
             return Err(old_format(root, "workspace JSON"));
         }
+        if initialize {
+            Self::initialize(&db)?;
+        }
+        // Tabs are deleted when closed, with their panes and place in the order. A row an
+        // older build only marked closed, or left without panes or a place, is that build's.
+        let old_tabs: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM tabs WHERE closed<>0 OR id NOT IN (SELECT tab_id FROM tab_layout_nodes) OR id NOT IN (SELECT tab_id FROM tab_order))",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(db_error)?;
+        if old_tabs {
+            return Err(old_format(root, "只标记关闭或没有窗格、没有顺序的标签行"));
+        }
+        let store = Self(db);
+        let workspace = store.load()?;
+        Ok((store, workspace))
+    }
+
+    fn initialize(db: &Connection) -> io::Result<()> {
         // WAL + NORMAL (docs/plan.md, stage 3): a crashed process loses nothing; only power loss
         // or an OS crash can drop the last few commits. Layout, tasks and outcomes can take that,
         // and commits under the host lock no longer fsync every time.
-        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+        db.execute_batch("PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
             INSERT OR IGNORE INTO meta VALUES(1,0);
             CREATE TABLE IF NOT EXISTS app_settings (id INTEGER PRIMARY KEY CHECK(id=1), notifications INTEGER NOT NULL, stale_days INTEGER NOT NULL, away_minutes INTEGER NOT NULL, default_agent TEXT NOT NULL);
@@ -112,22 +153,15 @@ impl Store {
             CREATE TABLE IF NOT EXISTS session_names (session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id), name TEXT NOT NULL);")
             .map_err(db_error)?;
         db.execute_batch(requests::TABLE).map_err(db_error)?;
-        db.execute_batch(starts::TABLE).map_err(db_error)?;
-        // Tabs are deleted when closed, with their panes and place in the order. A row an
-        // older build only marked closed, or left without panes or a place, is that build's.
-        let old_tabs: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM tabs WHERE closed<>0 OR id NOT IN (SELECT tab_id FROM tab_layout_nodes) OR id NOT IN (SELECT tab_id FROM tab_order))",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(db_error)?;
-        if old_tabs {
-            return Err(old_format(root, "只标记关闭或没有窗格、没有顺序的标签行"));
-        }
-        let mut store = Self(db);
-        let mut workspace = store.load()?;
-        let before = workspace.clone();
+        db.execute_batch(starts::TABLE).map_err(db_error)
+    }
+
+    pub fn recover_unhanded(
+        &mut self,
+        before: &mut Workspace,
+        kept: &std::collections::HashSet<String>,
+    ) -> io::Result<()> {
+        let mut workspace = before.clone();
         // Names pinned on tabs before a name had one owner move onto their conversation.
         workspace.adopt_tab_names();
         for terminal in &mut workspace.terminals {
@@ -155,8 +189,9 @@ impl Store {
             }
         }
         workspace.revision += 1;
-        store.save(&before, &workspace)?;
-        Ok((store, workspace))
+        self.save(before, &workspace)?;
+        *before = workspace;
+        Ok(())
     }
     pub fn claim_notification(&self, session: &str, key: &str) -> io::Result<bool> {
         self.0.execute("INSERT INTO notification_receipts VALUES(?1,?2) ON CONFLICT(session_id) DO UPDATE SET fact_key=excluded.fact_key WHERE fact_key<>excluded.fact_key",params![session,key]).map(|n|n>0).map_err(db_error)

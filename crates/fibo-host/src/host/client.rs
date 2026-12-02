@@ -164,6 +164,7 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let mut host = lock(shared)?;
+        let locked = Instant::now();
         // The new host takes live terminals. Settle known failed exit writes before
         // accepting a handoff that would otherwise leave them behind with this host.
         retry_terminal_exits(&mut host)?;
@@ -183,7 +184,7 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
             held.push((id.clone(), live));
         }
         let Some(pending) = pending else {
-            let result = hand_over_paused(stream, &mut held);
+            let result = hand_over_paused(stream, &mut held, locked);
             // On failure, resume replies before the read pumps can take the terminal locks.
             drop(paused);
             return result;
@@ -200,6 +201,7 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
 fn hand_over_paused(
     mut stream: local::Stream,
     held: &mut [(String, std::sync::MutexGuard<'_, Live>)],
+    locked: Instant,
 ) -> io::Result<()> {
     let terminals: Vec<_> = held
         .iter()
@@ -228,7 +230,10 @@ fn hand_over_paused(
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     match read_frame(&mut stream) {
         Ok((ACK, taken)) if taken == HANDOFF_TAKEN => {
-            eprintln!("handed {count} terminals to a newer host; exiting");
+            eprintln!(
+                "handed {count} terminals to a newer host; exiting (frozen_ms={})",
+                locked.elapsed().as_millis()
+            );
             std::process::exit(0);
         }
         other => Err(io::Error::other(format!(
