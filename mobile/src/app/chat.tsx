@@ -15,7 +15,7 @@ import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
 import { type ChatDraft, chatDraft, chatDraftKey, keepChatDraft } from '@/store/chatDraft';
 import { drop, enqueue, retry, useOutbox } from '@/store/outbox';
-import { type Pending, updatePending, usePending } from '@/store/pending';
+import { type Pending, addPending, retireLogged, updatePending, usePending } from '@/store/pending';
 import { rememberSent, useSentPictures } from '@/store/sentPictures';
 import { countUse } from '@/store/suggestionCounts';
 import { suggestionStats } from '@/store/suggestions';
@@ -43,7 +43,7 @@ import { ModeSheet } from '@/ui/modesheet';
 import { agentName, statusColor } from '@/ui/status';
 import { TrustAsk } from '@/ui/trust';
 import { UpdateAsk } from '@/ui/update';
-import { picturesFor, sameWords, sendTarget, shownWords, wordsBeside } from '@/ui/sent';
+import { picturesFor, sendTarget, shownWords, wordsBeside } from '@/ui/sent';
 import { useTheme } from '@/ui/theme';
 import { useSettled } from '@/ui/useHold';
 import { lang, tr } from '@/i18n';
@@ -65,7 +65,6 @@ export default function Chat() {
   const online = m?.status === 'online';
   const tools = speaksV2(m);
   const unsentItems = useOutbox();
-  const outbox = useMemo(() => unsentItems.filter((u) => u.machine === machine && u.terminal === terminal), [unsentItems, machine, terminal]);
 
   // Opened while the computer is away: the messages seen last time, until it answers.
   const [cached] = useState(() => cachedChat<Message>(machine, terminal));
@@ -83,10 +82,16 @@ export default function Chat() {
   const paging = useRef(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  // Kept per terminal, not in this screen: a deep link to another conversation reuses it.
-  const pending = usePending(machine, terminal);
-  const setPending = useCallback((change: (p: Pending[]) => Pending[]) => updatePending(machine, terminal, change), [machine, terminal]);
   const draftSession = sendTarget(session, online, card?.session);
+  const outbox = useMemo(
+    () => unsentItems.filter((u) => u.machine === machine && u.terminal === terminal && u.session === draftSession),
+    [unsentItems, machine, terminal, draftSession],
+  );
+  const pending = usePending(machine, terminal, draftSession);
+  const setPending = useCallback(
+    (change: (p: Pending[]) => Pending[]) => updatePending(machine, terminal, draftSession, change),
+    [machine, terminal, draftSession],
+  );
   const displayedSession = session && card?.session === session && !fromCache ? session : null;
   const displayedTurn = card?.turn ?? '';
   const scopedControls = supports(m, 'agentcontrol');
@@ -219,16 +224,15 @@ export default function Chat() {
   // as the turn runs, and half a minute after.
   const working = online && card?.phase === 'working';
   const ranAt = useRef({ terminal: '', at: 0 });
-  if (ranAt.current.terminal !== `${machine}\n${terminal}`) ranAt.current = { terminal: `${machine}\n${terminal}`, at: 0 };
+  const activeKey = chatDraftKey(machine, terminal, draftSession);
+  if (ranAt.current.terminal !== activeKey) ranAt.current = { terminal: activeKey, at: 0 };
   if (working) ranAt.current.at = Date.now() / 1000;
   useEffect(() => {
-    setPending((p) =>
-      p.filter(
-        (x) =>
-          Date.now() / 1000 - Math.max(x.at, ranAt.current.at) < 30 &&
-          !messages.some((m) => m.role === 'user' && m.at >= x.at - 5 && sameWords(m.text, x.text, x.pictures)),
-      ),
-    );
+    setPending((p) => retireLogged(
+      p.filter((x) => Date.now() / 1000 - Math.max(x.at, ranAt.current.at) < 30),
+      messages,
+      generation.current,
+    ));
   }, [messages, working, setPending]);
 
   const canReadBack = partial && !more && !readAll && supports(m, 'backfill');
@@ -305,18 +309,21 @@ export default function Chat() {
         return false;
       }
     }
-    setPending((p) => [...p, { text, at: Date.now() / 1000, queued: working, pictures: pictures.length, how }]);
+    const sending = addPending(machine, terminal, to, {
+      text, at: Date.now() / 1000, queued: working, pictures: pictures.length, how,
+      after: last.current, generation: generation.current,
+    });
     try {
       const images: string[] = [];
       for (const p of pictures) images.push((await write(machine, 'image', { terminal, data: p.base64 })).path);
       // A line separate from the pictures: each CLI shows them as [Image #1] right before it.
       const words = images.length && text ? ` ${text}` : text;
       await write(machine, 'send', { terminal, session: to, text: words, enter: true, ...(images.length ? { images } : {}), ...(how ? { how } : {}) });
-      rememberSent(machine, terminal, text, pictures);
+      rememberSent(machine, terminal, to, images, pictures);
       setError('');
       return true;
     } catch (e) {
-      setPending((p) => p.filter((x) => x.text !== text));
+      setPending((p) => p.filter((x) => x.id !== sending));
       const why = (e as Error).message;
       setError(why === tr(UNSURE) ? why : tr('没发出去：{why}', { why }));
       return false;
@@ -325,7 +332,7 @@ export default function Chat() {
 
   // Queued messages go to the Agent now, not after the step at hand: its queue goes as one.
   async function sendNow() {
-    if (!queuedOpen || queuedOpen.machine !== machine || queuedOpen.terminal !== terminal) return;
+    if (!queuedOpen || queuedOpen.machine !== machine || queuedOpen.terminal !== terminal || queuedOpen.target.session !== draftSession) return;
     const queued = new Set(pending.filter((p) => p.how === 'queue'));
     setQueuedOpen(null);
     try {
@@ -445,7 +452,7 @@ export default function Chat() {
         <LiveWork {...l.p} />
       ) : l.kind === 'msg' ? (
         l.m.role === 'user' ? (
-          <UserLine m={l.m} files={picturesFor(sentPictures, machine, terminal, l.m.text, l.m.at)} />
+          <UserLine m={l.m} files={picturesFor(sentPictures, machine, terminal, session, l.m.text)} />
         ) : (
           <Theirs m={l.m} agent={agent} onTools={toTools} onFile={toFile} />
         )
@@ -467,7 +474,7 @@ export default function Chat() {
           <Mine text={l.text} note={l.error ? tr('没发出去（点一下重发，按住删除）：{why}', { why: l.error }) : tr('重连后发送（按住删除）')} tone={l.error ? 'error' : 'pending'} />
         </Pressable>
       ),
-    [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal],
+    [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal, session],
   );
 
   return (
@@ -525,7 +532,7 @@ export default function Chat() {
         <FlatList
           inverted
           data={rows}
-          keyExtractor={(l) => (l.kind === 'live' ? 'live' : l.kind === 'msg' ? `m${l.m.seq}` : l.kind === 'pending' ? `p${l.p.at}${l.p.text}` : `u${l.id}`)}
+          keyExtractor={(l) => (l.kind === 'live' ? 'live' : l.kind === 'msg' ? `m${l.m.seq}` : l.kind === 'pending' ? `p${l.p.id}` : `u${l.id}`)}
           renderItem={renderItem}
           initialNumToRender={8}
           maxToRenderPerBatch={6}
@@ -617,7 +624,7 @@ export default function Chat() {
           onPermission={!!displayedSession && supports(m, 'setmode') ? () => openMode('permission') : undefined}
         />
       )}
-      {queuedOpen?.machine === machine && queuedOpen.terminal === terminal && (
+      {queuedOpen?.machine === machine && queuedOpen.terminal === terminal && queuedOpen.target.session === draftSession && (
         <QueuedSheet
           texts={pending.filter((p) => p.how === 'queue' && !p.now).map(pendingText)}
           onSendNow={sendNow}
