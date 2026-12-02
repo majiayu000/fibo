@@ -166,6 +166,19 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let mut host = lock(shared)?;
+        // Input may be idle between a report's paste and Enter. Keep the original
+        // host responsible until it knows whether to remove or retain that report.
+        if host.report_back.is_sending() {
+            drop(host);
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "an Agent report is still being sent; the current host still owns it",
+                ));
+            }
+            thread::sleep(Duration::from_millis(20));
+            continue;
+        }
         let frozen = Instant::now();
         // The new host takes live terminals. Settle known failed exit writes before
         // accepting a handoff that would otherwise leave them behind with this host.
@@ -186,7 +199,13 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
             held.push((id.clone(), live));
         }
         let Some(pending) = pending else {
-            let result = hand_over_paused(stream, &mut held, &host.closed, frozen);
+            let result = hand_over_paused(
+                stream,
+                &mut held,
+                &host.closed,
+                host.report_back.handoff(),
+                frozen,
+            );
             // On failure, resume replies before the read pumps can take the terminal locks.
             drop(paused);
             return result;
@@ -204,6 +223,7 @@ fn hand_over_paused(
     mut stream: local::Stream,
     held: &mut [(String, std::sync::MutexGuard<'_, Live>)],
     closed: &HashMap<String, Arc<Closing>>,
+    reports: Option<HandedReports>,
     frozen: Instant,
 ) -> io::Result<()> {
     let terminals: Vec<_> = held
@@ -223,7 +243,15 @@ fn hand_over_paused(
         .filter(|state| state.armed())
         .map(|state| state.handed.clone())
         .collect();
-    send(&mut stream, CONTROL, &Reply::Handoff { terminals, closing })?;
+    send(
+        &mut stream,
+        CONTROL,
+        &Reply::Handoff {
+            terminals,
+            closing,
+            reports,
+        },
+    )?;
     for (_, live) in held.iter_mut() {
         for chunk in live.vt.snapshot()?.chunks(MAX_FRAME - 1) {
             write_frame(&mut stream, SNAPSHOT, chunk)?;

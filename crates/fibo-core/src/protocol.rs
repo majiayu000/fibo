@@ -1,5 +1,6 @@
 use crate::model::Workspace;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 mod frame;
 mod input;
@@ -176,6 +177,8 @@ pub enum Reply {
         /// Closing groups can survive the PTY's original shell.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         closing: Vec<HandedClose>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reports: Option<HandedReports>,
     },
     Ok,
     Text(String),
@@ -314,6 +317,35 @@ pub struct HandedStopGroup {
     pub id: i32,
     /// Original members' PIDs and process births in Unix microseconds.
     pub members: Vec<(u32, u64)>,
+}
+/// Child reports handed over at a point when no report is being typed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedReports {
+    pub links: HashMap<String, ReportLink>,
+    pub queued: Vec<HandedReportQueue>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ReportRecipient {
+    pub terminal: String,
+    pub session: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportLink {
+    pub parent: ReportRecipient,
+    /// The last turn end seen, whether it has been reported or is still waiting.
+    pub last: Option<String>,
+    /// The last queued report. Codex may settle the turn key after it writes its answer.
+    pub said: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedReportQueue {
+    pub parent: ReportRecipient,
+    pub reports: Vec<HandedReport>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedReport {
+    pub child: String,
+    pub text: String,
 }
 /// The program a host runs, fixed when it started: a rebuilt binary does not change a
 /// running host, so a client compares this with the host it would start itself.

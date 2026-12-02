@@ -88,7 +88,13 @@ struct Taken {
     reader: term::Reader,
     replies: Arc<Mutex<Vec<u8>>>,
 }
-fn take_over(root: &Path) -> io::Result<(local::Stream, Vec<Taken>, Vec<HandedClose>)> {
+struct Takeover {
+    stream: local::Stream,
+    terminals: Vec<Taken>,
+    closing: Vec<HandedClose>,
+    reports: Option<HandedReports>,
+}
+fn take_over(root: &Path) -> io::Result<Takeover> {
     let mut stream = local::Stream::connect(root.join("workbench.sock"))?;
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
     send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
@@ -98,8 +104,12 @@ fn take_over(root: &Path) -> io::Result<(local::Stream, Vec<Taken>, Vec<HandedCl
     }
     send(&mut stream, CONTROL, &Request::Handoff)?;
     // A host from before handoffs drops the connection at the unknown request.
-    let (terminals, closing) = match receive::<Reply>(&mut stream) {
-        Ok(Reply::Handoff { terminals, closing }) => (terminals, closing),
+    let (terminals, closing, reports) = match receive::<Reply>(&mut stream) {
+        Ok(Reply::Handoff {
+            terminals,
+            closing,
+            reports,
+        }) => (terminals, closing, reports),
         other => {
             return Err(io::Error::other(format!(
                 "the running host cannot hand its terminals over: {other:?}"
@@ -167,7 +177,12 @@ fn take_over(root: &Path) -> io::Result<(local::Stream, Vec<Taken>, Vec<HandedCl
         .collect::<io::Result<Vec<_>>>()?;
     // No ACK yet: failure while preparing the store, watcher or listening socket must
     // leave the old host alive. Dropping this connection makes it resume serving.
-    Ok((stream, taken, closing))
+    Ok(Takeover {
+        stream,
+        terminals: taken,
+        closing,
+        reports,
+    })
 }
 /// What starting would trip over that does not wait on the old host leaving: an entry
 /// where either listening socket goes that is not one.
@@ -261,11 +276,16 @@ pub(super) fn serve_runtime(
     }
     let listener = local::Listener::bind(&pending_socket)?;
     local::restrict(&pending_socket)?;
-    let (handoff, taken, closing) = if takeover {
-        let (stream, taken, closing) = take_over(root)?;
-        (Some(stream), taken, closing)
+    let (handoff, taken, closing, reports) = if takeover {
+        let Takeover {
+            stream,
+            terminals,
+            closing,
+            reports,
+        } = take_over(root)?;
+        (Some(stream), terminals, closing, reports)
     } else {
-        (None, vec![], vec![])
+        (None, vec![], vec![], None)
     };
     let kept = taken.iter().map(|t| t.id.clone()).collect();
     let store = Store::begin_startup(root)?;
@@ -302,7 +322,7 @@ pub(super) fn serve_runtime(
         title_busy: HashMap::new(),
         screen_busy: HashMap::new(),
         hooks: Default::default(),
-        report_back: Default::default(),
+        report_back: report_back::ReportBack::from_handoff(reports),
         shell_watch: Default::default(),
         reconciled: HashMap::new(),
         workspace,
@@ -391,6 +411,10 @@ pub(super) fn serve_runtime(
             }
         });
         let mut h = lock(&host)?;
+        if !h.report_back.is_empty() {
+            let workspace = h.snapshot();
+            h.deliver_reports(&workspace);
+        }
         h.remote = Some(supervisor);
         if let Err(e) = h.remote_changed() {
             eprintln!("publish remote status: {e}");

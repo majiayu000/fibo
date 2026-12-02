@@ -102,7 +102,21 @@ fn a_program_reports_its_status_until_it_ends() {
 /// input, wrapped, once the starter is idle.
 #[test]
 fn a_child_agents_finished_turn_is_typed_into_its_starter() {
-    let h = Host::start();
+    child_report(false);
+}
+
+#[test]
+fn a_queued_child_report_reaches_its_original_starter_after_takeover() {
+    if fibo_platform::terminal::CAN_HAND_OVER {
+        child_report(true);
+    }
+}
+
+fn child_report(takeover: bool) {
+    use fibo_core::content::Turn;
+    use std::io::Write;
+
+    let mut h = Host::start();
     h.setup();
     let logs = h.root.join("logs/claude");
     fs::create_dir_all(&logs).unwrap();
@@ -126,12 +140,15 @@ fn a_child_agents_finished_turn_is_typed_into_its_starter() {
         shell_quote(&p.to_string_lossy())
     };
     let log = |id: &str| shell_quote(&logs.join(format!("{id}.jsonl")).to_string_lossy());
-    // The starter: one finished turn, then it records whatever is typed into it.
+    // The starter records whatever is typed into it. For a takeover it remains busy
+    // until the replacement host already has the running terminals.
     let got = h.root.join("got");
-    let parent_seed = file(
-        "parent-seed",
-        user(&parent_id, "派 codex 审代码") + &reply(&parent_id, "已经派出去了"),
-    );
+    let parent_done = reply(&parent_id, "已经派出去了");
+    let mut parent_rows = user(&parent_id, "派 codex 审代码");
+    if !takeover {
+        parent_rows.push_str(&parent_done);
+    }
+    let parent_seed = file("parent-seed", parent_rows);
     let parent_script = format!(
         "cat {parent_seed} > {}; printf '\\033[?2004h> '; while read -r l; do printf '%s\\n' \"$l\" >> {}; done",
         log(&parent_id),
@@ -190,11 +207,50 @@ fn a_child_agents_finished_turn_is_typed_into_its_starter() {
         submit: true,
     })
     .unwrap();
+    let _next = if takeover {
+        let turn = |w: &Workspace, id| {
+            w.current_agent(id)
+                .and_then(|session| w.content.get(&session.id))
+                .map(|content| content.turn)
+        };
+        wait_for(&h, "child completed while starter was busy", |w| {
+            turn(w, "parent") == Some(Turn::Running) && turn(w, "child") == Some(Turn::Completed)
+        });
+        assert!(fs::read_to_string(&got).unwrap_or_default().is_empty());
+        eprintln!(
+            "old host recognized the child reply and the busy starter; original PTY has no report"
+        );
+        let next = super::restart_binding::take_over(&mut h);
+        wait_for(&h, "replacement kept both original bindings", |w| {
+            current_is(w, "parent", &parent_id) && current_is(w, "child", &child_id)
+        });
+        let path = logs.join(format!("{parent_id}.jsonl"));
+        fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .unwrap()
+            .write_all(parent_done.as_bytes())
+            .unwrap();
+        wait_for(
+            &h,
+            "the same starter is idle on the replacement host",
+            |w| turn(w, "parent") == Some(Turn::Completed),
+        );
+        eprintln!("replacement kept both panes, and the original starter is now idle");
+        Some(next)
+    } else {
+        None
+    };
     let until = Instant::now() + Duration::from_secs(20);
     loop {
         let typed = fs::read_to_string(&got).unwrap_or_default();
         if typed.contains("不是用户说的话") {
             assert!(typed.contains("<fibo from=\"child\" agent=\"Claude Code\" event=\"done\">\n审完了，没发现问题\n</fibo>"), "{typed}");
+            eprintln!(
+                "starter PTY received the wrapped answer once: {}",
+                typed.matches("</fibo>").count()
+            );
+            assert_eq!(typed.matches("</fibo>").count(), 1, "{typed}");
             break;
         }
         assert!(

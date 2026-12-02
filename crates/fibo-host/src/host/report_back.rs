@@ -3,12 +3,14 @@
 //! `<fibo from=…>` so the starter knows it is not the user speaking. A report waits
 //! while the starter is working or waiting on the user, and goes in once it is idle.
 //!
-//! Live state only: links and waiting reports go with the host, and a link ends when
-//! either terminal exits or its starter no longer owns the parent terminal.
+//! Links and waiting reports follow a live host takeover and end when either terminal
+//! exits or its starter no longer owns the parent terminal.
 use fibo_core::content::{now, Turn};
 use fibo_core::hook::Event;
 use fibo_core::model::{ProcessState, Workspace};
-use fibo_core::protocol::ControlTarget;
+use fibo_core::protocol::{
+    ControlTarget, HandedReport, HandedReportQueue, HandedReports, ReportLink, ReportRecipient,
+};
 use fibo_core::status;
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -21,39 +23,20 @@ const QUEUE: usize = 20;
 
 #[derive(Default)]
 pub(super) struct ReportBack {
-    links: HashMap<String, Link>,
-    outbox: HashMap<Recipient, Outbox>,
-}
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct Recipient {
-    terminal: String,
-    session: String,
-}
-
-struct Link {
-    parent: Recipient,
-    /// The turn end last seen, reported or not.
-    last: Option<String>,
-    /// The last report queued: Codex may resolve a turn's key after writing its answer.
-    said: Option<String>,
+    links: HashMap<String, ReportLink>,
+    outbox: HashMap<ReportRecipient, Outbox>,
 }
 
 #[derive(Default)]
 struct Outbox {
-    reports: VecDeque<Arc<Report>>,
+    reports: VecDeque<Arc<HandedReport>>,
     sending: bool,
 }
 
-struct Report {
-    child: String,
-    text: String,
-}
-
 pub(super) struct Delivery {
-    to: Recipient,
+    to: ReportRecipient,
     pub(super) target: ControlTarget,
-    report: Arc<Report>,
+    report: Arc<HandedReport>,
 }
 
 impl Delivery {
@@ -66,11 +49,9 @@ impl Delivery {
     }
 }
 
-impl Recipient {
-    fn still_bound(&self, w: &Workspace) -> bool {
-        w.current_agent(&self.terminal)
-            .is_some_and(|s| s.id == self.session)
-    }
+fn still_bound(parent: &ReportRecipient, w: &Workspace) -> bool {
+    w.current_agent(&parent.terminal)
+        .is_some_and(|s| s.id == parent.session)
 }
 
 impl ReportBack {
@@ -82,11 +63,11 @@ impl ReportBack {
         parent: &str,
         session: &str,
     ) -> io::Result<()> {
-        let parent = Recipient {
+        let parent = ReportRecipient {
             terminal: parent.into(),
             session: session.into(),
         };
-        if !parent.still_bound(w) {
+        if !still_bound(&parent, w) {
             return Err(io::Error::other(t!(
                 "原来的父对话已不在这个终端，未设置自动汇报"
             )));
@@ -94,7 +75,7 @@ impl ReportBack {
         let now = turn_end(w, child);
         self.links.insert(
             child.into(),
-            Link {
+            ReportLink {
                 parent,
                 last: now.as_ref().map(|(key, _)| key.clone()),
                 said: now.map(|(_, text)| text),
@@ -107,6 +88,56 @@ impl ReportBack {
         self.links.is_empty() && self.outbox.is_empty()
     }
 
+    pub(super) fn is_sending(&self) -> bool {
+        self.outbox.values().any(|queue| queue.sending)
+    }
+
+    /// Called with the host locked after all paste/submit attempts have settled. A success
+    /// or an uncertain partial write has already been removed. An unwritten report waits.
+    pub(super) fn handoff(&self) -> Option<HandedReports> {
+        debug_assert!(!self.is_sending());
+        if self.is_empty() {
+            return None;
+        }
+        Some(HandedReports {
+            links: self.links.clone(),
+            queued: self
+                .outbox
+                .iter()
+                .map(|(parent, queue)| HandedReportQueue {
+                    parent: parent.clone(),
+                    reports: queue
+                        .reports
+                        .iter()
+                        .map(|report| (**report).clone())
+                        .collect(),
+                })
+                .collect(),
+        })
+    }
+
+    pub(super) fn from_handoff(handoff: Option<HandedReports>) -> Self {
+        let Some(handoff) = handoff else {
+            return Self::default();
+        };
+        Self {
+            links: handoff.links,
+            outbox: handoff
+                .queued
+                .into_iter()
+                .map(|queue| {
+                    (
+                        queue.parent,
+                        Outbox {
+                            reports: queue.reports.into_iter().map(Arc::new).collect(),
+                            sending: false,
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+
     /// Reserve one report per idle parent. Input and submit can block off the host lock.
     pub(super) fn plan(&mut self, w: &Workspace) -> Vec<Delivery> {
         let running = |id: &str| {
@@ -114,7 +145,8 @@ impl ReportBack {
                 .iter()
                 .any(|t| t.id == id && t.state == ProcessState::Running)
         };
-        let available = |parent: &Recipient| running(&parent.terminal) && parent.still_bound(w);
+        let available =
+            |parent: &ReportRecipient| running(&parent.terminal) && still_bound(parent, w);
         self.links
             .retain(|child, l| running(child) && available(&l.parent));
         self.outbox.retain(|parent, queue| {
@@ -151,7 +183,7 @@ impl ReportBack {
                     );
                 }
             }
-            queue.reports.push_back(Arc::new(Report {
+            queue.reports.push_back(Arc::new(HandedReport {
                 child: child.clone(),
                 text,
             }));
@@ -444,6 +476,46 @@ mod tests {
         assert!(
             r.plan(&w).is_empty(),
             "unknown partial input does not go in twice"
+        );
+    }
+
+    #[test]
+    fn a_handoff_moves_only_settled_writes_and_keeps_the_last_seen_turn() {
+        let mut w = workspace();
+        let mut old = ReportBack::default();
+        old.link(&w, "child", "parent", "p").unwrap();
+        w.content
+            .insert("c".into(), Arc::new(content(Turn::Completed, "queued", 2)));
+        w.content
+            .insert("p".into(), Arc::new(content(Turn::Completed, "", 1)));
+        let attempt = old.plan(&w).pop().unwrap();
+        assert!(old.is_sending(), "the old host still owns the live attempt");
+        old.finish(
+            attempt,
+            Err(super::super::client::not_typed(io::Error::other("busy"))),
+        );
+        assert!(!old.is_sending());
+        let json = serde_json::to_vec(&old.handoff()).unwrap();
+        let mut next = ReportBack::from_handoff(serde_json::from_slice(&json).unwrap());
+        let retry = next.plan(&w).pop().expect("proved unwritten");
+        assert!(retry.text().contains("queued"));
+        next.finish(retry, Err(io::Error::other("unknown partial paste")));
+
+        let mut next = ReportBack::from_handoff(next.handoff());
+        assert!(
+            next.plan(&w).is_empty(),
+            "cannot duplicate an uncertain attempt"
+        );
+        w.content.insert(
+            "c".into(),
+            Arc::new(content(Turn::Completed, "a later answer", 3)),
+        );
+        let later = next.plan(&w).pop().expect("the child remains linked");
+        assert!(later.text().contains("a later answer"));
+        next.finish(later, Ok(()));
+        assert!(
+            ReportBack::from_handoff(next.handoff()).plan(&w).is_empty(),
+            "cannot duplicate a completed attempt"
         );
     }
 
