@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { Close, closeOutcome } from '../src/remote/close';
-import { quotaStale, quotaWindowView, askFrom, tightWindows, asksTwice, partialWords, readBackWords, trustWords, checkLine, choices, diffWords, compact, dangerous, diffLines, modelName, questionText, pathChips, quotaView, relayPlace, resetText, runningFor, span, trail, windowName } from '../src/ui/parse';
+import { quotaStale, quotaWindowView, askFrom, tightWindows, asksTwice, partialWords, readBackWords, trustWords, updateWords, checkLine, choices, diffWords, compact, dangerous, diffLines, modelName, questionText, pathChips, quotaView, relayPlace, resetText, runningFor, span, trail, windowName } from '../src/ui/parse';
 
 /** The screens the machine's parser is held to, and what it reads off each. */
 const fixture = (cli: string): Record<string, { ask?: { subject: string; kind: string } }> =>
@@ -46,6 +46,14 @@ describe('a folder asking to be trusted', () => {
     const w = trustWords('Codex');
     expect(w.ask).toContain('Codex');
     for (const word of ['读', '改', '运行', '文件夹']) expect(w.means).toContain(word);
+  });
+});
+
+describe('an Agent asking to update itself first', () => {
+  test('names the Agent and says what each answer does', () => {
+    const w = updateWords('Codex');
+    expect(w.ask).toContain('Codex');
+    for (const word of ['跳过', '这次', '更新', '电脑']) expect(w.means).toContain(word);
   });
 });
 

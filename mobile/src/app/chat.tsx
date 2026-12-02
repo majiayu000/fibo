@@ -41,6 +41,7 @@ import { hasEffort, type ModeKind } from '@/ui/modes';
 import { ModeSheet } from '@/ui/modesheet';
 import { agentName, statusColor } from '@/ui/status';
 import { TrustAsk } from '@/ui/trust';
+import { UpdateAsk } from '@/ui/update';
 import { picturesFor, sameWords, sendTarget, shownWords, wordsBeside } from '@/ui/sent';
 import { useTheme } from '@/ui/theme';
 import { useSettled } from '@/ui/useHold';
@@ -333,7 +334,7 @@ export default function Chat() {
   const answerButtons = rowAnswers(ask, askLines, supports(m, 'answer'));
   const settled = useSettled(`${ask.subject}|${ask.note}|${answerButtons.join()}`);
   const waiting = online && card?.phase === 'waiting' && !card.approval ? card.waiting : null;
-  const starting = online && card?.phase === 'shell' && !!card.agent && !card.trust;
+  const starting = online && card?.phase === 'shell' && !!card.agent && !card.trust && !card.update;
   const view = waitView(waiting) ?? (starting ? startingView() : null);
   const blocks = stillBlocks(!!(online && card?.approval), view, waiting);
   useEffect(() => {
@@ -508,7 +509,7 @@ export default function Chat() {
           }
           ListEmptyComponent={
             <Text onPress={canReadBack && !readingBack ? older : undefined} accessibilityRole={canReadBack && !readingBack ? 'button' : undefined} style={{ color: t.dim, textAlign: 'center' }}>
-              {canReadBack ? readBackWords(readingBack, readFailed) : partial ? partialWords(0) : !online ? tr('电脑没连上，连上后这里显示这段对话') : card?.session ? tr('这段对话还没有消息') : card?.trust ? tr('答完下面的问题，它才会开始') : card?.note || tr('这个终端里还没有 Agent 对话；Agent 起来后这里会接上')}
+              {canReadBack ? readBackWords(readingBack, readFailed) : partial ? partialWords(0) : !online ? tr('电脑没连上，连上后这里显示这段对话') : card?.session ? tr('这段对话还没有消息') : card?.trust || card?.update ? tr('答完下面的问题，它才会开始') : card?.note || tr('这个终端里还没有 Agent 对话；Agent 起来后这里会接上')}
             </Text>
           }
         />
@@ -540,13 +541,18 @@ export default function Chat() {
           <TrustAsk machine={machine} card={card} can={supports(m, 'trust')} />
         </View>
       )}
+      {!card?.trust && !!card?.update && online && (
+        <View style={{ marginHorizontal: 12, marginBottom: 10, padding: 14, borderRadius: 20, borderWidth: 1.5, borderColor: t.wait, backgroundColor: t.card }}>
+          <UpdateAsk machine={machine} card={card} can={supports(m, 'update')} />
+        </View>
+      )}
       {!!view && (
         <WaitPanel view={view} canKey={supports(m, 'keys')} onKeys={(keys) => void sendKeys(keys)} onTerminal={() => setTerm(true)} />
       )}
       {!!error && <Notice tone="danger" text={error} />}
       {online && !card ? (
         <Notice text={tr('这个终端已经关了')} />
-      ) : card?.trust && online ? null :  m?.role && m.role !== 'full' && !supports(m, 'send') ? (
+      ) : (card?.trust || card?.update) && online ? null :  m?.role && m.role !== 'full' && !supports(m, 'send') ? (
         <Notice text={m.role === 'view' ? tr('这台手机的权限是「只看」，不能发消息') : tr('这台手机的权限是「能答审批」，不能发消息')} />
       ) : (
         <Composer

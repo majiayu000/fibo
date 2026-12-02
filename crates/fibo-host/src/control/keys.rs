@@ -24,7 +24,7 @@ pub(super) fn startup_menu(socket: &Path, id: &str) -> io::Result<Option<String>
 fn menu_note(tail: &str, id: &str) -> Option<String> {
     if let Some(u) = screen_ask::update_screen(tail) {
         return Some(t!(
-            "{agent} 在问要不要更新，没有发送。跳过：fibo key {id} esc；更新：fibo key {id} enter（不是你开的终端，先问用户）",
+            "{agent} 在问要不要更新，没有发送。跳过：fibo key {id} esc；更新：fibo key {id} 1（不是你开的终端，先问用户）",
             agent = u.agent.name(),
             id
         ));

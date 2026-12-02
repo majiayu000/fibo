@@ -30,6 +30,7 @@ import { TabBar } from '@/ui/tabs';
 import { statusColor } from '@/ui/status';
 import { Swipe, justSwiped } from '@/ui/swipe';
 import { TrustAsk } from '@/ui/trust';
+import { UpdateAsk } from '@/ui/update';
 import { type Theme, useTheme } from '@/ui/theme';
 import { useHold, useSettled } from '@/ui/useHold';
 
@@ -101,7 +102,7 @@ type Settler = (m: Machine, c: Card, outcome: 'done' | 'deferred') => void;
 function Swiped({ m, c, t, last, nth, named, boxed, onSettle }: Item & { t: Theme; last?: boolean; nth?: string; named: boolean; boxed?: boolean; onSettle: Settler }) {
   const can = supports(m, 'outcome') && !!c.session;
   const online = m.status === 'online';
-  const buttons = online && Boolean(c.trust || c.approval);
+  const buttons = online && Boolean(c.trust || c.update || c.approval);
   // Which card it is, where it sits and how tall: its buttons are somewhere else if any changes.
   // The count is known at once; the layout comes a moment later, and only native reports a move.
   const [laid, setLaid] = useState('');
@@ -109,6 +110,10 @@ function Swiped({ m, c, t, last, nth, named, boxed, onSettle }: Item & { t: Them
   const body = c.trust && online ? (
     <Row m={m} c={c} named={named} boxed onPress={() => open(m, c)}>
       <TrustAsk machine={m.id} card={c} can={supports(m, 'trust')} place={place} />
+    </Row>
+  ) : c.update && online ? (
+    <Row m={m} c={c} named={named} boxed onPress={() => open(m, c)}>
+      <UpdateAsk machine={m.id} card={c} can={supports(m, 'update')} place={place} />
     </Row>
   ) : c.approval && online ? <ApprovalRow m={m} c={c} t={t} place={place} named={named} /> : <Row m={m} c={c} last={last} named={named} boxed={boxed} onPress={() => open(m, c)} />;
   return (

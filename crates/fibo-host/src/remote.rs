@@ -526,6 +526,7 @@ fn unary(socket: &Path, request: &Value, client: Option<&str>, role: Role) -> io
         "modes" => modes::options(socket, request),
         "setmode" => modes::set(socket, request, client),
         "trust" => asks::trust(socket, request, client),
+        "update" => asks::update(socket, request, client),
         "chat" => chat::chat(socket, request),
         "suggestion" => chat::suggestion(socket, &terminal()?),
         "diff" => diff::diff(socket, request, role),

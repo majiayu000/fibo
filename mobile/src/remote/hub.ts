@@ -40,6 +40,8 @@ export type Card = {
   needs_you?: boolean;
   /** It asks to be trusted with this folder before anything else; `status` says it waits. */
   trust?: { question: string; folder: string } | null;
+  /** It asks whether to update itself before anything else (Codex); answer with `update`. */
+  update?: { question: string } | null;
   /** The board column its host put it in (needs, running, review, done, stale); absent
    *  for shells and conversations off the board. */
   column?: string | null;

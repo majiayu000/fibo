@@ -115,6 +115,35 @@ pub(super) fn trust(socket: &Path, request: &Value, client: Option<&str>) -> io:
     Ok(json!({}))
 }
 
+/// `update`: answers an Agent's 「update now?」 before any conversation. The keys go only
+/// while that menu is on the screen: a late tap's Esc would otherwise interrupt the turn
+/// that started meanwhile. Its options take their number (Codex 0.17x, tried 12-02), so
+/// 「update」 does not depend on where the cursor sits; Esc is its own 「skip」.
+pub(super) fn update(socket: &Path, request: &Value, client: Option<&str>) -> io::Result<Value> {
+    let id = text(request, "terminal")?.to_owned();
+    let update = (request["update"].as_bool())
+        .ok_or_else(|| io::Error::other(t!("update 需要 true 或 false")))?;
+    if screen_ask::update_screen(&screen(socket, &id)?).is_none() {
+        return Err(io::Error::other(t!("它已经不在问要不要更新了")));
+    }
+    let keys = vec![if update { "1" } else { "esc" }.to_owned()];
+    let press = Request::SendKeys {
+        id: id.clone(),
+        keys,
+    };
+    ok_reply(rpc(socket, &named(client, request, press))?)?;
+    let until = Instant::now() + TRUST_WAIT;
+    while screen_ask::update_screen(&screen(socket, &id)?).is_some() {
+        if Instant::now() >= until {
+            return Err(io::Error::other(t!(
+                "按键发了，但画面上还在问，请打开终端看一眼"
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    Ok(json!({}))
+}
+
 #[cfg(test)]
 mod api_tests {
     use super::*;

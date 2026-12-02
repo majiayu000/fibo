@@ -96,6 +96,14 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
+    /// Answers a card's [`UpdateAsk`]: update now, or skip this time. The machine checks the
+    /// menu is still there before pressing its key.
+    Update {
+        terminal: String,
+        update: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
     /// Answers a card's [`TrustAsk`]; the machine reads the screen around each key.
     Trust {
         terminal: String,
@@ -313,6 +321,7 @@ impl Op {
             Self::Answer { .. } => "answer",
             Self::Ask { .. } => "ask",
             Self::Trust { .. } => "trust",
+            Self::Update { .. } => "update",
             Self::Chat { .. } => "chat",
             Self::Events => "events",
             Self::Watch { .. } => "watch",
@@ -534,6 +543,9 @@ pub struct Card {
     /// It asks to be trusted with its folder before anything else; answer with `trust`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trust: Option<TrustAsk>,
+    /// It asks whether to update itself before anything else; answer with `update`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<UpdateAsk>,
     /// The board column the host put it in (`status_group::Column::key`: needs,
     /// running, review, done, stale); absent for shells, for conversations off the
     /// board, and from hosts before 11-05.
@@ -725,74 +737,5 @@ pub struct Opened {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn requests_are_flat_objects_tagged_by_op() {
-        let r = Request {
-            id: 7,
-            op: Op::Keys {
-                terminal: "rt".into(),
-                keys: vec!["up".into()],
-                request: None,
-            },
-        };
-        assert_eq!(
-            serde_json::to_value(&r).unwrap(),
-            json!({ "id": 7, "op": "keys", "terminal": "rt", "keys": ["up"] })
-        );
-        let r: Request = serde_json::from_value(json!({ "id": 1, "op": "list" })).unwrap();
-        assert_eq!(r.op, Op::List);
-        let r: Request =
-            serde_json::from_value(json!({ "id": 2, "op": "send", "terminal": "t", "text": "hi" }))
-                .unwrap();
-        assert_eq!(r.op.name(), "send");
-        assert!(OPS
-            .iter()
-            .all(|op| op.chars().all(|c| c.is_ascii_lowercase())));
-    }
-
-    #[test]
-    fn incoming_lines_sort_into_replies_failures_and_streams() {
-        let line = |v: Value| serde_json::from_value::<Incoming>(v).unwrap();
-        assert!(matches!(
-            line(json!({ "id": 1, "ok": {} })),
-            Incoming::Reply { id: 1, .. }
-        ));
-        assert!(matches!(
-            line(json!({ "id": 1, "error": "x" })),
-            Incoming::Failed { .. }
-        ));
-        assert!(matches!(
-            line(json!({ "error": "x" })),
-            Incoming::Error { .. }
-        ));
-        let Incoming::Stream(s) =
-            line(json!({ "stream": 4, "type": "screen", "cols": 80, "rows": 24, "vt": "" }))
-        else {
-            panic!()
-        };
-        assert_eq!(
-            s.body,
-            StreamBody::Screen {
-                cols: 80,
-                rows: 24,
-                vt: String::new()
-            }
-        );
-        let Incoming::Stream(s) = line(
-            json!({ "stream": 8, "type": "event", "event": { "event": "done", "terminal": "t", "at": 1 } }),
-        ) else {
-            panic!()
-        };
-        let StreamBody::Event { event } = s.body else {
-            panic!()
-        };
-        assert_eq!(
-            (event.event.as_str(), event.rest["at"].as_u64()),
-            ("done", Some(1))
-        );
-    }
-}
+#[path = "protocol_tests.rs"]
+mod tests;
