@@ -121,7 +121,11 @@ fn must_scan_repairs_only_event_subtree_and_publishes_status_then_continues() {
     let mut scopes = vec![];
     assert!(!event_scopes(&batch, &roots, &mut scopes));
     let before = index.counts.clone();
-    recover_logs(&shared, &mut index, &mut Association::default(), &scopes).unwrap();
+    assert!(
+        recover_logs(&shared, &mut index, &mut Association::default(), &scopes)
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(index.counts.directories - before.directories, 1);
     assert_eq!(
         index
@@ -295,7 +299,11 @@ fn a_deleted_log_folder_ends_its_repair_healthy() {
 
     fs::remove_dir_all(logs.join("gone")).unwrap();
     let scopes = vec![logs.join("gone")];
-    recover_logs(&shared, &mut index, &mut Association::default(), &scopes).unwrap();
+    assert!(
+        recover_logs(&shared, &mut index, &mut Association::default(), &scopes)
+            .unwrap()
+            .is_none()
+    );
 
     let last = published(&rx).pop().unwrap();
     assert_eq!(last.phase, RecognitionPhase::Healthy, "{}", last.detail);

@@ -35,6 +35,8 @@ mod handoff;
 mod hooks;
 #[path = "managed_session/lifecycle.rs"]
 mod lifecycle;
+#[path = "managed_session/outcome_recovery.rs"]
+mod outcome_recovery;
 #[path = "managed_session/ownership.rs"]
 mod ownership;
 #[path = "managed_session/phone.rs"]

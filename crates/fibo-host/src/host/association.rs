@@ -178,28 +178,16 @@ impl Association {
             // Only cards read here change content: compare those, not the whole table.
             let mut touched = vec![];
             for t in transcripts {
-                if let Some(position) =
-                    session_position(positions.as_ref(), &next.agent_sessions, t)
-                {
+                let Some(position) = session_position(positions.as_ref(), &next.agent_sessions, t)
+                else {
+                    continue;
+                };
+                if let Some(card) = index.card_for(t.runtime, &t.cli_id, &t.path)? {
+                    host.store.reopen_for_turn(&mut next, position, &card)?;
                     let s = &mut next.agent_sessions[position];
-                    if let Some(card) = index.card_for(t.runtime, &t.cli_id, &t.path)? {
-                        if next.content.get(&s.id).is_some_and(|old| {
-                            !card.turn_key.is_empty() && card.turn_key != old.turn_key
-                        }) && s.outcome != fibo_core::model::Outcome::Open
-                        {
-                            next.outcome_history.push(fibo_core::model::OutcomeChange {
-                                session: s.id.clone(),
-                                before: s.outcome.clone(),
-                                after: fibo_core::model::Outcome::Open,
-                                at: card.turn_started,
-                                reason: "新回合".into(),
-                            });
-                            s.outcome = fibo_core::model::Outcome::Open;
-                        }
-                        s.updated = s.updated.max(card.updated);
-                        touched.push(s.id.clone());
-                        next.content.insert(s.id.clone(), std::sync::Arc::new(card));
-                    }
+                    s.updated = s.updated.max(card.updated);
+                    touched.push(s.id.clone());
+                    next.content.insert(s.id.clone(), std::sync::Arc::new(card));
                 }
             }
             // A `continued-in` line read just now moves its terminal to the new session.
@@ -306,14 +294,16 @@ impl Association {
         super::screen_match::commit(shared, bindings, &panes, &cached)
     }
 }
+/// Scoped index errors wait for a file event to try the scope again. If the index
+/// succeeded but projection did not, the caller retries from the cached cards.
 pub(super) fn recover_logs(
     shared: &Shared,
     index: &mut crate::log_index::Index,
     association: &mut Association,
     scopes: &[std::path::PathBuf],
-) -> io::Result<()> {
+) -> io::Result<Option<io::Error>> {
     if scopes.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     // Persist scope before repairing: restart resumes only this unfinished subtree.
     index.queue_recovery(scopes)?;
@@ -332,10 +322,11 @@ pub(super) fn recover_logs(
         scopes,
     )?;
     let mut recovery = crate::log_index::Recovery::new(index, scopes);
+    let mut projection_error = None;
     loop {
         let (done, transcripts) = recovery.step(index)?;
         if let Err(error) = association.apply(shared, index, &transcripts) {
-            eprintln!("Agent association deferred after subtree repair: {error}");
+            projection_error.get_or_insert(error);
         }
         if done {
             break;
@@ -346,7 +337,12 @@ pub(super) fn recover_logs(
     let lost = index.lost_logs(scopes)?;
     index.finish_recovery(scopes)?;
     let touched = index.take_touched();
-    association.apply(shared, index, &touched)?;
+    if let Err(error) = association.apply(shared, index, &touched) {
+        projection_error.get_or_insert(error);
+    }
+    if projection_error.is_some() {
+        return Ok(projection_error);
+    }
     // A folder that held logs and went away is repaired once its logs are forgotten:
     // recognition works, so the phase is Healthy and the detail says what went. Left
     // Interrupted, nothing ever cleared it (no later recovery runs for a gone folder),
@@ -356,7 +352,8 @@ pub(super) fn recover_logs(
     } else {
         "识别正常"
     };
-    publish_recognition(shared, index, RecognitionPhase::Healthy, detail, &[])
+    publish_recognition(shared, index, RecognitionPhase::Healthy, detail, &[])?;
+    Ok(None)
 }
 pub(super) fn event_scopes(
     batch: &fibo_platform::file_watch::Batch,
@@ -579,6 +576,9 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                             // Leave the durable scope worklist. No busy retry or permanent error latch.
                             continue;
                         }
+                        if let Some(error) = repaired? {
+                            return Err(error);
+                        }
                     }
                     let mut paths = std::collections::BTreeSet::new();
                     let mut event_id = checkpoint;
@@ -593,11 +593,12 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                         }
                     }
                     let transcripts = index.update_many(paths, event_id)?;
-                    // Unlike metadata association, a failed removal must wake the
-                    // existing subscription retry even if no more events arrive.
                     Association::apply_removals(&shared, &index)?;
                     if let Err(error) = association.apply(&shared, &index, &transcripts) {
-                        eprintln!("Agent association deferred: {error}");
+                        // This projection can be retried from the cached cards. Preserve
+                        // any held index writes before backing off the subscription.
+                        index.flush()?;
+                        return Err(error);
                     }
                     follow_associated(&shared, &mut index, &mut association, &watch)?;
                     // Only a real event drives retries of an earlier incomplete subtree.
@@ -616,6 +617,9 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                                 &pending,
                             )?;
                             continue;
+                        }
+                        if let Some(error) = repaired? {
+                            return Err(error);
                         }
                     }
                     if event_id > checkpoint {

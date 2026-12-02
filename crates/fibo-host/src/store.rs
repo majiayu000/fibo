@@ -2,6 +2,7 @@ use fibo_core::model::*;
 use rusqlite::{params, Connection};
 use std::{io, path::Path};
 mod archive;
+mod outcome_turns;
 mod requests;
 mod starts;
 
@@ -48,6 +49,7 @@ impl Store {
         kept: &std::collections::HashSet<String>,
     ) -> io::Result<(Self, Workspace)> {
         let store = Self::begin_startup(root)?;
+        crate::log_index::Index::create_schema(store.startup_connection())?;
         let workspace = store.prepare_keeping(kept)?;
         store.finish_startup()?;
         Ok((store, workspace))
@@ -120,6 +122,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS agent_bindings (session_id TEXT PRIMARY KEY, evidence TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS session_names (session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id), name TEXT NOT NULL);")
             .map_err(db_error)?;
+        db.execute_batch(outcome_turns::SCHEMA).map_err(db_error)?;
         db.execute_batch(requests::TABLE).map_err(db_error)?;
         db.execute_batch(starts::TABLE).map_err(db_error)?;
         // Tabs are deleted when closed, with their panes and place in the order. A row an
@@ -613,6 +616,7 @@ impl Store {
         }
         for h in w.outcome_history.iter().skip(before.outcome_history.len()) {
             tx.execute("INSERT INTO outcome_history(session_id,before_json,after_json,at,reason) VALUES(?1,?2,?3,?4,?5)",params![h.session,serde_json::to_string(&h.before).map_err(db_error)?,serde_json::to_string(&h.after).map_err(db_error)?,i64::try_from(h.at).map_err(db_error)?,h.reason]).map_err(db_error)?;
+            outcome_turns::record(tx, w, h)?;
         }
         for (id, log) in &w.task_logs {
             if before.task_logs.get(id) != Some(log) {
