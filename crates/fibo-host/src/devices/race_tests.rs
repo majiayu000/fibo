@@ -181,6 +181,21 @@ fn processes_changing_the_phones_lose_nothing_and_revive_nothing() {
     assert_settled(&dir.socket());
 }
 
+#[test]
+fn retrying_a_revocation_with_its_route_already_on_disk_does_not_duplicate_it() {
+    let dir = Dir::new();
+    let socket = dir.socket();
+    let (device, _) = add(&socket, "unchanged phone", Role::View).unwrap();
+    let route = device.route_hash().unwrap();
+    // The revocation record reached disk before a failed device-table update.
+    std::fs::write(revoked_file(&socket), &route).unwrap();
+    assert_eq!(routes(&load(&socket)), [route.clone()]);
+
+    assert_eq!(remove(&socket, &device.id).unwrap().id, device.id);
+    assert!(load(&socket).is_empty());
+    assert_eq!(revoked(&socket), [route]);
+}
+
 /// Each phone ever added ends up exactly one of paired or revoked, however `clear` and `add`
 /// (`--new-code` beside a pairing in the App) fall.
 #[test]

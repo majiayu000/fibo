@@ -125,7 +125,7 @@ fn revoked_file(socket: &Path) -> PathBuf {
     socket.with_file_name("remote-routes-revoked")
 }
 
-/// Route hashes of the phones unpaired lately, newest last, at most [`wire::MAX_ROUTES`].
+/// Stored revoke route hashes, newest last. A record can precede its device-table commit.
 pub fn revoked(socket: &Path) -> Vec<String> {
     std::fs::read_to_string(revoked_file(socket))
         .unwrap_or_default()
@@ -135,9 +135,14 @@ pub fn revoked(socket: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Prepare the revocation records before saving the device table that commits them.
 fn revocations(socket: &Path, gone: &[Device]) -> io::Result<Vec<u8>> {
     let mut list = hashes_for_update(&revoked_file(socket))?;
-    list.extend(gone.iter().filter_map(Device::route_hash));
+    for route in gone.iter().filter_map(Device::route_hash) {
+        if !list.contains(&route) {
+            list.push(route);
+        }
+    }
     let start = list.len().saturating_sub(wire::MAX_ROUTES);
     Ok(list[start..].join("\n").into_bytes())
 }
@@ -253,9 +258,8 @@ pub fn load(socket: &Path) -> Vec<Device> {
         .unwrap_or_default()
 }
 
-/// For a change that is written back: a file that cannot be understood stays as it is, since
-/// saving over it would unpair every phone it holds.
-pub(crate) fn load_for_update(socket: &Path) -> io::Result<Vec<Device>> {
+/// For writes and connection state: an unreadable file cannot establish that a device is gone.
+pub fn load_for_update(socket: &Path) -> io::Result<Vec<Device>> {
     fibo_core::state_file::read_for_update(&file(socket))
 }
 
@@ -344,8 +348,8 @@ pub fn remove(socket: &Path, needle: &str) -> io::Result<Device> {
     let mut devices = load_for_update(socket)?;
     let gone = devices.remove(find(&devices, needle)?);
     let revoked = revocations(socket, std::slice::from_ref(&gone))?;
-    save(socket, &devices)?;
     write_private(&revoked_file(socket), &revoked)?;
+    save(socket, &devices)?;
     Ok(gone)
 }
 
@@ -375,8 +379,8 @@ pub fn clear(socket: &Path) -> io::Result<()> {
     let _held = lock(socket)?;
     let gone = load_for_update(socket)?;
     let revoked = revocations(socket, &gone)?;
-    save(socket, &[])?;
-    write_private(&revoked_file(socket), &revoked)
+    write_private(&revoked_file(socket), &revoked)?;
+    save(socket, &[])
 }
 
 pub fn now_ms() -> u64 {

@@ -11,7 +11,7 @@ use fibo_remote::{
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::Path;
 use std::time::Duration;
@@ -154,10 +154,10 @@ async fn connect(
     let (mut sink, mut stream) = ws.split();
     let mut paired = Paired::default();
     // Each phone reaches this machine by its own route; the list goes again on change.
-    let mut sent = (
-        devices::routes(paired.load(socket)),
-        devices::revoked(socket),
-    );
+    let mut sent = paired
+        .load(socket)
+        .map(|current| relay_routes(socket, current))
+        .unwrap_or_default();
     let register = Frame::Register {
         routes: sent.0.clone(),
         revoked: sent.1.clone(),
@@ -241,18 +241,20 @@ async fn connect(
             // now is dropped within RECHECK, and one that never finishes its handshake
             // within HANDSHAKE_LIMIT, including proof of the channel key afterward.
             _ = recheck.tick() => {
-                let routes = (devices::routes(paired.load(socket)), devices::revoked(socket));
-                if routes != sent {
-                    sent = routes;
-                    let (routes, revoked) = sent.clone();
-                    let _ = out.send(Message::text(Frame::Routes { routes, revoked }.to_text()));
+                let current = paired.load(socket).ok();
+                if let Some(devices) = current {
+                    let routes = relay_routes(socket, devices);
+                    if routes != sent {
+                        sent = routes;
+                        let (routes, revoked) = sent.clone();
+                        let _ = out.send(Message::text(Frame::Routes { routes, revoked }.to_text()));
+                    }
                 }
-                let now = paired.load(socket);
                 let gone: Vec<(String, Dropped)> = sessions
                     .iter()
                     .filter_map(|(id, s)| match s {
                         Session::Open { device, role, since, first_message, .. } => {
-                            dropped(now, device, *role, *since)
+                            current.and_then(|devices| dropped(devices, device, *role, *since))
                                 .or_else(|| first_message.filter(|at| tokio::time::Instant::now() >= *at)
                                     .map(|_| Dropped::Handshake))
                                 .map(|why| (id.clone(), why))
@@ -306,8 +308,11 @@ async fn connect(
             let payload = &payload[..];
             let next = match sessions.remove(&id) {
                 Some(Session::Pairing(device, _)) => {
-                    let known = paired
-                        .load(socket)
+                    let Ok(current) = paired.load(socket) else {
+                        close(&out, &id, close::NORMAL, "pairing state unavailable").await;
+                        continue;
+                    };
+                    let known = current
                         .iter()
                         .find(|d| d.id == device && !d.pairing_expired(devices::now()))
                         .cloned();
@@ -592,6 +597,16 @@ fn dropped(now: &[Device], device: &str, role: Role, since: u64) -> Option<Dropp
     }
 }
 
+/// A revocation is published only once the device table no longer contains its route.
+fn relay_routes(socket: &Path, paired: &[Device]) -> (Vec<String>, Vec<String>) {
+    let mut revoked = devices::revoked(socket);
+    if !revoked.is_empty() {
+        let paired_routes: HashSet<_> = paired.iter().filter_map(Device::route_hash).collect();
+        revoked.retain(|route| !paired_routes.contains(route));
+    }
+    (devices::routes(paired), revoked)
+}
+
 /// The paired devices, read again only when their file changed.
 #[derive(Default)]
 struct Paired {
@@ -599,15 +614,17 @@ struct Paired {
     devices: Vec<Device>,
 }
 impl Paired {
-    fn load(&mut self, socket: &Path) -> &[Device] {
+    fn load(&mut self, socket: &Path) -> io::Result<&[Device]> {
         let stamp = std::fs::metadata(socket.with_file_name("remote-devices.json"))
             .ok()
             .and_then(|m| Some((m.modified().ok()?, m.len())));
         if stamp.is_none() || stamp != self.stamp {
-            self.devices = devices::load(socket);
+            // A broken read cannot confirm a revocation. Keep the last successful
+            // snapshot and retry the read at the next check.
+            self.devices = devices::load_for_update(socket)?;
             self.stamp = stamp;
         }
-        &self.devices
+        Ok(&self.devices)
     }
 }
 
