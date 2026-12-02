@@ -388,6 +388,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         } => edit::decide_outcome(shared, edit, &version, request),
         Request::AddFolderSpace { path, request } => edit::add_folder_space(shared, &path, request),
         Request::Once { request, inner } => once::once(shared, request, *inner),
+        Request::ConfirmApplied(request) => once::confirm_applied(shared, &request),
         request @ (Request::Launch { .. }
         | Request::LaunchTab { .. }
         | Request::LaunchTaskSplit { .. }) => launch::dispatch(shared, request),

@@ -36,6 +36,21 @@ impl Drop for NamedInput<'_> {
     }
 }
 
+pub(super) fn confirm_applied(shared: &Shared, request: &RequestId) -> io::Result<Reply> {
+    // The screen can already reflect the keystroke while its first write is still settling.
+    let active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+    drop(
+        RELEASED
+            .wait_while(active, |writes| writes.iter().any(|(r, _)| r == request))
+            .unwrap_or_else(|e| e.into_inner()),
+    );
+    if matches!(lock(shared)?.store.settled(request)?, Some(Ok(()))) {
+        Ok(Reply::Ok)
+    } else {
+        Err(io::Error::other("no applied request"))
+    }
+}
+
 pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::Result<Reply> {
     let terminal = match &inner {
         Request::SendText { id, .. }
