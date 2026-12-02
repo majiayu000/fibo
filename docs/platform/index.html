@@ -134,7 +134,7 @@ if platform::capabilities().handoff {
 <tr><td><b>1. 平台代码不出界。</b><code>fibo-platform</code> 之外不能有 <code>cfg(target_os/unix/windows)</code>、<code>libc::</code>、<code>std::os::unix</code>、写死的 <code>/bin/sh</code>、直接读 <code>HOME</code>。</td><td>扩展现有的 guard 棘轮：现状记成基线，<strong>只能减少</strong>，新增就失败。不用一次改完。</td></tr>
 <tr><td><b>2. 行为由同一套测试约定。</b>接口的每条承诺写成一个测试，三个平台跑同一份。</td><td><code>tests/contract/</code>。这也是发现平台差异最便宜的办法，比如这次的 <code>sh</code> 缺失。</td></tr>
 <tr><td><b>3. 平台依赖不外泄。</b><code>libc</code>、<code>windows-sys</code> 只出现在 <code>fibo-platform</code> 的 <code>[target.*]</code> 依赖里。</td><td>guard 检查各 <code>Cargo.toml</code>。</td></tr>
-<tr><td><b>4. CI 按改动范围跑。</b>只改 Windows 实现，Linux 不跑；改接口或共享代码，三个平台全跑。</td><td><code>platform-linux.yml</code>、<code>platform-windows.yml</code> 每个 PR 都启动，在 job 里按路径判断（<code>scripts/ci-path-filter.py</code>）：没改到它们的路径，包括只改了别的平台的实现文件，就报跳过，GitHub 把跳过算作通过。macOS 的检查是必过项，每个 PR 都跑，不能按路径跳过，但 <code>windows.rs</code> 不参与 Mac 编译，所以它只多花时间，不会被别的平台影响。新平台先不挡合入，稳定后再改成必过。</td></tr>
+<tr><td><b>4. CI 按改动范围跑。</b>只改 Windows 实现，Linux 不跑；改接口或共享代码，三个平台全跑。</td><td><code>platform-linux.yml</code>、<code>platform-windows.yml</code> 每个 PR 都启动，在 job 里按路径判断（<code>scripts/ci-path-filter.py</code>）：没改到它们的路径，包括只改了别的平台的实现文件，就报跳过，GitHub 把跳过算作通过。macOS 的检查是必过项，每个 PR 都跑，不能按路径跳过，但 <code>windows.rs</code> 不参与 Mac 编译，所以它只多花时间，不会被别的平台影响。Linux、Windows 的检查 12-02 起也是必过项（<a href="../decisions/2026-12-02-platform-checks-required.md">决定记录</a>）。</td></tr>
 <tr><td><b>5. 协议不带平台。</b>手机和中继不解析路径、不判断系统。路径在协议里是不透明的字符串，只负责显示。</td><td>协议测试向量加入 Windows 路径的样例。</td></tr>
 </table></div>
 
