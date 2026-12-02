@@ -11,9 +11,9 @@ use std::fs;
 use std::io;
 use std::path::Path;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    mpsc::{sync_channel, SyncSender},
     Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+    mpsc::{SyncSender, sync_channel},
 };
 use std::thread;
 use std::time::{Duration, Instant};
@@ -508,16 +508,11 @@ impl Host {
         said: Option<crate::program_status::Said>,
     ) -> io::Result<()> {
         let before = self.recognition.terminal_reports.get(terminal);
-        let next = said.map(|s| fibo_core::protocol::ProgramReport {
-            since: before
+        let next = said.map(|s| {
+            let since = before
                 .filter(|b| b.state == s.state)
-                .map_or_else(fibo_core::content::now, |b| b.since),
-            state: s.state,
-            kind: s.kind,
-            progress: s.progress,
-            app: s.app,
-            title: s.title,
-            msg: s.msg,
+                .map_or_else(fibo_core::content::now, |b| b.since);
+            s.report(since)
         });
         if before == next.as_ref() {
             return Ok(());

@@ -257,3 +257,69 @@ fn takeover_finishes_the_grace_period_of_a_closed_pty() {
     }
     assert!(h.workspace().tabs.is_empty());
 }
+
+#[test]
+fn takeover_keeps_program_reports_for_the_original_pty() {
+    if !fibo_platform::terminal::CAN_HAND_OVER {
+        return;
+    }
+    let mut h = Host::start();
+    h.setup();
+    h.call(h.launch(
+        "live",
+        r#"printf '\033]7501;id=build:state=working:progress=30\007\033]7501;id=approval:state=blocked:kind=question\007'
+          read -r choice
+          printf '\033]7501;id=approval:state=clear\007receipt:%s\n' "$choice"
+          exec cat"#,
+    ))
+    .unwrap();
+    let report_until = |h: &Host, state: &str| {
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            let report = recognition(h).terminal_reports.remove("live");
+            if let Some(report) = report.filter(|report| report.state == state) {
+                break report;
+            }
+            assert!(Instant::now() < deadline, "missing {state} report");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let before = report_until(&h, "blocked");
+    let previous_pid = h.workspace().terminals[0].pid.unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(fibo_core::content::now() > before.since);
+
+    let _next = super::restart_binding::take_over(&mut h);
+    assert_eq!(h.workspace().terminals[0].pid, Some(previous_pid));
+    assert_eq!(
+        recognition(&h).terminal_reports.get("live"),
+        Some(&before),
+        "the program is still blocked and should keep its original since time"
+    );
+    h.call(Request::SendText {
+        id: "live".into(),
+        text: "fixture-choice".into(),
+        submit: true,
+        session: None,
+    })
+    .unwrap();
+    let revealed = report_until(&h, "working");
+    assert_eq!(revealed.progress, Some(30));
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let reply = h
+            .call(Request::ReadScreen {
+                id: "live".into(),
+                rows: 24,
+            })
+            .unwrap();
+        if matches!(reply, Reply::Text(text) if text.contains("receipt:fixture-choice")) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the original PTY never received input"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}

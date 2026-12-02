@@ -200,13 +200,7 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
             held.push((id.clone(), live));
         }
         let Some(pending) = pending else {
-            let result = hand_over_paused(
-                stream,
-                &mut held,
-                &host.closed,
-                host.report_back.handoff(),
-                frozen,
-            );
+            let result = hand_over_paused(stream, &mut held, &host, frozen);
             // On failure, resume replies before the read pumps can take the terminal locks.
             drop(paused);
             return result;
@@ -223,8 +217,7 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
 fn hand_over_paused(
     mut stream: local::Stream,
     held: &mut [(String, std::sync::MutexGuard<'_, Live>)],
-    closed: &HashMap<String, Arc<Closing>>,
-    reports: Option<HandedReports>,
+    host: &Host,
     frozen: Instant,
 ) -> io::Result<()> {
     let terminals: Vec<_> = held
@@ -239,7 +232,8 @@ fn hand_over_paused(
         })
         .collect();
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
-    let closing = closed
+    let closing = host
+        .closed
         .values()
         .filter(|state| state.armed() && state.request().is_none())
         .map(|state| state.handed.clone())
@@ -250,14 +244,17 @@ fn hand_over_paused(
         &Reply::Handoff {
             terminals,
             closing,
-            reports,
+            reports: host.report_back.handoff(),
         },
     )?;
-    for (_, live) in held.iter_mut() {
+    for (id, live) in held.iter_mut() {
         for chunk in live.vt.snapshot()?.chunks(MAX_FRAME - 1) {
             write_frame(&mut stream, SNAPSHOT, chunk)?;
         }
-        write_frame(&mut stream, READY, &[])?;
+        let reports = live
+            .reports
+            .handoff(host.recognition.terminal_reports.get(id))?;
+        write_frame(&mut stream, READY, &reports)?;
     }
     let masters: Vec<_> = held.iter().map(|(_, live)| &live.master).collect();
     term::send_masters(&stream, &masters)?;

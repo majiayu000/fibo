@@ -87,6 +87,7 @@ struct Taken {
     live: Live,
     reader: term::Reader,
     replies: Arc<Mutex<Vec<u8>>>,
+    report: Option<ProgramReport>,
 }
 struct Takeover {
     stream: local::Stream,
@@ -119,21 +120,21 @@ fn take_over(root: &Path) -> io::Result<Takeover> {
     let mut snapshots = vec![];
     for _ in &terminals {
         let mut snapshot = vec![];
-        loop {
+        let (scanner, report) = loop {
             match read_frame(&mut stream)? {
                 (SNAPSHOT, bytes) => snapshot.extend(bytes),
-                (READY, _) => break,
+                (READY, bytes) => break crate::program_status::Scanner::from_handoff(&bytes)?,
                 (kind, _) => return Err(io::Error::other(format!("unexpected frame {kind}"))),
             }
-        }
-        snapshots.push(snapshot);
+        };
+        snapshots.push((snapshot, scanner, report));
     }
     let masters = term::receive_masters(&stream, terminals.len())?;
     let taken = terminals
         .into_iter()
         .zip(snapshots)
         .zip(masters)
-        .map(|((handed, snapshot), master)| {
+        .map(|((handed, (snapshot, scanner, report)), master)| {
             let mut vt = Vt::restore(&snapshot)?;
             let replies = Arc::new(Mutex::new(Vec::new()));
             let out = Arc::clone(&replies);
@@ -167,11 +168,12 @@ fn take_over(root: &Path) -> io::Result<Takeover> {
                     cell,
                     input_at: None,
                     marks: crate::command_marks::Marks::after_handoff(),
-                    reports: Default::default(),
+                    reports: scanner,
                     pwd: String::new(),
                 },
                 reader,
                 replies,
+                report,
             })
         })
         .collect::<io::Result<Vec<_>>>()?;
@@ -392,6 +394,12 @@ pub(super) fn serve_runtime(
     for t in taken {
         let pid = t.live.pid;
         let mut guard = lock(&host)?;
+        if let Some(report) = t.report {
+            guard
+                .recognition
+                .terminal_reports
+                .insert(t.id.clone(), report);
+        }
         run_live(
             &mut guard,
             &host,
