@@ -55,6 +55,41 @@ export function retireLogged(pending: Pending[], messages: Logged[], generation:
   return rest;
 }
 
+/** A quiet chat still wakes at its oldest pending deadline. */
+export function schedulePendingExpiry(
+  pending: Pending[], working: boolean, lastWork: number,
+  update: (change: (items: Pending[]) => Pending[]) => void,
+) {
+  if (working || !pending.length) return;
+  const expires = (p: Pending) => Math.max(p.at, lastWork) * 1000 + 30_000;
+  const next = Math.min(...pending.map(expires));
+  const timer = setTimeout(() => {
+    const now = Date.now();
+    update((items) => {
+      const kept = items.filter((p) => now < expires(p));
+      return kept.length === items.length ? items : kept;
+    });
+  }, Math.max(0, Math.ceil(next - Date.now())));
+  return () => clearTimeout(timer);
+}
+
+/** An old cursor cannot establish delivery. A similar real row can only replace the bubble's words. */
+export function pendingDisplayMatches(pending: Pending[], messages: Logged[], generation: string | null): Set<number> {
+  const matched = new Set<number>();
+  if (!generation) return matched;
+  const previous = pending.filter((p) => p.generation && p.generation !== generation);
+  if (!previous.length) return matched;
+
+  for (const m of messages) {
+    if (m.role !== 'user') continue;
+    const p = previous.find((p) => !matched.has(p.id) && Math.abs(m.at - p.at) <= 5
+      && sameWords(m.text, p.text, p.pictures));
+    if (p) matched.add(p.id);
+    if (matched.size === previous.length) break;
+  }
+  return matched;
+}
+
 export const usePending = (machine: string, terminal: string, session: string | null) =>
   useSyncExternalStore(
     (l) => {

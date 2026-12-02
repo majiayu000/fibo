@@ -15,7 +15,7 @@ import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
 import { chatDraftKey } from '@/store/chatDraft';
 import { drop, enqueue, retry, useOutbox } from '@/store/outbox';
-import { type Pending, addPending, retireLogged, updatePending, usePending } from '@/store/pending';
+import { type Pending, addPending, pendingDisplayMatches, retireLogged, schedulePendingExpiry, updatePending, usePending } from '@/store/pending';
 import { rememberSent, useSentPictures } from '@/store/sentPictures';
 import { countUse } from '@/store/suggestionCounts';
 import { suggestionStats } from '@/store/suggestions';
@@ -54,7 +54,7 @@ type ControlSelection = { machine: string; terminal: string; target: ControlTarg
 /** A message on its way, as its bubble shows it. */
 const pendingText = (p: Pending) => (p.pictures ? `${tr('[{n} 张图片]', { n: p.pictures })} ${p.text}`.trim() : p.text);
 
-type Line = { kind: 'msg'; m: Message } | { kind: 'pending'; p: Pending } | { kind: 'unsent'; id: string; text: string; error?: string } | { kind: 'live'; p: LiveProps };
+type Line = { kind: 'msg'; m: Message } | { kind: 'pending'; p: Pending; awaitingLog: boolean } | { kind: 'unsent'; id: string; text: string; error?: string } | { kind: 'live'; p: LiveProps };
 
 export default function Chat() {
   const t = useTheme();
@@ -233,13 +233,12 @@ export default function Chat() {
   const activeKey = chatDraftKey(machine, terminal, draftSession);
   if (ranAt.current.terminal !== activeKey) ranAt.current = { terminal: activeKey, at: 0 };
   if (working) ranAt.current.at = Date.now() / 1000;
+  const history = generation.current;
   useEffect(() => {
-    setPending((p) => retireLogged(
-      p.filter((x) => Date.now() / 1000 - Math.max(x.at, ranAt.current.at) < 30),
-      messages,
-      generation.current,
-    ));
-  }, [messages, working, setPending]);
+    setPending((p) => retireLogged(p, messages, history));
+  }, [messages, history, setPending]);
+  useEffect(() => schedulePendingExpiry(pending, working, ranAt.current.at, setPending),
+    [pending, working, setPending]);
 
   const canReadBack = partial && !more && !readAll && supports(m, 'backfill');
   // Scrolled to the top: the next page, or when the index ends, the next stretch of the log.
@@ -450,31 +449,36 @@ export default function Chat() {
 
   // Inverted list: index 0 sits at the bottom.
   const rows: Line[] = useMemo(
-    () => [
-      ...outbox.map((u) => ({ kind: 'unsent' as const, id: u.id, text: u.text, error: u.error })).reverse(),
-      ...pending.map((p) => ({ kind: 'pending' as const, p })).reverse(),
-      ...(live ? [{ kind: 'live' as const, p: live }] : []),
-      ...[...messages].reverse().map((m) => ({ kind: 'msg' as const, m })),
-    ],
-    [messages, pending, outbox, live],
+    () => {
+      const matched = pendingDisplayMatches(pending, messages, history);
+      return [
+        ...outbox.map((u) => ({ kind: 'unsent' as const, id: u.id, text: u.text, error: u.error })).reverse(),
+        ...pending.map((p) => ({ kind: 'pending' as const, p, awaitingLog: matched.has(p.id) })).reverse(),
+        ...(live ? [{ kind: 'live' as const, p: live }] : []),
+        ...[...messages].reverse().map((m) => ({ kind: 'msg' as const, m })),
+      ];
+    },
+    [messages, pending, outbox, live, history],
   );
 
   // The hub's heartbeat redraws this screen; a row redraws only when its own message changes.
   const renderItem = useCallback(
-    ({ item: l }: { item: Line }) =>
-      l.kind === 'live' ? (
+    ({ item: l }: { item: Line }) => {
+      if (l.kind === 'pending') {
+        const text = l.awaitingLog ? tr('等待会话记录确认…') : pendingText(l.p);
+        return l.p.how === 'queue' && !l.p.now && canSendNow ? (
+          <Mine text={text} note={tr(QUEUED_TAP)} tone="queued" onPress={openQueued} />
+        ) : (
+          <Mine text={text} note={l.p.now ? tr(SENT_NOW) : l.p.how ? tr(HOW_NOTE[l.p.how]) : l.p.queued ? tr(whileBusy(card?.controls).note) : tr('发送中…')} tone="pending" />
+        );
+      }
+      return l.kind === 'live' ? (
         <LiveWork {...l.p} />
       ) : l.kind === 'msg' ? (
         l.m.role === 'user' ? (
           <UserLine m={l.m} files={picturesFor(sentPictures, machine, terminal, session, l.m.text)} />
         ) : (
           <Theirs m={l.m} agent={agent} onTools={toTools} onFile={toFile} />
-        )
-      ) : l.kind === 'pending' ? (
-        l.p.how === 'queue' && !l.p.now && canSendNow ? (
-          <Mine text={pendingText(l.p)} note={tr(QUEUED_TAP)} tone="queued" onPress={openQueued} />
-        ) : (
-          <Mine text={pendingText(l.p)} note={l.p.now ? tr(SENT_NOW) : l.p.how ? tr(HOW_NOTE[l.p.how]) : l.p.queued ? tr(whileBusy(card?.controls).note) : tr('发送中…')} tone="pending" />
         )
       ) : (
         <Pressable
@@ -487,7 +491,8 @@ export default function Chat() {
           {/* What a tap does first: a long reason after it must not push it out of sight (11-16 walk). */}
           <Mine text={l.text} note={l.error ? tr('没发出去（点一下重发，按住删除）：{why}', { why: l.error }) : tr('重连后发送（按住删除）')} tone={l.error ? 'error' : 'pending'} />
         </Pressable>
-      ),
+      );
+    },
     [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal, session],
   );
 

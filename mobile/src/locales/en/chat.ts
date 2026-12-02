@@ -52,6 +52,7 @@ export const chat: Record<string, Entry> = {
   '不等手头这一步做完，它马上就会看到。': 'It will see it right away, without waiting for the current step.',
   立刻发送: 'Send now',
   '发送中…': 'Sending…',
+  '等待会话记录确认…': 'Waiting for log confirmation…',
   '没发出去：{why}': 'Not sent: {why}',
   '没立刻发出去：{why}': 'Couldn’t send now: {why}',
   '没发出去（点一下重发，按住删除）：{why}': 'Not sent (tap to retry, hold to delete): {why}',
