@@ -225,6 +225,34 @@ test('the old connection ending after a new pairing leaves the new one', async (
   expect(hub.getMachine('m2')?.status).toBe('online');
 });
 
+test('a failed first dial after changing devices does not reuse the previous heartbeat', async () => {
+  const machine = 'heartbeat-pairing';
+  const now = Date.now;
+  const pairThenFail = async (device: string) => {
+    const from = dials.length;
+    const done = hub.pair(linkFor(machine, device));
+    await settle();
+    answer(from);
+    await settle();
+    dials[from + 1].reject(Object.assign(new Error('machine left'), { code: 1012 }));
+    await done;
+    expect(hub.getMachine(machine)?.link.device).toBe(device);
+    expect(hub.getMachine(machine)?.status).toBe('offline');
+    return hub.getMachine(machine)?.seen;
+  };
+  try {
+    Date.now = () => 100_000;
+    await paired(linkFor(machine, 'first-device'));
+    expect(hub.getMachine(machine)?.seen).toBe(100);
+    Date.now = () => 200_000;
+    expect(await pairThenFail('first-device')).toBe(100);
+    expect(await pairThenFail('replacement-device')).toBeUndefined();
+  } finally {
+    Date.now = now;
+    await hub.forget(machine);
+  }
+});
+
 test('pairing again mid-dial drops that dial and dials the new link', async () => {
   const socket = await paired(linkFor('m3'));
   socket.end({ code: 4401, reason: '' });

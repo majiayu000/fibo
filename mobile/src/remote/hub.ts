@@ -479,19 +479,23 @@ export async function pair(link: Link) {
   probe.close();
   await saveMachine(link);
   const id = machineId(link);
+  const previous = get(id);
   const old = remotes.get(id);
   remotes.delete(id);
   old?.close();
   dialing.delete(id);
   stopRetry(id);
   shelved.delete(id);
+  // It is still the same computer, but a heartbeat belongs to the pairing that measured it.
+  const clearedHeartbeat = previous?.link.device !== link.device && beats.delete(id);
   const fresh: Machine = { id, link, name: link.name, status: 'offline', ops: [], cards: [], spaces: {} };
   state = {
     ...state,
-    machines: get(id)
+    machines: previous
       ? state.machines.map((m) => (m.id === id ? fresh : m))
       : [...state.machines, fresh],
   };
+  if (clearedHeartbeat) beatListeners.forEach((l) => l());
   listeners.forEach((l) => l());
   await connect(id);
 }
