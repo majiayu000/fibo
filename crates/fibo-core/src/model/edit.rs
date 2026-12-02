@@ -113,6 +113,13 @@ pub enum Edit {
         #[serde(default)]
         seen: Option<SeenSession>,
     },
+    /// Finishes the seen review and closes its original live pane in one edit.
+    CompleteReview {
+        id: String,
+        seen: SeenSession,
+        version: String,
+        terminal: Option<String>,
+    },
     AssignTask {
         id: String,
         task: Option<String>,

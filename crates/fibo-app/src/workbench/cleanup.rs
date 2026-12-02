@@ -80,7 +80,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         match action {
-            QueueAction::Complete => self.complete_queued(s.id.clone(), cx),
+            QueueAction::Complete => self.edit(self.queue_completion(s), cx),
             QueueAction::Abandon => self.edit(
                 Edit::SetOutcome {
                     seen: None,
@@ -355,11 +355,11 @@ impl Workbench {
                     }))
                 };
             if blocked.is_none() {
-                actions = actions.child(solid(act(
-                    not_ui!("完成"),
-                    t!("完成 ⏎"),
-                    QueueAction::Complete,
-                )));
+                let edit = self.queue_completion(s);
+                actions = actions
+                    .child(solid(button(not_ui!("完成"), t!("完成 ⏎")).on_click(
+                        cx.listener(move |this, _, _, cx| this.edit(edit.clone(), cx)),
+                    )));
             }
             actions = actions.child(quiet(act(
                 "cleanup-continue",

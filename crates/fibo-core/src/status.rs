@@ -427,6 +427,11 @@ pub fn left_behind_detail(w: &Workspace, s: &AgentSession) -> Option<LeftBehind>
     w.content.get(&s.id)?.left_behind_detail()
 }
 
+/// A finished turn whose live terminal can be closed as part of review.
+pub fn can_complete_review(w: &Workspace, s: &AgentSession, now: u64) -> bool {
+    of(w, s, now) == Status::Review && left_behind_detail(w, s).is_none()
+}
+
 /// The session's state now. The only place that decides it.
 pub fn of(w: &Workspace, s: &AgentSession, now: u64) -> Status {
     let content = w.content.get(&s.id);

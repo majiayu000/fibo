@@ -524,7 +524,6 @@ impl Workbench {
                 cleanup_results: HashMap::new(),
                 cleanup_review: false,
                 review_rest: Vec::new(),
-                review_closing: None,
                 scroll: gpui::ScrollHandle::new(),
                 columns: Default::default(),
                 welcome: overview,
@@ -624,6 +623,7 @@ impl Workbench {
         }
     }
     fn replace_workspace(&mut self, mut w: Workspace, cx: &mut Context<Self>) {
+        self.follow_review_tabs(&w);
         if let Some(id) = self.overview.cleanup.get(self.overview.cleanup_index) {
             let old = self.workspace.agent_sessions.iter().find(|s| &s.id == id);
             let new = w.agent_sessions.iter().find(|s| &s.id == id);
@@ -649,7 +649,6 @@ impl Workbench {
         }
         self.workspace = w;
         self.facts.forget();
-        self.close_reviewed(cx);
         self.first_run_follow(cx);
         if let Some(view) = &self.settings
             && view.read(cx).values != self.workspace.settings

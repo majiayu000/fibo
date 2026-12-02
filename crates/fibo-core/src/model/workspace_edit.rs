@@ -12,7 +12,7 @@ fn validate_outcome(outcome: &Outcome) -> Result<(), String> {
 impl Workspace {
     /// An outcome edit made on what the sender saw: refused once the session's outcome
     /// changed or its Agent began another turn. A resend uses its original receipt.
-    fn check_seen(&self, id: &str, seen: &SeenSession) -> Result<(), String> {
+    fn check_seen(&self, id: &str, seen: &SeenSession) -> Result<&AgentSession, String> {
         let session = self
             .agent_sessions
             .iter()
@@ -21,11 +21,38 @@ impl Workspace {
         if session.outcome != seen.outcome {
             return Err(t!("这个会话的结局刚被改过，看一眼再定").into());
         }
-        let turn = self.content.get(id).map_or("", |c| c.turn_key.as_str());
+        let turn = self.current_turn(id).unwrap_or_default();
         if turn != seen.turn {
             return Err(t!("Agent 又开始了新的一轮，没有标记；看完这一轮再定").into());
         }
-        Ok(())
+        Ok(session)
+    }
+    fn complete_review(
+        &mut self,
+        id: &str,
+        seen: &SeenSession,
+        version: &str,
+        terminal: Option<&str>,
+    ) -> Result<(), String> {
+        let session = self.check_seen(id, seen)?;
+        if self.session_outcome_version(id).as_deref() != Some(version) {
+            return Err(t!("这次看到的结局已变，请刷新后再操作").into());
+        }
+        if crate::status::live_terminal(self, session).map(|t| t.id.as_str()) != terminal
+            || terminal.is_some_and(|t| self.current_agent(t).is_none_or(|s| s.id != id))
+        {
+            return Err(t!("这个会话的终端已变，请刷新后再验收").into());
+        }
+        let now = crate::content::now();
+        if !crate::status::can_complete_review(self, session, now) {
+            return Err(t!("这个会话现在不能验收，请刷新后再操作").into());
+        }
+        if let Some(terminal) = terminal {
+            self.edit_tabs(Edit::ClosePane {
+                terminal: terminal.to_owned(),
+            })?;
+        }
+        self.change_outcome(id, Outcome::Completed, now, not_ui!("用户操作"))
     }
     pub fn change_outcome(
         &mut self,
@@ -358,6 +385,12 @@ impl Workspace {
                 }
                 self.change_outcome(&id, outcome, crate::content::now(), not_ui!("用户操作"))?;
             }
+            Edit::CompleteReview {
+                id,
+                seen,
+                version,
+                terminal,
+            } => self.complete_review(&id, &seen, &version, terminal.as_deref())?,
             Edit::AssignTask { id, task } => {
                 if task
                     .as_ref()

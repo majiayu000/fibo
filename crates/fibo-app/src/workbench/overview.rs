@@ -32,8 +32,6 @@ pub(super) struct OverviewState {
     pub(super) cleanup_review: bool,
     /// What was left of 逐个验收 when 继续 opened one of them: 接着验收 picks up there.
     pub(super) review_rest: Vec<String>,
-    /// Marked complete in 逐个验收: its terminal closes when the host has accepted the mark.
-    pub(super) review_closing: Option<String>,
     pub(super) show_running: bool,
     pub(super) show_review: bool,
     /// The overview's scroll, so a group's pill can bring that group into view.
@@ -95,7 +93,6 @@ impl Workbench {
         self.overview.cleanup_index = 0;
         self.overview.cleanup_results.clear();
         self.overview.cleanup_review = false;
-        self.overview.review_closing = None;
         self.overview.here = None;
         cx.notify();
     }

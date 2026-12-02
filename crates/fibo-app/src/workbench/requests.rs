@@ -160,13 +160,14 @@ impl Workbench {
     }
     /// `edit`, returning the id its receipt will carry.
     pub(super) fn edit_named(&mut self, mut edit: Edit, cx: &mut Context<Self>) -> RequestId {
-        if let Edit::SetOutcome {
-            id,
-            outcome: Outcome::Completed,
-            ..
-        } = &edit
-        {
-            self.offer_session_todos(&id.clone(), cx);
+        match &edit {
+            Edit::SetOutcome {
+                id,
+                outcome: Outcome::Completed,
+                ..
+            }
+            | Edit::CompleteReview { id, .. } => self.offer_session_todos(id, cx),
+            _ => {}
         }
         self.workspace.stamp(&mut edit);
         let id = RequestId::fresh();
