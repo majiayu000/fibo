@@ -48,7 +48,13 @@ export function saveMachine(link: Link): Promise<void> {
     const id = machineId(link);
     const all = await ids();
     await store.set(entry(id), linkText(link));
-    if (!all.includes(id)) await store.set(INDEX, JSON.stringify([...all, id]));
+    if (all.includes(id)) return;
+    try {
+      await store.set(INDEX, JSON.stringify([...all, id]));
+    } catch (error) {
+      await store.del(entry(id)).catch(() => undefined);
+      throw error;
+    }
   });
 }
 
@@ -68,7 +74,9 @@ export function saveMachineRelays(link: Link): Promise<void> {
 export function forgetMachine(id: string): Promise<void> {
   return inOrder(async () => {
     const all = await ids();
-    await store.del(entry(id));
     await store.set(INDEX, JSON.stringify(all.filter((x) => x !== id)));
+    // The index controls what is restored. A cleanup failure cannot undo that removal
+    // or leave the live machine usable after the phone has logically forgotten it.
+    await store.del(entry(id)).catch(() => undefined);
   });
 }

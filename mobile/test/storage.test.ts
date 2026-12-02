@@ -66,6 +66,7 @@ test('machine storage rejects a broken index and serializes pairing and forgetti
       saveRejected: true, forgetRejected: true, writes: 0, deletes: 0, index: '{broken', machine: 'kept',
       paired: ['stored', 'other'], afterForget: [['other', 'Updated'], ['third', 'Third']], freshDevice: 'new-phone',
       learned: ['wss://second.test'], afterLateHello: ['third'], finalIndex: ['third'],
+      rejectedForget: true, stillPaired: true, rejectedPair: true, cleaned: true, removedDespiteCleanupError: true,
     });
   } finally {
     rmSync(output, { force: true });

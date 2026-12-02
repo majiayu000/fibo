@@ -8,10 +8,20 @@ const saved = new Map([
   ['mooring.machine.stored', 'kept'],
 ]);
 let writes = 0, deletes = 0;
+let indexFailure = false;
+let credentialDeletionFailure = false;
 (globalThis as { localStorage?: unknown }).localStorage = {
   getItem: (key: string) => saved.get(key) ?? null,
-  setItem(key: string, value: string) { writes++; saved.set(key, value); },
-  removeItem(key: string) { deletes++; saved.delete(key); },
+  setItem(key: string, value: string) {
+    if (key === 'mooring.machines' && indexFailure) throw new Error('index write failed');
+    writes++;
+    saved.set(key, value);
+  },
+  removeItem(key: string) {
+    if (credentialDeletionFailure) throw new Error('credential deletion failed');
+    deletes++;
+    saved.delete(key);
+  },
 };
 const machines = await import('../../src/store/machines');
 const link = { machine: 'stored', name: 'Mac', device: 'phone', relay: 'wss://example.test', code: new Uint8Array(32), key: new Uint8Array(32) };
@@ -44,7 +54,19 @@ await Promise.all([
   machines.saveMachineRelays({ ...freshPairing, alts: ['wss://late.test'] }),
 ]);
 const afterLateHello = (await machines.loadMachines()).map(m => m.machine);
+await machines.saveMachine(freshPairing);
+indexFailure = true;
+const rejectedForget = await machines.forgetMachine(other.machine).then(() => false, () => true);
+const stillPaired = (await machines.loadMachines()).some(m => m.device === 'new-phone');
+const neverPaired = { ...other, machine: 'new-machine' };
+const rejectedPair = await machines.saveMachine(neverPaired).then(() => false, () => true);
+const cleaned = !saved.has('mooring.machine.new-machine');
+indexFailure = false;
+credentialDeletionFailure = true;
+await machines.forgetMachine(other.machine);
+const removedDespiteCleanupError = (await machines.loadMachines()).every(m => m.machine !== other.machine);
 const result = JSON.stringify({
+  rejectedForget, stillPaired, rejectedPair, cleaned, removedDespiteCleanupError,
   ...broken, paired, afterForget, freshDevice: fresh.device, learned, afterLateHello,
   finalIndex: JSON.parse(saved.get('mooring.machines')!),
 });

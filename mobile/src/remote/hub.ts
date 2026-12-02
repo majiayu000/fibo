@@ -475,13 +475,14 @@ export async function forget(id: string) {
   old?.close();
   dialing.delete(id);
   stopRetry(id);
-  await forgetQuota(id);
+  const quota = forgetQuota(id);
   shelf?.drop(id);
   shelved.delete(id);
   beats.delete(id);
   beatListeners.forEach((l) => l());
   state = { ...state, machines: state.machines.filter((m) => m.id !== id) };
   listeners.forEach((l) => l());
+  await quota;
 }
 
 export function reconnect(id: string) {
