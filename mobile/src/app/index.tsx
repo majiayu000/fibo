@@ -171,7 +171,7 @@ export default function Inbox() {
   if (!shown.current || !hold.held()) shown.current = arrange(machines, shown.current?.pins ?? []);
   const view = useInboxView();
   const shelf = shelve(shown.current, view.space);
-  const { pinned, ahead, review, running, behind, later, done } = shelf;
+  const { pinned, ahead, review, running, behind, cached, later, done } = shelf;
   const named = namesComputer(machines);
   const line = connectionLine(machines);
   const now = pulse(shelf);
@@ -254,6 +254,8 @@ export default function Inbox() {
   }
   if (behind.length > 0) stick('g-rest', <Group label={restLabel(behind)} />);
   behind.forEach((i) => nodes.push(<Swiped key={itemKey(i)} m={i.m} c={i.c} t={t} named={named} onSettle={onSettle} />));
+  if (cached.length > 0) stick('g-cached', <Group label={tr('上次快照 · {n}', { n: cached.length })} />);
+  cached.forEach((i) => nodes.push(<Row key={itemKey(i)} m={i.m} c={i.c} named={named} onPress={() => open(i.m, i.c)} />));
   if (loaded && machines.some((m) => m.status === 'online') && shelf.empty)
     nodes.push(
       <Text key="nothing" style={[s.emptyText, { color: t.dim, paddingVertical: 24 }]}>

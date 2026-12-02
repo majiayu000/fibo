@@ -106,8 +106,10 @@ export type Shelf = {
   review: Item[];
   /** What runs: nothing to do here yet, so it shows `RUNNING_PREVIEW` at first and does not push 等你验收 away. */
   running: Item[];
-  /** What rests: below the fold line. */
+  /** What rests on a connected computer: below the fold line. */
   behind: Item[];
+  /** Last seen inbox cards from computers without a live snapshot. */
+  cached: Item[];
   later: Item[];
   done: Item[];
   /** What is yours to act on in the spaces the filter hides. Never hidden without this. */
@@ -135,15 +137,17 @@ export function shelve(a: Arranged, selected: string | null): Shelf {
   const filter = selected !== null && chips.some((chip) => chip.name === selected) ? selected : null;
   const here = (i: Item) => filter === null || name(i) === filter;
   const rest = a.rest.filter(here);
-  const first = rest.filter((i) => rank(i.c) <= 2);
+  const live = rest.filter((i) => i.m.status === 'online');
+  const first = live.filter((i) => rank(i.c) <= 2);
   return {
     filter,
     chips,
     pinned: a.pinned.filter(here),
-    ahead: [...first, ...rest.filter(reminder)],
-    review: rest.filter((i) => rank(i.c) === 4 && !reminder(i)),
-    running: rest.filter((i) => rank(i.c) === 3),
-    behind: rest.filter((i) => rank(i.c) > 4),
+    ahead: [...first, ...live.filter(reminder)],
+    review: live.filter((i) => rank(i.c) === 4 && !reminder(i)),
+    running: live.filter((i) => rank(i.c) === 3),
+    behind: live.filter((i) => rank(i.c) > 4),
+    cached: rest.filter((i) => i.m.status !== 'online'),
     later: a.later.filter(here),
     done: a.done.filter(here),
     elsewhere: inbox.filter((i) => !here(i) && acts(i)).length,

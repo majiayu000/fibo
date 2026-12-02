@@ -215,12 +215,47 @@ describe('finished work folds, and does not read as nothing to do', () => {
     expect(lay([]).empty).toBe(true);
     expect(lay([card('d', 'closed', 0, { outcome: 'done' })]).empty).toBe(true);
   });
-  test('a computer that left answers nothing: it counts for nothing, and still shows', () => {
-    const away = machine([approval('a'), review('r'), card('e', 'error')], 'm', 'connecting');
+  test('cached approvals, errors and reviews stay visible as snapshots', () => {
+    const away = machine([
+      approval('a'),
+      card('e', 'error'),
+      review('r'),
+      review('due', { reminder_due: true, updated: 1 }),
+      card('unknown', 'running', 0, { status: undefined, status_label: undefined }),
+    ], 'm', 'connecting');
     const s = lay([], null, away);
     expect([s.waiting, s.acts]).toEqual([0, 0]);
-    expect(ids(s.ahead)).toEqual(['a', 'e']);
-    expect(ids(s.review)).toEqual(['r']);
+    expect(s.pinned).toEqual([]);
+    expect(s.ahead).toEqual([]);
+    expect(s.review).toEqual([]);
+    expect(s.behind).toEqual([]);
+    expect(ids(s.cached)).toEqual(['a', 'e', 'due', 'r', 'unknown']);
+    expect(s.empty).toBe(false);
+  });
+  test('only connected snapshots count as running, including when filtered or reconnected', () => {
+    const old = card('a', 'running', 3, { status_label: '在跑' });
+    const studio = machine([card('b', 'running', 2, { status_label: '在跑' })], 'studio');
+    studio.spaces = { s: 'Studio' };
+    for (const status of ['syncing', 'offline', 'refused'] as const) {
+      const office = machine([old], 'office', status);
+      office.spaces = { s: 'Office' };
+      const arranged = arrange([office, studio], []);
+      const all = shelve(arranged, null);
+      expect(foldLabel(all.running)).toBe('在跑 · 1');
+      expect(ids(all.running)).toEqual(['b']);
+      expect(ids(all.cached)).toEqual(['a']);
+      expect(all.chips.map(({ name, count }) => [name, count])).toEqual([[null, 2], ['Office', 1], ['Studio', 1]]);
+      const filtered = shelve(arranged, 'Office');
+      expect(filtered.running).toEqual([]);
+      expect(ids(filtered.cached)).toEqual(['a']);
+      expect(ids(filtered.runningElsewhere)).toEqual(['b']);
+    }
+    const office = machine([card('a', 'paused')], 'office');
+    office.spaces = { s: 'Office' };
+    const fresh = shelve(arrange([office, studio], []), null);
+    expect(ids(fresh.running)).toEqual(['b']);
+    expect(ids(fresh.behind)).toEqual(['a']);
+    expect(fresh.cached).toEqual([]);
   });
   test('what rests has its own line, so it never reads as 在跑 (2026-11-17 phone walk)', () => {
     const s = lay([card('r', 'running'), card('f1', 'fresh', 0, { status_label: '新开的' }), card('f2', 'fresh', 0, { status_label: '新开的' })]);

@@ -14,6 +14,7 @@ export const home: Record<string, Entry> = {
   '正在同步会话…': 'Syncing conversations…',
   '会话未同步，请稍后重试': 'Could not sync conversations. Try again.',
   '上次：{state}': 'Last seen: {state}',
+  '上次快照 · {n}': 'Last snapshot · {n}',
   '{here} · {n} 台同步中': '{here} · {n} syncing',
   '正在连接…': 'Connecting…',
   '{why} · 点这里重试': '{why} · Tap to retry',
