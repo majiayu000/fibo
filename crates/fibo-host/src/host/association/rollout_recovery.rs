@@ -153,6 +153,11 @@ mod tests {
             Some((prompt.into(), now))
         );
         assert_eq!(index.counts.directories, directories_before);
+        // A changed schema releases the cached read-only connection before teardown.
+        state.execute_batch("DROP TABLE threads").unwrap();
+        assert!(crate::agents::adapter(Agent::Codex)
+            .live_rollouts(&index.roots[0].1, &[("/project".into(), now - 60)])
+            .is_empty());
         drop(index);
         drop(state);
         std::fs::remove_dir_all(root).unwrap();
