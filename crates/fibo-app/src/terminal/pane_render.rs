@@ -435,6 +435,7 @@ impl Render for Pane {
                         .child(status),
                 )
             })
+            .children(self.reply_draft_bar(cx))
             .when_some(self.paste_confirm.as_deref().map(line_count),|d,lines| {
                 d.child(div().px(px(T::S12)).py(px(T::S8)).flex().items_center().gap(px(T::S12))
                     .bg(T::color(T::panel())).text_size(px(T::META))

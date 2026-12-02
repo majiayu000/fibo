@@ -46,6 +46,58 @@ impl Workbench {
         true
     }
 
+    fn start_reply_branch(
+        &mut self,
+        position: &MessagePosition,
+        generation: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = &self.search.opened_message else {
+            return;
+        };
+        if &open.hit.position != position || open.hit.generation != generation {
+            return;
+        }
+        let Some((session, space, draft)) = self
+            .workspace
+            .agent_sessions
+            .iter()
+            .find(|s| s.id == position.session)
+            .and_then(|session| {
+                let space = self.workspace.session_space(session)?;
+                let draft = reply_draft(&open.hit, open.text.as_ref()?.as_ref().ok()?, session)?;
+                Some((session, space, draft))
+            })
+        else {
+            self.error = Some(t!("找不到原会话或它的工作目录，无法从这条回复开支线").into());
+            cx.notify();
+            return;
+        };
+        if session.cwd.is_empty() || (!self.host.attached() && !Path::new(&session.cwd).is_dir()) {
+            self.error = Some(t!("找不到原会话或它的工作目录，无法从这条回复开支线").into());
+            cx.notify();
+            return;
+        }
+        if session.runtime.spec().is_none() {
+            self.error = Some(t!("未找到原会话使用的 Agent，无法开支线").into());
+            cx.notify();
+            return;
+        }
+        if !self.host.attached() && self.agent_missing(session.runtime) {
+            self.say_not_installed(session.runtime, cx);
+            return;
+        }
+        self.launch_reply_branch(
+            crate::workbench::launch_slot::ReplyBranch {
+                space: space.to_owned(),
+                cwd: session.cwd.clone(),
+                agent: session.runtime,
+                draft,
+            },
+            cx,
+        );
+    }
+
     pub(super) fn search_message_body(
         &self,
         open: &OpenedMessage,
@@ -90,6 +142,20 @@ impl Workbench {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.copy_text("search-message-copy", text.to_string(), cx);
                         })),
+                    )
+                },
+            )
+            .when(
+                !hit.user && open.text.as_ref().is_some_and(Result::is_ok),
+                |d| {
+                    let position = hit.position.clone();
+                    let generation = hit.generation.clone();
+                    d.child(
+                        quiet(button("search-message-branch", t!("从此回复开支线"))).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.start_reply_branch(&position, &generation, cx);
+                            }),
+                        ),
                     )
                 },
             )
@@ -181,6 +247,22 @@ impl Workbench {
     }
 }
 
+/// The quote and the cursor that names this exact record, copied to the new conversation.
+fn reply_draft(hit: &MessageMatch, text: &str, session: &AgentSession) -> Option<String> {
+    if hit.user || hit.position.session != session.id || session.transcript.is_empty() {
+        return None;
+    }
+    let source = format!(
+        "{} · {} · {} @ {}#{}",
+        session.runtime.name(),
+        session.cli_session_id,
+        session.transcript,
+        hit.position.offset,
+        hit.position.ordinal,
+    );
+    Some(format!("{}\n{source}\n\n{text}", t!("原会话回复")))
+}
+
 #[cfg(feature = "visual-test")]
 impl Workbench {
     pub(crate) fn visual_message_page(&self) -> Option<(usize, usize)> {
@@ -199,5 +281,54 @@ impl Workbench {
             .as_ref()
             .ok()
             .map(ToString::to_string)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reply_branch_quotes_only_the_original_reply_with_its_locator() {
+        let mut hit = MessageMatch {
+            position: MessagePosition {
+                at: 1,
+                session: "indexed-session".into(),
+                inode: 5,
+                offset: 42,
+                ordinal: 2,
+            },
+            generation: "index-generation".into(),
+            user: false,
+            text: "search excerpt, not the reply".into(),
+        };
+        let mut session = AgentSession {
+            id: hit.position.session.clone(),
+            runtime: Agent::Codex,
+            cli_session_id: "cli-session".into(),
+            terminal: None,
+            current: false,
+            task: None,
+            outcome: Default::default(),
+            updated: 0,
+            cwd: "/projects/a".into(),
+            transcript: "/projects/a/source.jsonl".into(),
+            name: String::new(),
+            binding: None,
+        };
+        let full_reply = "First paragraph\n\nOriginal reply tail.";
+        let draft = reply_draft(&hit, full_reply, &session).unwrap();
+        assert!(draft.contains("cli-session · /projects/a/source.jsonl @ 42#2"));
+        assert!(draft.ends_with(full_reply));
+        assert!(!draft.contains(&hit.text));
+
+        hit.user = true;
+        assert!(reply_draft(&hit, full_reply, &session).is_none());
+        hit.user = false;
+        session.transcript = String::new();
+        assert!(reply_draft(&hit, full_reply, &session).is_none());
+        session.transcript = "/projects/a/source.jsonl".into();
+        session.id = "other-session".into();
+        assert!(reply_draft(&hit, full_reply, &session).is_none());
     }
 }
