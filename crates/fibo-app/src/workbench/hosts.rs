@@ -172,6 +172,7 @@ impl Workbench {
                 self.hosts.wanted = None;
             }
             crate::attach::forget(&host);
+            crate::machines::set_latency(&host, None);
         }
         self.hosts.reach_again = true;
         self.refresh_remote_waiting();
@@ -399,17 +400,15 @@ impl Workbench {
     fn time_machine(&mut self, host: String, socket: std::path::PathBuf, cx: &mut Context<Self>) {
         let owner = self.machine_of(&host).unwrap().view.clone();
         cx.spawn(async move |this, cx| {
+            let current = |workbench: &Workbench| {
+                workbench
+                    .machine_of(&host)
+                    .is_some_and(|m| Arc::ptr_eq(&m.view, &owner))
+            };
             let mut kept = None;
             let mut last_route = None;
             loop {
-                if !this
-                    .update(cx, |this, _| {
-                        this.machine_of(&host)
-                            .is_some_and(|m| std::sync::Arc::ptr_eq(&m.view, &owner))
-                    })
-                    .unwrap_or(false)
-                {
-                    crate::machines::set_latency(&host, None);
+                if !this.update(cx, |this, _| current(this)).unwrap_or(false) {
                     return;
                 }
                 let socket = socket.clone();
@@ -419,16 +418,20 @@ impl Workbench {
                     })
                     .await;
                 kept = link;
-                let route = crate::attach::route(&host);
-                let moved = crate::machines::set_latency(&host, rtt) || route != last_route;
-                last_route = route;
-                if this
-                    .update(cx, |_, cx| {
-                        if moved {
-                            cx.notify()
+                if !this
+                    .update(cx, |this, cx| {
+                        // The blocking probe may have finished after settings retired its route.
+                        if !current(this) {
+                            return false;
                         }
+                        let route = crate::attach::route(&host);
+                        if crate::machines::set_latency(&host, rtt) || route != last_route {
+                            cx.notify();
+                        }
+                        last_route = route;
+                        true
                     })
-                    .is_err()
+                    .unwrap_or(false)
                 {
                     return;
                 }
