@@ -672,7 +672,16 @@ fn a_resumed_cli_is_tied_once_it_shows_its_input() {
         argv: &argv_of,
     };
     let found = resume(&mut w, &logs, &[shell.clone(), cli.clone()], &live);
-    assert_eq!(found, [(101, "resumed".to_owned())], "its CLI is found");
+    assert_eq!(
+        found
+            .owners
+            .iter()
+            .map(|owner| (owner.pid, owner.terminal.as_str(), owner.shadowed))
+            .collect::<Vec<_>>(),
+        [(101, "resumed", false)],
+        "its CLI is found"
+    );
+    assert!(found.absent.is_empty());
     assert!(
         w.current_agent("resumed").is_none(),
         "tied before its input"
