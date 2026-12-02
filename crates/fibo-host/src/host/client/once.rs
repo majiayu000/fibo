@@ -51,6 +51,7 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
             action: AgentControl::Interrupt | AgentControl::SendNow | AgentControl::SetMode { .. },
             ..
         } => id,
+        Request::AnswerPrompt(answer) => &answer.id,
         Request::SendTurn(input) => &input.id,
         Request::SendPictures(input) => &input.id,
         _ => {
@@ -97,6 +98,34 @@ mod tests {
     use super::*;
     use std::sync::mpsc::channel;
     use std::time::Duration;
+
+    #[test]
+    fn a_saved_approval_receipt_precedes_live_prompt_checks() {
+        let (mut host, root) = crate::host::tests::fixture();
+        let receipt = RequestId {
+            client: "approval receipt fixture".into(),
+            id: "accepted".into(),
+        };
+        host.store.started(&receipt).unwrap();
+        host.store.applied(&receipt).unwrap();
+        host.store = Store::open(&root).unwrap().0;
+        let shared = Arc::new(Mutex::new(host));
+        let answer = Request::AnswerPrompt(ApprovalAnswer {
+            id: "no terminal in this fixture".into(),
+            target: Some(ControlTarget {
+                session: "fixture conversation".into(),
+                turn: String::new(),
+            }),
+            question: "Allow the edit?".into(),
+            subject: Some("README".into()),
+            detail: Some("A short update".into()),
+            allow: true,
+            ..Default::default()
+        });
+        assert!(matches!(once(&shared, receipt, answer), Ok(Reply::Ok)));
+        drop(shared);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn named_input_waits_for_its_terminal_or_its_receipt() {

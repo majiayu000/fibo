@@ -81,16 +81,23 @@ pub enum Op {
     },
     /// Answers the approval asking `question`; refused if it is no longer on screen.
     /// `always` takes the menu's 「don't ask again」 option, refused when it has none: never
-    /// a plain allow in its place. `subject` and `always_label` are what the client showed
-    /// ([`Ask`]): refused if the screen now asks or offers something else.
+    /// a plain allow in its place. `subject`, `detail` and `always_label` are what the client
+    /// showed ([`Ask`]): refused if the screen now asks or offers something else.
+    /// Paired phones need the displayed `session` and `turn` (empty before its first turn).
     Answer {
         terminal: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<String>,
         question: String,
         allow: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         always: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         subject: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         always_label: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -43,14 +43,7 @@ impl Host {
     }
 
     pub(super) fn http_approval(&self, terminal: &str) -> Option<fibo_remote::protocol::Ask> {
-        let a = self.http_ask(terminal)?;
-        Some(fibo_remote::protocol::Ask {
-            question: a.question.clone(),
-            kind: a.kind.clone(),
-            subject: a.question.clone(),
-            always: (!a.always.is_empty()).then(|| a.always.clone()),
-            ..Default::default()
-        })
+        self.http_ask(terminal).map(visible)
     }
 
     fn approval_sessions<'a>(&'a self, owner: &'a AgentSession) -> impl Iterator<Item = &'a str> {
@@ -171,30 +164,40 @@ impl Host {
         }
     }
 }
+fn visible(a: &Asked) -> fibo_remote::protocol::Ask {
+    fibo_remote::protocol::Ask {
+        question: a.question.clone(),
+        kind: a.kind.clone(),
+        subject: a.question.clone(),
+        always: (!a.always.is_empty()).then(|| a.always.clone()),
+        ..Default::default()
+    }
+}
+
 /// Answers through the API, `None` when this CLI has none: the screen's keys then. Asks again
 /// first: `question` must still be what it asks, so an answer never lands on a newer one.
-pub(super) fn answer(
-    shared: &Shared,
-    id: &str,
-    question: &str,
-    allow: bool,
-    always: bool,
-) -> Option<io::Result<()>> {
+pub(super) fn answer(shared: &Shared, answer: &ApprovalAnswer) -> Option<io::Result<()>> {
+    let id = answer.id.as_str();
     let (api, pid, target, sessions) = {
         let host = lock(shared).ok()?;
         let (api, pid, owner) = host.answers_of(id)?;
+        let target = host.approval_target(id)?;
+        if answer
+            .target
+            .as_ref()
+            .is_some_and(|expected| expected != &target)
+        {
+            return Some(Err(approval::gone()));
+        }
         let sessions: Vec<_> = host.approval_sessions(owner).map(str::to_owned).collect();
-        (api, pid, host.approval_target(id)?, sessions)
+        (api, pid, target, sessions)
     };
     let at = pid.and_then(|pid| cli_http::endpoint(api, pid))?;
     Some((|| {
-        let gone = || io::Error::other("画面上已经没有这个审批了，可能已经答过");
-        let asked = cli_http::pending_approval(api, &at, &sessions)?.ok_or_else(gone)?;
-        if asked.question != question {
-            return Err(gone());
-        }
-        if always && asked.always.is_empty() {
-            return Err(io::Error::other("这个审批没有「不再询问」这一项"));
+        let asked = cli_http::pending_approval(api, &at, &sessions)?.ok_or_else(approval::gone)?;
+        approval::verify(answer, &visible(&asked))?;
+        if answer.always && asked.always.is_empty() {
+            return Err(io::Error::other(t!("这个审批没有「不再询问」这一项")));
         }
         {
             let host = lock(shared)?;
@@ -206,15 +209,16 @@ pub(super) fn answer(
                             .eq(sessions.iter().map(String::as_str))
                 })
             {
-                return Err(gone());
+                return Err(approval::gone());
             }
         }
-        cli_http::reply(api, &at, &asked.id, allow, always)?;
+        cli_http::reply(api, &at, &asked.id, answer.allow, answer.always)?;
         let mut host = lock(shared)?;
         if host.approval_target(id).as_ref() == Some(&target)
-            && host
-                .http_ask(id)
-                .is_none_or(|current| current.id == asked.id)
+            && match host.http_ask(id) {
+                Some(current) => current == &asked,
+                None => answer.target.is_none(),
+            }
         {
             host.answer_screen_wait(id)?;
         }

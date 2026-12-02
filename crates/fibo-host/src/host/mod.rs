@@ -19,6 +19,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod agent_exit;
+mod approval;
 mod archive;
 mod association;
 mod brief;

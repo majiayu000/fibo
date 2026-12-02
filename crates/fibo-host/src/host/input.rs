@@ -13,13 +13,13 @@ use super::lock;
 use fibo_platform::terminal as term;
 
 type Done = mpsc::SyncSender<io::Result<()>>;
-type Check = Box<dyn FnOnce() -> io::Result<()> + Send>;
+type Prepare = Box<dyn FnOnce() -> io::Result<Vec<u8>> + Send>;
 
 struct Write {
     bytes: Vec<u8>,
     pointer: bool,
     done: Option<Done>,
-    check: Option<Check>,
+    prepare: Option<Prepare>,
 }
 
 const REPLY_BUDGET: usize = 64 * 1024;
@@ -89,12 +89,16 @@ impl Input {
                     bytes,
                     pointer,
                     done,
-                    check,
+                    prepare,
                 } in rx
                 {
                     let reply_bytes = if done.is_none() { bytes.len() } else { 0 };
                     // Check only when this write reaches the PTY, after any queued input.
-                    let result = check.map_or(Ok(()), |check| check()).and_then(|()| {
+                    let bytes = match prepare {
+                        Some(prepare) => prepare(),
+                        None => Ok(bytes),
+                    };
+                    let result = bytes.and_then(|bytes| {
                         if pointer {
                             write_pointer(&mut writer, &bytes)
                         } else {
@@ -134,16 +138,28 @@ impl Input {
         bytes: impl Into<Vec<u8>>,
         check: impl FnOnce() -> io::Result<()> + Send + 'static,
     ) -> io::Result<()> {
-        self.send(bytes.into(), false, Some(Box::new(check)))
+        let bytes = bytes.into();
+        self.write_from(move || {
+            check()?;
+            Ok(bytes)
+        })
     }
 
-    fn send(&self, bytes: Vec<u8>, pointer: bool, check: Option<Check>) -> io::Result<()> {
+    /// Chooses bytes at the head of the queue, with locks released before writing.
+    pub(super) fn write_from(
+        &self,
+        prepare: impl FnOnce() -> io::Result<Vec<u8>> + Send + 'static,
+    ) -> io::Result<()> {
+        self.send(Vec::new(), false, Some(Box::new(prepare)))
+    }
+
+    fn send(&self, bytes: Vec<u8>, pointer: bool, prepare: Option<Prepare>) -> io::Result<()> {
         let (done, wait) = mpsc::sync_channel(1);
         self.enqueue(Write {
             bytes,
             pointer,
             done: Some(done),
-            check,
+            prepare,
         })?;
         wait.recv().map_err(|_| closed())?
     }
@@ -156,7 +172,7 @@ impl Input {
                 bytes,
                 pointer: false,
                 done: None,
-                check: None,
+                prepare: None,
             });
         }
     }
@@ -248,7 +264,7 @@ mod tests {
                 bytes: vec![2],
                 pointer: true,
                 done: Some(done),
-                check: None,
+                prepare: None,
             })
             .unwrap();
         let pointer = rx.try_recv().unwrap();
@@ -276,7 +292,7 @@ mod tests {
                 bytes: vec![2],
                 pointer: false,
                 done: Some(done),
-                check: None,
+                prepare: None,
             })
             .unwrap_err();
         assert_eq!(rejected.kind(), io::ErrorKind::WouldBlock);

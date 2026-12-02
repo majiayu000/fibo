@@ -2,7 +2,7 @@
 use super::*;
 use fibo_core::modes::ModeRequest;
 
-pub(super) fn session<'w>(
+pub(in crate::host) fn session<'w>(
     workspace: &'w Workspace,
     terminal: &str,
     target: &ControlTarget,

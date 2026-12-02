@@ -16,6 +16,14 @@ use std::io;
 /// Read the question and its subject from the same terminal snapshot.
 pub fn approval_details(tail: &str) -> io::Result<Ask> {
     let seen = super::screen_rules::explain(super::screen_rules::default_rules(), tail);
+    described_approval(&seen, tail)
+}
+
+/// Use the same approval from which the input path chooses its key.
+pub(crate) fn described_approval(
+    seen: &super::screen_rules::Explained,
+    tail: &str,
+) -> io::Result<Ask> {
     let question = seen
         .approval()
         .ok_or_else(|| io::Error::other(t!("画面上现在没有审批")))?

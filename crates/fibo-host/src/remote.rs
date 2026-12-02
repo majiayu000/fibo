@@ -186,7 +186,7 @@ pub fn serve(
                 let result = match op {
                     "cards" => full_list(&socket, access.role)
                         .map(|full| listed.reply(full, request["since"].as_u64())),
-                    _ => unary(&socket, &request, client.as_deref(), access.role),
+                    _ => unary(&socket, &request, client.as_deref(), &access),
                 };
                 if devices::acts(op) {
                     access.record(op, &request, &result);
@@ -459,7 +459,13 @@ fn full_list(socket: &Path, role: Role) -> io::Result<Value> {
     };
     list::list(&w, &seen, socket, role)
 }
-fn unary(socket: &Path, request: &Value, client: Option<&str>, role: Role) -> io::Result<Value> {
+fn unary(
+    socket: &Path,
+    request: &Value,
+    client: Option<&str>,
+    access: &Access,
+) -> io::Result<Value> {
+    let role = access.role;
     let terminal = || text(request, "terminal").map(str::to_owned);
     match request["op"].as_str().unwrap_or_default() {
         "list" => full_list(socket, role),
@@ -507,25 +513,7 @@ fn unary(socket: &Path, request: &Value, client: Option<&str>, role: Role) -> io
             };
             ok_reply(rpc(socket, &named(client, request, input))?)
         }
-        "answer" => {
-            let (id, question) = (terminal()?, text(request, "question")?.to_owned());
-            asks::same_subject(socket, &id, request)?;
-            let allow = request["allow"].as_bool();
-            let answer = match request["always"].as_bool().unwrap_or(false) {
-                true if allow == Some(false) => {
-                    Err(io::Error::other(t!("always 只能和 allow: true 一起")))
-                }
-                true => Ok(Request::AnswerAlways { id, question }),
-                false => allow
-                    .map(|allow| Request::AnswerApproval {
-                        id,
-                        question,
-                        allow,
-                    })
-                    .ok_or_else(|| io::Error::other(t!("answer 需要 allow: true 或 false"))),
-            }?;
-            ok_reply(rpc(socket, &named(client, request, answer))?)
-        }
+        "answer" => asks::answer(socket, request, client, access.device.as_ref()),
         "ask" => asks::ask(socket, &terminal()?, request),
         "modes" => modes::options(socket, request),
         "setmode" => modes::set(socket, request, client),

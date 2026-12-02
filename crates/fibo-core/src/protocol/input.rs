@@ -41,6 +41,19 @@ pub enum AgentControl {
     },
 }
 
+/// The prompt and scope a remote client saw before answering it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ApprovalAnswer {
+    pub id: String,
+    pub target: Option<ControlTarget>,
+    pub question: String,
+    pub subject: Option<String>,
+    pub detail: Option<String>,
+    pub always_label: Option<String>,
+    pub allow: bool,
+    pub always: bool,
+}
+
 /// An Agent asking to be trusted with a folder before it does anything.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustPrompt {

@@ -2,7 +2,7 @@
 //! newer host.
 use super::*;
 use fibo_platform::local;
-mod agent_control;
+pub(super) mod agent_control;
 mod edit;
 mod hook;
 mod last_dir;
@@ -493,11 +493,32 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             question,
             allow,
         } => {
-            answer_approval(shared, &id, &question, allow, false)?;
+            super::approval::answer(
+                shared,
+                ApprovalAnswer {
+                    id,
+                    question,
+                    allow,
+                    ..Default::default()
+                },
+            )?;
             Ok(Reply::Ok)
         }
         Request::AnswerAlways { id, question } => {
-            answer_approval(shared, &id, &question, true, true)?;
+            super::approval::answer(
+                shared,
+                ApprovalAnswer {
+                    id,
+                    question,
+                    allow: true,
+                    always: true,
+                    ..Default::default()
+                },
+            )?;
+            Ok(Reply::Ok)
+        }
+        Request::AnswerPrompt(answer) => {
+            super::approval::answer(shared, answer)?;
             Ok(Reply::Ok)
         }
         Request::AnswerTrust { id, folder, trust } => {

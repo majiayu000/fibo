@@ -605,65 +605,6 @@ fn typed_control(
     Ok(())
 }
 
-/// Enter for 允许一次, Esc for 拒绝, sent only while the screen still shows `question`
-/// as an approval, read again under the same lock the key is written under: an approval
-/// answered in the pane meanwhile gets nothing typed into what replaced it.
-pub(in crate::host) fn answer_approval(
-    shared: &Shared,
-    id: &str,
-    question: &str,
-    allow: bool,
-    always: bool,
-) -> io::Result<()> {
-    if let Some(done) = http_ask::answer(shared, id, question, allow, always) {
-        return done;
-    }
-    let (terminal, rules) = {
-        let host = lock(shared)?;
-        let terminal = host
-            .terminals
-            .get(id)
-            .cloned()
-            .ok_or_else(|| io::Error::other("terminal not found"))?;
-        let rules = host
-            .workspace
-            .current_agent(id)
-            .map(|s| s.runtime)
-            .map_or_else(
-                crate::screen_rules::default_rules,
-                crate::screen_rules::rules,
-            );
-        (terminal, rules)
-    };
-    {
-        let mut live = lock(&terminal)?;
-        if live.exited {
-            return Err(io::Error::other("terminal has exited"));
-        }
-        let tail = live.vt.tail_text(usize::from(live.rows))?;
-        let seen = crate::screen_rules::explain(rules, &tail);
-        if seen.approval() != Some(question) {
-            return Err(io::Error::other(t!(
-                "画面上已经没有这个审批了，可能已经答过"
-            )));
-        }
-        // Enter takes whichever option the cursor is on; only the first one is 允许一次.
-        let key = if always {
-            let key = seen.always_key();
-            key.ok_or_else(|| io::Error::other(t!("这个审批没有「不再询问」这一项")))?
-        } else if allow && !seen.cursor_on_first() {
-            return Err(io::Error::other(t!("光标不在第一个选项上，请打开画面回答")));
-        } else {
-            (if allow { "\r" } else { "\x1b" }).to_owned()
-        };
-        live.input_at = Some(Instant::now());
-        let input = live.input.clone();
-        drop(live);
-        input.write(key)?;
-    }
-    lock(shared)?.answer_screen_wait(id)
-}
-
 #[cfg(test)]
 mod session_tests {
     use super::*;

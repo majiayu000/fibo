@@ -331,6 +331,8 @@ pub enum Request {
         id: String,
         question: String,
     },
+    /// A remote answer with the prompt and scope checked after any saved receipt.
+    AnswerPrompt(ApprovalAnswer),
     /// Answers an Agent's 「trust this folder?」, read off the screen before and after the
     /// keys go out; refused when that prompt about `folder` is not what it shows.
     AnswerTrust {
@@ -360,7 +362,7 @@ pub enum Request {
     },
     Modes(crate::modes::ModeRequest),
     /// Typing, keys or an approval answer (`SendText`, `SendKeys`, `SendInput`,
-    /// `AnswerApproval`, `AnswerAlways`, `AnswerTrust`, `Interrupt`) run
+    /// `AnswerApproval`, `AnswerAlways`, `AnswerPrompt`, `AnswerTrust`, `Interrupt`) run
     /// at most once under `request`: a resend after a lost reply gets the first outcome
     /// back (a phone or another computer that reconnected). Edits name themselves.
     Once {

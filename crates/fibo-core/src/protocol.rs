@@ -6,7 +6,9 @@ mod frame;
 mod input;
 mod request;
 pub use frame::*;
-pub use input::{AgentControl, ControlTarget, PictureInput, TrustPrompt, TurnInput, UpdatePrompt};
+pub use input::{
+    AgentControl, ApprovalAnswer, ControlTarget, PictureInput, TrustPrompt, TurnInput, UpdatePrompt,
+};
 pub use request::{HookFacts, HookShell, Request};
 
 /// Launch-private identity of the relay worker reporting to the host.
