@@ -15,8 +15,7 @@ pub(in crate::host) fn send_text(
         id,
         text,
         submit.then_some(b"\r".as_slice()),
-        session,
-        None,
+        MessageTarget::Session(session),
     )
 }
 
@@ -28,7 +27,7 @@ pub(in crate::host) fn send_report(
     text: &str,
     target: &ControlTarget,
 ) -> io::Result<()> {
-    send_message(shared, id, text, Some(b"\r"), None, Some(target))
+    send_message(shared, id, text, Some(b"\r"), MessageTarget::Report(target))
 }
 
 pub(in crate::host) fn send_turn(
@@ -38,30 +37,31 @@ pub(in crate::host) fn send_turn(
     steer: bool,
     session: Option<&str>,
 ) -> io::Result<()> {
-    let keys = {
-        let host = lock(shared)?;
-        let agent = host
-            .workspace
-            .current_agent(id)
-            .map(|s| s.runtime)
-            .or_else(|| host.recognition.terminal_agents.get(id).copied());
-        agent
-            .and_then(|a| crate::agent_adapter(a).turn_keys())
-            .ok_or_else(|| io::Error::other(t!("这个 Agent 分不出排队和马上发，直接发送就好")))?
-    };
+    let key = turn_submit(shared, id, text, steer)?;
+    send_message(shared, id, text, Some(key), MessageTarget::Session(session))
+}
+
+pub(super) fn turn_submit(
+    shared: &Shared,
+    id: &str,
+    text: &str,
+    steer: bool,
+) -> io::Result<&'static [u8]> {
+    let host = lock(shared)?;
+    let agent = host
+        .workspace
+        .current_agent(id)
+        .map(|s| s.runtime)
+        .or_else(|| host.recognition.terminal_agents.get(id).copied());
+    let keys = agent
+        .and_then(|a| crate::agent_adapter(a).turn_keys())
+        .ok_or_else(|| io::Error::other(t!("这个 Agent 分不出排队和马上发，直接发送就好")))?;
     if steer && text.is_empty() && !keys.send_now {
         return Err(io::Error::other(t!(
             "这个 Agent 要等手头这一步做完才会读排队的消息"
         )));
     }
-    send_message(
-        shared,
-        id,
-        text,
-        Some(if steer { keys.steer } else { keys.queue }),
-        session,
-        None,
-    )
+    Ok(if steer { keys.steer } else { keys.queue })
 }
 
 pub(super) fn paste_for(
@@ -70,7 +70,8 @@ pub(super) fn paste_for(
     text: &str,
     target: Option<&ControlTarget>,
 ) -> io::Result<()> {
-    send_message(shared, id, text, None, None, target)
+    let target = target.map_or(MessageTarget::Session(None), MessageTarget::Control);
+    send_message(shared, id, text, None, target)
 }
 
 pub(super) fn send_queued_turn(
@@ -108,13 +109,20 @@ pub(super) fn send_queued_turn(
     typed_control(shared, id, key.contains(&b'\r'), Some(target))
 }
 
-fn send_message(
+#[derive(Clone, Copy)]
+pub(super) enum MessageTarget<'a> {
+    Session(Option<&'a str>),
+    Control(&'a ControlTarget),
+    Report(&'a ControlTarget),
+    Pictures(&'a pictures::Target),
+}
+
+pub(super) fn send_message(
     shared: &Shared,
     id: &str,
     text: &str,
     submit: Option<&[u8]>,
-    session: Option<&str>,
-    target: Option<&ControlTarget>,
+    scope: MessageTarget<'_>,
 ) -> io::Result<()> {
     if text.contains('\x1b') {
         return Err(io::Error::other(t!("文本包含终端控制字符")));
@@ -123,16 +131,15 @@ fn send_message(
         return Err(io::Error::other(t!("单次输入超过 64 KiB")));
     }
     let host = lock(shared)?;
-    check_session(&host.workspace, id, session)?;
-    let report = target.filter(|_| submit.is_some());
-    if let Some(target) = target {
-        agent_control::session(&host.workspace, id, target).map_err(|e| {
-            if report.is_some() {
-                not_typed(e)
-            } else {
-                e
-            }
-        })?;
+    match scope {
+        MessageTarget::Session(session) => check_session(&host.workspace, id, session)?,
+        MessageTarget::Control(target) => {
+            agent_control::session(&host.workspace, id, target)?;
+        }
+        MessageTarget::Report(target) => {
+            agent_control::session(&host.workspace, id, target).map_err(not_typed)?;
+        }
+        MessageTarget::Pictures(target) => target.check(&host, id)?,
     }
     let terminal = host
         .terminals
@@ -167,25 +174,46 @@ fn send_message(
     drop(host);
     // With no lock held: a program busy printing reads this only once its output is taken.
     if let Some((input, bytes)) = typing {
-        if let Some(target) = report {
-            write_report(shared, &terminal, id, target, bytes, true)?;
-        } else {
-            agent_control::write(shared, &input, id, target, bytes, false)?;
+        match scope {
+            MessageTarget::Report(target) => {
+                write_report(shared, &terminal, id, target, bytes, true)?
+            }
+            MessageTarget::Pictures(target) => target.write(shared, id, bytes, true)?,
+            MessageTarget::Control(target) => {
+                agent_control::write(shared, &input, id, Some(target), bytes, false)?;
+            }
+            MessageTarget::Session(_) => input.write(bytes)?,
         }
     }
-    // An ordinary paste can answer a prompt. A report must not clear a prompt that
-    // appeared between its paste and submit.
-    if report.is_none() {
-        typed_control(shared, id, false, target)?;
+    // Do not clear a prompt that appeared during a report or attachment paste.
+    match scope {
+        MessageTarget::Session(_) => typed(shared, id, false)?,
+        MessageTarget::Control(target) => typed_control(shared, id, false, Some(target))?,
+        MessageTarget::Report(_) | MessageTarget::Pictures(_) => {}
     }
     let Some(submit) = submit else {
         return Ok(());
     };
     // Long enough for an Agent's paste handling to finish before Enter arrives.
     thread::sleep(Duration::from_millis(150));
-    if let Some(target) = report {
-        return write_report(shared, &terminal, id, target, submit, false);
-    }
+    let session = match scope {
+        MessageTarget::Report(target) => {
+            return write_report(shared, &terminal, id, target, submit, false);
+        }
+        MessageTarget::Pictures(target) => {
+            target.write(shared, id, submit, false)?;
+            // The message already went into the right pane. Status bookkeeping must
+            // not make its receipt report a failure because the turn advanced.
+            if let Err(error) =
+                typed_control(shared, id, submit.contains(&b'\r'), target.control.as_ref())
+            {
+                eprintln!("terminal {id}: recording a sent image message: {error}");
+            }
+            return Ok(());
+        }
+        MessageTarget::Session(session) => session,
+        MessageTarget::Control(_) => unreachable!("a scoped paste has no submit key"),
+    };
     let input = {
         let host = lock(shared)?;
         check_session(&host.workspace, id, session)?;
@@ -217,24 +245,37 @@ fn write_report(
     bytes: impl Into<Vec<u8>>,
     pasting: bool,
 ) -> io::Result<()> {
+    let target = target.clone();
+    write_message_checked(shared, terminal, id, bytes, pasting, move |host, id| {
+        report_allowed(host, id, &target)
+    })
+}
+
+pub(super) fn write_message_checked(
+    shared: &Shared,
+    terminal: &LiveTerminal,
+    id: &str,
+    bytes: impl Into<Vec<u8>>,
+    pasting: bool,
+    scope: impl FnOnce(&Host, &str) -> io::Result<()> + Send + 'static,
+) -> io::Result<()> {
     let input = lock(terminal)?.input.clone();
     let terminal = Arc::clone(terminal);
     let shared = Arc::downgrade(shared);
     let id = id.to_owned();
-    let target = target.clone();
     input.write_checked(bytes, move || {
         let check = || {
             let shared = shared
                 .upgrade()
                 .ok_or_else(|| io::Error::other("host closed"))?;
             let host = lock(&shared)?;
-            report_allowed(&host, &id, &target)?;
+            scope(&host, &id)?;
             if !host
                 .terminals
                 .get(&id)
                 .is_some_and(|t| Arc::ptr_eq(t, &terminal))
             {
-                return Err(io::Error::other("parent terminal has changed"));
+                return Err(io::Error::other("terminal has changed"));
             }
             let live = lock(&terminal)?;
             if live.exited {
@@ -303,7 +344,11 @@ fn message_allowed(host: &Host, live: &live::Live, id: &str) -> io::Result<()> {
     }
     Ok(())
 }
-fn check_session(workspace: &Workspace, id: &str, expected: Option<&str>) -> io::Result<()> {
+pub(super) fn check_session(
+    workspace: &Workspace,
+    id: &str,
+    expected: Option<&str>,
+) -> io::Result<()> {
     if let Some(expected) = expected {
         if workspace.current_agent(id).map(|s| s.id.as_str()) != Some(expected) {
             return Err(io::Error::other(t!(

@@ -21,20 +21,42 @@ pub(super) fn how(request: &Value) -> io::Result<Option<bool>> {
     }
 }
 
-/// Paste and submit at the host, which checks the live screen before either write.
-pub(super) fn send(
-    socket: &Path,
-    request: &Value,
-    client: Option<&str>,
-    session: Option<String>,
-    steer: bool,
-) -> io::Result<Value> {
-    let input = Request::SendTurn(TurnInput {
-        session,
-        id: text(request, "terminal")?.to_owned(),
-        text: text(request, "text")?.to_owned(),
-        steer,
-    });
+/// Paste and submit at the host. Attachments and their message share one receipt.
+pub(super) fn send(socket: &Path, request: &Value, client: Option<&str>) -> io::Result<Value> {
+    let session = match request.get("session") {
+        None => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(_) => return Err(io::Error::other(t!("session 需要字符串"))),
+    };
+    let id = text(request, "terminal")?.to_owned();
+    let text = text(request, "text")?.to_owned();
+    let images = super::images::paths(socket, request)?;
+    let steer = how(request)?;
+    let submit = request["enter"].as_bool().unwrap_or(false);
+    let input = if !images.is_empty() {
+        Request::SendPictures(PictureInput {
+            id,
+            session,
+            images,
+            text,
+            submit,
+            steer,
+        })
+    } else if let Some(steer) = steer {
+        Request::SendTurn(TurnInput {
+            id,
+            session,
+            text,
+            steer,
+        })
+    } else {
+        Request::SendText {
+            id,
+            session,
+            text,
+            submit,
+        }
+    };
     ok_reply(rpc(socket, &named(client, request, input))?)
 }
 

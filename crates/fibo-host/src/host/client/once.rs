@@ -52,6 +52,7 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
             ..
         } => id,
         Request::SendTurn(input) => &input.id,
+        Request::SendPictures(input) => &input.id,
         _ => {
             return Err(io::Error::other(t!(
                 "只有打字、按键和回答审批能这样带请求 id；编辑用 Edit 自己的 request"
@@ -59,10 +60,24 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
         }
     };
     let _turn = NamedInput::take(&request, terminal);
-    if let Some(first) = lock(shared)?.store.settled(&request)? {
-        return first.map(|()| Reply::Ok).map_err(io::Error::other);
+    {
+        let mut host = lock(shared)?;
+        if let Some(first) = host.store.settled(&request)? {
+            return first.map(|()| Reply::Ok).map_err(io::Error::other);
+        }
+        // The older bridge named each attachment separately. A handoff in the middle
+        // of such a send leaves an attachment receipt without the message's receipt.
+        if matches!(inner, Request::SendPictures(_)) {
+            let first_image = RequestId {
+                client: request.client.clone(),
+                id: format!("{}#image0", request.id),
+            };
+            if host.store.settled(&first_image)?.is_some() {
+                return Err(pictures::check_terminal(t!("旧版留下了附件输入记录")));
+            }
+        }
+        host.store.started(&request)?;
     }
-    lock(shared)?.store.started(&request)?;
     let result = dispatch(shared, inner);
     let mut host = lock(shared)?;
     match &result {

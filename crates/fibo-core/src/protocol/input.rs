@@ -9,6 +9,18 @@ pub struct TurnInput {
     pub steer: bool,
 }
 
+/// An image message is one write, including its attachment checks and final key.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PictureInput {
+    pub id: String,
+    pub session: Option<String>,
+    pub images: Vec<String>,
+    pub text: String,
+    pub submit: bool,
+    /// Some(false) queues it; Some(true) steers; None uses ordinary Enter.
+    pub steer: Option<bool>,
+}
+
 /// The session and turn the client saw. An empty turn names a session before its first turn.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ControlTarget {

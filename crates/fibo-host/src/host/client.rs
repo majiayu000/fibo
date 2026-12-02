@@ -9,6 +9,7 @@ mod last_dir;
 mod launch;
 mod modes;
 mod once;
+mod pictures;
 mod recover_terminal;
 mod stop;
 mod suggestion;
@@ -421,6 +422,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             input.session.as_deref(),
         )
         .map(|()| Reply::Ok),
+        Request::SendPictures(input) => pictures::send(shared, &input).map(|()| Reply::Ok),
         Request::ReportToSession {
             child,
             parent,

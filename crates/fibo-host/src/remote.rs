@@ -26,7 +26,6 @@ mod diff_summary;
 mod dirs;
 mod file;
 mod held;
-mod image_wait;
 mod images;
 mod list;
 mod modes;
@@ -456,26 +455,7 @@ fn unary(socket: &Path, request: &Value, client: Option<&str>, role: Role) -> io
                 other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
             }
         }
-        "send" => {
-            let session = match request.get("session") {
-                None => None,
-                Some(serde_json::Value::String(s)) => Some(s.clone()),
-                Some(_) => return Err(io::Error::other(t!("session 需要字符串"))),
-            };
-            let pictures = images::wanted(socket, request)?;
-            let how = turn_input::how(request)?;
-            images::paste(socket, request, client, &terminal()?, &session, &pictures)?;
-            if let Some(steer) = how {
-                return turn_input::send(socket, request, client, session, steer);
-            }
-            let send = Request::SendText {
-                session,
-                id: terminal()?,
-                text: text(request, "text")?.to_owned(),
-                submit: request["enter"].as_bool().unwrap_or(false),
-            };
-            ok_reply(rpc(socket, &named(client, request, send))?)
-        }
+        "send" => turn_input::send(socket, request, client),
         "keys" => {
             modes::not_cycling(socket, request)?;
             let keys = request["keys"]

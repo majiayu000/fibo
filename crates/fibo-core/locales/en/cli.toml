@@ -613,3 +613,7 @@
 
 "SSH 已指向另一台机器，此工作区的请求没有转发过去" = "SSH now reaches a different machine. Requests from this workspace were kept off that connection."
 "SSH 无法确认是原来的机器，请重新打开这台机器" = "SSH could not verify the original machine. Open this machine again."
+
+"旧版留下了附件输入记录" = "An older version left a receipt for an attachment paste"
+"未确认全部图片已加载，未提交文字" = "Some attachments did not finish loading. The text was not submitted"
+"图片消息没有完成（{why}）。终端可能留有附件或文字，请先打开终端检查" = "The image message did not complete ({why}). Open the terminal to check for remaining attachments or text"

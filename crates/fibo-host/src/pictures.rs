@@ -7,6 +7,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+/// Checks the files of a new operation, after checking any existing send receipt.
+pub fn check_files(images: &[String]) -> io::Result<()> {
+    if images.iter().any(|image| !Path::new(image).is_file()) {
+        return Err(io::Error::other(t!("图片已经不在电脑上了，重新选一次")));
+    }
+    Ok(())
+}
+
 /// Kept this long, then removed by the next upload: an Agent reads it when the message goes
 /// in, and a conversation picked up later may look again.
 const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
