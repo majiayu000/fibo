@@ -1,6 +1,6 @@
 // Sends what waits in the outbox as soon as its computer is online again; nothing to draw.
 import { useEffect, useRef } from 'react';
-import { drop, mark, useOutbox } from '../store/outbox';
+import { bindWriteDevice, drop, mark, useOutbox } from '../store/outbox';
 import { useHub, write } from './hub';
 import { oops } from '../actions';
 import { tr } from '../i18n';
@@ -30,8 +30,16 @@ export function Pump() {
       const card = m.cards.find((c) => c.id === u.terminal);
       if (card?.approval || card?.trust || card?.update) continue;
       flying.current.add(u.id);
-      write(u.machine, 'send', { terminal: u.terminal, session: u.session ?? '', text: u.text, enter: true, request: u.id })
-        .then(() => drop(u.id), (e) => mark(u.id, (e as Error).message))
+      const device = m.link.device;
+      void bindWriteDevice(u.id, device)
+        .then((owner) => {
+          if (owner !== device) {
+            return mark(u.id, tr('这条消息的配对已更换或无法确认。请先检查原对话，再手动发送。'));
+          }
+          return write(u.machine, 'send', {
+            terminal: u.terminal, session: u.session ?? '', text: u.text, enter: true, request: u.id,
+          }, { device }).then(() => drop(u.id), (e) => mark(u.id, (e as Error).message));
+        })
         .catch(failed)
         .finally(() => flying.current.delete(u.id));
     }

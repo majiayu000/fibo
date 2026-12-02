@@ -161,6 +161,8 @@ export const home: Record<string, Entry> = {
   '要再连这台电脑得重新扫码配对。电脑那边的配对记录不受影响。这台电脑在手机上的未发送消息会一并删除。':
     "To connect again you'll need to scan to pair. The computer's pairing record is not affected. This phone will also delete unsent messages for this computer.",
   移除: 'Remove',
+  '这条消息的配对已更换或无法确认。请先检查原对话，再手动发送。':
+    "The pairing for this message changed or couldn't be confirmed. Check the original conversation before sending it manually.",
   '未能移除这台电脑，请重试': "Couldn't remove this computer. Try again.",
   '权限：{role}': 'Permission: {role}',
   正在连接: 'Connecting',

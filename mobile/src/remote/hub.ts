@@ -9,8 +9,8 @@ import { tk, tr } from '../i18n';
 import { forgetMachine, loadMachines, machineId, saveMachine, saveMachineRelays } from '../store/machines';
 import { forgetQuota } from '../store/quota';
 import { type CardsReply, patch, refreshWait } from './cards';
-import { HEARTBEAT_MS, Remote, type RemoteError } from './client';
-import { named } from './named';
+import { HEARTBEAT_MS, Remote, RemoteError } from './client';
+import { named, UNSURE } from './named';
 import { closeOutcome } from './close';
 import type { Link } from './link';
 import type { Outcome } from './outcome';
@@ -518,6 +518,25 @@ export function useHub(): State {
 }
 
 /** A write named by a request id, sent again under it after a reconnect (`named.ts`). */
-export function write(machine: string, op: string, fields: Record<string, unknown>) {
-  return named(() => remotes.get(machine), op, fields);
+export function write(
+  machine: string,
+  op: string,
+  fields: Record<string, unknown>,
+  options: { device?: string; capability?: string } = {},
+) {
+  const device = options.device ?? get(machine)?.link.device;
+  return named(() => {
+    // The host's deduplication key includes this device. A new pairing cannot
+    // safely replay an operation that could have taken under the previous one.
+    const current = get(machine);
+    if (current?.link.device !== device) throw new RemoteError(tr(UNSURE));
+    const link = remotes.get(machine);
+    if (options.capability && link && !link.ended) {
+      if (current?.status !== 'online') return undefined; // Wait for this connection's hello.
+      if (!supports(current, options.capability)) {
+        throw new RemoteError(tr('这台电脑的 Fibo 还不支持，更新后可用'));
+      }
+    }
+    return link;
+  }, op, fields);
 }
