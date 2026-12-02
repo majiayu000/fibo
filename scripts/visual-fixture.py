@@ -18,6 +18,7 @@ MOORING_FIXTURE_QUOTA_SPARE=1 at prepare has the week's usage window renew in fi
 StatusQuota.
 MOORING_FIXTURE_QUOTA_NAMED=1 at prepare adds a plugin giving Codex one model's week beside the
 account's, for StatusQuota; =near has it at 91%, so the bar shows it too.
+MOORING_FIXTURE_QUOTA_PIN at prepare pins the given Agent key for StatusQuota.
 MOORING_FIXTURE_CONTEXT=1 at prepare states how full each session's context window is.
 MOORING_LANG=en (or zh) at capture renders the window in that language; Settings-<Page> pages
 (Settings-General, Settings-Look, …) open the settings window.
@@ -95,6 +96,10 @@ if sys.argv[1] == 'prepare':
     parent = STATE.parent; parent.mkdir(parents=True, exist_ok=True)
     root = pathlib.Path(tempfile.mkdtemp(prefix='todo-', dir=parent)); home = pathlib.Path(tempfile.mkdtemp(prefix='kltodo-home-', dir='/tmp'))
     logs = home / '.codex/sessions'; logs.mkdir(parents=True); (home / '.claude/projects').mkdir(parents=True)
+    if pin := os.environ.get('MOORING_FIXTURE_QUOTA_PIN'):
+        config = home / '.config/fibo'
+        config.mkdir(parents=True)
+        (config / 'quota-pin').write_text(pin + '\n')
     exited_terminal = os.environ.get('MOORING_FIXTURE_EXITED_TERMINAL')
     if os.environ.get('MOORING_FIXTURE_EMPTY') or exited_terminal:
         project = root / 'projects/Resize regression'; project.mkdir(parents=True)
