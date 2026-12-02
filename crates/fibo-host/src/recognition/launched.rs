@@ -162,16 +162,26 @@ pub fn resume(
                 .iter()
                 .any(|a| a == id || a.strip_suffix(id).is_some_and(|f| f.ends_with('=')))
         };
-        let mut clis = processes.iter().filter(|p| {
-            p.runtime == Some(start.agent)
-                && !processes
-                    .iter()
-                    .any(|c| c.parent == p.pid && c.runtime == p.runtime)
-                && terminal_for_process(p.pid, processes, workspace).as_deref()
-                    == Some(terminal.as_str())
-                && carries(p)
+        let matching: Vec<_> = processes
+            .iter()
+            .filter(|p| {
+                p.runtime == Some(start.agent)
+                    && terminal_for_process(p.pid, processes, workspace).as_deref()
+                        == Some(terminal.as_str())
+                    && carries(p)
+            })
+            .collect();
+        let mut clis = matching.iter().copied().filter(|p| {
+            !processes
+                .iter()
+                .any(|c| c.parent == p.pid && c.runtime == p.runtime)
         });
         let (Some(cli), None) = (clis.next(), clis.next()) else {
+            // Another conversation inside the same CLI can own the screen while the
+            // original resume process is still the one whose exit ends the start.
+            if let [original] = matching.as_slice() {
+                found.push((original.pid, terminal.clone()));
+            }
             continue;
         };
         found.push((cli.pid, terminal.clone()));

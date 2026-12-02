@@ -681,6 +681,30 @@ fn a_resumed_cli_is_tied_once_it_shows_its_input() {
     assert!(w.current_agent("resumed").is_some());
 }
 
+#[test]
+fn a_nested_conversation_does_not_hide_the_original_resume_exit() {
+    let (mut w, logs, shell, cli) = resumed();
+    let nested = process(302, cli.pid, Some(opencode()), Some("ses_y"));
+    assert_eq!(
+        tie(&mut w, &logs, &[shell, cli, nested]),
+        [(101, "resumed".to_owned())],
+        "watch the real resume process while its child runs another session"
+    );
+    assert!(
+        w.current_agent("resumed").is_none(),
+        "the nested child's input must not bind the original conversation"
+    );
+
+    let (mut w, logs, shell, cli) = resumed();
+    let same_session = process(102, cli.pid, Some(opencode()), None);
+    assert_eq!(
+        tie(&mut w, &logs, &[shell, cli, same_session]),
+        [(102, "resumed".to_owned())],
+        "a child carrying the original resume id still owns the visible input"
+    );
+    assert!(w.current_agent("resumed").is_some());
+}
+
 /// The resumed id on a CLI's command line says it is the process the host started: one
 /// started by hand in that shell later (the resumed one exited at once, say) begins a
 /// conversation of its own (#403 review). `--session=<id>` counts as well as `--session <id>`.
@@ -731,6 +755,9 @@ fn argv_of(pid: u32) -> Vec<String> {
     match pid {
         300 => vec!["opencode".into()],
         301 => ["opencode", "--port", "0", "--session=ses_x"]
+            .map(String::from)
+            .to_vec(),
+        302 => ["opencode", "--session", "ses_y"]
             .map(String::from)
             .to_vec(),
         _ => ["opencode", "--port", "0", "--session", "ses_x"]
