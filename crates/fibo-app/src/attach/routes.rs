@@ -236,13 +236,17 @@ pub fn round_trip(
     }
 }
 
-pub(super) fn greet(stream: &mut local::Stream, wait: Duration) -> std::io::Result<()> {
+pub(super) fn greet(stream: &mut local::Stream, wait: Duration) -> std::io::Result<String> {
     use fibo_core::protocol::{CONTROL, MAJOR, Reply, Request, receive, send};
     stream.set_read_timeout(Some(wait))?;
     stream.set_write_timeout(Some(wait))?;
     send(stream, CONTROL, &Request::Hello { major: MAJOR })?;
     match receive::<Reply>(stream)? {
-        Reply::Hello { major: MAJOR, .. } => Ok(()),
+        Reply::Hello {
+            major: MAJOR,
+            instance,
+            ..
+        } => Ok(instance),
         Reply::Error(message) => Err(std::io::Error::other(message)),
         _ => Err(std::io::Error::other("workbench protocol hello missing")),
     }

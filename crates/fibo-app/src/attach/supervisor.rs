@@ -190,27 +190,18 @@ pub(super) fn ssh_pending(local: &Path) -> PathBuf {
     local.with_file_name("ssh-next")
 }
 
-fn probe_identity(socket: &Path, forward: &Forward) -> io::Result<Option<String>> {
-    let until = Instant::now() + STARTUP_WAIT;
-    let mut stream = loop {
-        if forward.stopped.load(Ordering::Acquire)
-            || forward.children[slot(Via::Ssh)]
-                .lock()
-                .unwrap()
-                .as_mut()
-                .is_none_or(|child| !matches!(child.try_wait(), Ok(None)))
-        {
-            return Err(io::ErrorKind::Interrupted.into());
-        }
-        match local::Stream::connect(socket) {
-            Ok(stream) => break stream,
-            Err(error) if Instant::now() >= until => return Err(error),
-            Err(_) => std::thread::sleep(Duration::from_millis(50)),
-        }
-    };
-    routes::greet(&mut stream, Duration::from_secs(3))?;
-    send(&mut stream, CONTROL, &Request::MachineId)?;
-    match receive::<Reply>(&mut stream)? {
+const IDENTITY_WAIT: Duration = Duration::from_secs(3);
+
+fn live_ssh(child: &mut Option<Child>) -> io::Result<u32> {
+    let child = child.as_mut().ok_or(io::ErrorKind::Interrupted)?;
+    if child.try_wait()?.is_some() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    Ok(child.id())
+}
+
+fn read_machine_id(stream: &mut local::Stream) -> io::Result<Option<String>> {
+    match receive::<Reply>(stream)? {
         Reply::Text(id) if !id.is_empty() => Ok(Some(id)),
         Reply::Error(_) => Ok(None),
         _ => Err(io::Error::new(
@@ -220,17 +211,72 @@ fn probe_identity(socket: &Path, forward: &Forward) -> io::Result<Option<String>
     }
 }
 
+pub(super) fn probe_identity(
+    mut stream: local::Stream,
+    first_ssh_only: bool,
+    reconnect: impl FnOnce() -> io::Result<local::Stream>,
+) -> io::Result<Option<String>> {
+    let instance = routes::greet(&mut stream, IDENTITY_WAIT)?;
+    send(&mut stream, CONTROL, &Request::MachineId)?;
+    let error = match read_machine_id(&mut stream) {
+        Err(error)
+            if first_ssh_only
+                && error.kind() == io::ErrorKind::UnexpectedEof
+                && !instance.is_empty() =>
+        {
+            error
+        }
+        result => return result,
+    };
+
+    // Fibo 0.1.3 closes a control connection on an unknown request. Require
+    // the same host process to actually serve a read on the same SSH listener.
+    let mut again = reconnect()?;
+    if routes::greet(&mut again, IDENTITY_WAIT)? != instance {
+        return Err(error);
+    }
+    send(&mut again, CONTROL, &Request::RecognitionStatus)?;
+    if !matches!(receive::<Reply>(&mut again)?, Reply::Recognition(_)) {
+        return Err(error);
+    }
+    // A current host may have lost its first reply. It still has to match
+    // MachineId if it can provide it. Hello.instance never pins future children.
+    send(&mut again, CONTROL, &Request::MachineId)?;
+    match read_machine_id(&mut again) {
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
+        result => result,
+    }
+}
+
 /// Only an SSH child whose own channel identified the original runtime can listen
-/// at a path which the window may be retrying. Discovery could have used another
-/// connection, so its result alone does not admit the child.
+/// at a path which the window may be retrying. A fresh SSH-only listener can serve
+/// an older host once, after verifying it is actually serving the protocol.
 fn admit_ssh(forward: &Forward, opened: bool) -> io::Result<()> {
     let pending = ssh_pending(&forward.local);
-    let actual = probe_identity(&pending, forward)?;
-    accept_identity(forward, actual, opened)?;
-    let _child = forward.children[slot(Via::Ssh)].lock().unwrap();
-    if forward.stopped.load(Ordering::Acquire) {
+    let child = &forward.children[slot(Via::Ssh)];
+    let pid = live_ssh(&mut child.lock().unwrap())?;
+    let connect = || {
+        if forward.stopped.load(Ordering::Acquire) || live_ssh(&mut child.lock().unwrap())? != pid {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        local::Stream::connect(&pending)
+    };
+    let until = Instant::now() + STARTUP_WAIT;
+    let stream = loop {
+        match connect() {
+            Ok(stream) => break stream,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted || Instant::now() >= until => {
+                return Err(error);
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    let actual = probe_identity(stream, !opened && forward.ways.is_none(), connect)?;
+    let mut child = child.lock().unwrap();
+    if forward.stopped.load(Ordering::Acquire) || live_ssh(&mut child)? != pid {
         return Err(io::ErrorKind::Interrupted.into());
     }
+    accept_identity(forward, actual, opened)?;
     std::fs::rename(pending, forward.listen(Via::Ssh))
 }
 
