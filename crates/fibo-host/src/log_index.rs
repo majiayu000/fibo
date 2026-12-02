@@ -2,7 +2,7 @@
 use crate::recognition::Transcript;
 use fibo_core::model::Agent;
 use fibo_platform::file_watch::{normalized, Watch};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
@@ -111,11 +111,46 @@ pub struct Index {
 }
 impl Index {
     pub fn open(root: &Path, roots: Vec<(Agent, PathBuf)>) -> io::Result<Self> {
-        let db = Connection::open(root.join("workbench.sqlite")).map_err(err)?;
+        Self::connect(root, roots, true)
+    }
+
+    pub fn open_existing(root: &Path, roots: Vec<(Agent, PathBuf)>) -> io::Result<Self> {
+        Self::connect(root, roots, false)
+    }
+
+    fn connect(root: &Path, roots: Vec<(Agent, PathBuf)>, initialize: bool) -> io::Result<Self> {
+        let path = root.join("workbench.sqlite");
+        let db = if initialize {
+            Connection::open(path)
+        } else {
+            Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        }
+        .map_err(err)?;
         db.busy_timeout(Duration::from_secs(5)).map_err(err)?;
         // NORMAL keeps WAL commits atomic and ordered; a power loss can drop only the last ones,
         // whose lines are read again from the logs.
-        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+        db.execute_batch("PRAGMA synchronous=NORMAL;")
+            .map_err(err)?;
+        let roots = roots
+            .into_iter()
+            .map(|(a, p)| Ok((a, normalized(&p)?)))
+            .collect::<io::Result<Vec<_>>>()?;
+        let index = Self {
+            db,
+            roots,
+            recent_days: 7,
+            counts: IoCounts::default(),
+            gate: std::sync::Arc::new(std::sync::Mutex::new(Held::default())),
+            touched: Vec::new(),
+        };
+        if initialize {
+            index.initialize_schema()?;
+        }
+        Ok(index)
+    }
+
+    pub fn initialize_schema(&self) -> io::Result<()> {
+        self.db.execute_batch("PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS log_index (id INTEGER PRIMARY KEY CHECK(id=1), event_id INTEGER NOT NULL, error TEXT);
             CREATE TABLE IF NOT EXISTS log_scan_dirs(path TEXT PRIMARY KEY,runtime TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS log_generations(path TEXT PRIMARY KEY,generation TEXT NOT NULL);
@@ -123,25 +158,14 @@ impl Index {
             CREATE INDEX IF NOT EXISTS log_identity ON log_files(runtime,cli_id);
             CREATE INDEX IF NOT EXISTS log_recent ON log_files(updated) WHERE cli_id IS NOT NULL;
             CREATE TABLE IF NOT EXISTS log_scan_roots(runtime TEXT NOT NULL,path TEXT NOT NULL,PRIMARY KEY(runtime,path));").map_err(err)?;
-        crate::content::schema(&db)?;
-        let roots = roots
-            .into_iter()
-            .map(|(a, p)| Ok((a, normalized(&p)?)))
-            .collect::<io::Result<Vec<_>>>()?;
-        Ok(Self {
-            db,
-            roots,
-            recent_days: 7,
-            counts: IoCounts::default(),
-            gate: std::sync::Arc::new(std::sync::Mutex::new(Held::default())),
-            touched: Vec::new(),
-        })
+        crate::content::schema(&self.db)
     }
     /// A second connection to this same index. Under the host lock, take
     /// [`Index::forker`] and open it after the lock is let go.
     pub fn fork_current(&self) -> io::Result<Self> {
         self.forker()?.open()
     }
+    #[cfg(test)]
     pub fn fork(&self, root: &Path) -> io::Result<Self> {
         let mut index = Self::open(root, self.roots.clone())?;
         index.gate = self.gate.clone();

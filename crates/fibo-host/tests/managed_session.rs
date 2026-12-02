@@ -29,6 +29,8 @@ mod codex_rebind;
 mod common;
 #[path = "managed_session/events.rs"]
 mod events;
+#[path = "managed_session/handoff_store.rs"]
+mod handoff_store;
 #[path = "managed_session/hooks.rs"]
 mod hooks;
 #[path = "managed_session/lifecycle.rs"]
