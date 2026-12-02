@@ -43,6 +43,7 @@ fn state(dropped: bool, vt: bool, writable: bool, ended: bool) -> State {
         vt: vt.then(|| Vt::new(80, 24).unwrap()),
         writable,
         error: None,
+        request_error: None,
         cols: 80,
         rows: 24,
         socket: None,
