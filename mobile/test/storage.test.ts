@@ -55,7 +55,7 @@ test('a failed save does not claim the new value and a later save can retry', as
   expect(p.get().n).toBe(6);
 });
 
-test('a broken machine index prevents both pairing and forgetting before any mutation', () => {
+test('machine storage rejects a broken index and serializes pairing and forgetting', () => {
   // hub.test.ts mocks machines for the whole Bun process; ask the real store in a fresh one.
   const output = join(tmpdir(), `fibo-machines-${crypto.randomUUID()}.json`);
   try {
@@ -64,6 +64,7 @@ test('a broken machine index prevents both pairing and forgetting before any mut
     });
     expect(JSON.parse(readFileSync(output, 'utf8'))).toEqual({
       saveRejected: true, forgetRejected: true, writes: 0, deletes: 0, index: '{broken', machine: 'kept',
+      paired: ['stored', 'other'], afterForget: [['other', 'Updated'], ['third', 'Third']], finalIndex: ['other', 'third'],
     });
   } finally {
     rmSync(output, { force: true });

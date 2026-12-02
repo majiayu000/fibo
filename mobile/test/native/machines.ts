@@ -17,9 +17,22 @@ const machines = await import('../../src/store/machines');
 const link = { machine: 'stored', name: 'Mac', device: 'phone', relay: 'wss://example.test', code: new Uint8Array(32), key: new Uint8Array(32) };
 const saveRejected = await machines.saveMachine(link).then(() => false, () => true);
 const forgetRejected = await machines.forgetMachine('stored').then(() => false, () => true);
-const result = JSON.stringify({
+const broken = {
   saveRejected, forgetRejected, writes, deletes,
   index: saved.get('mooring.machines'), machine: saved.get('mooring.machine.stored'),
+};
+saved.clear();
+const other = { ...link, machine: 'other', name: 'Other' };
+await Promise.all([machines.saveMachine(link), machines.saveMachine(other)]);
+const paired = (await machines.loadMachines()).map(m => m.machine);
+await Promise.all([
+  machines.forgetMachine(link.machine),
+  machines.saveMachine({ ...other, name: 'Updated' }),
+  machines.saveMachine({ ...other, machine: 'third', name: 'Third' }),
+]);
+const afterForget = (await machines.loadMachines()).map(m => [m.machine, m.name]);
+const result = JSON.stringify({
+  ...broken, paired, afterForget, finalIndex: JSON.parse(saved.get('mooring.machines')!),
 });
 if (process.argv[2]) await Bun.write(process.argv[2], result);
 else console.log(result);
