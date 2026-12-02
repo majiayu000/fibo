@@ -337,7 +337,9 @@ impl Workbench {
             page = page.child(card);
             let blocked = self.review_blocked(s);
             if self.overview.cleanup_review && blocked.is_none() {
-                page = page.child(self.review_evidence(s, cx));
+                page = page
+                    .child(self.review_evidence(s, cx))
+                    .child(self.handoff_view(s, cx));
             }
             if let Some(status) = blocked {
                 let left = fibo_core::status::left_behind(&self.workspace, s);

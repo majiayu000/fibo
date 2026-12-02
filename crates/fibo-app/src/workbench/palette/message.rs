@@ -4,6 +4,7 @@ use super::*;
 pub(super) struct OpenedMessage {
     hit: MessageMatch,
     text: Option<Result<gpui::SharedString, ()>>,
+    citations: Vec<super::citations::Citation>,
 }
 
 impl Workbench {
@@ -16,7 +17,11 @@ impl Workbench {
             position: position.clone(),
             generation: generation.clone(),
         }));
-        self.search.opened_message = Some(OpenedMessage { hit, text: None });
+        self.search.opened_message = Some(OpenedMessage {
+            hit,
+            text: None,
+            citations: Vec::new(),
+        });
         self.pane_changed(cx);
         cx.spawn(async move |this, cx| {
             let reply = read.await;
@@ -28,7 +33,10 @@ impl Workbench {
                     return;
                 }
                 open.text = Some(match reply {
-                    Ok(Reply::Text(text)) => Ok(gpui::SharedString::from(text)),
+                    Ok(Reply::Text(text)) => {
+                        open.citations = super::citations::recorded_citations(&text);
+                        Ok(gpui::SharedString::from(text))
+                    }
                     _ => Err(()),
                 });
                 this.pane_changed(cx);
@@ -107,9 +115,25 @@ impl Workbench {
                     },
                 )),
             );
+        let location = format!(
+            "{} · {}",
+            self.host.name(),
+            if hit.path.is_empty() {
+                t!("原文路径未知").to_owned()
+            } else {
+                format!("{} @ {}", hit.path, hit.position.offset)
+            }
+        );
+        let copy = location.clone();
         let text = match &open.text {
             None => label(t!("正在读取原消息…")).into_any_element(),
-            Some(Err(())) => label(t!("无法读取这条消息，请重新搜索")).into_any_element(),
+            Some(Err(())) => div()
+                .flex()
+                .flex_col()
+                .gap(px(T::S4))
+                .child(label(t!("原记录已变更或不可读取，以下为搜索时的片段")))
+                .child(hit.text.clone())
+                .into_any_element(),
             Some(Ok(text)) => div()
                 .whitespace_normal()
                 .child(text.clone())
@@ -135,12 +159,56 @@ impl Workbench {
             )
             .child(
                 div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(T::S8))
+                    .child(label(location).flex_1().min_w_0().truncate())
+                    .when(!hit.path.is_empty(), |d| {
+                        d.child(
+                            quiet(button(
+                                "search-source-copy",
+                                self.copy_label("search-source-copy", t!("复制原文位置")),
+                            ))
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.copy_text("search-source-copy", copy.clone(), cx);
+                                },
+                            )),
+                        )
+                    }),
+            )
+            .child(
+                div()
                     .id("search-message-text")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .text_size(px(T::SMALL))
-                    .child(text),
+                    .child(text)
+                    .when(!open.citations.is_empty(), |d| {
+                        d.child(div().mt(px(T::S12)).child(label(t!("原消息引用的链接"))))
+                            .children(open.citations.iter().enumerate().map(|(index, citation)| {
+                                let url = citation.url.clone();
+                                let version = citation.commit.as_deref().map_or_else(
+                                    || t!("引用未固定版本").to_owned(),
+                                    |commit| t!("引用的提交 {commit}", commit),
+                                );
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(T::S4))
+                                    .child(label(version))
+                                    .child(
+                                        quiet(button(
+                                            ("search-citation", index),
+                                            citation.url.clone(),
+                                        ))
+                                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                                    )
+                            }))
+                    }),
             )
     }
 

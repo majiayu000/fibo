@@ -62,3 +62,40 @@ fn status_follows_outcome_sessions_and_evidence() {
     w.task_outcomes.insert(task.id.clone(), Outcome::Completed);
     assert_eq!(task_status(&w, &task), TaskStatus::Completed);
 }
+
+#[test]
+fn offers_only_the_assigned_parents_independent_child_receipts() {
+    let mut w = super::super::tests::fixture();
+    let mut parent = w.agent_sessions[0].clone();
+    parent.id = "implementation".into();
+    parent.cli_session_id = "parent".into();
+    parent.task = Some("todo".into());
+    let mut verifier = parent.clone();
+    verifier.id = "verifier".into();
+    verifier.cli_session_id = "verify".into();
+    verifier.task = None;
+    let mut other = verifier.clone();
+    other.id = "other-runtime".into();
+    other.runtime = if parent.runtime == Agent::Codex {
+        Agent::Claude
+    } else {
+        Agent::Codex
+    };
+    w.agent_sessions.extend([parent, verifier, other]);
+    let mut check = record("test", Some(1), 10);
+    check.summary = format!("fibo verify {}", "a".repeat(40));
+    for id in ["verifier", "other-runtime"] {
+        w.content.insert(
+            id.into(),
+            std::sync::Arc::new(Content {
+                parent: "parent".into(),
+                evidence: vec![check.clone(), record("test", Some(0), 11)],
+                ..Default::default()
+            }),
+        );
+    }
+    let hits = attachable(&w, "todo", None);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].session, "verifier");
+    assert_eq!(hits[0].record, check);
+}

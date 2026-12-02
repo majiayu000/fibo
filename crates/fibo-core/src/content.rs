@@ -40,6 +40,16 @@ impl Evidence {
     pub fn attachable(&self) -> bool {
         matches!(self.kind.as_str(), "file" | "test" | "commit")
     }
+    /// The commit read from a completed independent verifier's tool receipt.
+    pub fn verified_commit(&self) -> Option<&str> {
+        if self.kind != "test" || self.exit_code.is_none() {
+            return None;
+        }
+        let hash = self.summary.strip_prefix("fibo verify ")?;
+        (matches!(hash.len(), 40 | 64) && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then_some(hash)
+    }
+
     /// It proves something: attachable and it succeeded. A failed test is kept as an attempt.
     pub fn proves(&self) -> bool {
         self.attachable() && self.exit_code == Some(0)
@@ -274,6 +284,28 @@ impl Content {
             .iter()
             .rev()
             .filter(|e| e.kind == "test" && self.turn_started != 0 && e.at >= self.turn_started)
+    }
+
+    /// A successful literal git commit's recorded identifier for the current turn.
+    pub fn turn_commit(&self) -> Option<&str> {
+        self.evidence
+            .iter()
+            .rev()
+            .filter(|e| {
+                e.kind == "commit"
+                    && e.exit_code == Some(0)
+                    && self.turn_started != 0
+                    && e.at >= self.turn_started
+            })
+            .filter_map(|e| {
+                e.summary
+                    .strip_prefix('[')?
+                    .split_once(']')?
+                    .0
+                    .split_whitespace()
+                    .next_back()
+            })
+            .find(|id| (7..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit()))
     }
 
     /// The files the current turn touched, oldest first.

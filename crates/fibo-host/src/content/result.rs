@@ -140,7 +140,9 @@ impl Parser {
             {
                 self.fact("command", short(command, 300), code, at, source);
                 // Only receipts from literal test/commit commands qualify; cat/echo/git log never do.
-                if verification(command) {
+                if let Some(hash) = independent_check(command, &output, code) {
+                    self.fact("test", format!("fibo verify {hash}"), code, at, source);
+                } else if verification(command) {
                     let lines: Vec<_> = TEST
                         .find_iter(&output)
                         .map(|m| m.as_str())
@@ -216,4 +218,35 @@ impl Parser {
             self.evicted_files.insert(hash(&gone));
         }
     }
+}
+
+/// The verifier prints the commit and exit code after running the test in its fresh worktree.
+fn independent_check<'a>(command: &str, output: &'a str, code: Option<i32>) -> Option<&'a str> {
+    let args = super::rules::words(command);
+    let [program, action, hash, separator, ..] = args.as_slice() else {
+        return None;
+    };
+    if !matches!(program.rsplit('/').next(), Some("fibo" | "mooring"))
+        || action != "verify"
+        || separator != "--"
+        || !matches!(hash.len(), 40 | 64)
+        || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    let mut receipt = output
+        .lines()
+        .rev()
+        .find(|line| line.starts_with("fibo-verified-commit "))?
+        .split_whitespace();
+    if receipt.next()? != "fibo-verified-commit" {
+        return None;
+    }
+    let observed = receipt.next()?;
+    let actual: i32 = receipt.next()?.parse().ok()?;
+    // The CLI reports command failure with exit 1; preserve success only if both agree.
+    if !observed.eq_ignore_ascii_case(hash) || (actual == 0) != (code? == 0) {
+        return None;
+    }
+    Some(observed)
 }

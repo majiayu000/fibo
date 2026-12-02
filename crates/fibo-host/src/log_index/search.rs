@@ -118,7 +118,8 @@ fn search(
                    CASE WHEN position > 61 THEN '…' ELSE '' END ||
                        substr(text, max(1, position - 60), max(280, length(?2) + 120)) ||
                        CASE WHEN length(text) >= max(1, position - 60) + max(280, length(?2) + 120)
-                            THEN '…' ELSE '' END
+                            THEN '…' ELSE '' END,
+                   matches.path
             FROM matches LEFT JOIN log_generations g ON g.path = matches.path
             ORDER BY at DESC, id DESC, inode DESC, offset DESC, ordinal DESC",
         )
@@ -148,6 +149,7 @@ fn search(
                     user: row.get(5)?,
                     generation: row.get(6)?,
                     text: row.get(7)?,
+                    path: row.get(8)?,
                 })
             },
         )

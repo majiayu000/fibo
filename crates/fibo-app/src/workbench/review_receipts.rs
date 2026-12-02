@@ -8,6 +8,7 @@ pub(super) struct ReviewChild {
     parent: String,
     external: String,
     session: String,
+    implementation: Option<String>,
 }
 
 impl Workbench {
@@ -40,7 +41,7 @@ impl Workbench {
             section = section.child(label(t!("本轮未记录测试")));
         } else {
             for (i, record) in tests.enumerate() {
-                section = section.child(self.review_record(("review-test", i), record, cx));
+                section = section.child(self.review_record(("review-test", i), &s.id, record, cx));
             }
         }
         if let Some(c) = content.filter(|c| !c.subagents.is_empty()) {
@@ -78,10 +79,10 @@ impl Workbench {
             ));
         }
         let log = PathBuf::from(&s.transcript);
-        if log.is_absolute() {
+        if log.is_absolute() && !self.host.attached() {
             links = links.child(quiet(self.review_source("review-log", log, cx)));
         }
-        section.child(links)
+        section.child(links).children(self.raw_review_record(cx))
     }
 
     fn review_criterion(
@@ -109,13 +110,22 @@ impl Workbench {
                     .child(criterion.description.clone()),
             )
             .child(label(state))
-            .children(proof.map(|r| self.review_record(("review-proof", index), r, cx)))
-            .children(attempt.map(|r| self.review_record(("review-attempt", index), r, cx)))
+            .children(
+                proof.map(|r| {
+                    self.review_record(("review-proof", index), &r.session, &r.record, cx)
+                }),
+            )
+            .children(
+                attempt.map(|r| {
+                    self.review_record(("review-attempt", index), &r.session, &r.record, cx)
+                }),
+            )
     }
 
     fn review_record(
         &self,
         id: (&'static str, usize),
+        session: &str,
         record: &Evidence,
         cx: &Context<Self>,
     ) -> gpui::Div {
@@ -124,7 +134,8 @@ impl Workbench {
             Some(code) => t!("失败（退出码 {code}）", code),
             None => t!("未记录退出码").to_owned(),
         };
-        let path = PathBuf::from(&record.source.path);
+        let source = record.source.clone();
+        let session = session.to_owned();
         div()
             .flex()
             .flex_wrap()
@@ -140,9 +151,16 @@ impl Workbench {
                     d.text_color(Tone::Danger.ink())
                 }),
             )
-            .when(path.is_absolute(), |d| {
-                d.child(quiet(self.review_source(id, path, cx)))
-            })
+            .when(
+                PathBuf::from(&source.path).is_absolute() && source.inode != 0,
+                |d| {
+                    d.child(quiet(button(id, t!("看原文 ↗"))).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.show_review_record(session.clone(), source.clone(), cx);
+                        },
+                    )))
+                },
+            )
     }
 
     fn review_source(
@@ -197,7 +215,9 @@ impl Workbench {
                                 parent: session.clone(),
                                 external: id.clone(),
                                 session: child.id.clone(),
+                                implementation: None,
                             });
+                            this.read_implementation_commit(&session, &id, cx);
                         } else {
                             this.error = Some(t!("这个子任务没有可打开的会话记录").to_owned());
                         }
@@ -211,6 +231,29 @@ impl Workbench {
             .gap(px(T::S4))
             .child(row)
             .children(selected.map(|c| self.review_child_result(parent, child, c, cx)))
+    }
+
+    fn read_implementation_commit(&mut self, parent: &str, external: &str, cx: &mut Context<Self>) {
+        let parent = parent.to_owned();
+        let external = external.to_owned();
+        let read = cx.background_spawn(self.store.send(Request::SessionLocation {
+            session: parent.clone(),
+        }));
+        cx.spawn(async move |this, cx| {
+            let Ok(Reply::SessionLocation(location)) = read.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if let Some(open) = &mut this.overview.review_child
+                    && open.parent == parent
+                    && open.external == external
+                {
+                    open.implementation = location.turn_commit;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn review_child_content(&self, parent: &str, id: &str) -> Option<&Content> {
@@ -244,6 +287,17 @@ impl Workbench {
         } else {
             fibo_core::content::short(&c.last_reply, 1600)
         };
+        let session = self
+            .overview
+            .review_child
+            .as_ref()
+            .map(|c| c.session.clone())
+            .unwrap_or_default();
+        let implementation = self
+            .overview
+            .review_child
+            .as_ref()
+            .and_then(|child| child.implementation.as_deref());
         let (parent, child) = (parent.id.clone(), child.id.clone());
         div()
             .flex()
@@ -253,38 +307,53 @@ impl Workbench {
             .border_l(px(T::BORDER_WIDTH))
             .border_color(T::color(T::chip()))
             .child(div().text_color(T::color(T::primary())).child(reply))
-            .children(
-                c.turn_tests()
-                    .enumerate()
-                    .map(|(i, record)| self.review_record(("review-child-test", i), record, cx)),
-            )
-            .child(quiet(
-                button("review-child-source", t!("看原文 ↗")).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        let Some(path) = child_session(&this.workspace, &parent, &child)
-                            .map(|s| PathBuf::from(&s.transcript))
-                            .filter(|p| p.is_absolute())
-                        else {
-                            this.error = Some(t!("这个子任务没有可打开的会话记录").to_owned());
-                            cx.notify();
-                            return;
-                        };
-                        if let Err(e) = fibo_platform::desktop::open_as_text(&path) {
-                            this.error = Some(t!("无法打开会话原文：{e}", e));
-                            cx.notify();
-                        }
-                    },
-                )),
-            ))
+            .children(c.turn_tests().enumerate().map(|(i, record)| {
+                let mut row = self.review_record(("review-child-test", i), &session, record, cx);
+                if let Some(commit) = record.verified_commit() {
+                    let note = match implementation {
+                        Some(main) if main == commit => t!("与实现记录为同一提交"),
+                        Some(_) => t!("复核提交与实现记录不同"),
+                        None => t!("实现提交尚未确认"),
+                    };
+                    row = row.child(label(note));
+                }
+                row
+            }))
+            .when(!self.host.attached(), |d| {
+                d.child(quiet(
+                    button("review-child-source", t!("看原文 ↗")).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            let Some(path) = child_session(&this.workspace, &parent, &child)
+                                .map(|s| PathBuf::from(&s.transcript))
+                                .filter(|p| p.is_absolute())
+                            else {
+                                this.error = Some(t!("这个子任务没有可打开的会话记录").to_owned());
+                                cx.notify();
+                                return;
+                            };
+                            if let Err(e) = fibo_platform::desktop::open_as_text(&path) {
+                                this.error = Some(t!("无法打开会话原文：{e}", e));
+                                cx.notify();
+                            }
+                        },
+                    )),
+                ))
+            })
     }
 }
 
 /// A failed latest check can coexist with an older receipt. Keep both in view.
-fn latest_records(criterion: &AcceptanceCriterion) -> (Option<&Evidence>, Option<&Evidence>) {
-    let records = || criterion.evidence.iter().map(|e| &e.record);
+fn latest_records(
+    criterion: &AcceptanceCriterion,
+) -> (Option<&CriterionEvidence>, Option<&CriterionEvidence>) {
+    let records = || criterion.evidence.iter();
     (
-        records().filter(|r| r.proves()).max_by_key(|r| r.at),
-        records().filter(|r| !r.proves()).max_by_key(|r| r.at),
+        records()
+            .filter(|r| r.record.proves())
+            .max_by_key(|r| r.record.at),
+        records()
+            .filter(|r| !r.record.proves())
+            .max_by_key(|r| r.record.at),
     )
 }
 
@@ -376,8 +445,8 @@ mod tests {
             ],
         };
         let (proof, attempt) = latest_records(&criterion);
-        assert_eq!(proof.map(|e| e.at), Some(6));
-        assert_eq!(attempt.map(|e| e.at), Some(9));
+        assert_eq!(proof.map(|e| e.record.at), Some(6));
+        assert_eq!(attempt.map(|e| e.record.at), Some(9));
         criterion.evidence.clear();
         assert_eq!(latest_records(&criterion), (None, None));
     }

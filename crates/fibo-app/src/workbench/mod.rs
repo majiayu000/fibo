@@ -265,6 +265,7 @@ mod machines;
 mod menu_bar;
 mod recent_dirs;
 mod remote_folder;
+mod review_handoff;
 mod review_queue;
 mod review_receipts;
 #[cfg(feature = "visual-test")]
@@ -522,6 +523,8 @@ impl Workbench {
                 review_rest: Vec::new(),
                 review_closing: None,
                 review_child: None,
+                review_handoff: None,
+                review_record: None,
                 scroll: gpui::ScrollHandle::new(),
                 columns: Default::default(),
                 welcome: overview,

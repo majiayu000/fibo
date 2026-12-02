@@ -218,6 +218,8 @@ pub enum Reply {
         log: ToolLog,
         row: ToolRow,
     },
+    SessionLocation(SessionLocation),
+    AutomationHistory(AutomationHistory),
     TurnChanges(crate::turn_diff::TurnChanges),
     TurnFile(crate::turn_diff::TurnFile),
     /// A terminal size in cells: what a split's new pane starts at (`SplitRoom`).
@@ -228,6 +230,55 @@ pub enum Reply {
     /// A `Subscribe` stream's frames: first the state now, then each batch of changes.
     Events(Vec<crate::hook::Notice>),
     Error(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutomationHistory {
+    pub name: String,
+    pub schedule: Option<AutomationSchedule>,
+    pub runs: Vec<AutomationRun>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutomationSchedule {
+    pub interval: u64,
+    pub next: Option<u64>,
+    pub cwd: std::path::PathBuf,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutomationRun {
+    pub id: String,
+    pub started: u64,
+    pub finished: Option<u64>,
+    pub result: AutomationResult,
+    pub exit: Option<i32>,
+    pub cwd: std::path::PathBuf,
+    pub log: std::path::PathBuf,
+    pub error: Option<String>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationResult {
+    Running,
+    Success,
+    Failed,
+    Stopped,
+    Unknown,
+}
+
+/// The saved directory and transcript, with Git details observed when requested.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionLocation {
+    pub cwd: String,
+    pub transcript: String,
+    pub repository: Option<RepositoryLocation>,
+    pub turn_commit: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepositoryLocation {
+    pub root: String,
+    pub linked_worktree: bool,
+    pub branch: Option<String>,
+    pub head: Option<String>,
 }
 
 /// The stable sort key of a saved message, also used to read its exact record.
@@ -245,6 +296,8 @@ pub struct MessagePosition {
 pub struct MessageMatch {
     pub position: MessagePosition,
     pub generation: String,
+    #[serde(default)]
+    pub path: String,
     pub user: bool,
     pub text: String,
 }

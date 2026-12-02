@@ -210,6 +210,20 @@ pub enum Request {
         session: String,
         call: String,
     },
+    /// Read a named automation's history, or the captured output of a single run.
+    AutomationHistory {
+        name: String,
+        run: Option<String>,
+    },
+    /// Read execution details on the host that owns this conversation.
+    SessionLocation {
+        session: String,
+    },
+    /// Read one previously indexed record from this session's original log.
+    SessionRecord {
+        session: String,
+        source: crate::content::Source,
+    },
     /// The files this session's current turn changed, read from its log when asked.
     TurnChanges {
         session: String,

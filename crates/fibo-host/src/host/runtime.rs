@@ -378,6 +378,7 @@ pub(super) fn serve_runtime(
     let socket = root.join("workbench.sock");
     fs::rename(&pending_socket, &socket)?;
     eprintln!("fibo listening on {}", socket.display());
+    crate::automation::start(root);
     // Serves until the process ends: nothing a client does stops the host.
     let mut index = 0u64;
     loop {

@@ -116,6 +116,27 @@ impl Workbench {
             "board" => self.show_overview(cx),
             "start" => self.start_review(now(), cx),
             "skip" => self.overview.cleanup_index += 1,
+            "handoff" => {
+                if let Some(session) = self
+                    .overview
+                    .cleanup
+                    .get(self.overview.cleanup_index)
+                    .cloned()
+                {
+                    let turn = self
+                        .workspace
+                        .content
+                        .get(&session)
+                        .map_or((0, 0), |c| c.turn_key());
+                    self.read_handoff(session, turn, cx);
+                }
+            }
+            "runs" | "knowledge" => {
+                self.open_search(window, cx);
+                self.set_query(title, cx);
+            }
+            "dismiss-search" => self.close_search(cx),
+            "open-selected" => self.open_selected_hit(window, cx),
             "defersave" => {
                 if let Some(form) = &self.tasks.form {
                     form.fields[0].update(cx, |f, _| f.set_text(not_ui!("等周一再看")));
@@ -158,7 +179,8 @@ impl Workbench {
         };
         let sessions: Vec<String> = (self.workspace.agent_sessions.iter()).map(row).collect();
         format!(
-            "overview={} queue={} index={} review={} rest={} current={:?} here={:?} child={:?} child_reply={} blocked={:?} defer_form={} button={} changes={} sessions={sessions:?}",
+            "handoff={:?} overview={} queue={} index={} review={} rest={} current={:?} here={:?} child={:?} child_reply={} blocked={:?} defer_form={} button={} changes={} sessions={sessions:?}",
+            self.visual_handoff(),
             self.nav.overview,
             self.overview.cleanup.len(),
             self.overview.cleanup_index,

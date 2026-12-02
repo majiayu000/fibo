@@ -6,6 +6,7 @@ mod edit;
 mod hook;
 mod last_dir;
 mod launch;
+mod location;
 mod modes;
 mod once;
 mod recover_terminal;
@@ -370,6 +371,12 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             let text = index.open()?.read_search_message(&position, &generation)?;
             Ok(Reply::Text(text))
         }
+        Request::AutomationHistory { name, run } => {
+            let root = { lock(shared)?.index.runtime_dir()? };
+            crate::automation::read(&root, &name, run.as_deref())
+        }
+        Request::SessionLocation { session } => location::read(shared, &session),
+        Request::SessionRecord { session, source } => location::record(shared, &session, &source),
         Request::TurnChanges { session } => turn_changes::read(shared, &session),
         Request::TurnFile {
             session,

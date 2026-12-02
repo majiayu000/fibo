@@ -278,6 +278,7 @@ impl Workbench {
                 t!("结局已记录，Agent 仍在运行；若要停止，请在画面菜单选择停止 Agent。").into(),
             ));
         }
+        panel = panel.child(self.handoff_view(session, cx));
         let resume = session.clone();
         let command = self.workspace.resume_command(session);
         // Two decisions stay in sight: go back to it, and settle it. The rest waits in 更多.

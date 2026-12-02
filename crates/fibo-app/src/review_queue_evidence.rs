@@ -90,6 +90,29 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
             s.contains("queue=6") && s.contains("review=true") && s.contains("index=0"),
             s
         );
+        if std::env::var_os("FIBO_QODER_ALL_EVIDENCE").is_some() {
+            let h = state!("handoff");
+            shot!("handoff");
+            check!("handoff shows the original Git location and recorded artifact", h.contains("handoff=(true, true)"), h);
+            state!("runs:runs:fixture");
+            state!("open-selected");
+            let ready = handle.update(cx, |v, _, c| v.visual_fixture_runs(false, c)).unwrap();
+            check!("both attempts are visible in the automation history", ready, ready);
+            handle.update(cx, |v, _, c| v.visual_fixture_runs(true, c)).unwrap();
+            wait(900).await;
+            let log = handle.update(cx, |v, _, c| v.visual_fixture_runs(true, c)).unwrap();
+            shot!("automation-history");
+            check!("the earlier failed attempt opens its own output", log, log);
+            state!("dismiss-search");
+            state!("knowledge:followthrough-source-marker");
+            state!("open-selected");
+            let source = handle.update(cx, |v, _, _| v.visual_opened_search_message()).unwrap().unwrap_or_default();
+            shot!("knowledge-source");
+            check!("history opens the exact message with its pinned citation", source.contains("/blob/") && source.contains("followthrough-source-marker"), source);
+            state!("dismiss-search");
+            state!("board");
+            state!("start");
+        }
         if let Ok(point) = std::env::var("FIBO_REVIEW_CHANGES_EVIDENCE") {
             let (x, y) = if point == "1" { (570., 456.) } else { fixture_point(&point) };
             frame!();
