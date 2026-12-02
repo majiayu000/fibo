@@ -81,6 +81,8 @@ export const home: Record<string, Entry> = {
 
   // New task
   '先在「我的」里配对一台电脑': 'Pair a computer under “Me” first',
+  选一台电脑: 'Choose computer',
+  '选中的电脑已移除，请重新选择。': 'The selected computer was removed. Choose another computer.',
   电脑没连上: 'Computer not connected',
   '这台电脑的 Fibo 还不能开新会话': "Fibo on this computer can't start new sessions yet",
   先选一个目录: 'Pick a folder first',

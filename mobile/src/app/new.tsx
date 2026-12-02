@@ -32,7 +32,8 @@ export default function NewTask() {
   const [note, setNote] = useState('');
   const lastLookup = useRef(0);
   const online = machines.filter((m) => m.status === 'online');
-  const m = machines.find((x) => x.id === draft.machine) ?? online[0] ?? machines[0];
+  const m = draft.machine ? machines.find((x) => x.id === draft.machine) : online[0] ?? machines[0];
+  const needsComputer = !m && machines.length > 0;
   const transcribe = m && supports(m, 'transcribe') ? (audio: string) => write(m.id, 'transcribe', { audio, lang: lang() }, { device: m.link.device }).then((r) => String(r?.text ?? '')) : undefined;
   const keep = useCallback((d: { text: string }) => {
     if (d.text !== getDraft().prompt) setDraft({ prompt: d.text });
@@ -40,16 +41,17 @@ export default function NewTask() {
 
   const selectedMachine = m?.id;
   const device = m?.link.device;
-  const resumeId = draft.resume?.id;
+  const resume = m ? draft.resume : undefined;
+  const resumeId = resume?.id;
   useEffect(() => {
-    if (selectedMachine && draft.machine !== selectedMachine) setDraft({ machine: selectedMachine });
+    if (selectedMachine && !draft.machine) setDraft({ machine: selectedMachine });
   }, [selectedMachine, draft.machine]);
 
   const able = supports(m, 'open') && speaksV2(m);
   const spaces = m?.spaceList ?? [];
   const land = landing(spaces, draft.space, draft.cwd);
   // No directory picked: the space's own folder, as a new tab in that space opens there.
-  const cwd = draft.cwd || land.space?.cwd || undefined;
+  const cwd = m ? draft.cwd || land.space?.cwd || undefined : undefined;
   const spaceId = land.space?.id;
   const form = useMemo(() => ({ machine: selectedMachine, device, cwd: draft.cwd, space: draft.space, agent: draft.agent, resumeId }),
     [selectedMachine, device, draft.cwd, draft.space, draft.agent, resumeId]);
@@ -62,7 +64,7 @@ export default function NewTask() {
   const missing = busy
     ? ''
     : !m
-      ? tr('先在「我的」里配对一台电脑')
+      ? needsComputer ? tr('选中的电脑已移除，请重新选择。') : tr('先在「我的」里配对一台电脑')
       : m.status !== 'online'
         ? tr('电脑没连上')
         : !able
@@ -107,7 +109,8 @@ export default function NewTask() {
     const current = () => {
       const chosen = getDraft();
       return lookup === lastLookup.current && chosen.machine === m.id
-        && chosen.cwd === draft.cwd && chosen.agent === draft.agent && chosen.space === draft.space;
+        && chosen.cwd === draft.cwd && chosen.agent === draft.agent && chosen.space === draft.space
+        && getMachine(m.id)?.link.device === m.link.device;
     };
     setNote('');
     try {
@@ -184,7 +187,7 @@ export default function NewTask() {
           <Label>{tr('电脑')}</Label>
           <Pressable onPress={() => setPicking(!picking)} style={[s.sel, { backgroundColor: t.card, borderColor: t.line }]}>
             <View style={[s.dot, { backgroundColor: m?.status === 'online' ? t.ok : t.dim }]} />
-            <Text style={[s.selText, { color: t.text }]}>{m?.name || tr('还没有配对电脑')}</Text>
+            <Text style={[s.selText, { color: t.text }]}>{m?.name || (needsComputer ? tr('选一台电脑') : tr('还没有配对电脑'))}</Text>
             <View style={{ marginLeft: 'auto', transform: [{ rotate: picking ? '90deg' : '0deg' }] }}>
               <Icon name="right" size={14} width={2} color={t.dim} />
             </View>
@@ -194,7 +197,7 @@ export default function NewTask() {
               <Pressable
                 key={x.id}
                 onPress={() => {
-                  setDraft({ machine: x.id, cwd: undefined, about: undefined, space: undefined });
+                  setDraft({ machine: x.id, cwd: undefined, about: undefined, space: undefined, resume: undefined });
                   setPicking(false);
                 }}
                 style={[s.sel, { backgroundColor: t.bg, borderColor: x.id === m?.id ? t.focus : t.line }]}
@@ -231,18 +234,18 @@ export default function NewTask() {
               <Text numberOfLines={1} ellipsizeMode="head" style={{ fontFamily: mono, fontSize: 15, color: cwd ? t.text : t.dim }}>
                 {cwd ? tilde(cwd) : tr('选一个文件夹')}
               </Text>
-              {!!draft.about && <Text style={{ fontSize: 12, color: t.dim }}>{draft.about}</Text>}
+              {!!m && !!draft.about && <Text style={{ fontSize: 12, color: t.dim }}>{draft.about}</Text>}
               {!draft.cwd && !!cwd && <Text style={{ fontSize: 12, color: t.dim }}>{tr('空间「{name}」的文件夹，点这里换', { name: land.space?.name })}</Text>}
             </View>
             <Icon name="right" size={14} width={2} color={t.dim} />
           </Pressable>
         </View>
-        {!!draft.resume && (
+        {!!resume && (
           <View style={[s.resume, { backgroundColor: t.card, borderColor: t.line }]}>
             <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ fontSize: 12, color: t.dim }}>{tr('接着上次的对话 · {when}', { when: ago(draft.resume.updated) })}</Text>
+              <Text style={{ fontSize: 12, color: t.dim }}>{tr('接着上次的对话 · {when}', { when: ago(resume.updated) })}</Text>
               <Text numberOfLines={2} style={{ fontSize: 15, color: t.text }}>
-                {draft.resume.title}
+                {resume.title}
               </Text>
             </View>
             <Pressable onPress={() => setDraft({ resume: undefined })} style={[s.clear, { backgroundColor: t.well }]} accessibilityLabel={tr('不接着这段对话')}>
@@ -270,9 +273,9 @@ export default function NewTask() {
         onSend={start}
         onError={oops}
         canAttach={canPicture}
-        onResume={canResume && !draft.resume ? findLast : undefined}
-        sendsEmpty={!!draft.resume}
-        placeholder={draft.resume ? tr('接着说什么（可以不写）') : tr('要它做什么…')}
+        onResume={canResume && !resume ? findLast : undefined}
+        sendsEmpty={!!resume}
+        placeholder={resume ? tr('接着说什么（可以不写）') : tr('要它做什么…')}
         kept={{ text: draft.prompt, pictures: [] }}
         onKeep={keep}
         onTranscribe={transcribe}
