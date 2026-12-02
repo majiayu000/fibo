@@ -425,10 +425,12 @@ async function connect(id: string, confirmed?: Connection) {
   try {
     const hello = initial?.hello ?? connection.hello ?? await greet(r, m.link.device);
     if (remotes.get(id) !== r) return;
+    const learn = learnRelays(id, r, hello.relays, hello.relay_migration);
     const beat = setInterval(() => {
       if (r.ended) clearInterval(beat);
       else {
         ping(id, r);
+        learn?.();
         void refresh(id);
       }
     }, HEARTBEAT_MS);
@@ -445,7 +447,7 @@ async function connect(id: string, confirmed?: Connection) {
       seen: Date.now() / 1000,
     };
     if (initial) publishSnapshot(id, r, initial.read, details);
-    learnRelays(id, r, hello.relays, hello.relay_migration);
+    learn?.();
     if (!initial) set(id, details);
     ping(id, r);
     if (initial) {
@@ -470,11 +472,28 @@ function learnRelays(id: string, r: Remote, relays: unknown, migration: unknown)
   const changed = JSON.stringify(alts) !== JSON.stringify(m.link.alts ?? []);
   // Even an equal list must repair a late save started by the previous connection.
   const link = { ...m.link, alts };
-  void saveMachineRelays(link).then(async (saved) => {
-    if (!saved || remotes.get(id) !== r) return;
-    if (changed) set(id, { link });
+  let saved = false;
+  let finished = false;
+  let inFlight = false;
+  const attempt = async () => {
+    if (!saved) {
+      saved = await saveMachineRelays(link);
+      if (!saved) {
+        finished = true;
+        return;
+      }
+      if (changed && remotes.get(id) === r) set(id, { link });
+    }
+    if (remotes.get(id) !== r) return;
     if (typeof migration === 'string') await r.request('relaylearned', { migration });
-  }).catch(() => undefined);
+    finished = true;
+  };
+  // A brief failure must not strand this move while its connection stays healthy.
+  return () => {
+    if (finished || inFlight || remotes.get(id) !== r) return;
+    inFlight = true;
+    void attempt().catch(() => undefined).finally(() => { inFlight = false; });
+  };
 }
 
 /** The heartbeat, timed: the phone's own measure of the link's latency. */

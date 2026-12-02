@@ -43,13 +43,17 @@ class Fake {
   handlers: ((e: any) => void)[] = [];
   lists = 0;
   learned: string[] = [];
+  learn?: () => Promise<void>;
   approvals: Record<string, unknown>[] = [];
   dropApprovalReply = false;
   async request(op: string, fields?: Record<string, unknown>) {
     if (this.ended) throw new Error('gone');
     if (op === 'hello') return { version: protocolVersion, role: 'full', ops: helloOps, machine: { name: 'mac' }, os: 'macos', relays: helloRelays, relay_migration: helloMigration };
     if (op === 'list') { this.lists++; return { terminals: [], spaces: [] }; }
-    if (op === 'relaylearned' && typeof fields?.migration === 'string') this.learned.push(fields.migration);
+    if (op === 'relaylearned' && typeof fields?.migration === 'string') {
+      this.learned.push(fields.migration);
+      await this.learn?.();
+    }
     if (op === 'answer' && fields) {
       this.approvals.push(fields);
       if (this.dropApprovalReply) {
@@ -544,3 +548,113 @@ test('failure to save the confirmed pairing keeps the old connection and closes 
     await hub.forget(id);
   }
 });
+
+function captureHeartbeat() {
+  const original = globalThis.setInterval;
+  let last: (() => void) | undefined;
+  globalThis.setInterval = ((fn: () => void, ms: number) => {
+    if (ms === 15_000) last = fn;
+    return original(fn, ms);
+  }) as typeof setInterval;
+  return { callback: () => last!, restore: () => { globalThis.setInterval = original; } };
+}
+
+test('a live migration retries only the failed stage and stops after one success', async () => {
+  const beat = captureHeartbeat();
+  const id = 'relay-retry';
+  const storage = persistRelays;
+  const save = Promise.withResolvers<boolean>();
+  const receipt = Promise.withResolvers<void>();
+  let saves = 0;
+  helloRelays = ['ws://replacement.test'];
+  helloMigration = 'current-move';
+  persistRelays = async () => {
+    if (++saves === 1) throw new Error('temporarily cannot store the new route');
+    return save.promise;
+  };
+  try {
+    const next = dials.length;
+    const pairing = hub.pair(linkFor(id));
+    const socket = answer(next);
+    socket.learn = async () => {
+      if (socket.learned.length === 1) throw new Error('host could not write the receipt');
+      return receipt.promise;
+    };
+    await pairing;
+    expect(saves).toBe(1);
+    expect(socket.learned).toEqual([]);
+
+    const pulse = beat.callback();
+    pulse();
+    pulse();
+    await settle();
+    expect(saves).toBe(2);
+    expect(socket.learned).toEqual([]);
+    save.resolve(true);
+    await settle();
+    expect(socket.learned).toEqual(['current-move']);
+    expect(hub.getMachine(id)?.link.alts).toEqual(helloRelays);
+
+    pulse();
+    pulse();
+    await settle();
+    expect(socket.learned).toEqual(['current-move', 'current-move']);
+    expect(saves).toBe(2);
+    receipt.resolve();
+    await settle();
+    pulse();
+    await settle();
+    expect(socket.learned).toHaveLength(2);
+    expect(hub.remote(id)).toBe(socket as any);
+    expect(hub.getMachine(id)?.status).toBe('online');
+    expect(dials).toHaveLength(next + 1);
+  } finally {
+    beat.restore();
+    helloRelays = helloMigration = undefined;
+    persistRelays = storage;
+    await hub.forget(id);
+  }
+});
+
+for (const replace of [false, true]) {
+  test(`a late saved route cannot confirm on an old connection after ${replace ? 're-pairing' : 'a new migration'}`, async () => {
+    const beat = captureHeartbeat();
+    const id = 'relay-moving';
+    const storage = persistRelays;
+    const oldSave = Promise.withResolvers<boolean>();
+    const firstRoute = ['ws://first-route.test'];
+    const secondRoute = ['ws://second-route.test'];
+    helloRelays = firstRoute;
+    helloMigration = 'earlier';
+    persistRelays = async (value) => value.alts[0] === firstRoute[0] ? oldSave.promise : true;
+    try {
+      const old = await paired(linkFor(id, 'original'));
+      const oldPulse = beat.callback();
+      expect(old.learned).toEqual([]);
+      helloRelays = secondRoute;
+      helloMigration = 'current';
+      let current: Fake;
+      if (replace) {
+        current = await paired(linkFor(id, 'replacement'));
+      } else {
+        old.end({ code: 1012, reason: 'relay settings changed' });
+        hub.reconnect(id);
+        current = answer(dials.length - 1);
+        await settle();
+      }
+      oldSave.resolve(true);
+      oldPulse();
+      beat.callback()();
+      await settle();
+      expect(old.learned).toEqual([]);
+      expect(current.learned).toEqual(['current']);
+      expect(hub.getMachine(id)?.link.alts).toEqual(secondRoute);
+      expect(hub.getMachine(id)?.link.device).toBe(replace ? 'replacement' : 'original');
+    } finally {
+      beat.restore();
+      helloRelays = helloMigration = undefined;
+      persistRelays = storage;
+      await hub.forget(id);
+    }
+  });
+}
