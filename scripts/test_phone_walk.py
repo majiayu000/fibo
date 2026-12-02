@@ -69,5 +69,139 @@ class StoppedRun(unittest.TestCase):
         self.assertTrue(self.lock.exists())
 
 
+class PhoneTarget(unittest.TestCase):
+    def setUp(self):
+        self.pages = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.addCleanup(walk.run_dir.cache_clear)
+        self.current = self.pages / ".current"
+        self.lock = self.pages / ".lock"
+        self.home = self.pages / "home"
+        self.run = self.pages / "old-walk"
+        self.results = self.run / "results.json"
+        self.connected = {"phone-a": "device"}
+        self.calls = []
+        self.replace_on_focus = False
+        self.app_installed = True
+        for key, value in {
+            "PAGES": self.pages, "CURRENT": self.current, "LOCK": self.lock,
+            "WHO": "test", "ADB": "adb", "SERIAL": "",
+        }.items():
+            self.enterContext(patch.object(walk, key, value))
+        self.enterContext(patch.object(walk.Path, "home", lambda: self.home))
+        self.enterContext(patch.object(walk, "fibo", return_value="fibo"))
+        self.enterContext(patch.object(walk, "app_head", return_value="test"))
+        self.enterContext(patch.object(walk.time, "sleep"))
+        self.enterContext(patch.object(walk.subprocess, "run", self.fake_run))
+
+    def fake_run(self, cmd, **kwargs):
+        if cmd == ["fibo", "list", "--json"]:
+            return subprocess.CompletedProcess(cmd, 0, "[]", "")
+        if cmd == ["adb", "devices"]:
+            rows = "".join(f"{serial}\t{status}\n" for serial, status in self.connected.items())
+            return subprocess.CompletedProcess(cmd, 0, "List of devices attached\n" + rows, "")
+        if cmd[:2] == ["adb", "-s"]:
+            serial, args = cmd[2], cmd[3:]
+            self.calls.append((serial, args))
+            if self.connected.get(serial) != "device":
+                raise subprocess.CalledProcessError(1, cmd)
+            if args == ["shell", "dumpsys", "package", walk.PACKAGE]:
+                output = "lastUpdateTime=2026-12-02\n" if self.app_installed else "Unable to find package\n"
+            elif args == ["shell", "dumpsys", "window"]:
+                output = f"mCurrentFocus={walk.PACKAGE}/.MainActivity"
+                if self.replace_on_focus:
+                    self.connected = {"phone-b": "device"}
+            elif args[:2] == ["exec-out", "uiautomator"]:
+                output = '<hierarchy><node text="目标" content-desc="" bounds="[0,0][20,20]"/></hierarchy>'
+            else:
+                output = ""
+            return subprocess.CompletedProcess(cmd, 0, output.encode(), b"")
+        return subprocess.CompletedProcess(cmd, 0, "test\n", "")
+
+    def active_run(self, **state):
+        self.run.mkdir()
+        self.results.write_text(json.dumps({"tests": [], **state}))
+        self.current.write_text(str(self.run))
+        self.lock.write_text(f"test\n{self.run}\n")
+
+    def test_invalid_explicit_target_cannot_take_over_a_walk(self):
+        self.active_run()
+        before = sorted(self.pages.iterdir())
+        with patch.object(walk, "SERIAL", "gone"), patch.object(walk, "teardown") as teardown:
+            with self.assertRaises((SystemExit, subprocess.CalledProcessError)):
+                walk.main(["start"])
+        self.assertEqual(self.current.read_text(), str(self.run))
+        self.assertEqual(self.lock.read_text(), f"test\n{self.run}\n")
+        self.assertEqual(sorted(self.pages.iterdir()), before)
+        teardown.assert_not_called()
+
+    def test_missing_app_cannot_create_a_walk(self):
+        self.app_installed = False
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            walk.main(["start"])
+        self.assertEqual(list(self.pages.iterdir()), [])
+
+    def test_start_persists_the_serial_selected_for_readiness(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            walk.main(["start"])
+        run = Path(self.current.read_text())
+        self.assertEqual(json.loads((run / "results.json").read_text())["device_serial"], "phone-a")
+        self.assertEqual(self.calls, [("phone-a", ["shell", "dumpsys", "package", walk.PACKAGE])])
+
+    def test_tap_cannot_jump_to_the_only_other_connected_phone(self):
+        self.active_run(device_serial="phone-a")
+        self.replace_on_focus = True
+        try:
+            walk.main(["tap", "目标"])
+        except (SystemExit, subprocess.CalledProcessError):
+            pass
+        self.assertTrue(self.calls)
+        self.assertEqual({serial for serial, _ in self.calls}, {"phone-a"}, self.calls)
+        self.assertFalse(any(args[:3] == ["shell", "input", "tap"] for _, args in self.calls))
+
+    def test_explicit_serial_cannot_override_an_existing_walk(self):
+        self.active_run(device_serial="phone-a")
+        self.connected["phone-b"] = "device"
+        with patch.object(walk, "SERIAL", "phone-b"), self.assertRaises(SystemExit):
+            walk.main(["tap", "目标"])
+        self.assertEqual(self.calls, [])
+
+    def test_unbound_old_walk_does_not_remove_a_photo_from_a_guessed_phone(self):
+        photo = "/sdcard/Pictures/phone-walk-1.png"
+        self.active_run(pushed=[photo])
+        with contextlib.redirect_stdout(io.StringIO()):
+            walk.main(["teardown"])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(json.loads(self.results.read_text())["pushed"], [photo])
+        self.assertIn("torn_down", json.loads(self.results.read_text()))
+
+    def test_teardown_cannot_override_the_photo_device(self):
+        photo = "/sdcard/Pictures/phone-walk-1.png"
+        self.active_run(device_serial="phone-a", pushed=[photo])
+        self.connected["phone-b"] = "device"
+        with patch.object(walk, "SERIAL", "phone-b"), contextlib.redirect_stdout(io.StringIO()):
+            walk.main(["teardown"])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(json.loads(self.results.read_text())["pushed"], [photo])
+        self.assertIn("torn_down", json.loads(self.results.read_text()))
+
+    def test_photo_cleanup_can_retry_the_original_phone_after_host_cleanup(self):
+        photo = "/sdcard/Pictures/phone-walk-1.png"
+        self.active_run(device_serial="phone-a", pushed=[photo])
+        self.connected = {"phone-b": "device"}
+        with contextlib.redirect_stdout(io.StringIO()):
+            walk.main(["teardown"])
+        self.assertTrue(self.calls)
+        self.assertEqual({serial for serial, _ in self.calls}, {"phone-a"})
+        self.assertEqual(json.loads(self.results.read_text())["pushed"], [photo])
+        self.assertIn("torn_down", json.loads(self.results.read_text()))
+
+        self.connected["phone-a"] = "device"
+        self.calls.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            walk.main(["teardown"])
+        self.assertEqual(self.calls[0], ("phone-a", ["shell", "rm", "-f", photo]))
+        self.assertEqual(json.loads(self.results.read_text())["pushed"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

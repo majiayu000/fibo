@@ -35,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from functools import cache
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -81,8 +82,13 @@ def fibo():
     return die("找不到 fibo 命令")
 
 
-def adb(*args, out=False):
-    serial = SERIAL or device()
+def adb(*args, out=False, serial=None):
+    if serial is None:
+        serial = state().get("device_serial")
+        if not serial:
+            die("这次记录没有绑定手机，新开一次走查才能操作手机")
+        if SERIAL and SERIAL != serial:
+            die(f"这次走查绑定 {serial}，ANDROID_SERIAL 指向 {SERIAL}")
     cmd = [ADB, "-s", serial, *args]
     if out:
         return subprocess.run(cmd, capture_output=True, check=True).stdout
@@ -91,8 +97,13 @@ def adb(*args, out=False):
 
 def device():
     lines = subprocess.run([ADB, "devices"], capture_output=True, text=True, check=True).stdout
-    real = [l.split()[0] for l in lines.splitlines()[1:]
-            if l.endswith("\tdevice") and not l.startswith("emulator-")]
+    rows = [line.split() for line in lines.splitlines()[1:]]
+    online = [row[0] for row in rows if len(row) >= 2 and row[1] == "device"]
+    if SERIAL:
+        if SERIAL not in online:
+            die(f"ANDROID_SERIAL 指向的 {SERIAL} 未连接或未授权")
+        return SERIAL
+    real = [serial for serial in online if not serial.startswith("emulator-")]
     if len(real) != 1:
         die(f"要正好一台真手机，现在是 {real}；用 ANDROID_SERIAL 指定")
     return real[0]
@@ -105,7 +116,10 @@ def checklist():
             for r in rows]
 
 
+@cache
 def run_dir():
+    # One command may check focus, read the screen and then tap. Keep all of them
+    # on the same record even if another command starts a new run meanwhile.
     if not CURRENT.exists():
         die("还没有开始，先 phone-walk.py start")
     return Path(CURRENT.read_text().strip())
@@ -116,8 +130,8 @@ def state():
     return json.loads(p.read_text()) if p.exists() else {}
 
 
-def save(s):
-    (run_dir() / "results.json").write_text(json.dumps(s, ensure_ascii=False, indent=1))
+def save(s, run=None):
+    ((run or run_dir()) / "results.json").write_text(json.dumps(s, ensure_ascii=False, indent=1))
 
 
 def holder():
@@ -144,14 +158,23 @@ def unfinished():
 
 
 def start():
-    # The phone first: on 2026-11-26 a start with no phone plugged in had already taken the lock
-    # and made the run's directory, and the next start had to clear them by hand.
-    if not SERIAL:
-        device()
+    serial = device()
     other = holder()
     if other and "--force" not in sys.argv:
         die(f"终端 {other[0]} 正在走查这台手机（{other[1]}，{STALE_S // 60} 分钟内有动静）。"
             "两个会话同时点同一台手机会互相打乱：等它走完，或确认它已停下再加 --force")
+    # The phone and its package must be ready before a new run can take over the lock.
+    try:
+        pkg = adb("shell", "dumpsys", "package", PACKAGE, out=True, serial=serial).decode()
+    except subprocess.CalledProcessError:
+        die(f"读取 {serial} 上的 Fibo 安装信息失败，请确认设备仍在线")
+    apk = re.search(r"lastUpdateTime=(.+)", pkg)
+    if not apk:
+        die(f"{serial} 上未读取到 Fibo 安装信息（{PACKAGE}）")
+    head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "origin/main"],
+                          capture_output=True, text=True).stdout.strip()
+    record = {"started": time.strftime("%F %T"), "origin_main": head, "app": app_head(),
+              "apk_installed": apk.group(1).strip(), "device_serial": serial, "items": {}, "tests": []}
     # 11-18 a walk stopped mid-way waiting for the user; its two test sessions sat in
     # 要你处理 the next day, one of them at an approval. This run takes the phone over, so the
     # stopped one cannot go on anyway.
@@ -164,14 +187,9 @@ def start():
     while d.exists():
         d, n = PAGES / f"{day}-phone-walk-{n}", n + 1
     d.mkdir(parents=True)
+    save(record, d)
     CURRENT.write_text(str(d))
     LOCK.write_text(f"{WHO}\n{d}\n")
-    head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "origin/main"],
-                          capture_output=True, text=True).stdout.strip()
-    pkg = adb("shell", "dumpsys", "package", PACKAGE, out=True).decode()
-    apk = re.search(r"lastUpdateTime=(.+)", pkg)
-    save({"started": time.strftime("%F %T"), "origin_main": head, "app": app_head(),
-          "apk_installed": apk.group(1).strip() if apk else "没装", "items": {}, "tests": []})
     print(d)
 
 
@@ -564,8 +582,28 @@ def teardown(run=None):
         s = json.loads(results.read_text())
     else:
         results, s = run_dir() / "results.json", state()
+    removed = 0
+    photos = s.get("pushed", [])
+    serial = s.get("device_serial")
+    if photos and serial and (not SERIAL or SERIAL == serial):
+        for p in photos[:]:
+            try:
+                adb("shell", "rm", "-f", p, serial=serial)
+                # A scan of the missing file drops it from the gallery too.
+                adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+                    "-d", f"file://{p}", serial=serial)
+            except subprocess.CalledProcessError:
+                print(f"{serial} 上还有 {len(photos)} 张走查图待清理，连接原手机后可再次 teardown")
+                break
+            photos.remove(p)
+            removed += 1
+        save(s, results.parent)
+    elif photos and serial:
+        print(f"这次走查绑定 {serial}，保留 {len(photos)} 张走查图，请用原手机再次 teardown")
+    elif photos:
+        print(f"这次记录没有绑定手机，保留 {len(photos)} 张走查图，请在原手机手动清理")
     if s.get("torn_down"):
-        print(f"{results.parent} 已经收过尾（{s['torn_down']}）")
+        print(f"{results.parent} 已经收过尾（{s['torn_down']}），本次删了 {removed} 张测试图")
         return
     # setup-codex puts its session in the Claude one's dir: count that dir once.
     dirs = list(dict.fromkeys(os.path.realpath(t["dir"]) for t in s.get("tests", [])))
@@ -612,17 +650,12 @@ def teardown(run=None):
     # Plan mode writes the plan under ~/.claude/plans, named after the first words of the task.
     for plan in (Path.home() / ".claude/plans").glob(f"{MARKER}-*.md"):
         plan.unlink()
-    for p in s.get("pushed", []):
-        adb("shell", "rm", "-f", p)
-        # A scan of the missing file drops it from the gallery too.
-        adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
-            "-d", f"file://{p}")
     s["torn_down"] = f"{time.strftime('%F %T')} by {WHO}"
-    results.write_text(json.dumps(s, ensure_ascii=False, indent=1))
+    save(s, results.parent)
     lock = LOCK.read_text().split("\n")[:2] if LOCK.exists() else []
     if lock and (lock[0] == WHO or (len(lock) > 1 and lock[1] == str(results.parent))):
         LOCK.unlink()
-    print(f"关了 {len(closing)} 个测试终端，删了 {len(dirs) - len(keep_dirs)} 个测试目录和 {len(s.get('pushed', []))} 张测试图")
+    print(f"关了 {len(closing)} 个测试终端，删了 {len(dirs) - len(keep_dirs)} 个测试目录和 {removed} 张测试图")
 
 
 def main(argv):
