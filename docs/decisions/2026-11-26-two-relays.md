@@ -73,3 +73,11 @@ cd mobile && bun test src/remote
 - 让手机显示实际走的是哪台中继。评测里排在第 5 位，另开一个改动做。
 
 Guarded-by: `relay_move::a_new_main_relay_keeps_the_old_one_until_paired_phones_have_moved`、`two_relays`（逐台状态和人话）、`replaced_tests::a_relay_that_refused_is_asked_again_later`、`host::remote::moving` 的单元测试。
+
+## 2026-12-03 复验：已配对手机按首屏可用性选路
+
+采用已保存双路的配对并行完成 Noise、应用问候、事件订阅和首份有效会话数据。最早完成这些步骤的连接接管界面。其他连接关闭。只有胜者更新手机的在线状态和本地快照，持久保存路由、回写迁移确认和处理排队消息。订阅后、发布首屏前到达的事件在胜出后合并补读，丢失归属的连接不能刷新当前新配对。
+
+配对确认仍沿用传输握手，单路连接沿用原步骤。所有候选失败时保留主路的错误。首份会话数据失败会沿现有重连继续尝试。旧宿主只支持 `list` 时，以该请求的有效终端列表作为首份会话数据。
+
+D124 以真实 Remote 和 Noise、内存传输验证主路在 Hello、事件或首屏卡住时备用仍能上线。另验正常主路、旧快照、主路拒绝、事件窗口、移除和换配对、败方不落盘。运行 `cd mobile && bun test test/relay-readiness.test.ts`。公网与真手机沿现场验收。
