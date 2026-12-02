@@ -75,6 +75,44 @@ fn an_unproven_first_ssh_child_does_not_admit_a_replacement() {
 }
 
 #[test]
+#[cfg(unix)]
+fn the_same_remote_hook_command_checks_its_machine_before_writing() {
+    let dir = std::env::temp_dir().join(format!("fibo-hook-route-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let identity = dir.join("machine-id");
+    let marker = dir.join("called");
+    let mut spec = Spec::new("same-alias".into());
+    spec.path = Some("/bin/sh".into());
+    let f = Forward::new(spec, "/workbench.sock".into(), false);
+    let mut about = answer("right-machine");
+    about.0 = dir.join("workbench.sock").display().to_string();
+    f.learn(Via::Ssh, about).unwrap();
+    let run = |identity_text| {
+        std::fs::write(&identity, identity_text).unwrap();
+        let action = format!(
+            "touch {}",
+            fibo_platform::shell::quote_posix(&marker.to_string_lossy())
+        );
+        let script = pinned_command(&f, &["-c", &action]).unwrap();
+        Command::new("/bin/sh")
+            .args(["-c", &script])
+            .output()
+            .unwrap()
+    };
+    assert!(!run("replacement").status.success());
+    assert!(
+        !marker.exists(),
+        "the hook on the replacement was never called"
+    );
+    assert!(run("right-machine").status.success());
+    assert!(
+        marker.exists(),
+        "the original runtime can still run the hook"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn mismatched_relay_does_not_reject_ssh_or_change_its_identity() {
     let forward = Forward::new(
         Spec::new("dummy".into()),

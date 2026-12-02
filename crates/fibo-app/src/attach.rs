@@ -244,21 +244,41 @@ impl Host {
                 host = &f.spec.host
             ))));
         }
-        let quoted: Vec<String> = args
-            .iter()
-            .map(|a| fibo_platform::shell::quote_posix(a))
-            .collect();
-        let script = format!(
-            "{}; exec \"$p\" {}",
-            f.spec.find_program(),
-            quoted.join(" ")
-        );
+        let script = match pinned_command(f, args) {
+            Ok(script) => script,
+            Err(error) => return Some(Err(error)),
+        };
         let argv = f.spec.ssh(&script);
         let mut command = Command::new(&argv[0]);
         command.args(&argv[1..]).stdin(Stdio::null());
         fibo_platform::process::no_console(&mut command);
         Some(command.output())
     }
+}
+
+fn pinned_command(forward: &Forward, args: &[&str]) -> io::Result<String> {
+    use fibo_platform::shell::quote_posix;
+    let problem = t!("SSH 无法确认是原来的机器，请重新打开这台机器");
+    let info = forward.info();
+    let expected = info
+        .as_ref()
+        .map(|info| info.machine.0.as_str())
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| io::Error::other(problem))?;
+    let expected = quote_posix(expected);
+    drop(info);
+    let identity =
+        PathBuf::from(forward.remote.lock().unwrap().as_str()).with_file_name("machine-id");
+    let identity = quote_posix(&identity.to_string_lossy());
+    let problem = quote_posix(problem);
+    let quoted: Vec<String> = args.iter().map(|arg| quote_posix(arg)).collect();
+    // This check and the command use the same SSH connection. The alias could
+    // point elsewhere even while the previously admitted forward still works.
+    Ok(format!(
+        "[ \"$(cat {identity} 2>/dev/null)\" = {expected} ] || {{ printf '%s\\n' {problem} >&2; exit 1; }}; {}; exec \"$p\" {}",
+        forward.spec.find_program(),
+        quoted.join(" ")
+    ))
 }
 
 /// One attempt to reach a machine with the current settings.
