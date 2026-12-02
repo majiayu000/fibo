@@ -8,7 +8,8 @@ fn a_failed_handoff_keeps_the_previous_hosts_database_state() {
     host.call(host.launch("live", "exec cat")).unwrap();
     let pid = host.workspace().terminals[0].pid;
     let db = Connection::open(host.root.join("workbench.sqlite")).unwrap();
-    let schema = "DROP TABLE requests; DROP TABLE log_backfill;";
+    let schema = "DROP TABLE requests; DROP TABLE log_backfill;
+         DROP TABLE seen_turns; DROP TABLE agent_starts;";
     db.execute_batch(schema).unwrap();
     // The old host has no copy of this terminal. The new host will encounter
     // its damaged card after reading the workspace and before sending ACK.
@@ -65,6 +66,7 @@ fn a_recovery_write_failure_after_ack_does_not_drop_the_pty() {
     db.busy_timeout(Duration::from_secs(2)).unwrap();
     db.execute_batch(
         "DROP TABLE requests; DROP TABLE log_backfill;
+         DROP TABLE seen_turns; DROP TABLE agent_starts;
          CREATE TRIGGER recovery_blocked BEFORE UPDATE ON meta
          BEGIN SELECT RAISE(ABORT, 'write injection'); END;",
     )
@@ -102,13 +104,13 @@ fn a_recovery_write_failure_after_ack_does_not_drop_the_pty() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_live(&host, "after-write-error", pid);
-    assert_eq!(extra_tables(&db), 2, "replacement initialized the schema");
+    assert_eq!(extra_tables(&db), 4, "replacement initialized the schema");
 }
 
 fn extra_tables(db: &Connection) -> i64 {
     db.query_row(
         "SELECT count(*) FROM sqlite_master
-         WHERE type='table' AND name IN ('requests','log_backfill')",
+         WHERE type='table' AND name IN ('requests','log_backfill','seen_turns','agent_starts')",
         [],
         |r| r.get(0),
     )

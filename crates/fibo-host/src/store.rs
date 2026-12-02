@@ -106,7 +106,7 @@ impl Store {
             return Err(old_format(root, "只标记关闭或没有窗格、没有顺序的标签行"));
         }
         let store = Self(db);
-        let workspace = store.load()?;
+        let workspace = store.load(initialize)?;
         Ok((store, workspace))
     }
 
@@ -218,7 +218,21 @@ impl Store {
             .map_err(db_error)?
             .flatten())
     }
-    fn load(&self) -> io::Result<Workspace> {
+    fn load(&self, initialized: bool) -> io::Result<Workspace> {
+        // Before ACK only the old owner may add tables. These two pieces of metadata
+        // are empty on a compatible host whose schema predates them.
+        let can_read = |name: &str| {
+            if initialized {
+                return Ok(true);
+            }
+            self.0
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name=?1 COLLATE NOCASE)",
+                    [name],
+                    |row| row.get::<_, bool>(0),
+                )
+                .map_err(db_error)
+        };
         let mut w = Workspace {
             revision: u64::try_from(
                 self.0
@@ -358,18 +372,18 @@ impl Store {
             pins.push(row.map_err(db_error)?);
         }
         w.pinned_terminals = Some(pins);
-        let mut seen = std::collections::BTreeMap::new();
-        for row in self
-            .0
-            .prepare("SELECT session_id,turn_key FROM seen_turns")
-            .map_err(db_error)?
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            .map_err(db_error)?
-        {
-            let (id, turn) = row.map_err(db_error)?;
-            seen.insert(id, turn);
+        if can_read("seen_turns")? {
+            for row in self
+                .0
+                .prepare("SELECT session_id,turn_key FROM seen_turns")
+                .map_err(db_error)?
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(db_error)?
+            {
+                let (id, turn) = row.map_err(db_error)?;
+                w.seen_turns.insert(id, turn);
+            }
         }
-        w.seen_turns = seen;
         let mut statement = self
             .0
             .prepare("SELECT id,space_id,title,description,runtime FROM tasks ORDER BY rowid")
@@ -449,7 +463,9 @@ impl Store {
                 s.name = r.get(1).map_err(db_error)?;
             }
         }
-        starts::load(&self.0, &mut w)?;
+        if can_read("agent_starts")? {
+            starts::load(&self.0, &mut w)?;
+        }
         Ok(w)
     }
     pub fn save(&mut self, before: &Workspace, w: &Workspace) -> io::Result<()> {
