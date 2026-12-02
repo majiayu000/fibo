@@ -56,36 +56,41 @@ impl Drop for Connection {
     }
 }
 impl Connection {
+    /// Still connecting, with no screen yet, and nothing started to bring one: `new` starts
+    /// the thread that does. The window's tests keep it so, since that thread, waking the
+    /// pane once it fails, wakes their scheduler from outside it (#613).
+    pub(crate) fn unstarted(watch: bool) -> Self {
+        Self {
+            watch,
+            state: Arc::new(Mutex::new(State {
+                vt: None,
+                writable: false,
+                error: None,
+                cols: 80,
+                rows: 24,
+                socket: None,
+                ended: false,
+                dropped: false,
+                scheme: None,
+                cursor_shape: None,
+            })),
+            dirty: Arc::new(AtomicBool::new(false)),
+            bells: Arc::new(AtomicU64::new(0)),
+            clipboard: Arc::new(Mutex::new(None)),
+            outbox: Arc::new(Outbox::new(OUTBOX_LIMIT)),
+            closed: Arc::new(AtomicBool::new(false)),
+        }
+    }
     pub fn new(socket: &Path, id: &str, takeover: bool, wake: UnboundedSender<()>) -> Self {
         let watch = !takeover && crate::attach::Host::of(socket).attached();
-        let state = Arc::new(Mutex::new(State {
-            vt: None,
-            writable: false,
-            error: None,
-            cols: 80,
-            rows: 24,
-            socket: None,
-            ended: false,
-            dropped: false,
-            scheme: None,
-            cursor_shape: None,
-        }));
-        let dirty = Arc::new(AtomicBool::new(false));
-        let bells = Arc::new(AtomicU64::new(0));
-        let clipboard = Arc::new(Mutex::new(None));
-        let outbox = Arc::new(Outbox::new(OUTBOX_LIMIT));
-        let receiver = Arc::clone(&outbox);
-        let unsent = Arc::clone(&outbox);
-        let closed = Arc::new(AtomicBool::new(false));
-        let result = Self {
-            watch,
-            state: Arc::clone(&state),
-            dirty: Arc::clone(&dirty),
-            bells: Arc::clone(&bells),
-            clipboard: Arc::clone(&clipboard),
-            outbox,
-            closed: Arc::clone(&closed),
-        };
+        let result = Self::unstarted(watch);
+        let state = Arc::clone(&result.state);
+        let dirty = Arc::clone(&result.dirty);
+        let bells = Arc::clone(&result.bells);
+        let clipboard = Arc::clone(&result.clipboard);
+        let receiver = Arc::clone(&result.outbox);
+        let unsent = Arc::clone(&result.outbox);
+        let closed = Arc::clone(&result.closed);
         let socket = socket.to_owned();
         let id = id.to_owned();
         std::thread::spawn(move || {
