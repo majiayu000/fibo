@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { approve, deny, oops } from '@/actions';
 import { type Card, type Machine, remote, supports, useHub } from '@/remote/hub';
-import { useAsk } from '@/remote/useAsk';
+import { approvalScope, useAsk } from '@/remote/useAsk';
 import { PAGE_ANSWERS } from '@/ui/answers';
 import { cardTitle } from '@/ui/format';
 import { SpaceMark } from '@/ui/icons';
@@ -24,7 +24,7 @@ export default function Approve() {
   const m = machines.find((x) => x.id === machine);
   const card = m?.cards.find((c) => c.id === terminal);
   // A terminal can name another conversation or turn while this route stays open.
-  const key = JSON.stringify([machine, terminal, card?.session, card?.turn]);
+  const key = JSON.stringify([machine, terminal, ...approvalScope(card)]);
   return <Approval key={key} machine={machine} terminal={terminal} m={m} card={card} />;
 }
 
