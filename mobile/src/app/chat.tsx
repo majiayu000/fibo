@@ -137,6 +137,9 @@ export default function Chat() {
     let live = true;
     const extra = tools ? { tools: true } : {};
     const requestedGeneration = generation.current;
+    // Catch-up belongs to the page this request installs.
+    let scope = { session: shown.current, generation: requestedGeneration };
+    const stillCurrent = () => live && shown.current === scope.session && generation.current === scope.generation;
     readChatPage<Message>(fields => r.request('chat', fields), { terminal, limit: 50, ...extra }, requestedGeneration)
       .then(async (page) => {
         if (!live || (shown.current === page.session && generation.current !== requestedGeneration)) return;
@@ -147,8 +150,10 @@ export default function Chat() {
         const had = same && !page.reset ? last.current : 0;
         generation.current = page.generation;
         shown.current = page.session;
+        scope = { session: page.session, generation: page.generation };
         if (!same || page.reset) {
           setReadAll(false);
+          setReadFailed('');
           // Save the authoritative replacement before the screen can close or go offline again.
           cacheChat(machine, terminal, page.session, page.messages);
         }
@@ -165,9 +170,9 @@ export default function Chat() {
           page.messages[0]?.seq,
           page.more,
         );
-        if (live && gap.length && shown.current === page.session && generation.current === page.generation) setMessages((have) => merge(have, gap));
+        if (gap.length && stillCurrent()) setMessages((have) => merge(have, gap));
       })
-      .catch((e) => live && setError(e.message))
+      .catch((e) => stillCurrent() && setError(e.message))
       .finally(() => live && setLoading(false));
     return () => {
       live = false;
@@ -205,6 +210,7 @@ export default function Chat() {
           setMore(page.more);
           setPartial(!!page.partial);
           setReadAll(false);
+          setReadFailed('');
           cacheChat(machine, terminal, page.session, page.messages);
         }
         if (page.messages.length || page.reset) setMessages((have) => merge(have, page.messages, page.reset));
@@ -265,6 +271,7 @@ export default function Chat() {
       generation.current = page.generation;
       if (page.reset) {
         setReadAll(false);
+        setReadFailed('');
         cacheChat(machine, terminal, page.session, page.messages);
       }
       setMore(page.more);
