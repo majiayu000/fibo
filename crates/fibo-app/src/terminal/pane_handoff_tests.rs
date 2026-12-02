@@ -64,3 +64,61 @@ fn menus_block_placement_but_the_input_box_does_not() {
     ));
     assert!(agent_input_ready("> \n  1. plan written by the agent\n"));
 }
+
+#[cfg(all(debug_assertions, feature = "visual-test"))]
+#[gpui::test]
+fn reply_branch_waits_at_the_agent_prompt_for_manual_enter(cx: &mut gpui::TestAppContext) {
+    use super::{Agent, HandoffState, Pane, SUBMIT_AFTER};
+    use crate::connection::Connection;
+    use fibo_core::terminal::Vt;
+
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let (tx, rx) = futures::channel::mpsc::unbounded();
+        Pane::with(
+            Connection::unstarted(false),
+            "fixture.sock".into(),
+            "t",
+            tx,
+            rx,
+            cx,
+        )
+    });
+    let screen = |pane: &mut Pane, bytes: &[u8]| {
+        let mut state = pane.connection.state.lock().unwrap();
+        let mut vt = Vt::new(80, 24).unwrap();
+        vt.feed(bytes);
+        state.vt = Some(vt);
+        state.writable = true;
+    };
+
+    pane.update_in(cx, |pane, window, cx| {
+        window.focus(&pane.focus, cx);
+        screen(pane, b"\x1b[?2004hproject % ");
+        pane.start_reply_draft(Agent::Codex, "original reply\nlast line".into(), cx);
+        pane.step_handoff(cx);
+        assert!(matches!(pane.handoff_state(), Some(HandoffState::Waiting)));
+
+        screen(pane, b"Starting Codex...");
+        pane.step_handoff(cx);
+        screen(pane, b"\x1b[?2004hDo you trust this folder?\r\n");
+        for _ in 0..3 {
+            pane.step_handoff(cx);
+        }
+        assert!(matches!(pane.handoff_state(), Some(HandoffState::Waiting)));
+
+        screen(pane, "\x1b[?2004h› Ask Codex to do anything\r\n".as_bytes());
+        for _ in 0..3 {
+            pane.step_handoff(cx);
+        }
+        assert!(matches!(pane.handoff_state(), Some(HandoffState::Placed)));
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(SUBMIT_AFTER * 2);
+    cx.run_until_parked();
+    pane.read_with(cx, |pane, _| {
+        assert!(matches!(pane.handoff_state(), Some(HandoffState::Placed)));
+    });
+
+    cx.simulate_keystrokes("enter");
+    pane.read_with(cx, |pane, _| assert!(pane.handoff_state().is_none()));
+}
