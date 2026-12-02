@@ -86,14 +86,21 @@ impl Trail {
     }
     /// A route that settings removed can no longer own the saved place.
     pub(super) fn retire_host(&mut self, host: &str) {
-        if self.back.as_ref().is_some_and(|spot| {
-            spot.peek
-                .as_ref()
-                .map(|(host, _)| host.as_str())
-                .or(spot.host.as_deref())
-                == Some(host)
-        }) {
+        let Some(spot) = self.back.as_mut() else {
+            return;
+        };
+        if spot
+            .peek
+            .as_ref()
+            .map(|(host, _)| host.as_str())
+            .or(spot.host.as_deref())
+            == Some(host)
+        {
             *self = Self::default();
+        } else if spot.host.as_deref() == Some(host) {
+            // A healthy peek can still return. Its retired fallback cannot.
+            spot.host = None;
+            spot.hosted = None;
         }
     }
 

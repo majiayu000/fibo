@@ -132,13 +132,17 @@ fn retiring_a_route_only_discards_the_place_it_owned() {
 fn retiring_the_workbench_under_a_peek_preserves_the_peeks_route() {
     let mut origin = spot("a", "t1");
     origin.host = Some("underneath".into());
+    origin.hosted = Some(HostedSpot::History("original-underlying-history".into()));
     origin.peek = Some(("peek-owner".into(), "remote:peek-owner:t1".into()));
     let after = spot("b", "t2");
     let mut trail = Trail::default();
 
     trail.jump(origin.clone(), None, "remote:bravo:next");
     trail.retire_host("underneath");
-    assert_eq!(trail.back(after.clone()), Some(origin.clone()));
+    let mut retained_peek = origin.clone();
+    retained_peek.host = None;
+    retained_peek.hosted = None;
+    assert_eq!(trail.back(after.clone()), Some(retained_peek));
 
     trail.jump(origin, None, "remote:bravo:next");
     trail.retire_host("peek-owner");
