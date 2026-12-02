@@ -382,6 +382,18 @@ describe('the home screen', () => {
     expect(offlineRows([])).toEqual([]);
   });
 
+  test('a failed sync keeps its retry row beside a healthy computer', () => {
+    const online = { name: 'online', status: 'online' as const };
+    const syncing = { name: 'syncing', status: 'syncing' as const };
+    const failed = { ...syncing, error: '会话未同步，请稍后重试' };
+    const offline = { name: 'offline', status: 'offline' as const };
+    const refused = { name: 'refused', status: 'refused' as const };
+    expect(offlineRows([online, syncing, offline])).toEqual([]);
+    expect(offlineRows([online, failed, offline, refused])).toEqual([failed, refused]);
+    expect(offlineRows([syncing])).toEqual([syncing]);
+    expect(offlineRows([online, { ...failed, status: 'online', error: undefined }])).toEqual([]);
+  });
+
   test('the computer is named on a row only when more than one is online', () => {
     expect(namesComputer([{ name: 'a', status: 'online' }, { name: 'b', status: 'offline' }])).toBe(false);
     expect(namesComputer([{ name: 'a', status: 'online' }, { name: 'b', status: 'online' }])).toBe(true);

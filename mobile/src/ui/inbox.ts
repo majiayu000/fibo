@@ -251,7 +251,7 @@ export const RUNNING_PREVIEW = 4;
 
 export const runningShown = <T>(items: T[], all: boolean) => (all ? items : items.slice(0, RUNNING_PREVIEW));
 
-type Linked = Pick<Machine, 'name' | 'status'>;
+type Linked = Pick<Machine, 'name' | 'status' | 'error'>;
 
 /**
  * The line under the title. `alert` when no computer can hear you or one refused this phone.
@@ -276,7 +276,8 @@ export function connectionLine(machines: Linked[]): { text: string; alert: boole
 /** Computers that take a row on the home screen; the rest are counted in the line and listed under 我的. */
 export function offlineRows<T extends Linked>(machines: T[]): T[] {
   const off = machines.filter((m) => m.status !== 'online');
-  return off.length === machines.length ? off : off.filter((m) => m.status === 'refused');
+  if (off.length === machines.length) return off;
+  return off.filter((m) => m.status === 'refused' || (m.status === 'syncing' && m.error));
 }
 
 /** The computer's name beside each conversation only when it tells conversations apart. */
