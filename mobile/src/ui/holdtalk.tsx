@@ -3,7 +3,8 @@
 // wave that follows the voice; slide up and it turns red to drop it; let go to hand the words over.
 // Unlike Doubao the words show while talking: an Agent acts on them, so a misheard one is better
 // seen before letting go (and the user asked for words as they talk: 「绿的时候，说话是直接出字的」).
-import { useEffect, useRef, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Animated, Easing, type GestureResponderEvent, type StyleProp, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import type { Dictation } from './dictation';
@@ -33,42 +34,83 @@ export type Hold = {
   };
 };
 
-export function useHold(d: Dictation, on: { said: (text: string) => void; tap?: () => void; nothing?: () => void }): Hold {
+type Press = { owner: object; focus: object };
+
+export function useHold(d: Dictation, on: { owner: () => object | null; said: (text: string) => void; tap?: () => void; nothing?: () => void }): Hold {
   const [holding, setHolding] = useState(false);
   const [away, setAway] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const y0 = useRef(0);
   const held = useRef(false);
   const awayNow = useRef(false);
-  const latest = useRef(on);
-  latest.current = on;
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const focus = useRef<object | null>(null);
+  const press = useRef<Press | null>(null);
+  const latest = useRef({ on, d });
+  latest.current = { on, d };
+
+  const cancel = useCallback(() => {
+    clearTimeout(timer.current);
+    if (!press.current) return;
+    press.current = null;
+    held.current = false;
+    setHolding(false);
+    setAway(false);
+    latest.current.d.cancel();
+  }, []);
+  useFocusEffect(useCallback(() => {
+    focus.current = {};
+    return () => {
+      focus.current = null;
+      cancel();
+    };
+  }, [cancel]));
+
+  function current(started: Press) {
+    return press.current === started && focus.current === started.focus && latest.current.on.owner() === started.owner;
+  }
+  useLayoutEffect(() => {
+    if (press.current && !current(press.current)) cancel();
+  });
 
   function end(dropped: boolean) {
     clearTimeout(timer.current);
+    const started = press.current;
     if (!held.current) {
-      if (!dropped) latest.current.tap?.();
+      if (started && !dropped && current(started)) latest.current.on.tap?.();
+      press.current = null;
       return;
     }
     held.current = false;
     setHolding(false);
     setAway(false);
-    if (dropped || awayNow.current) return d.cancel();
-    void d.finish().then((text) => (text.trim() ? latest.current.said(text.trim()) : latest.current.nothing?.()));
+    if (!started || dropped || awayNow.current || !current(started)) return cancel();
+    void d.finish().then((text) => {
+      if (!current(started)) return;
+      press.current = null;
+      if (text.trim()) latest.current.on.said(text.trim());
+      else latest.current.on.nothing?.();
+    });
   }
 
   return {
     shown: holding || d.reading,
     away,
     handlers: {
-      onStartShouldSetResponder: () => true,
+      onStartShouldSetResponder: () => !d.reading,
       // A list scrolling under the finger must not take it away mid-sentence.
       onResponderTerminationRequest: () => false,
       onResponderGrant: (e) => {
+        clearTimeout(timer.current);
+        press.current = null;
         y0.current = e.nativeEvent.pageY;
         held.current = false;
         awayNow.current = false;
+        const owner = latest.current.on.owner();
+        if (!owner || !focus.current) return;
+        const started = { owner, focus: focus.current };
+        press.current = started;
         timer.current = setTimeout(() => {
+          if (!current(started)) return;
           held.current = true;
           setHolding(true);
           d.begin();

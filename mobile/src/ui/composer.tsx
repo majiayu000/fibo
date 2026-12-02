@@ -49,6 +49,7 @@ export function Composer({
   onKeep,
   draftTarget,
   onTranscribe,
+  voiceOwner,
   placeholder,
   sendsEmpty,
   onResume,
@@ -81,6 +82,8 @@ export function Composer({
   onKeep?: (draft: ChatDraft) => void;
   /** The computer turns a recording into text, for a phone without its own recognizer. */
   onTranscribe?: (audio: string) => Promise<string>;
+  /** A held recording belongs to this target through release and transcription. */
+  voiceOwner: () => object | null;
   /** Said in the empty box instead of the conversation's own words (the new-session page). */
   placeholder?: string;
   /** Sending nothing means something: picking up the last conversation needs no words. */
@@ -142,6 +145,7 @@ export function Composer({
   }
   // Words typed before switching go out in front of what is said.
   const hold = useHold(dictation, {
+    owner: voiceOwner,
     said: (text) => void go(joinSpoken(draft, text), pictures),
     nothing: () => onError?.(tr('没听清，按住再说一次')),
   });

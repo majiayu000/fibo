@@ -33,7 +33,7 @@ export default function NewTask() {
   const lastLookup = useRef(0);
   const online = machines.filter((m) => m.status === 'online');
   const m = machines.find((x) => x.id === draft.machine) ?? online[0] ?? machines[0];
-  const transcribe = m && supports(m, 'transcribe') ? (audio: string) => write(m.id, 'transcribe', { audio, lang: lang() }).then((r) => String(r?.text ?? '')) : undefined;
+  const transcribe = m && supports(m, 'transcribe') ? (audio: string) => write(m.id, 'transcribe', { audio, lang: lang() }, { device: m.link.device }).then((r) => String(r?.text ?? '')) : undefined;
   const keep = useCallback((d: { text: string }) => {
     if (d.text !== getDraft().prompt) setDraft({ prompt: d.text });
   }, []);
@@ -41,9 +41,6 @@ export default function NewTask() {
   const selectedMachine = m?.id;
   const device = m?.link.device;
   const resumeId = draft.resume?.id;
-  const form = useMemo(() => ({ machine: selectedMachine, device, cwd: draft.cwd, space: draft.space, agent: draft.agent, resumeId }),
-    [selectedMachine, device, draft.cwd, draft.space, draft.agent, resumeId]);
-  const visit = useRef<{ form: typeof form } | null>(null);
   useEffect(() => {
     if (selectedMachine && draft.machine !== selectedMachine) setDraft({ machine: selectedMachine });
   }, [selectedMachine, draft.machine]);
@@ -53,6 +50,11 @@ export default function NewTask() {
   const land = landing(spaces, draft.space, draft.cwd);
   // No directory picked: the space's own folder, as a new tab in that space opens there.
   const cwd = draft.cwd || land.space?.cwd || undefined;
+  const spaceId = land.space?.id;
+  const form = useMemo(() => ({ machine: selectedMachine, device, cwd: draft.cwd, space: draft.space, agent: draft.agent, resumeId }),
+    [selectedMachine, device, draft.cwd, draft.space, draft.agent, resumeId]);
+  const voice = useMemo(() => ({ form, cwd, spaceId }), [form, cwd, spaceId]);
+  const visit = useRef<{ form: typeof form } | null>(null);
   const canResume = able && !!cwd && supports(m, 'lastsession');
   // Older computers start the task without them: no button there rather than lost pictures.
   const canPicture = able && supports(m, 'openimages') && supports(m, 'image');
@@ -89,6 +91,12 @@ export default function NewTask() {
     return now.machine === form.machine && now.cwd === form.cwd && now.space === form.space
       && now.agent === form.agent && now.resume?.id === form.resumeId
       && getMachine(form.machine)?.link.device === form.device;
+  }
+
+  function voiceOwner() {
+    if (!form.machine || !currentForm(visit.current)) return null;
+    const space = landing(getMachine(form.machine)?.spaceList ?? [], form.space, form.cwd).space;
+    return space?.id === voice.spaceId && (form.cwd || space?.cwd || undefined) === voice.cwd ? voice : null;
   }
 
   /** Finds the last conversation here. One still running is not opened again: you go to it. */
@@ -268,6 +276,7 @@ export default function NewTask() {
         kept={{ text: draft.prompt, pictures: [] }}
         onKeep={keep}
         onTranscribe={transcribe}
+        voiceOwner={voiceOwner}
       />
     </KeyboardSafe>
   );
