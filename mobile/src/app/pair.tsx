@@ -2,8 +2,8 @@
 // phone's own camera opens this screen too, since the app owns the `mooring://` scheme.
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { type ComponentRef, useCallback, useEffect, useRef, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { tr } from '@/i18n';
 import { pair } from '@/remote/hub';
 import { escape, type Link, parseLink } from '@/remote/link';
@@ -22,6 +22,7 @@ export default function Pair() {
   const [error, setError] = useState('');
   const [detail, setDetail] = useState('');
   const [showDetail, setShowDetail] = useState(false);
+  const content = useRef<ComponentRef<typeof ScrollView>>(null);
   const fail = (e: unknown, lead?: (why: string) => string) => {
     const f = whatFailed(e);
     setError(lead ? lead(f.text) : f.text);
@@ -87,7 +88,7 @@ export default function Pair() {
     return (
       <View style={[s.page, { backgroundColor: t.bg }]}>
         <Nav big title={tr('配对电脑')} />
-        <View style={s.body}>
+        <View style={[s.grow, s.body]}>
           <Text style={{ color: t.text, fontSize: 19, fontWeight: TITLE_WEIGHT }}>{tr('和「{name}」配对？', { name: candidate.name || tr('这台电脑') })}</Text>
           <Text style={[s.hint, { color: t.dim }]}>
             {tr('经过中继 {relay}。只在你刚在自己电脑的 Fibo 里点了「配对新手机」时才确认；别人发来的链接不要配。', { relay })}
@@ -106,7 +107,15 @@ export default function Pair() {
   return (
     <View style={[s.page, { backgroundColor: t.bg }]}>
       <Nav big title={tr('配对电脑')} />
-      <View style={s.body}>
+      <ScrollView
+        ref={content}
+        style={s.grow}
+        contentContainerStyle={s.body}
+        keyboardShouldPersistTaps="handled"
+        onContentSizeChange={() => {
+          if (error) content.current?.scrollToEnd({ animated: false });
+        }}
+      >
         <View style={[s.camera, { borderColor: t.line, backgroundColor: t.card }]}>
           {permission?.granted ? (
             <CameraView
@@ -169,7 +178,7 @@ export default function Pair() {
             </Text>
           </Pressable>
         )}
-      </View>
+      </ScrollView>
       <View style={[s.foot, { paddingBottom: bottom + 4 }]}>
         <Wide
           kind="grey"
@@ -187,7 +196,8 @@ export default function Pair() {
 
 const s = StyleSheet.create({
   page: { flex: 1 },
-  body: { flex: 1, paddingHorizontal: 18, paddingTop: 8, gap: 20 },
+  grow: { flex: 1 },
+  body: { paddingHorizontal: 18, paddingTop: 8, paddingBottom: 8, gap: 20 },
   hint: { fontSize: 14, lineHeight: 21 },
   camera: { aspectRatio: 1.05, borderRadius: 22, overflow: 'hidden', borderWidth: 1 },
   center: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'flex-end', padding: 20 },
