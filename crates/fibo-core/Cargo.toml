@@ -26,3 +26,7 @@ similar = { version = "3.2.1", default-features = false, features = ["std"] }
 [[test]]
 name = "pin_scan_bench"
 required-features = ["terminal"]
+
+[[example]]
+name = "search_bench"
+required-features = ["terminal"]
