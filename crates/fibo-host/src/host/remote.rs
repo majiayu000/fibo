@@ -195,8 +195,10 @@ impl Supervisor {
             moving: vec![],
             migration: None,
         };
-        let paired = !crate::devices::load(&self.root.join("workbench.sock")).is_empty();
-        config.moving = moving::after_save(&saved, &config, crate::devices::now(), paired);
+        config.moving = moving::after_save(&saved, &config, crate::devices::now(), || {
+            let devices = crate::devices::load_for_update(&self.root.join("workbench.sock"))?;
+            Ok(!devices.is_empty())
+        })?;
         if !config.moving.is_empty() {
             if saved.advertised_relays() == config.advertised_relays() {
                 config.migration = saved.migration;

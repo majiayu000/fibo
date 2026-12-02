@@ -4,6 +4,7 @@
 use super::Config;
 use crate::devices::Device;
 use serde::{Deserialize, Serialize};
+use std::io;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moving {
@@ -18,13 +19,18 @@ pub struct Moving {
 /// old main relay when it was replaced and phones were paired through it, less any relay in
 /// use again. Moves are kept apart: a phone off since A→B knows only A, one that came on
 /// before B→C knows B, so changing twice keeps both until each has its phones.
-pub(crate) fn after_save(saved: &Config, next: &Config, now: u64, paired: bool) -> Vec<Moving> {
+pub(crate) fn after_save(
+    saved: &Config,
+    next: &Config,
+    now: u64,
+    paired: impl FnOnce() -> io::Result<bool>,
+) -> io::Result<Vec<Moving>> {
     let in_use = |r: &str| r == next.relay || next.also.iter().any(|a| a.relay == r);
     let mut moving: Vec<Moving> = (saved.moving.iter())
         .filter(|m| !in_use(&m.relay))
         .cloned()
         .collect();
-    if paired && !saved.relay.is_empty() && !in_use(&saved.relay) {
+    if !saved.relay.is_empty() && !in_use(&saved.relay) && paired()? {
         moving.retain(|m| m.relay != saved.relay);
         moving.push(Moving {
             relay: saved.relay.clone(),
@@ -32,7 +38,7 @@ pub(crate) fn after_save(saved: &Config, next: &Config, now: u64, paired: bool) 
             since: now,
         });
     }
-    moving
+    Ok(moving)
 }
 
 /// Read as one move or a list: builds from 11-28 kept one; one is written as one, so such a
@@ -99,7 +105,7 @@ mod tests {
     #[test]
     fn a_replaced_main_relay_stays_until_it_is_in_use_again() {
         let a = config("https://a", &[]);
-        let moved = after_save(&a, &config("https://c", &[]), 100, true);
+        let moved = after_save(&a, &config("https://c", &[]), 100, || Ok(true)).unwrap();
         assert_eq!(moved.len(), 1);
         assert_eq!(
             (moved[0].relay.as_str(), moved[0].since),
@@ -108,12 +114,12 @@ mod tests {
         assert_eq!(moved[0].key.as_deref(), Some("key-https://a"));
         // No phones paired: nothing to move.
         assert_eq!(
-            after_save(&a, &config("https://c", &[]), 100, false),
+            after_save(&a, &config("https://c", &[]), 100, || Ok(false)).unwrap(),
             vec![]
         );
         // Kept as the backup, or swapped with it: still in use.
         assert_eq!(
-            after_save(&a, &config("https://c", &["https://a"]), 100, true),
+            after_save(&a, &config("https://c", &["https://a"]), 100, || Ok(true)).unwrap(),
             vec![]
         );
         // A later save that leaves the main relay alone keeps the move going.
@@ -122,14 +128,26 @@ mod tests {
             ..config("https://c", &[])
         };
         assert_eq!(
-            after_save(&c, &config("https://c", &["https://b"]), 200, true),
+            after_save(&c, &config("https://c", &["https://b"]), 200, || Ok(true)).unwrap(),
             moved
         );
         // Moving back to the old relay ends that move and starts one off C.
-        let back = after_save(&c, &config("https://a", &[]), 200, true);
+        let back = after_save(&c, &config("https://a", &[]), 200, || Ok(true)).unwrap();
         assert_eq!(
             back.iter().map(|m| m.relay.as_str()).collect::<Vec<_>>(),
             ["https://c"]
+        );
+    }
+
+    #[test]
+    fn a_move_requires_the_pairing_table_only_when_the_main_relay_is_removed() {
+        let a = config("https://a", &[]);
+        let unreadable = || Err(io::Error::new(io::ErrorKind::InvalidData, "pairing table"));
+        assert!(after_save(&a, &config("https://c", &[]), 100, unreadable).is_err());
+        assert!(
+            after_save(&a, &config("https://c", &["https://a"]), 100, unreadable)
+                .unwrap()
+                .is_empty()
         );
     }
 
@@ -139,10 +157,10 @@ mod tests {
     fn changing_twice_keeps_every_unfinished_move() {
         let a = config("https://a", &[]);
         let b = Config {
-            moving: after_save(&a, &config("https://b", &[]), 100, true),
+            moving: after_save(&a, &config("https://b", &[]), 100, || Ok(true)).unwrap(),
             ..config("https://b", &[])
         };
-        let c = after_save(&b, &config("https://c", &[]), 200, true);
+        let c = after_save(&b, &config("https://c", &[]), 200, || Ok(true)).unwrap();
         assert_eq!(
             c.iter()
                 .map(|m| (m.relay.as_str(), m.since))
@@ -164,15 +182,16 @@ mod tests {
                 &config("https://a", &[]),
                 &config("https://b", &[]),
                 100,
-                true,
-            ),
+                || Ok(true),
+            )
+            .unwrap(),
             ..config("https://b", &[])
         };
         let json = serde_json::to_value(&one).unwrap();
         assert!(json["moving"].is_object(), "{json}");
         assert_eq!(serde_json::from_value::<Config>(json).unwrap(), one);
         let two = Config {
-            moving: after_save(&one, &config("https://c", &[]), 200, true),
+            moving: after_save(&one, &config("https://c", &[]), 200, || Ok(true)).unwrap(),
             ..config("https://c", &[])
         };
         let json = serde_json::to_value(&two).unwrap();
