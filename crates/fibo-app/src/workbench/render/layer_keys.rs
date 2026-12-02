@@ -61,7 +61,7 @@ impl Workbench {
     }
     /// Closes the topmost open layer, in the reverse of the order `window_layers` draws
     /// them, so Esc takes back the last thing that appeared.
-    pub(super) fn dismiss_top_layer(&mut self) {
+    pub(super) fn dismiss_top_layer(&mut self, cx: &mut Context<Self>) {
         if self.layout.confirm_close.take().is_some()
             || self.sidebar.machine_menu.take().is_some()
             || self.layout.space_menu.take().is_some()
@@ -74,7 +74,7 @@ impl Workbench {
             return;
         }
         if self.phones.open {
-            self.phones = Default::default();
+            self.close_phones(cx);
         } else if self.sidebar.view_menu.take().is_none() {
             self.layout.menu = None;
         }
@@ -105,7 +105,7 @@ impl Workbench {
             return;
         }
         if fate == LayerKey::Dismiss {
-            self.dismiss_top_layer();
+            self.dismiss_top_layer(cx);
             cx.notify();
         }
         if fate != LayerKey::Pass {

@@ -73,7 +73,7 @@ impl Workbench {
             CloseTarget::Diagnostics => self.hide_diagnostics(cx),
             CloseTarget::Search => self.close_search(cx),
             CloseTarget::Nothing => {}
-            CloseTarget::Menu => self.dismiss_top_layer(),
+            CloseTarget::Menu => self.dismiss_top_layer(cx),
             CloseTarget::Peek => self.dismiss_peek(cx),
             CloseTarget::Form => {
                 self.close_form();

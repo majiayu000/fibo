@@ -160,18 +160,31 @@ impl Workbench {
     /// Opens or closes the phones panel, from the title row's button or the sidebar's
     /// 连接手机.
     pub(super) fn toggle_phones(&mut self, cx: &mut Context<Self>) {
-        self.phones.open = !self.phones.open;
+        if self.phones.open {
+            self.close_phones(cx);
+            return;
+        }
+        self.phones.open = true;
         self.phones.more = None;
         self.phones.note = None;
-        if !self.phones.open {
-            self.phones.pairing = None;
-        }
         cx.notify();
     }
 
-    fn close_phones(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_phones(&mut self, cx: &mut Context<Self>) {
+        self.cancel_phone_name(cx);
         self.phones = Phones::default();
         cx.notify();
+    }
+
+    fn cancel_phone_name(&mut self, cx: &mut Context<Self>) {
+        if self
+            .phones
+            .pairing
+            .take()
+            .is_some_and(|form| form.link.is_none())
+        {
+            self.restore_shown_focus(cx);
+        }
     }
 
     /// Sends a change to the host; a refusal shows in the panel.
@@ -515,7 +528,7 @@ impl Workbench {
                     .justify_between()
                     .child(button("pair-cancel", t!("取消")).on_click(cx.listener(
                         |this, _, _, cx| {
-                            this.phones.pairing = None;
+                            this.cancel_phone_name(cx);
                             cx.notify();
                         },
                     )))
