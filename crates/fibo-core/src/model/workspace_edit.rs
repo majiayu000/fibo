@@ -84,8 +84,8 @@ impl Workspace {
         }
         changed
     }
-    /// Called only after the host has proven the CLI identity and terminal link.
     /// Importing a log alone leaves terminal=None and never changes ownership.
+    /// During a process scan, evidence for a different pane cannot displace a live owner.
     pub fn observe_agent(&mut self, mut observed: AgentSession) -> Result<(), String> {
         let prior = self.agent_sessions.iter().position(|s| {
             s.runtime == observed.runtime && s.cli_session_id == observed.cli_session_id
@@ -99,6 +99,10 @@ impl Workspace {
                 && observed.terminal.is_some()
                 && observed.terminal != old.terminal
             {
+                // One duplicate spotted by a scan must not abort recognition of other sessions.
+                if matches!(observed.binding, Some(Binding::Process | Binding::OpenFile)) {
+                    return Ok(());
+                }
                 return Err(t!("同一 CLI 会话仍关联在另一个终端；先确认原关联结束").into());
             }
             observed.id = old.id.clone();

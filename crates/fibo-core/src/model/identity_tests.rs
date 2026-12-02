@@ -58,8 +58,19 @@ fn one_cli_identity_cannot_be_current_in_two_terminals() {
     };
     w.observe_agent(session.clone()).unwrap();
     session.terminal = Some("two".into());
+    session.binding = Some(Binding::Hook);
     assert!(w.observe_agent(session.clone()).is_err());
-    assert_eq!(w.agent_sessions[0].terminal.as_deref(), Some("one"));
+    let revision = w.revision;
+    for binding in [Binding::Process, Binding::OpenFile] {
+        w.observe_agent(AgentSession {
+            binding: Some(binding),
+            ..session.clone()
+        })
+        .unwrap();
+        assert_eq!(w.revision, revision);
+        assert_eq!(w.agent_sessions[0].terminal.as_deref(), Some("one"));
+        assert!(w.current_agent("two").is_none());
+    }
     w.agent_sessions[0].current = false;
     w.observe_agent(session).unwrap();
     assert_eq!(w.agent_sessions.len(), 1);
