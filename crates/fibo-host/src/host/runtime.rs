@@ -181,6 +181,52 @@ fn ready_to_take_over(root: &Path) -> io::Result<()> {
     }
     Ok(())
 }
+
+fn prepare_startup(
+    store: &Store,
+    kept: &std::collections::HashSet<String>,
+    index: &crate::log_index::Index,
+    instance: &str,
+) -> io::Result<Workspace> {
+    let db = store.startup_connection();
+    crate::log_index::Index::create_schema(db)?;
+    let mut workspace = store.prepare_keeping(kept)?;
+    workspace.outcome_versions = fibo_core::model::OutcomeVersions::begin(instance.into());
+    for s in &workspace.agent_sessions {
+        if let Some(card) = index.startup_card(db, s.runtime, &s.cli_session_id, &s.transcript)? {
+            workspace
+                .content
+                .insert(s.id.clone(), std::sync::Arc::new(card));
+        }
+    }
+    // Only the working set stays in memory; the store keeps the rest.
+    fibo_core::retention::archive(
+        &mut workspace,
+        fibo_core::content::now(),
+        &Default::default(),
+    );
+    Ok(workspace)
+}
+
+fn finish_inherited_startup(
+    host: &mut Host,
+    root: &Path,
+    kept: &std::collections::HashSet<String>,
+    index: &crate::log_index::Index,
+) -> io::Result<()> {
+    if !host.store.startup_connection().is_autocommit() {
+        return host.store.finish_startup();
+    }
+    // Some SQLite commit errors roll the transaction back. Rebuild the same
+    // startup transition from disk, and publish it only once durable.
+    let store = Store::begin_startup(root)?;
+    let workspace = prepare_startup(&store, kept, index, &host.instance)?;
+    store.finish_startup()?;
+    host.store = store;
+    host.workspace = workspace;
+    Ok(())
+}
+
 pub(super) fn serve_runtime(
     root: &Path,
     roots: Vec<(Agent, std::path::PathBuf)>,
@@ -223,26 +269,10 @@ pub(super) fn serve_runtime(
     };
     let kept = taken.iter().map(|t| t.id.clone()).collect();
     let store = Store::begin_startup(root)?;
-    let db = store.startup_connection();
-    crate::log_index::Index::create_schema(db)?;
-    let mut workspace = store.prepare_keeping(&kept)?;
     let instance = uuid::Uuid::new_v4().to_string();
-    workspace.outcome_versions = fibo_core::model::OutcomeVersions::begin(instance.clone());
     let mut index = crate::log_index::Index::connect(root, roots)?;
     index.recent_days = recent_days;
-    for s in &workspace.agent_sessions {
-        if let Some(card) = index.startup_card(db, s.runtime, &s.cli_session_id, &s.transcript)? {
-            workspace
-                .content
-                .insert(s.id.clone(), std::sync::Arc::new(card));
-        }
-    }
-    // Only the working set stays in memory; the store keeps the rest (fibo_core::retention).
-    fibo_core::retention::archive(
-        &mut workspace,
-        fibo_core::content::now(),
-        &Default::default(),
-    );
+    let workspace = prepare_startup(&store, &kept, &index, &instance)?;
     let host = Arc::new(Mutex::new(Host {
         remote: None,
         store,
@@ -296,17 +326,21 @@ pub(super) fn serve_runtime(
             return Err(io::Error::other("the prepared socket is missing"));
         }
         write_frame(&mut stream, ACK, HANDOFF_TAKEN)?;
-        let until = Instant::now() + Duration::from_secs(10);
-        while instance_lock.try_lock().is_err() {
-            if Instant::now() >= until {
-                return Err(io::Error::other(
-                    "previous daemon did not release the runtime",
-                ));
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
+        // The old owner can now exit. Keep its PTYs open while the runtime
+        // becomes writable, including when that takes longer than one attempt.
+        retry_runtime(
+            "acquire inherited runtime lock",
+            || instance_lock.lock(),
+            Duration::from_millis(100),
+        );
+        retry_runtime(
+            "commit inherited workspace",
+            || finish_inherited_startup(&mut *lock(&host)?, root, &kept, &index),
+            Duration::from_millis(250),
+        );
+    } else {
+        lock(&host)?.store.finish_startup()?;
     }
-    lock(&host)?.store.finish_startup()?;
     // Only the new owner publishes hints other processes use to find it.
     if let Err(e) = pty::announce_host(root) {
         eprintln!("announce host to terminals: {e}");
@@ -404,7 +438,7 @@ pub(super) fn serve_runtime(
     }
 }
 
-/// A failed socket operation must not end the host and hang up the PTYs it owns.
+/// Keep the PTYs alive while an operation needed by their host is failing.
 fn retry_runtime<S>(
     action: &str,
     mut attempt: impl FnMut() -> io::Result<S>,
@@ -435,6 +469,42 @@ fn retry_runtime<S>(
 #[cfg(test)]
 mod socket_tests {
     use super::*;
+
+    #[test]
+    fn an_inherited_startup_is_prepared_again_after_sqlite_rolls_back_commit() {
+        let (mut host, root) = super::super::tests::fixture();
+        let reader = rusqlite::Connection::open(root.join("workbench.sqlite")).unwrap();
+        let revision = || -> u64 {
+            u64::try_from(
+                reader
+                    .query_row("SELECT revision FROM meta", [], |row| row.get::<_, i64>(0))
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        let before = revision();
+        let index = host.index.fork_current().unwrap();
+        let kept = Default::default();
+        let mut staged = Store::begin_startup(&root).unwrap();
+        host.workspace = prepare_startup(&staged, &kept, &index, &host.instance).unwrap();
+        staged.refuse_next_commit();
+        host.store = staged;
+
+        assert!(finish_inherited_startup(&mut host, &root, &kept, &index).is_err());
+        assert!(host.store.startup_connection().is_autocommit());
+        assert_eq!(revision(), before);
+
+        finish_inherited_startup(&mut host, &root, &kept, &index).unwrap();
+        assert_eq!(host.workspace.revision, before + 1);
+        assert_eq!(revision(), before + 1);
+        eprintln!(
+            "inherited startup revision {before} was committed as {}",
+            revision()
+        );
+        drop(reader);
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn failed_accepts_do_not_end_the_host() {
