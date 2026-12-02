@@ -7,11 +7,11 @@ pub(super) fn session<'w>(
     terminal: &str,
     target: &ControlTarget,
 ) -> io::Result<&'w AgentSession> {
+    let ControlTarget { session, turn } = target;
     workspace
         .current_agent(terminal)
         .filter(|s| {
-            s.id == target.session
-                && workspace.current_turn(&s.id).unwrap_or_default() == target.turn
+            s.id == *session && workspace.current_turn(&s.id).unwrap_or_default() == turn.as_str()
         })
         .ok_or_else(|| io::Error::other(t!("终端中的对话或轮次已变，请看一下再操作")))
 }

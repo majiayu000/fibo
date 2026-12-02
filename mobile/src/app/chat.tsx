@@ -387,7 +387,7 @@ export default function Chat() {
   // Only Claude offers one, only between turns with nothing else being asked. The card names
   // the turn, so this does not wait on the messages of a conversation still being read.
   const turnEnded = online && card?.controls?.suggestion && card.phase === 'idle' && !card.trust && supports(m, 'suggestion');
-  const suggestion = useSuggestion(machine, terminal, card?.session ?? null, turnEnded ? (card.turn ?? null) : null);
+  const suggestion = useSuggestion(machine, terminal, card?.session ?? null, turnEnded ? (displayedTurn || null) : null);
   const toDiff = useCallback(() => router.push({ pathname: '/diff', params: { machine, terminal } }), [machine, terminal]);
   const toFile = useCallback((path: string) => router.push({ pathname: '/file', params: { machine, terminal, path } }), [machine, terminal]);
   const toTools = useCallback(
