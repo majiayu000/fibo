@@ -20,7 +20,13 @@ pub const CUT_OFF_NOTICE: Duration = Duration::from_secs(3);
 /// The longest a slow refresh of another machine holds back the next one.
 const MAX_REST: Duration = Duration::from_secs(10);
 /// A new terminal's slot: whether it splits, its task, the lost pane it replaces.
-pub type Launch = (bool, Option<String>, Option<String>);
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Launch {
+    pub split: bool,
+    pub task: Option<String>,
+    pub replace: Option<String>,
+    pub another: bool,
+}
 
 pub struct Store {
     socket: PathBuf,
@@ -235,14 +241,9 @@ impl Store {
     }
     /// Whether a launch may start now; during another action it waits instead, the
     /// latest one asked for (a double click opens one terminal, not two).
-    pub fn admit_launch(
-        &mut self,
-        split: bool,
-        task: &Option<String>,
-        replace: &Option<String>,
-    ) -> bool {
+    pub fn admit_launch(&mut self, launch: &Launch) -> bool {
         if self.busy {
-            self.held_launch = Some((split, task.clone(), replace.clone()));
+            self.held_launch = Some(launch.clone());
         }
         !self.busy
     }
@@ -326,6 +327,7 @@ impl Store {
         mut request: Request,
         mut place: Edit,
         task: Option<String>,
+        only_start: bool,
     ) -> impl Future<Output = (Option<String>, io::Result<Reply>)> + use<> {
         let socket = self.socket.clone();
         let (feed, brief) = (self.feed.clone(), Understood::of(&self.recognition));
@@ -347,6 +349,14 @@ impl Store {
             {
                 space.clone_from(&narrower.id);
                 tab.space.clone_from(&narrower.id);
+            }
+            if only_start && let (Some(task), Edit::CreateTab { tab }) = (&task, &place) {
+                let (instance, result) = deliver(Request::LaunchTab {
+                    launch: Box::new(request),
+                    tab: tab.clone(),
+                    task_to_start: Some(task.clone()),
+                });
+                return (instance, result.into_result());
             }
             let terminal = match &request {
                 Request::Launch { id, .. } => Some(id.clone()),

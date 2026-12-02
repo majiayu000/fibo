@@ -203,14 +203,21 @@ impl Workbench {
             .iter()
             .find(|t| t.default_task.as_ref() == Some(&task))
             .map(|t| t.id.clone());
-        match tab.filter(|_| another) {
-            Some(tab) => {
-                self.nav.tab = Some(tab);
-                self.sync_panes(cx);
-                self.launch(true, Some(task), cx);
-            }
-            None => self.launch(false, Some(task), cx),
+        let tab = tab.filter(|_| another);
+        let split = tab.is_some();
+        if let Some(tab) = tab {
+            self.nav.tab = Some(tab);
+            self.sync_panes(cx);
         }
+        self.launch_in_slot(
+            Launch {
+                split,
+                task: Some(task),
+                another,
+                ..Launch::default()
+            },
+            cx,
+        );
     }
     pub(super) fn agent_picker(&self, task: &str, cx: &Context<Self>) -> Option<gpui::Div> {
         if self.tasks.picking.as_ref().map(|(t, _)| t.as_str()) != Some(task) {

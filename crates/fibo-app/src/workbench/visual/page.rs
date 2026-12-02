@@ -271,8 +271,9 @@ impl Workbench {
                     .unwrap()
                     .agent
                     .command();
-                self.layout.panes["pstart"]
-                    .update(cx, |pane, cx| pane.start_agent(&command, Some(text), cx));
+                self.layout.panes["pstart"].update(cx, |pane, cx| {
+                    pane.start_agent(&command, Some(text), None, cx)
+                });
             }
             "Cleanup" | "CleanupOpen" => {
                 self.overview.cleanup = self

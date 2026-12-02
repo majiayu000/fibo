@@ -1,4 +1,4 @@
-use crate::host::store::{CUT_OFF_NOTICE, Store, record_left};
+use crate::host::store::{CUT_OFF_NOTICE, Launch, Store, record_left};
 use crate::model::{search::*, session_state::*, time::*};
 use crate::ui::app_icon::{AppIcon, Chosen};
 use crate::{
@@ -716,34 +716,6 @@ impl Workbench {
         }
     }
 
-    pub(super) fn launch(&mut self, split: bool, task_id: Option<String>, cx: &mut Context<Self>) {
-        if !split
-            && self.resuming.resume.is_none()
-            && let Some(task) = task_id.as_deref()
-            && let Some(terminal) = self.workspace.task_terminal(task)
-        {
-            let id = terminal.id.clone();
-            if let Some(tab) = self.workspace.terminal_tab(&id) {
-                self.nav.space = tab.space.clone();
-                self.nav.tab = Some(tab.id.clone());
-                self.nav.focused = Some(id);
-                self.nav.pending_focus = true;
-                self.nav.overview = false;
-                self.nav.task_detail = None;
-                self.sync_panes(cx);
-                cx.notify();
-                return;
-            }
-        }
-        if let Some(task) = task_id
-            .as_ref()
-            .and_then(|id| self.workspace.tasks.iter().find(|t| &t.id == id))
-        {
-            self.nav.space = task.space.clone();
-        }
-        self.nav.task_detail = None;
-        self.launch_in_slot(split, task_id, None, cx);
-    }
     /// Puts `text` on the clipboard and marks the button `key` as having copied it.
     pub(super) fn copy_text(&mut self, key: &'static str, text: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));

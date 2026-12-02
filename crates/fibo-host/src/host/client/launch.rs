@@ -223,6 +223,7 @@ fn check_task_start(w: &Workspace, id: &str) -> io::Result<()> {
         .flat_map(|layout| layout.ids())
         .any(|terminal| {
             w.agent_starts.contains_key(&terminal)
+                && w.pending_tasks.get(&terminal) != Some(&None)
                 && w.terminals.iter().any(|t| {
                     t.id == terminal
                         && matches!(t.state, ProcessState::Starting | ProcessState::Running)

@@ -74,6 +74,7 @@ pub fn resendable(request: &Request) -> bool {
         }
         Request::Brief(_, request) | Request::BriefAll(_, request) => resendable(request),
         Request::Launch { .. }
+        | Request::LaunchTab { .. }
         | Request::Once { .. }
         | Request::Workspace
         | Request::RecognitionStatus

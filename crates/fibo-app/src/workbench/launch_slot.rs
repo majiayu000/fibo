@@ -2,15 +2,56 @@
 use super::*;
 
 impl Workbench {
-    pub(super) fn launch_in_slot(
-        &mut self,
-        mut split: bool,
-        task_id: Option<String>,
-        replace: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.store.admit_launch(split, &task_id, &replace) {
+    pub(super) fn launch(&mut self, split: bool, task: Option<String>, cx: &mut Context<Self>) {
+        self.launch_in_slot(
+            Launch {
+                split,
+                task,
+                ..Launch::default()
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn launch_in_slot(&mut self, launch: Launch, cx: &mut Context<Self>) {
+        if !self.store.admit_launch(&launch) {
             return;
+        }
+        let Launch {
+            mut split,
+            task: task_id,
+            replace,
+            another,
+        } = launch;
+        // A queued ordinary start may resume after a peer's workspace already arrived.
+        // Reuse its terminal before deciding to split a tab or start another one.
+        if !another
+            && !split
+            && self.resuming.resume.is_none()
+            && let Some(task) = task_id.as_deref()
+            && let Some(terminal) = self.workspace.task_terminal(task)
+        {
+            let id = terminal.id.clone();
+            if let Some(tab) = self.workspace.terminal_tab(&id) {
+                self.nav.space = tab.space.clone();
+                self.nav.tab = Some(tab.id.clone());
+                self.nav.focused = Some(id);
+                self.nav.pending_focus = true;
+                self.nav.overview = false;
+                self.nav.task_detail = None;
+                self.sync_panes(cx);
+                cx.notify();
+                return;
+            }
+        }
+        if replace.is_none() {
+            if let Some(task) = task_id
+                .as_ref()
+                .and_then(|id| self.workspace.tasks.iter().find(|t| &t.id == id))
+            {
+                self.nav.space = task.space.clone();
+            }
+            self.nav.task_detail = None;
         }
         let previous = replace
             .as_ref()
@@ -76,14 +117,20 @@ impl Workbench {
         // A plugin action's command and the pane it ran for; it runs like a resume does.
         let pending = self.layout.pending_command.take();
         let resuming = resume.as_ref().map(|r| r.2.clone());
-        // A resume is in the launch itself; other commands are typed into the new shell, and
-        // task text only ever reaches the Agent's input.
+        let task = task_id
+            .as_ref()
+            .and_then(|id| self.workspace.tasks.iter().find(|t| &t.id == id));
+        let new_tab = !split && previous.is_none();
+        // Ordinary new-task tabs start their Agent under the host's task slot. Their
+        // words still go through the terminal after it can receive them.
+        let guarded_agent = if new_tab && new_work && !another {
+            task.map(|t| agent.unwrap_or(t.agent))
+        } else {
+            None
+        };
         let start = if resume.is_some() {
             None
         } else {
-            let task = task_id
-                .as_ref()
-                .and_then(|id| self.workspace.tasks.iter().find(|t| &t.id == id));
             start_command(agent, task, pending.as_ref().map(|(c, _)| c.as_str())).map(
                 |(command, text)| {
                     let handoff = task.map(|t| self.task_handoff(t));
@@ -91,10 +138,11 @@ impl Workbench {
                 },
             )
         };
-        let argv = launch_argv(self.host.shell(), resume.as_ref().map(|r| r.0.as_str()));
-        // A new tab may move to the space of the project it opens in; a split or a
-        // relaunch stays in its tab's space.
-        let new_tab = !split && previous.is_none();
+        let command = resume.as_ref().map(|r| r.0.as_str()).or_else(|| {
+            guarded_agent.as_ref()?;
+            start.as_ref().map(|(command, _)| command.as_str())
+        });
+        let argv = launch_argv(self.host.shell(), command);
         let mut tab = if split {
             let Some(tab) = self
                 .workspace
@@ -204,12 +252,12 @@ impl Workbench {
             rows: 30,
             scheme: crate::ui::theme::Theme::scheme(),
             colors: crate::lifecycle::host_colors(),
-            start: resumed,
+            start: resumed.or(guarded_agent.map(|agent| AgentStart::new(agent, None))),
         };
         let tab_id = tab.id.clone();
         // New work brings the space back. Showing an interrupted pane or a closed conversation
         // restores it by itself, which is only looking until you type.
-        if new_work {
+        if new_work && guarded_agent.is_none() {
             self.work_began_in_space(&tab.space, cx);
         }
         self.begin_busy(None, cx);
@@ -221,6 +269,7 @@ impl Workbench {
             request,
             place,
             task_id.clone(),
+            guarded_agent.is_some(),
         ));
         cx.spawn(async move |this, cx| {
             let (instance, reply) = job.await;
@@ -259,7 +308,9 @@ impl Workbench {
                         if let (Some((command, text)), Some(pane)) =
                             (&start, this.layout.panes.get(&terminal))
                         {
-                            pane.update(cx, |pane, cx| pane.start_agent(command, text.clone(), cx));
+                            pane.update(cx, |pane, cx| {
+                                pane.start_agent(command, text.clone(), guarded_agent, cx)
+                            });
                         }
                         if this.store.behind(this.workspace.revision) {
                             this.sync(cx);

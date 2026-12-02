@@ -44,7 +44,14 @@ fn serve(name: &str, refuse: &'static [&'static str], shown: bool) -> (PathBuf, 
             }
             let refused = |what| host.refuse.contains(&what);
             let reply = match &request {
+                Request::LaunchTab { .. } if refused("occupied") => {
+                    Reply::Error("待办正在启动".into())
+                }
+                Request::LaunchTab { .. } if refused("atomic") => {
+                    Reply::Error("unsupported request".into())
+                }
                 Request::Launch { .. } => Reply::Workspace(Workspace::default()),
+                Request::LaunchTab { .. } => Reply::Workspace(placed(true)),
                 Request::Edit {
                     edit: Edit::SetPendingTask { .. },
                     ..
@@ -59,8 +66,14 @@ fn serve(name: &str, refuse: &'static [&'static str], shown: bool) -> (PathBuf, 
                 Request::Stop { .. } => Reply::Ok,
                 other => panic!("not asked by a launch: {other:?}"),
             };
-            host.asked.lock().unwrap().push(request);
-            send(&mut stream, CONTROL, &reply).unwrap();
+            let mut asked = host.asked.lock().unwrap();
+            let lose = refused("lost tab receipt")
+                && matches!(&request, Request::LaunchTab { .. })
+                && !asked.iter().any(|r| matches!(r, Request::LaunchTab { .. }));
+            asked.push(request);
+            if !lose {
+                send(&mut stream, CONTROL, &reply).unwrap();
+            }
         }
     });
     (socket, fake)
@@ -81,7 +94,7 @@ fn tab() -> Tab {
         layout: Some(Layout::Leaf("new".into())),
     }
 }
-fn launch(socket: PathBuf, task: Option<&str>) -> std::io::Result<Reply> {
+fn launch(socket: PathBuf, task: Option<&str>, only_start: bool) -> std::io::Result<Reply> {
     let (tx, _rx) = futures::channel::mpsc::unbounded();
     let store = Store::new(socket, tx);
     let request = Request::Launch {
@@ -95,8 +108,21 @@ fn launch(socket: PathBuf, task: Option<&str>) -> std::io::Result<Reply> {
         colors: None,
         start: None,
     };
-    let place = Edit::CreateTab { tab: tab() };
-    futures::executor::block_on(store.launch(None, None, request, place, task.map(Into::into))).1
+    let place = Edit::CreateTab {
+        tab: Tab {
+            default_task: task.map(Into::into),
+            ..tab()
+        },
+    };
+    futures::executor::block_on(store.launch(
+        None,
+        None,
+        request,
+        place,
+        task.map(Into::into),
+        only_start,
+    ))
+    .1
 }
 /// What the host was asked, by kind, in order.
 fn asked(fake: &Fake) -> Vec<&'static str> {
@@ -105,6 +131,7 @@ fn asked(fake: &Fake) -> Vec<&'static str> {
         .iter()
         .map(|r| match r {
             Request::Launch { .. } => "launch",
+            Request::LaunchTab { .. } => "launch-tab",
             Request::Edit {
                 edit: Edit::SetPendingTask { .. },
                 ..
@@ -122,7 +149,7 @@ fn asked(fake: &Fake) -> Vec<&'static str> {
 #[test]
 fn a_terminal_that_could_not_be_placed_is_stopped() {
     let (socket, fake) = serve("launch-place-refused", &["place"], false);
-    let error = launch(socket, None).unwrap_err();
+    let error = launch(socket, None, false).unwrap_err();
     assert_eq!(error.to_string(), "画面不存在");
     assert_eq!(asked(&fake), ["launch", "place", "workspace", "stop"]);
 }
@@ -131,7 +158,7 @@ fn a_terminal_that_could_not_be_placed_is_stopped() {
 #[test]
 fn a_terminal_whose_task_could_not_be_recorded_is_stopped() {
     let (socket, fake) = serve("launch-pending-refused", &["pending"], false);
-    assert!(launch(socket, Some("todo")).is_err());
+    assert!(launch(socket, Some("todo"), false).is_err());
     assert_eq!(asked(&fake), ["launch", "pending", "workspace", "stop"]);
 }
 
@@ -139,7 +166,7 @@ fn a_terminal_whose_task_could_not_be_recorded_is_stopped() {
 #[test]
 fn a_terminal_the_host_shows_placed_is_not_stopped() {
     let (socket, fake) = serve("launch-shown-after-all", &["place"], true);
-    assert!(launch(socket, None).is_err());
+    assert!(launch(socket, None, false).is_err());
     assert_eq!(asked(&fake), ["launch", "place", "workspace"]);
 }
 
@@ -148,7 +175,7 @@ fn a_terminal_the_host_shows_placed_is_not_stopped() {
 #[test]
 fn a_terminal_whose_placement_is_unknown_is_not_stopped() {
     let (socket, fake) = serve("launch-unknown", &["place", "workspace"], false);
-    assert!(launch(socket, None).is_err());
+    assert!(launch(socket, None, false).is_err());
     assert_eq!(asked(&fake), ["launch", "place", "workspace"]);
 }
 
@@ -157,8 +184,53 @@ fn a_terminal_whose_placement_is_unknown_is_not_stopped() {
 fn a_placed_terminal_asks_nothing_more() {
     let (socket, fake) = serve("launch-placed", &[], false);
     assert!(matches!(
-        launch(socket, Some("todo")),
+        launch(socket, Some("todo"), false),
         Ok(Reply::Workspace(_))
     ));
     assert_eq!(asked(&fake), ["launch", "pending", "place"]);
+}
+
+#[test]
+fn ordinary_task_start_is_one_request_and_refusal_has_no_second_launch() {
+    let (socket, fake) = serve("task-start-occupied", &["occupied"], false);
+    assert_eq!(
+        launch(socket, Some("todo"), true).unwrap_err().to_string(),
+        "待办正在启动"
+    );
+    assert_eq!(asked(&fake), ["launch-tab"]);
+    let asks = fake.asked.lock().unwrap();
+    let Request::LaunchTab {
+        launch,
+        tab,
+        task_to_start,
+    } = &asks[0]
+    else {
+        unreachable!()
+    };
+    assert_eq!(task_to_start.as_deref(), Some("todo"));
+    assert_eq!(tab.default_task.as_deref(), Some("todo"));
+    assert!(matches!(&**launch, Request::Launch { id, .. } if id == "new"));
+}
+
+#[test]
+fn task_launch_replays_its_original_slot_after_a_lost_workspace_receipt() {
+    let (socket, fake) = serve("task-start-lost-reply", &["lost tab receipt"], false);
+    let Reply::Workspace(placed) = launch(socket, Some("todo"), true).unwrap() else {
+        panic!()
+    };
+    assert_eq!(placed.terminal_tab("new").unwrap().id, "tab");
+    assert_eq!(asked(&fake), ["launch-tab", "launch-tab"]);
+    let asks = fake.asked.lock().unwrap();
+    // The reply was lost after the first launch arrived. Type and terminal ID are immutable.
+    assert_eq!(
+        serde_json::to_value(&asks[0]).unwrap(),
+        serde_json::to_value(&asks[1]).unwrap()
+    );
+}
+
+#[test]
+fn a_host_before_atomic_task_start_leaves_the_ordinary_task_request_refused() {
+    let (socket, fake) = serve("task-start-old-host", &["atomic"], false);
+    assert!(launch(socket, Some("todo"), true).is_err());
+    assert_eq!(asked(&fake), ["launch-tab"]);
 }
