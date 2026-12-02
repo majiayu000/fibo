@@ -2,7 +2,7 @@
 // line that opens each call it made; the approval or question it waits on; a composer card whose
 // send key turns into stop while the Agent runs.
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, Pressable, Text, View } from 'react-native';
 import { approve, deny, oops } from '@/actions';
 import { type ControlTarget, writeAgentControl } from '@/remote/agentControl';
@@ -94,6 +94,19 @@ export default function Chat() {
   );
   const displayedSession = session && card?.session === session && !fromCache ? session : null;
   const displayedTurn = card?.turn ?? '';
+  const activeKey = chatDraftKey(machine, terminal, draftSession);
+  const noticeScope = useMemo(() => ({ key: activeKey }), [activeKey]);
+  const activeNotice = useRef<{ scope: typeof noticeScope; turn: string } | null>(null);
+  useLayoutEffect(() => {
+    activeNotice.current = { scope: noticeScope, turn: displayedSession ? displayedTurn : '' };
+    return () => { activeNotice.current = null; };
+  }, [noticeScope, displayedSession, displayedTurn]);
+  // A reply still settles the request for its original target. Only its notice follows this screen.
+  function showActionNotice(message: string, turn?: string) {
+    const current = activeNotice.current;
+    if (current?.scope === noticeScope && (turn === undefined || current.turn === turn)) setError(message);
+  }
+
   const scopedControls = supports(m, 'agentcontrol');
   // What asks you in another conversation: said here, or it waits until you go back home.
   const elsewhere = useMemo(() => asksElsewhereLine(asksElsewhere(machines, machine, terminal)), [machines, machine, terminal]);
@@ -230,7 +243,6 @@ export default function Chat() {
   // as the turn runs, and half a minute after.
   const working = online && card?.phase === 'working';
   const ranAt = useRef({ terminal: '', at: 0 });
-  const activeKey = chatDraftKey(machine, terminal, draftSession);
   if (ranAt.current.terminal !== activeKey) ranAt.current = { terminal: activeKey, at: 0 };
   if (working) ranAt.current.at = Date.now() / 1000;
   const history = generation.current;
@@ -299,26 +311,26 @@ export default function Chat() {
     warned.current = blocked ? text : '';
     if (blocked) {
       guarded.current = blocked;
-      setError(blocked);
+      showActionNotice(blocked);
       return false;
     }
     const to = draftSession;
     if (!to) {
-      setError(tr('尚未识别对话，暂时不能发送'));
+      showActionNotice(tr('尚未识别对话，暂时不能发送'));
       return false;
     }
     if (!online && pictures.length) {
-      setError(tr('电脑没连上，图片要连上后才能发'));
+      showActionNotice(tr('电脑没连上，图片要连上后才能发'));
       return false;
     }
     if (!online) {
       // Queued only once it is saved; otherwise the words stay in the box.
       try {
         await enqueue({ machine, terminal, session: to, text });
-        setError('');
+        showActionNotice('');
         return true;
       } catch {
-        setError(tr('未能保存待发送消息，草稿已保留，请重试'));
+        showActionNotice(tr('未能保存待发送消息，草稿已保留，请重试'));
         return false;
       }
     }
@@ -333,12 +345,12 @@ export default function Chat() {
       const words = images.length && text ? ` ${text}` : text;
       await write(machine, 'send', { terminal, session: to, text: words, enter: true, ...(images.length ? { images } : {}), ...(how ? { how } : {}) });
       rememberSent(machine, terminal, to, images, pictures);
-      setError('');
+      showActionNotice('');
       return true;
     } catch (e) {
       setPending((p) => p.filter((x) => x.id !== sending));
       const why = (e as Error).message;
-      setError(why === tr(UNSURE) ? why : tr('没发出去：{why}', { why }));
+      showActionNotice(why === tr(UNSURE) ? why : tr('没发出去：{why}', { why }));
       return false;
     }
   }
@@ -351,19 +363,19 @@ export default function Chat() {
     try {
       await writeAgentControl(machine, 'sendnow', { terminal, ...queuedOpen.target });
       setPending((p) => p.map((x) => (queued.has(x) ? { ...x, now: true } : x)));
-      setError('');
+      showActionNotice('', queuedOpen.target.turn);
     } catch (e) {
-      setError(tr('没立刻发出去：{why}', { why: (e as Error).message }));
+      showActionNotice(tr('没立刻发出去：{why}', { why: (e as Error).message }), queuedOpen.target.turn);
     }
   }
 
   async function act(op: string, fields: Record<string, unknown>) {
     try {
       await write(machine, op, { terminal, ...fields });
-      setError('');
+      showActionNotice('');
       setTimeout(() => refresh(machine), 300);
     } catch (e) {
-      setError((e as Error).message);
+      showActionNotice((e as Error).message);
     }
   }
 
@@ -374,15 +386,15 @@ export default function Chat() {
   async function stop() {
     if (!displayedSession || !displayedTurn) return;
     if (!scopedControls) {
-      setError(tr('手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本'));
+      showActionNotice(tr('手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本'));
       return;
     }
     try {
       const done = await writeAgentControl(machine, 'stop', { terminal, session: displayedSession, turn: displayedTurn });
-      setError(done?.closed_background ? tr('这一轮中断了。它后台没结束的命令也一起关了。') : '');
+      showActionNotice(done?.closed_background ? tr('这一轮中断了。它后台没结束的命令也一起关了。') : '', displayedTurn);
       setTimeout(() => refresh(machine), 300);
     } catch (e) {
-      setError((e as Error).message);
+      showActionNotice((e as Error).message, displayedTurn);
     }
   }
 
@@ -620,7 +632,7 @@ export default function Chat() {
       ) : (
         <Composer
           // Its own box per conversation: a link to another one must not bring these words along.
-          key={chatDraftKey(machine, terminal, draftSession)}
+          key={activeKey}
           draftTarget={{ machine, terminal, session: draftSession }}
           agent={agent}
           model={card?.model}
@@ -635,7 +647,7 @@ export default function Chat() {
           canAttach={supports(m, 'image')}
           onTranscribe={online && supports(m, 'transcribe') ? (audio) => write(machine, 'transcribe', { audio, lang: lang() }).then((r) => String(r?.text ?? '')) : undefined}
           canSteer={supports(m, 'steer') && steerable(card?.controls)}
-          onError={setError}
+          onError={showActionNotice}
           onStop={() => stop()}
           onUseSuggestion={() => suggestionStats.set(countUse)}
           onModel={!!displayedSession && supports(m, 'setmode') ? () => openMode('model') : undefined}
