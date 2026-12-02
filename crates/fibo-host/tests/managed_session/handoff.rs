@@ -101,7 +101,7 @@ fn output_emitted_after_the_handoff_snapshot_stays_on_the_transferred_pty() {
         std::thread::sleep(Duration::from_millis(20));
     }
 
-    let mut handoff = local::Stream::connect(&h.socket()).unwrap();
+    let mut handoff = local::Stream::connect(h.socket()).unwrap();
     handoff
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
