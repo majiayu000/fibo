@@ -221,6 +221,9 @@ fn apply(
     }
     super::last_dir::remember(host, &stopped, &mut next);
     let pending = closing::capture(host, &stopped)?;
+    // Legacy callers have no receipt to replay, but their stop still has to survive a host restart.
+    let local_request = (request.is_none() && pending.is_some()).then(RequestId::fresh);
+    let request = request.or(local_request.as_ref());
     let applied = request.map(|id| AppliedRequest {
         id,
         space: None,

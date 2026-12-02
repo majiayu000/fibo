@@ -210,7 +210,7 @@ fn takeover_finishes_the_grace_period_of_a_closed_pty() {
     let began = Instant::now();
     for id in ["closing", "closing-with-child"] {
         h.call(Request::Edit {
-            request: Some(RequestId {
+            request: (id == "closing").then(|| RequestId {
                 client: "handoff-fixture".into(),
                 id: id.into(),
             }),
@@ -220,6 +220,17 @@ fn takeover_finishes_the_grace_period_of_a_closed_pty() {
         })
         .unwrap();
     }
+    // The unnamed edit has its own local receipt too, without changing its native reply.
+    let db = rusqlite::Connection::open(h.root.join("workbench.sqlite")).unwrap();
+    let durable: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM close_requests WHERE json_array_length(targets,'$.plans')=1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(durable, 2);
+    drop(db);
     while process::exists(exiting_shell as i32) {
         assert!(
             began.elapsed() < Duration::from_secs(3),
