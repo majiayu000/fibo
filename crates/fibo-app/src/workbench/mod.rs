@@ -161,6 +161,7 @@ enum MenuPage {
 }
 struct Form {
     kind: FormKind,
+    original: Option<Task>,
     fields: Vec<Entity<Field>>,
     agent: Agent,
     space: String,

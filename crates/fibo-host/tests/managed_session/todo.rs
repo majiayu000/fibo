@@ -504,3 +504,125 @@ fn a_command_from_a_daemon_is_placed_by_its_conversation_and_folder() {
     );
     assert!(ok, "an unknown id changes nothing: {err}");
 }
+
+#[test]
+fn desktop_task_edits_keep_concurrent_evidence_and_reject_conflicting_changes() {
+    let h = Host::start();
+    h.setup();
+    let edit = |edit| {
+        h.call(Request::Edit {
+            request: Some(RequestId::fresh()),
+            edit,
+        })
+    };
+    let initial_task = |id: &str| Task {
+        id: id.into(),
+        space: "s".into(),
+        title: "Before".into(),
+        description: String::new(),
+        acceptance: vec![AcceptanceCriterion {
+            id: "criterion".into(),
+            description: "Pass the check".into(),
+            evidence: vec![],
+        }],
+        agent: Agent::Claude,
+    };
+    let proof = CriterionEvidence {
+        session: "session".into(),
+        record: fibo_core::content::Evidence {
+            kind: "test".into(),
+            summary: "check passed".into(),
+            exit_code: Some(0),
+            at: 42,
+            source: Default::default(),
+        },
+    };
+    let change = |before: &Task, f: fn(&mut Task)| {
+        let mut after = before.clone();
+        f(&mut after);
+        edit(Edit::EditTask {
+            before: Box::new(before.clone()),
+            after,
+        })
+    };
+    let attach = |task: &Task, attach| {
+        edit(Edit::TaskEvidence {
+            task: task.id.clone(),
+            criterion: "criterion".into(),
+            evidence: proof.clone(),
+            attach,
+        })
+    };
+    let fetch = |id: &str| {
+        h.workspace()
+            .tasks
+            .into_iter()
+            .find(|t| t.id == id)
+            .unwrap()
+    };
+    for (id, evidence_first) in [("a", true), ("b", false)] {
+        let original = initial_task(id);
+        edit(Edit::AddTask(original.clone())).unwrap();
+        if evidence_first {
+            attach(&original, true).unwrap();
+        }
+        change(&original, |t| t.title = "New title".into()).unwrap();
+        if !evidence_first {
+            attach(&original, true).unwrap();
+        }
+
+        let saved = fetch(id);
+        assert_eq!(saved.title, "New title");
+        assert_eq!(saved.acceptance[0].evidence, [proof.clone()]);
+        assert!(change(&original, |t| t.title = "Conflicting title".into()).is_err());
+        assert!(change(&original, |t| t.acceptance.clear()).is_err());
+        assert_eq!(fetch(id), saved);
+        change(&original, |t| t.description = "Independent detail".into()).unwrap();
+        assert_eq!(fetch(id).title, "New title");
+        // An independent connection reads the committed evidence, title and description.
+        let db = rusqlite::Connection::open(h.root.join("workbench.sqlite")).unwrap();
+        let evidence: String = db
+            .query_row(
+                "SELECT evidence FROM task_criteria WHERE task_id=?1 AND id='criterion'",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Vec<CriterionEvidence>>(&evidence).unwrap(),
+            [proof.clone()]
+        );
+        let saved: (String, String) = db
+            .query_row(
+                "SELECT title,description FROM tasks WHERE id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(saved, ("New title".into(), "Independent detail".into()));
+        drop(db);
+
+        let second = CriterionEvidence {
+            record: fibo_core::content::Evidence {
+                summary: "second check passed".into(),
+                ..proof.record.clone()
+            },
+            ..proof.clone()
+        };
+        edit(Edit::TaskEvidence {
+            task: original.id.clone(),
+            criterion: "criterion".into(),
+            evidence: second.clone(),
+            attach: true,
+        })
+        .unwrap();
+        attach(&original, false).unwrap();
+        assert_eq!(fetch(id).acceptance[0].evidence, [second]);
+
+        // A current editor may remove an observed criterion. Late proof cannot recreate it.
+        change(&fetch(id), |t| t.acceptance.clear()).unwrap();
+        assert!(attach(&original, true).is_err());
+        assert!(fetch(id).acceptance.is_empty());
+        println!("task {id}, evidence first {evidence_first}: both edits persisted; stale title and deletion refused; deleted criterion stays deleted");
+    }
+}

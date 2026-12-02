@@ -556,6 +556,7 @@ pub use edit::{Edit, SeenSession};
 mod pins;
 mod seen_turns;
 mod space;
+mod task_edit;
 mod task_log;
 pub use task_log::{NOTE_LIMIT, TaskLog, TaskNote, short_id};
 mod tab_names;

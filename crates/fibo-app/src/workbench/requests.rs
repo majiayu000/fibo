@@ -181,7 +181,9 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> RequestId {
         let task = match &edit {
-            Edit::AddTask(task) | Edit::UpdateTask(task) if start => Some(task.id.clone()),
+            Edit::AddTask(task) | Edit::EditTask { after: task, .. } if start => {
+                Some(task.id.clone())
+            }
             _ => None,
         };
         let request = self.edit_named(edit, cx);
@@ -206,7 +208,6 @@ impl Workbench {
     }
     pub(super) fn close_form(&mut self) {
         self.tasks.form = None;
-        self.tasks.editing_task = None;
     }
     /// The last request's error; when its outcome is unknown, a button sends it again
     /// under the same id, which the host applies at most once.

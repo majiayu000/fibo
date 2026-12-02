@@ -133,6 +133,8 @@
 "目前进展：\n{notes}" = "Progress so far:\n{notes}"
 "（这是 Fibo 待办。每做完一段就运行 {note} --task {id} \"做了什么、剩什么、要用户定什么\"，一两句就够。完成后加 --done，文字写证据，由用户确认。）" = "(This is a Fibo to-do. After each step, run {note} --task {id} \"what was done, what remains, what needs a decision\" in one or two sentences. When it is done, add --done with the evidence as text; the user confirms it.)"
 "待办不存在" = "To-do does not exist"
+"待办刚被改过，请核对最新内容后再保存" = "This to-do changed. Check the latest content before saving again."
+"验收条目已不存在" = "This acceptance criterion no longer exists"
 "会话不存在" = "Session does not exist"
 "进展不能为空" = "Progress note cannot be empty"
 "进展超过 {limit} 字，没有写入；只写结论和下一步" = "Progress note exceeds {limit} characters and was not saved; keep it to conclusions and next steps"

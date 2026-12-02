@@ -20,7 +20,6 @@ pub(super) struct TaskUi {
     pub(super) todos_open: bool,
     /// The folded part of the todo list (搁着 and closed) is shown.
     pub(super) todos_folded_open: bool,
-    pub(super) editing_task: Option<String>,
     /// Launches requested with a save, keyed by the exact edit that has to succeed.
     pub(super) start_after_save: std::collections::HashMap<RequestId, String>,
     /// Agent commands the login shell finds; None until asked, or when it cannot tell.

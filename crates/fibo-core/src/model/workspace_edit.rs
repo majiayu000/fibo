@@ -213,17 +213,15 @@ impl Workspace {
                 self.settings = settings;
             }
 
-            Edit::UpdateTask(task) => {
-                let index = self
-                    .tasks
-                    .iter()
-                    .position(|t| t.id == task.id)
-                    .ok_or(t!("待办不存在"))?;
-                // Reuse the creation boundary so validation stays in one place.
-                let mut check = self.clone();
-                check.tasks.remove(index);
-                check.edit(Edit::AddTask(task.clone()))?;
-                self.tasks[index] = task;
+            Edit::UpdateTask(task) => self.replace_task(task)?,
+            Edit::EditTask { before, after } => self.edit_task(&before, after)?,
+            Edit::TaskEvidence {
+                task,
+                criterion,
+                evidence,
+                attach,
+            } => {
+                self.edit_task_evidence(&task, &criterion, evidence, attach)?;
             }
             Edit::SetTaskOutcome { id, outcome, seen } => {
                 if !self.tasks.iter().any(|t| t.id == id) {
@@ -280,25 +278,9 @@ impl Workspace {
                 *existing = space;
             }
             Edit::AddTask(task) => {
-                if !self.spaces.iter().any(|s| s.id == task.space) {
-                    return Err(t!("空间不存在").into());
-                }
-                if self.tasks.iter().any(|t| t.id == task.id) {
+                self.check_task(&task)?;
+                if self.tasks.iter().any(|s| s.id == task.id) {
                     return Err(t!("待办 ID 已存在").into());
-                }
-                if task.title.trim().is_empty() {
-                    return Err(t!("待办标题不能为空").into());
-                }
-                for (i, criterion) in task.acceptance.iter().enumerate() {
-                    if criterion.description.trim().is_empty()
-                        || criterion.id.is_empty()
-                        || task.acceptance[..i].iter().any(|c| c.id == criterion.id)
-                    {
-                        return Err(t!("验收条目需要独立 ID 和非空说明").into());
-                    }
-                    if !criterion.evidence.iter().all(|e| e.record.attachable()) {
-                        return Err(t!("证据只认测试、提交和文件改动").into());
-                    }
                 }
                 self.stamp_task_created(&task.id);
                 self.tasks.push(task);

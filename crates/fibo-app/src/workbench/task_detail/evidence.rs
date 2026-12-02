@@ -121,10 +121,13 @@ impl Workbench {
                                 .hover(|s| s.text_color(T::color(T::link())))
                                 .child(t!("移除"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.change_criterion(
-                                        &tid,
-                                        &cid,
-                                        |c| c.evidence.retain(|x| x != &gone),
+                                    this.edit(
+                                        Edit::TaskEvidence {
+                                            task: tid.clone(),
+                                            criterion: cid.clone(),
+                                            evidence: gone.clone(),
+                                            attach: false,
+                                        },
                                         cx,
                                     )
                                 })),
@@ -211,26 +214,18 @@ impl Workbench {
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.tasks.attaching = None;
-                        this.change_criterion(&tid, &cid, |c| c.evidence.push(attach.clone()), cx)
+                        this.edit(
+                            Edit::TaskEvidence {
+                                task: tid.clone(),
+                                criterion: cid.clone(),
+                                evidence: attach.clone(),
+                                attach: true,
+                            },
+                            cx,
+                        )
                     })),
             );
         }
         list
-    }
-    /// Changes one criterion of the todo as it is now and saves the whole todo.
-    fn change_criterion(
-        &mut self,
-        task: &str,
-        criterion: &str,
-        change: impl FnOnce(&mut AcceptanceCriterion),
-        cx: &mut Context<Self>,
-    ) {
-        let Some(mut t) = self.workspace.tasks.iter().find(|t| t.id == task).cloned() else {
-            return;
-        };
-        if let Some(c) = t.acceptance.iter_mut().find(|c| c.id == criterion) {
-            change(c);
-            self.edit(Edit::UpdateTask(t), cx);
-        }
     }
 }
