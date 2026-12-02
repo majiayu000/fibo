@@ -2,12 +2,13 @@
 use super::{update::refresh_parent, *};
 
 /// The tables that keep a log's rows by its path, besides its own row in `log_files`.
-const KEPT_BY_PATH: [&str; 5] = [
+const KEPT_BY_PATH: [&str; 6] = [
     "session_content",
     "session_records",
     "subagent_links",
     "log_backfill",
     "log_generations",
+    "log_mtime",
 ];
 
 impl Index {

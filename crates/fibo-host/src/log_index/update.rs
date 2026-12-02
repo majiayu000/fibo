@@ -375,18 +375,16 @@ impl Index {
         let in_db = ahead.is_some()
             || cursor.is_some()
             || {
-                cursor = self.db.prepare_cached("SELECT dev,inode,offset,pending,discard,cli_id,cwd,updated FROM log_files WHERE path=?1").map_err(err)?.query_row([&key],|r| {
+                cursor = self.db.prepare_cached("SELECT dev,inode,offset,pending,discard,cli_id,cwd,updated,nanos FROM log_files LEFT JOIN log_mtime USING(path) WHERE path=?1").map_err(err)?.query_row([&key],|r| {
             let id: Option<String> = r.get(5)?; let cwd: Option<String> = r.get(6)?;
-            Ok(Cursor { dev:r.get::<_,i64>(0)? as u64,inode:r.get::<_,i64>(1)? as u64,offset:r.get::<_,i64>(2)? as u64,pending:r.get(3)?,discard:r.get(4)?,identity:id.zip(cwd),updated:r.get::<_,i64>(7)? as u64, elide: Elide::default() })
+            Ok(Cursor { dev:r.get::<_,i64>(0)? as u64,inode:r.get::<_,i64>(1)? as u64,offset:r.get::<_,i64>(2)? as u64,pending:r.get(3)?,discard:r.get(4)?,identity:id.zip(cwd),updated:r.get::<_,i64>(7)? as u64, modified_nanos:r.get(8)?, elide: Elide::default() })
         }).optional().map_err(err)?;
                 cursor.is_some()
             };
         let id = fibo_platform::fs::file_id(path, &meta)?;
-        let updated = meta
-            .modified()?
-            .duration_since(UNIX_EPOCH)
-            .map_err(err)?
-            .as_secs();
+        let modified = meta.modified()?.duration_since(UNIX_EPOCH).map_err(err)?;
+        let updated = modified.as_secs();
+        let modified_nanos = modified.subsec_nanos();
         // The saved state is read once: whether it is current decides both the early return
         // and whether reading continues from it. A held entry was saved under these rules.
         let stored = match stored {
@@ -395,10 +393,13 @@ impl Index {
         };
         let seeded = stored.rules == crate::content::RULES;
         let known = cursor.as_ref().is_some_and(|c| c.identity.is_some());
-        // Replaced or rewritten shorter: what was read from it before is gone too.
+        // At the same length, a changed modification time cannot be an append.
         let mut replaced = false;
         if let Some(c) = &cursor {
-            if c.dev != id.device || c.inode != id.inode || meta.len() < c.offset {
+            let rewritten = meta.len() == c.offset
+                && (c.updated != updated
+                    || c.modified_nanos.is_some_and(|old| old != modified_nanos));
+            if c.dev != id.device || c.inode != id.inode || meta.len() < c.offset || rewritten {
                 cursor = None;
                 replaced = true;
             } else if c.offset == meta.len() && (seeded || !self.recent(updated)) {
@@ -595,6 +596,7 @@ impl Index {
         c.dev = id.device;
         c.inode = id.inode;
         c.updated = updated;
+        c.modified_nanos = Some(modified_nanos);
         let tx = self.db.savepoint().map_err(err)?;
         // Records are keyed by where they were read: written now, read again harmlessly.
         let now_written =
