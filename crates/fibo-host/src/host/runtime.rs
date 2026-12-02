@@ -16,6 +16,7 @@ pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
                 let deadline = {
                     let mut host = lock(&shared)?;
                     let exit_writes = retry_terminal_exits(&mut host);
+                    let agent_exits = host.retry_agent_exits();
                     let now = fibo_core::content::now();
                     if host.workspace.outcomes_due(now) {
                         let mut next = host.workspace.clone();
@@ -33,7 +34,7 @@ pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
                         }
                         Some(child_dialogs_at)
                     };
-                    exit_writes?;
+                    exit_writes.and(agent_exits)?;
                     (outcome, check.into_iter().chain(outcome).min())
                 };
                 drop(shared);
@@ -73,7 +74,7 @@ pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
             if started.elapsed() > SUBSCRIPTION_RETRY_MAX {
                 retry = SUBSCRIPTION_RETRY_MIN;
             }
-            eprintln!("outcome or terminal exit write failed, retrying in {retry:?}: {e}");
+            eprintln!("outcome or process exit write failed, retrying in {retry:?}: {e}");
             thread::sleep(retry);
             retry = (retry * 2).min(SUBSCRIPTION_RETRY_MAX);
         }
@@ -261,6 +262,7 @@ pub(super) fn serve_runtime(
         started_clis: HashMap::new(),
         deadlines: None,
         pending_terminal_exits: Default::default(),
+        pending_agent_exits: Default::default(),
         myself: std::sync::Weak::new(),
         http_asks: HashMap::new(),
         screen_waits: HashMap::new(),

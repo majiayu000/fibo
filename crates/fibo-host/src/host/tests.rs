@@ -29,6 +29,7 @@ pub(super) fn fixture() -> (Host, std::path::PathBuf) {
         started_clis: HashMap::new(),
         deadlines: None,
         pending_terminal_exits: Default::default(),
+        pending_agent_exits: Default::default(),
         myself: std::sync::Weak::new(),
         http_asks: HashMap::new(),
         screen_waits: HashMap::new(),

@@ -18,6 +18,7 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod agent_exit;
 mod archive;
 mod association;
 mod brief;
@@ -95,6 +96,7 @@ struct Host {
     deadlines: Option<SyncSender<()>>,
     /// Reaped or drained terminals whose latest exit state could not be written.
     pending_terminal_exits: std::collections::HashSet<String>,
+    pending_agent_exits: std::collections::HashSet<String>,
     /// This host behind its lock, for work started from inside a commit.
     myself: std::sync::Weak<Mutex<Host>>,
     /// Terminal -> what its last quiet screen showed: the question and the rule that read
@@ -304,40 +306,6 @@ impl Host {
                 .map_err(io::Error::other)?,
         );
         status::offer_recognition(self, payload);
-        Ok(())
-    }
-    fn agent_exited(&mut self, pid: u32) -> io::Result<()> {
-        launch_probe::cli_exited(self, pid)?;
-        if let Some(terminal) = self
-            .unbound_pids
-            .remove(&pid)
-            .map(|(terminal, _)| terminal)
-            .or_else(|| self.unrecorded_pids.remove(&pid))
-        {
-            self.unhint(&terminal);
-            self.publish_status()?;
-        }
-        // A fork that carries the CLI's command line (a shell's subshell, a node wrapper's
-        // child) can end first: the conversation ends with the last process running it.
-        if let Some(id) = self
-            .agent_pids
-            .remove(&pid)
-            .filter(|id| !self.agent_pids.values().any(|other| other == id))
-        {
-            let mut next = self.workspace.clone();
-            if let Some(s) = next
-                .agent_sessions
-                .iter_mut()
-                .find(|s| s.id == id && s.current)
-            {
-                s.current = false;
-                self.released_logs.insert(s.transcript.clone());
-                if let Some(events) = &self.log_events {
-                    events.file(s.transcript.clone().into());
-                }
-                self.commit(next)?;
-            }
-        }
         Ok(())
     }
     fn observe_processes(

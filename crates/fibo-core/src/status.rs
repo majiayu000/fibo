@@ -477,8 +477,12 @@ fn recorded(w: &Workspace, s: &AgentSession, c: Option<&Content>, now: u64) -> S
         ..Default::default()
     };
     let c = c.unwrap_or(&default);
-    // External logs prove activity, not the existence of a live OS process indefinitely.
-    let running = c.turn == Turn::Running && (s.current || now.saturating_sub(c.updated) < 900);
+    // A recorded session with a terminal has already left it, or the terminal itself ended.
+    // Recent output is only a fallback for external sessions without a managed process.
+    let left_its_terminal = s.terminal.is_some();
+    let running = c.turn == Turn::Running
+        && !left_its_terminal
+        && (s.current || now.saturating_sub(c.updated) < 900);
     let last_turn = if c.turn_started > 0 {
         c.turn_started
     } else {
@@ -494,7 +498,6 @@ fn recorded(w: &Workspace, s: &AgentSession, c: Option<&Content>, now: u64) -> S
     // A question in the log waits for you only while someone can answer it. A session
     // bound to a Fibo terminal reads its record here only once its agent has left
     // that terminal (or the terminal ended, or its row is gone): nobody is left to ask.
-    let left_its_terminal = s.terminal.is_some();
     if c.turn == Turn::Waiting && !left_its_terminal {
         return Status::Waiting;
     }
@@ -725,6 +728,16 @@ mod tests {
         // Still at the prompt in its terminal: waiting.
         let w = workspace(Some(content(Turn::Waiting)), None);
         assert_eq!(of(&w, &session(Some("t"), true), NOW), Status::Waiting);
+    }
+
+    #[test]
+    fn an_exited_agent_does_not_look_running_while_its_shell_stays_open() {
+        let w = workspace(Some(content(Turn::Running)), None);
+        assert_eq!(of(&w, &session(Some("t"), false), NOW), Status::Paused);
+        assert_eq!(of(&w, &session(Some("t"), true), NOW), Status::Running);
+        assert_eq!(of(&w, &session(None, false), NOW), Status::Running);
+        let exited = workspace(Some(content(Turn::Running)), Some(0));
+        assert_eq!(of(&exited, &session(Some("t"), true), NOW), Status::Paused);
     }
 
     /// Before any conversation, a CLI asking to trust its folder is 要你处理 on its own
