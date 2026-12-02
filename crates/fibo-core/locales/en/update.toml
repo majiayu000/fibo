@@ -58,9 +58,6 @@
 "Gatekeeper 不放行：{e}" = "Gatekeeper refused it: {e}"
 "签名的团队是 {team}，不是 {TEAM_ID}" = "Signed by team {team}, not {TEAM_ID}"
 "{display} 不属于当前用户" = "{display} doesn't belong to the current user"
-"移开 {display}：{e}" = "Moving {display} aside: {e}"
-"放入新版本：{e}" = "Putting the new version in place: {e}"
-"放入新版本：{e}；旧版本留在 {display}：{b}" = "Putting the new version in place: {e}; the old version stays at {display}: {b}"
 
 [release]
 "看不懂发布信息：{e}" = "Couldn't read the release info: {e}"
