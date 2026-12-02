@@ -130,6 +130,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS task_logs (task_id TEXT PRIMARY KEY REFERENCES tasks(id), log TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS pending_tasks (terminal_id TEXT PRIMARY KEY REFERENCES terminals(id), task_id TEXT REFERENCES tasks(id));
             CREATE TABLE IF NOT EXISTS lost_agents (terminal_id TEXT PRIMARY KEY REFERENCES terminals(id), session_id TEXT REFERENCES agent_sessions(id));
+            CREATE TABLE IF NOT EXISTS lost_shell_since (terminal_id TEXT PRIMARY KEY REFERENCES lost_agents(terminal_id) ON DELETE CASCADE, interrupted_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS agent_launch (session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id), flags TEXT NOT NULL);
             -- A removed space keeps its row: its terminals and settled tasks still point at it.
             CREATE TABLE IF NOT EXISTS removed_spaces (space_id TEXT PRIMARY KEY REFERENCES spaces(id));
@@ -204,6 +205,7 @@ impl Store {
         *before = workspace;
         Ok(())
     }
+
     pub fn claim_notification(&self, session: &str, key: &str) -> io::Result<bool> {
         self.0.execute("INSERT INTO notification_receipts VALUES(?1,?2) ON CONFLICT(session_id) DO UPDATE SET fact_key=excluded.fact_key WHERE fact_key<>excluded.fact_key",params![session,key]).map(|n|n>0).map_err(db_error)
     }
@@ -657,9 +659,24 @@ impl Store {
                 }
             }
         }
+        for id in before
+            .lost_agents
+            .keys()
+            .filter(|id| !w.lost_agents.contains_key(*id))
+        {
+            tx.execute("DELETE FROM lost_agents WHERE terminal_id=?1", [id])
+                .map_err(db_error)?;
+        }
         for (id, session) in &w.lost_agents {
             if before.lost_agents.get(id) != Some(session) {
                 tx.execute("INSERT INTO lost_agents VALUES(?1,?2) ON CONFLICT(terminal_id) DO UPDATE SET session_id=excluded.session_id", params![id,session]).map_err(db_error)?;
+                if session.is_none() {
+                    tx.execute(
+                        "INSERT INTO lost_shell_since VALUES(?1,unixepoch()) ON CONFLICT(terminal_id) DO UPDATE SET interrupted_at=excluded.interrupted_at",
+                        [id],
+                    )
+                    .map_err(db_error)?;
+                }
             }
         }
         for id in before

@@ -3,7 +3,7 @@
 use super::{db_error, enum_value, Store};
 use fibo_core::model::{Agent, AgentSession, Outcome, Terminal};
 use rusqlite::{params, OptionalExtension, Row};
-use std::io;
+use std::{collections::HashSet, io};
 
 pub(super) const SESSIONS: &str = "SELECT a.id,a.runtime,a.cli_session_id,a.terminal_id,a.is_current,a.task_id,a.outcome,a.deferred_reason,a.deferred_until,a.updated,a.cwd,a.transcript,b.evidence FROM agent_sessions a LEFT JOIN agent_bindings b ON b.session_id=a.id";
 pub(super) const TERMINALS: &str =
@@ -91,5 +91,17 @@ impl Store {
             .optional()
             .map_err(db_error)?
             .transpose()
+    }
+
+    pub(crate) fn expired_shell_recovery(&self, cutoff: u64) -> io::Result<HashSet<String>> {
+        let cutoff = i64::try_from(cutoff).map_err(db_error)?;
+        let mut statement = self
+            .0
+            .prepare("SELECT terminal_id FROM lost_shell_since WHERE interrupted_at <= ?1")
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map([cutoff], |row| row.get(0))
+            .map_err(db_error)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db_error)
     }
 }
