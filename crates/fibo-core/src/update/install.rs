@@ -138,7 +138,7 @@ pub fn install(job: &Install, tools: &dyn Tools, step: &dyn Fn(Step)) -> Result<
     })?;
     let result = replaceable(bundle, &stage)
         .map_err(Failure::NoPermission)
-        .and_then(|()| fetch_and_swap(job, zip, sums, &stage, &name, tools, step));
+        .and_then(|()| fetch_and_swap(job, zip, sums, &stage, tools, step));
     let _ = std::fs::remove_dir_all(&stage);
     result
 }
@@ -148,7 +148,6 @@ fn fetch_and_swap(
     zip: &super::Asset,
     sums: &super::Asset,
     stage: &Path,
-    name: &str,
     tools: &dyn Tools,
     step: &dyn Fn(Step),
 ) -> Result<(), Failure> {
@@ -164,7 +163,8 @@ fn fetch_and_swap(
     let app = single_app(stage)?;
     verify_app(&app, &job.release.version, job.allow_unnotarized, tools)?;
     step(Step::Swapping);
-    swap(job.bundle, &app, name)
+    fibo_platform::app_bundle::exchange(job.bundle, &app)
+        .map_err(|e| Failure::Swap(t!("{display}：{e}", display = job.bundle.display(), e)))
 }
 
 /// Downloads `asset` into `folder` and checks it against the release's `SHA256SUMS`; the
@@ -270,37 +270,6 @@ fn replaceable(bundle: &Path, mine: &Path) -> Result<(), String> {
     }
 }
 
-/// The old bundle moves to staging in the same operation that installs the new one.
-#[cfg(target_os = "macos")]
-fn swap(bundle: &Path, new: &Path, _name: &str) -> Result<(), Failure> {
-    fibo_platform::app_bundle::exchange(bundle, new)
-        .map_err(|e| Failure::Swap(t!("{display}：{e}", display = bundle.display(), e)))
-}
-
-#[cfg(not(target_os = "macos"))]
-/// Swaps `new` in at `bundle` by rename, keeping the old one until the new one is in place.
-fn swap(bundle: &Path, new: &Path, name: &str) -> Result<(), Failure> {
-    let retired = bundle.with_file_name(format!(".{name}.retired"));
-    let _ = std::fs::remove_dir_all(&retired);
-    std::fs::rename(bundle, &retired)
-        .map_err(|e| Failure::Swap(t!("移开 {display}：{e}", display = bundle.display(), e)))?;
-    if let Err(e) = std::fs::rename(new, bundle) {
-        let back = std::fs::rename(&retired, bundle);
-        return Err(Failure::Swap(match back {
-            Ok(()) => t!("放入新版本：{e}", e),
-            Err(b) => t!(
-                "放入新版本：{e}；旧版本留在 {display}：{b}",
-                e,
-                display = retired.display(),
-                b
-            ),
-        }));
-    }
-    // Running processes keep the old files open past the unlink.
-    let _ = std::fs::remove_dir_all(&retired);
-    Ok(())
-}
-
 pub fn sha256_file(path: &Path) -> Result<String, String> {
     use std::io::Read;
     let mut file =
@@ -315,39 +284,4 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
         hash.update(&buf[..n]);
     }
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
-}
-
-#[cfg(all(test, target_os = "macos"))]
-mod swap_tests {
-    use super::*;
-    use std::fs;
-
-    #[test]
-    fn swap_failure_leaves_the_app_and_success_leaves_the_old_bundle_in_staging() {
-        let root = std::env::temp_dir().join(format!("fibo-exchange-{}", uuid::Uuid::new_v4()));
-        let staged = root.join("staging/Fibo.app");
-        let installed = root.join("Fibo.app");
-        fs::create_dir_all(&installed).unwrap();
-        fs::write(installed.join("version"), "old").unwrap();
-
-        assert!(matches!(
-            swap(&installed, &staged, "Fibo.app"),
-            Err(Failure::Swap(_))
-        ));
-        assert_eq!(
-            fs::read_to_string(installed.join("version")).unwrap(),
-            "old"
-        );
-
-        fs::create_dir_all(&staged).unwrap();
-        fs::write(staged.join("version"), "new").unwrap();
-        swap(&installed, &staged, "Fibo.app").unwrap();
-        // This is also what the next launch sees if the updating process dies before cleanup.
-        assert_eq!(
-            fs::read_to_string(installed.join("version")).unwrap(),
-            "new"
-        );
-        assert_eq!(fs::read_to_string(staged.join("version")).unwrap(), "old");
-        fs::remove_dir_all(root).unwrap();
-    }
 }

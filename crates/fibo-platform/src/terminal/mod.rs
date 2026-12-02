@@ -106,16 +106,28 @@ pub enum Read {
 pub struct Reader(imp::Reader);
 
 impl Reader {
-    /// Wait without taking any output from the shared master.
-    #[cfg(unix)]
-    pub fn wait_ready(&self, wait: Option<Duration>) -> io::Result<bool> {
-        self.0.wait_ready(wait)
-    }
-
-    /// Read the nonblocking master. The owner may hold its handoff lock here.
-    #[cfg(unix)]
-    pub fn read_ready(&mut self, buffer: &mut [u8]) -> io::Result<Read> {
-        self.0.read_ready(buffer)
+    /// Waits for output without holding `acquire`'s guard. On a handoff-capable
+    /// platform, take unread bytes from the shared master only after acquiring it.
+    pub fn next_with_guard<G>(
+        &mut self,
+        buffer: &mut [u8],
+        wait: Option<Duration>,
+        acquire: impl FnOnce() -> io::Result<G>,
+    ) -> io::Result<(Read, Option<G>)> {
+        #[cfg(unix)]
+        {
+            if !self.0.wait_ready(wait)? {
+                return Ok((Read::Quiet, None));
+            }
+            let guard = acquire()?;
+            Ok((self.0.read_ready(buffer)?, Some(guard)))
+        }
+        #[cfg(not(unix))]
+        {
+            let read = self.0.next(buffer, wait)?;
+            let guard = matches!(read, Read::Data(_)).then(acquire).transpose()?;
+            Ok((read, guard))
+        }
     }
 
     /// Waits for output, for `wait` or until there is some. Sleeps in the kernel.

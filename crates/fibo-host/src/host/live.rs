@@ -437,17 +437,8 @@ pub(super) fn pump(
         let wait = quiet_at.map(|at| at.saturating_duration_since(Instant::now()));
         // Only reading the PTY ends this loop. Screen checks, query replies and titles are
         // side work: if they fail, the terminal must keep streaming instead of freezing.
-        // Waiting may block. On Unix, take bytes only under the same lock used to
-        // snapshot for handoff, so nothing can be stuck in the retired pump's buffer.
-        #[cfg(unix)]
-        let (read, live) = if reader.wait_ready(wait)? {
-            let live = lock(terminal)?;
-            (reader.read_ready(&mut bytes)?, Some(live))
-        } else {
-            (term::Read::Quiet, None)
-        };
-        #[cfg(not(unix))]
-        let (read, live) = (reader.next(&mut bytes, wait)?, None);
+        // The reader and the handoff snapshot use the same lock while taking Unix bytes.
+        let (read, live) = reader.next_with_guard(&mut bytes, wait, || lock(terminal))?;
         let n = match read {
             term::Read::Data(n) => n,
             term::Read::Closed => return Ok(()),

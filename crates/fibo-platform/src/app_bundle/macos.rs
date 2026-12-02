@@ -144,3 +144,40 @@ pub fn install_after_exit(
 ) -> std::io::Result<()> {
     Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }
+
+#[cfg(test)]
+mod swap_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn swap_failure_leaves_the_app_and_success_leaves_the_old_bundle_in_staging() {
+        let fork = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("fibo-exchange-{}-{fork}", std::process::id()));
+        let staged = root.join("staging/Fibo.app");
+        let installed = root.join("Fibo.app");
+        fs::create_dir_all(&installed).unwrap();
+        fs::write(installed.join("version"), "old").unwrap();
+
+        assert!(exchange(&installed, &staged).is_err());
+        assert_eq!(
+            fs::read_to_string(installed.join("version")).unwrap(),
+            "old"
+        );
+
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("version"), "new").unwrap();
+        exchange(&installed, &staged).unwrap();
+        // This is also what the next launch sees if the updating process dies before cleanup.
+        assert_eq!(
+            fs::read_to_string(installed.join("version")).unwrap(),
+            "new"
+        );
+        assert_eq!(fs::read_to_string(staged.join("version")).unwrap(), "old");
+        fs::remove_dir_all(root).unwrap();
+    }
+}
