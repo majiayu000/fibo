@@ -1,7 +1,7 @@
 //! The main column's notices, active page and pane grid.
 use super::*;
 
-fn menu_status(cx: &App, embedded: bool) -> Option<String> {
+fn menu_status(cx: &gpui::App, embedded: bool) -> Option<String> {
     // The menu bar watches the host of the outer window.
     if embedded {
         return None;
@@ -13,6 +13,11 @@ fn menu_status(cx: &App, embedded: bool) -> Option<String> {
 }
 
 impl Workbench {
+    pub(super) fn open_task_detail(&self) -> Option<&Task> {
+        let id = self.nav.task_detail.as_ref()?;
+        self.workspace.tasks.iter().find(|task| &task.id == id)
+    }
+
     pub(super) fn main_area(
         &self,
         terminal_style: bool,
@@ -128,12 +133,7 @@ impl Workbench {
                     }))
                     .child(page),
             );
-        } else if let Some(task) = self
-            .nav
-            .task_detail
-            .as_ref()
-            .and_then(|id| self.workspace.tasks.iter().find(|t| &t.id == id))
-        {
+        } else if let Some(task) = self.open_task_detail() {
             main = main.child(self.task_detail_view(task, cx));
         } else {
             // No strip for the tab's todo above the panes: its acceptance progress is in the

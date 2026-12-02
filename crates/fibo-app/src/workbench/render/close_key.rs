@@ -15,6 +15,7 @@ pub(in crate::workbench) enum CloseTarget {
     Peek,
     Form,
     Overview,
+    TaskDetail,
     Pane,
 }
 
@@ -29,6 +30,7 @@ pub(in crate::workbench) struct Over {
     pub peek: bool,
     pub form: bool,
     pub overview: bool,
+    pub task_detail: bool,
 }
 
 /// The topmost open thing, in the reverse of the order the window draws them
@@ -43,6 +45,7 @@ pub(in crate::workbench) fn close_target(over: &Over) -> CloseTarget {
         (over.peek, CloseTarget::Peek),
         (over.form, CloseTarget::Form),
         (over.overview, CloseTarget::Overview),
+        (over.task_detail, CloseTarget::TaskDetail),
     ]
     .into_iter()
     .find_map(|(open, target)| open.then_some(target))
@@ -60,6 +63,7 @@ impl Workbench {
             peek: self.peek.is_some(),
             form: self.tasks.form.is_some(),
             overview: self.nav.overview || !self.overview.cleanup.is_empty(),
+            task_detail: self.open_task_detail().is_some(),
         }
     }
     /// The keymap's 关闭 (Action::Close), from the key or the menu bar.
@@ -79,6 +83,10 @@ impl Workbench {
                 self.nav.pending_focus = true;
             }
             CloseTarget::Overview => self.leave_overview(cx),
+            CloseTarget::TaskDetail => {
+                self.nav.task_detail = None;
+                self.nav.pending_focus = true;
+            }
             CloseTarget::Pane => self.close_focused(cx),
         }
         cx.notify();
@@ -100,6 +108,7 @@ mod tests {
         assert_eq!(only(|o| o.search = true), CloseTarget::Search);
         assert_eq!(only(|o| o.form = true), CloseTarget::Form);
         assert_eq!(only(|o| o.overview = true), CloseTarget::Overview);
+        assert_eq!(only(|o| o.task_detail = true), CloseTarget::TaskDetail);
         assert_eq!(only(|o| o.settings = true), CloseTarget::Settings);
         assert_eq!(only(|o| o.diagnostics = true), CloseTarget::Diagnostics);
         assert_eq!(only(|o| o.menu = true), CloseTarget::Menu);
@@ -115,6 +124,7 @@ mod tests {
             peek: true,
             form: true,
             overview: true,
+            task_detail: true,
         };
         assert_eq!(close_target(&all), CloseTarget::Settings);
         let palette_over_board = Over {
@@ -129,5 +139,11 @@ mod tests {
             ..Over::default()
         };
         assert_eq!(close_target(&form_over_board), CloseTarget::Form);
+        let board_over_detail = Over {
+            overview: true,
+            task_detail: true,
+            ..Over::default()
+        };
+        assert_eq!(close_target(&board_over_detail), CloseTarget::Overview);
     }
 }
