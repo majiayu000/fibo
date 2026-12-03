@@ -155,6 +155,9 @@ export default function Pair() {
             {stepThree[1]}
           </Text>
         </View>
+        <Text style={{ textAlign: 'center', fontSize: 12, color: t.dim, lineHeight: 18 }}>
+          {tr('手机经中继连到电脑，不用在同一个 Wi‑Fi；内容端到端加密')}
+        </Text>
         {pasting && (
           <TextInput
             value={text}
@@ -186,9 +189,6 @@ export default function Pair() {
           disabled={pasting && (!text || busy)}
           onPress={() => (pasting ? use(text) : setPasting(true))}
         />
-        <Text style={{ textAlign: 'center', fontSize: 12, color: t.dim, lineHeight: 18 }}>
-          {tr('手机经中继连到电脑，不用在同一个 Wi‑Fi；内容端到端加密')}
-        </Text>
       </View>
     </View>
   );
