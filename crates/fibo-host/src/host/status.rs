@@ -375,20 +375,21 @@ pub(super) fn check_screen_wait(
         return Ok(None);
     }
     // A dialog the hooks or the log reported but the screen no longer shows, or a prompt
-    // the log never recorded (taken back with Esc): ask the CLI.
+    // the log never recorded or never answered (taken back with Esc): ask the CLI.
     let Some(session) = host.workspace.current_agent(id).cloned() else {
         return Ok(None);
     };
-    let card = host.workspace.content.get(&session.id);
-    let hold = match card {
-        Some(c) if c.turn == fibo_core::content::Turn::Waiting => RECONCILE_HOLD.as_secs(),
-        Some(c) if crate::content::prompt_unread(c) => crate::content::PROMPT_UNREAD_HOLD,
+    // A spinning title or a ticking working line is a turn that runs: nothing to ask.
+    let still = !host.title_busy.contains_key(id) && !host.screen_busy.contains_key(id);
+    use crate::content::prompt_unread as prompt;
+    let held = match host.workspace.content.get(&session.id) {
+        Some(c) if c.turn == fibo_core::content::Turn::Waiting => {
+            c.signal_at + RECONCILE_HOLD.as_secs()
+        }
+        Some(c) if prompt::prompt_unread(c) => c.signal_at + prompt::PROMPT_UNREAD_HOLD,
+        Some(c) if still && prompt::prompt_unanswered(c) => prompt::ask_after(c),
         _ => return Ok(None),
     };
-    let Some(card) = card else {
-        return Ok(None);
-    };
-    let held = card.signal_at + hold;
     let now = fibo_core::content::now();
     if held > now {
         return Ok(Some(Instant::now() + Duration::from_secs(held - now)));
