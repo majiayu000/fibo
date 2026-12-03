@@ -35,6 +35,7 @@ pub use agents::hooks;
 pub use agents::launch::launch as agent_launch;
 pub use agents::mirror;
 pub use agents::modes_drive::switches as agent_modes_switch;
+pub use agents::terminal_env;
 pub use agents::{
     adapter as agent_adapter, describe_tool, reads_tools, roots as agent_log_roots, tool_call_line,
     tool_result_line, unbound_hint, usage_line, usage_marker, Described, Pending, ToolCallLine,

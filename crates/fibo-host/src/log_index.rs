@@ -562,6 +562,14 @@ impl Index {
             .map_err(err)?
             .join("\n\n追加要求："))
     }
+    /// Whether the log is a subagent's (its parent spawned it), which no pane runs itself.
+    pub fn is_subagent(&self, path: &str) -> io::Result<bool> {
+        let mut q = self
+            .db
+            .prepare_cached("SELECT 1 FROM subagent_links WHERE path=?1")
+            .map_err(err)?;
+        q.exists([path]).map_err(err)
+    }
     /// The newest user message only; screen association compares it, never stores it.
     /// The newest prompt and when it was logged, seconds since the epoch.
     pub fn latest_user(&self, path: &str) -> io::Result<Option<(String, u64)>> {

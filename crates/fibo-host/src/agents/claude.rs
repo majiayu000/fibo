@@ -101,8 +101,15 @@ impl Adapter for Claude {
         executable == "claude"
             || script.is_some_and(|s| s.ends_with("/@anthropic-ai/claude-code/cli.js"))
     }
-    fn process_session(&self, _pid: u32, args: &[String]) -> (Option<String>, bool) {
-        (claude_session_id(args), false)
+    fn process_session(&self, pid: u32, args: &[String]) -> (Option<String>, bool) {
+        let attached = || super::claude_attach::session(pid, args);
+        (claude_session_id(args).or_else(attached), false)
+    }
+    fn conversation_env(&self) -> Option<&'static str> {
+        Some("CLAUDE_CODE_SESSION_ID")
+    }
+    fn background_env(&self) -> Option<(&'static str, &'static str)> {
+        Some(("CLAUDE_CODE_SESSION_KIND", "bg"))
     }
     fn launch_flags(&self, args: &[String]) -> Vec<String> {
         super::carried(
@@ -251,6 +258,10 @@ impl Adapter for Claude {
             return;
         }
         parser.inherited = inherited(v, source);
+        if parser.inherited && parser.card.forked_from.is_empty() {
+            let from = v["sessionId"].as_str().unwrap_or("");
+            parser.card.forked_from = from.to_owned();
+        }
         // Written whenever the mode is in force, and again on each prompt.
         if ty == "permission-mode" || ty == "user" {
             if let Some(mode) = v["permissionMode"].as_str() {

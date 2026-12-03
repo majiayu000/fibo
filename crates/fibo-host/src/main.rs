@@ -288,7 +288,7 @@ fn hook(mut args: impl Iterator<Item = String>) -> std::io::Result<()> {
         ended: value["hook_event_name"] == "SessionEnd",
         event: value["hook_event_name"].as_str().map(str::to_owned),
         facts: fibo_host::content::hook_facts(&value),
-        terminal: std::env::var(TERMINAL_ENV).ok(),
+        terminal: fibo_host::terminal_env(),
         cwd: value["cwd"].as_str().unwrap_or("").to_owned(),
     };
     match rpc(

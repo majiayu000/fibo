@@ -185,6 +185,7 @@ fn screen_case(prompts: &[(&str, u64)], screens: &[(&str, Current)]) -> Vec<(Str
                 began: None,
                 cwd: "/same".into(),
                 first: None,
+                forked_from: None,
             })
         })
         .collect();
@@ -240,6 +241,7 @@ fn a_thread_binds_only_to_a_screen_of_its_own_cli() {
             began: None,
             cwd: "/same".into(),
             first: None,
+            forked_from: None,
         }];
         assert_eq!(
             screen_bindings(&threads, &[pane(screen)]).len(),
@@ -301,6 +303,7 @@ fn enter_at_the_logged_moment_binds_short_and_pasted_prompts() {
         began: None,
         cwd: "/same".into(),
         first: None,
+        forked_from: None,
     };
     let pane = |i: usize, submits: Vec<u64>| ScreenTerminal {
         terminal: format!("pty-{i}"),
@@ -378,6 +381,7 @@ fn a_task_run_again_binds_its_new_thread_not_the_old_one_with_the_same_words() {
         began: Some(began),
         cwd: "/same".into(),
         first: Some(launched::First::logged(task, at, true, ran)),
+        forked_from: None,
     };
     // Started at 1060, the task typed in and Enter pressed at 1064.
     let pane = |start: bool| ScreenTerminal {
@@ -412,4 +416,56 @@ fn a_task_run_again_binds_its_new_thread_not_the_old_one_with_the_same_words() {
         "the old thread took the pane its task was started in again"
     );
     assert_eq!(bound(&after(), true), vec![("pty".into(), "t1".into())]);
+}
+
+/// 12-03: `codex fork --last` then a new prompt. The fork's pane shows the source's prompt
+/// above its own, and the source thread (still in the index, its prompt on that screen) left
+/// the pane bound to neither.
+#[test]
+fn a_fork_takes_its_pane_though_its_source_shows_there_too() {
+    let log = |id: &str, updated| Transcript {
+        runtime: Agent::Codex,
+        cli_id: id.into(),
+        path: format!("/logs/{id}.jsonl"),
+        cwd: "/same".into(),
+        updated,
+    };
+    let (source, fork) = (log("src", 100), log("fork", 200));
+    let thread = |transcript, prompt: &str, forked_from: Option<&str>| ScreenThread {
+        transcript,
+        key: screen_key(prompt),
+        at: None,
+        began: None,
+        cwd: "/same".into(),
+        first: None,
+        forked_from: forked_from.map(Into::into),
+    };
+    let pane = ScreenTerminal {
+        terminal: "pty".into(),
+        runtime: Agent::Codex,
+        cwd: Some("/same".into()),
+        screen: screen_text(
+            "› remember the word alpha\n\n• ok\n\n› now say the word beta\n\n• beta",
+        ),
+        current: None,
+        submits: vec![],
+        launched: None,
+    };
+    let bound = |threads: &[ScreenThread]| {
+        screen_bindings(threads, std::slice::from_ref(&pane))
+            .into_iter()
+            .map(|(pane, t)| (pane, t.cli_id.clone()))
+            .collect::<Vec<_>>()
+    };
+    let threads = [
+        thread(&source, "remember the word alpha", None),
+        thread(&fork, "now say the word beta", Some("src")),
+    ];
+    assert_eq!(bound(&threads), vec![("pty".into(), "fork".into())]);
+    // Two unrelated threads shown on one screen still bind neither.
+    let threads = [
+        thread(&source, "remember the word alpha", None),
+        thread(&fork, "now say the word beta", None),
+    ];
+    assert!(bound(&threads).is_empty());
 }

@@ -50,3 +50,66 @@ fn a_pane_that_opened_a_background_session_follows_it_not_the_parked_copy() {
     );
     assert_eq!(continued_terminal(&w, Agent::Claude, &other.cli_id), None);
 }
+
+/// `claude attach <id>` in a pane: its command line ties the pane to the daemon's session.
+/// That session's hooks come from the daemon, outside every pane's process tree, and since
+/// 12-03 name no terminal (`terminal_env`): they reach the pane showing it and keep its
+/// binding; one no pane shows is nobody's.
+#[test]
+fn a_daemon_sessions_hook_reaches_the_pane_attached_to_it() {
+    let mut w = Workspace::default();
+    w.terminals.push(Terminal {
+        id: "pty".into(),
+        space: "s".into(),
+        argv: vec!["zsh".into()],
+        cwd: "/same".into(),
+        pid: Some(100),
+        state: ProcessState::Running,
+        exit_code: None,
+        error: None,
+    });
+    let log = |id: &str| Transcript {
+        runtime: Agent::Claude,
+        cli_id: id.into(),
+        path: format!("/same/{id}.jsonl"),
+        cwd: "/same".into(),
+        updated: 1,
+    };
+    let shown = log("dfcbe7af-1cdd-4011-98f5-0ab47d29c0b1");
+    let alone = log("bada319d-a370-4338-9947-c2186e0613b5");
+    w.observe_agent(bound(&shown, "pty".into(), Binding::Process))
+        .unwrap();
+    assert_eq!(
+        outside_terminal(&w, Agent::Claude, &shown.cli_id).as_deref(),
+        Some("pty")
+    );
+    // The hook's caller already left, as `( fibo hook … & )` does: no process to trace.
+    apply_hook(
+        &mut w,
+        Agent::Claude,
+        1,
+        None,
+        &shown.cli_id,
+        &shown,
+        &[],
+        false,
+        false,
+    )
+    .unwrap();
+    let now = w.current_agent("pty").unwrap();
+    assert_eq!(now.cli_session_id, shown.cli_id);
+    assert_eq!(now.binding, Some(Binding::Process));
+    assert!(apply_hook(
+        &mut w,
+        Agent::Claude,
+        1,
+        None,
+        &alone.cli_id,
+        &alone,
+        &[],
+        false,
+        false
+    )
+    .is_err());
+    assert_eq!(w.current_agent("pty").unwrap().cli_session_id, shown.cli_id);
+}
