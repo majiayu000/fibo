@@ -724,6 +724,10 @@ export const getMachine = get;
 /** The live connection to a machine, for one-off requests; `null` while it is down. */
 export const remote = (id: string) => remotes.get(id) ?? null;
 
+/** Show the live route when online and the saved address while disconnected. */
+export const relayFor = (m: Machine) =>
+  (m.status === 'online' ? remote(m.id)?.relay : undefined) ?? m.link.relay;
+
 export { refresh };
 
 export function useHub(): State {
