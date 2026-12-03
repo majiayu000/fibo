@@ -1,0 +1,151 @@
+use super::*;
+use std::path::PathBuf;
+
+struct Db {
+    dir: PathBuf,
+}
+impl Drop for Db {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+impl Db {
+    /// A WAL database like the host's, created without auto-vacuum as every one before this was.
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("fibo-reclaim-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db { dir };
+        db.open()
+            .execute_batch(
+                "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+                 CREATE TABLE rows(id INTEGER PRIMARY KEY, text TEXT NOT NULL);",
+            )
+            .unwrap();
+        db
+    }
+    fn open(&self) -> Connection {
+        let c = Connection::open(self.dir.join("workbench.sqlite")).unwrap();
+        c.busy_timeout(Duration::from_secs(5)).unwrap();
+        c
+    }
+    /// About `mb` megabytes of rows written, then deleted: what a re-read session leaves.
+    fn churn(&self, db: &Connection, mb: usize) {
+        let tx = db.unchecked_transaction().unwrap();
+        for n in 0..mb * 64 {
+            tx.execute(
+                "INSERT INTO rows(text) VALUES(?1)",
+                [format!("{n}{}", "x".repeat(16 * 1024))],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+        db.execute("DELETE FROM rows", []).unwrap();
+    }
+    fn free(&self, db: &Connection) -> i64 {
+        pragma(db, "freelist_count").unwrap()
+    }
+    fn size(&self, db: &Connection) -> u64 {
+        db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .unwrap();
+        std::fs::metadata(self.dir.join("workbench.sqlite"))
+            .unwrap()
+            .len()
+    }
+}
+
+#[test]
+fn a_database_from_before_is_switched_once_and_shrinks() {
+    let d = Db::new();
+    let db = d.open();
+    d.churn(&db, 20);
+    assert!(d.free(&db) > 4000, "the deleted rows stay as free pages");
+    let before = d.size(&db);
+    assert!(before > 20 << 20, "and the file keeps their size: {before}");
+
+    assert_eq!(reclaim(&db).unwrap(), Reclaimed::Converted);
+    assert_eq!(pragma(&db, "auto_vacuum").unwrap(), INCREMENTAL);
+    assert_eq!(d.free(&db), 0);
+    assert!(d.size(&db) < 1 << 20, "the file gave the space back");
+    // Converted once: the next pass has nothing to do.
+    assert_eq!(reclaim(&db).unwrap(), Reclaimed::Nothing);
+}
+
+#[test]
+fn later_deletes_are_handed_back_without_another_vacuum() {
+    let d = Db::new();
+    let db = d.open();
+    reclaim(&db).unwrap();
+    d.churn(&db, 20);
+    let free = d.free(&db);
+    assert!(free > 4000);
+
+    let Reclaimed::Pages(handed) = reclaim(&db).unwrap() else {
+        panic!("expected pages handed back");
+    };
+    assert!(handed >= free - KEEP_FREE, "{handed} of {free}");
+    assert!(d.free(&db) < KEEP_FREE);
+    assert!(d.size(&db) < 12 << 20);
+}
+
+/// One step is a whole step: a pass over 300 000 free pages must not move one per pause.
+#[test]
+fn one_step_hands_back_a_full_step_of_pages() {
+    let d = Db::new();
+    let db = d.open();
+    reclaim(&db).unwrap();
+    d.churn(&db, 10);
+    let free = d.free(&db);
+    assert!(free > STEP);
+    step(&db).unwrap();
+    assert_eq!(d.free(&db), free - STEP);
+}
+
+#[test]
+fn a_few_free_pages_are_left_for_the_next_inserts() {
+    let d = Db::new();
+    let db = d.open();
+    reclaim(&db).unwrap();
+    d.churn(&db, 2);
+    assert!(d.free(&db) > 0);
+    assert_eq!(reclaim(&db).unwrap(), Reclaimed::Nothing);
+}
+
+/// The host keeps its own connections open, with cached statements and readers in flight:
+/// the pass works alongside them and they keep working after it.
+#[test]
+fn the_hosts_open_connections_keep_working() {
+    let d = Db::new();
+    let host = d.open();
+    d.churn(&host, 10);
+    host.prepare_cached("INSERT INTO rows(text) VALUES(?1)")
+        .unwrap()
+        .execute(["before"])
+        .unwrap();
+    let reader = d.open();
+    let read = reader.unchecked_transaction().unwrap();
+    let seen: i64 = read
+        .query_row("SELECT count(*) FROM rows", [], |r| r.get(0))
+        .unwrap();
+
+    let pass = d.open();
+    assert_eq!(reclaim(&pass).unwrap(), Reclaimed::Converted);
+
+    // The reader's snapshot still reads, and so does the database after it lets go.
+    let again: i64 = read
+        .query_row("SELECT count(*) FROM rows", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(again, seen);
+    drop(read);
+    host.prepare_cached("INSERT INTO rows(text) VALUES(?1)")
+        .unwrap()
+        .execute(["after"])
+        .unwrap();
+    let texts: Vec<String> = host
+        .prepare("SELECT text FROM rows ORDER BY id")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(texts, ["before", "after"]);
+}

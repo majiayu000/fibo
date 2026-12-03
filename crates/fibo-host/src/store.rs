@@ -3,6 +3,7 @@ use rusqlite::{params, Connection};
 use std::io;
 mod archive;
 mod outcome_turns;
+pub(crate) mod reclaim;
 mod requests;
 mod starts;
 mod startup;

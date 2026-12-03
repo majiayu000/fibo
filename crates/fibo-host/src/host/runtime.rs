@@ -442,6 +442,7 @@ pub(super) fn serve_runtime(
     }
     start_deadlines(&host)?;
     archive::start_archiving(&host);
+    crate::store::reclaim::start(root);
     shell_watch::start(&host)?;
     background_jobs::start(&host, &index.roots);
     start_subscription(Arc::clone(&host), index);
