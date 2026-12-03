@@ -262,11 +262,7 @@ impl Host {
                     later = Some(later.map_or(next, |l: Instant| l.min(next)));
                 }
                 _ => {
-                    let pid = self
-                        .agent_pids
-                        .iter()
-                        .find(|(_, id)| **id == s.id)
-                        .map(|(pid, _)| *pid);
+                    let pid = self.cli_pid(&s);
                     self.reconciled.insert(s.id.clone(), now);
                     due.push((s, pid));
                 }
