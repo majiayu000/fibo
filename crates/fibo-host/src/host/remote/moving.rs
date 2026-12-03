@@ -1,5 +1,5 @@
-//! A main relay replaced in the setting stays on as `moving` until the devices paired
-//! before the change have saved the relays from `hello` or are unpaired.
+//! A relay replaced in the setting stays on as `moving` until the devices paired
+//! before the change have confirmed a retained route or are unpaired.
 //! Without it a phone that only knows the old address would never find the machine again.
 use super::Config;
 use crate::devices::Device;
@@ -15,10 +15,8 @@ pub struct Moving {
     pub since: u64,
 }
 
-/// What stays on as `moving` once `saved` becomes `next`: every move not yet done, and the
-/// old main relay when it was replaced and phones were paired through it, less any relay in
-/// use again. Moves are kept apart: a phone off since A→B knows only A, one that came on
-/// before B→C knows B, so changing twice keeps both until each has its phones.
+/// Keep unfinished moves and routes that paired phones may still need. Removing a backup
+/// without adding a new backup is an explicit removal.
 pub(crate) fn after_save(
     saved: &Config,
     next: &Config,
@@ -30,13 +28,29 @@ pub(crate) fn after_save(
         .filter(|m| !in_use(&m.relay))
         .cloned()
         .collect();
-    if !saved.relay.is_empty() && !in_use(&saved.relay) && paired()? {
-        moving.retain(|m| m.relay != saved.relay);
-        moving.push(Moving {
-            relay: saved.relay.clone(),
-            key: saved.key.clone(),
-            since: now,
-        });
+    let new_backup = next
+        .also
+        .iter()
+        .any(|a| a.relay != saved.relay && !saved.also.iter().any(|old| old.relay == a.relay));
+    let mut replaced = std::iter::once((&saved.relay, &saved.key))
+        .chain(
+            saved
+                .also
+                .iter()
+                .filter(|_| new_backup)
+                .map(|old| (&old.relay, &old.key)),
+        )
+        .filter(|(relay, _)| !relay.is_empty() && !in_use(relay))
+        .peekable();
+    if replaced.peek().is_some() && paired()? {
+        for (relay, key) in replaced {
+            moving.retain(|m| m.relay != *relay);
+            moving.push(Moving {
+                relay: relay.clone(),
+                key: key.clone(),
+                since: now,
+            });
+        }
     }
     Ok(moving)
 }
@@ -145,7 +159,7 @@ mod tests {
     }
 
     #[test]
-    fn a_move_requires_the_pairing_table_only_when_the_main_relay_is_removed() {
+    fn only_a_move_requires_the_pairing_table() {
         let a = config("https://a", &[]);
         let unreadable = || Err(io::Error::new(io::ErrorKind::InvalidData, "pairing table"));
         assert!(after_save(&a, &config("https://c", &[]), 100, unreadable).is_err());
@@ -154,6 +168,39 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+        let a_b = config("https://a", &["https://b"]);
+        assert!(after_save(&a_b, &config("https://a", &["https://c"]), 100, unreadable).is_err());
+        assert!(after_save(&a_b, &config("https://a", &[]), 100, unreadable)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn a_replaced_backup_stays_for_existing_phones_with_its_original_key() {
+        let mut a_b = config("https://a", &["https://b"]);
+        a_b.also[0].key = Some("backup-key".into());
+        let a_c = config("https://a", &["https://c"]);
+        assert_eq!(
+            after_save(&a_b, &a_c, 100, || Ok(true)).unwrap(),
+            [Moving {
+                relay: "https://b".into(),
+                key: Some("backup-key".into()),
+                since: 100,
+            }]
+        );
+        assert!(after_save(&a_b, &a_c, 100, || Ok(false))
+            .unwrap()
+            .is_empty());
+        for unchanged in [
+            config("https://a", &["https://b", "https://c"]),
+            config("https://b", &["https://a"]),
+        ] {
+            assert!(
+                after_save(&a_b, &unchanged, 100, || panic!("no route replaced"))
+                    .unwrap()
+                    .is_empty()
+            );
+        }
     }
 
     /// PR 675 review: A→B, then B→C before a phone that knows only A came back, must keep A

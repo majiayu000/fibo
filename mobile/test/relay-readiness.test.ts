@@ -33,7 +33,8 @@ let sockets: LocalSocket[] = [];
 type Plan = {
   primary?: 'down' | 'hello' | 'events' | 'cards' | 'invalid cards' | 'refuse';
   backup?: 'down' | 'slow' | 'legacy' | 'refuse';
-  migration?: { relays: string[]; id: string };
+  replacement?: 'down';
+  migration?: { relays: string[]; id?: string };
   backupMigration?: string;
   eventDuringRead?: boolean;
 };
@@ -44,7 +45,7 @@ class LocalSocket {
   private channel: ReturnType<typeof respond>['channel'] | undefined;
   private stream: number | undefined;
   readonly requests: Request[] = [];
-  readonly route: 'primary' | 'backup';
+  readonly route: 'primary' | 'backup' | 'replacement';
   onopen = () => {};
   onclose?: (ev: { code: number; reason: string }) => void;
   onmessage = (_ev: { data: Uint8Array }) => {};
@@ -52,7 +53,7 @@ class LocalSocket {
 
   constructor(url: string) {
     const route = new URL(url).hostname.split('.')[0];
-    if (route !== 'primary' && route !== 'backup') throw new Error('unexpected test URL');
+    if (route !== 'primary' && route !== 'backup' && route !== 'replacement') throw new Error('unexpected test URL');
     this.route = route;
     sockets.push(this);
     setTimeout(() => {
@@ -96,7 +97,8 @@ class LocalSocket {
         role: 'answer', machine: { name: this.route },
         ops: this.route === 'backup' && plan.backup === 'legacy' ? ['list'] : ['cards'],
         relays: plan.migration?.relays ?? [link.relay, this.route === 'backup' ? link.alts![0] : 'https://loser.invalid'],
-        relay_migration: (this.route === 'backup' ? plan.backupMigration : undefined) ?? plan.migration?.id ?? this.route,
+        relay_migration: (this.route === 'backup' ? plan.backupMigration : undefined)
+          ?? (plan.migration ? plan.migration.id : this.route),
       };
       case 'events':
         this.stream = id;
@@ -383,4 +385,28 @@ test('forgetting while a migration probe connects closes it before a receipt', a
   await step(100);
   expect(probe.closed).toBe(true);
   expect(probe.requests).toEqual([]);
+});
+
+test('a retiring standby remains dialable until the phone can reach its replacement', async () => {
+  const replacement = 'https://replacement.invalid';
+  const migration = { relays: [link.relay, replacement], id: 'replace-standby' };
+  await start({ migration, primary: 'down', replacement: 'down' });
+  await step(350);
+  const backup = sockets.find(socket => socket.route === 'backup' && !socket.closed)!;
+  expect(machine()?.name).toBe('backup');
+  expect(learned.at(-1)?.alts).toEqual([replacement, link.alts![0]]);
+  expect(backup.requests.some(request => request.op === 'relaylearned')).toBe(false);
+
+  backup.close(1012);
+  await step(2500);
+  const resumed = sockets.find(socket => socket.route === 'backup' && !socket.closed)!;
+  expect(resumed).toBeDefined();
+  expect(resumed).not.toBe(backup);
+  expect(resumed.requests.some(request => request.op === 'relaylearned')).toBe(false);
+
+  plan = { primary: 'down', backup: 'down', migration: { relays: migration.relays } };
+  resumed.close(1012);
+  await step(2500);
+  expect(machine()?.name).toBe('replacement');
+  expect(learned.at(-1)?.alts).toEqual([replacement]);
 });

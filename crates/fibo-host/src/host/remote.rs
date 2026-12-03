@@ -5,7 +5,7 @@
 //! The setting lives in `remote-relay.json` next to the socket (0600: it may hold the
 //! relays' keys). `also` lists more relays the child stays on beside `relay`
 //! (docs/decisions/2026-11-26-two-relays.md); files from before 11-26 have none. `moving`
-//! lists replaced main relays kept on while phones move off them ([`moving`]). A child that
+//! lists replaced relays kept on while phones move off them ([`moving`]). A child that
 //! exits on its own was taken over (a newer child on this machine) or failed to start, and
 //! is not restarted until the setting changes; a relay refusing it only waits inside it; one killed by a signal it
 //! did not get from here is restarted after a pause. Pushed off its code from elsewhere,

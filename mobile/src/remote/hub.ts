@@ -469,7 +469,9 @@ function learnRelays(id: string, r: Remote, relays: unknown, migration: unknown)
   const m = get(id);
   if (!m || !Array.isArray(relays)) return;
   const routes = relays.filter((route): route is string => typeof route === 'string' && !!route);
-  const alts = routes.filter((route) => route !== m.link.relay);
+  // The active old route may still be the only way to reconnect during this move.
+  const dialable = typeof migration === 'string' && !routes.includes(r.relay) ? [...routes, r.relay] : routes;
+  const alts = dialable.filter((route) => route !== m.link.relay);
   const changed = JSON.stringify(alts) !== JSON.stringify(m.link.alts ?? []);
   // Even an equal list must repair a late save started by the previous connection.
   const link = { ...m.link, alts };
