@@ -579,6 +579,7 @@ mod socket_tests {
             revision()
         );
         drop(reader);
+        drop(index);
         drop(host);
         fs::remove_dir_all(root).unwrap();
     }
