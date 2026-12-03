@@ -112,3 +112,72 @@ fn only_a_folder_that_held_logs_is_lost_when_gone() {
     assert!(i.cached().unwrap().is_empty());
     assert!(!i.lost_logs(std::slice::from_ref(&used)).unwrap());
 }
+
+#[test]
+#[cfg(not(target_os = "macos"))]
+fn a_change_while_the_host_was_away_is_replayed_or_scanned_for() {
+    use fibo_platform::file_watch::flag;
+    let f = Fixture::new();
+    let mut i = f.index();
+    let since = i.initialize().unwrap();
+    let paths = vec![f.0.join("logs")];
+    let watch = Watch::start(&paths, since).unwrap();
+    i.bootstrap().unwrap();
+    let first = paths[0].join("one.jsonl");
+    fs::write(&first, line("one")).unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    let mut checkpoint = since;
+    loop {
+        let batch = watch
+            .rx
+            .recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
+            .unwrap();
+        let found = batch.events.iter().any(|e| e.path == first);
+        for e in batch.events {
+            assert_eq!(
+                e.flags & (flag::SCAN | flag::IDS_WRAPPED) & !flag::ROOT_CHANGED,
+                0,
+                "event gap {e:?}"
+            );
+            checkpoint = checkpoint.max(e.id);
+        }
+        if found {
+            break;
+        }
+    }
+    i.update(Agent::Codex, &first, false).unwrap();
+    i.checkpoint(checkpoint).unwrap();
+    drop(watch);
+    drop(i);
+    let second = paths[0].join("two.jsonl");
+    fs::write(&second, line("two")).unwrap();
+    let mut i = f.index();
+    let since = i.initialize().unwrap();
+    i.bootstrap().unwrap();
+    assert_eq!(i.counts.directories, 0);
+    let watch = Watch::start(&paths, since).unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let batch = watch
+            .rx
+            .recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
+            .unwrap();
+        // FSEvents persists and replays it. Where the system keeps no journal, the watch
+        // asks for a look through the root instead.
+        if batch
+            .events
+            .iter()
+            .any(|e| e.path == second || (e.path == paths[0] && e.flags & flag::SCAN != 0))
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        i.update(Agent::Codex, &second, false)
+            .unwrap()
+            .unwrap()
+            .cli_id,
+        "two"
+    );
+    assert_eq!(i.cached().unwrap().len(), 2);
+}

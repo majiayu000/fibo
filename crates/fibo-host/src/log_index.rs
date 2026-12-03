@@ -188,6 +188,11 @@ impl Index {
     }
     /// Durable directory worklist: a crash can repeat only its unfinished directory, not the tree.
     pub fn initialize(&mut self) -> io::Result<u64> {
+        self.initialize_subscription().map(|(event, _)| event)
+    }
+
+    /// The starting checkpoint and whether it came from an existing index.
+    pub(crate) fn initialize_subscription(&mut self) -> io::Result<(u64, bool)> {
         if let Some((event, error)) = self
             .db
             .query_row("SELECT event_id,error FROM log_index WHERE id=1", [], |r| {
@@ -203,7 +208,7 @@ impl Index {
                     .map_err(err)?;
             }
             self.seed_new_roots()?;
-            return Ok(event);
+            return Ok((event, true));
         }
         let event = Watch::current_id();
         let tx = self.db.transaction().map_err(err)?;
@@ -226,7 +231,7 @@ impl Index {
         }
         tx.commit().map_err(err)?;
         self.counts.writes += 1;
-        Ok(event)
+        Ok((event, false))
     }
     /// Each runtime/root pair gets one directory walk. The runtime alone cannot say
     /// that a different directory's existing files have already been imported.

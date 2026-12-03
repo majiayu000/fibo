@@ -296,37 +296,46 @@ impl Association {
 }
 /// Scoped index errors wait for a file event to try the scope again. If the index
 /// succeeded but projection did not, the caller retries from the cached cards.
+#[derive(Clone, Copy)]
+pub(super) enum LogRecovery {
+    Startup,
+    EventGap,
+}
+
 pub(super) fn recover_logs(
     shared: &Shared,
     index: &mut crate::log_index::Index,
     association: &mut Association,
     scopes: &[std::path::PathBuf],
+    reason: LogRecovery,
 ) -> io::Result<Option<io::Error>> {
     if scopes.is_empty() {
         return Ok(None);
     }
     // Persist scope before repairing: restart resumes only this unfinished subtree.
     index.queue_recovery(scopes)?;
-    publish_recognition(
-        shared,
-        index,
-        RecognitionPhase::Interrupted,
-        "识别中断：文件事件不完整",
-        scopes,
-    )?;
-    publish_recognition(
-        shared,
-        index,
-        RecognitionPhase::Recovering,
-        "识别中断，正在补扫",
-        scopes,
-    )?;
+    let detail = match reason {
+        LogRecovery::Startup => fibo_core::t!("启动时正在校对会话日志"),
+        LogRecovery::EventGap => {
+            publish_recognition(
+                shared,
+                index,
+                RecognitionPhase::Interrupted,
+                "识别中断：文件事件不完整",
+                scopes,
+            )?;
+            "识别中断，正在补扫"
+        }
+    };
+    publish_recognition(shared, index, RecognitionPhase::Recovering, detail, scopes)?;
     let mut recovery = crate::log_index::Recovery::new(index, scopes);
     let mut projection_error = None;
+    let startup = matches!(reason, LogRecovery::Startup);
     loop {
         let (done, transcripts) = recovery.step(index)?;
-        if let Err(error) = association.apply(shared, index, &transcripts) {
-            projection_error.get_or_insert(error);
+        if !startup {
+            let error = association.apply(shared, index, &transcripts).err();
+            projection_error = projection_error.or(error);
         }
         if done {
             break;
@@ -337,7 +346,13 @@ pub(super) fn recover_logs(
     let lost = index.lost_logs(scopes)?;
     index.finish_recovery(scopes)?;
     let touched = index.take_touched();
-    if let Err(error) = association.apply(shared, index, &touched) {
+    let projected = if startup {
+        Association::apply_removals(shared, index)?;
+        association.apply(shared, index, &index.cached()?)
+    } else {
+        association.apply(shared, index, &touched)
+    };
+    if let Err(error) = projected {
         projection_error.get_or_insert(error);
     }
     if projection_error.is_some() {
@@ -470,19 +485,49 @@ pub(super) fn follow_associated(
     }
     Ok(())
 }
+/// The caller has already attached the live watch. Recognition becomes healthy
+/// only after the startup check, while readers can still query the saved index.
+pub(super) fn load_log_index_after_watch(
+    shared: &Shared,
+    index: &mut crate::log_index::Index,
+    association: &mut Association,
+    roots: &[std::path::PathBuf],
+    verify_startup: bool,
+) -> io::Result<()> {
+    index.bootstrap()?;
+    Association::apply_removals(shared, index)?;
+    if verify_startup && !roots.is_empty() {
+        // FSEvents can finish replay without reporting writes made while the host was down.
+        let mut scopes = Vec::new();
+        for root in roots {
+            fibo_platform::file_watch::add_scope(&mut scopes, root, roots);
+        }
+        if let Some(error) =
+            recover_logs(shared, index, association, &scopes, LogRecovery::Startup)?
+        {
+            return Err(error);
+        }
+    } else {
+        association.apply(shared, index, &index.cached()?)?;
+        publish_recognition(shared, index, RecognitionPhase::Healthy, "识别正常", &[])?;
+    }
+    Ok(())
+}
+
 pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::Index) {
     watch_registries(&shared, &index.roots);
     thread::spawn(move || {
         // Any error restarts the subscription from the durable checkpoint, like a daemon
         // restart would; `initialize` clears the stored error once it is running again.
         let mut retry = SUBSCRIPTION_RETRY_MIN;
+        let mut first_subscription = true;
         loop {
             let started = Instant::now();
             let result = (|| -> io::Result<()> {
                 if let Some(roots) = lock(&shared)?.new_roots.take() {
                     index.roots = roots;
                 }
-                let mut checkpoint = index.initialize()?;
+                let (mut checkpoint, existing_index) = index.initialize_subscription()?;
                 let roots = index
                     .roots
                     .iter()
@@ -490,11 +535,15 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                     .collect::<Vec<_>>();
                 let mut watch = fibo_platform::file_watch::Watch::start(&roots, checkpoint)?;
                 lock(&shared)?.log_events = Some(watch.notifier());
-                index.bootstrap()?;
-                Association::apply_removals(&shared, &index)?;
-                publish_recognition(&shared, &index, RecognitionPhase::Healthy, "识别正常", &[])?;
                 let mut association = Association::default();
-                association.apply(&shared, &index, &index.cached()?)?;
+                load_log_index_after_watch(
+                    &shared,
+                    &mut index,
+                    &mut association,
+                    &roots,
+                    cfg!(target_os = "macos") && first_subscription && existing_index,
+                )?;
+                first_subscription = false;
                 // A probe only follows new logs and panes. A host that just took over has
                 // to find the processes of the conversations it inherited, too: a quiet
                 // Agent sends no hook that would tell it.
@@ -562,7 +611,13 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                         lock(&shared)?.log_events = Some(watch.notifier());
                     }
                     if !scopes.is_empty() {
-                        let repaired = recover_logs(&shared, &mut index, &mut association, &scopes);
+                        let repaired = recover_logs(
+                            &shared,
+                            &mut index,
+                            &mut association,
+                            &scopes,
+                            LogRecovery::EventGap,
+                        );
                         Association::apply_removals(&shared, &index)?;
                         if let Err(error) = repaired {
                             index.fail(&error)?;
@@ -604,8 +659,13 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                     // Only a real event drives retries of an earlier incomplete subtree.
                     let pending = index.recovery_scopes()?;
                     if !pending.is_empty() {
-                        let repaired =
-                            recover_logs(&shared, &mut index, &mut association, &pending);
+                        let repaired = recover_logs(
+                            &shared,
+                            &mut index,
+                            &mut association,
+                            &pending,
+                            LogRecovery::EventGap,
+                        );
                         Association::apply_removals(&shared, &index)?;
                         if let Err(error) = repaired {
                             index.fail(&error)?;
