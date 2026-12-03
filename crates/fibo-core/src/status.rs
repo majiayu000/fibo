@@ -356,7 +356,8 @@ pub fn needs_you_word() -> &'static str {
 }
 
 /// Whether a session asks for you now: stopped and yours (`Status::needs_you`), in a Fibo terminal
-/// that is open in a tab (its process may have failed), not one you put off or closed
+/// that is open in a tab (its process may have failed) or run by its CLI in the background,
+/// not one you put off or closed
 /// (nor its todo), and not hidden
 /// as automation.
 /// The one place 要你处理 is counted: the window's chip and board, the menu bar, the
@@ -374,11 +375,15 @@ pub fn asks_for_you(w: &Workspace, s: &AgentSession, now: u64) -> bool {
         Some(c) => c.hidden_for(s).is_none(),
         None => s.current && s.binding.is_some(),
     };
-    s.managed()
-        // The terminal's conversation, in a tab: one whose process failed still asks.
+    // The terminal's conversation, in a tab (one whose process failed still asks), or one
+    // its CLI runs in the background, a click from a terminal.
+    ((s.managed()
         && s.current
+        && s.terminal
+            .as_ref()
+            .is_some_and(|t| w.terminal_tab(t).is_some()))
+        || w.background_job(s).is_some())
         && s.outcome.needs_review(now)
-        && s.terminal.as_ref().is_some_and(|t| w.terminal_tab(t).is_some())
         && shown()
         && !task_closed(w, s)
         && of(w, s, now).needs_you()
@@ -435,7 +440,7 @@ pub fn can_complete_review(w: &Workspace, s: &AgentSession, now: u64) -> bool {
 /// The session's state now. The only place that decides it.
 pub fn of(w: &Workspace, s: &AgentSession, now: u64) -> Status {
     let content = w.content.get(&s.id);
-    if live_terminal(w, s).is_some() {
+    if live_terminal(w, s).is_some() || w.background_job(s).is_some() {
         live(w, s, (content).map(std::sync::Arc::as_ref), now)
     } else {
         recorded(w, s, (content).map(std::sync::Arc::as_ref), now)
@@ -455,7 +460,7 @@ fn decided(w: &Workspace, s: &AgentSession, now: u64) -> Option<Status> {
     }
 }
 
-/// An agent in a Fibo terminal: what it is doing right now wins.
+/// An agent in a Fibo terminal or a live background job: what it is doing right now wins.
 fn live(w: &Workspace, s: &AgentSession, c: Option<&Content>, now: u64) -> Status {
     let background = c.and_then(|c| c.background).unwrap_or_default();
     let turn = c.map_or(Turn::Unknown, |c| c.turn);

@@ -10,6 +10,20 @@ impl Workbench {
         s: &AgentSession,
         g: Status,
     ) -> Option<RowDetail> {
+        let detail = self.own_detail(s, g);
+        if !self.in_background_only(s) {
+            return detail;
+        }
+        // Run by its CLI outside every terminal: a click attaches a new one to it.
+        let tag = t!("后台#sidebar");
+        Some(detail.map_or_else(|| RowDetail::Text(tag.into()), |d| d.prefix(tag)))
+    }
+    /// A conversation its CLI runs in the background with no Fibo terminal showing it.
+    pub(in crate::workbench) fn in_background_only(&self, s: &AgentSession) -> bool {
+        self.workspace.background_job(s).is_some()
+            && fibo_core::status::live_terminal(&self.workspace, s).is_none()
+    }
+    fn own_detail(&self, s: &AgentSession, g: Status) -> Option<RowDetail> {
         let first = |t: &str| {
             let line = fibo_core::content::plain_line(t);
             (!line.is_empty()).then(|| line.chars().take(T::TAB_TIP_REASON_CHARS).collect())

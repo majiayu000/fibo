@@ -32,6 +32,10 @@ pub struct Workspace {
     /// Terminal -> what the host started its Agent with, until it first runs a conversation.
     #[serde(default)]
     pub agent_starts: std::collections::HashMap<String, AgentStart>,
+    /// Conversations a CLI runs outside any terminal (Claude Code's daemon: `claude --bg`,
+    /// `/fork`). Only live ones: the host keeps it from what each CLI reports.
+    #[serde(default)]
+    pub background_jobs: Vec<BackgroundJob>,
     /// Spaces you put aside (先不管): everything in them stays and keeps running, and none
     /// of it asks for you until you take the space back.
     #[serde(default)]
@@ -309,6 +313,15 @@ impl AgentSession {
     }
 }
 
+/// A conversation its CLI runs outside any terminal, and the id that CLI's attach command
+/// takes (`AgentSpec::attach`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct BackgroundJob {
+    pub runtime: Agent,
+    pub cli_session_id: String,
+    pub id: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProcessState {
     Starting,
@@ -539,7 +552,19 @@ impl Workspace {
             .find(|s| s.current && s.terminal.as_deref() == Some(terminal))
     }
     /// The command that resumes a conversation with the flags its Agent was started with.
+    /// The id of the background job running `session` outside any terminal, if one is live.
+    pub fn background_job(&self, session: &AgentSession) -> Option<&str> {
+        (self.background_jobs.iter())
+            .find(|j| j.runtime == session.runtime && j.cli_session_id == session.cli_session_id)
+            .map(|j| j.id.as_str())
+    }
+    /// The command that shows `session` in a new terminal: attaching to its background job
+    /// while one runs it (resuming would fork a second copy), else resuming it.
     pub fn resume_command(&self, session: &AgentSession) -> String {
+        let attach = |job| session.runtime.attach_command(job);
+        if let Some(command) = self.background_job(session).and_then(attach) {
+            return command;
+        }
         let launch = self
             .agent_launch
             .get(&session.id)
@@ -573,6 +598,8 @@ mod task_names_tests;
 mod tests;
 mod workspace_edit;
 
+#[cfg(test)]
+mod background_job_tests;
 #[cfg(test)]
 mod identity_tests;
 #[cfg(test)]

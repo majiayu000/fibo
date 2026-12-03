@@ -150,7 +150,7 @@ impl FrameFacts {
             } else {
                 None
             };
-            let managed = s.managed();
+            let managed = s.managed() || w.background_job(s).is_some();
             let status = ((managed || space.is_some()) && s.outcome.needs_review(now))
                 .then(|| fibo_core::status::of(w, s, now));
             if let Some(space) = space {

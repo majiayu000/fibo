@@ -31,7 +31,7 @@ pub(super) enum RowDetail {
 }
 
 impl RowDetail {
-    fn prefix(mut self, prefix: &str) -> Self {
+    pub(super) fn prefix(mut self, prefix: &str) -> Self {
         let line = match &mut self {
             Self::Text(text) => text,
             Self::Background(background) => &mut background.line,
@@ -173,6 +173,7 @@ impl Workbench {
             Detail::Attention => {
                 (matches!(from.row_bucket(l), Bucket::Attention | Bucket::Running)
                     || l.1 == Status::Background
+                    || from.in_background_only(l.0)
                     || current)
                     .then(|| from.row_detail(l.0, l.1))
                     .flatten()

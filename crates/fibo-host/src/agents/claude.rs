@@ -409,6 +409,15 @@ impl Adapter for Claude {
             },
         })
     }
+    fn background_registry(&self, root: &Path) -> Option<PathBuf> {
+        Some(root.parent()?.join("sessions"))
+    }
+    fn background_jobs(
+        &self,
+        registry: &Path,
+    ) -> std::io::Result<Vec<(String, String, Option<u32>)>> {
+        super::claude_attach::jobs(registry)
+    }
     fn official(&self, due: &[&(AgentSession, Option<u32>)]) -> Option<OfficialAnswer> {
         Some(("claude agents --json", claude_status(due)))
     }
