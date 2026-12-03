@@ -24,6 +24,20 @@ impl Host {
     }
     /// With what `seed` puts under its runtime before it starts: a first walk finds it.
     pub fn start_over(seed: impl FnOnce(&Path)) -> Self {
+        let h = Self::start_empty(seed);
+        h.call(Request::Edit {
+            request: None,
+            edit: Edit::AddSpace(Space {
+                id: "s".into(),
+                name: "Tests".into(),
+                // Above no test's folders: a space lets a device read inside it.
+                cwd: "/usr".into(),
+            }),
+        })
+        .unwrap();
+        h
+    }
+    pub(super) fn start_empty(seed: impl FnOnce(&Path)) -> Self {
         let root = std::env::temp_dir().join(format!("kl-{}", uuid::Uuid::new_v4().simple()));
         fs::create_dir_all(&root).unwrap();
         fs::set_permissions(&root, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
@@ -50,18 +64,6 @@ impl Host {
             assert!(Instant::now() < until, "host never listened");
             std::thread::sleep(Duration::from_millis(20));
         }
-        let space = Edit::AddSpace(Space {
-            id: "s".into(),
-            name: "Tests".into(),
-            // Above no test's folders: `/tmp` would hold them where the system's temporary
-            // directory is `/tmp`, and a space's folder lets a device read what is inside.
-            cwd: "/usr".into(),
-        });
-        h.call(Request::Edit {
-            request: None,
-            edit: space,
-        })
-        .unwrap();
         h
     }
     pub fn socket(&self) -> PathBuf {
@@ -230,8 +232,16 @@ pub struct Remote {
 }
 impl Remote {
     pub fn open(h: &Host, role: Option<&str>, env: &[(&str, &Path)]) -> Self {
+        Self::open_at(&h.root, "phone-1", role, env)
+    }
+    pub(super) fn open_at(
+        runtime: &Path,
+        client: &str,
+        role: Option<&str>,
+        env: &[(&str, &Path)],
+    ) -> Self {
         let mut c = Command::new(env!("CARGO_BIN_EXE_fibo"));
-        c.args(["remote", "--stdio", "--runtime"]).arg(&h.root);
+        c.args(["remote", "--stdio", "--runtime"]).arg(runtime);
         if let Some(role) = role {
             c.args(["--role", role]);
         }
@@ -261,7 +271,9 @@ impl Remote {
             n: 0,
             hello: Value::Null,
         };
-        r.hello = r.ask(json!({ "op": "hello", "version": fibo_remote::protocol::VERSION, "client": "phone-1" }));
+        r.hello = r.ask(
+            json!({ "op": "hello", "version": fibo_remote::protocol::VERSION, "client": client }),
+        );
         assert!(r.hello["ok"].is_object(), "{}", r.hello);
         r
     }

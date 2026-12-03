@@ -134,21 +134,16 @@ pub(super) fn open(socket: &Path, request: &Value, client: Option<&str>) -> io::
                 .map(str::to_owned)
                 .or_else(fibo_platform::dirs::home_str)
                 .ok_or_else(|| io::Error::other(t!("那台电脑还没有空间")))?;
-            let folder = folder.trim_end_matches('/').to_owned();
-            let space = Space {
-                id: uuid::Uuid::new_v4().simple().to_string(),
-                name: (Path::new(&folder).file_name())
-                    .map_or_else(|| folder.clone(), |n| n.to_string_lossy().into_owned()),
-                cwd: folder,
-            };
+            // Another open can have picked the same first folder from an empty snapshot.
+            // Let the host match or create it while holding the workspace lock.
             match rpc(
                 socket,
-                &Request::Edit {
+                &Request::AddFolderSpace {
+                    path: folder,
                     request: None,
-                    edit: Edit::AddSpace(space.clone()),
                 },
             )? {
-                Reply::Workspace(_) => space,
+                Reply::Space(space) => space,
                 other => return Err(io::Error::other(format!("unexpected reply: {other:?}"))),
             }
         }
