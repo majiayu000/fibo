@@ -29,12 +29,16 @@ mod codex_rebind;
 mod common;
 #[path = "managed_session/events.rs"]
 mod events;
+#[path = "managed_session/handoff.rs"]
+mod handoff;
 #[path = "managed_session/handoff_store.rs"]
 mod handoff_store;
 #[path = "managed_session/hooks.rs"]
 mod hooks;
 #[path = "managed_session/lifecycle.rs"]
 mod lifecycle;
+#[path = "managed_session/outcome_recovery.rs"]
+mod outcome_recovery;
 #[path = "managed_session/ownership.rs"]
 mod ownership;
 #[path = "managed_session/phone.rs"]
@@ -55,6 +59,11 @@ mod remote;
 mod resources;
 #[path = "managed_session/restart_binding.rs"]
 mod restart_binding;
+#[cfg(target_os = "macos")]
+#[path = "managed_session/resume_recovery.rs"]
+mod resume_recovery;
+#[path = "managed_session/review_complete.rs"]
+mod review_complete;
 #[path = "managed_session/started.rs"]
 mod started;
 #[path = "managed_session/status.rs"]

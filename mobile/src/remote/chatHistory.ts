@@ -20,8 +20,11 @@ export async function readChatPage<T>(
 
 export function mergeChat<T extends HistoryMessage>(have: T[], got: T[], reset = false): T[] {
   if (reset) return got;
-  const key = (m: T) => `${m.at}|${m.role}|${m.text}`;
-  const seen = new Set(have.map(key));
-  const fresh = got.filter((m) => !seen.has(key(m)));
+  const seen = new Set(have.map(m => m.seq));
+  const fresh = got.filter(m => {
+    if (seen.has(m.seq)) return false;
+    seen.add(m.seq);
+    return true;
+  });
   return fresh.length ? [...have, ...fresh].sort((a, b) => a.seq - b.seq) : have;
 }

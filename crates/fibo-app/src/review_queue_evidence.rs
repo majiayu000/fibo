@@ -75,6 +75,31 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
                 .any(|row| row.starts_with(&format!("{title}|")) && row.contains(want))
         };
 
+        state!("board");
+        state!("start");
+        let s = key!("l");
+        check!("a delay form opens over the review queue", s.contains("defer_form=true") && s.contains("queue=6"), s);
+        let by_key = key!("cmd-shift-o");
+        key!("escape");
+
+        state!("board");
+        state!("start");
+        key!("l");
+        frame!();
+        let toggle = handle.update(cx, |v, _, _| v.visual_toggle_point()).unwrap();
+        cx.update_window(handle.into(), |_, w, a| {
+            native_click(w, a, toggle, gpui::MouseButton::Left)
+        })
+        .unwrap();
+        let by_click = state!("");
+        check!(
+            "the overview shortcut and button both leave the queue under the delay form",
+            [&by_key, &by_click].into_iter().all(|s| s.contains("overview=false")
+                && s.contains("queue=0") && s.contains("defer_form=true")),
+            format!("keyboard={by_key}; click={by_click}")
+        );
+        key!("escape");
+
         let s = state!("board");
         shot!("1-board");
         check!("the board offers 逐个验收", s.contains("button=true"), s);

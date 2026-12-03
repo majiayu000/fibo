@@ -27,13 +27,16 @@ while [ $# -gt 0 ]; do
     -L) forward="$2"; shift 2 ;;
     -o) shift 2 ;;
     -*) shift ;;
-    *) shift; break ;;
+    *) alias="$1"; shift; break ;;
   esac
 done
 if [ -n "$forward" ]; then
   ln -sf "${forward#*:}" "${forward%%:*}"
   # Named after this run's folder so the end of the script finds it (bin/ssh is in it).
   exec -a "fake-forward-$(dirname "$(dirname "$0")")" sleep 86400
+fi
+if [ "${MOORING_DELAYED_NAV_EVIDENCE:-}" = 1 ] && [ "${alias:-}" = "me@far" ]; then
+  sleep 3
 fi
 exec /bin/sh -c "$*"
 SH
@@ -87,6 +90,32 @@ def setup(sock, home, name, term, say):
 setup(R + '/far/workbench.sock', R + '/farhome', 'far-codex', 'far', '整理远程的验收清单')
 setup(R + '/rt/workbench.sock', R + '/home', 'here-codex', 'here', '整理本机的验收清单')
 PY
+if [ "${MOORING_QUIET_RESUME_EVIDENCE:-}" = 1 ]; then
+  python3 -I - "$R/home/.config/fibo/machines.json" <<'PYTHON'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+machines = json.loads(path.read_text())
+machines[0]['quiet'] = True
+path.write_text(json.dumps(machines))
+PYTHON
+  PATH=$R/bin:$PATH HOME=$R/home CLAUDE_CONFIG_DIR=$R/claude CODEX_HOME=$R/home/.codex MOORING_REMOTE_SIDEBAR_EVIDENCE=1 \
+    perl -e 'alarm 45; exec @ARGV' "$REPO/target/debug/fibo-app" --runtime "$R/rt" --visual-evidence "$R/shots" > "$R/resume.log" 2>&1
+  status=$?
+  cat "$R/resume.log"
+  kill "$FAR" "$HERE" 2>/dev/null
+  pkill -f "fake-forward-$R" 2>/dev/null
+  exit "$status"
+fi
+if [ "${MOORING_SEEN_VISIBILITY_EVIDENCE:-}" = 1 ] || [ "${MOORING_DELAYED_NAV_EVIDENCE:-}" = 1 ]; then
+  PATH=$R/bin:$PATH HOME=$R/home CLAUDE_CONFIG_DIR=$R/claude CODEX_HOME=$R/home/.codex MOORING_REMOTE_SIDEBAR_EVIDENCE=1 \
+    perl -e 'alarm 55; exec @ARGV' "$REPO/target/debug/fibo-app" --runtime "$R/rt" --visual-evidence "$R/shots" > "$R/seen.log" 2>&1
+  status=$?
+  cat "$R/seen.log"
+  kill "$FAR" "$HERE" 2>/dev/null
+  pkill -f "fake-forward-$R" 2>/dev/null
+  exit "$status"
+fi
 # About forty screenshots, each read back from the GPU: minutes on a busy machine.
 PATH=$R/bin:$PATH HOME=$R/home CLAUDE_CONFIG_DIR=$R/claude CODEX_HOME=$R/home/.codex MOORING_REMOTE_SIDEBAR_EVIDENCE=1 MOORING_FAR_PID=$FAR \
   perl -e 'alarm 600; exec @ARGV' $REPO/target/debug/fibo-app --runtime $R/rt --visual-evidence $R/shots > $R/app.log 2>&1

@@ -32,8 +32,6 @@ pub(super) struct OverviewState {
     pub(super) cleanup_review: bool,
     /// What was left of 逐个验收 when 继续 opened one of them: 接着验收 picks up there.
     pub(super) review_rest: Vec<String>,
-    /// Marked complete in 逐个验收: its terminal closes when the host has accepted the mark.
-    pub(super) review_closing: Option<String>,
     pub(super) show_running: bool,
     pub(super) show_review: bool,
     /// The overview's scroll, so a group's pill can bring that group into view.
@@ -66,6 +64,10 @@ pub(super) struct OverviewState {
     pub(super) toggle_at: Option<gpui::Bounds<gpui::Pixels>>,
 }
 impl Workbench {
+    pub(super) fn overview_active(&self) -> bool {
+        self.nav.overview || !self.overview.cleanup.is_empty()
+    }
+
     /// The title row's 鸟瞰: into the board, or out of it when `on`. As another machine's
     /// main area, the window's board, which holds every machine's sessions.
     pub(super) fn toggle_overview(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -79,6 +81,7 @@ impl Workbench {
     }
     /// Swaps the panes for the overview in the same window: top bar, sidebar and tabs stay.
     pub(super) fn show_overview(&mut self, cx: &mut Context<Self>) {
+        self.leave_host(cx);
         self.overview.closed_only = false;
         self.overview.welcome = false;
         self.overview.cleanup.clear();
@@ -91,11 +94,20 @@ impl Workbench {
     /// 逐个清理 over these sessions, in order.
     pub(super) fn start_cleanup(&mut self, queue: Vec<String>, cx: &mut Context<Self>) {
         self.overview.cleanup = queue;
-        self.overview.cleanup_index = 0;
+        self.overview.cleanup_index = cleanup::available_step(
+            &self.workspace,
+            &self.overview.cleanup,
+            0..self.overview.cleanup.len(),
+        )
+        .unwrap_or(self.overview.cleanup.len());
         self.overview.cleanup_results.clear();
         self.overview.cleanup_review = false;
-        self.overview.review_closing = None;
         self.overview.here = None;
+        if !self.overview.cleanup.is_empty() && !self.nav.overview && self.tasks.form.is_none() {
+            self.nav.overview = true;
+            self.nav.pending_focus = true;
+            self.sync_panes(cx);
+        }
         cx.notify();
     }
     /// Notes where the toggle is drawn so native evidence can press the real button.

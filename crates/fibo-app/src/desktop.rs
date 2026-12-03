@@ -407,10 +407,17 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
         let mut fresh = now();
         // The window's refreshes of the same host: one fetch serves both, and only what
         // changed since the last one comes over.
-        let feed = crate::host::feed::Feed::of(&socket);
+        let mut feed = crate::host::feed::Feed::of(&socket, None);
         let mut relinked = false;
         while let Some(status) = status_rx.next().await {
-            let lost = matches!(status, crate::connection::StatusLink::Lost(_));
+            use crate::connection::StatusLink;
+            let lost = matches!(status, StatusLink::Lost(_));
+            if let StatusLink::Status { instance, .. } = &status
+                && feed.instance() != Some(instance)
+            {
+                feed = crate::host::feed::Feed::of(&socket, Some(instance));
+                ready = false;
+            }
             let status: RecognitionStatus = crate::connection::StatusLink::into_status(status);
             link.phase = status.phase;
             relinked |= lost;

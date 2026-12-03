@@ -74,7 +74,8 @@ impl Workbench {
                     why: t!("样例：没有关联对话的终端").into(),
                 },
             );
-            self.store.set_recognition(recognition);
+            self.store
+                .set_recognition(recognition, self.workspace.revision);
         }
         self.facts.forget();
         self.sidebar.space_filter = Some(other);

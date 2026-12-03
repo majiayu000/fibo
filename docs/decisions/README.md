@@ -8,9 +8,16 @@
 
 | 日期 | 决定 | 状态 |
 |---|---|---|
+| 2026-12-03 | [手机开工回执由宿主随标签一起保存](2026-12-03-named-phone-open-receipt.md) | 采用 |
+| 2026-12-03 | [macOS 宿主启动校对已有日志索引](2026-12-03-macos-startup-log-reconciliation.md) | 采用 |
+| 2026-12-03 | [窗口层关闭时把键盘还给当前显示的工作台](2026-12-03-workbench-focus-owner.md) | 采用 |
+| 2026-12-03 | [手机新会话草稿的目标由宿主及配对共同确定](2026-12-03-new-session-draft-pairing.md) | 采用 |
+| 2026-12-03 | [手机按卡片所属对话和轮次读取审批详情](2026-12-03-phone-approval-read-scope.md) | 采用 |
 | 2026-12-02 | [深色文字也守对比度下限：secondary、muted 用浅色的份额，停着的圈 #64646C](2026-12-02-dark-text-contrast.md) | 采用，推翻「深色保留调过的值」的文字部分 |
 | 2026-12-02 | [Linux、Windows 检查也是必过项；没改到它们路径的 PR 报跳过](2026-12-02-platform-checks-required.md) | 采用，补充 11-06 main-requires-ci |
+| 2026-12-02 | [工作区库记录布局版本](2026-12-02-workspace-schema-version.md) | 采用 |
 | 2026-12-02 | [日志删了，它在库里的行全清；旧版留下的，host 启动时按同一条规则清](2026-12-02-forget-removed-logs.md) | 采用，做了 #663 两次留给 #607 的清扫 |
+| 2026-12-02 | [手机只能撤销自己写下的那次结局](2026-12-02-phone-outcome-undo.md) | 采用 |
 | 2026-11-28 | [手机 App 不再有指纹 / 面容验证](2026-11-28-phone-no-lock.md) | 采用，推翻同日的 phone-no-open-lock |
 | 2026-11-28 | [手机 App 打开时不再验证；锁只管批准命令](2026-11-28-phone-no-open-lock.md) | 被 [同日 phone-no-lock](2026-11-28-phone-no-lock.md) 推翻 |
 | 2026-11-27 | [手机输入框加麦克风，用系统自带的语音识别](2026-11-27-phone-dictation.md) | 采用，推翻 11-06「不做 App 内语音」 |

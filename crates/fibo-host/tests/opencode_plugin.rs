@@ -24,12 +24,17 @@ fn a_permission_prompt_is_a_wait_and_says_what_it_asks() {
     assert_eq!(seen.question(), Some("$ sleep 15; echo x"));
     // Not an approval: buttons that answer it press numbers this prompt does not have.
     assert_eq!(seen.approval(), None);
+    assert!(
+        seen.blocks_chat_input(),
+        "waiting input cannot become an approval"
+    );
     // An edit shows its diff above the buttons; the question is the file, not a diff line.
     let edit = "  ┃  △ Permission required\n  ┃    → Edit /tmp/a.txt\n  ┃\n  ┃  1 + hi\n  ┃\n\
                 ┃   Allow once   Allow always   Reject   ctrl+f fullscreen\n";
     assert_eq!(explain(rules(), edit).question(), Some("→ Edit /tmp/a.txt"));
     let working = "  ┃  Build · DeepSeek V4.1 Flash OpenCode Go · max\n   ⬝⬝⬝⬝⬝⬝⬝⬝  esc interrupt   tab agents  ctrl+p commands\n";
     assert_eq!(explain(rules(), working).question(), None);
+    assert!(!explain(rules(), working).blocks_chat_input());
     let scrolled = format!("{asking}{}", "output line\n".repeat(6));
     assert_eq!(
         explain(rules(), &scrolled).question(),

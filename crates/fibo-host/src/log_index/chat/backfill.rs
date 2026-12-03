@@ -150,6 +150,7 @@ impl Index {
     /// A log replaced since, or read from a new place, starts over from there.
     pub fn backfill(&self, runtime: Agent, cli_id: &str, path: &str) -> io::Result<Backfilled> {
         let _one = READING_BACK.lock().unwrap_or_else(|e| e.into_inner());
+        let generation = self.chat_generation(path)?;
         let Some(card) = self.card(path)?.filter(|c| c.partial_history) else {
             return Ok(Backfilled {
                 added: 0,
@@ -181,8 +182,8 @@ impl Index {
             let from = start.saturating_sub(SEGMENT);
             let (parser, first) = read_segment(&mut file, runtime, path, inode, from, start)?;
             let tx = self.db.unchecked_transaction().map_err(err)?;
-            // Deletion or replacement after this began invalidates these rows.
-            if indexed_inode(&tx, runtime, cli_id, path)? != Some(inode as i64) {
+            // A rebuilt log can keep its inode; its previous history still expired.
+            if !self.matches_backfill_source(runtime, cli_id, path, inode, &generation)? {
                 return Err(io::Error::other("这份日志已经变了，读不回更早的部分"));
             }
             save_records(&tx, path, &parser)?;
@@ -204,6 +205,21 @@ impl Index {
             added,
             done: start == 0,
         })
+    }
+
+    /// Both reads use the connection that holds the segment's transaction.
+    fn matches_backfill_source(
+        &self,
+        runtime: Agent,
+        cli_id: &str,
+        path: &str,
+        inode: u64,
+        generation: &str,
+    ) -> io::Result<bool> {
+        Ok(
+            indexed_inode(&self.db, runtime, cli_id, path)? == Some(inode as i64)
+                && self.chat_generation(path)? == generation,
+        )
     }
 }
 
@@ -344,6 +360,50 @@ mod tests {
             )
             .unwrap();
         assert_eq!(backfill, 0);
+    }
+
+    #[test]
+    fn rewriting_a_log_invalidates_its_completed_backfill() {
+        let mut l = log((0..1000).map(|n| said(n, 900)));
+        let key = l.key();
+        l.index.update_many([l.path.clone()], 1).unwrap();
+        assert!(l.from() > 0);
+        assert!(l.read_all() > 0);
+        assert_eq!(l.from(), 0);
+        let generation = l.index.chat_generation(&key).unwrap();
+        let inode = fibo_platform::fs::open_file_id(&File::open(&l.path).unwrap())
+            .unwrap()
+            .inode;
+        let original = fs::read_to_string(&l.path).unwrap();
+        let rewritten = original.replacen("第 0 句", "另 0 句", 1);
+        assert_eq!(original.len(), rewritten.len());
+        assert_ne!(original, rewritten);
+
+        std::thread::sleep(Duration::from_millis(10));
+        fs::write(&l.path, rewritten).unwrap();
+        l.index.update_many([l.path.clone()], 1).unwrap();
+        let new_generation = l.index.chat_generation(&key).unwrap();
+        assert_ne!(new_generation, generation);
+        assert_eq!(
+            indexed_inode(&l.index.db, Agent::Codex, "s1", &key).unwrap(),
+            Some(inode as i64),
+        );
+        assert!(!l
+            .index
+            .matches_backfill_source(Agent::Codex, "s1", &key, inode, &generation)
+            .unwrap());
+        assert!(l
+            .index
+            .matches_backfill_source(Agent::Codex, "s1", &key, inode, &new_generation)
+            .unwrap());
+        assert!(
+            l.from() > 0,
+            "the previous cursor must expire with its records"
+        );
+        assert!(l.read_all() > 0);
+        let history = trimmed(l.pages());
+        assert_eq!(history.first().map(String::as_str), Some("另 0 句"));
+        assert!(!history.iter().any(|text| text == "第 0 句"));
     }
 
     /// Every message once, in the log's order, on every page, across segments, however the

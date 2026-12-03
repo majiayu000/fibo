@@ -46,6 +46,19 @@ impl History {
     pub fn last(&self, session: &str) -> Option<&OutcomeChange> {
         self.index().last.get(session).map(|&i| &self.list[i])
     }
+    /// One-based position of the last decision, or zero before the first one.
+    pub(super) fn last_position(&self, session: &str) -> usize {
+        self.index()
+            .last
+            .get(session)
+            .map_or(0, |position| position + 1)
+    }
+    /// The current outcome came from expiring a reminder, and when it expired.
+    pub fn current_review(&self, session: &str) -> Option<u64> {
+        let index = self.index();
+        let last = index.last.get(session)?;
+        (index.last_review.get(session) == Some(last)).then(|| self.list[*last].at)
+    }
     /// When the conversation's put-off time last came.
     pub fn last_review(&self, session: &str) -> Option<u64> {
         self.index()

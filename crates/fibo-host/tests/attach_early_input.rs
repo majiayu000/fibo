@@ -59,10 +59,11 @@ fn input_and_resize_sent_before_the_first_screen_arrives_are_kept() {
     // Enough history that the first screen does not fit in the socket's buffer: the host
     // cannot finish sending it until this client reads, and this client does not.
     let (filled, size) = (root.join("filled"), root.join("size"));
+    // Publish the size only after stty has written it. Redirection opens the file first.
     let script = format!(
-        "yes 0123456789012345678901234567890123456789 | head -n 40000; : > '{}'; read _; stty size > '{}'; sleep 30",
-        filled.display(),
-        size.display(),
+        "yes 0123456789012345678901234567890123456789 | head -n 40000; : > '{filled}'; read _; stty size > '{size}.tmp' && mv '{size}.tmp' '{size}'; sleep 30",
+        filled = filled.display(),
+        size = size.display(),
     );
     rpc(
         &socket,
@@ -123,7 +124,6 @@ fn input_and_resize_sent_before_the_first_screen_arrives_are_kept() {
     .unwrap();
 
     wait_for(&size, "the input never reached the terminal");
-    std::thread::sleep(Duration::from_millis(100));
     assert_eq!(std::fs::read_to_string(&size).unwrap().trim(), "40 132");
     let _ = std::fs::remove_dir_all(&root);
 }

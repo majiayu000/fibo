@@ -14,6 +14,18 @@ pub enum Edit {
         session: Option<String>,
     },
     UpdateTask(Task),
+    /// Update the fields changed in the form based on the task it opened.
+    EditTask {
+        before: Box<Task>,
+        after: Task,
+    },
+    /// Attach or remove one exact record on a criterion that still exists.
+    TaskEvidence {
+        task: String,
+        criterion: String,
+        evidence: CriterionEvidence,
+        attach: bool,
+    },
     /// Progress written back on a todo. Never changes what the user wrote or its outcome.
     AddTaskNote {
         task: String,
@@ -100,6 +112,13 @@ pub enum Edit {
         /// another turn since. `Workspace::stamp` fills it. Scripts may leave it out.
         #[serde(default)]
         seen: Option<SeenSession>,
+    },
+    /// Finishes the seen review and closes its original live pane in one edit.
+    CompleteReview {
+        id: String,
+        seen: SeenSession,
+        version: String,
+        terminal: Option<String>,
     },
     AssignTask {
         id: String,

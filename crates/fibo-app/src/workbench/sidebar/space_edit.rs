@@ -30,7 +30,7 @@ impl Workbench {
             }
             crate::ui::field::FieldEvent::Cancel => {
                 this.layout.renaming_space = None;
-                this.nav.pending_focus = true;
+                this.restore_shown_focus(cx);
                 cx.notify();
             }
         });

@@ -26,6 +26,7 @@ content: they stay out of the repo.
 touched it for 10 minutes): its test terminals would otherwise wait in 要你处理 for good.
 """
 import datetime
+import fcntl
 import html
 import json
 import os
@@ -35,6 +36,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
+from functools import cache
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -60,7 +63,7 @@ PACKAGE = "dev.mooring.mobile"
 # i.e. inside the test session or on its card.
 GUARDED = ("允许", "拒绝", "停下", "发送", "发给它", "标为看过", "标记完成", "接着做", "开始",
            "排队", "先停下", "记下", "接着管", "已处理", "稍后提醒")
-NEVER = ("移除", "以后都允许", "换机器码", "重新扫码")
+NEVER = ("以后都允许", "换机器码", "重新扫码")
 
 
 def die(msg):
@@ -81,8 +84,13 @@ def fibo():
     return die("找不到 fibo 命令")
 
 
-def adb(*args, out=False):
-    serial = SERIAL or device()
+def adb(*args, out=False, serial=None):
+    if serial is None:
+        serial = state().get("device_serial")
+        if not serial:
+            die("这次记录没有绑定手机，新开一次走查才能操作手机")
+        if SERIAL and SERIAL != serial:
+            die(f"这次走查绑定 {serial}，ANDROID_SERIAL 指向 {SERIAL}")
     cmd = [ADB, "-s", serial, *args]
     if out:
         return subprocess.run(cmd, capture_output=True, check=True).stdout
@@ -91,8 +99,13 @@ def adb(*args, out=False):
 
 def device():
     lines = subprocess.run([ADB, "devices"], capture_output=True, text=True, check=True).stdout
-    real = [l.split()[0] for l in lines.splitlines()[1:]
-            if l.endswith("\tdevice") and not l.startswith("emulator-")]
+    rows = [line.split() for line in lines.splitlines()[1:]]
+    online = [row[0] for row in rows if len(row) >= 2 and row[1] == "device"]
+    if SERIAL:
+        if SERIAL not in online:
+            die(f"ANDROID_SERIAL 指向的 {SERIAL} 未连接或未授权")
+        return SERIAL
+    real = [serial for serial in online if not serial.startswith("emulator-")]
     if len(real) != 1:
         die(f"要正好一台真手机，现在是 {real}；用 ANDROID_SERIAL 指定")
     return real[0]
@@ -105,7 +118,10 @@ def checklist():
             for r in rows]
 
 
+@cache
 def run_dir():
+    # One command may check focus, read the screen and then tap. Keep all of them
+    # on the same record even if another command starts a new run meanwhile.
     if not CURRENT.exists():
         die("还没有开始，先 phone-walk.py start")
     return Path(CURRENT.read_text().strip())
@@ -116,17 +132,24 @@ def state():
     return json.loads(p.read_text()) if p.exists() else {}
 
 
-def save(s):
-    (run_dir() / "results.json").write_text(json.dumps(s, ensure_ascii=False, indent=1))
+def save(s, run=None):
+    ((run or run_dir()) / "results.json").write_text(json.dumps(s, ensure_ascii=False, indent=1))
+
+
+@contextmanager
+def admission():
+    # The walk marker is removed at teardown. Keep its guard on a stable inode.
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with LOCK.with_name(f"{LOCK.name}.guard").open("a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        yield
 
 
 def holder():
-    """Who else walks the phone now: (terminal, run dir), or None."""
+    """The fresh walk (terminal, run dir), including one with the same terminal label."""
     try:
         who, run = LOCK.read_text().split("\n")[:2]
     except (OSError, ValueError):
-        return None
-    if who == WHO:
         return None
     results = Path(run) / "results.json"
     touched = results.stat().st_mtime if results.exists() else LOCK.stat().st_mtime
@@ -144,38 +167,49 @@ def unfinished():
 
 
 def start():
-    # The phone first: on 2026-11-26 a start with no phone plugged in had already taken the lock
-    # and made the run's directory, and the next start had to clear them by hand.
-    if not SERIAL:
-        device()
-    other = holder()
-    if other and "--force" not in sys.argv:
-        die(f"终端 {other[0]} 正在走查这台手机（{other[1]}，{STALE_S // 60} 分钟内有动静）。"
-            "两个会话同时点同一台手机会互相打乱：等它走完，或确认它已停下再加 --force")
-    # 11-18 a walk stopped mid-way waiting for the user; its two test sessions sat in
-    # 要你处理 the next day, one of them at an approval. This run takes the phone over, so the
-    # stopped one cannot go on anyway.
-    left = unfinished()
-    if left:
-        print(f"上一次走查 {left} 没收尾，先替它收尾：")
-        teardown(left)
-    day = datetime.date.today().isoformat()
-    d, n = PAGES / f"{day}-phone-walk", 2
-    while d.exists():
-        d, n = PAGES / f"{day}-phone-walk-{n}", n + 1
-    d.mkdir(parents=True)
-    CURRENT.write_text(str(d))
-    LOCK.write_text(f"{WHO}\n{d}\n")
+    serial = device()
+    # The phone and its package must be ready before a new run can take over the lock.
+    try:
+        pkg = adb("shell", "dumpsys", "package", PACKAGE, out=True, serial=serial).decode()
+    except subprocess.CalledProcessError:
+        die(f"读取 {serial} 上的 Fibo 安装信息失败，请确认设备仍在线")
+    apk = re.search(r"lastUpdateTime=(.+)", pkg)
+    if not apk:
+        die(f"{serial} 上未读取到 Fibo 安装信息（{PACKAGE}）")
+    version_name = re.search(r"^\s*versionName=([^\r\n]+)", pkg, re.M)
+    version_code = re.search(r"^\s*versionCode=(\d+)\b", pkg, re.M)
     head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "origin/main"],
                           capture_output=True, text=True).stdout.strip()
-    pkg = adb("shell", "dumpsys", "package", PACKAGE, out=True).decode()
-    apk = re.search(r"lastUpdateTime=(.+)", pkg)
-    save({"started": time.strftime("%F %T"), "origin_main": head, "app": app_head(),
-          "apk_installed": apk.group(1).strip() if apk else "没装", "items": {}, "tests": []})
+    record = {"started": time.strftime("%F %T"), "origin_main": head, "app": app_head(),
+              "apk_installed": apk.group(1).strip(),
+              "apk_version_name": version_name.group(1).strip() if version_name else None,
+              "apk_version_code": version_code.group(1) if version_code else None,
+              "device_serial": serial, "items": {}, "tests": []}
+    with admission():
+        other = holder()
+        if other and "--force" not in sys.argv:
+            die(f"终端 {other[0]} 正在走查这台手机（{other[1]}，{STALE_S // 60} 分钟内有动静）。"
+                "两个会话同时点同一台手机会互相打乱：等它走完，或确认它已停下再加 --force")
+        # 11-18 a walk stopped mid-way waiting for the user; its two test sessions sat in
+        # 要你处理 the next day, one of them at an approval. This run takes the phone over, so the
+        # stopped one cannot go on anyway.
+        left = unfinished()
+        if left:
+            print(f"上一次走查 {left} 没收尾，先替它收尾：")
+            teardown(left)
+        day = datetime.date.today().isoformat()
+        d, n = PAGES / f"{day}-phone-walk", 2
+        while d.exists():
+            d, n = PAGES / f"{day}-phone-walk-{n}", n + 1
+        d.mkdir(parents=True)
+        save(record, d)
+        CURRENT.write_text(str(d))
+        LOCK.write_text(f"{WHO}\n{d}\n")
     print(d)
 
 
 def app_head():
+    # This is a local build receipt. It does not identify the desktop process under test.
     for p in (REPO.parent / "mooring/target/bundle-here/Fibo.app/Contents/Resources/receipt.json",
               REPO.parent / "mooring/target/bundle-here/Mooring.app/Contents/Resources/receipt.json",
               REPO.parent / "mooring/target/bundle-here/receipt.json"):
@@ -291,8 +325,6 @@ def need_front(what):
 
 def tap(text, contains=False):
     need_front(f"点「{text}」")
-    if any(w in text for w in NEVER):
-        die(f"「{text}」在永远不按的名单里")
     xml, found = nodes()
     hits = []
     for n in found:
@@ -302,9 +334,13 @@ def tap(text, contains=False):
             hits.append(n)
     if len(hits) != 1:
         die(f"「{text}」找到 {len(hits)} 个：{[h[0][:30] for h in hits]}")
-    if any(w in hits[0][0] for w in GUARDED) and MARKER not in xml:
-        die(f"屏幕上没有 {MARKER}，不按「{hits[0][0]}」：这里可能不是测试会话")
-    adb("shell", "input", "tap", str(hits[0][1]), str(hits[0][2]))
+    label, x, y = hits[0]
+    # The remove button has its own label. The offline-computer row only opens the list.
+    if label.strip().casefold() in ("移除", "remove") or any(w in label for w in NEVER):
+        die(f"「{label}」在永远不按的名单里")
+    if any(w in label for w in GUARDED) and MARKER not in xml:
+        die(f"屏幕上没有 {MARKER}，不按「{label}」：这里可能不是测试会话")
+    adb("shell", "input", "tap", str(x), str(y))
     time.sleep(1.5)
 
 
@@ -407,8 +443,12 @@ def report():
     count = {v: sum(1 for c in checklist() if s["items"].get(c["id"], {}).get("verdict", "没验") == v)
              for v in ("过", "不过", "跳过", "没验")}
     summary = " · ".join(f"{k} {v}" for k, v in count.items())
+    apk_version = s.get("apk_version_name") or "未记录"
+    if code := s.get("apk_version_code"):
+        apk_version += f"（构建 {code}）"
     head = (f'<h1>手机走查 {html.escape(s["started"])}</h1>'
-            f'<p>电脑 App {s["app"]} · origin/main {s["origin_main"]} · 手机包安装于 {html.escape(s["apk_installed"])}</p>'
+            f'<p>电脑本地打包回执 {html.escape(s["app"])}（运行版本待核） · origin/main {html.escape(s["origin_main"])}'
+            f' · 手机包版本 {html.escape(apk_version)} · 安装于 {html.escape(s["apk_installed"])}</p>'
             f'<p><b>{summary}</b> <button id="all">从第一张开始看 {len(shots)} 张图</button></p>')
     data = json.dumps(shots, ensure_ascii=False).replace("</", "<\\/")
     (d / "index.html").write_text(REPORT_HEAD + head + f'<table>{"".join(rows)}</table>'
@@ -557,6 +597,7 @@ def walk_terminal(t):
 
 
 def teardown(run=None):
+    # Start and the teardown command both hold admission() while calling this.
     if run:
         results = Path(run) / "results.json"
         if not results.exists():
@@ -564,8 +605,28 @@ def teardown(run=None):
         s = json.loads(results.read_text())
     else:
         results, s = run_dir() / "results.json", state()
+    removed = 0
+    photos = s.get("pushed", [])
+    serial = s.get("device_serial")
+    if photos and serial and (not SERIAL or SERIAL == serial):
+        for p in photos[:]:
+            try:
+                adb("shell", "rm", "-f", p, serial=serial)
+                # A scan of the missing file drops it from the gallery too.
+                adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+                    "-d", f"file://{p}", serial=serial)
+            except subprocess.CalledProcessError:
+                print(f"{serial} 上还有 {len(photos)} 张走查图待清理，连接原手机后可再次 teardown")
+                break
+            photos.remove(p)
+            removed += 1
+        save(s, results.parent)
+    elif photos and serial:
+        print(f"这次走查绑定 {serial}，保留 {len(photos)} 张走查图，请用原手机再次 teardown")
+    elif photos:
+        print(f"这次记录没有绑定手机，保留 {len(photos)} 张走查图，请在原手机手动清理")
     if s.get("torn_down"):
-        print(f"{results.parent} 已经收过尾（{s['torn_down']}）")
+        print(f"{results.parent} 已经收过尾（{s['torn_down']}），本次删了 {removed} 张测试图")
         return
     # setup-codex puts its session in the Claude one's dir: count that dir once.
     dirs = list(dict.fromkeys(os.path.realpath(t["dir"]) for t in s.get("tests", [])))
@@ -612,17 +673,12 @@ def teardown(run=None):
     # Plan mode writes the plan under ~/.claude/plans, named after the first words of the task.
     for plan in (Path.home() / ".claude/plans").glob(f"{MARKER}-*.md"):
         plan.unlink()
-    for p in s.get("pushed", []):
-        adb("shell", "rm", "-f", p)
-        # A scan of the missing file drops it from the gallery too.
-        adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
-            "-d", f"file://{p}")
     s["torn_down"] = f"{time.strftime('%F %T')} by {WHO}"
-    results.write_text(json.dumps(s, ensure_ascii=False, indent=1))
+    save(s, results.parent)
     lock = LOCK.read_text().split("\n")[:2] if LOCK.exists() else []
-    if lock and (lock[0] == WHO or (len(lock) > 1 and lock[1] == str(results.parent))):
+    if len(lock) > 1 and lock[1] and Path(lock[1]).resolve() == results.parent.resolve():
         LOCK.unlink()
-    print(f"关了 {len(closing)} 个测试终端，删了 {len(dirs) - len(keep_dirs)} 个测试目录和 {len(s.get('pushed', []))} 张测试图")
+    print(f"关了 {len(closing)} 个测试终端，删了 {len(dirs) - len(keep_dirs)} 个测试目录和 {removed} 张测试图")
 
 
 def main(argv):
@@ -668,9 +724,12 @@ def main(argv):
     elif cmd == "report":
         report()
     elif cmd == "teardown":
-        if rest and holder() and holder()[1] == rest[0]:
-            die(f"{rest[0]} 还有人在走（{STALE_S // 60} 分钟内有动静），等它自己收尾")
-        teardown(rest[0] if rest else None)
+        with admission():
+            run = (Path(rest[0]) if rest else run_dir()).resolve()
+            other = holder()
+            if other and other[0] != WHO and Path(other[1]).resolve() == run:
+                die(f"{run} 还有人在走（{STALE_S // 60} 分钟内有动静），等它自己收尾")
+            teardown(run)
     else:
         sys.exit(__doc__)
 

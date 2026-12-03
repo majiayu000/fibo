@@ -1,6 +1,7 @@
 //! Native control requests and the hook facts they carry.
 use super::*;
 use crate::model::Edit;
+use crate::scheme::{Scheme, TermColors};
 
 /// The few hook payload facts the status rules read. Prompt and reply text stay out.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +41,8 @@ pub enum Request {
     /// From a newer host: hand over every running terminal, then exit.
     Handoff,
     Workspace,
+    /// Stable identity of the runtime, for admitting an SSH forward.
+    MachineId,
     ClientLeft {
         at: u64,
     },
@@ -95,6 +98,18 @@ pub enum Request {
         request: Option<RequestId>,
         edit: Edit,
     },
+    /// A phone decision using an exact outcome version. Replays return its original version.
+    DecideOutcome {
+        edit: Edit,
+        version: String,
+        request: Option<RequestId>,
+    },
+    /// Makes this directory a space or uses the existing one. A named replay looks up
+    /// the original space by ID, including after it moves to another directory.
+    AddFolderSpace {
+        path: String,
+        request: Option<RequestId>,
+    },
     Launch {
         id: String,
         space: String,
@@ -104,14 +119,38 @@ pub enum Request {
         rows: u16,
         /// Hosts before it start every terminal dark.
         #[serde(default)]
-        scheme: crate::terminal::Scheme,
+        scheme: Scheme,
         /// A user's theme; hosts before it read `scheme`, the nearest built-in.
         #[serde(default)]
-        colors: Option<crate::terminal::TermColors>,
+        colors: Option<TermColors>,
         /// The Agent `argv` starts and with what: kept as evidence of the conversation it
         /// runs (`Workspace::agent_starts`). Hosts before it ignore it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         start: Option<crate::model::AgentStart>,
+    },
+    /// Starts a terminal and places its tab in one host transaction. An older host rejects
+    /// the whole request before starting a shell.
+    LaunchTab {
+        launch: Box<Request>,
+        tab: crate::model::Tab,
+        /// An explicit request to start work on this to-do, checked before a new launch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task_to_start: Option<String>,
+    },
+    /// A named phone open. With no launch, returns its receipt or the workspace from
+    /// which to plan a first launch. The host rechecks the same receipt at the write.
+    RemoteOpen {
+        request: RequestId,
+        fingerprint: String,
+        launch: Option<Box<Request>>,
+    },
+    /// Starts ordinary work for a to-do beside an observed pane, in one host transaction.
+    LaunchTaskSplit {
+        launch: Box<Request>,
+        tab: String,
+        target: String,
+        axis: crate::layout::Axis,
+        task: String,
     },
     Attach {
         id: String,
@@ -138,10 +177,10 @@ pub enum Request {
         cell_height: u32,
     },
     /// The window switched between light and dark: repaint this terminal's defaults.
-    Scheme(crate::terminal::Scheme),
+    Scheme(Scheme),
     /// The same for a user's theme. Sent only to a host of this build: one before it
     /// would drop the connection on a request it cannot read.
-    Colors(crate::terminal::TermColors),
+    Colors(TermColors),
     /// Cmd+K: drop scrollback and the rows above the cursor (no-op in the alternate screen).
     ClearHistory,
     /// The request, its workspace reply as a `WorkspaceDelta` against the stamp given.
@@ -226,6 +265,11 @@ pub enum Request {
         id: String,
         rows: usize,
     },
+    /// Approval details from the conversation and turn that still own this terminal.
+    ReadApproval {
+        id: String,
+        target: ControlTarget,
+    },
     /// Which conversation an unbound Agent's screen shows, tied to it when beyond doubt:
     /// [`Reply::ScreenAssociated`].
     AssociateScreen {
@@ -255,6 +299,8 @@ pub enum Request {
     },
     /// A guarded chat message using the Agent's queue or steer key.
     SendTurn(TurnInput),
+    /// Pastes pictures, verifies the attachments and sends the message as one write.
+    SendPictures(PictureInput),
     /// A picture another computer's window was given for a terminal here (pasted or
     /// dropped), PNG, JPEG, GIF or WebP as base64: kept on this machine as a phone's is.
     /// Replies `Text`, its path here, for the window to paste. Hosts before it refuse it.
@@ -274,9 +320,10 @@ pub enum Request {
     /// `fibo run`: each time the Agent in `child` ends a turn (done, a question, an
     /// error), its last reply goes into `parent`'s Agent input, wrapped as
     /// `<fibo from=…>`, once that Agent is idle. Ends when either terminal exits.
-    ReportTo {
+    ReportToSession {
         child: String,
         parent: String,
+        parent_session: String,
     },
     /// The workbench's 允许一次 / 拒绝 on an approval the screen shows. The host reads
     /// the screen again and answers only while that same approval is still there.
@@ -291,6 +338,8 @@ pub enum Request {
         id: String,
         question: String,
     },
+    /// A remote answer with the prompt and scope checked after any saved receipt.
+    AnswerPrompt(ApprovalAnswer),
     /// Answers an Agent's 「trust this folder?」, read off the screen before and after the
     /// keys go out; refused when that prompt about `folder` is not what it shows.
     AnswerTrust {
@@ -308,19 +357,27 @@ pub enum Request {
     /// After [`Request::Interrupt`]: replies [`Reply::Interrupted`] once the state says the
     /// turn ended, with the Agent still there, and closes a command the turn left running.
     /// Refused if it does not end within seconds or the Agent left. A key sent is not a turn
-    /// stopped. Outside `Once`: its one lock would hold every other answer up meanwhile.
+    /// stopped. Outside `Once`: waiting must leave the terminal free for other input.
     AwaitInterrupt {
         id: String,
     },
+    /// An Agent action bound to what its client saw, including across its individual keys.
+    ControlAgent {
+        id: String,
+        target: ControlTarget,
+        action: AgentControl,
+    },
     Modes(crate::modes::ModeRequest),
     /// Typing, keys or an approval answer (`SendText`, `SendKeys`, `SendInput`,
-    /// `AnswerApproval`, `AnswerAlways`, `AnswerTrust`, `Interrupt`) run
+    /// `AnswerApproval`, `AnswerAlways`, `AnswerPrompt`, `AnswerTrust`, `Interrupt`) run
     /// at most once under `request`: a resend after a lost reply gets the first outcome
     /// back (a phone or another computer that reconnected). Edits name themselves.
     Once {
         request: RequestId,
         inner: Box<Request>,
     },
+    /// Confirms an existing successful receipt without running the named request again.
+    ConfirmApplied(RequestId),
     /// Named keys (`enter`, `esc`, `up`, `ctrl-c`, a single character…) typed into a
     /// terminal in order, beside whoever is typing there; arrows follow the program's
     /// cursor-key mode. For clients with no keyboard of their own, such as a phone.
@@ -367,5 +424,40 @@ pub enum Request {
         change: RemoteChange,
     },
     /// From `fibo remote --relay`: who is on now; the host passes it to the app.
-    RemoteReport(RemoteLive),
+    RemoteReport {
+        /// The reporting child supplies this on every snapshot.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        worker: Option<String>,
+        #[serde(flatten)]
+        live: RemoteLive,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_worker_report_keeps_the_native_shape_of_an_old_report() {
+        let live = RemoteLive {
+            state: RemoteState::Connected,
+            ..Default::default()
+        };
+        let legacy = serde_json::json!({ "RemoteReport": live });
+        let decoded: Request = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(matches!(
+            decoded,
+            Request::RemoteReport { worker: None, .. }
+        ));
+        assert_eq!(serde_json::to_value(decoded).unwrap(), legacy);
+
+        let named = Request::RemoteReport {
+            worker: Some("worker-id".to_owned()),
+            live: live.clone(),
+        };
+        let named = serde_json::to_value(named).unwrap();
+        assert_eq!(named["RemoteReport"]["worker"], "worker-id");
+        let older: RemoteLive = serde_json::from_value(named["RemoteReport"].clone()).unwrap();
+        assert_eq!(older, live);
+    }
 }

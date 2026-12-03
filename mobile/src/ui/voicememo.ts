@@ -100,6 +100,7 @@ export function useVoiceMemo(
     const askedAt = Date.now();
     lastRead.current = askedAt;
     const b = await new File(uri).bytes();
+    if (mine !== turn.current) return;
     const ends = frameEnds(b, pieceFrom.current);
     const end = ends.at(-1);
     if (!end) return;
@@ -147,8 +148,8 @@ export function useVoiceMemo(
     if (!transcribe) return;
     const mine = ++turn.current;
     const got = await requestRecordingPermissionsAsync().catch(() => null);
-    if (!got?.granted) return onError?.(tr('没有麦克风权限，到系统设置里给 Fibo 打开'));
     if (mine !== turn.current) return;
+    if (!got?.granted) return onError?.(tr('没有麦克风权限，到系统设置里给 Fibo 打开'));
     ended.current = null;
     try {
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
@@ -171,7 +172,7 @@ export function useVoiceMemo(
         tick.current = setInterval(() => listen(mine), LISTEN_MS);
       }
     } catch (e) {
-      onError?.(tr('录不了音：{why}', { why: (e as Error).message }));
+      if (mine === turn.current) onError?.(tr('录不了音：{why}', { why: (e as Error).message }));
     }
   }
 
@@ -200,8 +201,11 @@ export function useVoiceMemo(
       if (!uri || mine !== turn.current) return null;
       const file = new File(uri);
       let said = kept.current;
-      if (Platform.OS !== 'android') said = (await read(await file.base64())).trim();
-      else if (voiced.current) {
+      if (Platform.OS !== 'android') {
+        const audio = await file.base64();
+        if (mine !== turn.current) return null;
+        said = (await read(audio)).trim();
+      } else if (voiced.current) {
         await readPiece(mine, true);
         said = kept.current;
       } else if (!heardAny.current) said = '';

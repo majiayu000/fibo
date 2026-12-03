@@ -26,7 +26,6 @@ mod diff_summary;
 mod dirs;
 mod file;
 mod held;
-mod image_wait;
 mod images;
 mod list;
 mod modes;
@@ -64,6 +63,8 @@ pub(crate) struct Access {
     pub(crate) role: Role,
     /// `(id, name)` of a paired device.
     pub(crate) device: Option<(String, String)>,
+    /// The configured relay on which the worker admitted this phone.
+    pub(crate) relay: Option<String>,
     /// Where acting ops are logged.
     pub(crate) log: Option<PathBuf>,
     /// Told what the client watches and does, for the app to show who is on.
@@ -83,6 +84,7 @@ impl Access {
         Self {
             role: Role::Full,
             device: None,
+            relay: None,
             log: None,
             observer: None,
         }
@@ -185,10 +187,9 @@ pub fn serve(
             for (id, request, client) in jobs {
                 let op = request["op"].as_str().unwrap_or_default();
                 let result = match op {
-                    "cards" => {
-                        full_list(&socket).map(|full| listed.reply(full, request["since"].as_u64()))
-                    }
-                    _ => unary(&socket, &request, client.as_deref(), access.role),
+                    "cards" => full_list(&socket, access.role)
+                        .map(|full| listed.reply(full, request["since"].as_u64())),
+                    _ => unary(&socket, &request, client.as_deref(), &access),
                 };
                 if devices::acts(op) {
                     access.record(op, &request, &result);
@@ -210,6 +211,7 @@ pub fn serve(
         })
     };
     let mut greeted = false;
+    let mut relay_migration = None;
     // What `hello` named this client, for the ids its writes carry.
     let mut client: Option<String> = None;
     let mut line = Vec::new();
@@ -248,6 +250,7 @@ pub fn serve(
         match op {
             "hello" => {
                 greeted = false;
+                relay_migration = None;
                 if request["version"].as_u64() != Some(u64::from(rp::VERSION)) {
                     fail(t!("手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本").into());
                     continue;
@@ -255,9 +258,10 @@ pub fn serve(
                 client = (request["client"].as_str())
                     .filter(|c| !c.is_empty())
                     .map(str::to_owned);
-                match hello(socket, access.role) {
+                match hello(socket, &access) {
                     Ok(ok) => {
                         greeted = true;
+                        relay_migration = ok.relay_migration.clone();
                         let _ = out.send(json!({ "id": id, "ok": ok }));
                     }
                     Err(e) => fail(t!("记不住本机标识：{e}", e)),
@@ -276,6 +280,32 @@ pub fn serve(
             }
             "ping" => {
                 let _ = out.send(json!({ "id": id, "ok": {} }));
+            }
+            "relaylearned" => {
+                let learned = request["migration"].as_str();
+                let (Some((device, _)), Some(relay), Some(migration)) = (
+                    &access.device,
+                    &access.relay,
+                    relay_migration.as_deref().filter(|m| Some(*m) == learned),
+                ) else {
+                    fail("no matching relay migration in this session".into());
+                    continue;
+                };
+                match rpc(
+                    socket,
+                    &Request::RemoteDevice {
+                        device: device.clone(),
+                        change: RemoteChange::RelayLearned {
+                            migration: migration.to_owned(),
+                            relay: relay.clone(),
+                        },
+                    },
+                ) {
+                    Ok(_) => {
+                        let _ = out.send(json!({ "id": id, "ok": {} }));
+                    }
+                    Err(e) => fail(e.to_string()),
+                }
             }
             // Reads logs for up to seconds: beside the requests, not ahead of an answer.
             "usage" => {
@@ -347,8 +377,14 @@ pub fn serve(
 }
 
 pub(crate) use fibo_host::devices::machine;
-fn hello(socket: &Path, role: Role) -> io::Result<Value> {
-    Ok(json!(rp::Hello {
+fn hello(socket: &Path, access: &Access) -> io::Result<rp::Hello> {
+    let role = access.role;
+    let config = fibo_host::remote_config(socket.parent().unwrap_or(Path::new(".")));
+    let relays = config.advertised_relays();
+    let relay_migration = config
+        .migration
+        .filter(|_| access.device.is_some() && !relays.is_empty());
+    Ok(rp::Hello {
         version: rp::VERSION,
         machine: machine(socket)?,
         ops: OPS
@@ -364,18 +400,12 @@ fn hello(socket: &Path, role: Role) -> io::Result<Value> {
             } else {
                 "linux"
             }
-            .into()
+            .into(),
         ),
         app_version: Some(env!("CARGO_PKG_VERSION").into()),
-        relays: relays(socket),
-    }))
-}
-
-/// The relays phones may dial this machine through, as the host's setting names them.
-fn relays(socket: &Path) -> Vec<String> {
-    let c = fibo_host::remote_config(socket.parent().unwrap_or(Path::new(".")));
-    let all = std::iter::once(c.relay).chain(c.also.into_iter().map(|a| a.relay));
-    all.filter(|r| c.enabled && !r.is_empty()).collect()
+        relays,
+        relay_migration,
+    })
 }
 
 /// A write its client named: it runs once however often it comes (`Request::Once`).
@@ -422,7 +452,7 @@ fn follow_plugins(revision: u64) {
     }
 }
 /// The whole of `list`, read from the host.
-fn full_list(socket: &Path) -> io::Result<Value> {
+fn full_list(socket: &Path, role: Role) -> io::Result<Value> {
     let w = held::workspace(socket)?;
     // Which terminals run an Agent no conversation is tied to; without it they still
     // list, as shells.
@@ -434,12 +464,18 @@ fn full_list(socket: &Path) -> io::Result<Value> {
         }
         _ => Default::default(),
     };
-    list::list(&w, &seen, socket)
+    list::list(&w, &seen, socket, role)
 }
-fn unary(socket: &Path, request: &Value, client: Option<&str>, role: Role) -> io::Result<Value> {
+fn unary(
+    socket: &Path,
+    request: &Value,
+    client: Option<&str>,
+    access: &Access,
+) -> io::Result<Value> {
+    let role = access.role;
     let terminal = || text(request, "terminal").map(str::to_owned);
     match request["op"].as_str().unwrap_or_default() {
-        "list" => full_list(socket),
+        "list" => full_list(socket, role),
         "read" => {
             let lines = request["lines"].as_u64().unwrap_or(50).clamp(1, 2000) as usize;
             match rpc(
@@ -457,26 +493,7 @@ fn unary(socket: &Path, request: &Value, client: Option<&str>, role: Role) -> io
                 other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
             }
         }
-        "send" => {
-            let session = match request.get("session") {
-                None => None,
-                Some(serde_json::Value::String(s)) => Some(s.clone()),
-                Some(_) => return Err(io::Error::other(t!("session 需要字符串"))),
-            };
-            let pictures = images::wanted(socket, request)?;
-            let how = turn_input::how(request)?;
-            images::paste(socket, request, client, &terminal()?, &session, &pictures)?;
-            if let Some(steer) = how {
-                return turn_input::send(socket, request, client, session, steer);
-            }
-            let send = Request::SendText {
-                session,
-                id: terminal()?,
-                text: text(request, "text")?.to_owned(),
-                submit: request["enter"].as_bool().unwrap_or(false),
-            };
-            ok_reply(rpc(socket, &named(client, request, send))?)
-        }
+        "send" => turn_input::send(socket, request, client),
         "keys" => {
             modes::not_cycling(socket, request)?;
             let keys = request["keys"]
@@ -503,26 +520,8 @@ fn unary(socket: &Path, request: &Value, client: Option<&str>, role: Role) -> io
             };
             ok_reply(rpc(socket, &named(client, request, input))?)
         }
-        "answer" => {
-            let (id, question) = (terminal()?, text(request, "question")?.to_owned());
-            asks::same_subject(socket, &id, request)?;
-            let allow = request["allow"].as_bool();
-            let answer = match request["always"].as_bool().unwrap_or(false) {
-                true if allow == Some(false) => {
-                    Err(io::Error::other(t!("always 只能和 allow: true 一起")))
-                }
-                true => Ok(Request::AnswerAlways { id, question }),
-                false => allow
-                    .map(|allow| Request::AnswerApproval {
-                        id,
-                        question,
-                        allow,
-                    })
-                    .ok_or_else(|| io::Error::other(t!("answer 需要 allow: true 或 false"))),
-            }?;
-            ok_reply(rpc(socket, &named(client, request, answer))?)
-        }
-        "ask" => asks::ask(socket, &terminal()?),
+        "answer" => asks::answer(socket, request, client, access.device.as_ref()),
+        "ask" => asks::ask(socket, &terminal()?, request),
         "modes" => modes::options(socket, request),
         "setmode" => modes::set(socket, request, client),
         "trust" => asks::trust(socket, request, client),
@@ -538,7 +537,7 @@ fn unary(socket: &Path, request: &Value, client: Option<&str>, role: Role) -> io
         "spacequiet" => writes::space_quiet(socket, request, client),
         "mkdir" => writes::mkdir(request),
         "stop" => writes::stop(socket, request, client),
-        "open" => writes::open(socket, request, client),
+        "open" => writes::open(socket, request, client, access),
         "end" => writes::end(socket, request, client),
         "outcome" => writes::outcome(socket, request, client),
         "todoadd" => todos::add(socket, request, client),

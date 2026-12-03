@@ -100,6 +100,29 @@ pub fn same_owner(a: &Path, b: &Path) -> std::io::Result<bool> {
     Ok(std::fs::metadata(a)?.uid() == std::fs::metadata(b)?.uid())
 }
 
+pub fn exchange(installed: &Path, staged: &Path) -> std::io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let installed = CString::new(installed.as_os_str().as_bytes())?;
+    let staged = CString::new(staged.as_os_str().as_bytes())?;
+    // SAFETY: both paths are NUL-terminated and live for the call.
+    let swapped = unsafe {
+        libc::renameatx_np(
+            libc::AT_FDCWD,
+            installed.as_ptr(),
+            libc::AT_FDCWD,
+            staged.as_ptr(),
+            libc::RENAME_SWAP,
+        )
+    };
+    if swapped == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 pub fn homebrew_prefixes() -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = std::env::var_os("HOMEBREW_PREFIX")
         .map(PathBuf::from)
@@ -120,4 +143,41 @@ pub fn install_after_exit(
     _: Vec<std::ffi::OsString>,
 ) -> std::io::Result<()> {
     Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+}
+
+#[cfg(test)]
+mod swap_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn swap_failure_leaves_the_app_and_success_leaves_the_old_bundle_in_staging() {
+        let fork = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("fibo-exchange-{}-{fork}", std::process::id()));
+        let staged = root.join("staging/Fibo.app");
+        let installed = root.join("Fibo.app");
+        fs::create_dir_all(&installed).unwrap();
+        fs::write(installed.join("version"), "old").unwrap();
+
+        assert!(exchange(&installed, &staged).is_err());
+        assert_eq!(
+            fs::read_to_string(installed.join("version")).unwrap(),
+            "old"
+        );
+
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("version"), "new").unwrap();
+        exchange(&installed, &staged).unwrap();
+        // This is also what the next launch sees if the updating process dies before cleanup.
+        assert_eq!(
+            fs::read_to_string(installed.join("version")).unwrap(),
+            "new"
+        );
+        assert_eq!(fs::read_to_string(staged.join("version")).unwrap(), "old");
+        fs::remove_dir_all(root).unwrap();
+    }
 }

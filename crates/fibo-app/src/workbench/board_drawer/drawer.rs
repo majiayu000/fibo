@@ -105,11 +105,7 @@ impl Workbench {
             _ => None,
         };
         if let Some((to, text)) = move_to {
-            let card = DraggedCard {
-                id: s.id.clone(),
-                title: self.session_title(s),
-                from: column,
-            };
+            let card = DraggedCard::local(self, s, self.session_title(s), column);
             actions = actions.child(
                 super::overview::quiet(button("drawer-move", text))
                     .on_click(cx.listener(move |this, _, _, cx| this.drop_card(&card, to, cx))),

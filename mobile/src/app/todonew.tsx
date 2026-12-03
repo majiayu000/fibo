@@ -1,11 +1,11 @@
 // 记一件待办: a title, your words if you want them kept, and the space it belongs to. It goes
 // on the computer's list as if written there; no Agent starts until you say 接着做.
-import { router } from 'expo-router';
-import { useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { oops } from '@/actions';
 import { tr } from '@/i18n';
-import { refresh, supports, useHub, write } from '@/remote/hub';
+import { getMachine, refresh, supports, useHub, write } from '@/remote/hub';
 import { Label, Nav, Wide, noOutline } from '@/ui/kit';
 import { KeyboardSafe, useBottomOverKeyboard } from '@/ui/keyboard';
 import { useTheme } from '@/ui/theme';
@@ -15,25 +15,49 @@ export default function TodoNew() {
   const bottom = useBottomOverKeyboard();
   const { machines } = useHub();
   const able = machines.filter((m) => supports(m, 'todoadd'));
-  const [machine, setMachine] = useState(able[0]?.id ?? '');
-  const m = able.find((x) => x.id === machine) ?? able[0];
+  const [target, setTarget] = useState<{ id: string; device: string }>();
+  const previous = machines.find((x) => x.id === target?.id);
+  const pairingChanged = previous && previous.link.device !== target?.device;
+  const m = target ? (pairingChanged ? undefined : previous) : able[0];
+  const writable = supports(m, 'todoadd');
+  const choices = m && !writable ? [m, ...able] : able;
   const spaces = Object.entries(m?.spaces ?? {}).sort((a, b) => a[1].localeCompare(b[1]));
   const [space, setSpace] = useState('');
-  const chosen = spaces.some(([id]) => id === space) ? space : (spaces[0]?.[0] ?? '');
+  const firstSpace = spaces[0]?.[0];
+  useEffect(() => {
+    if (!target && m) setTarget({ id: m.id, device: m.link.device });
+    if (!space && firstSpace && writable) setSpace(firstSpace);
+  }, [target, m, space, firstSpace, writable]);
+  const chosen = spaces.some(([id]) => id === space) ? space : '';
   const [title, setTitle] = useState('');
   const [said, setSaid] = useState('');
   const [busy, setBusy] = useState(false);
-  const ready = !!m && !!chosen && !!title.trim() && !busy;
+  const ready = writable && !!chosen && !!title.trim() && !busy;
+  const visit = useRef<symbol | null>(null);
+  useFocusEffect(useCallback(() => {
+    visit.current = Symbol();
+    return () => { visit.current = null; };
+  }, []));
+
+  function pickMachine(id: string, device: string) {
+    if (busy || (id === target?.id && device === target.device)) return;
+    setTarget({ id, device });
+    setSpace('');
+  }
 
   async function save() {
-    if (!m || !ready) return;
+    const started = visit.current;
+    if (!m || !ready || !started) return;
+    const device = m.link.device;
+    const current = () => visit.current === started && getMachine(m.id)?.link.device === device;
+    if (!current()) return;
     setBusy(true);
     try {
-      await write(m.id, 'todoadd', { title: title.trim(), said: said.trim(), space: chosen });
+      await write(m.id, 'todoadd', { title: title.trim(), said: said.trim(), space: chosen }, { device });
       await refresh(m.id);
-      router.back();
+      if (current()) router.back();
     } catch (e) {
-      oops((e as Error).message);
+      if (current()) oops((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -42,6 +66,7 @@ export default function TodoNew() {
   const chip = (key: string, label: string, on: boolean, onPress: () => void) => (
     <Pressable
       key={key}
+      disabled={busy}
       accessibilityRole="button"
       accessibilityState={{ selected: on }}
       onPress={onPress}
@@ -55,7 +80,12 @@ export default function TodoNew() {
     <KeyboardSafe style={{ backgroundColor: t.bg }}>
       <Nav close big title={tr('记一件待办')} sub={tr('记在电脑的待办里，要做时点「接着做」')} />
       <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 8, gap: 16, paddingBottom: 16 }} keyboardShouldPersistTaps="handled">
-        {!m && <Text style={{ fontSize: 14, color: t.dim }}>{tr('没有能记待办的电脑：电脑要在线、更新到新版本，这台手机要有完全控制权限。')}</Text>}
+        {!writable && <Text style={{ fontSize: 14, color: t.dim }}>{pairingChanged
+          ? tr('选中电脑的配对已更改，请重新选择。')
+          : target
+            ? tr('选中的电脑暂时不能记待办。等它恢复，或手动选另一台。')
+            : tr('没有能记待办的电脑：电脑要在线、更新到新版本，这台手机要有完全控制权限。')}</Text>}
+        {writable && space && !chosen && <Text style={{ fontSize: 14, color: t.dim }}>{tr('选中的空间已不可用，请重新选择。')}</Text>}
         <View style={s.field}>
           <Label>{tr('要做的事')}</Label>
           <TextInput
@@ -80,10 +110,10 @@ export default function TodoNew() {
             style={[s.input, { minHeight: 96, textAlignVertical: 'top', color: t.text, borderColor: t.line, backgroundColor: t.card }, noOutline]}
           />
         </View>
-        {able.length > 1 && (
+        {choices.length > 0 && (
           <View style={s.field}>
             <Label>{tr('电脑')}</Label>
-            <View style={s.chips}>{able.map((x) => chip(x.id, x.name || tr('电脑'), x.id === m?.id, () => setMachine(x.id)))}</View>
+            <View style={s.chips}>{choices.map((x) => chip(x.id, x.name || tr('电脑'), x.id === m?.id, () => pickMachine(x.id, x.link.device)))}</View>
           </View>
         )}
         {spaces.length > 0 && (

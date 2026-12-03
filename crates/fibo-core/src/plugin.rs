@@ -613,9 +613,12 @@ fn discover_with_switches(plugins: &Path, off: Option<&[String]>) -> Vec<Found> 
     dirs.sort();
     let mut found: Vec<Found> = Vec::new();
     for dir in dirs {
-        let mut result = read(&dir).map(|mut p| {
+        let mut result = read(&dir).and_then(|mut p| {
+            if crate::market::install_pending(plugins, &p.id) {
+                return Err(t!("上一次安装没完成，重启 Fibo 后再试").into());
+            }
             p.enabled = off.is_some_and(|off| !off.contains(&p.id));
-            p
+            Ok(p)
         });
         if let Ok(plugin) = &result
             && found

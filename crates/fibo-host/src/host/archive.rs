@@ -11,11 +11,12 @@ impl Host {
     /// markers in the same commit that advances the visible workspace.
     pub(super) fn archive_idle(&mut self) -> io::Result<()> {
         let now = fibo_core::content::now();
+        let closed = self.closed.keys().cloned().collect();
         let expired_shells = self
             .store
             .expired_shell_recovery(now.saturating_sub(retention::KEEP_FOR))?;
         let (sessions, terminals) =
-            retention::archivable(&self.workspace, now, &self.closed, &expired_shells);
+            retention::archivable(&self.workspace, now, &closed, &expired_shells);
         if sessions.is_empty() && terminals.is_empty() {
             return Ok(());
         }

@@ -224,6 +224,7 @@ impl Workbench {
             cached.state.clone()
         };
         let count = ids.len();
+        let lifted = self.lifted_id(cx).map(|id| id.into_owned());
         let entity = cx.entity();
         gpui::list(state, move |index, window, app| {
             let animate = window.is_window_active() && !fibo_core::effect::reduce_motion();
@@ -268,9 +269,7 @@ impl Workbench {
                 };
                 let gap = if index + 1 < count { CARD_GAP } else { 0. };
                 // The lifted card leaves its place empty, outlined, until it lands.
-                let hole = ids
-                    .get(index)
-                    .is_some_and(|id| this.lifted(cx).is_some_and(|l| &l.id == id));
+                let hole = lifted.as_deref() == Some(ids[index].as_str());
                 div()
                     .relative()
                     .pb(px(gap))

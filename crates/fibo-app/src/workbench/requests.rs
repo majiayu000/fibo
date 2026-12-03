@@ -37,14 +37,23 @@ impl Workbench {
         self.store.end_busy();
     }
     pub(super) fn request(&mut self, request: Request, cx: &mut Context<Self>) {
+        if let Request::Edit {
+            request: Some(id), ..
+        } = &request
+            && let Some(save) = self.tasks.quick_save.as_mut()
+            && &save.request == id
+        {
+            save.waiting = true;
+        }
         if self.store.busy() {
             self.store.hold(request);
             return;
         }
         self.begin_busy(Some(&request), cx);
+        let sent = self.store.instance().map(str::to_owned);
         let task = cx.background_spawn(self.store.deliver(request.clone()));
         cx.spawn(async move |this, cx| {
-            let settled = task.await;
+            let (instance, settled) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.end_busy();
                 let id = match &request {
@@ -52,22 +61,36 @@ impl Workbench {
                     _ => None,
                 };
                 let confirmed = matches!(settled, Settled::Confirmed(_));
+                let received_workspace =
+                    matches!(&settled, Settled::Confirmed(Reply::Workspace(_)));
+                let current = received_workspace
+                    && this
+                        .store
+                        .observe_receipt(sent.as_deref(), instance.as_deref());
                 let confirmed_revision = match &settled {
-                    Settled::Confirmed(Reply::Workspace(w)) => Some(w.revision),
+                    Settled::Confirmed(Reply::Workspace(w)) if current => Some(w.revision),
                     _ => None,
                 };
                 let resized = this.settle_resize(id.as_ref(), confirmed_revision);
-                let received_workspace =
-                    matches!(&settled, Settled::Confirmed(Reply::Workspace(_)));
+                let awaiting_save = this.settle_quick_save(
+                    id.as_ref(),
+                    confirmed,
+                    matches!(settled, Settled::Unknown { .. }),
+                    cx,
+                );
+                let start = if awaiting_save {
+                    None
+                } else {
+                    this.tasks.settle_start(id.as_ref(), current)
+                };
                 if let Some(words) = settled.words() {
-                    this.tasks.start_after_save = None;
                     this.error = Some(words);
                     if matches!(settled, Settled::Unknown { .. }) {
                         this.unsure = Some(request);
                     }
                 } else if let Settled::Confirmed(Reply::Workspace(w)) = settled {
-                    this.apply_workspace(w, cx);
-                    if let Some(task) = this.tasks.start_after_save.take() {
+                    this.apply_host_workspace(instance.as_deref(), w, cx);
+                    if let Some(task) = start {
                         this.launch(false, Some(task), cx);
                     }
                 }
@@ -141,8 +164,8 @@ impl Workbench {
         let (error, unsure) = (self.error.take(), self.unsure.take());
         if let Some(next) = self.store.next_queued() {
             self.request(next, cx);
-        } else if let Some((split, task, replace)) = self.store.next_launch() {
-            self.launch_in_slot(split, task, replace, cx);
+        } else if let Some(launch) = self.store.next_launch() {
+            self.launch_in_slot(launch, cx);
         }
         self.error = self.error.take().or(error);
         self.unsure = self.unsure.take().or(unsure);
@@ -155,19 +178,38 @@ impl Workbench {
     }
     /// `edit`, returning the id its receipt will carry.
     pub(super) fn edit_named(&mut self, mut edit: Edit, cx: &mut Context<Self>) -> RequestId {
-        if let Edit::SetOutcome {
-            id,
-            outcome: Outcome::Completed,
-            ..
-        } = &edit
-        {
-            self.offer_session_todos(&id.clone(), cx);
+        match &edit {
+            Edit::SetOutcome {
+                id,
+                outcome: Outcome::Completed,
+                ..
+            }
+            | Edit::CompleteReview { id, .. } => self.offer_session_todos(id, cx),
+            _ => {}
         }
         self.workspace.stamp(&mut edit);
         let id = RequestId::fresh();
         let request = Some(id.clone());
         self.request(Request::Edit { request, edit }, cx);
         id
+    }
+    pub(super) fn edit_maybe_start_task(
+        &mut self,
+        edit: Edit,
+        start: bool,
+        cx: &mut Context<Self>,
+    ) -> RequestId {
+        let task = match &edit {
+            Edit::AddTask(task) | Edit::EditTask { after: task, .. } if start => {
+                Some(task.id.clone())
+            }
+            _ => None,
+        };
+        let request = self.edit_named(edit, cx);
+        if let Some(task) = task {
+            self.tasks.start_after_save.insert(request.clone(), task);
+        }
+        request
     }
     /// The open form's save got its receipt: it closes once confirmed and stays, with
     /// what was typed, when refused or unknown.
@@ -184,8 +226,10 @@ impl Workbench {
         }
     }
     pub(super) fn close_form(&mut self) {
-        self.tasks.form = None;
-        self.tasks.editing_task = None;
+        if self.tasks.form.take().is_some() && !self.overview.cleanup.is_empty() {
+            self.nav.overview = true;
+            self.nav.pending_focus = true;
+        }
     }
     /// The last request's error; when its outcome is unknown, a button sends it again
     /// under the same id, which the host applies at most once.

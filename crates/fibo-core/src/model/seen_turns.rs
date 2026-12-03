@@ -5,10 +5,12 @@ use super::*;
 
 impl Workspace {
     /// Notes `turn` of `session` as looked at. Conversations no longer listed come off.
-    /// One gone meanwhile is left out quietly: a window sends this on its own, and a
-    /// refusal would show the user an error they did nothing for.
+    /// A removed session or a report for a turn that has moved on is ignored: windows
+    /// send this automatically and can report different turns out of order.
     pub(super) fn see_turn(&mut self, session: &str, turn: String) -> Result<(), String> {
-        if turn.is_empty() || !self.agent_sessions.iter().any(|s| s.id == session) {
+        if self.current_turn(session) != Some(turn.as_str())
+            || !self.agent_sessions.iter().any(|s| s.id == session)
+        {
             return Ok(());
         }
         let listed: std::collections::HashSet<&str> =
@@ -63,6 +65,25 @@ mod tests {
         w.content.insert(id.clone(), std::sync::Arc::new(c));
         assert!(!w.turn_seen(&id), "a new turn is not seen yet");
         assert_eq!(w.turn_to_report(&id), Some("t2"));
+    }
+
+    #[test]
+    fn a_delayed_report_cannot_replace_the_current_turn() {
+        let (mut w, id) = workspace();
+        let mut content = (*w.content[&id]).clone();
+        content.turn_key = "t2".into();
+        w.content.insert(id.clone(), std::sync::Arc::new(content));
+        let see = |turn: &str| Edit::SeeTurn {
+            session: id.clone(),
+            turn: turn.into(),
+        };
+
+        w.edit(see("t1")).unwrap();
+        assert!(w.seen_turns.is_empty());
+        w.edit(see("t2")).unwrap();
+        w.edit(see("t1")).unwrap();
+        assert!(w.turn_seen(&id));
+        assert_eq!(w.turn_to_report(&id), None);
     }
 
     #[test]

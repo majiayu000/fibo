@@ -340,7 +340,7 @@ fn pair(socket: &Path, relay: &str, alts: &[String], name: &str, role: Role) -> 
 }
 
 fn list_devices(socket: &Path) -> io::Result<()> {
-    let list = devices::load(socket);
+    let list = devices::load_for_update(socket)?;
     if list.is_empty() {
         println!(
             "{}",

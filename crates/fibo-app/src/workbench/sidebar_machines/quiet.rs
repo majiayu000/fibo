@@ -108,13 +108,17 @@ impl Workbench {
             return;
         };
         self.machines[index].view.lock().unwrap().spec.quiet = quiet;
+        self.refresh_remote_waiting();
+        // The first launch skips quiet machines. A resume requests the same reach pass
+        // as a newly added machine, which skips the ones already connected.
+        self.hosts.reach_again |= !quiet;
         self.sidebar.machine_menu = None;
         if quiet {
             // Its heading goes, and what was under it.
             if self.machine_space_of(index).is_some() {
                 self.sidebar.machine_space = None;
             }
-            self.cancel_machine_space(cx);
+            self.cancel_machine_space_for(&host, cx);
         }
         let name = machine_label(&host).to_owned();
         let rail = self.machine_layout() == Machines::Rail;

@@ -1,8 +1,60 @@
 //! Handles the launch request.
 use super::*;
 
+enum Placement {
+    Tab(fibo_core::model::Tab),
+    Split {
+        tab: String,
+        target: String,
+        axis: fibo_core::layout::Axis,
+    },
+}
+
 pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
-    match request {
+    let (request, open) = match request {
+        Request::RemoteOpen {
+            request,
+            fingerprint,
+            launch: None,
+        } => {
+            let host = lock(shared)?;
+            return Ok(repeat_open(&host, &request, &fingerprint)?
+                .unwrap_or_else(|| Reply::Workspace(host.snapshot())));
+        }
+        Request::RemoteOpen {
+            request,
+            fingerprint,
+            launch: Some(launch),
+        } if matches!(*launch, Request::LaunchTab { .. }) => {
+            (*launch, Some((request, fingerprint)))
+        }
+        Request::RemoteOpen { .. } => {
+            return Err(io::Error::other(
+                "remote open requires a launch tab request",
+            ));
+        }
+        request => (request, None),
+    };
+    let (launch, placement, task_to_start) = match request {
+        Request::LaunchTab {
+            launch,
+            tab,
+            task_to_start,
+        } => (*launch, Some(Placement::Tab(tab)), task_to_start),
+        Request::LaunchTaskSplit {
+            launch,
+            tab,
+            target,
+            axis,
+            task,
+        } => (
+            *launch,
+            Some(Placement::Split { tab, target, axis }),
+            Some(task),
+        ),
+        launch => (launch, None, None),
+    };
+    match launch {
         Request::Launch {
             id,
             space,
@@ -14,9 +66,33 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             colors,
             start,
         } => {
+            if let Some(Placement::Tab(tab)) = &placement {
+                let own_terminal = matches!(
+                    &tab.layout,
+                    Some(fibo_core::layout::Layout::Leaf(terminal)) if terminal == &id
+                );
+                if tab.space != space || !own_terminal {
+                    return Err(io::Error::other("launch tab must contain its new terminal"));
+                }
+            }
+            let placed = placement.is_some();
             let colors = colors.unwrap_or(scheme.colors());
             geometry(cols, rows)?;
             let mut host = lock(shared)?;
+            if let Some((request, fingerprint)) = &open {
+                if let Some(reply) = repeat_open(&host, request, fingerprint)? {
+                    return Ok(reply);
+                }
+            }
+            let applied =
+                open.as_ref()
+                    .map(|(request, fingerprint)| crate::store::AppliedRequest {
+                        id: request,
+                        space: None,
+                        outcome_version: None,
+                        opening: Some((fingerprint, &id)),
+                        closing: None,
+                    });
             // A folder that is gone here (another machine's window asked for it, and only
             // this host can look) starts in its space's folder, else home, as the window
             // does for its own host.
@@ -35,7 +111,37 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                         existing.error.as_deref().unwrap_or(t!("终端启动结果未知")),
                     ));
                 }
+                // Replays keep whichever tab now owns the terminal. An older launcher
+                // may have started this exact terminal before failing to place it.
+                let next = if placed && host.workspace.terminal_tab(&id).is_none() {
+                    // Only LaunchTab supported completing an older standalone launch.
+                    let Some(Placement::Tab(tab)) = placement else {
+                        return Err(io::Error::other(t!("画面不存在")));
+                    };
+                    if existing.state != ProcessState::Running || host.closed.contains_key(&id) {
+                        return Err(io::Error::other(t!("画面不存在")));
+                    }
+                    let mut next = host.workspace.clone();
+                    place_tab(&mut next, tab)?;
+                    Some(next)
+                } else {
+                    None
+                };
+                if let Some(applied) = applied {
+                    let next = next.unwrap_or_else(|| host.workspace.clone());
+                    host.commit_applying(next, Some(applied))?;
+                    return opened_tab(&host.workspace, &id);
+                }
+                if let Some(next) = next {
+                    host.commit(next)?;
+                }
                 return Ok(Reply::Workspace(host.snapshot()));
+            }
+            if let Some(task) = task_to_start.as_deref() {
+                check_task_start(&host.workspace, task)?;
+            }
+            if let Some(start) = &start {
+                check_resume(&host.workspace, start)?;
             }
             if id.is_empty()
                 || argv.is_empty()
@@ -65,7 +171,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             let mut next = host.workspace.clone();
             next.terminals.push(Terminal {
                 id: id.clone(),
-                space,
+                space: space.clone(),
                 argv: argv.clone(),
                 cwd: cwd.clone(),
                 pid: None,
@@ -78,12 +184,43 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 next.agent_starts
                     .insert(id.clone(), AgentStart { at, ..start });
             }
-            host.commit(next)?;
+            match placement {
+                Some(Placement::Tab(tab)) => place_tab(&mut next, tab)?,
+                Some(Placement::Split { tab, target, axis }) => {
+                    if !next
+                        .terminal_tab(&target)
+                        .is_some_and(|current| current.id == tab && current.space == space)
+                    {
+                        return Err(io::Error::other(t!("画面不存在")));
+                    }
+                    next.edit(Edit::SetPendingTask {
+                        terminal: id.clone(),
+                        task: task_to_start,
+                    })
+                    .map_err(io::Error::other)?;
+                    next.edit(Edit::SplitPane {
+                        target,
+                        terminal: id.clone(),
+                        axis,
+                        before: false,
+                        share: 5000,
+                        forced: true,
+                    })
+                    .map_err(io::Error::other)?;
+                    wake_space(&mut next, &space)?;
+                }
+                None => {
+                    host.commit(next)?;
+                    next = host.workspace.clone();
+                }
+            }
             let (mut child, master) =
                 match pty::spawn(&argv, Path::new(&cwd), cols, rows, &id, colors.colorfgbg()) {
                     Ok(result) => result,
                     Err(error) => {
-                        failed(&mut host, &id, &error)?;
+                        if !placed {
+                            failed(&mut host, &id, &error)?;
+                        }
                         return Err(error);
                     }
                 };
@@ -93,23 +230,24 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             {
                 Ok(started) => started,
                 Err(e) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    failed(&mut host, &id, &e)?;
+                    cancel_start(&mut child, &master);
+                    if !placed {
+                        failed(&mut host, &id, &e)?;
+                    }
                     return Err(e);
                 }
             };
             let pid = child.id();
-            let mut next = host.workspace.clone();
             let session = next.terminals.last_mut().unwrap();
             session.pid = Some(pid);
             session.state = ProcessState::Running;
-            if let Err(e) = host.commit(next) {
-                let _ = child.kill();
-                let _ = child.wait();
-                // The store just refused a write; the row is still worth trying to end.
-                if let Err(also) = failed(&mut host, &id, &e) {
-                    eprintln!("terminal {id}: could not record its failed start: {also}");
+            if let Err(e) = host.commit_applying(next, applied) {
+                cancel_start(&mut child, &master);
+                // Standalone launch already wrote its Starting row.
+                if !placed {
+                    if let Err(also) = failed(&mut host, &id, &e) {
+                        eprintln!("terminal {id}: could not record its failed start: {also}");
+                    }
                 }
                 return Err(e);
             }
@@ -118,6 +256,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 .agent_starts
                 .contains_key(&id)
                 .then(|| id.clone());
+            let opened = open.is_some().then(|| id.clone());
             run_live(
                 &mut host,
                 shared,
@@ -150,10 +289,126 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             if let Some(id) = started {
                 super::launch_probe::look_for_started(shared, &id);
             }
-            Ok(Reply::Workspace(host.snapshot()))
+            match opened {
+                Some(id) => opened_tab(&host.workspace, &id),
+                None => Ok(Reply::Workspace(host.snapshot())),
+            }
         }
-        _ => unreachable!("request routed by client::dispatch"),
+        _ => Err(io::Error::other("launch tab requires a launch request")),
     }
+}
+
+fn repeat_open(host: &Host, request: &RequestId, fingerprint: &str) -> io::Result<Option<Reply>> {
+    let Some((original, terminal)) = host.store.open_receipt(request)? else {
+        return Ok(None);
+    };
+    if original != fingerprint {
+        return Err(io::Error::other(
+            "launch ID was already used with different arguments",
+        ));
+    }
+    opened_tab(&host.workspace, &terminal).map(Some)
+}
+
+fn opened_tab(workspace: &Workspace, terminal: &str) -> io::Result<Reply> {
+    let tab = workspace
+        .terminal_tab(terminal)
+        .ok_or_else(|| io::Error::other(t!("画面不存在")))?;
+    Ok(Reply::RemoteOpened {
+        terminal: terminal.to_owned(),
+        tab: tab.id.clone(),
+        space: tab.space.clone(),
+    })
+}
+
+/// Both launch paths record the same start under the host lock. Once a terminal
+/// is associated, its running conversation takes over from that start record.
+fn check_task_start(w: &Workspace, id: &str) -> io::Result<()> {
+    use fibo_core::status::{live_terminal, task_state};
+
+    let task = w
+        .tasks
+        .iter()
+        .find(|t| t.id == id)
+        .ok_or_else(|| io::Error::other(t!("这个待办不在了")))?;
+    if task_state(w, task, fibo_core::time::now()).closed() {
+        return Err(io::Error::other(t!("这个待办已经收尾，没有启动新对话")));
+    }
+    let binding = w
+        .agent_sessions
+        .iter()
+        .any(|s| s.task.as_deref() == Some(id) && live_terminal(w, s).is_some());
+    let starting = w.agent_starts.keys().any(|terminal| {
+        w.terminal_task(terminal).is_some_and(|task| task.id == id)
+            && w.terminals.iter().any(|t| {
+                &t.id == terminal
+                    && matches!(t.state, ProcessState::Starting | ProcessState::Running)
+            })
+    });
+    if binding || starting {
+        return Err(io::Error::other(t!(
+            "这个待办已有对话在启动或运行，请刷新后打开它"
+        )));
+    }
+    Ok(())
+}
+
+fn check_resume(workspace: &Workspace, start: &AgentStart) -> io::Result<()> {
+    let Some(resume) = &start.resume else {
+        return Ok(());
+    };
+    let running = workspace.agent_sessions.iter().any(|session| {
+        session.runtime == start.agent
+            && &session.cli_session_id == resume
+            && fibo_core::status::live_terminal(workspace, session).is_some()
+    });
+    let starting = workspace.agent_starts.iter().any(|(id, other)| {
+        other.agent == start.agent
+            && other.resume.as_ref() == Some(resume)
+            && workspace.terminals.iter().any(|terminal| {
+                &terminal.id == id
+                    && matches!(
+                        terminal.state,
+                        ProcessState::Starting | ProcessState::Running
+                    )
+            })
+    });
+    if running || starting {
+        return Err(io::Error::other(t!(
+            "这段对话已在运行或正在恢复，请打开原来的画面"
+        )));
+    }
+    Ok(())
+}
+
+fn place_tab(next: &mut Workspace, tab: fibo_core::model::Tab) -> io::Result<()> {
+    // A tab opened from the phone is visible again. Keep the quiet bit in the same
+    // transaction so a refused launch cannot wake a space without opening anything.
+    wake_space(next, &tab.space)?;
+    next.edit(Edit::CreateTab { tab }).map_err(io::Error::other)
+}
+
+fn wake_space(next: &mut Workspace, space: &str) -> io::Result<()> {
+    if next.space_quiet(space) {
+        next.edit(Edit::SetSpaceQuiet {
+            id: space.to_owned(),
+            quiet: false,
+        })
+        .map_err(io::Error::other)?;
+    }
+    Ok(())
+}
+
+fn cancel_start(child: &mut term::Child, master: &term::Master) {
+    // The PTY can already have a foreground job distinct from its shell. Both groups
+    // still belong to this just-started terminal, and the child has not been reaped.
+    let shell = child.id() as i32;
+    if let Some(group) = master.foreground_group().filter(|group| *group != shell) {
+        let _ = fibo_platform::process::kill_group(group);
+    }
+    let _ = fibo_platform::process::kill_group(shell);
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// A start that went wrong after its row was written: the row says so, rather than staying

@@ -29,11 +29,7 @@ impl Workbench {
                 cx.notify();
             }))
             .on_drag(
-                super::board_drawer::DraggedCard {
-                    id: id.clone(),
-                    title: task.title.clone(),
-                    from: Column::Todo,
-                },
+                super::board_drawer::DraggedCard::todo(self, task),
                 super::board_drawer::lift_card(cx.entity().downgrade()),
             )
             .child(
@@ -250,11 +246,7 @@ impl Workbench {
                 cx.notify();
             }))
             .on_drag(
-                super::board_drawer::DraggedCard {
-                    id: session.id.clone(),
-                    title: title.clone(),
-                    from: column,
-                },
+                super::board_drawer::DraggedCard::local(self, session, title.clone(), column),
                 super::board_drawer::lift_card(cx.entity().downgrade()),
             )
             .child(

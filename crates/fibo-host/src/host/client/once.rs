@@ -5,32 +5,95 @@
 use super::*;
 use fibo_core::protocol::RequestId;
 
-/// One named act at a time, so a resend arriving while the first still runs waits for
-/// its outcome instead of acting beside it.
-static TURN: Mutex<()> = Mutex::new(());
+use fibo_core::modes::ModeRequest;
+use std::sync::Condvar;
+
+// A paste and its submit must stay together on one terminal. A resend must also wait
+// for its original, even if it arrives carrying a different terminal.
+static ACTIVE: Mutex<Vec<(RequestId, String)>> = Mutex::new(Vec::new());
+static RELEASED: Condvar = Condvar::new();
+
+struct NamedInput<'a>(&'a RequestId);
+
+impl<'a> NamedInput<'a> {
+    fn take(request: &'a RequestId, terminal: &str) -> Self {
+        let active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut active = RELEASED
+            .wait_while(active, |writes| {
+                writes.iter().any(|(r, t)| r == request || t == terminal)
+            })
+            .unwrap_or_else(|e| e.into_inner());
+        active.push((request.clone(), terminal.to_owned()));
+        Self(request)
+    }
+}
+
+impl Drop for NamedInput<'_> {
+    fn drop(&mut self) {
+        let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        active.retain(|(r, _)| r != self.0);
+        RELEASED.notify_all();
+    }
+}
+
+pub(super) fn confirm_applied(shared: &Shared, request: &RequestId) -> io::Result<Reply> {
+    // The screen can already reflect the keystroke while its first write is still settling.
+    let active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+    drop(
+        RELEASED
+            .wait_while(active, |writes| writes.iter().any(|(r, _)| r == request))
+            .unwrap_or_else(|e| e.into_inner()),
+    );
+    if matches!(lock(shared)?.store.settled(request)?, Some(Ok(()))) {
+        Ok(Reply::Ok)
+    } else {
+        Err(io::Error::other("no applied request"))
+    }
+}
 
 pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::Result<Reply> {
-    if !matches!(
-        inner,
-        Request::SendText { .. }
-            | Request::SendTurn(..)
-            | Request::SendKeys { .. }
-            | Request::SendInput { .. }
-            | Request::AnswerApproval { .. }
-            | Request::AnswerAlways { .. }
-            | Request::AnswerTrust { .. }
-            | Request::Interrupt { .. }
-            | Request::Modes(_)
-    ) {
-        return Err(io::Error::other(t!(
-            "只有打字、按键和回答审批能这样带请求 id；编辑用 Edit 自己的 request"
-        )));
+    let terminal = match &inner {
+        Request::SendText { id, .. }
+        | Request::SendKeys { id, .. }
+        | Request::SendInput { id, .. }
+        | Request::AnswerApproval { id, .. }
+        | Request::AnswerAlways { id, .. }
+        | Request::AnswerTrust { id, .. }
+        | Request::Interrupt { id }
+        | Request::Modes(ModeRequest::Options { id, .. } | ModeRequest::Set { id, .. })
+        | Request::ControlAgent {
+            id,
+            action: AgentControl::Interrupt | AgentControl::SendNow | AgentControl::SetMode { .. },
+            ..
+        } => id,
+        Request::AnswerPrompt(answer) => &answer.id,
+        Request::SendTurn(input) => &input.id,
+        Request::SendPictures(input) => &input.id,
+        _ => {
+            return Err(io::Error::other(t!(
+                "只有打字、按键和回答审批能这样带请求 id；编辑用 Edit 自己的 request"
+            )))
+        }
+    };
+    let _turn = NamedInput::take(&request, terminal);
+    {
+        let mut host = lock(shared)?;
+        if let Some(first) = host.store.settled(&request)? {
+            return first.map(|()| Reply::Ok).map_err(io::Error::other);
+        }
+        // The older bridge named each attachment separately. A handoff in the middle
+        // of such a send leaves an attachment receipt without the message's receipt.
+        if matches!(inner, Request::SendPictures(_)) {
+            let first_image = RequestId {
+                client: request.client.clone(),
+                id: format!("{}#image0", request.id),
+            };
+            if host.store.settled(&first_image)?.is_some() {
+                return Err(pictures::check_terminal(t!("旧版留下了附件输入记录")));
+            }
+        }
+        host.store.started(&request)?;
     }
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(first) = lock(shared)?.store.settled(&request)? {
-        return first.map(|()| Reply::Ok).map_err(io::Error::other);
-    }
-    lock(shared)?.store.started(&request)?;
     let result = dispatch(shared, inner);
     let mut host = lock(shared)?;
     match &result {
@@ -43,4 +106,73 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
         Err(e) => host.store.refused(&request, &e.to_string())?,
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    #[test]
+    fn a_saved_approval_receipt_precedes_live_prompt_checks() {
+        let (mut host, root) = crate::host::tests::fixture();
+        let receipt = RequestId {
+            client: "approval receipt fixture".into(),
+            id: "accepted".into(),
+        };
+        host.store.started(&receipt).unwrap();
+        host.store.applied(&receipt).unwrap();
+        host.store = Store::open(&root).unwrap().0;
+        let shared = Arc::new(Mutex::new(host));
+        let answer = Request::AnswerPrompt(ApprovalAnswer {
+            id: "no terminal in this fixture".into(),
+            target: Some(ControlTarget {
+                session: "fixture conversation".into(),
+                turn: String::new(),
+            }),
+            question: "Allow the edit?".into(),
+            subject: Some("README".into()),
+            detail: Some("A short update".into()),
+            allow: true,
+            ..Default::default()
+        });
+        assert!(matches!(once(&shared, receipt, answer), Ok(Reply::Ok)));
+        drop(shared);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn named_input_waits_for_its_terminal_or_its_receipt() {
+        let request = |id: &str| RequestId {
+            client: "once test".into(),
+            id: id.into(),
+        };
+        let first = request("first");
+        let held = NamedInput::take(&first, "once-test-a");
+        thread::scope(|scope| {
+            let (entered, steps) = channel();
+            for (kind, id, terminal) in [
+                ("same terminal", request("second"), "once-test-a"),
+                ("same receipt", first.clone(), "once-test-b"),
+                ("independent", request("third"), "once-test-c"),
+            ] {
+                let entered = entered.clone();
+                scope.spawn(move || {
+                    let _input = NamedInput::take(&id, terminal);
+                    entered.send(kind).unwrap();
+                });
+            }
+            let first_step = steps.recv_timeout(Duration::from_secs(3));
+            // Release before asserting so the test also terminates if all writes serialize.
+            drop(held);
+            assert_eq!(first_step.unwrap(), "independent");
+            let mut remaining = [
+                steps.recv_timeout(Duration::from_secs(3)).unwrap(),
+                steps.recv_timeout(Duration::from_secs(3)).unwrap(),
+            ];
+            remaining.sort();
+            assert_eq!(remaining, ["same receipt", "same terminal"]);
+        });
+    }
 }

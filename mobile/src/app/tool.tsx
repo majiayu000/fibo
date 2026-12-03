@@ -33,9 +33,13 @@ function Tab({ label, on, onPress, t }: { label: string; on: boolean; onPress: (
 }
 
 export default function ToolScreen() {
+  const { machine, session, call } = useLocalSearchParams<{ machine: string; session: string; call: string }>();
+  return <ToolCallDetail key={JSON.stringify([machine, session, call])} machine={machine} session={session} call={call} />;
+}
+
+function ToolCallDetail({ machine, session, call }: { machine: string; session: string; call: string }) {
   const t = useTheme();
   const bottom = useBottom();
-  const { machine, session, call } = useLocalSearchParams<{ machine: string; session: string; call: string }>();
   const { machines } = useHub();
   const m = machines.find((x) => x.id === machine);
   const online = m?.status === 'online';

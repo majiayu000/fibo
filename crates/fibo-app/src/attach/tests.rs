@@ -1,4 +1,5 @@
-use super::paths::{dir_name, machine_root};
+use super::paths::{dir_name, standalone_root};
+use super::supervisor::{accept_identity, probe_identity, ready, relay_argv};
 use super::*;
 
 #[test]
@@ -43,6 +44,221 @@ fn answer(id: &str) -> Answer {
         (id.into(), id.into()),
         None,
     )
+}
+
+#[test]
+fn a_restarted_ssh_child_only_admits_the_runtime_the_view_was_opened_for() {
+    let f = Forward::new(
+        Spec::new("same-alias".into()),
+        "/workbench.sock".into(),
+        false,
+    );
+    f.learn(Via::Ssh, answer("")).unwrap();
+    accept_identity(&f, Some("first-runtime".into()), false).unwrap();
+    accept_identity(&f, Some("first-runtime".into()), true).unwrap();
+    assert!(accept_identity(&f, Some("other-runtime".into()), true).is_err());
+    assert!(accept_identity(&f, None, true).is_err());
+    assert_eq!(f.info().as_ref().unwrap().machine.0, "first-runtime");
+}
+
+#[test]
+fn an_unproven_first_ssh_child_does_not_admit_a_replacement() {
+    let f = Forward::new(
+        Spec::new("same-alias".into()),
+        "/workbench.sock".into(),
+        false,
+    );
+    f.learn(Via::Ssh, answer("seen-in-discovery")).unwrap();
+    accept_identity(&f, None, false).unwrap();
+    assert!(f.info().as_ref().unwrap().machine.0.is_empty());
+    assert!(pinned_command(&f, &["hooks"]).is_err());
+    assert!(accept_identity(&f, Some("seen-in-discovery".into()), true).is_err());
+    assert!(accept_identity(&f, None, true).is_err());
+}
+
+fn identity_host<'scope, 'env: 'scope, const N: usize>(
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+    instance: &'static str,
+    exchanges: [(
+        fibo_core::protocol::Request,
+        Option<fibo_core::protocol::Reply>,
+    ); N],
+) -> local::Stream {
+    use fibo_core::protocol::{CONTROL, MAJOR, Reply, Request, receive, send};
+    let (client, mut host) = local::Stream::pair().unwrap();
+    scope.spawn(move || {
+        host.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        assert!(matches!(
+            receive::<Request>(&mut host).unwrap(),
+            Request::Hello { major: MAJOR }
+        ));
+        send(
+            &mut host,
+            CONTROL,
+            &Reply::Hello {
+                major: MAJOR,
+                instance: instance.into(),
+                build: Default::default(),
+            },
+        )
+        .unwrap();
+        if N == 0 {
+            // A different process must not receive even the read-only check.
+            let error = receive::<Request>(&mut host).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        }
+        for (request, reply) in exchanges {
+            assert_eq!(
+                std::mem::discriminant(&receive::<Request>(&mut host).unwrap()),
+                std::mem::discriminant(&request),
+            );
+            if let Some(reply) = reply {
+                send(&mut host, CONTROL, &reply).unwrap();
+            }
+        }
+    });
+    client
+}
+
+#[test]
+fn old_ssh_eof_requires_the_same_instance_and_a_real_reply_before_first_view() {
+    use fibo_core::protocol::{Reply, Request};
+    std::thread::scope(|scope| {
+        let first = || identity_host(scope, "old-process", [(Request::MachineId, None)]);
+        let status = || Some(Reply::Recognition(Default::default()));
+        assert_eq!(
+            probe_identity(first(), true, || Ok(identity_host(
+                scope,
+                "old-process",
+                [
+                    (Request::RecognitionStatus, status()),
+                    (Request::MachineId, None),
+                ],
+            )))
+            .unwrap(),
+            None
+        );
+        assert!(
+            probe_identity(first(), true, || Ok(identity_host(
+                scope,
+                "replacement",
+                []
+            )))
+            .is_err()
+        );
+        assert!(
+            probe_identity(first(), true, || Ok(identity_host(
+                scope,
+                "old-process",
+                [(Request::RecognitionStatus, Some(Reply::Ok))],
+            )))
+            .is_err()
+        );
+        assert!(
+            probe_identity(first(), true, || Ok(identity_host(
+                scope,
+                "old-process",
+                [(Request::RecognitionStatus, None)],
+            )))
+            .is_err()
+        );
+    });
+}
+
+#[test]
+fn old_ssh_eof_never_reconnects_for_an_open_or_two_way_forward() {
+    use fibo_core::protocol::Request;
+    std::thread::scope(|scope| {
+        let initial = identity_host(scope, "old-process", [(Request::MachineId, None)]);
+        assert!(probe_identity(initial, false, || panic!("no reconnect")).is_err());
+        let empty = identity_host(scope, "", [(Request::MachineId, None)]);
+        assert!(probe_identity(empty, true, || panic!("no instance")).is_err());
+    });
+    let both = Forward::new(
+        Spec::new("same-alias".into()),
+        "/workbench.sock".into(),
+        true,
+    );
+    assert!(accept_identity(&both, None, false).is_err());
+}
+
+#[test]
+fn explicit_machine_id_and_older_error_keep_their_existing_handling() {
+    use fibo_core::protocol::{Reply, Request};
+    std::thread::scope(|scope| {
+        let stable_id = "the-stable-machine-id";
+        let probe = |reply| {
+            let initial = identity_host(scope, "current-host", [(Request::MachineId, Some(reply))]);
+            probe_identity(initial, true, || panic!("explicit reply"))
+        };
+        assert_eq!(
+            probe(Reply::Text(stable_id.into())).unwrap(),
+            Some(stable_id.into())
+        );
+        assert_eq!(probe(Reply::Error("Unknown request".into())).unwrap(), None);
+
+        let initial = identity_host(scope, "current-host", [(Request::MachineId, None)]);
+        let actual = probe_identity(initial, true, || {
+            Ok(identity_host(
+                scope,
+                "current-host",
+                [
+                    (
+                        Request::RecognitionStatus,
+                        Some(Reply::Recognition(Default::default())),
+                    ),
+                    (Request::MachineId, Some(Reply::Text(stable_id.into()))),
+                ],
+            ))
+        })
+        .unwrap();
+        let f = Forward::new(
+            Spec::new("same-alias".into()),
+            "/workbench.sock".into(),
+            false,
+        );
+        f.learn(Via::Ssh, answer("different-machine")).unwrap();
+        assert_eq!(actual.as_deref(), Some(stable_id));
+        assert!(accept_identity(&f, actual, false).is_err());
+    });
+}
+
+#[test]
+#[cfg(unix)]
+fn the_same_remote_hook_command_checks_its_machine_before_writing() {
+    let dir = std::env::temp_dir().join(format!("fibo-hook-route-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let identity = dir.join("machine-id");
+    let marker = dir.join("called");
+    let mut spec = Spec::new("same-alias".into());
+    spec.path = Some("/bin/sh".into());
+    let f = Forward::new(spec, "/workbench.sock".into(), false);
+    let mut about = answer("right-machine");
+    about.0 = dir.join("workbench.sock").display().to_string();
+    f.learn(Via::Ssh, about).unwrap();
+    let run = |identity_text| {
+        std::fs::write(&identity, identity_text).unwrap();
+        let action = format!(
+            "touch {}",
+            fibo_platform::shell::quote_posix(&marker.to_string_lossy())
+        );
+        let script = pinned_command(&f, &["-c", &action]).unwrap();
+        Command::new("/bin/sh")
+            .args(["-c", &script])
+            .output()
+            .unwrap()
+    };
+    assert!(!run("replacement").status.success());
+    assert!(
+        !marker.exists(),
+        "the hook on the replacement was never called"
+    );
+    assert!(run("right-machine").status.success());
+    assert!(
+        marker.exists(),
+        "the original runtime can still run the hook"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -115,23 +331,101 @@ fn a_cancelled_discovery_does_not_bind_or_reuse_its_replacement() {
 fn embedded_and_standalone_socket_names_do_not_overlap() {
     let runtime = Path::new("/Users/someone-long/.local/share/mooring-workbench");
     let host = "alice@mac-mini.tailnet123.ts.net.example.internal";
-    let standalone = machine_root(runtime, host, None);
+    let standalone = standalone_root(runtime, host);
     assert_eq!(standalone, runtime.join("m").join(dir_name(host)));
-    let embedded = machine_root(runtime, host, Some(u32::MAX));
+    let generation = EmbeddedPath::default();
+    let embedded = generation.at(runtime, u32::MAX).unwrap();
     assert_ne!(standalone, embedded);
-    assert_ne!(embedded, machine_root(runtime, host, Some(u32::MAX - 1)));
+    assert_ne!(embedded, generation.at(runtime, u32::MAX - 1).unwrap());
     assert_ne!(
         embedded,
-        machine_root(runtime, "alice@another-host", Some(u32::MAX))
+        EmbeddedPath::default().at(runtime, u32::MAX).unwrap()
     );
     let runtime = PathBuf::from(format!("/{}/fibo-workbench", "x".repeat(54)));
     assert_eq!(runtime.as_os_str().len(), 70);
     for alias in ["x", "名", host] {
-        let old = machine_root(&runtime, alias, None).join("workbench.sock");
-        let new = machine_root(&runtime, alias, Some(u32::MAX)).join("workbench.sock");
+        let old = standalone_root(&runtime, alias).join("workbench.sock");
+        let new = generation
+            .at(&runtime, u32::MAX)
+            .unwrap()
+            .join("workbench.sock");
         assert!(new.as_os_str().len() <= old.as_os_str().len());
         assert!(new.as_os_str().len() < 104, "{}", new.display());
     }
+}
+
+#[test]
+fn a_write_waiting_for_its_receipt_cannot_reach_the_new_attachment() {
+    use crate::machines::Remote;
+    use fibo_core::delivery::{Settled, deliver};
+    use fibo_core::model::Edit;
+    use fibo_core::protocol::{CONTROL, MAJOR, Reply, Request, RequestId, receive, send};
+
+    let runtime = std::env::temp_dir().join(format!("fb-{}", std::process::id()));
+    let first = Remote::new(Spec::new("same-alias".into()));
+    let second = Remote::new(Spec::new("same-alias".into()));
+    let old = first.forward_path.at(&runtime, std::process::id()).unwrap();
+    let new = second
+        .forward_path
+        .at(&runtime, std::process::id())
+        .unwrap();
+    std::fs::create_dir_all(&old).unwrap();
+    let old_socket = old.join("workbench.sock");
+    let previous = local::Listener::bind(&old_socket).unwrap();
+    let new_socket = new.join("workbench.sock");
+
+    let server = std::thread::spawn({
+        let old_socket = old_socket.clone();
+        let new_socket = new_socket.clone();
+        move || {
+            let mut stream = previous.accept().unwrap();
+            assert!(matches!(
+                receive::<Request>(&mut stream).unwrap(),
+                Request::Hello { .. }
+            ));
+            send(
+                &mut stream,
+                CONTROL,
+                &Reply::Hello {
+                    major: MAJOR,
+                    instance: "first".into(),
+                    build: Default::default(),
+                },
+            )
+            .unwrap();
+            assert!(matches!(
+                receive::<Request>(&mut stream).unwrap(),
+                Request::Edit {
+                    request: Some(_),
+                    ..
+                }
+            ));
+            drop(previous);
+            paths::clear_embedded(&old_socket, false);
+            std::fs::create_dir_all(new).unwrap();
+            let replacement = local::Listener::bind(&new_socket).unwrap();
+            replacement.set_nonblocking(true).unwrap();
+            // The first machine read the write, but its reply was lost after replacement.
+            drop(stream);
+            replacement
+        }
+    });
+    let request = Request::Edit {
+        request: Some(RequestId::fresh()),
+        edit: Edit::CloseTab {
+            id: "t".into(),
+            expect: None,
+        },
+    };
+    let settled = deliver(&old_socket, &request, Duration::from_millis(400));
+    let replacement = server.join().unwrap();
+    assert!(
+        matches!(settled, Settled::Unknown { sent: true, error } if fibo_core::delivery::host_absent(&error))
+    );
+    assert!(matches!(replacement.accept(), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
+    drop(replacement);
+    paths::clear_embedded(&new_socket, false);
+    std::fs::remove_dir(runtime).unwrap();
 }
 
 #[test]

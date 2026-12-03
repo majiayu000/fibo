@@ -16,6 +16,7 @@ pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
                 let deadline = {
                     let mut host = lock(&shared)?;
                     let exit_writes = retry_terminal_exits(&mut host);
+                    let agent_exits = host.retry_agent_exits();
                     let now = fibo_core::content::now();
                     if host.workspace.outcomes_due(now) {
                         let mut next = host.workspace.clone();
@@ -33,7 +34,7 @@ pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
                         }
                         Some(child_dialogs_at)
                     };
-                    exit_writes?;
+                    exit_writes.and(agent_exits)?;
                     (outcome, check.into_iter().chain(outcome).min())
                 };
                 drop(shared);
@@ -73,7 +74,7 @@ pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
             if started.elapsed() > SUBSCRIPTION_RETRY_MAX {
                 retry = SUBSCRIPTION_RETRY_MIN;
             }
-            eprintln!("outcome or terminal exit write failed, retrying in {retry:?}: {e}");
+            eprintln!("outcome or process exit write failed, retrying in {retry:?}: {e}");
             thread::sleep(retry);
             retry = (retry * 2).min(SUBSCRIPTION_RETRY_MAX);
         }
@@ -86,8 +87,15 @@ struct Taken {
     live: Live,
     reader: term::Reader,
     replies: Arc<Mutex<Vec<u8>>>,
+    report: Option<ProgramReport>,
 }
-fn take_over(root: &Path) -> io::Result<(local::Stream, Vec<Taken>)> {
+struct Takeover {
+    stream: local::Stream,
+    terminals: Vec<Taken>,
+    closing: Vec<HandedClose>,
+    reports: Option<HandedReports>,
+}
+fn take_over(root: &Path) -> io::Result<Takeover> {
     let mut stream = local::Stream::connect(root.join("workbench.sock"))?;
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
     send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
@@ -97,8 +105,12 @@ fn take_over(root: &Path) -> io::Result<(local::Stream, Vec<Taken>)> {
     }
     send(&mut stream, CONTROL, &Request::Handoff)?;
     // A host from before handoffs drops the connection at the unknown request.
-    let terminals = match receive::<Reply>(&mut stream) {
-        Ok(Reply::Handoff { terminals }) => terminals,
+    let (terminals, closing, reports) = match receive::<Reply>(&mut stream) {
+        Ok(Reply::Handoff {
+            terminals,
+            closing,
+            reports,
+        }) => (terminals, closing, reports),
         other => {
             return Err(io::Error::other(format!(
                 "the running host cannot hand its terminals over: {other:?}"
@@ -108,21 +120,21 @@ fn take_over(root: &Path) -> io::Result<(local::Stream, Vec<Taken>)> {
     let mut snapshots = vec![];
     for _ in &terminals {
         let mut snapshot = vec![];
-        loop {
+        let (scanner, report) = loop {
             match read_frame(&mut stream)? {
                 (SNAPSHOT, bytes) => snapshot.extend(bytes),
-                (READY, _) => break,
+                (READY, bytes) => break crate::program_status::Scanner::from_handoff(&bytes)?,
                 (kind, _) => return Err(io::Error::other(format!("unexpected frame {kind}"))),
             }
-        }
-        snapshots.push(snapshot);
+        };
+        snapshots.push((snapshot, scanner, report));
     }
     let masters = term::receive_masters(&stream, terminals.len())?;
     let taken = terminals
         .into_iter()
         .zip(snapshots)
         .zip(masters)
-        .map(|((handed, snapshot), master)| {
+        .map(|((handed, (snapshot, scanner, report)), master)| {
             let mut vt = Vt::restore(&snapshot)?;
             let replies = Arc::new(Mutex::new(Vec::new()));
             let out = Arc::clone(&replies);
@@ -156,17 +168,23 @@ fn take_over(root: &Path) -> io::Result<(local::Stream, Vec<Taken>)> {
                     cell,
                     input_at: None,
                     marks: crate::command_marks::Marks::after_handoff(),
-                    reports: Default::default(),
+                    reports: scanner,
                     pwd: String::new(),
                 },
                 reader,
                 replies,
+                report,
             })
         })
         .collect::<io::Result<Vec<_>>>()?;
     // No ACK yet: failure while preparing the store, watcher or listening socket must
     // leave the old host alive. Dropping this connection makes it resume serving.
-    Ok((stream, taken))
+    Ok(Takeover {
+        stream,
+        terminals: taken,
+        closing,
+        reports,
+    })
 }
 /// What starting would trip over that does not wait on the old host leaving: an entry
 /// where either listening socket goes that is not one.
@@ -180,6 +198,52 @@ fn ready_to_take_over(root: &Path) -> io::Result<()> {
     }
     Ok(())
 }
+
+fn prepare_startup(
+    store: &Store,
+    kept: &std::collections::HashSet<String>,
+    index: &crate::log_index::Index,
+    instance: &str,
+) -> io::Result<Workspace> {
+    crate::log_index::Index::create_schema(store.startup_connection())?;
+    let mut workspace = store.prepare_keeping(kept)?;
+    workspace.outcome_versions = fibo_core::model::OutcomeVersions::begin(instance.into());
+    load_startup_cards(store, index, &mut workspace)?;
+    Ok(workspace)
+}
+
+fn load_startup_cards(
+    store: &Store,
+    index: &crate::log_index::Index,
+    workspace: &mut Workspace,
+) -> io::Result<()> {
+    let db = store.startup_connection();
+    for s in &workspace.agent_sessions {
+        if let Some(card) = index.startup_card(db, s.runtime, &s.cli_session_id, &s.transcript)? {
+            workspace
+                .content
+                .insert(s.id.clone(), std::sync::Arc::new(card));
+        }
+    }
+    Ok(())
+}
+
+fn finish_inherited_startup(
+    host: &mut Host,
+    root: &Path,
+    kept: &std::collections::HashSet<String>,
+    index: &crate::log_index::Index,
+) -> io::Result<()> {
+    // Prepare on each attempt. Dropping a failed transaction leaves the
+    // previous workspace intact and lets a later attempt read it from disk.
+    let store = Store::begin_startup(root)?;
+    let workspace = prepare_startup(&store, kept, index, &host.instance)?;
+    store.finish_startup()?;
+    host.store = store;
+    host.workspace = workspace;
+    Ok(())
+}
+
 pub(super) fn serve_runtime(
     root: &Path,
     roots: Vec<(Agent, std::path::PathBuf)>,
@@ -194,6 +258,11 @@ pub(super) fn serve_runtime(
         );
     }
     fibo_platform::fs::secure_dir(root)?;
+    // Only one contender may prepare a listener, or enter the gap between generations.
+    let startup_lock = fibo_platform::fs::lock_file(&root.join(".host-start.lock"))?;
+    startup_lock
+        .try_lock()
+        .map_err(|_| io::Error::other("a daemon is already starting on this runtime"))?;
     let instance_lock = fibo_platform::fs::lock_file(&root.join("host.lock"))?;
     if !takeover {
         instance_lock
@@ -201,34 +270,44 @@ pub(super) fn serve_runtime(
             .map_err(|_| io::Error::other("a daemon already owns this runtime"))?;
     }
     ready_to_take_over(root)?;
+    let socket = root.join("workbench.sock");
+    // The public socket must still reach the old host throughout preparation.
+    let pending_socket = root.join(".sock-start");
+    if local::at_path(&pending_socket)? == local::AtPath::MySocket {
+        fs::remove_file(&pending_socket)?;
+    }
+    let listener = local::Listener::bind(&pending_socket)?;
+    local::restrict(&pending_socket)?;
     let handoff_started = Instant::now();
-    let (handoff, taken) = if takeover {
-        let (stream, taken) = take_over(root)?;
-        (Some(stream), taken)
+    let (handoff, taken, closing, reports) = if takeover {
+        let Takeover {
+            stream,
+            terminals,
+            closing,
+            reports,
+        } = take_over(root)?;
+        (Some(stream), terminals, closing, reports)
     } else {
-        (None, vec![])
+        (None, vec![], vec![], None)
     };
     let descriptors_received = Instant::now();
     let kept = taken.iter().map(|t| t.id.clone()).collect();
-    let (store, mut workspace) = if takeover {
-        Store::open_existing(root)?
+    let instance = uuid::Uuid::new_v4().to_string();
+    let (store, mut index, workspace, workspace_loaded) = if takeover {
+        // Validate the old owner's persisted state before it may release the PTYs.
+        // The startup transaction begins only once this host holds the runtime lock.
+        let (store, mut workspace) = Store::open_existing_for_handoff(root, &kept)?;
+        let workspace_loaded = Instant::now();
+        let index = crate::log_index::Index::connect_existing(root, roots)?;
+        load_startup_cards(&store, &index, &mut workspace)?;
+        (store, index, workspace, workspace_loaded)
     } else {
-        Store::open_keeping(root, &kept)?
-    };
-    let workspace_loaded = Instant::now();
-    let mut index = if takeover {
-        crate::log_index::Index::open_existing(root, roots)?
-    } else {
-        crate::log_index::Index::open(root, roots)?
+        let store = Store::begin_startup(root)?;
+        let index = crate::log_index::Index::connect(root, roots)?;
+        let workspace = prepare_startup(&store, &kept, &index, &instance)?;
+        (store, index, workspace, Instant::now())
     };
     index.recent_days = recent_days;
-    for s in &workspace.agent_sessions {
-        if let Some(card) = index.card_for(s.runtime, &s.cli_session_id, &s.transcript)? {
-            workspace
-                .content
-                .insert(s.id.clone(), std::sync::Arc::new(card));
-        }
-    }
     let host = Arc::new(Mutex::new(Host {
         remote: None,
         store,
@@ -250,6 +329,7 @@ pub(super) fn serve_runtime(
         started_clis: HashMap::new(),
         deadlines: None,
         pending_terminal_exits: Default::default(),
+        pending_agent_exits: Default::default(),
         myself: std::sync::Weak::new(),
         http_asks: HashMap::new(),
         screen_waits: HashMap::new(),
@@ -257,13 +337,13 @@ pub(super) fn serve_runtime(
         title_busy: HashMap::new(),
         screen_busy: HashMap::new(),
         hooks: Default::default(),
-        report_back: Default::default(),
+        report_back: report_back::ReportBack::from_handoff(reports),
         shell_watch: Default::default(),
         reconciled: HashMap::new(),
         workspace,
         terminals: HashMap::new(),
         closed: Default::default(),
-        instance: uuid::Uuid::new_v4().to_string(),
+        instance,
     }));
     lock(&host)?.myself = Arc::downgrade(&host);
     let weak = Arc::downgrade(&host);
@@ -274,65 +354,52 @@ pub(super) fn serve_runtime(
             }
         }
     })?);
-    // Prepare the replacement listener without unlinking the old host's public socket.
-    // A failing VT, store read, watcher or bind above/below therefore has no cutover.
-    let pending_socket = root.join(".sock-start");
-    if local::at_path(&pending_socket)? == local::AtPath::MySocket {
-        fs::remove_file(&pending_socket)?;
-    }
-    let listener = local::Listener::bind(&pending_socket)?;
-    local::restrict(&pending_socket)?;
     if let Some(mut stream) = handoff {
+        // Recheck after preparation, before the old host can let the PTYs go.
+        ready_to_take_over(root)?;
+        if local::at_path(&pending_socket)? != local::AtPath::MySocket {
+            return Err(io::Error::other("the prepared socket is missing"));
+        }
         eprintln!(
-            "handoff prepare: descriptors_ms={} workspace_ms={} index_and_listener_ms={}",
+            "handoff prepare: descriptors_ms={} workspace_ms={} index_and_watcher_ms={}",
             (descriptors_received - handoff_started).as_millis(),
             (workspace_loaded - descriptors_received).as_millis(),
             workspace_loaded.elapsed().as_millis(),
         );
         write_frame(&mut stream, ACK, HANDOFF_TAKEN)?;
-        let until = Instant::now() + Duration::from_secs(10);
-        while instance_lock.try_lock().is_err() {
-            if Instant::now() >= until {
-                return Err(io::Error::other(
-                    "previous daemon did not release the runtime",
-                ));
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        // The old host has exited. Keep the adopted PTYs open if writing is
-        // temporarily impossible and retry the same recovery before serving.
-        let mut retry = SUBSCRIPTION_RETRY_MIN;
-        let mut guard = lock(&host)?;
-        let Host {
-            store, workspace, ..
-        } = &mut *guard;
-        while let Err(e) = index
-            .initialize_schema()
-            .and_then(|()| store.recover_handoff(workspace, &kept))
-        {
-            eprintln!("persist handoff recovery failed, retrying in {retry:?}: {e}");
-            thread::sleep(retry);
-            retry = (retry * 2).min(SUBSCRIPTION_RETRY_MAX);
-        }
+        // The old owner can now exit. Keep its PTYs open while the runtime
+        // becomes writable, including when that takes longer than one attempt.
+        retry_runtime(
+            "acquire inherited runtime lock",
+            || instance_lock.lock(),
+            Duration::from_millis(100),
+        );
+        retry_runtime(
+            "persist handoff recovery",
+            || finish_inherited_startup(&mut *lock(&host)?, root, &kept, &index),
+            Duration::from_millis(250),
+        );
+    } else {
+        lock(&host)?.store.finish_startup()?;
     }
-    // Without these, hooks fall back to the process tree and shells start
-    // without directory reports.
+    // Only the new owner publishes hints other processes use to find it.
     if let Err(e) = pty::announce_host(root) {
         eprintln!("announce host to terminals: {e}");
     }
     if let Err(e) = pty::install_shell_integration(root) {
         eprintln!("install shell integration: {e}");
     }
-    // Persist the removal of stale recovery markers with the same archive path as the
-    // hourly sweep, once this host owns the runtime. The archived rows themselves stay.
-    if let Err(e) = lock(&host)?.archive_idle() {
-        eprintln!("archiving idle conversations at start: {e}");
-    }
     wait_log::start(root);
     super::exit_log::start(root);
     for t in taken {
         let pid = t.live.pid;
         let mut guard = lock(&host)?;
+        if let Some(report) = t.report {
+            guard
+                .recognition
+                .terminal_reports
+                .insert(t.id.clone(), report);
+        }
         run_live(
             &mut guard,
             &host,
@@ -342,6 +409,25 @@ pub(super) fn serve_runtime(
             t.replies,
             Reaper::Pid(pid),
         );
+    }
+    {
+        let mut guard = lock(&host)?;
+        match guard.store.close_plans() {
+            Ok(plans) => {
+                for (request, plan) in plans {
+                    resume_closed_terminal(&mut guard, plan, Some(&request));
+                }
+            }
+            Err(error) => eprintln!("recover close timers: {error}"),
+        }
+        for plan in closing {
+            if !guard.closed.contains_key(&plan.terminal) {
+                resume_closed_terminal(&mut guard, plan, None);
+            }
+        }
+        if let Err(e) = guard.archive_idle() {
+            eprintln!("archiving idle conversations at start: {e}");
+        }
     }
     // A terminal the older host started with an Agent may still wait on it, and nothing here
     // announces that Agent either: no Enter, and a CLI resuming a conversation writes nothing
@@ -368,20 +454,37 @@ pub(super) fn serve_runtime(
             }
         });
         let mut h = lock(&host)?;
+        if !h.report_back.is_empty() {
+            let workspace = h.snapshot();
+            h.deliver_reports(&workspace);
+        }
         h.remote = Some(supervisor);
         if let Err(e) = h.remote_changed() {
             eprintln!("publish remote status: {e}");
         }
     }
-    // bind(2) creates a pathname before listen(2): publish only after startup is ready.
-    let socket = root.join("workbench.sock");
-    fs::rename(&pending_socket, &socket)?;
+    // An inherited terminal has no other host by now. A temporarily obstructed
+    // public name may delay reconnecting, but must not make this owner exit.
+    if takeover {
+        retry_runtime(
+            "publish workbench socket",
+            || fs::rename(&pending_socket, &socket),
+            Duration::from_millis(250),
+        );
+    } else {
+        fs::rename(&pending_socket, &socket)?;
+    }
+    drop(startup_lock);
     eprintln!("fibo listening on {}", socket.display());
     // Serves until the process ends: nothing a client does stops the host.
     let mut index = 0u64;
     loop {
         index += 1;
-        let stream = next_client(|| listener.accept(), Duration::from_millis(100));
+        let stream = retry_runtime(
+            "accept client",
+            || listener.accept(),
+            Duration::from_millis(100),
+        );
         let host = Arc::clone(&host);
         let served = thread::Builder::new().spawn(move || {
             if let Err(e) = serve_client(stream, host, index) {
@@ -402,16 +505,18 @@ pub(super) fn serve_runtime(
     }
 }
 
-/// The next client, riding out failed accepts. Returning the error would end `fibo serve`
-/// and hang up every terminal it holds over one ECONNABORTED or a moment out of file
-/// descriptors (EMFILE stays until one closes, hence the pause before trying again).
-fn next_client<S>(mut accept: impl FnMut() -> io::Result<S>, pause: Duration) -> S {
+/// Keep the PTYs alive while an operation needed by their host is failing.
+fn retry_runtime<S>(
+    action: &str,
+    mut attempt: impl FnMut() -> io::Result<S>,
+    pause: Duration,
+) -> S {
     let mut failed = 0u32;
     loop {
-        match accept() {
+        match attempt() {
             Ok(stream) => {
                 if failed > 0 {
-                    eprintln!("accept: recovered after {failed} failures");
+                    eprintln!("{action}: recovered after {failed} failures");
                 }
                 return stream;
             }
@@ -420,7 +525,7 @@ fn next_client<S>(mut accept: impl FnMut() -> io::Result<S>, pause: Duration) ->
                 // Once per streak, and then rarely: a listener broken for good must not
                 // fill the log ten lines a second.
                 if failed == 1 || failed.is_multiple_of(600) {
-                    eprintln!("accept failed ({failed} in a row): {e}");
+                    eprintln!("{action} failed ({failed} in a row): {e}");
                 }
                 thread::sleep(pause);
             }
@@ -429,13 +534,61 @@ fn next_client<S>(mut accept: impl FnMut() -> io::Result<S>, pause: Duration) ->
 }
 
 #[cfg(test)]
-mod accept_tests {
+mod socket_tests {
     use super::*;
+
+    #[test]
+    fn an_inherited_startup_is_prepared_again_after_sqlite_rolls_back_commit() {
+        let (mut host, root) = super::super::tests::fixture();
+        let reader = rusqlite::Connection::open(root.join("workbench.sqlite")).unwrap();
+        let revision = || -> u64 {
+            u64::try_from(
+                reader
+                    .query_row("SELECT revision FROM meta", [], |row| row.get::<_, i64>(0))
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        let before = revision();
+        let loaded_before = host.workspace.revision;
+        let index = host.index.fork_current().unwrap();
+        let kept = Default::default();
+        reader
+            .execute_batch(
+                "CREATE TABLE expected_parent(id INTEGER PRIMARY KEY);
+                 CREATE TABLE require_parent(parent INTEGER REFERENCES expected_parent(id)
+                     DEFERRABLE INITIALLY DEFERRED);
+                 CREATE TRIGGER refuse_startup_commit AFTER UPDATE ON meta
+                 BEGIN INSERT INTO require_parent VALUES (1); END;",
+            )
+            .unwrap();
+
+        let error = finish_inherited_startup(&mut host, &root, &kept, &index).unwrap_err();
+        assert!(error.to_string().contains("FOREIGN KEY"), "{error}");
+        assert_eq!(host.workspace.revision, loaded_before);
+        assert_eq!(revision(), before);
+
+        reader
+            .execute_batch("DROP TRIGGER refuse_startup_commit")
+            .unwrap();
+        finish_inherited_startup(&mut host, &root, &kept, &index).unwrap();
+        assert_eq!(host.workspace.revision, before + 1);
+        assert_eq!(revision(), before + 1);
+        eprintln!(
+            "inherited startup revision {before} was committed as {}",
+            revision()
+        );
+        drop(reader);
+        drop(index);
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn failed_accepts_do_not_end_the_host() {
         let mut left = 3;
-        let client = next_client(
+        let client = retry_runtime(
+            "accept client",
             || {
                 if left == 0 {
                     return Ok("client");
@@ -446,5 +599,35 @@ mod accept_tests {
             Duration::ZERO,
         );
         assert_eq!((client, left), ("client", 0));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_temporarily_blocked_public_name_can_be_published() {
+        let root = std::env::temp_dir().join(format!("fb-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir(&root).unwrap();
+        let pending = root.join(".sock-start");
+        let public = root.join("workbench.sock");
+        // Bind through the production listener, using the authenticated local protocol path.
+        let listener = local::Listener::bind(&pending).unwrap();
+        fs::create_dir(&public).unwrap();
+        let mut attempts = 0;
+        retry_runtime(
+            "publish workbench socket",
+            || {
+                attempts += 1;
+                let result = fs::rename(&pending, &public);
+                if attempts == 1 {
+                    assert!(result.is_err());
+                    fs::remove_dir(&public).unwrap();
+                }
+                result
+            },
+            Duration::ZERO,
+        );
+        assert_eq!(attempts, 2);
+        let _client = local::Stream::connect(&public).unwrap();
+        let _peer = listener.accept().unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 }

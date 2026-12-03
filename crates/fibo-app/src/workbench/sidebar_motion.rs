@@ -393,11 +393,12 @@ impl Workbench {
             .into_any_element()
     }
     /// Lists one of the shown machine's spaces alone, or all of them again.
-    pub(super) fn toggle_machine_space(&mut self, id: &str, cx: &mut Context<Self>) {
-        let again = self.sidebar.machine_space.as_deref() == Some(id);
-        self.sidebar.machine_space = (!again).then(|| id.to_owned());
+    fn toggle_machine_space(&mut self, host: String, id: &str, cx: &mut Context<Self>) -> bool {
+        let again = self.sidebar.machine_space_for(&host) == Some(id);
+        self.sidebar.machine_space = (!again).then(|| (host, id.to_owned()));
         self.sidebar.motion.arrive_plain();
         cx.notify();
+        !again
     }
     /// One of machine `index`'s space chips clicked: as a space of this machine, the list
     /// narrows to it and its main area shows it; clicked again, every space is listed again.
@@ -408,8 +409,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.toggle_machine_space(id, cx);
-        if self.sidebar.machine_space.as_deref() == Some(id) {
+        let Some(host) = self.machine_host(index) else {
+            return;
+        };
+        if self.toggle_machine_space(host, id, cx) {
             self.sidebar.space_filter = None;
             // With peek on, or in another machine's own window, the list alone, as before.
             self.open_on_host(index, super::hosts::Go::Space(id.to_owned()), window, cx);
@@ -476,8 +479,10 @@ impl Workbench {
         let open = self.sidebar.open(key, true);
         self.toggle_sidebar_group(key, open, cx);
     }
-    pub fn visual_machine_space(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.toggle_machine_space(id, cx);
+    pub fn visual_machine_space(&mut self, index: usize, id: &str, cx: &mut Context<Self>) {
+        if let Some(host) = self.machine_host(index) {
+            self.toggle_machine_space(host, id, cx);
+        }
     }
     pub fn visual_arrive(&mut self, cx: &mut Context<Self>) {
         self.sidebar.motion.arrive_plain();

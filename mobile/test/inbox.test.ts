@@ -2,7 +2,7 @@
 // And it reads 要你处理 off the host, so what the host brings back shows here too.
 import { describe, expect, test } from 'bun:test';
 import type { Card, Machine } from '../src/remote/hub';
-import { HOLD_NONE, RUNNING_PREVIEW, asksElsewhere, asksElsewhereLine, connectionLine, elsewhereLine, namesComputer, pulse, offlineRows, runningShown, searchCards, undoTo, SCROLL_QUIET_MS, SETTLE_MS, TOUCH_LIMIT_MS, arrange, foldLabel, holdLeft, restLabel, revealX, settleLeft, settleNext, shelve, sort } from '../src/ui/inbox';
+import { HOLD_NONE, RUNNING_PREVIEW, asksElsewhere, asksElsewhereLine, connectionLine, elsewhereLine, namesComputer, pulse, offlineRows, runningShown, searchCards, SCROLL_QUIET_MS, SETTLE_MS, TOUCH_LIMIT_MS, arrange, foldLabel, holdLeft, restLabel, revealX, settleLeft, settleNext, shelve, sort } from '../src/ui/inbox';
 import { spaceName } from '../src/ui/status';
 
 const card = (id: string, status: string, updated = 0, more: Partial<Card> = {}) =>
@@ -164,6 +164,17 @@ describe('finished work folds, and does not read as nothing to do', () => {
   const review = (id: string, more: Partial<Card> = {}) => card(id, 'review', 0, { status_label: '等你验收', needs_you: true, ...more });
   const lay = (cards: Card[], selected: string | null = null, m = machine(cards)) => shelve(arrange([m], []), selected);
 
+  test('a host-expired reminder stays above the ordinary review fold', () => {
+    const due = review('due', { outcome: 'open', reminder_due: true, space: 'other' });
+    const ordinary = review('regular', { outcome: 'open' });
+    const m = { ...machine([due, ordinary]), spaces: { other: 'Other', s: 'Current' } };
+    const all = lay([due, ordinary], null, m);
+    expect(ids(all.ahead)).toEqual(['due']);
+    expect(ids(all.review)).toEqual(['regular']);
+    expect(all.acts).toBe(1);
+    expect(lay([due, ordinary], 'Current', m).elsewhere).toBe(1);
+  });
+
   test('what is left of the list keeps its order: errors, the fold, what runs, what rests', () => {
     const s = lay([card('paused', 'paused', 9), review('r'), card('run', 'running', 5), card('e', 'error', 1), approval('a')]);
     expect(ids(s.pinned)).toEqual(['a']);
@@ -204,12 +215,47 @@ describe('finished work folds, and does not read as nothing to do', () => {
     expect(lay([]).empty).toBe(true);
     expect(lay([card('d', 'closed', 0, { outcome: 'done' })]).empty).toBe(true);
   });
-  test('a computer that left answers nothing: it counts for nothing, and still shows', () => {
-    const away = machine([approval('a'), review('r'), card('e', 'error')], 'm', 'connecting');
+  test('cached approvals, errors and reviews stay visible as snapshots', () => {
+    const away = machine([
+      approval('a'),
+      card('e', 'error'),
+      review('r'),
+      review('due', { reminder_due: true, updated: 1 }),
+      card('unknown', 'running', 0, { status: undefined, status_label: undefined }),
+    ], 'm', 'connecting');
     const s = lay([], null, away);
     expect([s.waiting, s.acts]).toEqual([0, 0]);
-    expect(ids(s.ahead)).toEqual(['a', 'e']);
-    expect(ids(s.review)).toEqual(['r']);
+    expect(s.pinned).toEqual([]);
+    expect(s.ahead).toEqual([]);
+    expect(s.review).toEqual([]);
+    expect(s.behind).toEqual([]);
+    expect(ids(s.cached)).toEqual(['a', 'e', 'due', 'r', 'unknown']);
+    expect(s.empty).toBe(false);
+  });
+  test('only connected snapshots count as running, including when filtered or reconnected', () => {
+    const old = card('a', 'running', 3, { status_label: '在跑' });
+    const studio = machine([card('b', 'running', 2, { status_label: '在跑' })], 'studio');
+    studio.spaces = { s: 'Studio' };
+    for (const status of ['syncing', 'offline', 'refused'] as const) {
+      const office = machine([old], 'office', status);
+      office.spaces = { s: 'Office' };
+      const arranged = arrange([office, studio], []);
+      const all = shelve(arranged, null);
+      expect(foldLabel(all.running)).toBe('在跑 · 1');
+      expect(ids(all.running)).toEqual(['b']);
+      expect(ids(all.cached)).toEqual(['a']);
+      expect(all.chips.map(({ name, count }) => [name, count])).toEqual([[null, 2], ['Office', 1], ['Studio', 1]]);
+      const filtered = shelve(arranged, 'Office');
+      expect(filtered.running).toEqual([]);
+      expect(ids(filtered.cached)).toEqual(['a']);
+      expect(ids(filtered.runningElsewhere)).toEqual(['b']);
+    }
+    const office = machine([card('a', 'paused')], 'office');
+    office.spaces = { s: 'Office' };
+    const fresh = shelve(arrange([office, studio], []), null);
+    expect(ids(fresh.running)).toEqual(['b']);
+    expect(ids(fresh.behind)).toEqual(['a']);
+    expect(fresh.cached).toEqual([]);
   });
   test('what rests has its own line, so it never reads as 在跑 (2026-11-17 phone walk)', () => {
     const s = lay([card('r', 'running'), card('f1', 'fresh', 0, { status_label: '新开的' }), card('f2', 'fresh', 0, { status_label: '新开的' })]);
@@ -371,17 +417,21 @@ describe('the home screen', () => {
     expect(offlineRows([])).toEqual([]);
   });
 
+  test('a failed sync keeps its retry row beside a healthy computer', () => {
+    const online = { name: 'online', status: 'online' as const };
+    const syncing = { name: 'syncing', status: 'syncing' as const };
+    const failed = { ...syncing, error: '会话未同步，请稍后重试' };
+    const offline = { name: 'offline', status: 'offline' as const };
+    const refused = { name: 'refused', status: 'refused' as const };
+    expect(offlineRows([online, syncing, offline])).toEqual([]);
+    expect(offlineRows([online, failed, offline, refused])).toEqual([failed, refused]);
+    expect(offlineRows([syncing])).toEqual([syncing]);
+    expect(offlineRows([online, { ...failed, status: 'online', error: undefined }])).toEqual([]);
+  });
+
   test('the computer is named on a row only when more than one is online', () => {
     expect(namesComputer([{ name: 'a', status: 'online' }, { name: 'b', status: 'offline' }])).toBe(false);
     expect(namesComputer([{ name: 'a', status: 'online' }, { name: 'b', status: 'online' }])).toBe(true);
-  });
-
-  test('撤销 puts it back where it was', () => {
-    expect(undoTo({})).toBe('open');
-    expect(undoTo({ outcome: null })).toBe('open');
-    expect(undoTo({ outcome: 'deferred' })).toBe('deferred');
-    expect(undoTo({ outcome: 'done' })).toBe('done');
-    expect(undoTo({ outcome: 'abandoned' })).toBe('abandoned');
   });
 
   test('search finds title, space and directory, in 稍后提醒 and 已处理 too, narrowed to a space', () => {

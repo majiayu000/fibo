@@ -120,6 +120,21 @@ pub struct Live<'a> {
     pub argv: &'a dyn Fn(u32) -> Vec<String>,
 }
 
+pub struct ResumeOwner {
+    pub pid: u32,
+    pub terminal: String,
+    /// A distinct CLI of the same runtime can be the one showing its input.
+    pub shadowed: bool,
+}
+
+#[derive(Default)]
+pub struct ResumeScan {
+    pub owners: Vec<ResumeOwner>,
+    /// A pane already shows a different conversation and none of its readable CLI
+    /// command lines carries the original resume ID.
+    pub absent: Vec<String>,
+}
+
 /// Ties each terminal the host started resuming a conversation to that conversation, once
 /// the CLI it started is there to run it and shows its input: one native process of that CLI
 /// in the terminal whose command line carries that conversation's id, as the host's resume
@@ -142,43 +157,67 @@ pub fn resume(
     transcripts: &[Transcript],
     processes: &[Process],
     live: &Live,
-) -> Vec<(u32, String)> {
+) -> ResumeScan {
     let due: Vec<(String, AgentStart)> = workspace
         .agent_starts
         .iter()
         .filter(|(_, start)| start.resume.is_some())
         .map(|(terminal, start)| (terminal.clone(), start.clone()))
         .collect();
-    let mut found = vec![];
+    let mut scan = ResumeScan::default();
     for (terminal, start) in due {
         let Some(id) = start.resume.as_deref() else {
             continue;
         };
-        if workspace.current_agent(&terminal).is_some() {
+        let current = workspace.current_agent(&terminal);
+        if current.is_some_and(|s| s.runtime == start.agent && s.cli_session_id == id) {
             continue;
         }
-        let carries = |p: &Process| {
-            (live.argv)(p.pid)
-                .iter()
-                .any(|a| a == id || a.strip_suffix(id).is_some_and(|f| f.ends_with('=')))
-        };
-        let mut clis = processes.iter().filter(|p| {
+        let mut matching = Vec::new();
+        let mut readable = true;
+        for p in processes.iter().filter(|p| {
             p.runtime == Some(start.agent)
-                && !processes
-                    .iter()
-                    .any(|c| c.parent == p.pid && c.runtime == p.runtime)
                 && terminal_for_process(p.pid, processes, workspace).as_deref()
                     == Some(terminal.as_str())
-                && carries(p)
+        }) {
+            let argv = (live.argv)(p.pid);
+            readable &= !argv.is_empty();
+            if argv
+                .iter()
+                .any(|a| a == id || a.strip_suffix(id).is_some_and(|f| f.ends_with('=')))
+            {
+                matching.push(p);
+            }
+        }
+        let mut clis = matching.iter().copied().filter(|p| {
+            !processes
+                .iter()
+                .any(|c| c.parent == p.pid && c.runtime == p.runtime)
         });
         let (Some(cli), None) = (clis.next(), clis.next()) else {
+            // Another conversation inside the same CLI can own the screen while the
+            // original resume process is still the one whose exit ends the start.
+            if let [original] = matching.as_slice() {
+                scan.owners.push(ResumeOwner {
+                    pid: original.pid,
+                    terminal,
+                    shadowed: true,
+                });
+            } else if matching.is_empty() && current.is_some() && readable {
+                scan.absent.push(terminal);
+            }
             continue;
         };
-        found.push((cli.pid, terminal.clone()));
-        if cli
-            .cli_session_id
-            .as_deref()
-            .is_some_and(|named| named != id)
+        scan.owners.push(ResumeOwner {
+            pid: cli.pid,
+            terminal: terminal.clone(),
+            shadowed: false,
+        });
+        if current.is_some()
+            || cli
+                .cli_session_id
+                .as_deref()
+                .is_some_and(|named| named != id)
             || !live.shown.contains(&terminal)
         {
             continue;
@@ -201,5 +240,5 @@ pub fn resume(
         // Refused only when another path tied it meanwhile; that one stands.
         let _ = workspace.observe_agent(bound(log, terminal, Binding::Screen));
     }
-    found
+    scan
 }

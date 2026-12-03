@@ -69,6 +69,36 @@ pub fn same_owner(a: &Path, b: &Path) -> std::io::Result<bool> {
     imp::same_owner(a, b)
 }
 
+/// Moves the verified staging directory into the installed path. On macOS,
+/// exchanging the two entries is atomic; the replaced app stays in staging.
+pub fn exchange(installed: &Path, staged: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        imp::exchange(installed, staged)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use std::{fs, io};
+        // These platforms ship a separate installer or only offer a release page.
+        // The portable bundle fixtures still exercise replacement on their own volume.
+        let name = installed.file_name().unwrap_or_default().to_string_lossy();
+        let retired = installed.with_file_name(format!(".{name}.retired"));
+        let _ = fs::remove_dir_all(&retired);
+        fs::rename(installed, &retired)?;
+        if let Err(error) = fs::rename(staged, installed) {
+            return match fs::rename(&retired, installed) {
+                Ok(()) => Err(error),
+                Err(back) => Err(io::Error::other(format!(
+                    "{error}; the previous bundle remains at {}: {back}",
+                    retired.display()
+                ))),
+            };
+        }
+        let _ = fs::remove_dir_all(retired);
+        Ok(())
+    }
+}
+
 /// Where Homebrew keeps its casks, most likely first.
 pub fn homebrew_prefixes() -> Vec<PathBuf> {
     imp::homebrew_prefixes()

@@ -234,8 +234,11 @@ fn write_input(mut file: &File, bytes: &[u8]) -> io::Result<()> {
 pub struct Reader(File);
 
 impl Reader {
-    pub fn next(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<Read> {
-        let until = wait.map(|w| Instant::now() + w);
+    pub fn wait_ready(&self, wait: Option<Duration>) -> io::Result<bool> {
+        self.poll_until(wait.map(|w| Instant::now() + w))
+    }
+
+    fn poll_until(&self, until: Option<Instant>) -> io::Result<bool> {
         loop {
             let mut poll = libc::pollfd {
                 fd: self.0.as_raw_fd(),
@@ -247,28 +250,38 @@ impl Reader {
                     .unwrap_or(i32::MAX)
             });
             let ready = unsafe { libc::poll(&mut poll, 1, timeout) };
-            if ready < 0 {
-                let error = io::Error::last_os_error();
-                if error.kind() == io::ErrorKind::Interrupted {
-                    continue;
-                }
+            if ready >= 0 {
+                return Ok(ready > 0);
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
                 return Err(error);
             }
-            if ready == 0 {
-                return Ok(Read::Quiet);
-            }
+        }
+    }
+
+    pub fn read_ready(&mut self, buffer: &mut [u8]) -> io::Result<Read> {
+        loop {
             match self.0.read(buffer) {
                 Ok(0) => return Ok(Read::Closed),
                 Ok(n) => return Ok(Read::Data(n)),
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
-                    ) => {}
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(Read::Quiet),
                 Err(e) if e.raw_os_error() == Some(libc::EIO) => return Ok(Read::Closed),
                 Err(e) => return Err(e),
             }
         }
+    }
+
+    pub fn next(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<Read> {
+        let until = wait.map(|w| Instant::now() + w);
+        while self.poll_until(until)? {
+            let read = self.read_ready(buffer)?;
+            if read != Read::Quiet || until.is_some_and(|at| Instant::now() >= at) {
+                return Ok(read);
+            }
+        }
+        Ok(Read::Quiet)
     }
 }
 

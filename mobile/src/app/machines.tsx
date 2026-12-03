@@ -5,7 +5,7 @@ import { router } from 'expo-router';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { confirm, oops } from '@/actions';
 import { tk, tr } from '@/i18n';
-import { type Machine, forget, reconnect, useHub, useLatency } from '@/remote/hub';
+import { type Machine, forget, reconnect, relayFor, useHub, useLatency } from '@/remote/hub';
 import { Btn, Label, Nav, Round, Wide, useBottom } from '@/ui/kit';
 import { relayPlace } from '@/ui/parse';
 import { type Theme, ago, useTheme } from '@/ui/theme';
@@ -16,7 +16,7 @@ const OS: Record<string, string> = { macos: 'macOS', linux: 'Linux', windows: 'W
 async function remove(m: Machine) {
   const ok = await confirm(
     tr('从手机上移除「{name}」？', { name: m.name || tr('电脑') }),
-    tr('要再连这台电脑得重新扫码配对。电脑那边的配对记录不受影响。'),
+    tr('要再连这台电脑得重新扫码配对。电脑那边的配对记录不受影响。这台电脑在手机上的未发送消息会一并删除。'),
     tr('移除'),
     true,
   );
@@ -37,7 +37,7 @@ function Stat({ k, v, unit, t }: { k: string; v: string; unit?: string; t: Theme
 
 function MachineCard({ m, t }: { m: Machine; t: Theme }) {
   const latency = useLatency(m.id);
-  const place = relayPlace(m.link.relay);
+  const place = relayPlace(relayFor(m));
   const online = m.status === 'online';
   const conversations = m.cards.filter((c) => c.agent && c.phase !== 'shell').length;
   const facts = [m.os ? (OS[m.os] ?? m.os) : '', m.role ? tr('权限：{role}', { role: tr(ROLE[m.role]) }) : '', m.appVersion ? `Fibo ${m.appVersion}` : ''].filter(Boolean);
@@ -55,7 +55,7 @@ function MachineCard({ m, t }: { m: Machine; t: Theme }) {
           {m.name || tr('电脑')}
         </Text>
         <Text style={{ marginLeft: 'auto', fontSize: 13, color: online ? t.ok : t.dim, fontWeight: online ? '600' : '400' }}>
-          {online ? tr('在线') : m.status === 'connecting' ? tr('正在连接') : m.seen ? tr('{when}在线', { when: ago(m.seen) }) : tr('不在线')}
+          {online ? tr('在线') : m.status === 'connecting' ? tr('正在连接') : m.status === 'syncing' ? tr('正在同步会话…') : m.seen ? tr('{when}在线', { when: ago(m.seen) }) : tr('不在线')}
         </Text>
       </View>
       {online ? (
@@ -92,7 +92,7 @@ export default function Machines() {
   const t = useTheme();
   const bottom = useBottom();
   const { machines } = useHub();
-  const relays = [...new Set(machines.map((m) => relayPlace(m.link.relay).host))];
+  const relays = [...new Set(machines.map((m) => relayPlace(relayFor(m)).host))];
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Nav
@@ -112,7 +112,7 @@ export default function Machines() {
         ))}
         {relays.length > 0 && <Label style={{ marginTop: 8 }}>{tr('中继')}</Label>}
         {relays.map((host) => {
-          const using = machines.filter((m) => relayPlace(m.link.relay).host === host);
+          const using = machines.filter((m) => relayPlace(relayFor(m)).host === host);
           const up = using.some((m) => m.status === 'online');
           return (
             <View key={host} style={[s.card, { backgroundColor: t.card, borderColor: t.line, flexDirection: 'row', alignItems: 'center' }]}>

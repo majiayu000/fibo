@@ -9,6 +9,51 @@ pub struct TurnInput {
     pub steer: bool,
 }
 
+/// An image message is one write, including its attachment checks and final key.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PictureInput {
+    pub id: String,
+    pub session: Option<String>,
+    pub images: Vec<String>,
+    pub text: String,
+    pub submit: bool,
+    /// Some(false) queues it; Some(true) steers; None uses ordinary Enter.
+    pub steer: Option<bool>,
+}
+
+/// The session and turn the client saw. An empty turn names a session before its first turn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ControlTarget {
+    pub session: String,
+    pub turn: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum AgentControl {
+    Interrupt,
+    AwaitInterrupt,
+    SendNow,
+    ModeOptions(crate::modes::ModeKind),
+    SetMode {
+        kind: crate::modes::ModeKind,
+        choice: String,
+        allow_full: bool,
+    },
+}
+
+/// The prompt and scope a remote client saw before answering it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ApprovalAnswer {
+    pub id: String,
+    pub target: Option<ControlTarget>,
+    pub question: String,
+    pub subject: Option<String>,
+    pub detail: Option<String>,
+    pub always_label: Option<String>,
+    pub allow: bool,
+    pub always: bool,
+}
+
 /// An Agent asking to be trusted with a folder before it does anything.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustPrompt {

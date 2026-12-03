@@ -103,10 +103,10 @@ impl Workbench {
                 let status = card.status.as_deref().and_then(Status::from_key);
                 let title = shown_title(card);
                 let word = card.status_label.clone();
-                let shown = self
-                    .peek
-                    .as_ref()
-                    .is_some_and(|p| p.terminal == remote_key(&view, &card.id));
+                let shown = self.peek.as_ref().is_some_and(|p| {
+                    p.remote.as_ref().is_some_and(|r| r.machine == index)
+                        && p.terminal == remote_key(&view, &card.id)
+                });
                 let open = (index, card.clone(), name.clone());
                 out.push(
                     div()
@@ -199,7 +199,9 @@ impl Workbench {
             return;
         };
         let key = remote_key(&remote.view.lock().unwrap(), &card.id);
-        if self.peek.as_ref().is_none_or(|p| p.terminal != key) {
+        if self.peek.as_ref().is_none_or(|p| {
+            p.terminal != key || p.remote.as_ref().is_none_or(|r| r.machine != index)
+        }) {
             let id = card.id.clone();
             let pane = cx.new(|cx| Pane::peek_at(&socket, &id, cx));
             cx.observe(&pane, |this, _, cx| this.pane_changed(cx))
@@ -300,11 +302,23 @@ pub(super) fn shown_title(card: &Card) -> String {
 }
 
 impl Workbench {
+    pub(super) fn with_remote_peek_card<T>(
+        &self,
+        remote: &RemoteTitle,
+        read: impl FnOnce(&Card) -> T,
+    ) -> Option<T> {
+        let view = self.machines.get(remote.machine)?.view.lock().unwrap();
+        view.terminals
+            .iter()
+            .find(|card| card.id == remote.terminal)
+            .map(read)
+    }
+
     /// The approval another machine's terminal asks now, as that machine's list says.
-    pub(super) fn remote_approval(&self, r: &super::peek::RemoteTitle) -> Option<String> {
-        let view = self.machines.get(r.machine)?.view.lock().unwrap();
-        let card = view.terminals.iter().find(|c| c.id == r.terminal)?;
-        card.approval.clone().filter(|a| !a.is_empty())
+    pub(super) fn remote_approval(&self, r: &RemoteTitle) -> Option<String> {
+        self.with_remote_peek_card(r, |card| card.approval.clone())
+            .flatten()
+            .filter(|approval| !approval.is_empty())
     }
 }
 
@@ -362,10 +376,10 @@ impl Workbench {
         self.open_remote_peek(index, card, &name, window, cx);
         true
     }
-    /// Other machines' cards on the board now: terminal id and column.
+    /// Other machines' cards on the board now: terminal or session id and column.
     pub fn visual_remote_columns(&self) -> Vec<(String, &'static str)> {
         (self.remote_cards().into_iter())
-            .map(|r| (r.card.id, r.column.key()))
+            .map(|r| (r.target_id().to_owned(), r.column.key()))
             .collect()
     }
     /// Opens the board, as 鸟瞰 does.
@@ -384,21 +398,19 @@ impl Workbench {
         let Some(r) = self
             .remote_cards()
             .into_iter()
-            .find(|r| r.index == index && r.card.id == terminal)
+            .find(|r| r.index == index && r.target_id() == terminal)
         else {
             return;
         };
-        let card = super::board_drawer::DraggedCard {
-            id: super::board::remote::remote_id(index, terminal),
-            title: shown_title(&r.card),
-            from: r.column,
+        let Some(card) = self.drag_remote_card(&r, r.title(), cx) else {
+            return;
         };
         let to = if done {
             super::board::Column::Done
         } else {
             super::board::Column::Needs
         };
-        self.settle_remote(&card, to, cx);
+        self.drop_card(&card, to, cx);
     }
     /// The sidebar's 「＋」 on machine `index`'s heading.
     pub fn visual_open_remote_shell(
@@ -466,6 +478,31 @@ mod below_tests {
             "waiting": null, "outcome": outcome, "note": note,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn remote_peek_uses_the_current_card_and_keeps_the_opening_snapshot_when_absent() {
+        let peek = RemoteTitle {
+            title: "Before".into(),
+            host: "Lab host".into(),
+            status: Some(Status::Running),
+            machine: 0,
+            terminal: "pane".into(),
+        };
+        let mut live = card("pane", "idle", None, None);
+        live.status = Some(Status::Review.key().into());
+        live.title = Some("After".into());
+        assert_eq!(
+            peek.presentation(Some(&live)),
+            (Some(Status::Review), "After".into(), None)
+        );
+        live.title = None;
+        live.status = None;
+        assert_eq!(peek.presentation(Some(&live)), (None, "pane".into(), None));
+        assert_eq!(
+            peek.presentation(None),
+            (Some(Status::Running), "Before".into(), None)
+        );
     }
 
     /// An abandoned conversation is not listed under its machine, nor counted in its

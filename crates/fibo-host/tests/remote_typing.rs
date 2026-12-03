@@ -6,6 +6,7 @@ use base64::Engine;
 use fibo_core::{model::*, protocol::*};
 use fibo_remote::client::Client;
 use fibo_remote::protocol::{Hello, Op, StreamBody};
+use serde_json::{json, Value};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -296,11 +297,12 @@ fn another_desktop_opens_settles_and_ends() {
     let codex = m.root.join("codex");
     std::os::unix::fs::symlink("/bin/sh", &codex).unwrap();
     let log = m.root.join("log.jsonl");
-    std::fs::write(
-        &log,
-        "{\"type\":\"session_meta\",\"payload\":{\"id\":\"far-codex\",\"cwd\":\"/tmp\"}}\n",
-    )
-    .unwrap();
+    let meta = json!({"type": "session_meta", "payload": {"id": "far-codex", "cwd": "/tmp"}});
+    let started = json!({
+        "type": "event_msg", "timestamp": "2026-12-02T12:00:00Z",
+        "payload": {"type": "task_started", "turn_id": "unchanged-turn"},
+    });
+    std::fs::write(&log, format!("{meta}\n{started}\n")).unwrap();
     let pid_file = m.root.join("pid");
     let launch = Request::Launch {
         id: "agent".into(),
@@ -339,39 +341,161 @@ fn another_desktop_opens_settles_and_ends() {
     };
     rpc(&socket, &hook).unwrap();
     let session = workspace().agent_sessions[0].id.clone();
-    let settle = |outcome: &str, turn: Option<&str>, request: &str| Op::Outcome {
+    let card = || -> Value {
+        let list = c.request(Op::List, T).unwrap();
+        list["terminals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|card| card["session"] == session)
+            .unwrap()
+            .clone()
+    };
+    let until = Instant::now() + Duration::from_secs(10);
+    let first = loop {
+        let snapshot = card();
+        if snapshot["turn"].as_str().is_some() {
+            break snapshot;
+        }
+        assert!(
+            Instant::now() < until,
+            "the conversation turn never appeared"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let turn = first["turn"].as_str().unwrap();
+    assert_eq!(first["outcome_seen"], "Open");
+    let settle = |shown: &Value, outcome: Value, turn: &str, request: &str| Op::Outcome {
         session: session.clone(),
-        outcome: outcome.into(),
-        turn: turn.map(str::to_owned),
+        seen: shown["outcome_seen"].clone(),
+        outcome,
+        turn: turn.to_owned(),
+        version: shown["outcome_version"].as_str().unwrap().to_owned(),
         request: Some(request.into()),
     };
-    let refused = c.request(settle("done", Some("an older turn"), "s1"), T);
-    assert!(refused.unwrap_err().to_string().contains("新的一轮"));
-    c.request(settle("done", None, "s2"), T).unwrap();
-    let outcome = |w: Workspace| w.agent_sessions[0].outcome.clone();
-    assert_eq!(outcome(workspace()), Outcome::Completed);
-    // Resent after the user reopened it here: the first answer, not a second done.
-    rpc(
-        &socket,
-        &Request::Edit {
-            request: None,
-            edit: Edit::SetOutcome {
-                id: session.clone(),
-                outcome: Outcome::Open,
-                seen: None,
+    let desktop = |outcome| {
+        rpc(
+            &socket,
+            &Request::Edit {
+                request: None,
+                edit: Edit::SetOutcome {
+                    id: session.clone(),
+                    outcome,
+                    seen: None,
+                },
             },
-        },
+        )
+        .unwrap();
+    };
+    let outcome = || workspace().agent_sessions[0].outcome.clone();
+    let completed = json!("Completed");
+    let open = json!("Open");
+
+    let refused = c.request(
+        settle(&first, completed.clone(), "older-turn", "wrong-turn"),
+        T,
+    );
+    assert!(refused.unwrap_err().to_string().contains("新的一轮"));
+    desktop(Outcome::Abandoned);
+    let refused = c.request(settle(&first, completed.clone(), turn, "stale"), T);
+    assert!(refused.unwrap_err().to_string().contains("结局已变"));
+    assert_eq!(outcome(), Outcome::Abandoned);
+    desktop(Outcome::Completed);
+    assert!(
+        c.request(settle(&first, completed.clone(), turn, "same-target"), T)
+            .is_err(),
+        "a stale click does not get ownership of a desktop decision"
+    );
+    desktop(Outcome::Open);
+    let reopened = card();
+    let done = || settle(&reopened, completed.clone(), turn, "done");
+    let receipt = c.request(done(), T).unwrap();
+    let closed = json!({ "outcome_seen": completed, "outcome_version": receipt["version"] });
+    assert!(receipt["version"].is_string());
+    assert_eq!(outcome(), Outcome::Completed);
+    desktop(Outcome::Open);
+    desktop(Outcome::Completed);
+    assert_eq!(
+        c.request(done(), T).unwrap(),
+        receipt,
+        "the retry returns its own original receipt"
+    );
+    let current = card();
+    assert_eq!(current["turn"], turn, "the ABA stays within one turn");
+    assert_ne!(current["outcome_version"], receipt["version"]);
+    assert!(c
+        .request(settle(&closed, open.clone(), turn, "undo-old-done"), T)
+        .is_err());
+    assert_eq!(
+        outcome(),
+        Outcome::Completed,
+        "the newer desktop decision remains"
+    );
+    assert!(c
+        .request(settle(&current, completed.clone(), turn, "same-value"), T)
+        .unwrap()["version"]
+        .is_null());
+    desktop(Outcome::Open);
+
+    let ask = card();
+    let snooze = || settle(&ask, json!("DeferOneHour"), turn, "relative-snooze");
+    let before = fibo_core::time::now();
+    let relative = c.request(snooze(), T).unwrap();
+    let Outcome::Deferred { until, .. } = outcome() else {
+        panic!("relative snooze must apply on the host");
+    };
+    assert!((before + 3600..=fibo_core::time::now() + 3600).contains(&until));
+    assert_eq!(relative["current"], json!(outcome()));
+    assert_eq!(c.request(snooze(), T).unwrap(), relative);
+    desktop(Outcome::Open);
+    let replay = c.request(snooze(), T).unwrap();
+    assert_eq!(replay["version"], relative["version"]);
+    assert_eq!(replay["current"], Value::Null, "no stale undo button");
+
+    let first_reminder = Outcome::Deferred {
+        reason: "first reminder".into(),
+        until: fibo_core::time::now() + 3600,
+    };
+    let second_reminder = Outcome::Deferred {
+        reason: "later reminder".into(),
+        until: fibo_core::time::now() + 7200,
+    };
+    c.request(settle(&card(), json!(first_reminder), turn, "snooze"), T)
+        .unwrap();
+    let snoozed = card();
+    assert_eq!(snoozed["outcome_seen"], json!(first_reminder));
+    let receipt = c
+        .request(
+            settle(&snoozed, completed.clone(), turn, "settle-snoozed"),
+            T,
+        )
+        .unwrap();
+    let closed = json!({ "outcome_seen": completed, "outcome_version": receipt["version"] });
+    assert!(c
+        .request(
+            settle(&closed, open.clone(), "older-turn", "stale-reopen"),
+            T
+        )
+        .is_err());
+    c.request(
+        settle(&closed, snoozed["outcome_seen"].clone(), turn, "undo-done"),
+        T,
     )
     .unwrap();
-    c.request(settle("done", None, "s2"), T).unwrap();
-    assert_eq!(outcome(workspace()), Outcome::Open);
-    // Put off from a phone: comes back by itself, an hour on.
-    c.request(settle("deferred", None, "s3"), T).unwrap();
-    let Outcome::Deferred { until, .. } = outcome(workspace()) else {
-        panic!("not deferred");
-    };
-    let left = until.saturating_sub(fibo_core::time::now());
-    assert!((3500..=3600).contains(&left), "{left}");
+    assert_eq!(
+        outcome(),
+        first_reminder,
+        "undo keeps the original reason and deadline"
+    );
+    let old_reminder = card();
+    desktop(second_reminder.clone());
+    let refused = c.request(settle(&old_reminder, open, turn, "stale-reminder"), T);
+    assert!(refused.unwrap_err().to_string().contains("结局已变"));
+    assert_eq!(
+        outcome(),
+        second_reminder,
+        "a different reminder is a different outcome"
+    );
 
     let end = || Op::End {
         terminal: terminal.clone(),

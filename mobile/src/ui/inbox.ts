@@ -77,7 +77,7 @@ export function arrange(machines: Machine[], pins: string[]): Arranged {
 }
 
 /** A 稍后提醒 whose hour is up: you asked to be reminded, so it does not go quietly into a fold. */
-const reminder = ({ c }: Item) => statusKey(c) === 'review' && c.outcome === 'deferred';
+const reminder = ({ c }: Item) => statusKey(c) === 'review' && (c.reminder_due || c.outcome === 'deferred');
 
 /** What is yours to act on now, on a computer that can hear you. Finished work to check is not. */
 const acts = (i: Item) => i.m.status === 'online' && (rank(i.c) <= 2 || reminder(i));
@@ -106,8 +106,10 @@ export type Shelf = {
   review: Item[];
   /** What runs: nothing to do here yet, so it shows `RUNNING_PREVIEW` at first and does not push 等你验收 away. */
   running: Item[];
-  /** What rests: below the fold line. */
+  /** What rests on a connected computer: below the fold line. */
   behind: Item[];
+  /** Last seen inbox cards from computers without a live snapshot. */
+  cached: Item[];
   later: Item[];
   done: Item[];
   /** What is yours to act on in the spaces the filter hides. Never hidden without this. */
@@ -135,15 +137,17 @@ export function shelve(a: Arranged, selected: string | null): Shelf {
   const filter = selected !== null && chips.some((chip) => chip.name === selected) ? selected : null;
   const here = (i: Item) => filter === null || name(i) === filter;
   const rest = a.rest.filter(here);
-  const first = rest.filter((i) => rank(i.c) <= 2);
+  const live = rest.filter((i) => i.m.status === 'online');
+  const first = live.filter((i) => rank(i.c) <= 2);
   return {
     filter,
     chips,
     pinned: a.pinned.filter(here),
-    ahead: [...first, ...rest.filter(reminder)],
-    review: rest.filter((i) => rank(i.c) === 4 && !reminder(i)),
-    running: rest.filter((i) => rank(i.c) === 3),
-    behind: rest.filter((i) => rank(i.c) > 4),
+    ahead: [...first, ...live.filter(reminder)],
+    review: live.filter((i) => rank(i.c) === 4 && !reminder(i)),
+    running: live.filter((i) => rank(i.c) === 3),
+    behind: live.filter((i) => rank(i.c) > 4),
+    cached: rest.filter((i) => i.m.status !== 'online'),
     later: a.later.filter(here),
     done: a.done.filter(here),
     elsewhere: inbox.filter((i) => !here(i) && acts(i)).length,
@@ -251,7 +255,7 @@ export const RUNNING_PREVIEW = 4;
 
 export const runningShown = <T>(items: T[], all: boolean) => (all ? items : items.slice(0, RUNNING_PREVIEW));
 
-type Linked = Pick<Machine, 'name' | 'status'>;
+type Linked = Pick<Machine, 'name' | 'status' | 'error'>;
 
 /**
  * The line under the title. `alert` when no computer can hear you or one refused this phone.
@@ -260,28 +264,28 @@ type Linked = Pick<Machine, 'name' | 'status'>;
 export function connectionLine(machines: Linked[]): { text: string; alert: boolean } {
   const online = machines.filter((m) => m.status === 'online');
   const dialing = machines.filter((m) => m.status === 'connecting');
-  const off = machines.length - online.length - dialing.length;
+  const syncing = machines.filter((m) => m.status === 'syncing');
+  const off = machines.length - online.length - dialing.length - syncing.length;
   const refused = machines.some((m) => m.status === 'refused');
   if (machines.length === 0) return { text: '', alert: false };
+  if (online.length === 0 && syncing.length > 0) return { text: tr('正在同步会话…'), alert: refused };
   if (online.length === 0 && dialing.length > 0)
     return { text: machines.length === 1 ? tr('正在连接{name}…', { name: machines[0].name || tr('电脑') }) : tr('正在连接电脑…'), alert: refused };
   if (online.length === 0) return { text: machines.length === 1 ? tr('{name}不在线', { name: machines[0].name || tr('电脑') }) : tr('电脑都不在线'), alert: true };
   const here = online.length === 1 ? tr('{name} 在线', { name: online[0].name || tr('电脑') }) : tr('{n} 台电脑在线', { n: online.length });
-  return { text: off > 0 ? tr('{here} · {n} 台离线', { here, n: off }) : here, alert: refused };
+  const active = syncing.length ? tr('{here} · {n} 台同步中', { here, n: syncing.length }) : here;
+  return { text: off > 0 ? tr('{here} · {n} 台离线', { here: active, n: off }) : active, alert: refused };
 }
 
 /** Computers that take a row on the home screen; the rest are counted in the line and listed under 我的. */
 export function offlineRows<T extends Linked>(machines: T[]): T[] {
   const off = machines.filter((m) => m.status !== 'online');
-  return off.length === machines.length ? off : off.filter((m) => m.status === 'refused');
+  if (off.length === machines.length) return off;
+  return off.filter((m) => m.status === 'refused' || (m.status === 'syncing' && m.error));
 }
 
 /** The computer's name beside each conversation only when it tells conversations apart. */
 export const namesComputer = (machines: Linked[]) => machines.filter((m) => m.status === 'online').length > 1;
-
-/** What 撤销 puts back: where the conversation was before it was swiped. */
-export const undoTo = (c: Pick<Card, 'outcome'>): 'done' | 'deferred' | 'abandoned' | 'open' =>
-  c.outcome === 'done' || c.outcome === 'deferred' || c.outcome === 'abandoned' ? c.outcome : 'open';
 
 /** Every conversation, 稍后提醒 and 已处理 too, narrowed to a space and to words in its title, space or directory. */
 export function searchCards(a: Arranged, query: string, space: string | null): Item[] {

@@ -75,11 +75,15 @@ impl Workspace {
                     }
                 }
                 self.tabs.retain(|t| t.id != id);
+                for terminal in held {
+                    self.lost_agents.remove(&terminal);
+                }
             }
             Edit::ClosePane { terminal } => {
                 if !self.take_pane(&terminal) {
                     return Err(t!("画面不存在").into());
                 }
+                self.lost_agents.remove(&terminal);
             }
             Edit::SplitPane {
                 target,
@@ -169,6 +173,7 @@ impl Workspace {
                 if !self.pane_layout(&old)?.replace(&old, &new) {
                     return Err(t!("画面不存在").into());
                 }
+                self.lost_agents.remove(&old);
             }
             _ => unreachable!("not a tab edit"),
         }

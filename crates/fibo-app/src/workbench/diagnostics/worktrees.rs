@@ -50,7 +50,7 @@ impl DiagnosticView {
             let state = state.clone();
             move || {
                 let run = || -> io::Result<Reply> {
-                    let mut stream = state.connect(socket, None)?;
+                    let (mut stream, _) = state.connect(socket, None)?;
                     send(&mut stream, CONTROL, &request)?;
                     match receive(&mut stream)? {
                         Reply::Error(e) => Err(io::Error::other(e)),

@@ -11,8 +11,14 @@ export const home: Record<string, Entry> = {
   看全文: 'See all',
   已处理: 'Handled',
   稍后提醒: 'Remind later',
+  '正在同步会话…': 'Syncing conversations…',
+  '会话未同步，请稍后重试': 'Could not sync conversations. Try again.',
+  '上次：{state}': 'Last seen: {state}',
+  '上次快照 · {n}': 'Last snapshot · {n}',
+  '{here} · {n} 台同步中': '{here} · {n} syncing',
   '正在连接…': 'Connecting…',
   '{why} · 点这里重试': '{why} · Tap to retry',
+  '会话快照：{when}': 'Conversation snapshot: {when}',
   没连上: 'Not connected',
   '已标记「已处理」': 'Marked as handled',
   一小时后再提醒你: "You'll be reminded in an hour",
@@ -72,9 +78,13 @@ export const home: Record<string, Entry> = {
   '待办 · {n}': 'To-do · {n}',
   记一件待办: 'Add a to-do',
   没有没收尾的待办: 'No open to-dos',
+  '{name} 的待办尚未同步': 'To-dos from {name} aren’t synced',
 
   // New task
   '先在「我的」里配对一台电脑': 'Pair a computer under “Me” first',
+  选一台电脑: 'Choose computer',
+  '选中的电脑已移除，请重新选择。': 'The selected computer was removed. Choose another computer.',
+  '选中电脑的配对已更改，请重新选择。': 'The selected computer has a different pairing. Choose a computer again.',
   电脑没连上: 'Computer not connected',
   '这台电脑的 Fibo 还不能开新会话': "Fibo on this computer can't start new sessions yet",
   先选一个目录: 'Pick a folder first',
@@ -158,9 +168,11 @@ export const home: Record<string, Entry> = {
   能答审批: 'Can approve',
   完全控制: 'Full control',
   '从手机上移除「{name}」？': 'Remove “{name}” from this phone?',
-  '要再连这台电脑得重新扫码配对。电脑那边的配对记录不受影响。':
-    "To connect again you'll need to scan to pair. The computer's pairing record is not affected.",
+  '要再连这台电脑得重新扫码配对。电脑那边的配对记录不受影响。这台电脑在手机上的未发送消息会一并删除。':
+    "To connect again you'll need to scan to pair. The computer's pairing record is not affected. This phone will also delete unsent messages for this computer.",
   移除: 'Remove',
+  '这条消息的配对已更换或无法确认。请先检查原对话，再手动发送。':
+    "The pairing for this message changed or couldn't be confirmed. Check the original conversation before sending it manually.",
   '未能移除这台电脑，请重试': "Couldn't remove this computer. Try again.",
   '权限：{role}': 'Permission: {role}',
   正在连接: 'Connecting',

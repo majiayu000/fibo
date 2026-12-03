@@ -98,6 +98,7 @@ impl Render for Pane {
             .local_error
             .clone()
             .or(state.error.clone())
+            .or(state.request_error.clone())
             .filter(|_| !state.dropped && self.reconnect_delay == 0);
         if self.started_under.is_none() && state.vt.is_some() && !state.ended {
             self.started_under = Some(T::term());

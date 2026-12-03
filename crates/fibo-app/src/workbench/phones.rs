@@ -124,7 +124,7 @@ impl Workbench {
     /// The title bar's phone button; absent until phones are on or one is paired.
     pub(super) fn phones_button(&self, cx: &Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
         let r = &self.store.recognition().remote;
-        if !r.enabled && r.devices.is_empty() {
+        if !r.enabled && r.devices.is_empty() && r.devices_error.is_none() {
             return None;
         }
         let online = r.live.online.len();
@@ -160,18 +160,31 @@ impl Workbench {
     /// Opens or closes the phones panel, from the title row's button or the sidebar's
     /// 连接手机.
     pub(super) fn toggle_phones(&mut self, cx: &mut Context<Self>) {
-        self.phones.open = !self.phones.open;
+        if self.phones.open {
+            self.close_phones(cx);
+            return;
+        }
+        self.phones.open = true;
         self.phones.more = None;
         self.phones.note = None;
-        if !self.phones.open {
-            self.phones.pairing = None;
-        }
         cx.notify();
     }
 
-    fn close_phones(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_phones(&mut self, cx: &mut Context<Self>) {
+        self.cancel_phone_name(cx);
         self.phones = Phones::default();
         cx.notify();
+    }
+
+    fn cancel_phone_name(&mut self, cx: &mut Context<Self>) {
+        if self
+            .phones
+            .pairing
+            .take()
+            .is_some_and(|form| form.link.is_none())
+        {
+            self.restore_shown_focus(cx);
+        }
     }
 
     /// Sends a change to the host; a refusal shows in the panel.
@@ -515,7 +528,7 @@ impl Workbench {
                     .justify_between()
                     .child(button("pair-cancel", t!("取消")).on_click(cx.listener(
                         |this, _, _, cx| {
-                            this.phones.pairing = None;
+                            this.cancel_phone_name(cx);
                             cx.notify();
                         },
                     )))
@@ -543,7 +556,9 @@ impl Workbench {
         if let Some(p) = &self.phones.pairing {
             body = body.child(self.pairing_view(p, cx));
         } else {
-            if r.devices.is_empty() {
+            if let Some(error) = &r.devices_error {
+                body = body.child(label(error.clone()));
+            } else if r.devices.is_empty() {
                 body = body.child(label(t!("还没有配对的手机")));
             }
             for d in &r.devices {

@@ -78,7 +78,10 @@ fn workspace(settled: Settled) -> fibo_core::model::Workspace {
 fn a_refresh_asks_for_what_changed_since_the_last_and_gets_the_whole() {
     let (socket, fake) = serve("brief-refresh");
     let held = Held::default();
-    let first = workspace(held.deliver(&socket, Request::Workspace, ALL));
+    let first = workspace(
+        held.deliver(&socket, Request::Workspace, ALL, Some("fake"))
+            .1,
+    );
     let session = first.agent_sessions[0].id.clone();
     fake.now
         .lock()
@@ -88,7 +91,10 @@ fn a_refresh_asks_for_what_changed_since_the_last_and_gets_the_whole() {
         .map(std::sync::Arc::make_mut)
         .unwrap()
         .title = "新标题".into();
-    let second = workspace(held.deliver(&socket, Request::Workspace, ALL));
+    let second = workspace(
+        held.deliver(&socket, Request::Workspace, ALL, Some("fake"))
+            .1,
+    );
     let asked = fake.asked.lock().unwrap().clone();
     assert_eq!(asked[0], None);
     assert_eq!(asked[1], Some(fake.sent.lock().unwrap()[0].stamp));
@@ -101,14 +107,103 @@ fn a_refresh_asks_for_what_changed_since_the_last_and_gets_the_whole() {
 fn a_delta_whose_base_is_gone_here_is_asked_for_whole() {
     let (socket, fake) = serve("brief-gone");
     let held = Held::default();
-    workspace(held.deliver(&socket, Request::Workspace, ALL));
+    workspace(
+        held.deliver(&socket, Request::Workspace, ALL, Some("fake"))
+            .1,
+    );
     held.0.lock().unwrap().clear();
     *fake.stale.lock().unwrap() = true;
-    let w = workspace(held.deliver(&socket, Request::Workspace, ALL));
+    let w = workspace(
+        held.deliver(&socket, Request::Workspace, ALL, Some("fake"))
+            .1,
+    );
     assert_eq!(fake.asked.lock().unwrap().len(), 3, "asked again");
     assert_eq!(fake.asked.lock().unwrap()[2], None);
     assert_eq!(
         w.agent_sessions.len(),
         fake.now.lock().unwrap().agent_sessions.len()
     );
+}
+
+/// A stable attachment may outlive its host process. The second host gets the same write
+/// id, without a delta base that only the previous process understands.
+#[test]
+fn an_edit_retries_across_an_ordinary_host_restart_without_its_old_delta_base() {
+    use fibo_core::model::{Edit, Workspace};
+    use fibo_core::protocol::RequestId;
+
+    let dir = std::env::temp_dir().join(format!("fibo-retry-instance-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let socket = dir.join("s");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let held = Held::default();
+    let (base, _) = diff(Workspace::default(), None, true).unwrap();
+    let stamp = base.stamp;
+    held.take(base).unwrap();
+    let id = RequestId::fresh();
+    let host = std::thread::spawn({
+        let id = id.clone();
+        move || {
+            for instance in ["before", "after"] {
+                let (mut stream, _) = listener.accept().unwrap();
+                assert!(matches!(
+                    receive(&mut stream).unwrap(),
+                    Request::Hello { .. }
+                ));
+                send(
+                    &mut stream,
+                    CONTROL,
+                    &Reply::Hello {
+                        major: MAJOR,
+                        instance: instance.into(),
+                        build: Default::default(),
+                    },
+                )
+                .unwrap();
+                let ask = receive::<Request>(&mut stream).unwrap();
+                let edit = if instance == "before" {
+                    let Request::BriefAll(Some(since), edit) = ask else {
+                        panic!("{ask:?}")
+                    };
+                    assert_eq!(since, stamp);
+                    *edit
+                } else {
+                    ask
+                };
+                assert!(matches!(edit, Request::Edit { request: Some(got), .. } if got == id));
+                if instance == "after" {
+                    send(
+                        &mut stream,
+                        CONTROL,
+                        &Reply::Workspace(Workspace {
+                            revision: 2,
+                            ..Workspace::default()
+                        }),
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    });
+    let (instance, reply) = held.deliver(
+        &socket,
+        Request::Edit {
+            request: Some(id),
+            edit: Edit::CloseTab {
+                id: "tab".into(),
+                expect: None,
+            },
+        },
+        ALL,
+        Some("before"),
+    );
+    host.join().unwrap();
+    assert_eq!(instance.as_deref(), Some("after"));
+    assert_eq!(workspace(reply).revision, 2);
+    assert!(
+        held.newest(1).is_none(),
+        "the preceding instance's cache remains separate"
+    );
+    std::fs::remove_file(socket).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }

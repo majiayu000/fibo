@@ -413,18 +413,11 @@ fn running_an_agent_keeps_the_task_as_the_panes_start_once_it_hands_it_over() {
             .any(|t| t.id == "base" && t.state == ProcessState::Running)
     });
     let task = "把发布脚本里的回滚步骤整理成清单";
-    let run = |shell: &std::path::Path, timeout: &str| {
+    let run = |shell: &std::path::Path, timeout: &str, report: bool| {
         Command::new(env!("CARGO_BIN_EXE_fibo"))
             .args(["run", "--runtime", &h.root.to_string_lossy()])
-            .args([
-                "codex",
-                task,
-                "--from",
-                "base",
-                "--no-report",
-                "--timeout",
-                timeout,
-            ])
+            .args(["codex", task, "--from", "base", "--timeout", timeout])
+            .args((!report).then_some("--no-report"))
             .env("SHELL", shell)
             .output()
             .unwrap()
@@ -437,7 +430,7 @@ fn running_an_agent_keeps_the_task_as_the_panes_start_once_it_hands_it_over() {
     )
     .unwrap();
     fs::set_permissions(&stuck_shell, fs::Permissions::from_mode(0o755)).unwrap();
-    let out = run(&stuck_shell, "3");
+    let out = run(&stuck_shell, "3", false);
     assert!(
         !out.status.success(),
         "a run with no input box handed its task over"
@@ -452,9 +445,13 @@ fn running_an_agent_keeps_the_task_as_the_panes_start_once_it_hands_it_over() {
         None,
         "a run that never handed its task over keeps a start for its pane"
     );
-    let out = run(&fake, "20");
+    let out = run(&fake, "20", true);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
+    assert!(
+        err.contains("当前终端没有可接收汇报的 Agent 对话"),
+        "the plain shell must explain why there are no reports: {err}",
+    );
     let id = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     let start = h.workspace().agent_starts.get(&id).cloned();
     assert_eq!(

@@ -7,7 +7,9 @@ impl Workbench {
     /// Whether `terminal` is in front of the user here: a pane of the drawn tab, or this
     /// machine's own peek. Another machine's workbench kept here undrawn shows nothing.
     fn terminal_shown(&self, terminal: &str) -> bool {
-        (!self.undrawn() && self.layout.panes.contains_key(terminal))
+        (!self.undrawn()
+            && self.hosts.showing.is_none()
+            && self.layout.panes.contains_key(terminal))
             || (self.peek.as_ref()).is_some_and(|p| p.remote.is_none() && p.terminal == terminal)
     }
     /// Follows each live session's phase against what is shown, then tells the host.

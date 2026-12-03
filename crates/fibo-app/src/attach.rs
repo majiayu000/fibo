@@ -19,8 +19,10 @@ use std::time::{Duration, Instant};
 mod paths;
 mod quota;
 mod routes;
-pub use paths::{embedded_root, root};
+mod supervisor;
+pub use paths::{EmbeddedPath, root};
 pub use routes::{Route, round_trip};
+use supervisor::supervise;
 
 /// What a machine says of itself: home, shell, and its id and name.
 struct Info {
@@ -44,6 +46,7 @@ struct Forward {
     /// Its id as each way said it, by [`slot`]: both must be the same machine.
     ids: Mutex<[Option<String>; 2]>,
     preferred_relay: Mutex<Option<u64>>,
+    ssh_problem: Mutex<Option<String>>,
     /// Where it is forwarded to here: `<root>/workbench.sock`.
     local: PathBuf,
     /// Each way's `ssh -L` or `fibo remote dial`, by [`slot`].
@@ -62,6 +65,7 @@ impl Forward {
             info: Mutex::new(None),
             ids: Mutex::new([None, None]),
             preferred_relay: Mutex::new(None),
+            ssh_problem: Mutex::new(None),
             local,
             children: [Mutex::new(None), Mutex::new(None)],
             stopped: AtomicBool::new(false),
@@ -93,23 +97,7 @@ impl Forward {
             ways.reject_relay(why.to_owned(), false);
             return Err(io::Error::other(why));
         }
-        let mut ids = self.ids.lock().unwrap();
-        let relay_was_only_identity =
-            ids[slot(Via::Ssh)].is_none() && ids[slot(Via::Relay)].is_some();
-        ids[slot(via)] = Some(machine.0.clone());
-        let disagrees = matches!(&*ids,
-            [Some(ssh), Some(relay)] if !ssh.is_empty() && !relay.is_empty() && ssh != relay);
-        drop(ids);
-        if disagrees && let Some(ways) = &self.ways {
-            ways.reject_relay(
-                t!("配对的不是这台（重新 fibo remote join）").to_owned(),
-                relay_was_only_identity,
-            );
-            if let Some(mut child) = self.children[slot(Via::Relay)].lock().unwrap().take() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        }
+        self.learn_identity(via, &machine.0);
         if via == Via::Ssh {
             *self.remote.lock().unwrap() = remote;
         } else {
@@ -124,6 +112,25 @@ impl Forward {
             });
         }
         Ok(())
+    }
+    fn learn_identity(&self, via: Via, id: &str) {
+        let mut ids = self.ids.lock().unwrap();
+        let relay_was_only_identity = ids[slot(Via::Ssh)].as_deref().is_none_or(str::is_empty)
+            && ids[slot(Via::Relay)].is_some();
+        ids[slot(via)] = Some(id.to_owned());
+        let disagrees = matches!(&*ids,
+            [Some(ssh), Some(relay)] if !ssh.is_empty() && !relay.is_empty() && ssh != relay);
+        drop(ids);
+        if disagrees && let Some(ways) = &self.ways {
+            ways.reject_relay(
+                t!("配对的不是这台（重新 fibo remote join）").to_owned(),
+                relay_was_only_identity,
+            );
+            if let Some(mut child) = self.children[slot(Via::Relay)].lock().unwrap().take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
     }
     /// Where the way `via` listens here.
     fn listen(&self, via: Via) -> PathBuf {
@@ -237,21 +244,41 @@ impl Host {
                 host = &f.spec.host
             ))));
         }
-        let quoted: Vec<String> = args
-            .iter()
-            .map(|a| fibo_platform::shell::quote_posix(a))
-            .collect();
-        let script = format!(
-            "{}; exec \"$p\" {}",
-            f.spec.find_program(),
-            quoted.join(" ")
-        );
+        let script = match pinned_command(f, args) {
+            Ok(script) => script,
+            Err(error) => return Some(Err(error)),
+        };
         let argv = f.spec.ssh(&script);
         let mut command = Command::new(&argv[0]);
         command.args(&argv[1..]).stdin(Stdio::null());
         fibo_platform::process::no_console(&mut command);
         Some(command.output())
     }
+}
+
+fn pinned_command(forward: &Forward, args: &[&str]) -> io::Result<String> {
+    use fibo_platform::shell::quote_posix;
+    let problem = t!("SSH 无法确认是原来的机器，请重新打开这台机器");
+    let info = forward.info();
+    let expected = info
+        .as_ref()
+        .map(|info| info.machine.0.as_str())
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| io::Error::other(problem))?;
+    let expected = quote_posix(expected);
+    drop(info);
+    let identity =
+        PathBuf::from(forward.remote.lock().unwrap().as_str()).with_file_name("machine-id");
+    let identity = quote_posix(&identity.to_string_lossy());
+    let problem = quote_posix(problem);
+    let quoted: Vec<String> = args.iter().map(|arg| quote_posix(arg)).collect();
+    // This check and the command use the same SSH connection. The alias could
+    // point elsewhere even while the previously admitted forward still works.
+    Ok(format!(
+        "[ \"$(cat {identity} 2>/dev/null)\" = {expected} ] || {{ printf '%s\\n' {problem} >&2; exit 1; }}; {}; exec \"$p\" {}",
+        forward.spec.find_program(),
+        quoted.join(" ")
+    ))
 }
 
 /// One attempt to reach a machine with the current settings.
@@ -398,6 +425,7 @@ fn register(
     }
     fibo_platform::fs::create_private_dir(root)?;
     routes::clear_socket_names(&forward.local, forward.ways.is_some())?;
+    routes::clear_socket_names(&supervisor::ssh_pending(&forward.local), false)?;
     if let Some(ways) = &forward.ways {
         let stopped = {
             let forward = forward.clone();
@@ -466,6 +494,9 @@ fn ensure_forward(forward: &Forward, attempt: &Attempt) -> io::Result<()> {
             if local::Stream::connect(&forward.local).is_ok() {
                 return Ok(());
             }
+            if let Some(error) = forward.ssh_problem.lock().unwrap().as_ref() {
+                return Err(io::Error::other(error.clone()));
+            }
             std::thread::sleep(Duration::from_millis(100));
         }
     }
@@ -510,6 +541,8 @@ fn stop_forward(forward: &Forward) {
     if forward.ways.is_some() {
         routes::wake(&forward.local);
     }
+    let _ = routes::clear_socket_names(&supervisor::ssh_pending(&forward.local), false);
+    paths::clear_embedded(&forward.local, forward.ways.is_some());
 }
 pub fn forget(host: &str) {
     FORWARDS.lock().unwrap().retain(|f| {
@@ -605,165 +638,6 @@ fn relay_about(spec: &Spec) -> io::Result<Answer> {
                 why
             )))
         }
-    }
-}
-
-/// What keeps the forward: `ssh -L` to its socket, or `fibo remote dial` through the relay.
-fn forward_argv(forward: &Forward, via: Via) -> io::Result<Vec<String>> {
-    let listen = forward.listen(via);
-    if via == Via::Relay {
-        return relay_argv(forward, &crate::lifecycle::host_program()?);
-    }
-    let mut argv = forward.spec.ssh_options("-N");
-    argv.extend([
-        // A workspace is JSON and goes whole on each change: compressed, a slow link
-        // carries it several times faster.
-        "-o".into(),
-        "Compression=yes".into(),
-        "-o".into(),
-        "ExitOnForwardFailure=yes".into(),
-        "-o".into(),
-        "StreamLocalBindUnlink=yes".into(),
-        "-L".into(),
-        format!("{}:{}", listen.display(), forward.remote.lock().unwrap()),
-        forward.spec.host.clone(),
-    ]);
-    Ok(argv)
-}
-
-fn relay_argv(forward: &Forward, program: &Path) -> io::Result<Vec<String>> {
-    let expected = forward.ids.lock().unwrap()[slot(Via::Relay)]
-        .clone()
-        .ok_or_else(|| io::Error::other("relay machine identity missing"))?;
-    let mut argv = vec![
-        program.display().to_string(),
-        "remote".into(),
-        "dial".into(),
-        "--machine".into(),
-        forward.spec.host.clone(),
-        "--listen".into(),
-        forward.listen(Via::Relay).display().to_string(),
-    ];
-    if !expected.is_empty() {
-        argv.extend(["--expect-machine-id".into(), expected]);
-    }
-    if let Some(preferred) = *forward.preferred_relay.lock().unwrap() {
-        argv.extend(["--prefer-relay".into(), preferred.to_string()]);
-    }
-    Ok(argv)
-}
-
-/// Keeps the way `via` going: what is not known of it yet asked first, ended again when the
-/// two ways turn out to be two machines.
-fn ready(forward: &Forward, via: Via) -> io::Result<()> {
-    if forward.ways.is_none() {
-        return Ok(());
-    }
-    if via == Via::Ssh && forward.remote.lock().unwrap().is_empty() {
-        let answer = forward.ask(via)?;
-        forward.learn(via, answer)?;
-    }
-    if via == Via::Relay && forward.ids.lock().unwrap()[slot(via)].is_none() {
-        let answer = forward.ask(via)?;
-        forward.learn(via, answer)?;
-    }
-    Ok(())
-}
-
-/// Runs the way `via` (`ssh -L` or `fibo remote dial`) and starts it again after it ends,
-/// waiting longer each time it ends quickly, until `stop` takes it.
-fn supervise(forward: &Forward, via: Via, initial: Option<About>) {
-    if let Some(result) = initial.and_then(|rx| rx.recv().ok()) {
-        match result {
-            Ok(answer) if !forward.stopped.load(Ordering::Acquire) => {
-                if forward.learn(via, answer).is_err() {
-                    return;
-                }
-            }
-            Err(e) => {
-                if let Some(ways) = &forward.ways {
-                    ways.failed(via, e.to_string());
-                }
-            }
-            _ => return,
-        }
-    }
-    let mut backoff = Duration::from_millis(500);
-    let slot = &forward.children[slot(via)];
-    while !forward.stopped.load(Ordering::Acquire) {
-        if via == Via::Relay
-            && forward
-                .ways
-                .as_ref()
-                .is_some_and(|ways| ways.relay_rejected())
-        {
-            return;
-        }
-        if let Err(e) = ready(forward, via) {
-            eprintln!("forward {} {}: {e}", forward.spec.host, via.word());
-            if let Some(ways) = &forward.ways {
-                ways.failed(via, e.to_string());
-            }
-            std::thread::sleep(BACKOFF_MAX);
-            continue;
-        }
-        let argv = match forward_argv(forward, via) {
-            Ok(argv) => argv,
-            Err(e) => {
-                eprintln!("forward {}: {e}", forward.spec.host);
-                std::thread::sleep(BACKOFF_MAX);
-                continue;
-            }
-        };
-        let mut command = Command::new(&argv[0]);
-        command
-            .args(&argv[1..])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        // A window that crashes leaves its forwards behind; TERM must still end them.
-        fibo_platform::process::takes_term(&mut command);
-        fibo_platform::process::no_console(&mut command);
-        let started = Instant::now();
-        {
-            let mut slot = slot.lock().unwrap();
-            if forward.stopped.load(Ordering::Acquire)
-                || (via == Via::Relay
-                    && forward
-                        .ways
-                        .as_ref()
-                        .is_some_and(|ways| ways.relay_rejected()))
-            {
-                return;
-            }
-            match command.spawn() {
-                Ok(child) => *slot = Some(child),
-                Err(e) => {
-                    eprintln!("forward {} {}: {e}", forward.spec.host, via.word());
-                    drop(slot);
-                    std::thread::sleep(BACKOFF_MAX);
-                    continue;
-                }
-            }
-        }
-        // Waits for it to end without holding the lock, so `stop` can take it meanwhile.
-        loop {
-            std::thread::sleep(Duration::from_millis(250));
-            let mut slot = slot.lock().unwrap();
-            let Some(child) = slot.as_mut() else {
-                return;
-            };
-            if !matches!(child.try_wait(), Ok(None)) {
-                *slot = None;
-                break;
-            }
-        }
-        backoff = if started.elapsed() > BACKOFF_MAX {
-            Duration::from_millis(500)
-        } else {
-            (backoff * 2).min(BACKOFF_MAX)
-        };
-        std::thread::sleep(backoff);
     }
 }
 

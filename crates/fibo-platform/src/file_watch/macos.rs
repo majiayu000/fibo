@@ -97,24 +97,24 @@ unsafe extern "C" fn callback(
     deliver(context, Batch { events });
 }
 unsafe extern "C" fn barrier(_: *mut c_void) {}
+/// The paths FSEvents is asked to watch: each root itself, existing or not. FSEvents
+/// matches by path, so a root a CLI has not created yet is reported when it appears.
+/// Watching its nearest existing ancestor instead meant the home folder for `~/.pi` and
+/// `~/.omp`: every change in it went through the stream, and FSEvents answered the load
+/// with must-scan events for the home folder, which recovery widened to every root, so
+/// the host rescanned all logs every few seconds and never left 「正在识别会话…」.
+fn watched(roots: &[PathBuf]) -> std::collections::BTreeSet<PathBuf> {
+    roots
+        .iter()
+        .map(|root| super::normalized(root).unwrap_or_else(|_| root.clone()))
+        .collect()
+}
 pub fn current_id() -> u64 {
     unsafe { FSEventsGetCurrentEventId() }
 }
 impl Watch {
     pub fn start(callback_context: Arc<Callback>, since: u64) -> io::Result<Self> {
-        let paths = callback_context.roots.clone();
-        // Watch an existing ancestor if the CLI has not created its log directory yet.
-        // Callback filtering excludes sibling paths (including our own SQLite WAL).
-        let watched: std::collections::BTreeSet<_> = paths
-            .iter()
-            .map(|path| {
-                path.ancestors()
-                    .find(|p| p.is_dir())
-                    .unwrap_or(path)
-                    .to_owned()
-            })
-            .collect();
-        let paths: Vec<CString> = watched
+        let paths: Vec<CString> = watched(&callback_context.roots)
             .iter()
             .map(|p| CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other))
             .collect::<io::Result<_>>()?;
@@ -376,5 +376,19 @@ impl Drop for Vnodes {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_missing_root_is_watched_as_itself_not_its_ancestor() {
+        let base = super::super::normalized(&std::env::temp_dir())
+            .unwrap()
+            .join(format!("fibo-watched-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let root = base.join(".pi/agent/sessions");
+        let watched = super::watched(std::slice::from_ref(&root));
+        std::fs::remove_dir_all(&base).unwrap();
+        assert_eq!(watched.into_iter().collect::<Vec<_>>(), vec![root]);
     }
 }

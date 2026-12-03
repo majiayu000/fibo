@@ -33,14 +33,19 @@ impl Nav {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Spot {
     pub(super) host: Option<String>,
-    /// The terminal focused in that machine's main area, its own id there.
-    pub(super) hosted: Option<String>,
-    /// Another machine's terminal peeked at over this page: its machine, its own id there
-    /// and the machine's name as the peek's title shows it.
-    pub(super) peek: Option<(usize, String, String)>,
+    pub(super) hosted: Option<HostedSpot>,
+    /// The route and stable terminal key of a remote peek.
+    pub(super) peek: Option<(String, String)>,
     pub(super) page: Page,
     pub(super) focused: Option<String>,
     pub(super) here: Option<String>,
+}
+
+/// The frontmost location inside the configured remote route saved in `Spot::host`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum HostedSpot {
+    Terminal(String),
+    History(String),
 }
 
 /// 回到刚才 (#515): ⌘J and a notification swap the view for the session that waits, so the
@@ -79,6 +84,26 @@ impl Trail {
             self.landed_page = Some(page);
         }
     }
+    /// A route that settings removed can no longer own the saved place.
+    pub(super) fn retire_host(&mut self, host: &str) {
+        let Some(spot) = self.back.as_mut() else {
+            return;
+        };
+        if spot
+            .peek
+            .as_ref()
+            .map(|(host, _)| host.as_str())
+            .or(spot.host.as_deref())
+            == Some(host)
+        {
+            *self = Self::default();
+        } else if spot.host.as_deref() == Some(host) {
+            // A healthy peek can still return. Its retired fallback cannot.
+            spot.host = None;
+            spot.hosted = None;
+        }
+    }
+
     /// The spot to go back to, if a jump left one; the spot left now becomes the way back,
     /// so pressing again returns, as cmux's ⌘⇧U does.
     pub(super) fn back(&mut self, from: Spot) -> Option<Spot> {

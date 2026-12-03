@@ -14,9 +14,13 @@ import { tr } from '@/i18n';
 type Read = { path: string; text: string; markdown: boolean; truncated?: boolean };
 
 export default function FileScreen() {
+  const { machine, terminal, path } = useLocalSearchParams<{ machine: string; terminal: string; path: string }>();
+  return <FileDetail key={JSON.stringify([machine, terminal, path])} machine={machine} terminal={terminal} path={path} />;
+}
+
+function FileDetail({ machine, terminal, path }: { machine: string; terminal: string; path: string }) {
   const t = useTheme();
   const bottom = useBottom();
-  const { machine, terminal, path } = useLocalSearchParams<{ machine: string; terminal: string; path: string }>();
   const { machines } = useHub();
   const m = machines.find((x) => x.id === machine);
   const online = m?.status === 'online';

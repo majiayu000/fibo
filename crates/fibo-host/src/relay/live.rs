@@ -1,10 +1,10 @@
 use crate::remote::{Activity, Observer};
 use fibo_core::protocol::{
-    rpc, RelayLive, RemoteAct, RemoteLive, RemotePhone, RemoteState, Request,
+    rpc, RelayLive, RemoteAct, RemoteLive, RemotePhone, RemoteState, Request, REMOTE_WORKER_ENV,
 };
 use fibo_host::devices;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{mpsc as std_mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -23,7 +23,7 @@ struct Now {
 #[derive(Clone)]
 pub(super) struct Live {
     inner: Arc<Mutex<Now>>,
-    report: Option<(PathBuf, std_mpsc::Sender<()>)>,
+    report: Option<(PathBuf, Option<String>, std_mpsc::Sender<()>)>,
     scope: String,
 }
 
@@ -32,16 +32,17 @@ impl Live {
         let inner = Arc::new(Mutex::new(Now::default()));
         let report = socket.map(|socket| {
             let (wake, woken) = std_mpsc::channel::<()>();
-            let (inner, at) = (inner.clone(), socket.clone());
+            let worker = std::env::var(REMOTE_WORKER_ENV).ok();
+            let (inner, at, token) = (inner.clone(), socket.clone(), worker.clone());
             thread::spawn(move || {
                 while woken.recv().is_ok() {
                     // Changes in the next moment go out together.
                     thread::sleep(Duration::from_millis(100));
                     while woken.try_recv().is_ok() {}
-                    let _ = rpc(&at, &Request::RemoteReport(snapshot(&inner)));
+                    publish(&at, token.clone(), snapshot(&inner));
                 }
             });
-            (socket, wake)
+            (socket, worker, wake)
         });
         Self {
             inner,
@@ -62,6 +63,10 @@ impl Live {
             ..self.clone()
         }
     }
+    pub(super) fn relay(&self) -> &str {
+        &self.scope
+    }
+
     #[cfg(test)]
     pub(super) fn connected(&self) -> bool {
         snapshot(&self.inner).state == RemoteState::Connected
@@ -70,7 +75,7 @@ impl Live {
         if let Ok(mut i) = self.inner.lock() {
             f(&mut i);
         }
-        if let Some((_, wake)) = &self.report {
+        if let Some((_, _, wake)) = &self.report {
             let _ = wake.send(());
         }
     }
@@ -88,8 +93,8 @@ impl Live {
     }
     /// Sends the last state now, before the process ends.
     pub(super) fn flush(&self) {
-        if let Some((socket, _)) = &self.report {
-            let _ = rpc(socket, &Request::RemoteReport(snapshot(&self.inner)));
+        if let Some((socket, worker, _)) = &self.report {
+            publish(socket, worker.clone(), snapshot(&self.inner));
         }
     }
     pub(super) fn joined(&self, session: &str, device: &str) {
@@ -137,11 +142,32 @@ impl Live {
     }
 }
 
+fn publish(socket: &Path, worker: Option<String>, live: RemoteLive) {
+    let _ = rpc(socket, &Request::RemoteReport { worker, live });
+}
+
 /// One relay up is enough for phones to reach the machine, so that is the state shown;
 /// with more than one relay, the details name the relays that are not up.
 fn snapshot(inner: &Mutex<Now>) -> RemoteLive {
     let i = inner.lock().unwrap_or_else(|e| e.into_inner());
-    let mut online: Vec<_> = i.phones.values().cloned().collect();
+    let mut devices = BTreeMap::<&str, RemotePhone>::new();
+    for phone in i.phones.values() {
+        devices
+            .entry(&phone.device)
+            .and_modify(|online| {
+                online.since = online.since.min(phone.since);
+                for terminal in &phone.watching {
+                    if !online.watching.contains(terminal) {
+                        online.watching.push(terminal.clone());
+                    }
+                }
+                if phone.last.as_ref().map(|a| a.at) > online.last.as_ref().map(|a| a.at) {
+                    online.last.clone_from(&phone.last);
+                }
+            })
+            .or_insert_with(|| phone.clone());
+    }
+    let mut online: Vec<_> = devices.into_values().collect();
     online.sort_by_key(|p| p.since);
     let states = || i.relays.iter().map(|(_, s, _)| *s);
     let state = [RemoteState::Connected, RemoteState::Connecting]
@@ -206,6 +232,66 @@ mod tests {
         assert_eq!(now.detail, "a：密钥不对；b：超时，2 秒后重连");
         b.state(RemoteState::Failed, "版本太旧".into());
         assert_eq!(snapshot(&live.inner).state, RemoteState::Failed);
+    }
+
+    #[test]
+    fn one_device_is_reported_once_until_its_last_session_leaves() {
+        let live = Live::new(None);
+        let (a, c) = (live.scoped("wss://a"), live.scoped("wss://c"));
+        a.state(RemoteState::Connected, String::new());
+        c.state(RemoteState::Connected, String::new());
+        a.joined("same", "dual");
+        c.joined("same", "dual");
+        c.joined("other", "independent");
+        {
+            let mut now = live.inner.lock().unwrap();
+            let first = now
+                .phones
+                .get_mut(&("wss://a".into(), "same".into()))
+                .unwrap();
+            first.since = 100;
+            first.watching = vec!["shared".into(), "via-a".into()];
+            first.last = Some(RemoteAct {
+                op: "keys".into(),
+                terminal: None,
+                at: 200,
+            });
+            let second = now
+                .phones
+                .get_mut(&("wss://c".into(), "same".into()))
+                .unwrap();
+            second.since = 150;
+            second.watching = vec!["shared".into(), "via-c".into()];
+            second.last = Some(RemoteAct {
+                op: "answer".into(),
+                terminal: None,
+                at: 300,
+            });
+        }
+        let joined = snapshot(&live.inner);
+        assert_eq!(joined.online.len(), 2, "{:?}", joined.online);
+        let dual = joined.online.iter().find(|p| p.device == "dual").unwrap();
+        assert_eq!(dual.since, 100);
+        let mut watching = dual.watching.clone();
+        watching.sort_unstable();
+        assert_eq!(watching, ["shared", "via-a", "via-c"]);
+        assert_eq!(dual.last.as_ref().unwrap().op, "answer");
+
+        a.state(RemoteState::Connecting, String::new());
+        let remaining = snapshot(&live.inner);
+        assert_eq!(remaining.state, RemoteState::Connected);
+        assert_eq!(remaining.online.len(), 2);
+        let dual = remaining
+            .online
+            .iter()
+            .find(|p| p.device == "dual")
+            .unwrap();
+        assert_eq!(dual.since, 150);
+        assert_eq!(dual.watching, ["shared", "via-c"]);
+        c.left("same");
+        let alone = snapshot(&live.inner);
+        assert_eq!(alone.online.len(), 1);
+        assert_eq!(alone.online[0].device, "independent");
     }
 
     #[test]

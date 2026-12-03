@@ -3,6 +3,7 @@ pub mod i18n;
 pub mod action;
 pub mod agent;
 pub mod agent_answers;
+#[cfg(feature = "terminal")]
 pub mod agent_input;
 mod agent_transcripts;
 pub mod cli_entry;
@@ -44,6 +45,7 @@ pub mod state_file;
 pub mod status;
 pub mod status_group;
 pub mod subagents;
+#[cfg(feature = "terminal")]
 pub mod terminal;
 pub mod text_search;
 pub mod theme;

@@ -221,13 +221,13 @@ export function useDictation(
     if (!system || !available()) return toMemo();
     viaMemo.current = false;
     const got = await ExpoSpeechRecognitionModule.requestPermissionsAsync().catch(() => null);
+    // Let go or left while the permission was asked.
+    if (!wanted.current) return;
     if (!got?.granted) {
       wanted.current = false;
       onError?.(why('not-allowed', ''));
       return;
     }
-    // Let go while the permission was asked.
-    if (!wanted.current) return;
     if (owner) ExpoSpeechRecognitionModule.abort();
     owner = id.current;
     streams.current = continuous();

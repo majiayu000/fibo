@@ -15,6 +15,7 @@ pub struct State {
     pub vt: Option<Vt>,
     pub writable: bool,
     pub error: Option<String>,
+    pub request_error: Option<String>,
     pub cols: u16,
     pub rows: u16,
     pub socket: Option<local::Stream>,
@@ -66,6 +67,7 @@ impl Connection {
                 vt: None,
                 writable: false,
                 error: None,
+                request_error: None,
                 cols: 80,
                 rows: 24,
                 socket: None,
@@ -233,13 +235,10 @@ impl Connection {
                             match serde_json::from_slice::<Reply>(&bytes)
                                 .map_err(io::Error::other)?
                             {
-                                // Accepting input changes no display state. Any reply
-                                // from the program will wake the pane through OUTPUT.
                                 Reply::Ok => continue,
-                                Reply::Error(error) => {
-                                    state.error = Some(error);
-                                    state.writable = false;
-                                }
+                                // A single request can fail while the host still grants input.
+                                // Only attach, WRITABLE, process exit and link failure can set it.
+                                Reply::Error(error) => state.request_error = Some(error),
                                 _ => (),
                             }
                         }
@@ -266,15 +265,14 @@ impl Connection {
         result
     }
     pub fn send(&self, request: Request) -> Result<(), String> {
-        let state = self.state.lock().map_err(|_| "terminal lock poisoned")?;
+        let mut state = self.state.lock().map_err(|_| "terminal lock poisoned")?;
         if state.ended {
             return Err(t!("进程已退出，这次的输入没发").into());
         }
         if state.dropped {
             return Err(t!("连接已断开，正在重连；这次的输入没发").into());
         }
-        // The host refused something (backlog, a request it cannot read) or a write broke:
-        // there is no takeover button then, so say what happened instead of read-only.
+        // A failed attach or link write explains why taking input is unavailable.
         if let Some(error) = state.error.as_ref().filter(|_| !state.writable) {
             return Err(t!("{error}；这次的输入没发", error));
         }
@@ -284,11 +282,17 @@ impl Connection {
         if !state.writable {
             return Err(t!("当前为只读，请先点击「接管输入」；这次的输入没发").into());
         }
-        drop(state);
-        self.outbox.push(request).map_err(|refused| match refused {
-            Refused::Full => t!("还有 1 MiB 输入没送到终端，这次的没发；未自动重试").into(),
-            Refused::Closed => t!("连接已断开，这次的输入没发；未自动重试").into(),
-        })
+        let typed = matches!(&request, Request::Input { lossy: false, .. });
+        self.outbox.push(request).map_err(|refused| -> String {
+            match refused {
+                Refused::Full => t!("还有 1 MiB 输入没送到终端，这次的没发；未自动重试").into(),
+                Refused::Closed => t!("连接已断开，这次的输入没发；未自动重试").into(),
+            }
+        })?;
+        if typed {
+            state.request_error = None;
+        }
+        Ok(())
     }
 }
 
@@ -297,14 +301,17 @@ impl Connection {
 /// read); only `Lost` means the window cannot reach the host.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StatusLink {
-    Status(Box<RecognitionStatus>),
+    Status {
+        instance: String,
+        status: Box<RecognitionStatus>,
+    },
     Lost(String),
 }
 impl StatusLink {
     /// For a reader that only wants a phase: a lost link reads as Interrupted.
     pub fn into_status(self) -> RecognitionStatus {
         match self {
-            Self::Status(status) => *status,
+            Self::Status { status, .. } => *status,
             Self::Lost(detail) => RecognitionStatus {
                 phase: RecognitionPhase::Interrupted,
                 detail,
@@ -346,19 +353,24 @@ impl RecognitionConnection {
                     }
                     stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
                     send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
-                    if !matches!(
-                        receive::<Reply>(&mut stream)?,
-                        Reply::Hello { major: MAJOR, .. }
-                    ) {
+                    let Reply::Hello {
+                        major: MAJOR,
+                        instance,
+                        ..
+                    } = receive::<Reply>(&mut stream)?
+                    else {
                         return Err(io::Error::other(t!("识别状态协议不匹配")));
-                    }
+                    };
                     send(&mut stream, CONTROL, &Request::WatchRecognition)?;
                     loop {
                         match receive::<Reply>(&mut stream)? {
                             Reply::Recognition(status) => {
                                 subscribed = true;
                                 if wake
-                                    .unbounded_send(StatusLink::Status(Box::new(status)))
+                                    .unbounded_send(StatusLink::Status {
+                                        instance: instance.clone(),
+                                        status: Box::new(status),
+                                    })
                                     .is_err()
                                 {
                                     return Ok(());
@@ -416,6 +428,7 @@ mod tests {
                 vt: None,
                 writable: false,
                 error: None,
+                request_error: None,
                 cols: 80,
                 rows: 24,
                 socket: None,
@@ -531,7 +544,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rejected_terminal_request_still_wakes_the_pane() {
+    fn a_rejected_terminal_request_wakes_the_pane_without_removing_input() {
         let path = std::env::temp_dir().join(format!("fibo-ack-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let listener = local::Listener::bind(&path).unwrap();
@@ -573,6 +586,11 @@ mod tests {
             write_frame(&mut stream, READY, &[]).unwrap();
             assert!(matches!(receive(&mut stream).unwrap(), Request::Workspace));
             send(&mut stream, ACK, &Reply::Error("refused".into())).unwrap();
+            assert!(matches!(
+                receive(&mut stream).unwrap(),
+                Request::Input { bytes, lossy: false } if bytes == b"kept"
+            ));
+            send(&mut stream, WRITABLE, &false).unwrap();
             let _ = read_frame(&mut stream);
         });
         let (tx, mut wake) = futures::channel::mpsc::unbounded();
@@ -583,9 +601,22 @@ mod tests {
         futures::executor::block_on(wake.next()).unwrap();
         {
             let state = connection.state.lock().unwrap();
-            assert_eq!(state.error.as_deref(), Some("refused"));
-            assert!(!state.writable);
+            assert_eq!(state.request_error.as_deref(), Some("refused"));
+            assert!(state.writable);
+            assert!(!state.dropped);
         }
+        connection.dirty.store(false, Ordering::Release);
+        connection
+            .send(Request::Input {
+                bytes: b"kept".to_vec(),
+                lossy: false,
+            })
+            .unwrap();
+        futures::executor::block_on(wake.next()).unwrap();
+        let state = connection.state.lock().unwrap();
+        assert!(state.request_error.is_none());
+        assert!(!state.writable, "the owner still changes it using WRITABLE");
+        drop(state);
         drop(connection);
         peer.join().unwrap();
         let _ = std::fs::remove_file(path);
@@ -638,15 +669,20 @@ mod tests {
     }
 
     /// Plays one host lifetime: greets a single subscriber, reports `phase`, then exits.
-    fn host_once(path: &Path, phase: RecognitionPhase) -> std::thread::JoinHandle<()> {
+    fn host_once(
+        path: &Path,
+        instance: &str,
+        phase: RecognitionPhase,
+    ) -> std::thread::JoinHandle<()> {
         let _ = std::fs::remove_file(path);
         let listener = local::Listener::bind(path).unwrap();
+        let instance = instance.to_owned();
         std::thread::spawn(move || {
             let mut stream = listener.accept().unwrap();
             let _: Request = receive(&mut stream).unwrap();
             let hello = Reply::Hello {
                 major: MAJOR,
-                instance: "test".into(),
+                instance,
                 build: Build::default(),
             };
             send(&mut stream, CONTROL, &hello).unwrap();
@@ -665,18 +701,26 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("host.sock");
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
-        let first = host_once(&path, RecognitionPhase::Starting);
+        let first = host_once(&path, "before", RecognitionPhase::Starting);
         let _connection = RecognitionConnection::new(&path, tx);
         let mut next = || futures::executor::block_on(rx.next()).unwrap();
-        let phase = |link: StatusLink| match link {
-            StatusLink::Status(status) => status.phase,
+        let received = |link: StatusLink| match link {
+            StatusLink::Status { instance, status } => (instance, status.phase),
             StatusLink::Lost(detail) => panic!("lost: {detail}"),
         };
-        assert_eq!(phase(next()), RecognitionPhase::Starting);
+        assert_eq!(
+            received(next()),
+            ("before".into(), RecognitionPhase::Starting)
+        );
         first.join().unwrap();
         assert!(matches!(next(), StatusLink::Lost(_)));
-        host_once(&path, RecognitionPhase::Healthy).join().unwrap();
-        assert_eq!(phase(next()), RecognitionPhase::Healthy);
+        host_once(&path, "after", RecognitionPhase::Healthy)
+            .join()
+            .unwrap();
+        assert_eq!(
+            received(next()),
+            ("after".into(), RecognitionPhase::Healthy)
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

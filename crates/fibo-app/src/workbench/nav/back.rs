@@ -1,17 +1,29 @@
 //! 回到刚才 (#515): ⌘J and a notification note where they left from; the shortcut goes
 //! back there, and pressed again returns to where it was pressed.
 use super::super::*;
-use super::Spot;
+use super::{HostedSpot, Spot};
 
 impl Workbench {
     /// Where the user is now, to come back to.
     fn spot(&self, cx: &gpui::App) -> Spot {
-        let peek = self.peek.as_ref().and_then(|p| p.remote.as_ref());
+        let peek = self.peek.as_ref().and_then(|peek| {
+            let route = self.machine_host(peek.remote.as_ref()?.machine)?;
+            Some((route, peek.terminal.clone()))
+        });
         Spot {
             host: self.hosts.showing.clone(),
-            hosted: (self.hosts.showing.as_ref())
-                .and_then(|_| self.hosted_view()?.read(cx).nav.focused.clone()),
-            peek: peek.map(|r| (r.machine, r.terminal.clone(), r.host.clone())),
+            hosted: self
+                .front_remote_history(cx)
+                .map(|(_, id)| HostedSpot::History(id))
+                .or_else(|| {
+                    self.hosted_view()?
+                        .read(cx)
+                        .nav
+                        .focused
+                        .clone()
+                        .map(HostedSpot::Terminal)
+                }),
+            peek,
             page: self.nav.page(),
             focused: self.nav.focused.clone(),
             here: self.overview.here.clone(),
@@ -42,7 +54,10 @@ impl Workbench {
     /// What the view is on, as ⌘J counts its place in the queue: what is in front, else
     /// the board's card.
     pub(in crate::workbench) fn here_key(&self, cx: &gpui::App) -> Option<String> {
-        self.in_front(cx).or_else(|| self.overview.here.clone())
+        self.front_remote_history(cx)
+            .map(|(route, id)| super::super::board::remote::remote_session_id(route, &id))
+            .or_else(|| self.in_front(cx))
+            .or_else(|| self.overview.here.clone())
     }
     /// A jump the user did not pick a place for (⌘J, a notification) is about to go to `to`.
     pub(in crate::workbench) fn note_jump(&mut self, to: &str, cx: &gpui::App) {
@@ -66,19 +81,30 @@ impl Workbench {
         let Some(to) = self.nav.trail.back(from) else {
             return;
         };
+        self.cancel_host_pick();
         self.close_peek(cx);
-        if let Some((index, terminal, name)) = &to.peek {
-            let row = (self.remote_rows_of(*index).into_iter()).find(|r| r.card.id == *terminal);
-            if let Some(row) = row {
-                self.open_remote_peek(*index, row.card, name, window, cx);
-                return;
-            }
+        if let Some((_, key)) = &to.peek
+            && let Some((index, row)) = self.remote_row_with_key(key)
+        {
+            self.open_remote_peek(index, row.card, &row.host_name, window, cx);
+            return;
         }
         if let Some(host) = to
             .host
             .filter(|h| self.hosts.views.iter().any(|(v, _)| v == h))
         {
-            let go = to.hosted.map(super::super::hosts::Go::Terminal);
+            let go = match to.hosted {
+                Some(HostedSpot::Terminal(id)) => Some(super::super::hosts::Go::Terminal(id)),
+                Some(HostedSpot::History(id)) => {
+                    if let Some(route) = self.machine_index(&host)
+                        && self.open_remote_board_session(route, &id, window, cx)
+                    {
+                        return;
+                    }
+                    None
+                }
+                None => None,
+            };
             self.show_host(host, go, window, cx);
             return;
         }

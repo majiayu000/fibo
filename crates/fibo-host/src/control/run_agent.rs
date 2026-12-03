@@ -31,27 +31,47 @@ pub(super) fn run_agent(a: Args) -> io::Result<()> {
     if task.trim().is_empty() {
         return Err(io::Error::other(t!("任务是空的")));
     }
-    let w = workspace(&a.socket)?;
+    let before = workspace(&a.socket)?;
     let from = match a.value("from") {
         Some(from) => from.to_owned(),
-        None => super::todo::own_terminal(&w).ok_or_else(|| {
+        None => super::todo::own_terminal(&before).ok_or_else(|| {
             io::Error::other(t!(
                 "不在 Fibo 终端里：用 --from <终端> 说要开在谁旁边、汇报给谁"
             ))
         })?,
     };
-    let parent = resolve(&w, &from)?;
+    let parent = resolve(&before, &from)?;
     let opened = open(&a, &parent, &[agent.command()], !a.has("split"))?;
-    let report = !a.has("no-report");
-    if report {
-        expect_ok(rpc(
-            &a.socket,
-            &Request::ReportTo {
-                child: opened.id.clone(),
-                parent: parent.clone(),
-            },
-        )?)?;
-    }
+    let report = if a.has("no-report") {
+        false
+    } else {
+        let attach = before
+            .current_agent(&parent)
+            .ok_or_else(|| io::Error::other(t!("当前终端没有可接收汇报的 Agent 对话")))
+            .and_then(|session| {
+                expect_ok(rpc(
+                    &a.socket,
+                    &Request::ReportToSession {
+                        child: opened.id.clone(),
+                        parent: parent.clone(),
+                        parent_session: session.id.clone(),
+                    },
+                )?)
+            });
+        if let Err(e) = attach {
+            eprintln!(
+                "{}",
+                t!(
+                    "自动汇报未设置：{e}；用 fibo read {id} 看子终端",
+                    e,
+                    id = opened.id
+                )
+            );
+            false
+        } else {
+            true
+        }
+    };
     let timeout = Duration::from_secs(a.number("timeout", 90)?);
     if let Err(e) = hand_over(&a.socket, agent, &opened.id, &task, timeout) {
         return Err(io::Error::other(t!(

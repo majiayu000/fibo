@@ -85,6 +85,8 @@ impl Default for Config {
 
 const AGENT_MAX_FRAME: usize = 32 << 20;
 const PHONE_MAX_MESSAGE: usize = 24 << 20;
+/// An already registered host checks for freshly paired devices once a second.
+const ROUTE_WAIT: Duration = Duration::from_millis(1500);
 
 pub async fn serve(listener: TcpListener, config: Config) -> io::Result<()> {
     let (usage, every) = (config.usage.clone(), config.usage_every);
@@ -105,6 +107,7 @@ pub async fn serve(listener: TcpListener, config: Config) -> io::Result<()> {
         retired: Mutex::default(),
         routes: Mutex::default(),
         revoked: Mutex::default(),
+        route_changes: watch::channel(()).0,
     });
     let app = Router::new()
         .route("/healthz", get(health))
@@ -130,6 +133,7 @@ struct Relay {
     routes: Mutex<HashMap<String, String>>,
     /// Route hashes of phones a machine unpaired, to that machine.
     revoked: Mutex<HashMap<String, String>>,
+    route_changes: watch::Sender<()>,
 }
 
 impl Relay {
@@ -146,6 +150,7 @@ impl Relay {
                 map.entry(h).or_insert_with(|| owner.to_owned());
             }
         }
+        self.route_changes.send_replace(());
     }
     /// The machine a phone's token reaches: by its own route on protocol 3, by the
     /// machine's token on older machines.
@@ -269,7 +274,13 @@ async fn phone(
         return StatusCode::NOT_FOUND.into_response();
     };
     let hash = wire::token_hash(token);
-    let Some(agent) = relay.reach(&hash) else {
+    // Subscribe before reading the route, so a publication during the read wakes us.
+    let mut route_changes = relay.route_changes.subscribe();
+    let deadline = tokio::time::Instant::now() + ROUTE_WAIT;
+    let agent = loop {
+        if let Some(agent) = relay.reach(&hash) {
+            break agent;
+        }
         // A token its machine replaced or unpaired: say so with a close code, which a
         // phone's WebSocket reports where an HTTP status before the upgrade is lost.
         let known =
@@ -286,8 +297,14 @@ async fn phone(
                 let _ = socket.send(close(code, why)).await;
             });
         }
-        // Not registered: the machine may just be offline.
-        return StatusCode::BAD_GATEWAY.into_response();
+        if !relay.agents.lock().is_ok_and(|agents| !agents.is_empty())
+            || !matches!(
+                tokio::time::timeout_at(deadline, route_changes.changed()).await,
+                Ok(Ok(()))
+            )
+        {
+            return StatusCode::BAD_GATEWAY.into_response();
+        }
     };
     if agent.sockets().len() >= relay.config.max_sockets_per_agent {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -387,6 +404,8 @@ async fn run_agent(relay: Arc<Relay>, socket: WebSocket) {
     }
     if proto >= 3 {
         relay.set_routes(&token_hash, routes.0, routes.1);
+    } else {
+        relay.route_changes.send_replace(());
     }
     agent.send(&Frame::Registered { proto: Some(proto) });
 

@@ -11,24 +11,48 @@ fn validate_outcome(outcome: &Outcome) -> Result<(), String> {
 }
 impl Workspace {
     /// An outcome edit made on what the sender saw: refused once the session's outcome
-    /// changed or its Agent began another turn, unless it already is what was asked.
-    fn check_seen(&self, id: &str, seen: &SeenSession, outcome: &Outcome) -> Result<(), String> {
+    /// changed or its Agent began another turn. A resend uses its original receipt.
+    fn check_seen(&self, id: &str, seen: &SeenSession) -> Result<&AgentSession, String> {
         let session = self
             .agent_sessions
             .iter()
             .find(|s| s.id == id)
             .ok_or(t!("Agent 会话不存在"))?;
-        if &session.outcome == outcome {
-            return Ok(());
-        }
         if session.outcome != seen.outcome {
             return Err(t!("这个会话的结局刚被改过，看一眼再定").into());
         }
-        let turn = self.content.get(id).map_or("", |c| c.turn_key.as_str());
+        let turn = self.current_turn(id).unwrap_or_default();
         if turn != seen.turn {
             return Err(t!("Agent 又开始了新的一轮，没有标记；看完这一轮再定").into());
         }
-        Ok(())
+        Ok(session)
+    }
+    fn complete_review(
+        &mut self,
+        id: &str,
+        seen: &SeenSession,
+        version: &str,
+        terminal: Option<&str>,
+    ) -> Result<(), String> {
+        let session = self.check_seen(id, seen)?;
+        if self.session_outcome_version(id).as_deref() != Some(version) {
+            return Err(t!("这次看到的结局已变，请刷新后再操作").into());
+        }
+        if crate::status::live_terminal(self, session).map(|t| t.id.as_str()) != terminal
+            || terminal.is_some_and(|t| self.current_agent(t).is_none_or(|s| s.id != id))
+        {
+            return Err(t!("这个会话的终端已变，请刷新后再验收").into());
+        }
+        let now = crate::content::now();
+        if !crate::status::can_complete_review(self, session, now) {
+            return Err(t!("这个会话现在不能验收，请刷新后再操作").into());
+        }
+        if let Some(terminal) = terminal {
+            self.edit_tabs(Edit::ClosePane {
+                terminal: terminal.to_owned(),
+            })?;
+        }
+        self.change_outcome(id, Outcome::Completed, now, not_ui!("用户操作"))
     }
     pub fn change_outcome(
         &mut self,
@@ -76,9 +100,10 @@ impl Workspace {
             self.change_outcome(&id, Outcome::Open, at, not_ui!("暂存到期"))
                 .expect("collected session");
         }
-        for outcome in self.task_outcomes.values_mut() {
+        for (id, outcome) in &mut self.task_outcomes {
             if matches!(outcome,Outcome::Deferred{until,..} if *until <= now) {
                 *outcome = Outcome::Open;
+                self.outcome_versions.task_changed(id);
                 changed = true;
             }
         }
@@ -142,6 +167,27 @@ impl Workspace {
                     });
             }
             if observed.current {
+                let newly_current = prior.is_none_or(|i| {
+                    !self.agent_sessions[i].current
+                        || self.agent_sessions[i].terminal.as_ref() != Some(terminal_id)
+                });
+                if newly_current && terminal.state == ProcessState::Running {
+                    let recoveries: Vec<_> = self
+                        .lost_agents
+                        .iter()
+                        .filter(|(_, session)| session.as_ref() == Some(&observed.id))
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    for id in recoveries {
+                        if &id == terminal_id || self.terminal_tab(&id).is_none() {
+                            self.lost_agents.remove(&id);
+                        } else {
+                            // Leave an interrupted pane open as a shell, without suggesting
+                            // a conversation already running somewhere else.
+                            self.lost_agents.insert(id, None);
+                        }
+                    }
+                }
                 self.pending_tasks.remove(terminal_id);
                 for old in &mut self.agent_sessions {
                     if old.terminal.as_ref() == Some(terminal_id) {
@@ -216,17 +262,15 @@ impl Workspace {
                 self.settings = settings;
             }
 
-            Edit::UpdateTask(task) => {
-                let index = self
-                    .tasks
-                    .iter()
-                    .position(|t| t.id == task.id)
-                    .ok_or(t!("待办不存在"))?;
-                // Reuse the creation boundary so validation stays in one place.
-                let mut check = self.clone();
-                check.tasks.remove(index);
-                check.edit(Edit::AddTask(task.clone()))?;
-                self.tasks[index] = task;
+            Edit::UpdateTask(task) => self.replace_task(task)?,
+            Edit::EditTask { before, after } => self.edit_task(&before, after)?,
+            Edit::TaskEvidence {
+                task,
+                criterion,
+                evidence,
+                attach,
+            } => {
+                self.edit_task_evidence(&task, &criterion, evidence, attach)?;
             }
             Edit::SetTaskOutcome { id, outcome, seen } => {
                 if !self.tasks.iter().any(|t| t.id == id) {
@@ -234,8 +278,11 @@ impl Workspace {
                 }
                 validate_outcome(&outcome)?;
                 let now = self.task_outcomes.get(&id).cloned().unwrap_or_default();
-                if seen.is_some_and(|seen| seen != now) && now != outcome {
+                if seen.is_some_and(|seen| seen != now) {
                     return Err(t!("这个待办的结局刚被改过，看一眼再定").into());
+                }
+                if now != outcome {
+                    self.outcome_versions.task_changed(&id);
                 }
                 self.stamp_task_closed(&id, &outcome);
                 self.task_outcomes.insert(id, outcome);
@@ -283,25 +330,9 @@ impl Workspace {
                 *existing = space;
             }
             Edit::AddTask(task) => {
-                if !self.spaces.iter().any(|s| s.id == task.space) {
-                    return Err(t!("空间不存在").into());
-                }
-                if self.tasks.iter().any(|t| t.id == task.id) {
+                self.check_task(&task)?;
+                if self.tasks.iter().any(|s| s.id == task.id) {
                     return Err(t!("待办 ID 已存在").into());
-                }
-                if task.title.trim().is_empty() {
-                    return Err(t!("待办标题不能为空").into());
-                }
-                for (i, criterion) in task.acceptance.iter().enumerate() {
-                    if criterion.description.trim().is_empty()
-                        || criterion.id.is_empty()
-                        || task.acceptance[..i].iter().any(|c| c.id == criterion.id)
-                    {
-                        return Err(t!("验收条目需要独立 ID 和非空说明").into());
-                    }
-                    if !criterion.evidence.iter().all(|e| e.record.attachable()) {
-                        return Err(t!("证据只认测试、提交和文件改动").into());
-                    }
                 }
                 self.stamp_task_created(&task.id);
                 self.tasks.push(task);
@@ -349,6 +380,15 @@ impl Workspace {
                 if !self.space_quiet(&id) && self.attended_spaces() == 1 {
                     return Err(t!("其他空间都先不管了，先接着管一个").into());
                 }
+                for terminal in self
+                    .tabs
+                    .iter()
+                    .filter(|t| t.space == id)
+                    .filter_map(|t| t.layout.as_ref())
+                    .flat_map(|l| l.ids())
+                {
+                    self.lost_agents.remove(&terminal);
+                }
                 self.tabs.retain(|t| t.space != id);
                 self.spaces.retain(|s| s.id != id);
                 self.quiet_spaces.remove(&id);
@@ -371,10 +411,16 @@ impl Workspace {
             Edit::SeeTurn { session, turn } => self.see_turn(&session, turn)?,
             Edit::SetOutcome { id, outcome, seen } => {
                 if let Some(seen) = seen {
-                    self.check_seen(&id, &seen, &outcome)?;
+                    self.check_seen(&id, &seen)?;
                 }
                 self.change_outcome(&id, outcome, crate::content::now(), not_ui!("用户操作"))?;
             }
+            Edit::CompleteReview {
+                id,
+                seen,
+                version,
+                terminal,
+            } => self.complete_review(&id, &seen, &version, terminal.as_deref())?,
             Edit::AssignTask { id, task } => {
                 if task
                     .as_ref()

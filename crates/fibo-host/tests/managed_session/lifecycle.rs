@@ -680,7 +680,7 @@ fn an_unreadable_handoff_snapshot_is_never_acknowledged() {
         send(&mut old, CONTROL, &Request::Handoff).unwrap();
         let reply: Reply = receive(&mut old).unwrap();
         let count = match &reply {
-            Reply::Handoff { terminals } => terminals.len(),
+            Reply::Handoff { terminals, .. } => terminals.len(),
             _ => panic!("{reply:?}"),
         };
         send(&mut new, CONTROL, &reply).unwrap();

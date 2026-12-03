@@ -2,7 +2,7 @@
 // is off takes one line here, so it never stands between you and what needs you on the home screen.
 import { router } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { type Machine, useHub } from '@/remote/hub';
+import { type Machine, relayFor, useHub } from '@/remote/hub';
 import { tk, tr } from '@/i18n';
 import { useSettings } from '@/store/settings';
 import { Icon } from '@/ui/icons';
@@ -29,7 +29,7 @@ function Line({ t, title, value, onPress, last }: { t: Theme; title: string; val
 }
 
 function OnlineCard({ m, t }: { m: Machine; t: Theme }) {
-  const tight = useTightWindows([m]);
+  const tight = useTightWindows(m);
   return (
     <View style={[s.card, { backgroundColor: t.card, borderColor: t.line }]}>
       <Pressable accessibilityRole="button" onPress={() => router.push('/machines')} style={s.cardHead}>
@@ -37,7 +37,7 @@ function OnlineCard({ m, t }: { m: Machine; t: Theme }) {
         <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: '600', color: t.text, flexShrink: 1 }}>
           {m.name || tr('电脑')}
         </Text>
-        <Text style={{ marginLeft: 'auto', fontSize: 13, color: t.dim }}>{relayPlace(m.link.relay).lan ? tr('局域网') : tr('中继')}</Text>
+        <Text style={{ marginLeft: 'auto', fontSize: 13, color: t.dim }}>{relayPlace(relayFor(m)).lan ? tr('局域网') : tr('中继')}</Text>
       </Pressable>
       {tight.length > 0 && (
         <Pressable accessibilityRole="button" accessibilityLabel={tr('看全部额度')} onPress={() => router.push('/quota')} style={{ gap: 10 }}>

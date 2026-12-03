@@ -14,6 +14,7 @@ const TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asked {
     pub id: String,
+    pub session: String,
     pub question: String,
     pub kind: String,
     /// What 「always」 grants, in words; empty when it has no such option.
@@ -46,13 +47,30 @@ fn listening_port(pid: u32) -> Option<u16> {
     let found = fibo_platform::inspect::tcp_sockets(&[pid]).ok()?;
     found.listening.first().map(|(_, port)| *port)
 }
-/// The first thing it is asking, or `None` when it asks nothing.
-pub fn first_asked(api: &Answers, at: &Endpoint) -> io::Result<Option<Asked>> {
+/// The pending approval for this pane, when only one eligible entry identifies it.
+pub fn pending_approval(
+    api: &Answers,
+    at: &Endpoint,
+    sessions: &[String],
+) -> io::Result<Option<Asked>> {
+    if sessions.is_empty() {
+        return Ok(None);
+    }
     let list = call(at, "GET", &api.pending, None)?;
-    Ok(list
-        .as_array()
-        .and_then(|l| l.first())
-        .and_then(|entry| read(api, entry)))
+    Ok(approval_for(api, &list, sessions))
+}
+
+fn approval_for(api: &Answers, list: &Value, sessions: &[String]) -> Option<Asked> {
+    let mut entries = list.as_array()?.iter().filter(|entry| {
+        entry["sessionID"]
+            .as_str()
+            .is_some_and(|session| sessions.iter().any(|s| s == session))
+    });
+    let entry = entries.next()?;
+    if entries.next().is_some() {
+        return None;
+    }
+    read(api, entry)
 }
 fn read(api: &Answers, entry: &Value) -> Option<Asked> {
     let text = |p: &str| {
@@ -70,6 +88,7 @@ fn read(api: &Answers, entry: &Value) -> Option<Asked> {
         .unwrap_or_default();
     Some(Asked {
         id: text(&api.id)?.to_owned(),
+        session: text("/sessionID")?.to_owned(),
         question: api.subject.iter().find_map(|p| text(p))?.to_owned(),
         kind: api
             .kind
@@ -186,7 +205,7 @@ mod tests {
     /// Shaped as OpenCode 1.19.5's `/permission` answered, 2026-11-07.
     #[test]
     fn what_a_cli_asks_comes_from_the_declared_fields() {
-        let body = r#"[{"id":"per_1","permission":"bash","metadata":{"command":"sleep 3"},"always":["sleep *","echo *"]}]"#;
+        let body = r#"[{"id":"per_other","sessionID":"ses_other","permission":"bash","metadata":{"command":"echo other"}},{"id":"per_1","sessionID":"ses_current","permission":"bash","metadata":{"command":"sleep 3"},"always":["sleep *","echo *"]}]"#;
         let reply: &'static str = Box::leak(
             format!(
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
@@ -195,10 +214,15 @@ mod tests {
             .into_boxed_str(),
         );
         let (port, sent) = serve(reply);
-        let asked = first_asked(&api(), &Endpoint { port, auth: None })
-            .unwrap()
-            .unwrap();
+        let asked = pending_approval(
+            &api(),
+            &Endpoint { port, auth: None },
+            &["ses_current".into()],
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(asked.id, "per_1");
+        assert_eq!(asked.session, "ses_current");
         assert_eq!(asked.question, "sleep 3");
         assert_eq!(asked.kind, "bash");
         assert_eq!(asked.always, "以后都允许 sleep *、echo *");
@@ -209,10 +233,50 @@ mod tests {
         let (port, _) =
             serve("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n[]\r\n0\r\n\r\n");
         assert_eq!(
-            first_asked(&api(), &Endpoint { port, auth: None }).unwrap(),
+            pending_approval(
+                &api(),
+                &Endpoint { port, auth: None },
+                &["ses_current".into()]
+            )
+            .unwrap(),
             None
         );
     }
+    #[test]
+    fn approvals_without_the_requested_session_are_ignored() {
+        let body = r#"[{"id":"per_other","sessionID":"ses_other","permission":"read"},{"id":"per_unknown","permission":"read"}]"#;
+        let reply = Box::leak(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .into_boxed_str(),
+        );
+        let (port, _) = serve(reply);
+        let at = Endpoint { port, auth: None };
+        assert_eq!(pending_approval(&api(), &at, &[]).unwrap(), None);
+        assert_eq!(
+            pending_approval(&api(), &at, &["ses_current".into()]).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn multiple_eligible_prompts_leave_the_terminal_as_the_source() {
+        let scopes = ["ses_parent".into(), "ses_child".into()];
+        let child = json!({ "id": "per_child", "sessionID": "ses_child", "permission": "read" });
+        let unrelated =
+            json!({ "id": "per_other", "sessionID": "ses_other", "permission": "read" });
+        let list = json!([unrelated, child]);
+        assert_eq!(
+            approval_for(&api(), &list, &scopes).unwrap().session,
+            "ses_child"
+        );
+        let parent = json!({ "id": "per_parent", "sessionID": "ses_parent", "permission": "read" });
+        let list = json!([parent, child]);
+        assert_eq!(approval_for(&api(), &list, &scopes), None);
+    }
+
     /// Refusing must not be sent as allowing, whatever else is passed.
     #[test]
     fn each_answer_posts_its_own_body() {
@@ -246,7 +310,7 @@ mod tests {
             port,
             auth: Some("Basic b3BlbmNvZGU6cA==".into()),
         };
-        first_asked(&api(), &at).unwrap();
+        pending_approval(&api(), &at, &["ses_current".into()]).unwrap();
         assert!(sent
             .join()
             .unwrap()

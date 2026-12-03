@@ -18,7 +18,7 @@ impl Workbench {
                 self.diagnostics_away = Some(view);
             }
         }
-        self.nav.pending_focus = true;
+        self.restore_shown_focus(cx);
         cx.notify();
     }
 

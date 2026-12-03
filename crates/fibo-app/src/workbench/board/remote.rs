@@ -4,13 +4,16 @@
 //! card of this machine, the outcome going to that machine's host. Which column, what
 //! state and which words all come from that host's card, never decided again here; a
 //! machine that dropped off keeps its last cards, faded, and they cannot be moved.
-use super::super::board_drawer::{DraggedCard, lift_card};
+use super::super::board_drawer::{DraggedCard, SessionTarget, lift_card};
 use super::super::machines::shown_title;
 use super::*;
-use crate::machines::Link;
+use crate::machines::{BoardSession, Link};
 use fibo_remote::protocol::Card;
+use gpui::App;
+use rustc_hash::FxHashSet;
 
 const PREFIX: &str = "remote:";
+const HISTORY_PREFIX: &str = "remote-session:";
 
 /// One card of another machine as the board places it.
 #[derive(Clone)]
@@ -19,20 +22,105 @@ pub(in crate::workbench) struct RemoteCard {
     pub(in crate::workbench) index: usize,
     pub(in crate::workbench) machine: String,
     pub(in crate::workbench) online: bool,
-    pub(in crate::workbench) card: Card,
+    target: Target,
     pub(in crate::workbench) column: Column,
+}
+
+#[derive(Clone)]
+enum Target {
+    Terminal(Box<Card>),
+    Session(BoardSession),
+}
+
+impl RemoteCard {
+    #[cfg(feature = "visual-test")]
+    pub(in crate::workbench) fn target_id(&self) -> &str {
+        match &self.target {
+            Target::Terminal(card) => &card.id,
+            Target::Session(session) => &session.id,
+        }
+    }
+
+    pub(in crate::workbench) fn title(&self) -> String {
+        match &self.target {
+            Target::Terminal(card) => shown_title(card),
+            Target::Session(s) => s.title.clone(),
+        }
+    }
+
+    fn board_id(&self) -> String {
+        match &self.target {
+            Target::Terminal(card) => remote_id(self.index, &card.id),
+            Target::Session(session) => remote_session_id(self.index, &session.id),
+        }
+    }
+
+    fn agent(&self) -> Option<Agent> {
+        match &self.target {
+            Target::Terminal(card) => {
+                let key = card.agent.as_deref()?;
+                Agent::all()
+                    .into_iter()
+                    .find(|a| a.key().eq_ignore_ascii_case(key))
+            }
+            Target::Session(session) => Some(session.agent),
+        }
+    }
 }
 
 /// A board id for machine `index`'s terminal: never equal to a session id of this one.
 pub(in crate::workbench) fn remote_id(index: usize, terminal: &str) -> String {
     format!("{PREFIX}{index}:{terminal}")
 }
-fn parse(id: &str) -> Option<(usize, &str)> {
-    let (index, terminal) = id.strip_prefix(PREFIX)?.split_once(':')?;
-    Some((index.parse().ok()?, terminal))
+pub(in crate::workbench) fn remote_session_id(index: usize, session: &str) -> String {
+    format!("{HISTORY_PREFIX}{index}:{session}")
+}
+fn parse(id: &str) -> Option<(usize, &str, bool)> {
+    let rest = id.strip_prefix(PREFIX);
+    let (index, target) = rest
+        .or_else(|| id.strip_prefix(HISTORY_PREFIX))?
+        .split_once(':')?;
+    Some((index.parse().ok()?, target, rest.is_none()))
 }
 pub(in crate::workbench) fn is_remote(id: &str) -> bool {
-    id.starts_with(PREFIX)
+    id.starts_with(PREFIX) || id.starts_with(HISTORY_PREFIX)
+}
+
+/// The board and the phone use the same running terminals. Only the desktop board
+/// supplements them with conversations from the remote host's full workspace. Its
+/// cleanup queue remains local, so old remote conversations stay on their own board.
+pub(in crate::workbench) fn board_history(
+    w: &Workspace,
+    terminals: &[Card],
+    now: u64,
+) -> Vec<BoardSession> {
+    let live: FxHashSet<&str> = terminals
+        .iter()
+        .filter_map(|c| c.session.as_deref())
+        .collect();
+    w.agent_sessions
+        .iter()
+        .filter(|s| {
+            !live.contains(s.id.as_str())
+                && super::super::sessions::session_hidden_in(w, s).is_none()
+        })
+        .filter_map(|s| {
+            let column = column_of(w, s, now).filter(|c| *c != Column::Stale)?;
+            Some(BoardSession {
+                id: s.id.clone(),
+                title: w.session_title(s),
+                agent: s.runtime,
+                status: fibo_core::status::of(w, s, now),
+                column,
+                at: w.session_updated(s),
+                needs_you: w.needs_you(s, now),
+                seen: SeenSession {
+                    outcome: s.outcome.clone(),
+                    turn: w.current_turn(&s.id).unwrap_or_default().into(),
+                },
+            })
+        })
+        .collect()
 }
 
 /// The column another machine's card goes in: the one its host computed
@@ -76,11 +164,7 @@ impl Workbench {
         (0..self.machines.len())
             .filter(|index| !self.machine_quiet(*index))
             .flat_map(|index| self.machine_cards(index))
-            .filter(|r| {
-                o.agent.is_none_or(|a| {
-                    (r.card.agent.as_deref()).is_some_and(|k| k.eq_ignore_ascii_case(a.key()))
-                })
-            })
+            .filter(|r| o.agent.is_none_or(|a| Some(a) == r.agent()))
             .collect()
     }
     fn machine_cards(&self, index: usize) -> Vec<RemoteCard> {
@@ -88,33 +172,61 @@ impl Workbench {
         let machine =
             (view.machine.as_ref()).map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
         let online = view.link == Link::Online;
-        (view.terminals.iter())
+        view.terminals
+            .iter()
             .filter_map(|card| {
-                Some(RemoteCard {
-                    index,
-                    machine: machine.clone(),
-                    online,
-                    card: card.clone(),
-                    column: remote_column(card)?,
-                })
+                Some((
+                    Target::Terminal(Box::new(card.clone())),
+                    remote_column(card)?,
+                ))
+            })
+            .chain(
+                view.board_history
+                    .iter()
+                    .map(|s| (Target::Session(s.clone()), s.column)),
+            )
+            .map(|(target, column)| RemoteCard {
+                index,
+                machine: machine.clone(),
+                online,
+                target,
+                column,
             })
             .collect()
     }
     fn remote_card_at(&self, id: &str) -> Option<RemoteCard> {
-        let (index, terminal) = parse(id)?;
-        (index < self.machines.len())
-            .then(|| self.machine_cards(index))?
-            .into_iter()
-            .find(|r| r.card.id == terminal)
+        let (index, target, ended) = parse(id)?;
+        let view = self.machines.get(index)?.view.lock().unwrap();
+        let machine =
+            (view.machine.as_ref()).map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
+        let (target, column) = if ended {
+            let s = view.board_history.iter().find(|s| s.id == target)?;
+            (Target::Session(s.clone()), s.column)
+        } else {
+            let card = view.terminals.iter().find(|c| c.id == target)?;
+            (
+                Target::Terminal(Box::new(card.clone())),
+                remote_column(card)?,
+            )
+        };
+        Some(RemoteCard {
+            index,
+            machine,
+            online: view.link == Link::Online,
+            target,
+            column,
+        })
     }
     /// One column's ids, this machine's sessions (already in board order) and other
-    /// machines' cards together, by the same rule `sort_column` uses.
+    /// machines' cards together, by the same rule `sort_column` uses. The active count
+    /// excludes remote snapshots while their machine is disconnected or catching up.
     pub(in crate::workbench) fn mixed_ids(
         &self,
         column: Column,
         local: &[&AgentSession],
         remote: &[RemoteCard],
-    ) -> Vec<String> {
+    ) -> (Vec<String>, usize) {
+        let mut active = local.len();
         let mut keyed: Vec<(bool, u64, String)> = (local.iter())
             .map(|s| {
                 let asks = needs_attention(&self.workspace, s);
@@ -122,12 +234,18 @@ impl Workbench {
             })
             .collect();
         keyed.extend(remote.iter().filter(|r| r.column == column).map(|r| {
-            let asks = r.card.approval.is_some() || r.card.waiting.is_some();
-            let at = r.card.updated.unwrap_or(0);
-            (asks, at, remote_id(r.index, &r.card.id))
+            active += usize::from(r.online);
+            let (asks, at) = match &r.target {
+                Target::Terminal(card) => (
+                    card.approval.is_some() || card.waiting.is_some(),
+                    card.updated.unwrap_or(0),
+                ),
+                Target::Session(s) => (s.needs_you, s.at),
+            };
+            (asks, at, r.board_id())
         }));
         order(column, &mut keyed);
-        keyed.into_iter().map(|(_, _, id)| id).collect()
+        (keyed.into_iter().map(|(_, _, id)| id).collect(), active)
     }
 
     /// The board's card for `id`, or nothing once that machine stopped listing it.
@@ -139,22 +257,37 @@ impl Workbench {
         Some(self.remote_card_view(self.remote_card_at(id)?, cx))
     }
     fn remote_card_view(&self, r: RemoteCard, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let id = remote_id(r.index, &r.card.id);
-        let title = shown_title(&r.card);
-        let status = (r.card.status.as_deref()).and_then(Status::from_key);
-        let agent = (r.card.agent.as_deref()).and_then(|k| {
-            Agent::all()
-                .into_iter()
-                .find(|a| a.key().eq_ignore_ascii_case(k))
+        let title = r.title();
+        let (status, word, quote, when) = match &r.target {
+            Target::Terminal(card) => (
+                card.status.as_deref().and_then(Status::from_key),
+                card.status_label.clone(),
+                card.approval.clone().or_else(|| card.waiting.clone()),
+                self.card_time(card, r.online, cx),
+            ),
+            Target::Session(s) => (
+                Some(s.status),
+                None,
+                None,
+                Some(crate::model::time::short_ago(s.at, now())),
+            ),
+        };
+        let id = r.board_id();
+        let agent = r.agent();
+        let quote = quote.filter(|q| {
+            r.column == Column::Needs && !q.trim().is_empty() && q.trim() != title.trim()
         });
-        // What it asks, unless that only repeats the title.
-        let quote = (r.column == Column::Needs)
-            .then(|| r.card.approval.clone().or_else(|| r.card.waiting.clone()))
-            .flatten()
-            .filter(|q| !q.trim().is_empty() && q.trim() != title.trim());
-        let when = self.card_time(&r.card, r.online, cx);
-        let movable = r.online && self.machine_manages(r.index);
-        let open = (r.index, r.card.clone(), r.machine.clone());
+        let index = r.index;
+        let open = r.target.clone();
+        let route = std::sync::Arc::downgrade(&self.machines[index].view);
+        let name = r.machine.clone();
+        let instance = self.machines[index]
+            .view
+            .lock()
+            .unwrap()
+            .snapshot
+            .as_ref()
+            .map(|(id, _)| id.clone());
         let link = T::color(T::link());
         let mut frame = card_frame(gpui::SharedString::from(format!("card-{id}")))
             .aria_label(gpui::SharedString::from(t!(
@@ -164,16 +297,35 @@ impl Workbench {
             )))
             .when(!r.online, |d| d.opacity(T::BOARD_REFUSED_OPACITY))
             .on_click(cx.listener(move |this, _, window, cx| {
-                let (index, card, name) = open.clone();
+                let Some(route) = route.upgrade() else { return };
+                let Some(index) = this
+                    .machines
+                    .iter()
+                    .position(|m| std::sync::Arc::ptr_eq(&m.view, &route))
+                else {
+                    return;
+                };
+                {
+                    let view = route.lock().unwrap();
+                    if view.link != Link::Online
+                        || view.spec.quiet
+                        || matches!(open, Target::Session(_)) && instance.is_none()
+                        || view.snapshot.as_ref().map(|(id, _)| id) != instance.as_ref()
+                    {
+                        return;
+                    }
+                }
                 this.overview.card_menu = None;
-                this.open_remote_peek(index, card, &name, window, cx);
+                match &open {
+                    Target::Terminal(card) => {
+                        this.open_remote_peek(index, *card.clone(), &name, window, cx)
+                    }
+                    Target::Session(s) => {
+                        this.open_remote_board_session(index, &s.id, window, cx);
+                    }
+                }
             }));
-        if movable {
-            let dragged = DraggedCard {
-                id: id.clone(),
-                title: title.clone(),
-                from: r.column,
-            };
+        if let Some(dragged) = self.drag_remote_card(&r, title.clone(), cx) {
             frame = frame.on_drag(dragged, lift_card(cx.entity().downgrade()));
         }
         let state = match (r.online, r.column, status) {
@@ -193,11 +345,7 @@ impl Workbench {
             ),
             (_, _, Some(g)) => {
                 let (dot, ink, _) = g.colors();
-                let word = r
-                    .card
-                    .status_label
-                    .clone()
-                    .unwrap_or_else(|| g.label().into());
+                let word = word.unwrap_or_else(|| g.label().into());
                 Some(pill(word, dot.opacity(0.42), Some(dot), ink).into_any_element())
             }
             _ => None,
@@ -226,84 +374,82 @@ impl Workbench {
             .when_some(quote, |d, q| d.child(card_quote(q)))
             .child(div().flex().items_center().gap(px(T::S6)).children(state))
     }
+    /// An ended card opens its transcript on its machine's board, just as a local
+    /// card opens the drawer. Only the drawer's explicit continue action resumes it.
+    pub(in crate::workbench) fn open_remote_board_session(
+        &mut self,
+        index: usize,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (Some(host), Some(view)) = (self.machine_host(index), self.machine_view(index)) else {
+            return false;
+        };
+        let showed = view.update(cx, |w, cx| {
+            if !w.workspace.agent_sessions.iter().any(|s| s.id == id) {
+                return false;
+            }
+            w.overview.agent = None;
+            w.overview.filter_space = None;
+            w.overview.changed_only = false;
+            w.show_overview(cx);
+            w.overview.drawer = Some(id.to_owned());
+            cx.notify();
+            true
+        });
+        if showed {
+            self.close_peek(cx);
+            self.show_host(host, None, window, cx);
+        }
+        showed
+    }
+
     /// Whether machine `index` is reached here, so its conversations can be settled.
     pub(in crate::workbench) fn machine_manages(&self, index: usize) -> bool {
         self.machine_view(index).is_some()
     }
 
-    /// A remote card dropped on 做完了, or back on 要你处理: the outcome goes to that
-    /// machine's host, through its own workbench here, with the turn the card showed, so an
-    /// Agent that began another turn meanwhile keeps its card. The card moves only after
-    /// that host confirms the edit.
-    pub(in crate::workbench) fn settle_remote(
-        &mut self,
-        card: &DraggedCard,
-        to: Column,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(r) = self.remote_card_at(&card.id) else {
-            return;
-        };
-        let Some(session) = r.card.session.clone() else {
-            return;
-        };
-        let Some(view) = self.machine_view(r.index) else {
-            let text = t!("{machine}没连上，不能在这里标", machine = r.machine);
-            self.show_toast(text, None, true, cx);
-            return;
-        };
-        let (outcome, text) = if to == Column::Done {
-            (
-                "done",
-                t!(
-                    "「{title}」移到{label}",
-                    title = card.title,
-                    label = Status::Closed.label()
-                ),
-            )
-        } else {
-            let needs = fibo_core::status::needs_you_word();
-            (
-                "open",
-                t!("「{title}」退回{needs}", title = card.title, needs),
-            )
-        };
-        // What the card showed: refused there once that Agent began another turn.
-        let outcome = match outcome {
-            "done" => Outcome::Completed,
-            _ => Outcome::Open,
-        };
-        let turn = r.card.turn.clone();
-        let id = view.update(cx, |w, cx| {
-            let mut edit = Edit::SetOutcome {
-                id: session,
-                outcome,
-                seen: None,
-            };
-            w.workspace.stamp(&mut edit);
-            if let (
-                Edit::SetOutcome {
-                    seen: Some(fibo_core::model::SeenSession { turn: was, .. }),
-                    ..
+    /// Capture the remote card the user sees. The board's numerical slot may be
+    /// reused while this is being dragged, so it never identifies a write.
+    pub(in crate::workbench) fn drag_remote_card(
+        &self,
+        r: &RemoteCard,
+        title: String,
+        cx: &App,
+    ) -> Option<DraggedCard> {
+        if !r.online {
+            return None;
+        }
+        let owner = self.machine_view(r.index)?;
+        let (id, seen, terminal) = match &r.target {
+            Target::Terminal(card) => (
+                card.session.clone()?,
+                SeenSession {
+                    outcome: serde_json::from_value(card.outcome_seen.clone()?).ok()?,
+                    turn: card.turn.clone().unwrap_or_default(),
                 },
-                Some(turn),
-            ) = (&mut edit, turn)
-            {
-                *was = turn;
+                Some(card.id.clone()),
+            ),
+            Target::Session(s) => {
+                owner.read(cx).store.workspace_instance()?;
+                (s.id.clone(), s.seen.clone(), None)
             }
-            let id = RequestId::fresh();
-            w.request(
-                Request::Edit {
-                    request: Some(id.clone()),
-                    edit,
-                },
-                cx,
-            );
-            id
-        });
-        self.hosts
-            .outcomes
-            .push((id, t!("{text}（{machine}）", text, machine = r.machine)));
+        };
+        let session = SessionTarget {
+            id,
+            seen,
+            terminal,
+            instance: owner.read(cx).store.instance().map(str::to_owned),
+        };
+        Some(DraggedCard::remote(
+            self.machines.get(r.index)?,
+            r.machine.clone(),
+            r.board_id(),
+            title,
+            r.column,
+            session,
+        ))
     }
 }
 
@@ -331,8 +477,86 @@ mod tests {
     fn remote_ids_round_trip_and_never_look_local() {
         let id = remote_id(2, "a:b");
         assert!(is_remote(&id));
-        assert_eq!(parse(&id), Some((2, "a:b")));
+        assert_eq!(parse(&id), Some((2, "a:b", false)));
+        let history = remote_session_id(2, "a:b");
+        assert!(is_remote(&history));
+        assert_eq!(parse(&history), Some((2, "a:b", true)));
         assert_eq!(parse("2:t"), None);
+    }
+
+    #[test]
+    fn the_remote_board_keeps_sessions_without_a_running_terminal() {
+        use fibo_core::content::{Content, Turn};
+        use std::sync::Arc;
+        let now = 90 * 86_400;
+        let mut w = crate::workbench::tests::fixture();
+        let template = w.agent_sessions.pop().unwrap();
+        w.terminals[1].state = ProcessState::Exited;
+        w.terminals[2].state = ProcessState::Failed;
+        for (id, terminal, current, turn, interactive) in [
+            ("live", Some("t0"), true, Turn::Running, true),
+            ("exited", Some("t1"), true, Turn::Completed, true),
+            ("failed", Some("t2"), true, Turn::Error, true),
+            ("archive", None, false, Turn::Completed, true),
+            ("old", None, false, Turn::Completed, true),
+            ("automation", None, false, Turn::Completed, false),
+        ] {
+            let updated = if id == "old" { 1 } else { now };
+            w.agent_sessions.push(AgentSession {
+                id: id.to_owned(),
+                cli_session_id: format!("cli-{id}"),
+                name: format!("Title for {id}"),
+                terminal: terminal.map(str::to_owned),
+                current,
+                outcome: Outcome::Open,
+                updated,
+                ..template.clone()
+            });
+            w.content.insert(
+                id.to_owned(),
+                Arc::new(Content {
+                    updated,
+                    turn,
+                    turn_key: format!("turn-{id}"),
+                    interactive,
+                    ..Default::default()
+                }),
+            );
+        }
+        let terminals = fibo_core::remote_cards::cards(&w, &Default::default(), now);
+        let live = terminals
+            .iter()
+            .filter_map(|c| c.session.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(live, ["live"], "phone terminal projection is unchanged");
+        let history = board_history(&w, &terminals, now);
+        let columns = history
+            .iter()
+            .map(|s| (s.id.as_str(), s.column))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            columns,
+            [
+                ("exited", Column::Needs),
+                ("failed", Column::Needs),
+                ("archive", Column::Review)
+            ],
+        );
+        for s in &history {
+            let local = w
+                .agent_sessions
+                .iter()
+                .find(|local| s.id == local.id)
+                .unwrap();
+            assert_eq!(s.column, column_of(&w, local, now).unwrap());
+            assert_eq!(s.title, w.session_title(local));
+        }
+        assert_eq!(history[1].status, Status::Error);
+        assert_eq!(history[0].seen.turn, "turn-exited");
+
+        w.quiet_spaces.insert("space".to_owned());
+        let terminals = fibo_core::remote_cards::cards(&w, &Default::default(), now);
+        assert!(board_history(&w, &terminals, now).is_empty());
     }
 
     #[test]
