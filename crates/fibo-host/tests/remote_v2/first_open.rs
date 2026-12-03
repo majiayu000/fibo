@@ -97,19 +97,24 @@ fn forward(mut client: UnixStream, host: &std::path::Path, arrived: &(Mutex<usiz
         let (kind, request) = read_frame(&mut client).unwrap();
         write_frame(&mut host, kind, &request).unwrap();
         let (kind, reply) = read_frame(&mut host).unwrap();
-        if matches!(serde_json::from_slice(&request), Ok(Request::Workspace)) {
-            let Reply::Workspace(w) = serde_json::from_slice(&reply).unwrap() else {
-                panic!("expected a workspace reply");
-            };
-            assert!(w.spaces.is_empty());
+        if matches!(
+            serde_json::from_slice(&request),
+            Ok(Request::Workspace | Request::RemoteOpen { launch: None, .. })
+        ) {
             let (count, ready) = arrived;
             let mut count = count.lock().unwrap();
-            *count += 1;
-            ready.notify_all();
-            let (count, _) = ready
-                .wait_timeout_while(count, Duration::from_secs(8), |count| *count < 2)
-                .unwrap();
-            assert_eq!(*count, 2, "only one bridge requested an empty snapshot");
+            if *count < 2 {
+                let Reply::Workspace(w) = serde_json::from_slice(&reply).unwrap() else {
+                    panic!("expected a workspace reply");
+                };
+                assert!(w.spaces.is_empty());
+                *count += 1;
+                ready.notify_all();
+                let (count, _) = ready
+                    .wait_timeout_while(count, Duration::from_secs(8), |count| *count < 2)
+                    .unwrap();
+                assert_eq!(*count, 2, "only one bridge requested an empty snapshot");
+            }
         }
         write_frame(&mut client, kind, &reply).unwrap();
     }
