@@ -39,7 +39,9 @@ fn equal_length_rewrite_after_restart_starts_a_new_generation() {
     let now = UNIX_EPOCH + Duration::from_secs(fibo_core::content::now());
     let write = |id, nanos| {
         fs::write(&path, line(id)).unwrap();
-        File::open(&path)
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
             .unwrap()
             .set_times(fs::FileTimes::new().set_modified(now + Duration::from_nanos(nanos)))
             .unwrap();
