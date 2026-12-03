@@ -29,7 +29,7 @@ function Row({ item, t }: { item: TodoItem; t: Theme }) {
         <Text numberOfLines={2} style={{ flex: 1, fontSize: 16, lineHeight: 22, color: t.text }}>
           {todo.title}
         </Text>
-        <StateWord todo={todo} t={t} />
+        <StateWord todo={todo} t={t} lastSeen={m.status !== 'online'} />
       </View>
       {!!note && (
         <Text numberOfLines={2} style={{ fontSize: 13, lineHeight: 19, color: t.dim }}>
@@ -50,10 +50,12 @@ export default function Todos() {
   const [staleOpen, setStaleOpen] = useState(false);
   const shelf = shelveTodos(machines, space);
   const canAdd = machines.some((m) => supports(m, 'todoadd'));
+  const unsynced = machines.filter((m) => m.status !== 'online');
+  const allSynced = unsynced.length === 0;
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <Nav big tab title={shelf.total ? tr('待办 · {n}', { n: shelf.total }) : tr('待办')} right={canAdd ? <Round icon="plus" label={tr('记一件待办')} onPress={() => router.push('/todonew')} /> : undefined} />
+      <Nav big tab title={shelf.total && allSynced ? tr('待办 · {n}', { n: shelf.total }) : tr('待办')} right={canAdd ? <Round icon="plus" label={tr('记一件待办')} onPress={() => router.push('/todonew')} /> : undefined} />
       {shelf.chips.length > 0 && (
         <View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>
@@ -68,7 +70,7 @@ export default function Todos() {
                   style={[s.chip, { borderColor: on ? t.act : t.line, backgroundColor: on ? t.act : t.card }]}
                 >
                   <Text style={{ fontSize: 14, color: on ? t.onAct : t.text }}>{c.space ?? tr('全部')}</Text>
-                  <Text style={{ fontSize: 14, fontWeight: '700', color: on ? t.onAct : t.text }}>{c.count}</Text>
+                  {allSynced && <Text style={{ fontSize: 14, fontWeight: '700', color: on ? t.onAct : t.text }}>{c.count}</Text>}
                 </Pressable>
               );
             })}
@@ -76,13 +78,14 @@ export default function Todos() {
         </View>
       )}
       <ScrollView contentContainerStyle={{ paddingBottom: 16 }}>
-        {shelf.groups.length === 0 && <Notice text={machines.length ? tr('没有没收尾的待办') : tr('还没有配对电脑')} />}
+        {unsynced.map((m) => <Notice key={m.id} text={tr('{name} 的待办尚未同步', { name: m.name || tr('电脑') })} />)}
+        {shelf.groups.length === 0 && allSynced && <Notice text={machines.length ? tr('没有没收尾的待办') : tr('还没有配对电脑')} />}
         {shelf.groups.map((g) => (
           <View key={g.space}>
             <View style={s.grp}>
               <SpaceDot id={g.items[0].todo.space || g.space} size={10} />
               <Text style={{ fontSize: 15, fontWeight: '600', color: t.text }}>{g.space}</Text>
-              <Text style={{ fontSize: 14, color: t.dim }}>· {g.items.length}</Text>
+              {allSynced && <Text style={{ fontSize: 14, color: t.dim }}>· {g.items.length}</Text>}
             </View>
             {g.items.map((i) => (
               <Row key={todoKey(i)} item={i} t={t} />

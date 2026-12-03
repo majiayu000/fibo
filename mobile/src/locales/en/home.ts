@@ -78,6 +78,7 @@ export const home: Record<string, Entry> = {
   '待办 · {n}': 'To-do · {n}',
   记一件待办: 'Add a to-do',
   没有没收尾的待办: 'No open to-dos',
+  '{name} 的待办尚未同步': 'To-dos from {name} aren’t synced',
 
   // New task
   '先在「我的」里配对一台电脑': 'Pair a computer under “Me” first',
