@@ -343,6 +343,7 @@ async fn connect(
                                 Kind::Phone => Serve::Phone(Access {
                                     role: d.role,
                                     device: Some((d.id.clone(), d.name.clone())),
+                                    relay: Some(live.relay().to_owned()),
                                     log: Some(log.clone()),
                                     observer: Some(live.observer(&id)),
                                 }),

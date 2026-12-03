@@ -63,6 +63,10 @@ impl Live {
             ..self.clone()
         }
     }
+    pub(super) fn relay(&self) -> &str {
+        &self.scope
+    }
+
     #[cfg(test)]
     pub(super) fn connected(&self) -> bool {
         snapshot(&self.inner).state == RemoteState::Connected

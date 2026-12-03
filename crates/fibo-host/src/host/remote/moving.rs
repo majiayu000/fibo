@@ -76,7 +76,7 @@ pub(crate) fn left(moving: &Moving, devices: &[Device], migration: Option<&str>)
     devices
         .iter()
         .filter(|d| d.paired <= moving.since && !d.pairing_expired(now))
-        .filter(|d| migration.is_none_or(|id| d.relay_migration.as_deref() != Some(id)))
+        .filter(|d| migration.is_none_or(|id| !d.confirmed_relay_migration(id)))
         .count()
 }
 
@@ -220,12 +220,13 @@ mod tests {
         };
         let devices = [
             device("old", 100, Some("earlier"), None),
-            device("confirmed", 10, Some("current"), None),
+            device("saved-only", 10, Some("current"), None),
+            device("confirmed", 10, Some("verified:current"), None),
             device("new", 150, None, None),
             device("expired", 10, None, Some(90)),
         ];
-        assert_eq!(left(&moving, &devices, Some("current")), 1);
-        assert_eq!(left(&moving, &devices[1..], Some("current")), 0);
-        assert_eq!(left(&moving, &devices, None), 2);
+        assert_eq!(left(&moving, &devices, Some("current")), 2);
+        assert_eq!(left(&moving, &devices[2..], Some("current")), 0);
+        assert_eq!(left(&moving, &devices, None), 3);
     }
 }

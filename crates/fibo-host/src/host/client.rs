@@ -576,8 +576,8 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 RemoteChange::Revoke => {
                     crate::devices::remove(&socket, &device)?;
                 }
-                RemoteChange::RelayLearned(migration) => {
-                    if !remote.relay_learned(&device, &migration)? {
+                RemoteChange::RelayLearned { migration, relay } => {
+                    if !remote.relay_learned(&device, &migration, &relay)? {
                         return Ok(Reply::Ok);
                     }
                 }

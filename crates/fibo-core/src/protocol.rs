@@ -21,8 +21,11 @@ pub enum RemoteChange {
     /// Ends its open sessions now; it stays paired and may connect again.
     Kick,
     Revoke,
-    /// The authenticated phone saved the routes from this migration.
-    RelayLearned(String),
+    /// The phone confirmed after saving the new routes, on this worker's actual relay.
+    RelayLearned {
+        migration: String,
+        relay: String,
+    },
     /// Changed outside the host (`fibo remote --revoke`): show the app again.
     Refresh,
 }

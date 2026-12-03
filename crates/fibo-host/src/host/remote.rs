@@ -338,10 +338,20 @@ impl Supervisor {
         }
     }
 
-    pub(crate) fn relay_learned(&self, device: &str, migration: &str) -> io::Result<bool> {
+    pub(crate) fn relay_learned(
+        &self,
+        device: &str,
+        migration: &str,
+        relay: &str,
+    ) -> io::Result<bool> {
         let inner = self.lock();
         if !inner.config.enabled || inner.config.migration.as_deref() != Some(migration) {
             return Err(io::Error::other("relay migration changed"));
+        }
+        if !inner.config.advertised_relays().iter().any(|r| r == relay) {
+            return Err(io::Error::other(
+                "relay migration requires a retained route",
+            ));
         }
         crate::devices::relay_learned(&self.socket(), device, migration)
     }
