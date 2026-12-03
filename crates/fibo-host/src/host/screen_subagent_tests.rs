@@ -60,5 +60,7 @@ fn a_subagents_copy_of_its_parents_prompt_does_not_match_a_screen() {
     assert!(thread(&index, &workspace, find(&parent), false)
         .unwrap()
         .is_some());
-    fs::remove_dir_all(root).unwrap();
+    // Windows refuses to remove the index's database while it is open.
+    drop(index);
+    let _ = fs::remove_dir_all(root);
 }
