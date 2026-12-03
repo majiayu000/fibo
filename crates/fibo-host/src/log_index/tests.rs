@@ -17,6 +17,8 @@ mod left_behind;
 mod query_perf;
 #[path = "scan_bench_tests.rs"]
 mod scan_bench;
+#[path = "scan_scope_tests.rs"]
+mod scan_scope;
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {

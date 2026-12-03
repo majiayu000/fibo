@@ -237,7 +237,34 @@ impl Index {
     /// that a different directory's existing files have already been imported.
     fn seed_new_roots(&mut self) -> io::Result<()> {
         let tx = self.db.transaction().map_err(err)?;
-        let mut seeded = false;
+        // The worklist can outlive a root configuration. Retire its old owners before
+        // seeding: a pending path otherwise blocks the first scan under a new runtime.
+        let retired = {
+            let mut query = tx
+                .prepare_cached("SELECT path,runtime FROM log_scan_dirs")
+                .map_err(err)?;
+            let mut rows = query.query([]).map_err(err)?;
+            let mut retired = Vec::new();
+            while let Some(row) = rows.next().map_err(err)? {
+                let path = row.get_ref(0).map_err(err)?.as_str().map_err(err)?;
+                let runtime = row.get_ref(1).map_err(err)?.as_str().map_err(err)?;
+                if !self.roots.iter().any(|(agent, root)| {
+                    agent.executable() == runtime && Path::new(path).starts_with(root)
+                }) {
+                    retired.push(path.to_owned());
+                }
+            }
+            retired
+        };
+        let mut changed = !retired.is_empty();
+        if changed {
+            let mut remove = tx
+                .prepare_cached("DELETE FROM log_scan_dirs WHERE path=?1")
+                .map_err(err)?;
+            for path in retired {
+                remove.execute([path]).map_err(err)?;
+            }
+        }
         for (agent, path) in &self.roots {
             let known: bool = tx
                 .query_row(
@@ -252,7 +279,7 @@ impl Index {
                     params![path.to_string_lossy(), agent.executable()],
                 )
                 .map_err(err)?;
-                seeded = true;
+                changed = true;
             }
             tx.execute(
                 "INSERT OR IGNORE INTO log_scan_roots VALUES(?1,?2)",
@@ -261,7 +288,7 @@ impl Index {
             .map_err(err)?;
         }
         tx.commit().map_err(err)?;
-        if seeded {
+        if changed {
             self.counts.writes += 1;
         }
         Ok(())
