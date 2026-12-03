@@ -83,20 +83,21 @@ export default function Pair() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.code, params.key]);
 
+  const title = <Text style={[s.title, { color: t.text }]}>{tr('配对电脑')}</Text>;
   if (candidate) {
     const relay = candidate.relay.replace(/^\w+:\/\//, '');
     return (
       <View style={[s.page, { backgroundColor: t.bg }]}>
-        <Nav big title={tr('配对电脑')} />
-        <View style={[s.grow, s.body]}>
+        <Nav title={title} />
+        <ScrollView key="confirmation" style={s.grow} contentContainerStyle={s.body}>
           <Text style={{ color: t.text, fontSize: 19, fontWeight: TITLE_WEIGHT }}>{tr('和「{name}」配对？', { name: candidate.name || tr('这台电脑') })}</Text>
           <Text style={[s.hint, { color: t.dim }]}>
             {tr('经过中继 {relay}。只在你刚在自己电脑的 Fibo 里点了「配对新手机」时才确认；别人发来的链接不要配。', { relay })}
           </Text>
-        </View>
+        </ScrollView>
         <View style={[s.foot, { paddingBottom: bottom + 4 }]}>
-          <Wide label={busy ? tr('正在连接…') : tr('配对')} disabled={busy} onPress={() => confirm(candidate)} />
-          <Wide label={tr('取消')} kind="grey" disabled={busy} onPress={() => setCandidate(null)} />
+          <Wide wrap label={busy ? tr('正在连接…') : tr('配对')} disabled={busy} onPress={() => confirm(candidate)} />
+          <Wide wrap label={tr('取消')} kind="grey" disabled={busy} onPress={() => setCandidate(null)} />
         </View>
       </View>
     );
@@ -106,7 +107,7 @@ export default function Pair() {
   const stepThree = tr('3. 用{here}对准它。微信和系统相机打不开这种码').split('{here}');
   return (
     <View style={[s.page, { backgroundColor: t.bg }]}>
-      <Nav big title={tr('配对电脑')} />
+      <Nav title={title} />
       <ScrollView
         ref={content}
         style={s.grow}
@@ -184,6 +185,7 @@ export default function Pair() {
       </ScrollView>
       <View style={[s.foot, { paddingBottom: bottom + 4 }]}>
         <Wide
+          wrap
           kind="grey"
           label={pasting ? tr('下一步') : tr('粘贴配对链接')}
           disabled={pasting && (!text || busy)}
@@ -197,6 +199,7 @@ export default function Pair() {
 const s = StyleSheet.create({
   page: { flex: 1 },
   grow: { flex: 1 },
+  title: { fontSize: 18, fontWeight: TITLE_WEIGHT },
   body: { paddingHorizontal: 18, paddingTop: 8, paddingBottom: 8, gap: 20 },
   hint: { fontSize: 14, lineHeight: 21 },
   camera: { aspectRatio: 1.05, borderRadius: 22, overflow: 'hidden', borderWidth: 1 },
