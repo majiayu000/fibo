@@ -1,11 +1,11 @@
 //! The window's bottom edge: this machine and how many sessions it lists on the left, the
 //! usage limits, diagnostics and settings on the right. The limits get one cell per CLI,
-//! each with its 5h and week windows and a thin bar (decided 11-03, replacing the single
-//! fixed-width quota button); past `BAR_CELLS` the rest fold into `+N ▴`, and the popover
-//! lists them all.
+//! each with its 5h and week windows and a thin bar. Only pinned providers appear in
+//! the bar, as space allows; the popover lists them and every available reading.
 use super::statusbar_update::divider;
 use super::*;
 use crate::ui::widgets::gauge;
+use fibo_core::agent::Agent;
 use fibo_core::quota::{NEAR, OVER, Quota, Window as QuotaWindow};
 
 mod sessions;
@@ -189,47 +189,51 @@ impl Workbench {
         (working, needs)
     }
 
-    /// One cell per CLI, the pinned one first and then the tightest: its mark, then each
-    /// window as `5h ▬ 42%`, joined by `·`; past `BAR_CELLS` a `+N ▴`. One click target
-    /// for the popover, which lists them all.
     fn quota_cells(&self, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let now = now();
-        let all = super::redraw::quotas(&self.workspace, now, &self.host);
-        let readings = bar_order(&tightest_first(&all, now), self.quota_pin);
+        let pins = cx.global::<QuotaPins>();
         let on = self.statusbar == Some(StatusPop::Quota);
-        let mut b = item("status-quota", on)
+        let b = item("status-quota", on)
+            .min_w_0()
             .gap(px(T::S10))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_status(StatusPop::Quota, cx)));
-        if readings.is_empty() {
+        if pins.0.is_empty() {
             return b
-                .aria_label(t!("额度：还没有读数"))
+                .aria_label(t!("额度"))
                 .child(div().text_color(T::color(T::muted())).child(t!("额度")))
                 .child(caret());
         }
-        // The marks tell the cells apart once there are two; alone, the usual rule.
-        let marks = true;
+        let now = now();
+        let all = super::redraw::quotas(&self.workspace, now, &self.host);
+        // Lay out whole cells in the space left by the other controls. Keep the
+        // opener outside the clipped row so folded providers are always reachable.
+        let row_height = px(T::STATUSBAR - T::S6);
+        let mut row = div()
+            .min_w_0()
+            .h(row_height)
+            .overflow_hidden()
+            .flex()
+            .flex_wrap()
+            .content_start()
+            .gap(px(T::S10));
         let mut said = Vec::new();
-        for (agent, quota) in readings.iter().take(BAR_CELLS) {
+        for (agent, quota) in pins.readings(&all) {
             let stale = quota.is_some_and(|q| q.stale(now));
             let mut cell = div()
                 .flex()
                 .items_center()
                 .gap(px(T::S4))
-                .when(self.quota_pin == Some(*agent), |d| {
-                    d.px(px(T::S4))
-                        .rounded(px(T::CHIP_RADIUS))
-                        .bg(T::color(T::chip()))
-                })
-                .when(marks, |d| {
-                    d.child(super::board::agent_mark(*agent, T::color(T::secondary())))
-                })
+                .px(px(T::S4))
+                .rounded(px(T::CHIP_RADIUS))
+                .bg(T::color(T::chip()))
+                .child(super::board::agent_mark(agent, T::color(T::secondary())))
                 .when(stale, |d| {
                     d.child(div().text_color(T::color(T::muted())).child("*"))
                 });
+            let slot = div().flex_shrink_0().flex().items_center().h(row_height);
             let Some(quota) = quota else {
                 let waiting = t!("{name} · 等待新读数", name = agent.name());
                 said.push(waiting.clone());
-                b = b.child(cell.child(label(waiting)));
+                row = row.child(slot.child(cell.child(label(waiting))));
                 continue;
             };
             let windows: Vec<_> = (quota.windows.iter())
@@ -262,17 +266,11 @@ impl Workbench {
                             .child(format!("{}%", w.used)),
                     );
             }
-            b = b.child(cell);
+            row = row.child(slot.child(cell));
         }
-        b = b.aria_label(t!("额度：{v1}", v1 = said.join(t!("，"))));
-        if readings.len() > BAR_CELLS {
-            b = b.child(
-                div()
-                    .text_color(T::color(T::secondary()))
-                    .child(format!("+{} ▴", readings.len() - BAR_CELLS)),
-            );
-        }
-        b
+        b.aria_label(t!("额度：{v1}", v1 = said.join(t!("，"))))
+            .child(row)
+            .child(caret())
     }
 
     /// The open popover over the bar; a click outside closes it.
@@ -295,7 +293,14 @@ impl Workbench {
             .font_features(T::tabular())
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
         let panel = match pop {
-            StatusPop::Quota => self.quota_popover(panel.right(px(T::S6)).w(px(T::STATUS_POP)), cx),
+            StatusPop::Quota => self.quota_popover(
+                panel
+                    .right(px(T::S6))
+                    .w(px(T::STATUS_POP))
+                    .max_h(gpui::relative(0.85))
+                    .overflow_y_scroll(),
+                cx,
+            ),
             StatusPop::Sessions => {
                 self.sessions_popover(panel.left(px(T::S6)).w(px(T::STATUS_POP)), cx)
             }
@@ -327,20 +332,26 @@ impl Workbench {
     ) -> gpui::Stateful<gpui::Div> {
         let now = now();
         let all = super::redraw::quotas(&self.workspace, now, &self.host);
-        let readings = bar_order(&tightest_first(&all, now), self.quota_pin);
-        panel = panel.child(heading(
-            t!("额度"),
-            t!("状态栏最多显示 {n} 家", n = BAR_CELLS),
-        ));
+        let pins = cx.global::<QuotaPins>();
+        let mut readings: Vec<_> = all.iter().map(|(a, q)| (*a, Some(q))).collect();
+        readings.sort_by_key(|(_, q)| {
+            std::cmp::Reverse(q.and_then(|q| q.tightest(now)).map_or(0, |w| w.used))
+        });
+        readings.extend(pins.readings(&all).filter(|(_, q)| q.is_none()));
+        panel = panel.child(
+            div()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(t!("额度")),
+        );
         if readings.is_empty() {
             panel = panel.child(label(t!("这一周用过的 Agent 都还没留下额度记录")));
         }
         let named = all
             .iter()
             .any(|(_, q)| q.windows.iter().any(|w| !w.name.is_empty()));
-        for (index, (agent, quota)) in readings.iter().enumerate() {
+        for (agent, quota) in readings {
             let stale = quota.is_some_and(|q| q.stale(now));
-            let pinned = self.quota_pin == Some(*agent);
+            let pinned = pins.0.contains(&agent);
             let mut head = div().flex().items_baseline().gap(px(T::S6)).child(
                 div().font_weight(gpui::FontWeight::SEMIBOLD).child(format!(
                     "{}{}",
@@ -352,27 +363,19 @@ impl Workbench {
                 head = head.child(label(quota.plan.clone()));
             }
             head = head
-                .when(pinned || index < BAR_CELLS, |d| {
+                .when(pinned, |d| {
                     d.child(
-                        label(if pinned {
-                            t!("已固定")
-                        } else {
-                            t!("自动显示")
-                        })
-                        .px(px(T::S4))
-                        .rounded(px(T::CHIP_RADIUS))
-                        .bg(T::color(if pinned {
-                            T::selection()
-                        } else {
-                            T::chip()
-                        })),
+                        label(t!("已固定"))
+                            .px(px(T::S4))
+                            .rounded(px(T::CHIP_RADIUS))
+                            .bg(T::color(T::selection())),
                     )
                 })
                 .child(div().flex_1())
                 .when_some(quota.filter(|q| q.at != 0), |d, q| {
                     d.child(label(t!("读数 {v1}", v1 = ago(q.at, now))))
                 })
-                .child(self.pin_chip(*agent, cx));
+                .child(Self::pin_chip(agent, pinned));
             let mut block = div()
                 .flex()
                 .flex_col()
@@ -460,26 +463,14 @@ impl Workbench {
         )
     }
 
-    /// The action is separate from whether the CLI is currently displayed.
-    fn pin_chip(
-        &self,
-        agent: fibo_core::agent::Agent,
-        cx: &Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let pinned = self.quota_pin == Some(agent);
+    fn pin_chip(agent: Agent, pinned: bool) -> gpui::Stateful<gpui::Div> {
         let text = if pinned {
             t!("取消固定")
         } else {
             t!("固定到状态栏")
         };
         let action = if pinned {
-            t!("取消固定 {name}，改回显示用得最多的", name = agent.name())
-        } else if let Some(old) = self.quota_pin {
-            t!(
-                "固定 {name}，替换 {old}",
-                name = agent.name(),
-                old = old.name()
-            )
+            t!("从状态栏取消固定 {name}", name = agent.name())
         } else {
             t!("状态栏固定显示 {name}", name = agent.name())
         };
@@ -503,15 +494,12 @@ impl Workbench {
                     .text_color(T::color(T::primary()))
             })
             .child(text)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.quota_pin = if this.quota_pin == Some(agent) {
-                    None
-                } else {
-                    Some(agent)
-                };
-                save_quota_pin(this.quota_pin);
-                cx.notify();
-            }))
+            .on_click(move |_, _, cx| {
+                cx.update_global::<QuotaPins, _>(|pins, _| {
+                    pins.toggle(agent);
+                    pins.save();
+                });
+            })
     }
 
     /// The pane header's warning when the CLI running there has used up a window.
@@ -543,55 +531,62 @@ impl Workbench {
     }
 }
 
-/// Every CLI with a reading, the one closest to its limit first, with that window.
-fn tightest_first(all: &[(fibo_core::agent::Agent, Quota)], now: u64) -> Vec<Reading<'_>> {
-    let mut out: Vec<_> = all.iter().map(|(a, q)| (*a, q, q.tightest(now))).collect();
-    out.sort_by_key(|(_, _, w)| std::cmp::Reverse(w.map_or(0, |w| w.used)));
-    out
-}
+#[derive(Default)]
+pub(super) struct QuotaPins(Vec<Agent>);
 
-type Reading<'a> = (fibo_core::agent::Agent, &'a Quota, Option<&'a QuotaWindow>);
+impl gpui::Global for QuotaPins {}
 
-/// The bar's cells before the rest fold into `+N ▴`.
-const BAR_CELLS: usize = 2;
-
-/// The pinned CLI keeps its slot while its reading is missing.
-fn bar_order<'a>(
-    readings: &[Reading<'a>],
-    pin: Option<fibo_core::agent::Agent>,
-) -> Vec<(fibo_core::agent::Agent, Option<&'a Quota>)> {
-    let mut out: Vec<_> = readings.iter().map(|(a, q, _)| (*a, Some(*q))).collect();
-    if let Some(agent) = pin {
-        let pinned = out
-            .iter()
-            .position(|(a, _)| *a == agent)
-            .map_or_else(|| (agent, None), |i| out.remove(i));
-        out.insert(0, pinned);
+impl QuotaPins {
+    fn path() -> Option<std::path::PathBuf> {
+        crate::ui::status_colors::config_dir().map(|d| d.join("quota-pin"))
     }
-    out
-}
 
-fn quota_pin_path() -> Option<std::path::PathBuf> {
-    crate::ui::status_colors::config_dir().map(|d| d.join("quota-pin"))
-}
+    pub(super) fn load() -> Self {
+        Self::path()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .map_or_else(Self::default, |text| Self::parse(&text))
+    }
 
-pub(super) fn load_quota_pin() -> Option<fibo_core::agent::Agent> {
-    let text = std::fs::read_to_string(quota_pin_path()?).ok()?;
-    let key = text.trim();
-    (!key.is_empty()).then(|| fibo_core::agent::Agent::from_key(key))
-}
+    fn parse(text: &str) -> Self {
+        Self(
+            text.lines()
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+                .map(Agent::from_key)
+                .collect(),
+        )
+    }
 
-/// Best effort: a choice that cannot be written still holds until quit.
-fn save_quota_pin(pin: Option<fibo_core::agent::Agent>) {
-    let Some(path) = quota_pin_path() else { return };
-    match pin {
-        Some(a) => {
-            let _ = path.parent().map(std::fs::create_dir_all);
-            let _ = fibo_platform::fs::write_atomic(&path, format!("{}\n", a.key()).as_bytes());
+    fn toggle(&mut self, agent: Agent) {
+        if let Some(index) = self.0.iter().position(|a| *a == agent) {
+            self.0.remove(index);
+        } else {
+            self.0.push(agent);
         }
-        None => {
-            let _ = std::fs::remove_file(path);
-        }
+    }
+
+    fn readings<'a>(
+        &'a self,
+        all: &'a [(Agent, Quota)],
+    ) -> impl Iterator<Item = (Agent, Option<&'a Quota>)> {
+        self.0
+            .iter()
+            .map(|&agent| (agent, all.iter().find(|(a, _)| *a == agent).map(|(_, q)| q)))
+    }
+
+    fn text(&self) -> String {
+        self.0
+            .iter()
+            .map(|agent| agent.key())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Best effort: if writing fails the choices still hold until quit.
+    fn save(&self) {
+        let Some(path) = Self::path() else { return };
+        let _ = path.parent().map(std::fs::create_dir_all);
+        let _ = fibo_platform::fs::write_atomic(&path, self.text().as_bytes());
     }
 }
 
@@ -688,57 +683,47 @@ pub(super) fn item(id: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
 
 fn caret() -> gpui::Div {
     div()
+        .flex_shrink_0()
         .text_size(px(T::S8))
         .text_color(T::color(T::muted()))
         .child("▲")
 }
 
-fn heading(title: &'static str, note: impl Into<gpui::SharedString>) -> gpui::Div {
-    div()
-        .flex()
-        .items_baseline()
-        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-        .child(div().flex_1())
-        .child(label(note))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{bar_order, left};
+    use super::{QuotaPins, left};
     use fibo_core::agent::Agent;
     use fibo_core::quota::Quota;
 
     #[test]
-    fn the_bar_puts_the_pinned_cli_first_then_the_tightest() {
+    fn quota_pins_are_independent_and_do_not_fill_from_other_readings() {
         let q = Quota {
             error: String::new(),
             at: 0,
             plan: String::new(),
             windows: Vec::new(),
         };
-        let readings = [
-            (Agent::Codex, &q, None),
-            (Agent::Claude, &q, None),
-            (Agent::Grok, &q, None),
+        let all = [
+            (Agent::Grok, q.clone()),
+            (Agent::Claude, q.clone()),
+            (Agent::Codex, q),
         ];
-        let keys = |pin| {
-            bar_order(&readings, pin)
-                .into_iter()
-                .map(|(a, ..)| a.key())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(keys(None), ["Codex", "Claude", "Grok"]);
-        assert_eq!(keys(Some(Agent::Grok)), ["Grok", "Codex", "Claude"]);
+        let mut pins = QuotaPins::parse("Claude\n");
+        pins.toggle(Agent::Grok);
+        pins.toggle(Agent::Codex);
         assert_eq!(
-            bar_order(&readings[..2], Some(Agent::Grok)),
-            [
-                (Agent::Grok, None),
-                (Agent::Codex, Some(&q)),
-                (Agent::Claude, Some(&q))
-            ]
+            pins.readings(&all).map(|(a, _)| a).collect::<Vec<_>>(),
+            [Agent::Claude, Agent::Grok, Agent::Codex]
         );
-        assert_eq!(bar_order(&[], Some(Agent::Claude)), [(Agent::Claude, None)]);
-        assert!(bar_order(&[], None).is_empty());
+        pins.toggle(Agent::Grok);
+        let mut pins = QuotaPins::parse(&pins.text());
+        assert_eq!(
+            pins.readings(&all[..2]).collect::<Vec<_>>(),
+            [(Agent::Claude, Some(&all[1].1)), (Agent::Codex, None)]
+        );
+        pins.toggle(Agent::Claude);
+        pins.toggle(Agent::Codex);
+        assert_eq!(QuotaPins::parse(&pins.text()).readings(&all).count(), 0);
     }
 
     #[test]

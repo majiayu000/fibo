@@ -60,9 +60,6 @@ pub struct Workbench {
     machines: Vec<crate::machines::Remote>,
     /// The bottom bar's open popover.
     statusbar: Option<statusbar::StatusPop>,
-    /// The CLI the quota button always shows, picked in its popover; `None` shows the
-    /// tightest. Kept in `<config>/quota-pin`.
-    quota_pin: Option<fibo_core::agent::Agent>,
     /// Which copy button just copied, shown as 「✓ 已复制」 for a moment so the click is
     /// seen to have done something; the number tells a newer copy from an older timer.
     copied: Option<(&'static str, u64)>,
@@ -406,6 +403,11 @@ impl Workbench {
             .detach();
         cx.observe_global::<crate::update::Updates>(|_, cx| cx.notify())
             .detach();
+        if cx.try_global::<statusbar::QuotaPins>().is_none() {
+            cx.set_global(statusbar::QuotaPins::load());
+        }
+        cx.observe_global::<statusbar::QuotaPins>(|_, cx| cx.notify())
+            .detach();
         pressure::watch(cx);
         let since = workspace.last_left;
         let overview = !embedded && show_on_return(since, now(), workspace.settings.away_minutes);
@@ -466,7 +468,6 @@ impl Workbench {
             phones: Default::default(),
             machines: Self::start_machines(&host),
             statusbar: None,
-            quota_pin: statusbar::load_quota_pin(),
             copied: None,
             copied_seq: 0,
             first_run: first_run::FirstRun::load(&workspace),
