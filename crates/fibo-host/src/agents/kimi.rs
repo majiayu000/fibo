@@ -79,10 +79,17 @@ impl Adapter for Kimi {
     }
     fn identity(&self, path: &Path, record: &Value) -> Option<(String, String)> {
         let (session, agent) = location(path)?;
-        let cwd = record["cwd"]
-            .as_str()
-            .map(str::to_owned)
-            .or_else(|| state(session)?["workDir"].as_str().map(str::to_owned))?;
+        // State version 2 (Kimi Code 2.x) says `cwd`; the first ones said `workDir`, and its
+        // wire never repeats the folder.
+        let cwd = record["cwd"].as_str().map(str::to_owned).or_else(|| {
+            let state = state(session)?;
+            Some(
+                state["workDir"]
+                    .as_str()
+                    .or(state["cwd"].as_str())?
+                    .to_owned(),
+            )
+        })?;
         Some((id(session, agent), cwd))
     }
     fn observe_file(&self, parser: &mut Parser, path: &Path) {
@@ -91,6 +98,12 @@ impl Adapter for Kimi {
         };
         if agent == "main" {
             parser.card.interactive = true;
+            // `kimi fork` copies the source's wire, prompts and all, and names the source.
+            if let Some(from) =
+                state(session).and_then(|m| Some(m["forkedFrom"].as_str()?.to_owned()))
+            {
+                parser.card.forked_from = from;
+            }
             return;
         }
         parser.hide("Kimi 子代理");
@@ -177,5 +190,52 @@ impl Adapter for Kimi {
             }
             _ => (),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 12-03: `kimi fork` wrote `forkedFrom` beside a copy of the source's prompts.
+    #[test]
+    fn a_fork_names_the_session_it_was_forked_from() {
+        let root = std::env::temp_dir().join(format!("kimi-fork-{}", uuid::Uuid::new_v4()));
+        let session = root.join("sessions/wd_x/session_4dafec87-5521-4d57-9414-b0efe57f26ff");
+        let wire = session.join("agents/main/wire.jsonl");
+        std::fs::create_dir_all(wire.parent().unwrap()).unwrap();
+        std::fs::write(&wire, "").unwrap();
+        std::fs::write(
+            session.join("state.json"),
+            r#"{"forkedFrom":"session_6783ad69-bb4d-4d56-b435-0cac08a92b80"}"#,
+        )
+        .unwrap();
+        let mut p = Parser::default();
+        Kimi.observe_file(&mut p, &wire);
+        assert_eq!(
+            p.card.forked_from,
+            "session_6783ad69-bb4d-4d56-b435-0cac08a92b80"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// 12-03: every Kimi Code 2.3 session since 10-24 had no identity, so none was listed:
+    /// its state.json says `cwd`, and its wire opens with records that name no folder.
+    #[test]
+    fn a_version_2_state_names_the_folder_as_cwd() {
+        let root = std::env::temp_dir().join(format!("kimi-cwd-{}", uuid::Uuid::new_v4()));
+        let session = root.join("sessions/wd_x/session_4dafec87-5521-4d57-9414-b0efe57f26ff");
+        let wire = session.join("agents/main/wire.jsonl");
+        std::fs::create_dir_all(wire.parent().unwrap()).unwrap();
+        std::fs::write(session.join("state.json"), r#"{"version":2,"cwd":"/w"}"#).unwrap();
+        let first = serde_json::json!({"type":"metadata","protocol_version":"1.5"});
+        assert_eq!(
+            Kimi.identity(&wire, &first),
+            Some((
+                "session_4dafec87-5521-4d57-9414-b0efe57f26ff".into(),
+                "/w".into()
+            ))
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 }
