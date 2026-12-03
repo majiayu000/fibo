@@ -1,5 +1,5 @@
 import { afterEach, expect, jest, test } from 'bun:test';
-import { addPending, pendingDisplayMatches, pendingFor, queuedNowReceipt, retireLogged, schedulePendingExpiry, updatePending, type Pending } from '../src/store/pending';
+import { addPending, beginQueuedNow, pendingDisplayMatches, pendingFor, queuedNowReceipt, retireLogged, schedulePendingExpiry, updatePending, type Pending } from '../src/store/pending';
 
 const draft = { text: '先看测试', at: 100, after: 3, generation: 'a' } as const;
 const target = (terminal: string, session: string, device = 'first', machine = 'mac') => ({ machine, device, terminal, session });
@@ -53,6 +53,29 @@ test('a matching log row retires only one send and only in the matched history',
   expect(remaining).toEqual([{ ...second, after: 4 }]);
   expect(retireLogged(remaining, [row], 'a')).toBe(remaining);
   expect(retireLogged(remaining, [row, { ...row, seq: 5 }], 'a')).toEqual([]);
+});
+
+test('send now claims only the current turn and pairing until its own reply', () => {
+  const chat = target('queue-pane', 'queue-chat');
+  const replacement = target('queue-pane', 'queue-chat', 'replacement');
+  const first = beginQueuedNow(chat, 'first');
+  const second = beginQueuedNow(chat, 'second');
+  const otherPairing = beginQueuedNow(replacement, 'first');
+  expect(first).not.toBeNull();
+  expect(second).not.toBeNull();
+  expect(otherPairing).not.toBeNull();
+  expect(beginQueuedNow({ ...chat }, 'first')).toBeNull();
+
+  first?.();
+  const retry = beginQueuedNow(chat, 'first');
+  expect(retry).not.toBeNull();
+  first?.();
+  expect(beginQueuedNow(chat, 'first')).toBeNull();
+  expect(beginQueuedNow(chat, 'second')).toBeNull();
+  expect(beginQueuedNow(replacement, 'first')).toBeNull();
+  retry?.();
+  second?.();
+  otherPairing?.();
 });
 
 test('a successful queue control marks its remaining messages after a history update', () => {
