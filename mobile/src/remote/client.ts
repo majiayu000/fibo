@@ -58,6 +58,7 @@ export class Remote {
   private constructor(
     private ws: WebSocket,
     private channel: Channel,
+    readonly relay: string,
   ) {
     ws.onmessage = (ev) => this.receive(new Uint8Array(ev.data as ArrayBuffer));
     ws.onclose = (ev) => this.end({ code: ev.code, reason: ev.reason });
@@ -135,7 +136,7 @@ export class Remote {
       ws.onmessage = (ev) => {
         cleanup();
         try {
-          resolve(new Remote(ws, hs.finish(new Uint8Array(ev.data as ArrayBuffer))));
+          resolve(new Remote(ws, hs.finish(new Uint8Array(ev.data as ArrayBuffer)), link.relay));
         } catch (e) {
           ws.close();
           // The machine answered with a key this phone does not share: the pairing no longer matches.

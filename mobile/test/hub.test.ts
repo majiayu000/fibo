@@ -38,6 +38,7 @@ let helloOps = ['send'];
 let helloRelays: string[] | undefined;
 let helloMigration: string | undefined;
 class Fake {
+  readonly relay = 'ws://x';
   ended: any = null;
   closed = false;
   handlers: ((e: any) => void)[] = [];
@@ -447,7 +448,7 @@ test('migration is confirmed only after saving for the current pairing and conne
   const storage = persistRelays;
   const awaitingSave = Promise.withResolvers<boolean>();
   let wrote: any;
-  helloRelays = ['ws://new.test'];
+  helloRelays = [LINK.relay, 'ws://new.test'];
   helloMigration = 'current-routes';
   const redial = async () => {
     dials.at(-1)!.socket!.end({ code: 1012, reason: '' });
@@ -566,7 +567,7 @@ test('a live migration retries only the failed stage and stops after one success
   const save = Promise.withResolvers<boolean>();
   const receipt = Promise.withResolvers<void>();
   let saves = 0;
-  helloRelays = ['ws://replacement.test'];
+  helloRelays = [LINK.relay, 'ws://replacement.test'];
   helloMigration = 'current-move';
   persistRelays = async () => {
     if (++saves === 1) throw new Error('temporarily cannot store the new route');
@@ -593,7 +594,7 @@ test('a live migration retries only the failed stage and stops after one success
     save.resolve(true);
     await settle();
     expect(socket.learned).toEqual(['current-move']);
-    expect(hub.getMachine(id)?.link.alts).toEqual(helloRelays);
+    expect(hub.getMachine(id)?.link.alts).toEqual(['ws://replacement.test']);
 
     pulse();
     pulse();
@@ -624,14 +625,14 @@ for (const replace of [false, true]) {
     const oldSave = Promise.withResolvers<boolean>();
     const firstRoute = ['ws://first-route.test'];
     const secondRoute = ['ws://second-route.test'];
-    helloRelays = firstRoute;
+    helloRelays = [LINK.relay, ...firstRoute];
     helloMigration = 'earlier';
     persistRelays = async (value) => value.alts[0] === firstRoute[0] ? oldSave.promise : true;
     try {
       const old = await paired(linkFor(id, 'original'));
       const oldPulse = beat.callback();
       expect(old.learned).toEqual([]);
-      helloRelays = secondRoute;
+      helloRelays = [LINK.relay, ...secondRoute];
       helloMigration = 'current';
       let current: Fake;
       if (replace) {

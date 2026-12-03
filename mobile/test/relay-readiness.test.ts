@@ -32,7 +32,9 @@ const cached: string[][] = [];
 let sockets: LocalSocket[] = [];
 type Plan = {
   primary?: 'down' | 'hello' | 'events' | 'cards' | 'invalid cards' | 'refuse';
-  backup?: 'down' | 'slow' | 'legacy';
+  backup?: 'down' | 'slow' | 'legacy' | 'refuse';
+  migration?: { relays: string[]; id: string };
+  backupMigration?: string;
   eventDuringRead?: boolean;
 };
 let plan: Plan = {};
@@ -90,11 +92,11 @@ class LocalSocket {
   private reply({ id, op, since }: Request) {
     switch (op) {
       case 'hello': return {
-        version: this.route === 'primary' && plan.primary === 'refuse' ? 1 : 2,
+        version: plan[this.route] === 'refuse' ? 1 : 2,
         role: 'answer', machine: { name: this.route },
         ops: this.route === 'backup' && plan.backup === 'legacy' ? ['list'] : ['cards'],
-        relays: [link.relay, this.route === 'backup' ? link.alts![0] : 'https://loser.invalid'],
-        relay_migration: this.route,
+        relays: plan.migration?.relays ?? [link.relay, this.route === 'backup' ? link.alts![0] : 'https://loser.invalid'],
+        relay_migration: (this.route === 'backup' ? plan.backupMigration : undefined) ?? plan.migration?.id ?? this.route,
       };
       case 'events':
         this.stream = id;
@@ -323,3 +325,62 @@ for (const alternate of [false, true]) {
     expect(machine()).toBeUndefined();
   });
 }
+
+
+test('a device keeps using its old route until the saved replacement actually answers', async () => {
+  const migration = { relays: link.alts!, id: 'current-move' };
+  await start({ migration, backup: 'down' }, [{ ...link, alts: undefined }]);
+  await step(50);
+  const [old, failed] = sockets;
+  const current = hub.remote(link.machine);
+  expect(machine()?.status).toBe('online');
+  expect(learned.map(item => item.alts)).toEqual([migration.relays]);
+  const confirms = (socket: LocalSocket) => socket.requests.filter(request => request.op === 'relaylearned');
+  expect(confirms(old)).toEqual([]);
+  expect(failed.closed).toBe(true);
+  expect(failed.requests).toEqual([]);
+
+  plan.backup = 'refuse';
+  await step(15_000);
+  const refused = sockets[2];
+  expect(refused.requests.map(request => request.op)).toEqual(['hello']);
+  expect(refused.closed).toBe(true);
+  expect(confirms(old)).toEqual([]);
+  expect(hub.remote(link.machine)).toBe(current);
+
+  plan.backup = undefined;
+  plan.backupMigration = 'different-move';
+  await step(15_000);
+  const wrongMove = sockets[3];
+  expect(wrongMove.requests.map(request => request.op)).toEqual(['hello']);
+  expect(wrongMove.closed).toBe(true);
+  expect(confirms(old)).toEqual([]);
+
+  plan.backupMigration = undefined;
+  await step(15_000);
+  const proved = sockets[4];
+  expect(proved.requests.map(request => request.op)).toEqual(['hello', 'relaylearned']);
+  expect(confirms(proved).map(request => request.migration)).toEqual([migration.id]);
+  expect(proved.closed).toBe(true);
+  expect(old.closed).toBe(false);
+  expect(hub.remote(link.machine)).toBe(current);
+  expect(machine()?.cards.map(card => card.id)).toEqual(['primary']);
+
+  await step(15_000);
+  expect(sockets).toHaveLength(5);
+  expect(learned).toHaveLength(1);
+  expect(confirms(old)).toEqual([]);
+});
+
+test('forgetting while a migration probe connects closes it before a receipt', async () => {
+  const migration = { relays: link.alts!, id: 'current-move' };
+  await start({ migration, backup: 'slow' }, [{ ...link, alts: undefined }]);
+  await step(50);
+  const [old, probe] = sockets;
+  expect(old.requests.some(request => request.op === 'relaylearned')).toBe(false);
+  expect(probe.closed).toBe(false);
+  await hub.forget(link.machine);
+  await step(100);
+  expect(probe.closed).toBe(true);
+  expect(probe.requests).toEqual([]);
+});

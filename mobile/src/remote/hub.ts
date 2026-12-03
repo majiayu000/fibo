@@ -468,10 +468,12 @@ async function connect(id: string, confirmed?: Connection) {
 function learnRelays(id: string, r: Remote, relays: unknown, migration: unknown) {
   const m = get(id);
   if (!m || !Array.isArray(relays)) return;
-  const alts = relays.filter((r): r is string => typeof r === 'string' && !!r && r !== m.link.relay);
+  const routes = relays.filter((route): route is string => typeof route === 'string' && !!route);
+  const alts = routes.filter((route) => route !== m.link.relay);
   const changed = JSON.stringify(alts) !== JSON.stringify(m.link.alts ?? []);
   // Even an equal list must repair a late save started by the previous connection.
   const link = { ...m.link, alts };
+  const confirm = relayConfirmation(id, r, link, routes, migration);
   let saved = false;
   let finished = false;
   let inFlight = false;
@@ -485,7 +487,7 @@ function learnRelays(id: string, r: Remote, relays: unknown, migration: unknown)
       if (changed && remotes.get(id) === r) set(id, { link });
     }
     if (remotes.get(id) !== r) return;
-    if (typeof migration === 'string') await r.request('relaylearned', { migration });
+    await confirm?.();
     finished = true;
   };
   // A brief failure must not strand this move while its connection stays healthy.
@@ -493,6 +495,33 @@ function learnRelays(id: string, r: Remote, relays: unknown, migration: unknown)
     if (finished || inFlight || remotes.get(id) !== r) return;
     inFlight = true;
     void attempt().catch(() => undefined).finally(() => { inFlight = false; });
+  };
+}
+
+/** A retiring route can teach the new addresses. The receipt must travel on a retained route. */
+function relayConfirmation(id: string, current: Remote, link: Link, routes: string[], migration: unknown) {
+  const [relay, ...alts] = routes;
+  if (!relay || typeof migration !== 'string') return;
+  if (routes.includes(current.relay)) return () => current.request('relaylearned', { migration });
+
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  current.onEnded(() => lifetime.abort());
+  return async () => {
+    const { remote: probe } = await Remote.connectReady({ ...link, relay, alts }, async (remote) => {
+      const hello = await greet(remote, link.device);
+      if (hello.relay_migration !== migration) throw new RemoteError('relay migration changed');
+    }, signal);
+    const close = () => probe.close();
+    signal.addEventListener('abort', close, { once: true });
+    try {
+      if (!signal.aborted && remotes.get(id) === current) {
+        await probe.request('relaylearned', { migration });
+      }
+    } finally {
+      signal.removeEventListener('abort', close);
+      if (!probe.ended) close();
+    }
   };
 }
 
