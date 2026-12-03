@@ -163,6 +163,11 @@ pub enum Reply {
         build: Build,
     },
     Workspace(Workspace),
+    RemoteOpened {
+        terminal: String,
+        tab: String,
+        space: String,
+    },
     Space(crate::model::Space),
     OutcomeApplied {
         version: Option<String>,

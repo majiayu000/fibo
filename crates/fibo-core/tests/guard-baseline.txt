@@ -48,6 +48,7 @@ field turn	crates/fibo-host/src/remote/asks.rs	1
 field turn	mobile/src/app/chat.tsx	1
 field turn	mobile/src/remote/outcome.ts	1
 field turn	mobile/src/remote/useAsk.ts	2
+field turn	mobile/src/ui/busy.ts	1
 field turn_started	crates/fibo-app/src/workbench/board/card.rs	1
 field turn_started	crates/fibo-app/src/workbench/sessions/here_card.rs	1
 field turn_started	crates/fibo-app/src/workbench/sidebar_flat.rs	1

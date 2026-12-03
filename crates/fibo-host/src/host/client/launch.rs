@@ -11,6 +11,30 @@ enum Placement {
 }
 
 pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
+    let (request, open) = match request {
+        Request::RemoteOpen {
+            request,
+            fingerprint,
+            launch: None,
+        } => {
+            let host = lock(shared)?;
+            return Ok(repeat_open(&host, &request, &fingerprint)?
+                .unwrap_or_else(|| Reply::Workspace(host.snapshot())));
+        }
+        Request::RemoteOpen {
+            request,
+            fingerprint,
+            launch: Some(launch),
+        } if matches!(*launch, Request::LaunchTab { .. }) => {
+            (*launch, Some((request, fingerprint)))
+        }
+        Request::RemoteOpen { .. } => {
+            return Err(io::Error::other(
+                "remote open requires a launch tab request",
+            ));
+        }
+        request => (request, None),
+    };
     let (launch, placement, task_to_start) = match request {
         Request::LaunchTab {
             launch,
@@ -55,6 +79,20 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             let colors = colors.unwrap_or(scheme.colors());
             geometry(cols, rows)?;
             let mut host = lock(shared)?;
+            if let Some((request, fingerprint)) = &open {
+                if let Some(reply) = repeat_open(&host, request, fingerprint)? {
+                    return Ok(reply);
+                }
+            }
+            let applied =
+                open.as_ref()
+                    .map(|(request, fingerprint)| crate::store::AppliedRequest {
+                        id: request,
+                        space: None,
+                        outcome_version: None,
+                        opening: Some((fingerprint, &id)),
+                        closing: None,
+                    });
             // A folder that is gone here (another machine's window asked for it, and only
             // this host can look) starts in its space's folder, else home, as the window
             // does for its own host.
@@ -75,7 +113,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 }
                 // Replays keep whichever tab now owns the terminal. An older launcher
                 // may have started this exact terminal before failing to place it.
-                if placed && host.workspace.terminal_tab(&id).is_none() {
+                let next = if placed && host.workspace.terminal_tab(&id).is_none() {
                     // Only LaunchTab supported completing an older standalone launch.
                     let Some(Placement::Tab(tab)) = placement else {
                         return Err(io::Error::other(t!("画面不存在")));
@@ -85,6 +123,16 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                     }
                     let mut next = host.workspace.clone();
                     place_tab(&mut next, tab)?;
+                    Some(next)
+                } else {
+                    None
+                };
+                if let Some(applied) = applied {
+                    let next = next.unwrap_or_else(|| host.workspace.clone());
+                    host.commit_applying(next, Some(applied))?;
+                    return opened_tab(&host.workspace, &id);
+                }
+                if let Some(next) = next {
                     host.commit(next)?;
                 }
                 return Ok(Reply::Workspace(host.snapshot()));
@@ -193,7 +241,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             let session = next.terminals.last_mut().unwrap();
             session.pid = Some(pid);
             session.state = ProcessState::Running;
-            if let Err(e) = host.commit(next) {
+            if let Err(e) = host.commit_applying(next, applied) {
                 cancel_start(&mut child, &master);
                 // Standalone launch already wrote its Starting row.
                 if !placed {
@@ -208,6 +256,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 .agent_starts
                 .contains_key(&id)
                 .then(|| id.clone());
+            let opened = open.is_some().then(|| id.clone());
             run_live(
                 &mut host,
                 shared,
@@ -240,10 +289,36 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             if let Some(id) = started {
                 super::launch_probe::look_for_started(shared, &id);
             }
-            Ok(Reply::Workspace(host.snapshot()))
+            match opened {
+                Some(id) => opened_tab(&host.workspace, &id),
+                None => Ok(Reply::Workspace(host.snapshot())),
+            }
         }
         _ => Err(io::Error::other("launch tab requires a launch request")),
     }
+}
+
+fn repeat_open(host: &Host, request: &RequestId, fingerprint: &str) -> io::Result<Option<Reply>> {
+    let Some((original, terminal)) = host.store.open_receipt(request)? else {
+        return Ok(None);
+    };
+    if original != fingerprint {
+        return Err(io::Error::other(
+            "launch ID was already used with different arguments",
+        ));
+    }
+    opened_tab(&host.workspace, &terminal).map(Some)
+}
+
+fn opened_tab(workspace: &Workspace, terminal: &str) -> io::Result<Reply> {
+    let tab = workspace
+        .terminal_tab(terminal)
+        .ok_or_else(|| io::Error::other(t!("画面不存在")))?;
+    Ok(Reply::RemoteOpened {
+        terminal: terminal.to_owned(),
+        tab: tab.id.clone(),
+        space: tab.space.clone(),
+    })
 }
 
 /// Both launch paths record the same start under the host lock. Once a terminal

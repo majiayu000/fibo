@@ -302,11 +302,23 @@ pub(super) fn shown_title(card: &Card) -> String {
 }
 
 impl Workbench {
+    pub(super) fn with_remote_peek_card<T>(
+        &self,
+        remote: &RemoteTitle,
+        read: impl FnOnce(&Card) -> T,
+    ) -> Option<T> {
+        let view = self.machines.get(remote.machine)?.view.lock().unwrap();
+        view.terminals
+            .iter()
+            .find(|card| card.id == remote.terminal)
+            .map(read)
+    }
+
     /// The approval another machine's terminal asks now, as that machine's list says.
-    pub(super) fn remote_approval(&self, r: &super::peek::RemoteTitle) -> Option<String> {
-        let view = self.machines.get(r.machine)?.view.lock().unwrap();
-        let card = view.terminals.iter().find(|c| c.id == r.terminal)?;
-        card.approval.clone().filter(|a| !a.is_empty())
+    pub(super) fn remote_approval(&self, r: &RemoteTitle) -> Option<String> {
+        self.with_remote_peek_card(r, |card| card.approval.clone())
+            .flatten()
+            .filter(|approval| !approval.is_empty())
     }
 }
 
@@ -466,6 +478,31 @@ mod below_tests {
             "waiting": null, "outcome": outcome, "note": note,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn remote_peek_uses_the_current_card_and_keeps_the_opening_snapshot_when_absent() {
+        let peek = RemoteTitle {
+            title: "Before".into(),
+            host: "Lab host".into(),
+            status: Some(Status::Running),
+            machine: 0,
+            terminal: "pane".into(),
+        };
+        let mut live = card("pane", "idle", None, None);
+        live.status = Some(Status::Review.key().into());
+        live.title = Some("After".into());
+        assert_eq!(
+            peek.presentation(Some(&live)),
+            (Some(Status::Review), "After".into(), None)
+        );
+        live.title = None;
+        live.status = None;
+        assert_eq!(peek.presentation(Some(&live)), (None, "pane".into(), None));
+        assert_eq!(
+            peek.presentation(None),
+            (Some(Status::Running), "Before".into(), None)
+        );
     }
 
     /// An abandoned conversation is not listed under its machine, nor counted in its

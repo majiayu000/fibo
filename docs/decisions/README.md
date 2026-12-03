@@ -8,6 +8,8 @@
 
 | 日期 | 决定 | 状态 |
 |---|---|---|
+| 2026-12-03 | [手机开工回执由宿主随标签一起保存](2026-12-03-named-phone-open-receipt.md) | 采用 |
+| 2026-12-03 | [macOS 宿主启动校对已有日志索引](2026-12-03-macos-startup-log-reconciliation.md) | 采用 |
 | 2026-12-03 | [窗口层关闭时把键盘还给当前显示的工作台](2026-12-03-workbench-focus-owner.md) | 采用 |
 | 2026-12-03 | [手机新会话草稿的目标由宿主及配对共同确定](2026-12-03-new-session-draft-pairing.md) | 采用 |
 | 2026-12-03 | [手机按卡片所属对话和轮次读取审批详情](2026-12-03-phone-approval-read-scope.md) | 采用 |

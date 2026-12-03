@@ -28,6 +28,110 @@ fn started(h: &Host, terminal: &str) -> AgentStart {
 }
 
 #[test]
+fn named_open_replays_the_original_terminal_after_the_todo_is_edited() {
+    let h = Host::start();
+    let shell = scratch(&h, "open-receipt-shell");
+    fake(&shell, "shell");
+    let shell = shell.join("shell");
+    let work = scratch(&h, "open-receipt-work");
+    let task = Task {
+        id: "todo".into(),
+        space: "s".into(),
+        title: "Original task".into(),
+        description: "Original instructions".into(),
+        acceptance: vec![],
+        agent: Agent::Codex,
+    };
+    h.call(Request::Edit {
+        edit: Edit::AddTask(task.clone()),
+        request: None,
+    })
+    .unwrap();
+    let mut phone = Remote::open(&h, None, &[("SHELL", &shell)]);
+    let open = json!({"op": "open", "task": "todo", "cwd": work, "request": "start"});
+    let first = phone.ok(open.clone());
+    let terminal = first["terminal"].as_str().unwrap();
+    h.wait_screen(terminal, "STARTED");
+    let original = h.workspace().terminals[0].clone();
+    let first_prompt = started(&h, terminal).prompt;
+    h.call(Request::Edit {
+        edit: Edit::UpdateTask(Task {
+            title: "Renamed on the desktop".into(),
+            description: "Different instructions".into(),
+            ..task
+        }),
+        request: None,
+    })
+    .unwrap();
+    drop(phone);
+    let mut phone = Remote::open(&h, None, &[("SHELL", &shell)]);
+    assert_eq!(phone.ok(open.clone()), first);
+    for (field, value) in [
+        ("prompt", json!("different prompt")),
+        ("cwd", json!("/usr")),
+        ("agent", json!("claude")),
+        ("space", json!("different space")),
+        ("task", json!("different task")),
+        ("resume", json!("different resume")),
+        ("images", json!(["different image"])),
+    ] {
+        let mut changed = open.clone();
+        changed[field] = value;
+        let error = phone.error(changed);
+        assert!(
+            error.contains("already used with different arguments"),
+            "{field}: {error}"
+        );
+    }
+    let mut next_id = open.clone();
+    next_id["request"] = json!("another-start");
+    assert!(phone.error(next_id).contains("已有对话在启动或运行"));
+    let mut other = Remote::open(&h, None, &[("SHELL", &shell)]);
+    other
+        .ok(json!({"op": "hello", "version": fibo_remote::protocol::VERSION, "client": "phone-2"}));
+    assert!(other.error(open.clone()).contains("已有对话在启动或运行"));
+
+    h.call(Request::Edit {
+        edit: Edit::CreateTab {
+            tab: Tab {
+                id: "moved-tab".into(),
+                space: "s".into(),
+                default_task: None,
+                title: "Moved".into(),
+                layout: Some(fibo_core::layout::Layout::Leaf(terminal.to_owned())),
+            },
+        },
+        request: None,
+    })
+    .unwrap();
+    let moved = phone.ok(open.clone());
+    assert_eq!(
+        moved,
+        json!({"terminal": terminal, "tab": "moved-tab", "space": "s"})
+    );
+    let after = h.workspace();
+    assert_eq!(after.terminals.len(), 1);
+    assert_eq!(after.terminals[0].pid, original.pid);
+    assert_eq!(started(&h, terminal).prompt, first_prompt);
+    h.call(Request::Edit {
+        edit: Edit::CloseTab {
+            id: "moved-tab".into(),
+            expect: Some(vec![terminal.to_owned()]),
+        },
+        request: None,
+    })
+    .unwrap();
+    assert!(phone.error(open).contains("画面不存在"));
+    let after_close = h.workspace();
+    assert!(after_close.terminal_tab(terminal).is_none());
+    assert!(after_close.terminals.iter().all(|t| t.id == terminal));
+    eprintln!(
+        "original PID {:?}, replay recovered first and moved tabs, one process",
+        original.pid
+    );
+}
+
+#[test]
 fn each_way_the_phone_starts_an_agent_tells_the_host_what_with() {
     let h = Host::start();
     let work = scratch(&h, "work");

@@ -537,7 +537,7 @@ fn unary(
         "spacequiet" => writes::space_quiet(socket, request, client),
         "mkdir" => writes::mkdir(request),
         "stop" => writes::stop(socket, request, client),
-        "open" => writes::open(socket, request, client),
+        "open" => writes::open(socket, request, client, access),
         "end" => writes::end(socket, request, client),
         "outcome" => writes::outcome(socket, request, client),
         "todoadd" => todos::add(socket, request, client),

@@ -15,13 +15,13 @@ import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
 import { chatDraftKey } from '@/store/chatDraft';
 import { type Unsent, enqueue, useOutbox } from '@/store/outbox';
-import { type Pending, addPending, pendingDisplayMatches, retireLogged, schedulePendingExpiry, updatePending, usePending } from '@/store/pending';
+import { type Pending, addPending, pendingDisplayMatches, queuedNowReceipt, retireLogged, schedulePendingExpiry, updatePending, usePending } from '@/store/pending';
 import { rememberSent, useSentPictures } from '@/store/sentPictures';
 import { countUse } from '@/store/suggestionCounts';
 import { suggestionStats } from '@/store/suggestions';
 import { rowAnswers } from '@/ui/answers';
 import { CmdPreview } from '@/ui/cmdpreview';
-import { HOW_NOTE, type How, QUEUED_TAP, SENT_NOW, sendsNow, steerable, whileBusy } from '@/ui/busy';
+import { HOW_NOTE, type How, QUEUED_TAP, SENT_NOW, queuedControlTarget, sendsNow, steerable, whileBusy } from '@/ui/busy';
 import { Composer } from '@/ui/composer';
 import { KeyboardSafe } from '@/ui/keyboard';
 import { LiveWork, type LiveProps } from '@/ui/livework';
@@ -142,18 +142,33 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   }
 
   const scopedControls = supports(m, 'agentcontrol');
+  const focused = useIsFocused();
+  const running = online && card?.phase === 'working';
+  const canSendNow = !!running && !!displayedSession && !!displayedTurn && scopedControls && supports(m, 'sendnow') && sendsNow(card?.controls);
   // What asks you in another conversation: said here, or it waits until you go back home.
   const elsewhere = useMemo(() => asksElsewhereLine(asksElsewhere(machines, machine, terminal)), [machines, machine, terminal]);
   const [term, setTerm] = useState(false);
-  const [queuedOpen, setQueuedOpen] = useState<ControlSelection | null>(null);
+  const [queuedOpen, setQueuedOpen] = useState<ControlTarget | null>(null);
+  const displayedQueue = queuedControlTarget(queuedOpen, displayedSession, displayedTurn, focused && canSendNow);
+  const activeQueue = useRef<ControlTarget | null>(null);
+  useLayoutEffect(() => {
+    activeQueue.current = displayedQueue;
+    if (queuedOpen && !displayedQueue) setQueuedOpen(null);
+    return () => { activeQueue.current = null; };
+  }, [displayedQueue, queuedOpen]);
+  function closeQueue() {
+    if (!displayedQueue || activeQueue.current !== displayedQueue) return false;
+    activeQueue.current = null;
+    setQueuedOpen(null);
+    return true;
+  }
   // The box keeps its focus under the sheet, and Android hands it back when the sheet closes:
   // after 「立刻发送」 the keyboard came up on its own (real phone, 2026-11-11). Let go of it first.
   const openQueued = useCallback(() => {
-    if (!scopedControls || !displayedSession || !displayedTurn) return;
+    if (!canSendNow || !displayedSession || !displayedTurn) return;
     Keyboard.dismiss();
-    setQueuedOpen({ machine, terminal, target: { session: displayedSession, turn: displayedTurn } });
-  }, [scopedControls, displayedSession, displayedTurn, machine, terminal]);
-  const focused = useIsFocused();
+    setQueuedOpen({ session: displayedSession, turn: displayedTurn });
+  }, [canSendNow, displayedSession, displayedTurn]);
   const [picking, setPicking] = useState<(ControlSelection & { kind: ModeKind }) | null>(null);
   const { turn: selectedTurn } = picking?.target ?? {};
   const displayedMode = focused && picking?.machine === machine && picking.terminal === terminal
@@ -295,16 +310,15 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   // A sent message shows until the log has it. Sent while the Agent works, it waits in the
   // Agent's own queue until the step at hand is done, which can take minutes: it stays as long
   // as the turn runs, and half a minute after.
-  const working = online && card?.phase === 'working';
   const ranAt = useRef({ terminal: '', at: 0 });
   if (ranAt.current.terminal !== activeKey) ranAt.current = { terminal: activeKey, at: 0 };
-  if (working) ranAt.current.at = Date.now() / 1000;
+  if (running) ranAt.current.at = Date.now() / 1000;
   const history = generation.current;
   useEffect(() => {
     setPending((p) => retireLogged(p, messages, history));
   }, [messages, history, setPending]);
-  useEffect(() => schedulePendingExpiry(pending, working, ranAt.current.at, setPending),
-    [pending, working, setPending]);
+  useEffect(() => schedulePendingExpiry(pending, running, ranAt.current.at, setPending),
+    [pending, running, setPending]);
 
   const canReadBack = partial && !more && !readAll && supports(m, 'backfill');
   // Scrolled to the top: the next page, or when the index ends, the next stretch of the log.
@@ -408,7 +422,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       }
     }
     const sending = addPending(draftTarget, {
-      text, at: Date.now() / 1000, queued: working, pictures: pictures.length, how,
+      text, at: Date.now() / 1000, queued: running, pictures: pictures.length, how,
       after: last.current, generation: generation.current,
     });
     try {
@@ -430,13 +444,12 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
 
   // Queued messages go to the Agent now, not after the step at hand: its queue goes as one.
   async function sendNow() {
-    if (!queuedOpen || queuedOpen.machine !== machine || queuedOpen.terminal !== terminal || queuedOpen.target.session !== draftSession) return;
-    const { turn: requestedTurn } = queuedOpen.target;
-    const queued = new Set(pending.filter((p) => p.how === 'queue'));
-    setQueuedOpen(null);
+    if (!displayedQueue || !closeQueue()) return;
+    const { turn: requestedTurn } = displayedQueue;
+    const settle = queuedNowReceipt(pending);
     try {
-      await writeAgentControl(machine, 'sendnow', { terminal, ...queuedOpen.target });
-      setPending((p) => p.map((x) => (queued.has(x) ? { ...x, now: true } : x)));
+      await writeAgentControl(machine, 'sendnow', { terminal, ...displayedQueue });
+      setPending(settle);
       showActionNotice('', requestedTurn);
     } catch (e) {
       showActionNotice(tr('没立刻发出去：{why}', { why: (e as Error).message }), requestedTurn);
@@ -477,8 +490,6 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   const answerButtons = rowAnswers(ask, askLines, !!card?.session && supports(m, 'approvalscope'));
   const settled = useSettled(JSON.stringify([...approvalScope(card), ask.subject, ask.note, ask.detail, answerButtons]));
   const agent = agentName(card);
-  const running = online && card?.phase === 'working';
-  const canSendNow = !!running && !!displayedSession && !!displayedTurn && scopedControls && supports(m, 'sendnow') && sendsNow(card?.controls);
   // Only Claude offers one, only between turns with nothing else being asked. The card names
   // the turn, so this does not wait on the messages of a conversation still being read.
   const turnEnded = online && card?.controls?.suggestion && card.phase === 'idle' && !card.trust && supports(m, 'suggestion');
@@ -714,11 +725,11 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           onPermission={!!displayedSession && supports(m, 'setmode') ? () => openMode('permission') : undefined}
         />
       )}
-      {queuedOpen?.machine === machine && queuedOpen.terminal === terminal && queuedOpen.target.session === draftSession && (
+      {displayedQueue && (
         <QueuedSheet
           texts={pending.filter((p) => p.how === 'queue' && !p.now).map(pendingText)}
           onSendNow={sendNow}
-          onClose={() => setQueuedOpen(null)}
+          onClose={closeQueue}
         />
       )}
       <TerminalSheet visible={term} machine={machine} terminal={terminal} onClose={() => setTerm(false)} />

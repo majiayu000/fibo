@@ -4,6 +4,8 @@
 //! (answer always, stop, chat tools) are in `remote_v2_agents.rs`.
 #[path = "remote_v2/common.rs"]
 mod common;
+#[path = "remote_v2/first_open.rs"]
+mod first_open;
 use common::*;
 use fibo_core::model::*;
 use serde_json::json;

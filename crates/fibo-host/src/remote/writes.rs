@@ -3,11 +3,12 @@
 //! conversation to pick back up), end one, settle a conversation, interrupt an Agent, make
 //! a folder or a space. Each may carry the client's `request` id and then takes effect
 //! once, like the window's own edits.
-use super::{named, named_id, ok_reply, text};
+use super::{named, named_id, ok_reply, text, Access};
 use crate::control;
 use fibo_core::{agent::Agent, model::*, protocol::*, status};
 use fibo_platform::shell;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::io;
 use std::path::Path;
 
@@ -23,12 +24,52 @@ pub(super) fn agent_named(name: &str) -> io::Result<Agent> {
 /// the shell runs it, `prompt` its first message, as the window resumes a conversation;
 /// with `resume` it picks that conversation back up, in its own directory; with `task` it
 /// starts that todo's Agent in its space, handed the todo.
-pub(super) fn open(socket: &Path, request: &Value, client: Option<&str>) -> io::Result<Value> {
+pub(super) fn open(
+    socket: &Path,
+    request: &Value,
+    client: Option<&str>,
+    access: &Access,
+) -> io::Result<Value> {
+    let device = access.device.as_ref().map(|(id, _)| id.as_str());
+    let legacy_id = named_id(device.or(client), request);
+    let mut named = legacy_id.as_ref().map(|id| {
+        // The relay knows this device's identity independently of its hello fields.
+        let scope = if device.is_some() { "device" } else { "stdio" };
+        let request_id = RequestId {
+            client: format!("open:{scope}:{}", id.client),
+            id: id.id.clone(),
+        };
+        (request_id, open_fingerprint(request))
+    });
+    let w = match &named {
+        Some((request, fingerprint)) => match rpc(
+            socket,
+            &Request::RemoteOpen {
+                request: request.clone(),
+                fingerprint: fingerprint.clone(),
+                launch: None,
+            },
+        ) {
+            Ok(Reply::Workspace(w)) => w,
+            Ok(reply) => return opened(reply),
+            Err(error)
+                if error.to_string().starts_with(
+                    "unsupported or invalid request: unknown variant `RemoteOpen`,",
+                ) =>
+            {
+                // A newer stdio CLI may contact an older host during an upgrade. Only
+                // fall back on explicit rejection of this read-only request.
+                named = None;
+                super::todos::workspace(socket)?
+            }
+            Err(error) => return Err(error),
+        },
+        None => super::todos::workspace(socket)?,
+    };
     let agent = match request["agent"].as_str().filter(|a| !a.is_empty()) {
         None => None,
         Some(name) => Some(agent_named(name)?),
     };
-    let w = super::todos::workspace(socket)?;
     // A todo to work on: its Agent, in its space, handed its words and progress so far,
     // and the conversation started is counted as working for it.
     let task = match request["task"].as_str().filter(|t| !t.is_empty()) {
@@ -47,9 +88,20 @@ pub(super) fn open(socket: &Path, request: &Value, client: Option<&str>) -> io::
         return Err(io::Error::other(t!("prompt 要和 agent 一起")));
     }
     // Named after the request, a resend finds what the first one opened.
-    let name = named_id(client, request).map_or_else(
+    let name = legacy_id.map_or_else(
         || uuid::Uuid::new_v4().simple().to_string(),
-        |r| format!("{}-{}", r.client, r.id).replace([':', '/'], "-"),
+        |legacy| {
+            let previous = format!("{}-{}", legacy.client, legacy.id).replace([':', '/'], "-");
+            let previous_terminal = format!("remote-{previous}");
+            match &named {
+                Some((id, _)) if !w.terminals.iter().any(|t| t.id == previous_terminal) => {
+                    format!("v2-{:x}", Sha256::digest(json!(id).to_string()))
+                }
+                // Existing terminals still go through the host's original argv and
+                // directory checks before taking ownership of a new receipt.
+                _ => previous,
+            }
+        },
     );
     let (terminal, tab) = (format!("remote-{name}"), format!("remote-tab-{name}"));
     let session = resume
@@ -134,21 +186,16 @@ pub(super) fn open(socket: &Path, request: &Value, client: Option<&str>) -> io::
                 .map(str::to_owned)
                 .or_else(fibo_platform::dirs::home_str)
                 .ok_or_else(|| io::Error::other(t!("那台电脑还没有空间")))?;
-            let folder = folder.trim_end_matches('/').to_owned();
-            let space = Space {
-                id: uuid::Uuid::new_v4().simple().to_string(),
-                name: (Path::new(&folder).file_name())
-                    .map_or_else(|| folder.clone(), |n| n.to_string_lossy().into_owned()),
-                cwd: folder,
-            };
+            // Another open can have picked the same first folder from an empty snapshot.
+            // Let the host match or create it while holding the workspace lock.
             match rpc(
                 socket,
-                &Request::Edit {
+                &Request::AddFolderSpace {
+                    path: folder,
                     request: None,
-                    edit: Edit::AddSpace(space.clone()),
                 },
             )? {
-                Reply::Workspace(_) => space,
+                Reply::Space(space) => space,
                 other => return Err(io::Error::other(format!("unexpected reply: {other:?}"))),
             }
         }
@@ -180,21 +227,31 @@ pub(super) fn open(socket: &Path, request: &Value, client: Option<&str>) -> io::
         colors: None,
         start: agent_start,
     };
-    let reply = rpc(
-        socket,
-        &Request::LaunchTab {
-            launch: Box::new(launch),
-            task_to_start: task.map(|task| task.id.clone()),
-            tab: Tab {
-                id: tab,
-                space: space.id.clone(),
-                default_task: (task.map(|t| t.id.clone()))
-                    .or_else(|| session.and_then(|s| s.task.clone())),
-                title: String::new(),
-                layout: Some(fibo_core::layout::Layout::Leaf(terminal.clone())),
-            },
+    let launch = Request::LaunchTab {
+        launch: Box::new(launch),
+        task_to_start: task.map(|task| task.id.clone()),
+        tab: Tab {
+            id: tab,
+            space: space.id.clone(),
+            default_task: (task.map(|t| t.id.clone()))
+                .or_else(|| session.and_then(|s| s.task.clone())),
+            title: String::new(),
+            layout: Some(fibo_core::layout::Layout::Leaf(terminal.clone())),
         },
-    )?;
+    };
+    let reply = match named {
+        Some((request, fingerprint)) => {
+            return opened(rpc(
+                socket,
+                &Request::RemoteOpen {
+                    request,
+                    fingerprint,
+                    launch: Some(Box::new(launch)),
+                },
+            )?);
+        }
+        None => rpc(socket, &launch)?,
+    };
     let Reply::Workspace(workspace) = reply else {
         return Err(io::Error::other(format!("unexpected reply: {reply:?}")));
     };
@@ -202,6 +259,35 @@ pub(super) fn open(socket: &Path, request: &Value, client: Option<&str>) -> io::
         .terminal_tab(&terminal)
         .ok_or_else(|| io::Error::other(t!("画面不存在")))?;
     Ok(json!({ "terminal": terminal, "tab": placed.id, "space": placed.space }))
+}
+
+fn open_fingerprint(request: &Value) -> String {
+    let arg = |key: &str| request[key].as_str().filter(|s| !s.is_empty());
+    let prompt = request["prompt"].as_str().filter(|s| !s.trim().is_empty());
+    let images = request.get("images").cloned().unwrap_or_else(|| json!([]));
+    // Hash only the explicit inputs. The to-do's instructions, current working directory,
+    // and stored images may have changed by the time a phone resends the request.
+    let input = json!([
+        arg("agent"),
+        arg("task"),
+        prompt,
+        arg("resume"),
+        request["cwd"].as_str(),
+        arg("space"),
+        images,
+    ]);
+    format!("{:x}", Sha256::digest(input.to_string()))
+}
+
+fn opened(reply: Reply) -> io::Result<Value> {
+    match reply {
+        Reply::RemoteOpened {
+            terminal,
+            tab,
+            space,
+        } => Ok(json!({ "terminal": terminal, "tab": tab, "space": space })),
+        other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
+    }
 }
 
 /// `addspace`: the host remembers which space it made or matched for this request.

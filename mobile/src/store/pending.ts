@@ -37,6 +37,12 @@ export function addPending(target: ChatDraftTarget, entry: Omit<Pending, 'id'>) 
   return id;
 }
 
+// History updates may change a bubble's cursor while the control reply is on its way.
+export function queuedNowReceipt(pending: Pending[]) {
+  const ids = new Set(pending.filter((p) => p.how === 'queue' && !p.now).map((p) => p.id));
+  return (current: Pending[]) => current.map((p) => ids.has(p.id) && !p.now ? { ...p, now: true } : p);
+}
+
 type Logged = { seq: number; at: number; text: string; role: string };
 
 /** One new logged message can retire only one pending bubble, even on subsequent renders. */

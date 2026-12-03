@@ -54,6 +54,7 @@ fn recovering_the_nested_codex_keeps_the_original_resume_reserved() {
     let now = fibo_core::content::now();
     // The transcript is logically newer than the CLI start, even though the fixture
     // writes it ahead of time to model an event skipped by the filesystem subscription.
+    // Startup reconciliation can make it visible as history before it owns a pane.
     let log_time = now + 60;
     wait_for(&h, "log subscription bootstrapped", |_| {
         recognition(&h).phase == RecognitionPhase::Healthy
@@ -128,7 +129,12 @@ fn recovering_the_nested_codex_keeps_the_original_resume_reserved() {
         original
     );
     let retry = |h: &Host| launch(h, "retry-a", &retried, &original);
-    assert!(h.workspace().agent_sessions.is_empty());
+    let before = h.workspace();
+    assert!(!before.agent_sessions.iter().any(|session| {
+        session.terminal.as_deref() == Some("initial-a") && session.cli_session_id == nested
+    }));
+    let saved = before.agent_starts["initial-a"].clone();
+    assert_eq!(saved.resume.as_deref(), Some(original.as_str()));
     assert!(h.call(retry(&h)).is_err());
 
     let registry = rusqlite::Connection::open(canonical.join("logs/state_5.sqlite")).unwrap();
@@ -150,8 +156,7 @@ fn recovering_the_nested_codex_keeps_the_original_resume_reserved() {
     wait_for(&h, "startup recovered B onto the original PTY", |w| {
         current_is(w, "initial-a", &nested)
     });
-    let saved = h.workspace().agent_starts["initial-a"].clone();
-    assert_eq!(saved.resume.as_deref(), Some(original.as_str()));
+    assert_eq!(h.workspace().agent_starts.get("initial-a"), Some(&saved));
     assert!(h.call(retry(&h)).is_err());
     assert_eq!(h.workspace().tabs.len(), 1);
 

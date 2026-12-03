@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { AgentControls } from '../src/remote/hub';
-import { HOW_NOTE, QUEUED_TAP, STOP_AFTER_SEND_MS, sendsNow, steerable, stopCounts, whileBusy } from '../src/ui/busy';
+import { HOW_NOTE, QUEUED_TAP, STOP_AFTER_SEND_MS, queuedControlTarget, sendsNow, steerable, stopCounts, whileBusy } from '../src/ui/busy';
 
 const queues: AgentControls = { steer: true, send_now: true, effort: true, busy_input: 'queue' };
 const steers: AgentControls = { ...queues, busy_input: 'steer' };
@@ -32,6 +32,18 @@ test('controls come from the host, including unknown future Agents and old hosts
   expect(HOW_NOTE.queue).toContain('排队');
   expect(HOW_NOTE.steer).toContain('插进去');
   expect(QUEUED_TAP).toContain('立刻发送');
+});
+
+test('an opened queue confirmation can only control the displayed working turn', () => {
+  const first = { session: 'same-chat', turn: 'first' };
+  const next = { session: first.session, turn: 'next' };
+  expect(queuedControlTarget(first, first.session, first.turn, true)).toBe(first);
+  expect(queuedControlTarget(first, next.session, next.turn, true)).toBeNull();
+  expect(queuedControlTarget(next, next.session, next.turn, true)).toBe(next);
+  expect(queuedControlTarget(first, 'other-chat', first.turn, true)).toBeNull();
+  expect(queuedControlTarget(first, null, first.turn, true)).toBeNull();
+  expect(queuedControlTarget(first, first.session, first.turn, false)).toBeNull();
+  expect(queuedControlTarget(null, first.session, first.turn, true)).toBeNull();
 });
 
 test('停下 in the send key’s place does nothing for a moment after a send, so a double tap cannot stop the turn', () => {

@@ -391,6 +391,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         Request::ConfirmApplied(request) => once::confirm_applied(shared, &request),
         request @ (Request::Launch { .. }
         | Request::LaunchTab { .. }
+        | Request::RemoteOpen { .. }
         | Request::LaunchTaskSplit { .. }) => launch::dispatch(shared, request),
         request @ (Request::Chat { .. }
         | Request::ToolCalls { .. }

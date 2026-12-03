@@ -121,11 +121,15 @@ fn must_scan_repairs_only_event_subtree_and_publishes_status_then_continues() {
     let mut scopes = vec![];
     assert!(!event_scopes(&batch, &roots, &mut scopes));
     let before = index.counts.clone();
-    assert!(
-        recover_logs(&shared, &mut index, &mut Association::default(), &scopes)
-            .unwrap()
-            .is_none()
-    );
+    assert!(recover_logs(
+        &shared,
+        &mut index,
+        &mut Association::default(),
+        &scopes,
+        LogRecovery::EventGap
+    )
+    .unwrap()
+    .is_none());
     assert_eq!(index.counts.directories - before.directories, 1);
     assert_eq!(
         index
@@ -299,11 +303,15 @@ fn a_deleted_log_folder_ends_its_repair_healthy() {
 
     fs::remove_dir_all(logs.join("gone")).unwrap();
     let scopes = vec![logs.join("gone")];
-    assert!(
-        recover_logs(&shared, &mut index, &mut Association::default(), &scopes)
-            .unwrap()
-            .is_none()
-    );
+    assert!(recover_logs(
+        &shared,
+        &mut index,
+        &mut Association::default(),
+        &scopes,
+        LogRecovery::EventGap
+    )
+    .unwrap()
+    .is_none());
 
     let last = published(&rx).pop().unwrap();
     assert_eq!(last.phase, RecognitionPhase::Healthy, "{}", last.detail);
@@ -451,6 +459,79 @@ fn large_log_batch_keeps_existing_identities_and_applies_duplicate_paths_in_orde
     }
     drop(shared);
     drop(index);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn startup_checks_for_missed_logs_even_after_a_later_event_advances_the_cursor() {
+    let root =
+        std::env::temp_dir().join(format!("fibo-startup-reconcile-{}", uuid::Uuid::new_v4()));
+    let logs = root.join("logs");
+    fs::create_dir_all(&logs).unwrap();
+    let root = root.canonicalize().unwrap();
+    let logs = root.join("logs");
+    let roots = vec![(Agent::Codex, logs.clone())];
+    let write_log = |path: &std::path::Path, id: &str| {
+        let meta = serde_json::json!({
+            "type":"session_meta", "payload":{"id":id,"cwd":"/tmp"}
+        });
+        let prompt = serde_json::json!({
+            "type":"event_msg", "payload":{"type":"user_message","message":id}
+        });
+        fs::write(path, format!("{meta}\n{prompt}\n")).unwrap();
+    };
+
+    let mut first = crate::log_index::Index::open(&root, roots.clone()).unwrap();
+    let (checkpoint, existing) = first.initialize_subscription().unwrap();
+    assert!(!existing);
+    write_log(&logs.join("known.jsonl"), "known");
+    first.bootstrap().unwrap();
+    first.checkpoint(checkpoint + 1).unwrap();
+    drop(first);
+
+    let unseen = logs.join("new/subdir");
+    fs::create_dir_all(&unseen).unwrap();
+    write_log(&unseen.join("missing.jsonl"), "missing");
+    let live = logs.join("live.jsonl");
+
+    let mut warm = crate::log_index::Index::open(&root, roots).unwrap();
+    assert_eq!(
+        warm.initialize_subscription().unwrap(),
+        (checkpoint + 1, true)
+    );
+    assert_eq!(warm.cached().unwrap().len(), 1);
+    write_log(&live, "live");
+    warm.update_many([live], checkpoint + 2).unwrap();
+    warm.flush().unwrap();
+    let opens_before = warm.counts.opens;
+
+    let shared = shared_host(&root, &warm);
+    let mut association = Association::default();
+    load_log_index_after_watch(&shared, &mut warm, &mut association, &[logs], true).unwrap();
+    assert_eq!(
+        warm.initialize_subscription().unwrap(),
+        (checkpoint + 2, true)
+    );
+    assert_eq!(
+        warm.counts.opens - opens_before,
+        1,
+        "only the missed log needs reading"
+    );
+    assert!(warm.recovery_scopes().unwrap().is_empty());
+    {
+        let host = lock(&shared).unwrap();
+        assert_eq!(host.recognition.phase, RecognitionPhase::Healthy);
+        let mut ids = host
+            .workspace
+            .agent_sessions
+            .iter()
+            .map(|session| session.cli_session_id.as_str())
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        assert_eq!(ids, ["known", "live", "missing"]);
+    }
+    drop(shared);
+    drop(warm);
     fs::remove_dir_all(root).unwrap();
 }
 

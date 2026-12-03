@@ -47,6 +47,48 @@ fn pair(h: &Host) -> fibo_remote::link::Link {
 }
 
 #[test]
+fn named_opens_are_owned_by_the_authenticated_pairing_across_connections() {
+    use fibo_core::protocol::RemoteState;
+    use serde_json::json;
+
+    let host = Host::start();
+    host.setup();
+    let (relay, _stop, _server) = local_relay("127.0.0.1:0", Default::default());
+    cli(&host, &["--enable", "--relay", &relay]);
+    until(&host, "relay registered", &|s| {
+        s.live.state == RemoteState::Connected
+    });
+    let a = pair(&host);
+    let b = pair(&host);
+    assert_ne!(a.device, b.device);
+    let open = |link: &fibo_remote::link::Link, declare_client: bool| {
+        let mut phone = Phone::connect(link);
+        let mut hello = json!({"id": 1, "op": "hello", "version": fibo_remote::protocol::VERSION});
+        if declare_client {
+            hello["client"] = json!(link.device);
+        }
+        phone.say(hello);
+        let hello = phone.next(|reply| reply["id"] == 1);
+        assert!(hello["ok"].is_object(), "{hello}");
+        phone.say(json!({"id": 2, "op": "open", "space": "s", "request": "start"}));
+        let response = phone.next(|reply| reply["id"] == 2);
+        assert!(response["ok"].is_object(), "{response}");
+        response["ok"].clone()
+    };
+    let first = open(&a, true);
+    let second = open(&b, true);
+    assert_ne!(first["terminal"], second["terminal"]);
+    assert_eq!(open(&a, false), first);
+    assert_eq!(open(&b, false), second);
+    let current = host.workspace();
+    assert_eq!(current.terminals.len(), 2);
+    assert_eq!(current.tabs.len(), 2);
+    let pids: Vec<_> = current.terminals.iter().map(|t| t.pid.unwrap()).collect();
+    assert_ne!(pids[0], pids[1]);
+    eprintln!("two real paired connections returned their own tabs and retained PIDs {pids:?}");
+}
+
+#[test]
 fn a_handshake_without_hello_does_not_retire_the_only_known_relay() {
     use fibo_core::protocol::RemoteState;
     use serde_json::json;
