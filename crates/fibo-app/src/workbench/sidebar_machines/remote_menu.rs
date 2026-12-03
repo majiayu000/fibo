@@ -76,9 +76,10 @@ impl Workbench {
         position: gpui::Point<gpui::Pixels>,
         cx: &Context<Self>,
     ) -> Option<gpui::AnyElement> {
+        let opened = (index, terminal.to_owned(), position);
         let entries: Vec<_> = (self.remote_menu_entries(index, terminal, cx).into_iter())
             .map(|(name, action)| {
-                let terminal = terminal.to_owned();
+                let opened = opened.clone();
                 button(
                     gpui::SharedString::from(format!("remote-menu-{name}")),
                     name,
@@ -88,8 +89,11 @@ impl Workbench {
                 .border_0()
                 .when(name == t!("放弃"), |d| d.text_color(Tone::Danger.ink()))
                 .on_click(cx.listener(move |this, _, window, cx| {
+                    if this.layout.remote_menu.as_ref() != Some(&opened) {
+                        return;
+                    }
                     this.layout.remote_menu = None;
-                    this.remote_action(index, &terminal, &action, window, cx);
+                    this.remote_action(index, &opened.1, &action, window, cx);
                     cx.notify();
                 }))
                 .into_any_element()

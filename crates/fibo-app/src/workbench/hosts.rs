@@ -163,6 +163,7 @@ impl Workbench {
             })
             .collect();
         self.close_peek(cx); // Its machine index may have changed.
+        self.layout.remote_menu = None; // Its machine index may have changed too.
         for removed in old {
             let host = removed.view.lock().unwrap().spec.host.clone();
             self.cancel_machine_space_for(&host, cx);
