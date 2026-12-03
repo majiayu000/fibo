@@ -9,6 +9,7 @@ pub(super) fn builtin() -> Vec<AgentSpec> {
         scripts: vec![],
         start: start.into(),
         resume: resume.into(),
+        attach: None,
         transcripts: None,
         source: None,
         prompt: PromptLine::default(),
@@ -35,15 +36,19 @@ pub(super) fn builtin() -> Vec<AgentSpec> {
             true,
         ),
         marked(
-            spec(
-                "Claude",
-                "Claude Code",
-                "claude",
-                // Started bare: its SessionStart hook names the conversation, and keeps
-                // naming it after `/clear` or `/resume`, which an id on argv cannot.
-                "claude",
-                "claude --resume {id}",
-            ),
+            AgentSpec {
+                // Its daemon runs `--bg` and `/fork` sessions outside any terminal.
+                attach: Some("claude attach {id}".into()),
+                ..spec(
+                    "Claude",
+                    "Claude Code",
+                    "claude",
+                    // Started bare: its SessionStart hook names the conversation, and keeps
+                    // naming it after `/clear` or `/resume`, which an id on argv cannot.
+                    "claude",
+                    "claude --resume {id}",
+                )
+            },
             &["❯", ">"],
             false,
         ),

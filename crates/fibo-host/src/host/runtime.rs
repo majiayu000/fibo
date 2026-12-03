@@ -443,6 +443,7 @@ pub(super) fn serve_runtime(
     start_deadlines(&host)?;
     archive::start_archiving(&host);
     shell_watch::start(&host)?;
+    background_jobs::start(&host, &index.roots);
     start_subscription(Arc::clone(&host), index);
     {
         let weak = Arc::downgrade(&host);
@@ -631,3 +632,6 @@ mod socket_tests {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[path = "background_jobs.rs"]
+mod background_jobs;

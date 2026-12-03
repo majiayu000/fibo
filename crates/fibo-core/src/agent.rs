@@ -118,6 +118,11 @@ impl Agent {
             None => plain,
         }
     }
+    /// A new terminal showing a conversation this CLI runs in the background, by its
+    /// job's id; `None` for a CLI that runs none.
+    pub fn attach_command(self, job: &str) -> Option<String> {
+        Some(render(self.spec()?.attach.as_deref()?, Some(job)))
+    }
 }
 impl Default for Agent {
     fn default() -> Self {
@@ -192,6 +197,9 @@ pub struct AgentSpec {
     pub scripts: Vec<String>,
     pub start: String,
     pub resume: String,
+    /// A terminal showing a conversation the CLI runs in the background, `{id}` the job's
+    /// id (`claude attach {id}`). `None`: it runs none outside a terminal.
+    pub attach: Option<String>,
     /// Built-ins read their own transcripts in code; a declaration says where they are.
     pub transcripts: Option<Transcripts>,
     /// api 2: where the conversation lives when the CLI keeps no transcript files.
@@ -720,6 +728,7 @@ fn declare(file: &Path, home: &Path, known: &[AgentSpec]) -> Result<AgentSpec, S
         scripts: d.scripts,
         start: d.start,
         resume: d.resume,
+        attach: None,
         transcripts,
         source,
         prompt: d.prompt,

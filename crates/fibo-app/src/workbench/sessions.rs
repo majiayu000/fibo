@@ -379,6 +379,8 @@ pub(super) fn session_open_in(
     live_terminal(w, s)
         .or_else(|| resume_terminal(w, resumed, s))
         .is_some_and(|t| w.terminal_tab(&t.id).is_some())
+        // Its CLI runs it outside any terminal: listed, and a click attaches one.
+        || w.background_job(s).is_some()
 }
 /// 在跑's test content, for the board's and the sidebar's tests too.
 #[cfg(test)]

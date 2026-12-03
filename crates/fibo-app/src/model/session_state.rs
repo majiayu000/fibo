@@ -324,7 +324,8 @@ pub const SECTIONS: [Status; 10] = [
 /// here or in any other window on its machine (`Workspace::turn_seen`).
 pub fn session_status(w: &Workspace, unseen: &HashSet<String>, s: &AgentSession) -> (Status, bool) {
     let status = status_of(w, s);
-    let attention = (status.blocked() && s.managed() && s.outcome.needs_review(now()))
+    let reachable = s.managed() || w.background_job(s).is_some();
+    let attention = (status.blocked() && reachable && s.outcome.needs_review(now()))
         || (unseen.contains(&s.id)
             && !w.turn_seen(&s.id)
             && matches!(status, Status::Review | Status::Background | Status::Paused));

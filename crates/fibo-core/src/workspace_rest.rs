@@ -21,6 +21,7 @@ macro_rules! rest_fields {
             lost_agents,
             agent_launch,
             agent_starts,
+            background_jobs,
             quiet_spaces,
             space_last_cwd,
             pinned_terminals,

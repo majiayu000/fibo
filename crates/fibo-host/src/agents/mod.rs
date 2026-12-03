@@ -202,6 +202,17 @@ pub trait Adapter: Sync {
     fn registry(&self, _root: &Path) -> Option<PathBuf> {
         None
     }
+    /// Where this CLI registers the conversations it runs outside any terminal (a daemon's
+    /// background sessions), given its transcript root: a directory whose entries come and
+    /// go with them. None: it runs none.
+    fn background_registry(&self, _root: &Path) -> Option<PathBuf> {
+        None
+    }
+    /// The background conversations live now, asked when that registry changed or one of
+    /// their processes ended: (CLI session id, the id `AgentSpec::attach` takes, its pid).
+    fn background_jobs(&self, _registry: &Path) -> io::Result<Vec<(String, String, Option<u32>)>> {
+        Ok(vec![])
+    }
     /// The account's usage limits as this CLI last recorded them beside its transcripts
     /// (a status-line snapshot, its own log), asked each time conversation `id`'s
     /// transcript grows. None: it records none outside the transcript.

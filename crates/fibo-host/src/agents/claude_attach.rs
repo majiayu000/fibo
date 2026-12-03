@@ -2,7 +2,7 @@
 //! runs. The attaching process writes no log and registers no session of its own; its
 //! command line is the only thing that says what the terminal shows.
 use serde_json::Value;
-use std::{collections::HashMap, sync::Mutex};
+use std::{collections::HashMap, io, path::Path, sync::Mutex};
 
 /// What `attach` names on a command line: the short id `claude --bg` printed, a full id, or
 /// the session's name.
@@ -65,8 +65,54 @@ pub(crate) fn session(pid: u32, args: &[String]) -> Option<String> {
     found
 }
 
+/// The daemon's live sessions, asked when `<claude home>/sessions` (one `<pid>.json` per
+/// live session) changed. The executable of any live Claude is asked, as `official` does;
+/// none live, none asked.
+pub(crate) fn jobs(registry: &Path) -> io::Result<Vec<(String, String, Option<u32>)>> {
+    let program = match std::env::var("MOORING_CLAUDE_AGENTS") {
+        Ok(program) => program,
+        Err(_) => {
+            let pids = std::fs::read_dir(registry)?
+                .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                .filter_map(|name| name.strip_suffix(".json")?.parse::<u32>().ok())
+                .filter(|&pid| fibo_platform::process::exists(pid as i32));
+            let mut programs = pids.filter_map(|pid| crate::official::claude_program(pid).ok());
+            match programs.next() {
+                Some(program) => program,
+                None => return Ok(vec![]),
+            }
+        }
+    };
+    Ok(background(&crate::official::rows(&program)?))
+}
+
+/// The background rows of `claude agents --json` that name an id to attach to.
+pub(crate) fn background(rows: &[Value]) -> Vec<(String, String, Option<u32>)> {
+    (rows.iter())
+        .filter(|r| r["kind"] == "background")
+        .filter_map(|r| {
+            let session = r["sessionId"].as_str()?.to_owned();
+            let id = r["id"].as_str().filter(|id| !id.is_empty())?.to_owned();
+            let pid = r["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
+            Some((session, id, pid))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_background_rows_with_an_attach_id_are_jobs() {
+        let rows = [
+            json!({"pid": 1, "kind": "interactive", "sessionId": "a"}),
+            json!({"pid": 2, "id": "bada319d", "kind": "background", "sessionId": "bada319d-a370"}),
+            json!({"pid": 3, "kind": "background", "sessionId": "c"}),
+        ];
+        assert_eq!(
+            background(&rows),
+            vec![("bada319d-a370".into(), "bada319d".into(), Some(2))]
+        );
+    }
     use super::*;
     use serde_json::json;
     fn argv(s: &str) -> Vec<String> {
