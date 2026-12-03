@@ -34,6 +34,16 @@ pub struct Evidence {
     pub at: u64,
     pub source: Source,
 }
+impl Content {
+    /// Failed verification records from the turn this card shows.
+    pub fn failed_tests(&self) -> impl DoubleEndedIterator<Item = &Evidence> {
+        self.evidence.iter().filter(|record| {
+            record.kind == "test"
+                && record.at >= self.turn_started
+                && record.exit_code.is_some_and(|code| code != 0)
+        })
+    }
+}
 impl Evidence {
     /// A record a criterion can hold: a test run, a commit or a file change. Plain commands,
     /// errors and an Agent's own words are never evidence.

@@ -159,6 +159,32 @@ impl Index {
             .map_err(err)
     }
 
+    /// Result ids at one raw record. Some logs put several results on that record.
+    /// The indexed turn start excludes older results that share the new turn's timestamp.
+    pub(crate) fn result_ids_at(
+        &self,
+        path: &str,
+        inode: u64,
+        offset: u64,
+    ) -> io::Result<Vec<String>> {
+        self.db
+            .prepare_cached(
+                "SELECT DISTINCT call_id FROM session_records
+                 WHERE path=?1 AND inode=?2 AND offset=?3 AND kind='tool_result'
+                   AND offset >= COALESCE((
+                     SELECT offset FROM session_records
+                     WHERE path=?1 AND inode=?2 AND kind='turn' AND text='Running'
+                     ORDER BY offset DESC, ordinal DESC LIMIT 1
+                   ), 0)
+                 LIMIT 3",
+            )
+            .map_err(err)?
+            .query_map(params![path, inode as i64, offset as i64], |r| r.get(0))
+            .map_err(err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(err)
+    }
+
     /// One call by its id, wherever in the conversation it is.
     pub fn tool_call(&self, path: &str, id: &str) -> io::Result<Option<ToolRow>> {
         let Some(mut found) = self

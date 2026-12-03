@@ -92,6 +92,13 @@ impl Workbench {
                     )
                     .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                         let k = &event.keystroke;
+                        if this.review_output_open() && !k.modifiers.modified() {
+                            if k.key == "escape" {
+                                this.close_review_output(window, cx);
+                                cx.stop_propagation();
+                            }
+                            return;
+                        }
                         if !k.modifiers.modified() && this.cleanup_key(&k.key, window, cx) {
                             cx.stop_propagation();
                             return;

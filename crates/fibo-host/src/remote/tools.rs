@@ -3,19 +3,15 @@
 //! this process, by seeking to them, so a log of gigabytes costs what its lines cost and no
 //! terminal waits. What leaves goes through `tool_text::clean` first.
 use fibo_core::protocol::*;
-use fibo_host::tool_text::{self, bytes_word, clean, slice};
+use fibo_host::tool_text::{self, bytes_word, clean, slice, ToolLogReader as Log, MOST_LINE};
 use fibo_host::{describe_tool, reads_tools, tool_call_line, tool_result_line, ToolOutput};
 use fibo_remote::protocol as rp;
 use serde_json::{json, Value};
-use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// One log line kept in memory at most: past this it is named and left. Real tool results
-/// peak around 700 KB; a line this long holds a pasted file or an image.
-const MOST_LINE: u64 = 32 << 20;
 /// A page keeps inside the phone's 10-second request limit; sizes past this stay unknown.
 const READ_FOR: Duration = Duration::from_secs(3);
 /// JSON bytes of each end sent at first, and of each stretch fetched after. All of a reply
@@ -30,42 +26,6 @@ static READING: Mutex<()> = Mutex::new(());
 
 pub(super) const GONE: &str = tk!("原始记录已不在");
 pub(super) const UNSUPPORTED: &str = tk!("这个 Agent 还不支持查看工具详情");
-
-/// The raw log, opened once per reply; every line is checked to be the file it was read from.
-struct Log {
-    lines: BufReader<File>,
-    inode: u64,
-    /// A line just read was past [`MOST_LINE`]: there, but not to be read.
-    too_long: bool,
-}
-impl Log {
-    fn open(path: &str) -> Option<Self> {
-        let file = File::open(path).ok()?;
-        let inode = fibo_platform::fs::open_file_id(&file).ok()?.inode;
-        Some(Self {
-            lines: BufReader::with_capacity(1 << 16, file),
-            inode,
-            too_long: false,
-        })
-    }
-    /// The JSON line at `offset`; `None` when the file is not the one it was read from.
-    fn line(&mut self, inode: u64, offset: u64) -> Option<Value> {
-        if inode != self.inode {
-            return None;
-        }
-        self.lines.seek(SeekFrom::Start(offset)).ok()?;
-        let mut line = Vec::new();
-        (&mut self.lines)
-            .take(MOST_LINE)
-            .read_until(b'\n', &mut line)
-            .ok()?;
-        if line.len() as u64 == MOST_LINE && !line.ends_with(b"\n") {
-            self.too_long = true;
-            return None;
-        }
-        serde_json::from_slice(&line).ok()
-    }
-}
 
 fn split_text(text: &str) -> (&str, Value) {
     let (name, args) = text.split_once(' ').unwrap_or((text, ""));
@@ -354,7 +314,9 @@ mod tests {
         let path = dir.join("a.jsonl");
         std::fs::write(&path, "{\"n\":1}\n{\"n\":2}\n").unwrap();
         let mut log = Log::open(path.to_str().unwrap()).unwrap();
-        let inode = log.inode;
+        let inode = fibo_platform::fs::open_file_id(&std::fs::File::open(&path).unwrap())
+            .unwrap()
+            .inode;
         assert_eq!(log.line(inode, 8).unwrap()["n"], 2);
         assert_eq!(log.line(inode, 0).unwrap()["n"], 1);
         assert!(log.line(inode + 1, 8).is_none());

@@ -88,7 +88,13 @@ if cmd == 'start':
                (at - 600, 'event_msg', {'type': 'user_message', 'message': title}),
                (at - 600, 'event_msg', {'type': 'task_started', 'turn_id': cid + '-t'})]
         if state == 'ask': rec.append((at, 'event_msg', {'type': 'request_user_input', 'message': '要不要继续？', 'questions': [{'question': '要不要继续？', 'options': [{'label': '继续'}, {'label': '停'}]}]}))
-        elif state == 'done': rec.append((at, 'event_msg', {'type': 'task_complete', 'last_agent_message': '做好了，请核对。'}))
+        elif state == 'done':
+            if n == 9 and os.environ.get('MOORING_REVIEW_QUEUE_EVIDENCE') == 'output':
+                rec.extend([
+                    (at-4, 'response_item', {'type':'function_call', 'call_id':'test', 'name':'functions.exec_command', 'arguments':'{"cmd":"cargo test --lib shortcuts"}'}),
+                    (at-3, 'response_item', {'type':'function_call_output', 'call_id':'test', 'output':'review-source-marker: expected Escape focus\nProcess exited with code 101\ntest result: FAILED. 2 passed; 1 failed'}),
+                ])
+            rec.append((at, 'event_msg', {'type': 'task_complete', 'last_agent_message': '做好了，请核对。'}))
         elif state == 'stop': rec.append((at, 'event_msg', {'type': 'turn_aborted'}))
         (logs / (cid + '.jsonl')).write_text(''.join(json.dumps({'timestamp': t, 'type': k, 'payload': p}, ensure_ascii=False) + '\n' for t, k, p in rec))
         os.utime(logs / (cid + '.jsonl'), (at, at))
@@ -120,7 +126,12 @@ if cmd == 'start':
     if os.environ.get('NOAPP'):
         STATE.write_text(json.dumps({'root': str(root), 'home': str(home), 'host': host.pid, 'app': 0})); print('host only', root); sys.exit()
     evidence = sys.argv[3:] and ['--visual-evidence', str(pathlib.Path(sys.argv[3]).resolve())]
-    if evidence: env['MOORING_REVIEW_QUEUE_EVIDENCE' if os.environ.get('MOORING_REVIEW_QUEUE_EVIDENCE') else 'MOORING_TODO_DEMO_EVIDENCE'] = '1'
+    if evidence:
+        walk = os.environ.get('MOORING_REVIEW_QUEUE_EVIDENCE')
+        if walk:
+            env['MOORING_REVIEW_QUEUE_EVIDENCE'] = walk
+        else:
+            env['MOORING_TODO_DEMO_EVIDENCE'] = '1'
     if os.environ.get('MOORING_TODO_FUZZ_SEED'): env['MOORING_TODO_FUZZ_SEED'] = os.environ['MOORING_TODO_FUZZ_SEED']
     app = subprocess.Popen([str(bindir / 'fibo-app'), '--runtime', str(root / 'runtime'), *evidence], env=env, stdout=open(root / 'app.log', 'w'), stderr=subprocess.STDOUT, start_new_session=True)
     STATE.write_text(json.dumps({'root': str(root), 'home': str(home), 'host': host.pid, 'app': app.pid}))

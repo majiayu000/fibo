@@ -249,6 +249,12 @@ pub enum Request {
         session: String,
         call: String,
     },
+    /// Output behind a failed test on the displayed turn, at its exact recorded location.
+    ReadTestOutput {
+        session: String,
+        turn: String,
+        source: crate::content::Source,
+    },
     /// The files this session's current turn changed, read from its log when asked.
     TurnChanges {
         session: String,

@@ -28,6 +28,7 @@ impl Workbench {
     /// `leave_queue`.
     pub(super) fn leave_for_one(&mut self) {
         let o = &mut self.overview;
+        o.review_output = None;
         leave_queue(
             &mut o.cleanup,
             o.cleanup_index,

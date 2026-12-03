@@ -138,6 +138,9 @@ impl Workbench {
         }
     }
     pub(super) fn cleanup_view(&self, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
+        if let Some(output) = self.review_output_view(cx) {
+            return output;
+        }
         let queue = &self.overview.cleanup;
         let steps: Vec<Step> = queue
             .iter()
@@ -359,6 +362,9 @@ impl Workbench {
                             ),
                     );
                 }
+            }
+            if self.overview.cleanup_review {
+                card = card.children(self.review_test_links(s, cx));
             }
             page = page.child(card);
             let blocked = self.review_blocked(s);
