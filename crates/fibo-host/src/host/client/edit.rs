@@ -94,6 +94,7 @@ pub(super) fn decide_outcome(
         id,
         space: None,
         outcome_version: version.as_deref(),
+        opening: None,
         closing: None,
     });
     let current = version.as_ref().and_then(|_| outcome(&next));
@@ -148,6 +149,7 @@ pub(super) fn add_folder_space(
         id,
         space: Some(&space.id),
         outcome_version: None,
+        opening: None,
         closing: None,
     });
     host.commit_applying(next, applied)?;
@@ -228,6 +230,7 @@ fn apply(
         id,
         space: None,
         outcome_version: None,
+        opening: None,
         closing: pending.as_ref(),
     });
     host.commit_applying(next, applied)?;

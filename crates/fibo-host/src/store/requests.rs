@@ -20,6 +20,10 @@ pub(super) const TABLE: &str = "CREATE TABLE IF NOT EXISTS requests (client TEXT
         client TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL,
         PRIMARY KEY(client,id), FOREIGN KEY(client,id) REFERENCES requests(client,id) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS open_requests (
+        client TEXT NOT NULL, id TEXT NOT NULL, fingerprint TEXT NOT NULL, terminal TEXT NOT NULL,
+        PRIMARY KEY(client,id), FOREIGN KEY(client,id) REFERENCES requests(client,id) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS close_requests (
         client TEXT NOT NULL, id TEXT NOT NULL, targets TEXT NOT NULL,
         PRIMARY KEY(client,id), FOREIGN KEY(client,id) REFERENCES requests(client,id) ON DELETE CASCADE
@@ -46,6 +50,7 @@ pub(crate) struct AppliedRequest<'a> {
     pub id: &'a RequestId,
     pub space: Option<&'a str>,
     pub outcome_version: Option<&'a str>,
+    pub opening: Option<(&'a str, &'a str)>,
     pub closing: Option<&'a PendingClose>,
 }
 
@@ -93,6 +98,17 @@ impl Store {
                 "SELECT version FROM outcome_requests WHERE client=?1 AND id=?2",
                 params![request.client, request.id],
                 |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_error)
+    }
+
+    pub(crate) fn open_receipt(&self, request: &RequestId) -> io::Result<Option<(String, String)>> {
+        self.0
+            .query_row(
+                "SELECT fingerprint,terminal FROM open_requests WHERE client=?1 AND id=?2",
+                params![request.client, request.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .map_err(db_error)
@@ -158,6 +174,7 @@ impl Store {
                 id,
                 space: Some(space),
                 outcome_version: None,
+                opening: None,
                 closing: None,
             },
         )?;
@@ -288,6 +305,13 @@ pub(super) fn record_applied(db: &Connection, request: AppliedRequest<'_>) -> io
         )
         .map_err(db_error)?;
     }
+    if let Some((fingerprint, terminal)) = request.opening {
+        db.execute(
+            "INSERT INTO open_requests VALUES(?1,?2,?3,?4)",
+            params![request.id.client, request.id.id, fingerprint, terminal],
+        )
+        .map_err(db_error)?;
+    }
     Ok(())
 }
 
@@ -347,6 +371,7 @@ mod tests {
                 id: &request,
                 space: None,
                 outcome_version: None,
+                opening: None,
                 closing: Some(&close),
             },
         )
@@ -438,6 +463,7 @@ mod tests {
                 id: &id,
                 space: None,
                 outcome_version: None,
+                opening: None,
                 closing: Some(&pending),
             })
         };
@@ -499,6 +525,7 @@ mod tests {
                 id: &created,
                 space: Some(&space.id),
                 outcome_version: None,
+                opening: None,
                 closing: None,
             })
         };

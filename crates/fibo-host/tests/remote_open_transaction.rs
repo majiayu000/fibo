@@ -57,6 +57,10 @@ fn a_rejected_tab_leaves_no_process_or_terminal_and_the_request_can_retry() {
         .query_row("SELECT count(*) FROM terminals", [], |row| row.get(0))
         .unwrap();
     assert_eq!(rows, 0, "a failed open left a terminal in SQLite");
+    let receipts: i64 = db
+        .query_row("SELECT count(*) FROM open_requests", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(receipts, 0, "the reverted terminal has no success receipt");
 
     db.execute_batch("DROP TRIGGER reject_tab").unwrap();
     let opened = remote.ok(open.clone());
@@ -75,6 +79,16 @@ fn a_rejected_tab_leaves_no_process_or_terminal_and_the_request_can_retry() {
     );
     assert_eq!(remote.ok(open), opened);
     assert_eq!(h.workspace().terminals[0].pid, terminal.pid);
+    let receipt: (String, String) = db
+        .query_row(
+            "SELECT terminal,fingerprint FROM open_requests",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(receipt.0, terminal.id);
+    assert_eq!(receipt.1.len(), 64);
+    assert!(receipt.1.bytes().all(|byte| byte.is_ascii_hexdigit()));
     eprintln!(
         "retry and replay: terminal {} placed in {}",
         terminal.id, w.tabs[0].id
