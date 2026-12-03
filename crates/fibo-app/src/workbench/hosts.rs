@@ -202,6 +202,7 @@ impl Workbench {
         if known || self.hosts.opening.iter().any(|(h, _)| *h == host) {
             return;
         }
+        let owner = Arc::downgrade(&machine.view);
         let forward_path = machine.forward_path.clone();
         let attempt = Arc::new(crate::attach::Attempt::default());
         self.hosts.opening.push((host.clone(), attempt.clone()));
@@ -282,7 +283,15 @@ impl Workbench {
                         cx.spawn_in(window, async move |this, cx| {
                             cx.background_executor().timer(RETRY).await;
                             let _ = this.update_in(cx, |this, window, cx| {
-                                this.reach_host(again, window, cx)
+                                let Some(owner) = owner.upgrade() else {
+                                    return;
+                                };
+                                if this.machine_of(&again).is_some_and(|machine| {
+                                    Arc::ptr_eq(&machine.view, &owner)
+                                        && !owner.lock().unwrap().spec.quiet
+                                }) {
+                                    this.reach_host(again, window, cx);
+                                }
                             });
                         })
                         .detach();
