@@ -19,6 +19,8 @@ mod query_perf;
 mod scan_bench;
 #[path = "scan_scope_tests.rs"]
 mod scan_scope;
+#[path = "touch_tests.rs"]
+mod touch;
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {

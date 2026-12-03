@@ -375,9 +375,9 @@ impl Index {
         let in_db = ahead.is_some()
             || cursor.is_some()
             || {
-                cursor = self.db.prepare_cached("SELECT dev,inode,offset,pending,discard,cli_id,cwd,updated,nanos FROM log_files LEFT JOIN log_mtime USING(path) WHERE path=?1").map_err(err)?.query_row([&key],|r| {
+                cursor = self.db.prepare_cached("SELECT dev,inode,offset,pending,discard,cli_id,cwd,updated,nanos,seen,digest FROM log_files LEFT JOIN log_mtime USING(path) LEFT JOIN log_digest USING(path) WHERE path=?1").map_err(err)?.query_row([&key],|r| {
             let id: Option<String> = r.get(5)?; let cwd: Option<String> = r.get(6)?;
-            Ok(Cursor { dev:r.get::<_,i64>(0)? as u64,inode:r.get::<_,i64>(1)? as u64,offset:r.get::<_,i64>(2)? as u64,pending:r.get(3)?,discard:r.get(4)?,identity:id.zip(cwd),updated:r.get::<_,i64>(7)? as u64, modified_nanos:r.get(8)?, elide: Elide::default() })
+            Ok(Cursor { dev:r.get::<_,i64>(0)? as u64,inode:r.get::<_,i64>(1)? as u64,offset:r.get::<_,i64>(2)? as u64,pending:r.get(3)?,discard:r.get(4)?,identity:id.zip(cwd),updated:r.get::<_,i64>(7)? as u64, modified_nanos:r.get(8)?, seen:r.get::<_,Option<i64>>(9)?.map(|s| s as u64), digest:r.get(10)?, elide: Elide::default() })
         }).optional().map_err(err)?;
                 cursor.is_some()
             };
@@ -393,16 +393,29 @@ impl Index {
         };
         let seeded = stored.rules == crate::content::RULES;
         let known = cursor.as_ref().is_some_and(|c| c.identity.is_some());
-        // At the same length, a changed modification time cannot be an append.
-        let mut replaced = false;
-        if let Some(c) = &cursor {
-            let rewritten = meta.len() == c.offset
-                && (c.updated != updated
+        // At the same length, a changed modification time cannot be an append: it is a
+        // rewrite, unless every byte is what was read (`touch`).
+        let (mut replaced, mut touched, mut rewritten) = (false, false, false);
+        if let Some(c) = &mut cursor {
+            let same = c.dev == id.device && c.inode == id.inode;
+            let moved = meta.len() == c.offset
+                && (c.seen.unwrap_or(c.updated) != updated
                     || c.modified_nanos.is_some_and(|old| old != modified_nanos));
-            if c.dev != id.device || c.inode != id.inode || meta.len() < c.offset || rewritten {
+            touched = same && moved && touch::only_touched(path, c, &mut self.counts)?;
+            rewritten = same && moved && !touched;
+            if touched {
+                c.seen = Some(updated);
+                c.modified_nanos = Some(modified_nanos);
+                c.updated = touch::activity(c.updated, stored.card.updated);
+            }
+            if !same || meta.len() < c.offset || rewritten {
                 cursor = None;
                 replaced = true;
             } else if c.offset == meta.len() && (seeded || !self.recent(updated)) {
+                if touched && in_db && ahead.is_none() {
+                    write_cursor(&self.db, &key, runtime, c)?;
+                    self.counts.writes += 1;
+                }
                 let found = c.identity.as_ref().map(|(id, cwd)| Transcript {
                     runtime,
                     cli_id: id.clone(),
@@ -526,6 +539,7 @@ impl Index {
             }
         }
         file.seek(SeekFrom::Start(c.offset))?;
+        let mut digest = touch::begin(c.offset, c.digest.take().filter(|_| !seed));
         let end = meta.len();
         let mut buffer = [0u8; 16 * 1024];
         let mut line_offset = c.offset.saturating_sub(c.pending.len() as u64);
@@ -536,6 +550,7 @@ impl Index {
                 break;
             }
             self.counts.bytes += n as u64;
+            touch::add(&mut digest, &buffer[..n]);
             for byte in &buffer[..n] {
                 c.offset += 1;
                 if *byte == b'\n' {
@@ -595,8 +610,16 @@ impl Index {
         }
         c.dev = id.device;
         c.inode = id.inode;
-        c.updated = updated;
+        // Nothing was appended: the conversation moved when its records say it did.
+        let at = if touched { c.updated } else { updated };
+        c.updated = if touched || rewritten {
+            touch::activity(at, parser.card.updated)
+        } else {
+            at
+        };
+        c.seen = Some(updated);
         c.modified_nanos = Some(modified_nanos);
+        c.digest = digest.map(|d| d as i64);
         let tx = self.db.savepoint().map_err(err)?;
         // Records are keyed by where they were read: written now, read again harmlessly.
         let now_written =
@@ -651,7 +674,7 @@ impl Index {
             cli_id,
             path: key.clone(),
             cwd,
-            updated,
+            updated: c.updated,
         });
         // Only moving logs are held; a walk's write-through does not fill memory.
         if defer || ahead.is_some() {
