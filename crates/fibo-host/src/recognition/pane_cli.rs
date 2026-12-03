@@ -42,7 +42,6 @@ mod tests {
         assert_eq!(innermost_only(&[(10, 1), (12, 1)]), None);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_pane_without_the_cli_names_nothing() {
         assert_eq!(pane_cli(std::process::id(), Agent::Claude), None);
