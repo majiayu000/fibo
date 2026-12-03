@@ -168,6 +168,9 @@ impl Workbench {
             let host = removed.view.lock().unwrap().spec.host.clone();
             self.cancel_machine_space_for(&host, cx);
             self.nav.trail.retire_host(&host);
+            if self.sidebar.machine_scope.as_deref() == Some(&host) {
+                self.sidebar.machine_scope = None;
+            }
             if self.sidebar.machine_space_for(&host).is_some() {
                 self.sidebar.machine_space = None;
             }
