@@ -15,7 +15,7 @@ import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
 import { chatDraftKey } from '@/store/chatDraft';
 import { type Unsent, enqueue, useOutbox } from '@/store/outbox';
-import { type Pending, addPending, pendingDisplayMatches, queuedNowReceipt, retireLogged, schedulePendingExpiry, updatePending, usePending } from '@/store/pending';
+import { type Pending, addPending, beginQueuedNow, pendingDisplayMatches, queuedNowReceipt, retireLogged, schedulePendingExpiry, updatePending, usePending, useQueuedNowInFlight } from '@/store/pending';
 import { rememberSent, useSentPictures } from '@/store/sentPictures';
 import { countUse } from '@/store/suggestionCounts';
 import { suggestionStats } from '@/store/suggestions';
@@ -144,7 +144,9 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   const scopedControls = supports(m, 'agentcontrol');
   const focused = useIsFocused();
   const running = online && card?.phase === 'working';
-  const canSendNow = !!running && !!displayedSession && !!displayedTurn && scopedControls && supports(m, 'sendnow') && sendsNow(card?.controls);
+  const sendingQueue = useQueuedNowInFlight(draftTarget, displayedTurn);
+  const canSendNow = !!running && !!displayedSession && !!displayedTurn && scopedControls
+    && supports(m, 'sendnow') && sendsNow(card?.controls) && !sendingQueue;
   // What asks you in another conversation: said here, or it waits until you go back home.
   const elsewhere = useMemo(() => asksElsewhereLine(asksElsewhere(machines, machine, terminal)), [machines, machine, terminal]);
   const [term, setTerm] = useState(false);
@@ -446,6 +448,8 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   async function sendNow() {
     if (!displayedQueue || !closeQueue()) return;
     const { turn: requestedTurn } = displayedQueue;
+    const finish = beginQueuedNow(draftTarget, requestedTurn);
+    if (!finish) return;
     const settle = queuedNowReceipt(pending);
     try {
       await writeAgentControl(machine, 'sendnow', { terminal, ...displayedQueue });
@@ -453,6 +457,8 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       showActionNotice('', requestedTurn);
     } catch (e) {
       showActionNotice(tr('没立刻发出去：{why}', { why: (e as Error).message }), requestedTurn);
+    } finally {
+      finish();
     }
   }
 

@@ -13,6 +13,35 @@ const NONE: Pending[] = [];
 let all = new Map<string, Pending[]>();
 const listeners = new Set<() => void>();
 let serial = 0;
+const sendingQueues = new Map<string, () => void>();
+
+const notify = () => listeners.forEach((listener) => listener());
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+
+const queueKey = (target: ChatDraftTarget, turn: string) =>
+  target.session && target.device && turn ? JSON.stringify([chatDraftKey(target), turn]) : null;
+
+/** A send-now request controls one turn. Keep the claim while this chat is off screen. */
+export function beginQueuedNow(target: ChatDraftTarget, turn: string) {
+  const key = queueKey(target, turn);
+  if (!key || sendingQueues.has(key)) return null;
+  const finish = () => {
+    if (sendingQueues.get(key) !== finish) return;
+    sendingQueues.delete(key);
+    notify();
+  };
+  sendingQueues.set(key, finish);
+  notify();
+  return finish;
+}
+
+export function useQueuedNowInFlight(target: ChatDraftTarget, turn: string) {
+  const key = queueKey(target, turn);
+  return useSyncExternalStore(subscribe, () => !!key && sendingQueues.has(key));
+}
 
 /** What the terminal's conversation has on its way. */
 export const pendingFor = (target: ChatDraftTarget) =>
@@ -28,7 +57,7 @@ export function updatePending(target: ChatDraftTarget, change: (p: Pending[]) =>
   all = new Map(all);
   if (next.length) all.set(key, next);
   else all.delete(key);
-  listeners.forEach((l) => l());
+  notify();
 }
 
 export function addPending(target: ChatDraftTarget, entry: Omit<Pending, 'id'>) {
@@ -97,10 +126,4 @@ export function pendingDisplayMatches(pending: Pending[], messages: Logged[], ge
 }
 
 export const usePending = (target: ChatDraftTarget) =>
-  useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => pendingFor(target),
-  );
+  useSyncExternalStore(subscribe, () => pendingFor(target));
