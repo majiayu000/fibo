@@ -91,6 +91,12 @@ impl Adapter for Kimi {
         };
         if agent == "main" {
             parser.card.interactive = true;
+            // `kimi fork` copies the source's wire, prompts and all, and names the source.
+            if let Some(from) =
+                state(session).and_then(|m| Some(m["forkedFrom"].as_str()?.to_owned()))
+            {
+                parser.card.forked_from = from;
+            }
             return;
         }
         parser.hide("Kimi 子代理");
@@ -177,5 +183,32 @@ impl Adapter for Kimi {
             }
             _ => (),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 12-03: `kimi fork` wrote `forkedFrom` beside a copy of the source's prompts.
+    #[test]
+    fn a_fork_names_the_session_it_was_forked_from() {
+        let root = std::env::temp_dir().join(format!("kimi-fork-{}", uuid::Uuid::new_v4()));
+        let session = root.join("sessions/wd_x/session_4dafec87-5521-4d57-9414-b0efe57f26ff");
+        let wire = session.join("agents/main/wire.jsonl");
+        std::fs::create_dir_all(wire.parent().unwrap()).unwrap();
+        std::fs::write(&wire, "").unwrap();
+        std::fs::write(
+            session.join("state.json"),
+            r#"{"forkedFrom":"session_6783ad69-bb4d-4d56-b435-0cac08a92b80"}"#,
+        )
+        .unwrap();
+        let mut p = Parser::default();
+        Kimi.observe_file(&mut p, &wire);
+        assert_eq!(
+            p.card.forked_from,
+            "session_6783ad69-bb4d-4d56-b435-0cac08a92b80"
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 }
