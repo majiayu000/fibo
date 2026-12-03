@@ -1,5 +1,5 @@
 import { afterEach, expect, jest, test } from 'bun:test';
-import { addPending, pendingDisplayMatches, pendingFor, retireLogged, schedulePendingExpiry, updatePending, type Pending } from '../src/store/pending';
+import { addPending, pendingDisplayMatches, pendingFor, queuedNowReceipt, retireLogged, schedulePendingExpiry, updatePending, type Pending } from '../src/store/pending';
 
 const draft = { text: '先看测试', at: 100, after: 3, generation: 'a' } as const;
 const target = (terminal: string, session: string, device = 'first', machine = 'mac') => ({ machine, device, terminal, session });
@@ -8,7 +8,7 @@ test('a bubble stays in its own conversation when the same terminal is reused', 
   const a = target('t', 's1');
   const b = target('t', 's2');
   const first = addPending(a, { ...draft, how: 'queue' });
-  updatePending(a, (p) => p.map((x) => (x.how === 'queue' ? { ...x, now: true } : x)));
+  updatePending(a, queuedNowReceipt(pendingFor(a)));
   expect(pendingFor(target('t', 's1', 'first', 'other-mac'))).toEqual([]);
   expect(pendingFor(b)).toEqual([]);
   const second = addPending(b, draft);
@@ -53,6 +53,22 @@ test('a matching log row retires only one send and only in the matched history',
   expect(remaining).toEqual([{ ...second, after: 4 }]);
   expect(retireLogged(remaining, [row], 'a')).toBe(remaining);
   expect(retireLogged(remaining, [row, { ...row, seq: 5 }], 'a')).toEqual([]);
+});
+
+test('a successful queue control marks its remaining messages after a history update', () => {
+  const first = { ...draft, id: 1, how: 'queue' } as const;
+  const second = { ...first, id: 2, text: '再跑编译' };
+  const steered = { ...first, id: 3, text: '检查结果', how: 'steer' } as const;
+  const later = { ...second, id: 4, after: 4, at: 101 };
+  const settle = queuedNowReceipt([first, second, steered]);
+  const logged = { role: 'user', seq: 4, at: 100, text: first.text };
+  const remaining = retireLogged([first, second, steered, later], [logged], 'a');
+  expect(remaining[0]).not.toBe(second);
+  expect(settle(remaining)).toEqual([
+    { ...second, after: 4, now: true },
+    { ...steered, after: 4 },
+    later,
+  ]);
 });
 
 afterEach(() => {

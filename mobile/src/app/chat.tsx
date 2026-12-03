@@ -15,7 +15,7 @@ import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
 import { chatDraftKey } from '@/store/chatDraft';
 import { type Unsent, enqueue, useOutbox } from '@/store/outbox';
-import { type Pending, addPending, pendingDisplayMatches, retireLogged, schedulePendingExpiry, updatePending, usePending } from '@/store/pending';
+import { type Pending, addPending, pendingDisplayMatches, queuedNowReceipt, retireLogged, schedulePendingExpiry, updatePending, usePending } from '@/store/pending';
 import { rememberSent, useSentPictures } from '@/store/sentPictures';
 import { countUse } from '@/store/suggestionCounts';
 import { suggestionStats } from '@/store/suggestions';
@@ -446,10 +446,10 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   async function sendNow() {
     if (!displayedQueue || !closeQueue()) return;
     const { turn: requestedTurn } = displayedQueue;
-    const queued = new Set(pending.filter((p) => p.how === 'queue'));
+    const settle = queuedNowReceipt(pending);
     try {
       await writeAgentControl(machine, 'sendnow', { terminal, ...displayedQueue });
-      setPending((p) => p.map((x) => (queued.has(x) ? { ...x, now: true } : x)));
+      setPending(settle);
       showActionNotice('', requestedTurn);
     } catch (e) {
       showActionNotice(tr('没立刻发出去：{why}', { why: (e as Error).message }), requestedTurn);
