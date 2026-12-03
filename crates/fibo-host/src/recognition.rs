@@ -301,7 +301,7 @@ pub fn continued_terminal(workspace: &Workspace, runtime: Agent, cli_id: &str) -
                 && workspace
                     .content
                     .get(&s.id)
-                    .is_some_and(|c| c.continued_in == cli_id)
+                    .is_some_and(|c| c.continues_in(cli_id))
         })
         .filter_map(|s| s.terminal.as_deref())
         .find(|t| {
@@ -315,7 +315,7 @@ pub fn continued_terminal(workspace: &Workspace, runtime: Agent, cli_id: &str) -
                             || workspace
                                 .content
                                 .get(&c.id)
-                                .is_some_and(|x| x.continued_in == cli_id))
+                                .is_some_and(|x| x.continues_in(cli_id)))
                 })
         })
         .map(str::to_owned)
@@ -326,10 +326,12 @@ pub fn continued_terminal(workspace: &Workspace, runtime: Agent, cli_id: &str) -
 pub fn follow_continued(workspace: &mut Workspace, transcripts: &[Transcript]) -> io::Result<()> {
     loop {
         let next = workspace.agent_sessions.iter().find_map(|s| {
-            let to = &workspace.content.get(&s.id)?.continued_in;
-            let terminal = s.terminal.clone().filter(|_| s.current && !to.is_empty())?;
+            let card = workspace.content.get(&s.id)?;
+            let terminal = s.terminal.clone().filter(|_| s.current)?;
             let t = transcripts.iter().find(|t| {
-                t.runtime == s.runtime && &t.cli_id == to && t.cli_id != s.cli_session_id
+                t.runtime == s.runtime
+                    && card.continues_in(&t.cli_id)
+                    && t.cli_id != s.cli_session_id
             })?;
             Some((terminal, t.clone(), s.task.clone()))
         });
@@ -706,5 +708,7 @@ mod binding_tests;
 mod launched_tests;
 #[cfg(test)]
 mod refresh_tests;
+#[cfg(test)]
+mod resume_attach_tests;
 #[cfg(test)]
 mod tests;

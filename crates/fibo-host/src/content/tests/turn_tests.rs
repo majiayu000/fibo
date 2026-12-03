@@ -525,6 +525,41 @@ fn claude_continued_in_ends_the_turn_here_and_hides_this_copy() {
     assert!(p.card.hidden_reason().is_none());
 }
 
+/// Claude Code 2.1.335 shape: `/resume` of a session its daemon runs prints which one it
+/// opened, then parks this conversation in a copy (`continued-in`) the terminal does not show.
+#[test]
+fn claude_resume_of_a_background_session_continues_in_the_one_it_opened() {
+    let add = |p: &mut Parser, record: Value| {
+        p.add(
+            Agent::Claude,
+            &serde_json::to_vec(&record).unwrap(),
+            Source::default(),
+        )
+    };
+    let mut p = Parser::default();
+    add(
+        &mut p,
+        json!({"type":"system","subtype":"local_command","content":"<local-command-stdout>Opening \"HIG (调研) ⑂\", running in the background (d35ea0f6)</local-command-stdout>","timestamp":"2026-12-03T02:40:47.794Z","sessionId":"a","entrypoint":"cli","userType":"external","cwd":"/w"}),
+    );
+    assert_eq!(p.card.continued_in, "d35ea0f6");
+    assert!(p.card.hidden_reason().is_some());
+    add(
+        &mut p,
+        json!({"type":"continued-in","timestamp":"2026-12-03T02:40:47.948Z","sessionId":"a","continuedInSessionId":"09532c59-0c68-4b31-a6c9-8dd39d2daa20"}),
+    );
+    assert_eq!(p.card.continued_in, "d35ea0f6", "not the parked copy");
+    assert!(p.card.continues_in("d35ea0f6-ba49-4300-9b01-0c2898a12993"));
+    assert!(!p.card.continues_in("09532c59-0c68-4b31-a6c9-8dd39d2daa20"));
+    // `/fork` names its fork too, but this session goes on here.
+    let mut p = Parser::default();
+    add(
+        &mut p,
+        json!({"type":"system","subtype":"local_command","content":"<local-command-stdout>session waiting for a prompt · HIG · d35ea0f6</local-command-stdout>","timestamp":"2026-12-03T02:40:42.928Z","sessionId":"a","entrypoint":"cli","userType":"external","cwd":"/w"}),
+    );
+    assert!(p.card.continued_in.is_empty());
+    assert!(p.card.hidden_reason().is_none());
+}
+
 /// Claude Code writes an AskUserQuestion call to its log only once it is answered; until
 /// then only the PermissionRequest hook knows the question. Without reading its
 /// `tool_input` the card said 「CLI 请求工具审批（Hook）」 and the phone had nothing to pick
