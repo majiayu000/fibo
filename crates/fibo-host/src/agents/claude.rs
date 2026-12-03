@@ -9,6 +9,17 @@ use std::path::{Path, PathBuf};
 
 /// Why a conversation's older session is not listed: it went on in another one.
 const CONTINUED: &str = "Claude 会话已转到另一个会话接着跑";
+/// The session id in `Opening "<name>", running in the background (<id>)`, the line `/resume`
+/// writes when it opens a session Claude Code's daemon runs: its first 8 characters.
+fn opened_in_background(said: &str) -> Option<&str> {
+    let said = said.trim_start_matches("<local-command-stdout>");
+    if !said.starts_with("Opening ") {
+        return None;
+    }
+    let rest = said.rsplit_once("running in the background (")?.1;
+    let short = rest.get(..8)?;
+    (short.bytes().all(|b| b.is_ascii_hexdigit()) && rest[8..].starts_with(')')).then_some(short)
+}
 
 pub struct Claude;
 impl Adapter for Claude {
@@ -251,9 +262,23 @@ impl Adapter for Claude {
         // Handed to Claude Code's background daemon: the conversation goes on in a forked
         // session, which holds this one's history. This turn is over here, and this copy
         // would show the same conversation twice.
+        // `/resume` of a session the daemon already runs: this terminal's CLI only shows that
+        // one now, and parks this conversation in a copy whose log is never written (the
+        // `continued-in` that follows names the copy). The terminal goes with what it opened.
+        if ty == "system" && v["subtype"] == "local_command" {
+            if let Some(short) = opened_in_background(v["content"].as_str().unwrap_or("")) {
+                parser.card.continued_in = short.to_owned();
+                parser.hide(CONTINUED);
+                parser.phase(Turn::Completed, "", at, source);
+                return;
+            }
+        }
         if ty == "continued-in" {
             if let Some(next) = v["continuedInSessionId"].as_str().filter(|s| !s.is_empty()) {
-                parser.card.continued_in = next.to_owned();
+                // A short id is what `/resume` opened; the copy it parked is not shown.
+                if parser.card.continued_in.len() != 8 {
+                    parser.card.continued_in = next.to_owned();
+                }
                 parser.hide(CONTINUED);
                 parser.phase(Turn::Completed, "", at, source);
             }

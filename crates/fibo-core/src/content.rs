@@ -171,8 +171,9 @@ pub struct Content {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running_command: Option<Evidence>,
     /// The session this conversation went on in, when its CLI handed it to another one
-    /// (Claude Code's `continued-in` record: a forked session run by its background daemon).
-    /// Empty while this session is the one in use.
+    /// (Claude Code's `continued-in` record: a forked session run by its background daemon),
+    /// or the background session `/resume` opened in its terminal, named by the first 8
+    /// characters of its id as Claude Code prints it. Empty while this session is the one in use.
     #[serde(default)]
     pub continued_in: String,
     /// The model that last answered, as the log names it; empty until one has.
@@ -221,6 +222,11 @@ pub struct Touch {
 /// Changed files a card keeps; the oldest goes first, so a long session keeps its latest.
 const TOUCHES: usize = 64;
 impl Content {
+    /// Whether this conversation went on in `cli_id` (see `continued_in`).
+    pub fn continues_in(&self, cli_id: &str) -> bool {
+        let to = self.continued_in.as_str();
+        !to.is_empty() && (cli_id == to || (to.len() == 8 && cli_id.starts_with(to)))
+    }
     /// Records that `path` changed at `at` by `added` and `removed` lines; a path already
     /// listed moves to the end, keeping its counts while the same turn touches it again.
     /// Returns the path this pushed off the list, if the current turn had touched it.
