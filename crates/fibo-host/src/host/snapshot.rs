@@ -75,6 +75,7 @@ impl Host {
             if !working {
                 c.turn = Turn::Running;
                 c.turn_started = since;
+                c.turn_start_source = None;
                 c.signal = cue.into();
                 c.signal_at = since;
                 c.signal_detail = detail.into();

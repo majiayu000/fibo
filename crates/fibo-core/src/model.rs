@@ -355,6 +355,15 @@ pub struct OutcomeChange {
     pub reason: String,
 }
 impl Outcome {
+    /// An abandoned conversation has its own label once its live work has ended.
+    pub fn session_status_label(&self, status: crate::status::Status) -> &'static str {
+        if *self == Self::Abandoned && status == crate::status::Status::Closed {
+            t!("已放弃")
+        } else {
+            status.label()
+        }
+    }
+
     pub fn needs_review(&self, now: u64) -> bool {
         matches!(self, Self::Open) || matches!(self, Self::Deferred { until, .. } if *until <= now)
     }

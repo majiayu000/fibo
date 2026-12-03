@@ -39,8 +39,17 @@ impl Content {
     pub fn failed_tests(&self) -> impl DoubleEndedIterator<Item = &Evidence> {
         self.evidence.iter().filter(|record| {
             record.kind == "test"
-                && record.at >= self.turn_started
                 && record.exit_code.is_some_and(|code| code != 0)
+                && match self.turn_start_source.as_ref() {
+                    Some(start)
+                        if start.path == record.source.path
+                            && start.inode == record.source.inode =>
+                    {
+                        record.source.offset > start.offset
+                    }
+                    // Older cards and hook-only starts cannot place two events in the same second.
+                    _ => record.at > self.turn_started,
+                }
         })
     }
 }
@@ -93,6 +102,9 @@ pub struct Content {
     pub last_reply: String,
     pub turn: Turn,
     pub turn_started: u64,
+    /// The log record that began this turn, when the parser saw it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_start_source: Option<Source>,
     pub turn_key: String,
     pub updated: u64,
     pub completed_claim: bool,

@@ -69,10 +69,9 @@ impl Workbench {
                 .gap(px(T::S8))
                 .child(div().flex_1().min_w_0().truncate().child(title));
             if let Some(branch) = branch {
-                let state = match branch.outcome {
-                    Outcome::Abandoned => t!("已放弃"),
-                    _ => status_of(&self.workspace, branch).label(),
-                };
+                let state = branch
+                    .outcome
+                    .session_status_label(status_of(&self.workspace, branch));
                 let id = child.clone();
                 let open = quiet(button(
                     format!("open-review-branch-{child}"),
