@@ -39,6 +39,10 @@ pub(super) fn render(s: &RemoteStatus, now: u64) -> String {
     if !s.live.detail.is_empty() {
         out.push_str(&format!("  {}\n", s.live.detail));
     }
+    if let Some(error) = &s.devices_error {
+        out.push_str(&format!("{error}\n"));
+        return out;
+    }
     if s.devices.is_empty() {
         out.push_str(&format!(
             "{}\n",
@@ -186,6 +190,30 @@ mod tests {
         assert!(out.contains("没连过"), "{out}");
         assert!(!out.contains("1794"), "{out}");
     }
+    #[test]
+    fn an_unknown_pairing_list_does_not_hide_relay_state_or_claim_it_is_empty() {
+        let mut status = status(serde_json::json!({
+            "enabled": true,
+            "relay": "https://relay.example",
+            "state": "Connected",
+        }));
+        assert!(
+            status.devices_error.is_none(),
+            "an older host has no error field"
+        );
+        let healthy = render(&status, 0);
+        assert!(healthy.contains("还没有配对的手机"), "{healthy}");
+
+        status.devices_error = Some("failed to read remote-devices.json".into());
+        let unknown = render(&status, 0);
+        assert!(unknown.contains("中继：已连上"), "{unknown}");
+        assert!(
+            unknown.contains("failed to read remote-devices.json"),
+            "{unknown}"
+        );
+        assert!(!unknown.contains("还没有配对的手机"), "{unknown}");
+    }
+
     #[test]
     fn off_says_how_to_turn_it_on() {
         let out = render(&RemoteStatus::default(), 0);

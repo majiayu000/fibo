@@ -1,9 +1,10 @@
 // Messages sent from this phone that the conversation's log does not have yet, kept per
-// host, terminal and conversation. A deep link to another conversation reuses the chat screen, so state held in it
+// host, pairing, terminal and conversation. A deep link to another conversation reuses the chat screen, so state held in it
 // followed along: Claude's 「已立刻发送」 bubble showed under a Codex conversation (2026-11-18 walk).
 import { useSyncExternalStore } from 'react';
 import type { How } from '@/ui/busy';
 import { sameWords } from '@/ui/sent';
+import { type ChatDraftTarget, chatDraftKey } from './chatDraft';
 
 /** `queued`: sent while the Agent worked; what that means depends on the CLI (ui/busy.ts). */
 export type Pending = { id: number; after: number; generation: string | null; text: string; at: number; queued?: boolean; pictures?: number; how?: How; now?: boolean };
@@ -11,17 +12,16 @@ export type Pending = { id: number; after: number; generation: string | null; te
 const NONE: Pending[] = [];
 let all = new Map<string, Pending[]>();
 const listeners = new Set<() => void>();
-const keyOf = (machine: string, terminal: string, session: string) => JSON.stringify([machine, terminal, session]);
 let serial = 0;
 
 /** What the terminal's conversation has on its way. */
-export const pendingFor = (machine: string, terminal: string, session: string | null) =>
-  session ? all.get(keyOf(machine, terminal, session)) ?? NONE : NONE;
+export const pendingFor = (target: ChatDraftTarget) =>
+  target.session && target.device ? all.get(chatDraftKey(target)) ?? NONE : NONE;
 
 /** Changes one terminal's list; the others stay as they are. */
-export function updatePending(machine: string, terminal: string, session: string | null, change: (p: Pending[]) => Pending[]) {
-  if (!session) return;
-  const key = keyOf(machine, terminal, session);
+export function updatePending(target: ChatDraftTarget, change: (p: Pending[]) => Pending[]) {
+  if (!target.session || !target.device) return;
+  const key = chatDraftKey(target);
   const had = all.get(key) ?? NONE;
   const next = change(had);
   if (next === had || (!next.length && !had.length)) return;
@@ -31,9 +31,9 @@ export function updatePending(machine: string, terminal: string, session: string
   listeners.forEach((l) => l());
 }
 
-export function addPending(machine: string, terminal: string, session: string, entry: Omit<Pending, 'id'>) {
+export function addPending(target: ChatDraftTarget, entry: Omit<Pending, 'id'>) {
   const id = ++serial;
-  updatePending(machine, terminal, session, (current) => [...current, { id, ...entry }]);
+  updatePending(target, (current) => [...current, { id, ...entry }]);
   return id;
 }
 
@@ -90,11 +90,11 @@ export function pendingDisplayMatches(pending: Pending[], messages: Logged[], ge
   return matched;
 }
 
-export const usePending = (machine: string, terminal: string, session: string | null) =>
+export const usePending = (target: ChatDraftTarget) =>
   useSyncExternalStore(
     (l) => {
       listeners.add(l);
       return () => listeners.delete(l);
     },
-    () => pendingFor(machine, terminal, session),
+    () => pendingFor(target),
   );

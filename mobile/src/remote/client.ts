@@ -58,6 +58,7 @@ export class Remote {
   private constructor(
     private ws: WebSocket,
     private channel: Channel,
+    readonly relay: string,
   ) {
     ws.onmessage = (ev) => this.receive(new Uint8Array(ev.data as ArrayBuffer));
     ws.onclose = (ev) => this.end({ code: ev.code, reason: ev.reason });
@@ -69,21 +70,73 @@ export class Remote {
     return firstThrough(relaysOf(link).map((relay) => () => Remote.connect({ ...link, relay }, timeoutMs)));
   }
 
+  /** Races read-only setup as well as transport, then shuts down all losing connections. */
+  static async connectReady<T>(link: Link, prepare: (remote: Remote) => Promise<T>, signal: AbortSignal) {
+    const handshakes = new AbortController();
+    const pending = new Set<Remote>();
+    const cancel = () => {
+      handshakes.abort();
+      for (const remote of pending) remote.close();
+      pending.clear();
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+    if (signal.aborted) cancel();
+    try {
+      const winner = await firstThrough(relaysOf(link).map((relay) => async () => {
+        const remote = await Remote.connect({ ...link, relay }, undefined, handshakes.signal);
+        if (handshakes.signal.aborted) {
+          remote.close();
+          throw new RemoteError(tr('连接已断开'));
+        }
+        pending.add(remote);
+        const close = () => { if (pending.delete(remote)) remote.close(); };
+        try {
+          const value = await prepare(remote);
+          if (remote.ended) throw new RemoteError(tr('连接已断开'));
+          return { remote, value, close };
+        } catch (error) {
+          const ended = remote.ended;
+          close();
+          if (ended) throw new RemoteError(closeOutcome(ended.code, ended.reason).text, ended.code, ended.reason);
+          throw error;
+        }
+      }));
+      pending.delete(winner.remote);
+      return winner;
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      cancel();
+    }
+  }
+
   /** Opens the WebSocket and finishes the handshake; `hello` is the caller's first request. */
-  static connect(link: Link, timeoutMs = 10_000): Promise<Remote> {
+  static connect(link: Link, timeoutMs = 10_000, signal?: AbortSignal): Promise<Remote> {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(new RemoteError(tr('连接已断开')));
       const ws = new WebSocket(linkUrl(link));
       ws.binaryType = 'arraybuffer';
       const hs = new Handshake(link.key);
+      const stopped = () => {
+        cleanup();
+        ws.onclose = null;
+        ws.close(1000);
+        reject(new RemoteError(tr('连接已断开')));
+      };
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', stopped);
+      };
       const timer = setTimeout(() => {
+        cleanup();
         ws.close();
         reject(new RemoteError(tr('连接超时')));
       }, timeoutMs);
+      signal?.addEventListener('abort', stopped, { once: true });
       ws.onopen = () => ws.send(own(hs.first));
       ws.onmessage = (ev) => {
-        clearTimeout(timer);
+        cleanup();
         try {
-          resolve(new Remote(ws, hs.finish(new Uint8Array(ev.data as ArrayBuffer))));
+          resolve(new Remote(ws, hs.finish(new Uint8Array(ev.data as ArrayBuffer)), link.relay));
         } catch (e) {
           ws.close();
           // The machine answered with a key this phone does not share: the pairing no longer matches.
@@ -91,7 +144,7 @@ export class Remote {
         }
       };
       ws.onclose = (ev) => {
-        clearTimeout(timer);
+        cleanup();
         if (!noCloseCode(ev.code)) {
           reject(new RemoteError(closeOutcome(ev.code, ev.reason).text, ev.code, ev.reason));
           return;

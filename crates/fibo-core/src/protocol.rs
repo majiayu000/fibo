@@ -21,8 +21,11 @@ pub enum RemoteChange {
     /// Ends its open sessions now; it stays paired and may connect again.
     Kick,
     Revoke,
-    /// The authenticated phone saved the routes from this migration.
-    RelayLearned(String),
+    /// The phone confirmed after saving the new routes, on this worker's actual relay.
+    RelayLearned {
+        migration: String,
+        relay: String,
+    },
     /// Changed outside the host (`fibo remote --revoke`): show the app again.
     Refresh,
 }
@@ -37,6 +40,9 @@ pub struct RemoteStatus {
     pub keyed: bool,
     #[serde(default)]
     pub devices: Vec<RemoteDevice>,
+    /// Pairing state could not be read; the device list and migration count are unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub devices_error: Option<String>,
     /// The other relays the machine is on beside `relay`; their keys stay with the host.
     #[serde(default)]
     pub also: Vec<String>,

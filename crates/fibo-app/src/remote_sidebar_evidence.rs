@@ -404,20 +404,20 @@ pub(super) fn start(
             hold(Some(at), cx);
             ask(cx);
         };
-        handle.update(cx, |v, _, cx| v.visual_machine_space(&empty, cx)).unwrap();
+        handle.update(cx, |v, _, cx| v.visual_machine_space(0, &empty, cx)).unwrap();
         settle(13_000, cx);
         shoot("space-empty.png", cx);
         assert_eq!(column(cx).0, 0, "the empty space still lists the row");
-        handle.update(cx, |v, _, cx| v.visual_machine_space(&own, cx)).unwrap();
+        handle.update(cx, |v, _, cx| v.visual_machine_space(0, &own, cx)).unwrap();
         settle(14_000, cx);
         let on_own = shoot("space-own.png", cx);
         assert_eq!(column(cx).0, 1, "its own space lost the row");
         assert!(untouched(&on_own, &rail), "a machine's space moved something right of the column");
-        handle.update(cx, |v, _, cx| v.visual_machine_space(&own, cx)).unwrap();
+        handle.update(cx, |v, _, cx| v.visual_machine_space(0, &own, cx)).unwrap();
         settle(15_000, cx);
         assert_eq!(column(cx).0, 1, "all spaces again");
         // Going to another machine forgets it.
-        handle.update(cx, |v, _, cx| v.visual_machine_space(&empty, cx)).unwrap();
+        handle.update(cx, |v, _, cx| v.visual_machine_space(0, &empty, cx)).unwrap();
         handle.update(cx, |v, _, cx| v.visual_scope_machine(None, cx)).unwrap();
         settle(16_000, cx);
         handle.update(cx, |v, _, cx| v.visual_scope_machine(Some(0), cx)).unwrap();
@@ -500,7 +500,7 @@ pub(super) fn start(
             "made under another name, or a folder was looked up"
         );
         shoot("spaces-made.png", cx);
-        handle.update(cx, |v, _, cx| v.visual_machine_space(chosen.as_deref().unwrap(), cx)).unwrap();
+        handle.update(cx, |v, _, cx| v.visual_machine_space(0, chosen.as_deref().unwrap(), cx)).unwrap();
         handle.update(cx, |v, _, cx| v.visual_set_space_quiet("other", false, cx)).unwrap();
         wait(900).await;
         eprintln!("machine spaces PASS: chips, named, refused, cancelled, made by name");

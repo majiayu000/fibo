@@ -18,10 +18,11 @@ mock.module('react-native', () =>
 );
 let forgetFailure = false;
 const saved: any[] = [];
+let savePair = async (l: any) => { saved.push(l); };
 let persistRelays = async (link: any) => { saved.push(link); return true; };
 mock.module('../src/store/machines', () => ({
   loadMachines: async () => [],
-  saveMachine: async (l: any) => { saved.push(l); },
+  saveMachine: (l: any) => savePair(l),
   saveMachineRelays: (link: any) => persistRelays(link),
   forgetMachine: async () => { if (forgetFailure) throw new Error('Keychain delete failed'); },
   machineId: (l: any) => l.machine,
@@ -37,18 +38,23 @@ let helloOps = ['send'];
 let helloRelays: string[] | undefined;
 let helloMigration: string | undefined;
 class Fake {
+  readonly relay = 'ws://x';
   ended: any = null;
   closed = false;
   handlers: ((e: any) => void)[] = [];
   lists = 0;
   learned: string[] = [];
+  learn?: () => Promise<void>;
   approvals: Record<string, unknown>[] = [];
   dropApprovalReply = false;
   async request(op: string, fields?: Record<string, unknown>) {
     if (this.ended) throw new Error('gone');
     if (op === 'hello') return { version: protocolVersion, role: 'full', ops: helloOps, machine: { name: 'mac' }, os: 'macos', relays: helloRelays, relay_migration: helloMigration };
     if (op === 'list') { this.lists++; return { terminals: [], spaces: [] }; }
-    if (op === 'relaylearned' && typeof fields?.migration === 'string') this.learned.push(fields.migration);
+    if (op === 'relaylearned' && typeof fields?.migration === 'string') {
+      this.learned.push(fields.migration);
+      await this.learn?.();
+    }
     if (op === 'answer' && fields) {
       this.approvals.push(fields);
       if (this.dropApprovalReply) {
@@ -165,17 +171,16 @@ test('failed dials leave one timer, so a lost connection stays one', async () =>
 
 test('the old connection ending says nothing about the new one', async () => {
   const old = dials[dials.length - 1].socket!;
+  const previous = dials.length;
   const paired = hub.pair(LINK);
   await settle();
-  await answerAll(); // its handshake check
-  await answerAll(); // the connection itself
+  const confirmed = answer(previous);
   await paired;
-  await answerAll();
   old.end({ code: 1012, reason: '' });
   await settle();
   expect(hub.getMachine('m1')?.status).toBe('online');
-  expect(hub.remote('m1')).not.toBeNull();
-  // The handshake check closed itself; the old one ended on its own; one is left.
+  expect(hub.remote('m1')).toBe(confirmed as any);
+  expect(dials).toHaveLength(previous + 1);
   expect(live()).toBe(1);
 });
 
@@ -188,14 +193,29 @@ const answer = (at: number) => {
   return d.socket;
 };
 const linkFor = (machine: string, device = 'phone') => ({ ...LINK, machine, name: machine, device });
-/** Pairs, answering the probe and then the connection; gives the connection. */
+test('removing a computer discards its earlier pairing handshake', async () => {
+  const machine = 'remove-pending';
+  await paired(linkFor(machine, 'saved'));
+  const next = dials.length;
+  const replacement = hub.pair(linkFor(machine, 'pending'));
+
+  await hub.forget(machine);
+  const probe = answer(next);
+  await settle();
+  await answerAll();
+
+  expect(await replacement).toBe(false);
+  expect(probe.closed).toBe(true);
+  expect(hub.getMachine(machine)).toBeUndefined();
+  expect(saved.filter((link) => link.machine === machine).map((link) => link.device)).toEqual(['saved']);
+});
+
+/** Answers once; the confirmed connection becomes the active connection. */
 async function paired(link: any) {
   const from = dials.length;
   const done = hub.pair(link);
   await settle();
-  answer(from);
-  await settle();
-  const socket = answer(from + 1);
+  const socket = answer(from);
   await done;
   await settle();
   return socket;
@@ -225,20 +245,27 @@ test('the old connection ending after a new pairing leaves the new one', async (
   expect(hub.getMachine('m2')?.status).toBe('online');
 });
 
-test('a failed first dial after changing devices does not reuse the previous heartbeat', async () => {
+test('a pairing lost after confirmation does not reuse another device heartbeat', async () => {
   const machine = 'heartbeat-pairing';
   const now = Date.now;
   const pairThenFail = async (device: string) => {
     const from = dials.length;
-    const done = hub.pair(linkFor(machine, device));
-    await settle();
-    answer(from);
-    await settle();
-    dials[from + 1].reject(Object.assign(new Error('machine left'), { code: 1012 }));
-    await done;
-    expect(hub.getMachine(machine)?.link.device).toBe(device);
-    expect(hub.getMachine(machine)?.status).toBe('offline');
-    return hub.getMachine(machine)?.seen;
+    const save = savePair;
+    try {
+      savePair = async (value) => {
+        dials[from].socket?.end({ code: 1012, reason: 'machine left' });
+        await save(value);
+      };
+      const done = hub.pair(linkFor(machine, device));
+      await settle();
+      answer(from);
+      expect(await done).toBe(true);
+      expect(hub.getMachine(machine)?.link.device).toBe(device);
+      expect(hub.getMachine(machine)?.status).toBe('offline');
+      return hub.getMachine(machine)?.seen;
+    } finally {
+      savePair = save;
+    }
   };
   try {
     Date.now = () => 100_000;
@@ -262,20 +289,36 @@ test('pairing again mid-dial drops that dial and dials the new link', async () =
   const again = linkFor('m3', 'phone-2');
   const done = hub.pair(again);
   await settle();
-  answer(pending + 1);
-  await settle();
-  // The old dial answers late: nobody wants it. The new link's dial is already out.
+  const now = answer(pending + 1);
+  await done;
+  // The old dial answers late: nobody wants it. The confirmed new link stays in use.
   const late = answer(pending);
   await settle();
   expect(late.closed).toBe(true);
   expect(dials.at(-1)?.link).toBe(again);
-  const now = answer(dials.length - 1);
-  await done;
+  expect(dials).toHaveLength(pending + 2);
   await settle();
   expect(hub.remote('m3')).toBe(now as any);
   expect(hub.getMachine('m3')?.status).toBe('online');
 });
 
+
+test('an earlier pairing handshake cannot overwrite a newer confirmed device', async () => {
+  const id = 'pair-order';
+  const previous = dials.length;
+  const first = hub.pair(linkFor(id, 'old-device'));
+  const secondLink = linkFor(id, 'new-device');
+  const second = hub.pair(secondLink);
+  const current = answer(previous + 1);
+  expect(await second).toBe(true);
+  const superseded = answer(previous);
+  expect(await first).toBe(false);
+  expect(superseded.closed).toBe(true);
+  expect(saved.filter(link => link.machine === id)).toEqual([secondLink]);
+  expect(hub.remote(id)).toBe(current as any);
+  expect(hub.getMachine(id)?.link.device).toBe('new-device');
+  await hub.forget(id);
+});
 
 test('failed unpairing keeps the usable connection and a successful retry removes it', async () => {
   const socket = await paired(linkFor('forget-fails'));
@@ -335,11 +378,16 @@ for (const supported of [true, false]) {
   test(`a lost approval reply is retried only on a scoped host (${supported})`, async () => {
     async function connect(ops: string[]) {
       helloOps = ops;
-      dials.at(-1)?.socket?.close();
+      // A queued dial can outlive the socket installed by the hub.
+      const previous = hub.remote('m1');
+      previous?.close();
       hub.reconnect('m1');
       await answerAll();
       expect(hub.getMachine('m1')?.status).toBe('online');
-      return dials.at(-1)!.socket!;
+      const current = hub.remote('m1');
+      expect(current).toBeInstanceOf(Fake);
+      expect(current).not.toBe(previous);
+      return current as unknown as Fake;
     }
     try {
       const first = await connect(['answer', 'approvalscope']);
@@ -400,7 +448,7 @@ test('migration is confirmed only after saving for the current pairing and conne
   const storage = persistRelays;
   const awaitingSave = Promise.withResolvers<boolean>();
   let wrote: any;
-  helloRelays = ['ws://new.test'];
+  helloRelays = [LINK.relay, 'ws://new.test'];
   helloMigration = 'current-routes';
   const redial = async () => {
     dials.at(-1)!.socket!.end({ code: 1012, reason: '' });
@@ -481,3 +529,133 @@ test('a connection waits for its live cards and labels a failed refresh as synci
   expect(hub.getMachine('m1')?.status).toBe('online');
   expect(hub.getMachine('m1')?.error).toBeUndefined();
 });
+
+test('failure to save the confirmed pairing keeps the old connection and closes the candidate', async () => {
+  const id = 'pair-storage-failure';
+  const original = await paired(linkFor(id, 'current'));
+  const save = savePair;
+  try {
+    savePair = async () => { throw new Error('Pairing storage failed'); };
+    const next = dials.length;
+    const attempt = hub.pair(linkFor(id, 'attempted'));
+    const candidate = answer(next);
+    await expect(attempt).rejects.toThrow('Pairing storage failed');
+    expect(candidate.closed).toBe(true);
+    expect(original.closed).toBe(false);
+    expect(hub.remote(id)).toBe(original as any);
+    expect(hub.getMachine(id)?.link.device).toBe('current');
+  } finally {
+    savePair = save;
+    await hub.forget(id);
+  }
+});
+
+function captureHeartbeat() {
+  const original = globalThis.setInterval;
+  let last: (() => void) | undefined;
+  globalThis.setInterval = ((fn: () => void, ms: number) => {
+    if (ms === 15_000) last = fn;
+    return original(fn, ms);
+  }) as typeof setInterval;
+  return { callback: () => last!, restore: () => { globalThis.setInterval = original; } };
+}
+
+test('a live migration retries only the failed stage and stops after one success', async () => {
+  const beat = captureHeartbeat();
+  const id = 'relay-retry';
+  const storage = persistRelays;
+  const save = Promise.withResolvers<boolean>();
+  const receipt = Promise.withResolvers<void>();
+  let saves = 0;
+  helloRelays = [LINK.relay, 'ws://replacement.test'];
+  helloMigration = 'current-move';
+  persistRelays = async () => {
+    if (++saves === 1) throw new Error('temporarily cannot store the new route');
+    return save.promise;
+  };
+  try {
+    const next = dials.length;
+    const pairing = hub.pair(linkFor(id));
+    const socket = answer(next);
+    socket.learn = async () => {
+      if (socket.learned.length === 1) throw new Error('host could not write the receipt');
+      return receipt.promise;
+    };
+    await pairing;
+    expect(saves).toBe(1);
+    expect(socket.learned).toEqual([]);
+
+    const pulse = beat.callback();
+    pulse();
+    pulse();
+    await settle();
+    expect(saves).toBe(2);
+    expect(socket.learned).toEqual([]);
+    save.resolve(true);
+    await settle();
+    expect(socket.learned).toEqual(['current-move']);
+    expect(hub.getMachine(id)?.link.alts).toEqual(['ws://replacement.test']);
+
+    pulse();
+    pulse();
+    await settle();
+    expect(socket.learned).toEqual(['current-move', 'current-move']);
+    expect(saves).toBe(2);
+    receipt.resolve();
+    await settle();
+    pulse();
+    await settle();
+    expect(socket.learned).toHaveLength(2);
+    expect(hub.remote(id)).toBe(socket as any);
+    expect(hub.getMachine(id)?.status).toBe('online');
+    expect(dials).toHaveLength(next + 1);
+  } finally {
+    beat.restore();
+    helloRelays = helloMigration = undefined;
+    persistRelays = storage;
+    await hub.forget(id);
+  }
+});
+
+for (const replace of [false, true]) {
+  test(`a late saved route cannot confirm on an old connection after ${replace ? 're-pairing' : 'a new migration'}`, async () => {
+    const beat = captureHeartbeat();
+    const id = 'relay-moving';
+    const storage = persistRelays;
+    const oldSave = Promise.withResolvers<boolean>();
+    const firstRoute = ['ws://first-route.test'];
+    const secondRoute = ['ws://second-route.test'];
+    helloRelays = [LINK.relay, ...firstRoute];
+    helloMigration = 'earlier';
+    persistRelays = async (value) => value.alts[0] === firstRoute[0] ? oldSave.promise : true;
+    try {
+      const old = await paired(linkFor(id, 'original'));
+      const oldPulse = beat.callback();
+      expect(old.learned).toEqual([]);
+      helloRelays = [LINK.relay, ...secondRoute];
+      helloMigration = 'current';
+      let current: Fake;
+      if (replace) {
+        current = await paired(linkFor(id, 'replacement'));
+      } else {
+        old.end({ code: 1012, reason: 'relay settings changed' });
+        hub.reconnect(id);
+        current = answer(dials.length - 1);
+        await settle();
+      }
+      oldSave.resolve(true);
+      oldPulse();
+      beat.callback()();
+      await settle();
+      expect(old.learned).toEqual([]);
+      expect(current.learned).toEqual(['current']);
+      expect(hub.getMachine(id)?.link.alts).toEqual(secondRoute);
+      expect(hub.getMachine(id)?.link.device).toBe(replace ? 'replacement' : 'original');
+    } finally {
+      beat.restore();
+      helloRelays = helloMigration = undefined;
+      persistRelays = storage;
+      await hub.forget(id);
+    }
+  });
+}

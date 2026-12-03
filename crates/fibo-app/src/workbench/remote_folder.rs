@@ -71,6 +71,7 @@ impl Workbench {
             FieldEvent::Submit => this.submit_folder_field(cx),
             FieldEvent::Cancel => {
                 this.layout.folder_field = None;
+                this.restore_shown_focus(cx);
                 cx.notify();
             }
             FieldEvent::ClickOut => {}

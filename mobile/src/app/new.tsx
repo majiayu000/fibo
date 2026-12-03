@@ -6,11 +6,11 @@
 // The space its tab goes in is shown and sent, so it never lands somewhere unsaid; the
 // Pictures picked here go with the first message, on a computer that says it takes them.
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { confirm, oops } from '@/actions';
 import { lang, tr } from '@/i18n';
-import { NOT_YET, refresh, remote, speaksV2, supports, useHub, write } from '@/remote/hub';
+import { getMachine, refresh, remote, speaksV2, supports, useHub, write } from '@/remote/hub';
 import { getDraft, resetDraft, setDraft, useDraft } from '@/store/draft';
 import { rememberSent } from '@/store/sentPictures';
 import { Composer } from '@/ui/composer';
@@ -32,22 +32,33 @@ export default function NewTask() {
   const [note, setNote] = useState('');
   const lastLookup = useRef(0);
   const online = machines.filter((m) => m.status === 'online');
-  const m = machines.find((x) => x.id === draft.machine) ?? online[0] ?? machines[0];
-  const transcribe = m && supports(m, 'transcribe') ? (audio: string) => write(m.id, 'transcribe', { audio, lang: lang() }).then((r) => String(r?.text ?? '')) : undefined;
+  const previous = machines.find((x) => x.id === draft.machine);
+  const chosen = previous?.link.device === draft.device ? previous : undefined;
+  const m = draft.machine ? chosen : online[0] ?? machines[0];
+  const needsComputer = !m && machines.length > 0;
+  const transcribe = m && supports(m, 'transcribe') ? (audio: string) => write(m.id, 'transcribe', { audio, lang: lang() }, { device: m.link.device }).then((r) => String(r?.text ?? '')) : undefined;
   const keep = useCallback((d: { text: string }) => {
     if (d.text !== getDraft().prompt) setDraft({ prompt: d.text });
   }, []);
 
   const selectedMachine = m?.id;
+  const device = m?.link.device;
+  const resume = m ? draft.resume : undefined;
+  const resumeId = resume?.id;
   useEffect(() => {
-    if (selectedMachine && draft.machine !== selectedMachine) setDraft({ machine: selectedMachine });
-  }, [selectedMachine, draft.machine]);
+    if (selectedMachine && !draft.machine) setDraft({ machine: selectedMachine, device });
+  }, [selectedMachine, device, draft.machine]);
 
   const able = supports(m, 'open') && speaksV2(m);
   const spaces = m?.spaceList ?? [];
   const land = landing(spaces, draft.space, draft.cwd);
   // No directory picked: the space's own folder, as a new tab in that space opens there.
-  const cwd = draft.cwd || land.space?.cwd || undefined;
+  const cwd = m ? draft.cwd || land.space?.cwd || undefined : undefined;
+  const spaceId = land.space?.id;
+  const form = useMemo(() => ({ machine: selectedMachine, device, cwd: draft.cwd, space: draft.space, agent: draft.agent, resumeId }),
+    [selectedMachine, device, draft.cwd, draft.space, draft.agent, resumeId]);
+  const voice = useMemo(() => ({ form, cwd, spaceId }), [form, cwd, spaceId]);
+  const visit = useRef<{ form: typeof form } | null>(null);
   const canResume = able && !!cwd && supports(m, 'lastsession');
   // Older computers start the task without them: no button there rather than lost pictures.
   const canPicture = able && supports(m, 'openimages') && supports(m, 'image');
@@ -55,7 +66,9 @@ export default function NewTask() {
   const missing = busy
     ? ''
     : !m
-      ? tr('先在「我的」里配对一台电脑')
+      ? needsComputer
+        ? (previous ? tr('选中电脑的配对已更改，请重新选择。') : tr('选中的电脑已移除，请重新选择。'))
+        : tr('先在「我的」里配对一台电脑')
       : m.status !== 'online'
         ? tr('电脑没连上')
         : !able
@@ -70,9 +83,27 @@ export default function NewTask() {
     setNote('');
     if (getDraft().resume) setDraft({ resume: undefined });
   }, [cwd, draft.cwd, draft.agent, draft.machine, draft.space]);
-  useFocusEffect(useCallback(() => () => {
-    lastLookup.current++;
-  }, []));
+  useFocusEffect(useCallback(() => {
+    visit.current = { form };
+    return () => {
+      visit.current = null;
+      lastLookup.current++;
+    };
+  }, [form]));
+
+  function currentForm(started: typeof visit.current) {
+    if (!started || visit.current !== started || started.form !== form || !form.machine) return false;
+    const now = getDraft();
+    return now.machine === form.machine && now.device === form.device && now.cwd === form.cwd && now.space === form.space
+      && now.agent === form.agent && now.resume?.id === form.resumeId
+      && getMachine(form.machine)?.link.device === form.device;
+  }
+
+  function voiceOwner() {
+    if (!form.machine || !currentForm(visit.current)) return null;
+    const space = landing(getMachine(form.machine)?.spaceList ?? [], form.space, form.cwd).space;
+    return space?.id === voice.spaceId && (form.cwd || space?.cwd || undefined) === voice.cwd ? voice : null;
+  }
 
   /** Finds the last conversation here. One still running is not opened again: you go to it. */
   async function findLast() {
@@ -81,8 +112,9 @@ export default function NewTask() {
     const lookup = ++lastLookup.current;
     const current = () => {
       const chosen = getDraft();
-      return lookup === lastLookup.current && chosen.machine === m.id
-        && chosen.cwd === draft.cwd && chosen.agent === draft.agent && chosen.space === draft.space;
+      return lookup === lastLookup.current && chosen.machine === m.id && chosen.device === m.link.device
+        && chosen.cwd === draft.cwd && chosen.agent === draft.agent && chosen.space === draft.space
+        && getMachine(m.id)?.link.device === m.link.device;
     };
     setNote('');
     try {
@@ -102,23 +134,34 @@ export default function NewTask() {
       oops(missing || tr('先选一个目录'));
       return false;
     }
+    const started = visit.current;
+    if (!currentForm(started)) return false;
+    const promptAtStart = getDraft().prompt;
     lastLookup.current++;
     setBusy(true);
     try {
       const space = land.space?.id;
       const images: string[] = [];
-      for (const p of canPicture ? pictures : []) images.push((await write(m.id, 'image', { data: p.base64 })).path);
+      for (const p of canPicture ? pictures : []) {
+        images.push((await write(m.id, 'image', { data: p.base64 }, { device })).path);
+      }
       const where = { ...(space ? { space } : {}), ...(images.length ? { images } : {}) };
-      const ok = await write(m.id, 'open', draft.resume ? { resume: draft.resume.id, ...where, ...(prompt ? { prompt } : {}) } : { cwd: cwd, agent: draft.agent, prompt, ...where });
+      const fields = draft.resume
+        ? { resume: draft.resume.id, ...where, ...(prompt ? { prompt } : {}) }
+        : { cwd, agent: draft.agent, prompt, ...where };
+      const ok = await write(m.id, 'open', fields, { device });
       if (ok?.terminal && images.length) rememberSent(m.id, ok.terminal, draft.resume?.id ?? null, images, pictures);
+      await refresh(m.id);
+      if (!currentForm(started) || getDraft().prompt !== promptAtStart) return true;
       const ignored = ignoredPick(spaces, space, cwd, ok ?? {});
       resetDraft();
-      await refresh(m.id);
       if (ignored) oops(ignored);
       if (ok?.terminal) router.replace({ pathname: '/chat', params: { machine: m.id, terminal: ok.terminal } });
       else router.back();
       return true;
     } catch (e) {
+      // The old composer must not restore this attempt into the newly selected form.
+      if (!currentForm(started)) return true;
       oops((e as Error).message);
       return false;
     } finally {
@@ -127,15 +170,16 @@ export default function NewTask() {
   }
 
   async function addSpace(path: string) {
-    if (!m) return;
+    const started = visit.current;
+    if (!m || !currentForm(started)) return;
     const ask = addSpaceAsk(path);
-    if (!(await confirm(ask.title, ask.detail, ask.ok))) return;
+    if (!(await confirm(ask.title, ask.detail, ask.ok)) || !currentForm(started)) return;
     try {
-      const made = await write(m.id, 'addspace', { path });
+      const made = await write(m.id, 'addspace', { path }, { device });
       await refresh(m.id);
-      if (made?.id) setDraft({ space: made.id });
+      if (made?.id && currentForm(started)) setDraft({ space: made.id });
     } catch (e) {
-      oops((e as Error).message);
+      if (currentForm(started)) oops((e as Error).message);
     }
   }
 
@@ -147,7 +191,7 @@ export default function NewTask() {
           <Label>{tr('电脑')}</Label>
           <Pressable onPress={() => setPicking(!picking)} style={[s.sel, { backgroundColor: t.card, borderColor: t.line }]}>
             <View style={[s.dot, { backgroundColor: m?.status === 'online' ? t.ok : t.dim }]} />
-            <Text style={[s.selText, { color: t.text }]}>{m?.name || tr('还没有配对电脑')}</Text>
+            <Text style={[s.selText, { color: t.text }]}>{m?.name || (needsComputer ? tr('选一台电脑') : tr('还没有配对电脑'))}</Text>
             <View style={{ marginLeft: 'auto', transform: [{ rotate: picking ? '90deg' : '0deg' }] }}>
               <Icon name="right" size={14} width={2} color={t.dim} />
             </View>
@@ -157,7 +201,7 @@ export default function NewTask() {
               <Pressable
                 key={x.id}
                 onPress={() => {
-                  setDraft({ machine: x.id, cwd: undefined, about: undefined, space: undefined });
+                  setDraft({ machine: x.id, device: x.link.device, cwd: undefined, about: undefined, space: undefined, resume: undefined });
                   setPicking(false);
                 }}
                 style={[s.sel, { backgroundColor: t.bg, borderColor: x.id === m?.id ? t.focus : t.line }]}
@@ -170,6 +214,7 @@ export default function NewTask() {
         </View>
         {m && (
           <SpaceField
+            key={JSON.stringify([m.id, device])}
             spaces={spaces}
             land={land}
             cwd={draft.cwd}
@@ -185,7 +230,7 @@ export default function NewTask() {
           <Label>{tr('目录')}</Label>
           <Pressable
             disabled={!m}
-            onPress={() => m && router.push({ pathname: '/dirs', params: { machine: m.id, ...(cwd && { at: cwd }) } })}
+            onPress={() => m && router.push({ pathname: '/dirs', params: { machine: m.id, ...(cwd && { at: cwd, device: m.link.device }) } })}
             style={[s.sel, { height: 56, backgroundColor: t.card, borderColor: t.line }]}
           >
             <Icon name="folder" size={20} color={t.dim} />
@@ -193,18 +238,18 @@ export default function NewTask() {
               <Text numberOfLines={1} ellipsizeMode="head" style={{ fontFamily: mono, fontSize: 15, color: cwd ? t.text : t.dim }}>
                 {cwd ? tilde(cwd) : tr('选一个文件夹')}
               </Text>
-              {!!draft.about && <Text style={{ fontSize: 12, color: t.dim }}>{draft.about}</Text>}
+              {!!m && !!draft.about && <Text style={{ fontSize: 12, color: t.dim }}>{draft.about}</Text>}
               {!draft.cwd && !!cwd && <Text style={{ fontSize: 12, color: t.dim }}>{tr('空间「{name}」的文件夹，点这里换', { name: land.space?.name })}</Text>}
             </View>
             <Icon name="right" size={14} width={2} color={t.dim} />
           </Pressable>
         </View>
-        {!!draft.resume && (
+        {!!resume && (
           <View style={[s.resume, { backgroundColor: t.card, borderColor: t.line }]}>
             <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ fontSize: 12, color: t.dim }}>{tr('接着上次的对话 · {when}', { when: ago(draft.resume.updated) })}</Text>
+              <Text style={{ fontSize: 12, color: t.dim }}>{tr('接着上次的对话 · {when}', { when: ago(resume.updated) })}</Text>
               <Text numberOfLines={2} style={{ fontSize: 15, color: t.text }}>
-                {draft.resume.title}
+                {resume.title}
               </Text>
             </View>
             <Pressable onPress={() => setDraft({ resume: undefined })} style={[s.clear, { backgroundColor: t.well }]} accessibilityLabel={tr('不接着这段对话')}>
@@ -232,12 +277,13 @@ export default function NewTask() {
         onSend={start}
         onError={oops}
         canAttach={canPicture}
-        onResume={canResume && !draft.resume ? findLast : undefined}
-        sendsEmpty={!!draft.resume}
-        placeholder={draft.resume ? tr('接着说什么（可以不写）') : tr('要它做什么…')}
+        onResume={canResume && !resume ? findLast : undefined}
+        sendsEmpty={!!resume}
+        placeholder={resume ? tr('接着说什么（可以不写）') : tr('要它做什么…')}
         kept={{ text: draft.prompt, pictures: [] }}
         onKeep={keep}
         onTranscribe={transcribe}
+        voiceOwner={voiceOwner}
       />
     </KeyboardSafe>
   );

@@ -118,7 +118,7 @@ impl Workbench {
             if self.machine_space_of(index).is_some() {
                 self.sidebar.machine_space = None;
             }
-            self.cancel_machine_space(cx);
+            self.cancel_machine_space_for(&host, cx);
         }
         let name = machine_label(&host).to_owned();
         let rail = self.machine_layout() == Machines::Rail;

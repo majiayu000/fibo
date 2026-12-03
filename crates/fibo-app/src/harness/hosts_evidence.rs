@@ -132,7 +132,7 @@ pub(super) fn start(
             "the main area does not show the space picked"
         );
         assert!(
-            handle.update(cx, |v, _, _| v.visual_machine_chip_lit(&picked)).unwrap(),
+            handle.update(cx, |v, _, _| v.visual_machine_chip_lit(&host, &picked)).unwrap(),
             "the space picked is not lit"
         );
         // Picked again: every space is listed again and its chip goes out, while far's main
@@ -145,7 +145,7 @@ pub(super) fn start(
                 .unwrap();
             let (filter, lit) = handle
                 .update(cx, |v, _, _| {
-                    (v.visual_machine_space_filter(), v.visual_machine_chip_lit(&picked))
+                    (v.visual_machine_space_filter(), v.visual_machine_chip_lit(&host, &picked))
                 })
                 .unwrap();
             assert_eq!(filter.is_some(), again, "picking it again did not toggle the list");

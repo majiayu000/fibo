@@ -78,9 +78,13 @@ export const home: Record<string, Entry> = {
   '待办 · {n}': 'To-do · {n}',
   记一件待办: 'Add a to-do',
   没有没收尾的待办: 'No open to-dos',
+  '{name} 的待办尚未同步': 'To-dos from {name} aren’t synced',
 
   // New task
   '先在「我的」里配对一台电脑': 'Pair a computer under “Me” first',
+  选一台电脑: 'Choose computer',
+  '选中的电脑已移除，请重新选择。': 'The selected computer was removed. Choose another computer.',
+  '选中电脑的配对已更改，请重新选择。': 'The selected computer has a different pairing. Choose a computer again.',
   电脑没连上: 'Computer not connected',
   '这台电脑的 Fibo 还不能开新会话': "Fibo on this computer can't start new sessions yet",
   先选一个目录: 'Pick a folder first',

@@ -2,23 +2,44 @@ import { afterEach, expect, jest, test } from 'bun:test';
 import { addPending, pendingDisplayMatches, pendingFor, retireLogged, schedulePendingExpiry, updatePending, type Pending } from '../src/store/pending';
 
 const draft = { text: '先看测试', at: 100, after: 3, generation: 'a' } as const;
+const target = (terminal: string, session: string, device = 'first', machine = 'mac') => ({ machine, device, terminal, session });
 
 test('a bubble stays in its own conversation when the same terminal is reused', () => {
-  const first = addPending('mac', 't', 's1', { ...draft, how: 'queue' });
-  updatePending('mac', 't', 's1', (p) => p.map((x) => (x.how === 'queue' ? { ...x, now: true } : x)));
-  expect(pendingFor('other-mac', 't', 's1')).toEqual([]);
-  expect(pendingFor('mac', 't', 's2')).toEqual([]);
-  const second = addPending('mac', 't', 's2', draft);
-  const third = addPending('mac', 't', 's2', draft);
-  updatePending('mac', 't', 's2', (p) => p.filter((x) => x.id !== second));
-  expect(pendingFor('mac', 't', 's1')).toEqual([{ ...draft, id: first, how: 'queue', now: true }]);
-  expect(pendingFor('mac', 't', 's2')).toEqual([{ ...draft, id: third }]);
+  const a = target('t', 's1');
+  const b = target('t', 's2');
+  const first = addPending(a, { ...draft, how: 'queue' });
+  updatePending(a, (p) => p.map((x) => (x.how === 'queue' ? { ...x, now: true } : x)));
+  expect(pendingFor(target('t', 's1', 'first', 'other-mac'))).toEqual([]);
+  expect(pendingFor(b)).toEqual([]);
+  const second = addPending(b, draft);
+  const third = addPending(b, draft);
+  updatePending(b, (p) => p.filter((x) => x.id !== second));
+  expect(pendingFor(a)).toEqual([{ ...draft, id: first, how: 'queue', now: true }]);
+  expect(pendingFor(b)).toEqual([{ ...draft, id: third }]);
 });
 
 test('an unchanged list keeps its identity, so the screen does not redraw', () => {
-  const before = pendingFor('mac', 'quiet', 's');
-  updatePending('mac', 'quiet', 's', (p) => p.filter(() => true));
-  expect(pendingFor('mac', 'quiet', 's')).toBe(before);
+  const quiet = target('quiet', 's');
+  const before = pendingFor(quiet);
+  updatePending(quiet, (p) => p.filter(() => true));
+  expect(pendingFor(quiet)).toBe(before);
+});
+
+test('waiting bubbles and their settlement belong to the device that sent them', () => {
+  const a = target('same-pane', 'same-session');
+  const b = target('same-pane', 'same-session', 'replacement');
+  const unknown = { ...a, device: undefined };
+  const id = addPending(a, { ...draft, pictures: 1 });
+  expect(pendingFor({ ...a })).toEqual([{ ...draft, pictures: 1, id }]);
+  expect(pendingFor(b)).toEqual([]);
+  addPending(unknown, draft);
+  expect(pendingFor(unknown)).toEqual([]);
+
+  const replacement = addPending(b, { ...draft, pictures: 1 });
+  const row = { role: 'user', seq: 4, at: 100, text: `${draft.text}[Image #1]` };
+  updatePending(a, (p) => retireLogged(p, [row], 'a'));
+  expect(pendingFor(a)).toEqual([]);
+  expect(pendingFor(b)).toEqual([{ ...draft, pictures: 1, id: replacement }]);
 });
 
 test('a matching log row retires only one send and only in the matched history', () => {

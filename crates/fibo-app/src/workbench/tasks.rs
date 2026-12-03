@@ -346,15 +346,17 @@ impl Workbench {
         let field = cx.new(|cx| Field::new(t!("要做什么（回车保存，Esc 取消）"), "", cx).compact());
         let subscription = cx.subscribe(&field, |this, _, event, cx| match event {
             crate::ui::field::FieldEvent::Submit => this.save_quick_task(false, cx),
-            crate::ui::field::FieldEvent::Cancel => {
-                this.tasks.quick_task = None;
-                this.tasks.discard_quick_save();
-                cx.notify();
-            }
+            crate::ui::field::FieldEvent::Cancel => this.cancel_quick_task(cx),
             crate::ui::field::FieldEvent::ClickOut => {}
         });
         window.focus(&field.focus_handle(cx), cx);
         self.tasks.quick_task = Some((field, subscription));
+        cx.notify();
+    }
+    fn cancel_quick_task(&mut self, cx: &mut Context<Self>) {
+        self.tasks.quick_task = None;
+        self.tasks.discard_quick_save();
+        self.restore_shown_focus(cx);
         cx.notify();
     }
     /// Only the title is needed to capture; the space and Agent come from where you are.
@@ -510,11 +512,7 @@ impl Workbench {
                                 .h(px(T::ICON_HEIGHT))
                                 .px(px(T::S6))
                                 .text_size(px(T::META))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.tasks.quick_task = None;
-                                    this.tasks.discard_quick_save();
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(|this, _, _, cx| this.cancel_quick_task(cx))),
                         ),
                 ),
         )

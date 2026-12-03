@@ -5,7 +5,7 @@
 //! The setting lives in `remote-relay.json` next to the socket (0600: it may hold the
 //! relays' keys). `also` lists more relays the child stays on beside `relay`
 //! (docs/decisions/2026-11-26-two-relays.md); files from before 11-26 have none. `moving`
-//! lists replaced main relays kept on while phones move off them ([`moving`]). A child that
+//! lists replaced relays kept on while phones move off them ([`moving`]). A child that
 //! exits on its own was taken over (a newer child on this machine) or failed to start, and
 //! is not restarted until the setting changes; a relay refusing it only waits inside it; one killed by a signal it
 //! did not get from here is restarted after a pause. Pushed off its code from elsewhere,
@@ -44,11 +44,20 @@ pub struct Config {
 
 impl Config {
     pub fn advertised_relays(&self) -> Vec<String> {
-        std::iter::once(&self.relay)
-            .chain(self.also.iter().map(|a| &a.relay))
+        self.retained_relays().map(str::to_owned).collect()
+    }
+
+    fn retained_relays(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.relay.as_str())
+            .chain(self.also.iter().map(|a| a.relay.as_str()))
             .filter(|relay| self.enabled && !relay.is_empty())
-            .cloned()
-            .collect()
+    }
+
+    fn same_routes(&self, other: &Self) -> bool {
+        self.enabled == other.enabled
+            && self.relay == other.relay
+            && self.key == other.key
+            && self.also == other.also
     }
 
     /// The relays the child dials beside `relay`: `also`, then those phones move off.
@@ -99,6 +108,8 @@ struct Inner {
     generation: u64,
     child: Option<Worker>,
     live: RemoteLive,
+    /// On startup, let the current relays register before retiring the old ones.
+    finish_startup_move: bool,
 }
 
 struct Worker {
@@ -107,16 +118,34 @@ struct Worker {
 }
 
 impl Inner {
-    fn report(&mut self, worker: Option<&str>, live: RemoteLive) -> bool {
+    fn registered_relays(&self) -> Vec<&str> {
+        if self.child.is_none() {
+            return Vec::new();
+        }
+        self.live
+            .relays
+            .iter()
+            .filter(|r| {
+                r.state == RemoteState::Connected
+                    && self.config.retained_relays().any(|a| a == r.relay)
+            })
+            .map(|r| r.relay.as_str())
+            .collect()
+    }
+
+    fn report(&mut self, worker: Option<&str>, live: RemoteLive) -> Option<bool> {
         let active = self
             .child
             .as_ref()
             .is_some_and(|child| worker == Some(child.token.as_str()));
-        if self.config.enabled && active && self.live != live {
-            self.live = live;
-            return true;
+        if !self.config.enabled || !active {
+            return None;
         }
-        false
+        let changed = self.live != live;
+        if changed {
+            self.live = live;
+        }
+        Some(changed)
     }
 }
 
@@ -124,14 +153,14 @@ impl Supervisor {
     pub(crate) fn start(root: &Path, on_change: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
         let (config, live) = match load_for_update(root) {
             Ok(mut config) => {
-                // A move every phone has made ends at the next start.
-                let settled = settle(root, &mut config);
-                let needs_migration = !config.moving.is_empty() && config.migration.is_none();
+                let mut next = config.clone();
+                let settled = settle(root, &mut next, &[]).unwrap_or(false);
+                let needs_migration = !next.moving.is_empty() && next.migration.is_none();
                 if needs_migration {
-                    config.migration = Some(uuid::Uuid::new_v4().to_string());
+                    next.migration = Some(uuid::Uuid::new_v4().to_string());
                 }
-                if settled || needs_migration {
-                    let _ = save(root, &config);
+                if (settled || needs_migration) && save(root, &next).is_ok() {
+                    config = next;
                 }
                 let live = RemoteLive {
                     state: if config.enabled {
@@ -156,6 +185,7 @@ impl Supervisor {
         let s = Arc::new(Self {
             root: root.to_owned(),
             inner: Mutex::new(Inner {
+                finish_startup_move: config.enabled && !config.moving.is_empty(),
                 config,
                 generation: 0,
                 child: None,
@@ -182,7 +212,6 @@ impl Supervisor {
     ) -> io::Result<()> {
         let mut inner = self.lock();
         let mut saved = load_for_update(&self.root)?;
-        settle(&self.root, &mut saved);
         let relay = relay.trim().to_owned();
         let mut config = Config {
             enabled,
@@ -195,8 +224,18 @@ impl Supervisor {
             moving: vec![],
             migration: None,
         };
-        let paired = !crate::devices::load(&self.root.join("workbench.sock")).is_empty();
-        config.moving = moving::after_save(&saved, &config, crate::devices::now(), paired);
+        // A live report is for the worker's exact settings, including registration keys.
+        let registered = if saved == inner.config && saved.same_routes(&config) {
+            inner.registered_relays()
+        } else {
+            Vec::new()
+        };
+        let _ = settle(&self.root, &mut saved, &registered);
+        let now = crate::devices::now();
+        config.moving = moving::after_save(&saved, &config, now, || {
+            let devices = crate::devices::load_for_update(&self.socket())?;
+            Ok(devices.iter().any(|d| !d.pairing_expired(now)))
+        })?;
         if !config.moving.is_empty() {
             if saved.advertised_relays() == config.advertised_relays() {
                 config.migration = saved.migration;
@@ -213,7 +252,15 @@ impl Supervisor {
             }
         }
         save(&self.root, &config)?;
+        self.restart(&mut inner, config);
+        drop(inner);
+        (self.on_change)();
+        Ok(())
+    }
+
+    fn restart(&self, inner: &mut Inner, config: Config) {
         inner.config = config;
+        inner.finish_startup_move = false;
         inner.generation += 1;
         inner.live = RemoteLive {
             state: if inner.config.enabled {
@@ -226,17 +273,34 @@ impl Supervisor {
         if let Some(child) = inner.child.take() {
             let _ = fibo_platform::process::terminate(child.pid as i32);
         }
-        drop(inner);
         self.changed.notify_all();
-        (self.on_change)();
-        Ok(())
     }
 
     /// A report from the running child; ignored once the setting moved on.
     pub(crate) fn report(&self, worker: Option<&str>, live: RemoteLive) {
         let mut inner = self.lock();
-        if inner.report(worker, live) {
-            drop(inner);
+        let Some(mut changed) = inner.report(worker, live) else {
+            return;
+        };
+        let registered = inner.finish_startup_move.then(|| inner.registered_relays());
+        if let Some(registered) = registered.filter(|routes| !routes.is_empty()) {
+            let found = load_for_update(&self.root)
+                .ok()
+                .filter(|saved| saved == &inner.config);
+            if let Some(mut saved) = found {
+                match settle(&self.root, &mut saved, &registered) {
+                    Ok(false) => inner.finish_startup_move = false,
+                    Ok(true) if save(&self.root, &saved).is_ok() => {
+                        self.restart(&mut inner, saved);
+                        changed = true;
+                    }
+                    // Keep the startup check pending after a storage error.
+                    _ => {}
+                }
+            }
+        }
+        drop(inner);
+        if changed {
             (self.on_change)();
         }
     }
@@ -245,7 +309,10 @@ impl Supervisor {
         let inner = self.lock();
         let socket = self.root.join("workbench.sock");
         let seen = crate::devices::last_seen(&socket);
-        let devices = crate::devices::load(&socket);
+        let (devices, devices_error) = match crate::devices::load_for_update(&socket) {
+            Ok(devices) => (devices, None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
         RemoteStatus {
             enabled: inner.config.enabled,
             relay: inner.config.relay.clone(),
@@ -255,11 +322,17 @@ impl Supervisor {
             // The newest move waits for every phone the earlier ones wait for, and more.
             moving: inner.config.moving.last().map(|m| m.relay.clone()),
             moving_left: inner.config.moving.last().map_or(0, |m| {
-                moving::left(m, &devices, inner.config.migration.as_deref())
+                moving::left(
+                    m,
+                    &devices,
+                    inner.config.migration.as_deref(),
+                    &inner.registered_relays(),
+                )
             }),
             moving_earlier: (inner.config.moving.iter().rev().skip(1))
                 .map(|m| m.relay.clone())
                 .collect(),
+            devices_error,
             devices: devices
                 .into_iter()
                 .map(|d| fibo_core::protocol::RemoteDevice {
@@ -281,12 +354,22 @@ impl Supervisor {
         }
     }
 
-    pub(crate) fn relay_learned(&self, device: &str, migration: &str) -> io::Result<bool> {
+    pub(crate) fn relay_learned(
+        &self,
+        device: &str,
+        migration: &str,
+        relay: &str,
+    ) -> io::Result<bool> {
         let inner = self.lock();
         if !inner.config.enabled || inner.config.migration.as_deref() != Some(migration) {
             return Err(io::Error::other("relay migration changed"));
         }
-        crate::devices::relay_learned(&self.socket(), device, migration)
+        if !inner.config.retained_relays().any(|r| r == relay) {
+            return Err(io::Error::other(
+                "relay migration requires a retained route",
+            ));
+        }
+        crate::devices::relay_learned(&self.socket(), device, migration, relay)
     }
 
     pub(crate) fn socket(&self) -> PathBuf {
@@ -451,24 +534,22 @@ impl Drop for Supervisor {
     }
 }
 
-/// Drops each move after all its devices have confirmed or been unpaired.
-fn settle(root: &Path, config: &mut Config) -> bool {
+/// Drops moves only once each eligible device has proven a currently registered route.
+fn settle(root: &Path, config: &mut Config, registered: &[&str]) -> io::Result<bool> {
     if config.moving.is_empty() {
-        return false;
+        return Ok(false);
     }
     let socket = root.join("workbench.sock");
-    let Ok(devices) = crate::devices::load_for_update(&socket) else {
-        return false;
-    };
+    let devices = crate::devices::load_for_update(&socket)?;
     let before = config.moving.len();
     let migration = config.migration.as_deref();
     config
         .moving
-        .retain(|m| moving::left(m, &devices, migration) > 0);
+        .retain(|m| moving::left(m, &devices, migration, registered) > 0);
     if config.moving.is_empty() {
         config.migration = None;
     }
-    config.moving.len() < before
+    Ok(config.moving.len() < before)
 }
 
 #[cfg(test)]
@@ -497,6 +578,7 @@ mod report_tests {
                 ..Default::default()
             },
             generation: 2,
+            finish_startup_move: false,
             child: Some(Worker {
                 pid: 123,
                 token: "active-c".to_owned(),
@@ -506,15 +588,23 @@ mod report_tests {
                 ..Default::default()
             },
         };
-        assert!(
-            !inner.report(Some("old-a-plus-c"), live(&["wss://c", "wss://a"])),
+        assert_eq!(
+            inner.report(Some("old-a-plus-c"), live(&["wss://c", "wss://a"])),
+            None,
             "previous configuration replaced Connecting with {:?}",
             inner.live
         );
-        assert!(!inner.report(Some("replaced-c"), live(&["wss://c"])));
-        assert!(!inner.report(None, live(&["wss://c"])));
+        assert_eq!(inner.report(Some("replaced-c"), live(&["wss://c"])), None);
+        assert_eq!(inner.report(None, live(&["wss://c"])), None);
         assert_eq!(inner.live.state, RemoteState::Connecting);
-        assert!(inner.report(Some("active-c"), live(&["wss://c"])));
+        assert_eq!(
+            inner.report(Some("active-c"), live(&["wss://c"])),
+            Some(true)
+        );
+        assert_eq!(
+            inner.report(Some("active-c"), live(&["wss://c"])),
+            Some(false)
+        );
         assert_eq!(inner.live, live(&["wss://c"]));
     }
 }

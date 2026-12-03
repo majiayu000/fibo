@@ -275,6 +275,7 @@ mod tests {
             Serve::Phone(Access {
                 role: fibo_remote::role::Role::Full,
                 device: None,
+                relay: None,
                 log: None,
                 observer: None,
             }),

@@ -90,3 +90,22 @@ fn saving_after_an_external_repair_keeps_the_recovered_keys() {
     assert!(status.keyed);
     assert_eq!(status.live.state, RemoteState::Off);
 }
+
+#[test]
+fn an_unreadable_pairing_table_is_reported_and_clears_after_recovery() {
+    let root = scratch("unreadable-pairings");
+    let file = root.join("remote-devices.json");
+    std::fs::write(&file, b"{not a device list").unwrap();
+
+    let remote = Supervisor::start(&root, || {});
+    let unreadable = remote.status();
+    assert_eq!(unreadable.live.state, RemoteState::Off);
+    let error = unreadable.devices_error.expect("pairing status is unknown");
+    assert!(error.contains("remote-devices.json"), "{error}");
+
+    std::fs::write(&file, b"[]").unwrap();
+    let valid = remote.status();
+    assert!(valid.devices_error.is_none());
+    assert!(valid.devices.is_empty());
+    assert_eq!(valid.live.state, RemoteState::Off);
+}

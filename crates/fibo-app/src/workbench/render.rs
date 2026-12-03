@@ -18,6 +18,10 @@ pub(super) use tabs::hidden_tabs;
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Settings can change another connection while a hosted workbench is in front.
+        if std::mem::take(&mut self.hosts.reach_again) {
+            self.reach_hosts(window, cx);
+        }
         // Another machine's spaces picked: its own workbench beside this window's sidebar.
         if let Some(view) = self.hosted_view() {
             return self.hosted_frame(view, window, cx);
@@ -38,6 +42,10 @@ impl Render for Workbench {
         } else {
             None
         };
+        let empty_workspace = page.is_none()
+            && self.tasks.form.is_none()
+            && self.nav.task_detail.is_none()
+            && self.layout.panes.is_empty();
         if self.nav.pending_focus
             && page.is_some()
             // Nothing arriving through here takes the keyboard from the card being written.
@@ -65,11 +73,16 @@ impl Render for Workbench {
                 .and_then(|id| self.layout.panes.get(id))
             {
                 window.focus(&pane.focus_handle(cx), cx);
+            } else if empty_workspace && self.peek.is_none() && !self.search.is_open() {
+                // The board's handle now puts the keyboard on the empty workbench.
+                window.focus(&self.overview.focus, cx);
             }
             self.nav.pending_focus = false;
         }
         let terminal_style = crate::ui::style::current(cx) == crate::ui::style::Style::Terminal;
-        let mut root = Self::window_root(cx);
+        let mut root = Self::window_root(cx).when(empty_workspace, |root| {
+            root.track_focus(&self.overview.focus)
+        });
         let space_name = self
             .workspace
             .spaces
@@ -218,13 +231,8 @@ impl Render for Workbench {
         });
         // Phones are reached from the sidebar's foot (连接手机); once one is paired its
         // button stays up here too, showing who is online.
-        if !collapsed {
-            tail.extend(
-                self.phones_button(cx)
-                    .filter(|_| !self.store.recognition().remote.devices.is_empty())
-                    .map(|b| b.into_any_element()),
-            );
-        } else {
+        let remote = &self.store.recognition().remote;
+        if collapsed || !remote.devices.is_empty() || remote.devices_error.is_some() {
             tail.extend(self.phones_button(cx).map(|b| b.into_any_element()));
         }
         let sidebar = self.cached_sidebar(window, cx);

@@ -63,6 +63,8 @@ pub(crate) struct Access {
     pub(crate) role: Role,
     /// `(id, name)` of a paired device.
     pub(crate) device: Option<(String, String)>,
+    /// The configured relay on which the worker admitted this phone.
+    pub(crate) relay: Option<String>,
     /// Where acting ops are logged.
     pub(crate) log: Option<PathBuf>,
     /// Told what the client watches and does, for the app to show who is on.
@@ -82,6 +84,7 @@ impl Access {
         Self {
             role: Role::Full,
             device: None,
+            relay: None,
             log: None,
             observer: None,
         }
@@ -280,8 +283,9 @@ pub fn serve(
             }
             "relaylearned" => {
                 let learned = request["migration"].as_str();
-                let (Some((device, _)), Some(migration)) = (
+                let (Some((device, _)), Some(relay), Some(migration)) = (
                     &access.device,
+                    &access.relay,
                     relay_migration.as_deref().filter(|m| Some(*m) == learned),
                 ) else {
                     fail("no matching relay migration in this session".into());
@@ -291,7 +295,10 @@ pub fn serve(
                     socket,
                     &Request::RemoteDevice {
                         device: device.clone(),
-                        change: RemoteChange::RelayLearned(migration.to_owned()),
+                        change: RemoteChange::RelayLearned {
+                            migration: migration.to_owned(),
+                            relay: relay.clone(),
+                        },
                     },
                 ) {
                     Ok(_) => {

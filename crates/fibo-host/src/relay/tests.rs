@@ -42,6 +42,55 @@ fn each_reason_a_session_ends_has_its_own_close_code() {
     assert_eq!(codes, [4401, 4410, 4411]);
 }
 
+#[test]
+fn ready_routes_exclude_staged_revocations_until_the_device_table_removes_them() {
+    let root = std::env::temp_dir().join(format!("kl-relay-pairing-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let socket = root.join("workbench.sock");
+    let (device, _) = devices::add(&socket, "phone", Role::Full).unwrap();
+    let route = device.route_hash().unwrap();
+    let revoked = socket.with_file_name("remote-routes-revoked");
+    let history: Vec<_> = (0..wire::MAX_ROUTES).map(|n| format!("{n:064x}")).collect();
+    let mut prepared = history.clone();
+    prepared.push(route.clone());
+    std::fs::write(&revoked, prepared.join("\n")).unwrap();
+
+    let mut paired = Paired::default();
+    assert_eq!(
+        relay_routes(&socket, paired.load(&socket).unwrap()),
+        (vec![route], history)
+    );
+    devices::remove(&socket, &device.id).unwrap();
+    assert_eq!(
+        relay_routes(&socket, paired.load(&socket).unwrap()),
+        (vec![], prepared[1..].to_vec())
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn an_unreadable_pairing_table_does_not_replace_the_valid_snapshot() {
+    let root = std::env::temp_dir().join(format!("kl-relay-pairing-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let socket = root.join("workbench.sock");
+    let (device, _) = devices::add(&socket, "phone", Role::Full).unwrap();
+    let file = socket.with_file_name("remote-devices.json");
+    let before = std::fs::read(&file).unwrap();
+    let mut paired = Paired::default();
+    assert_eq!(paired.load(&socket).unwrap()[0].id, device.id);
+    let previous_stamp = paired.stamp;
+
+    std::fs::write(&file, b"[{").unwrap();
+    assert!(paired.load(&socket).is_err());
+    assert_eq!(paired.stamp, previous_stamp);
+    assert_eq!(paired.devices[0].id, device.id);
+
+    std::fs::write(&file, before).unwrap();
+    devices::remove(&socket, &device.id).unwrap();
+    assert!(paired.load(&socket).unwrap().is_empty());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// Run the real connection loop against a relay which registers and then sends nothing.
 /// Advancing the clock keeps the device recheck tick active without a 75-second test.
 #[tokio::test]

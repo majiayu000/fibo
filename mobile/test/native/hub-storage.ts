@@ -143,7 +143,6 @@ async function snapshotOwnership() {
     }
   }
   const first = new SnapshotSocket(Promise.resolve(list('old phone card')));
-  const probe = new Socket(LINK.alts![0]);
   const pending = Promise.withResolvers<ReturnType<typeof list>>();
   const paired = new SnapshotSocket(pending.promise);
   const confirmed = new SnapshotSocket(Promise.resolve(list('new phone card')));
@@ -155,7 +154,7 @@ async function snapshotOwnership() {
   try {
     // The production shelf owns this real JSON file; only its Expo File API is adapted on this machine.
     await machines.saveMachine(LINK);
-    const sockets = [first, probe, paired];
+    const sockets = [first, paired];
     hub.stage(await machines.loadMachines(), async () => {
       const r = sockets.shift();
       assert.ok(r, 'unexpected extra dial');
@@ -169,6 +168,7 @@ async function snapshotOwnership() {
     const replacing = hub.pair(replacement);
     await eventually(() => hub.getMachine(LINK.machine)?.status === 'syncing' && hub.getMachine(LINK.machine)?.link.device === replacement.device);
     assert.deepEqual(shown(), [], 're-pairing clears the warm card shelf');
+    assert.equal(hub.remote(LINK.machine), paired as unknown as Remote, 'the validated socket is kept while its first snapshot is pending');
     paired.close();
     const dialAfterRestart = Promise.withResolvers<Remote>();
     await startCold(dialAfterRestart.promise);
@@ -205,7 +205,6 @@ async function snapshotOwnership() {
   } finally {
     pending.resolve(list('superseded connection'));
     first.close();
-    probe.close();
     paired.close();
     confirmed.close();
     hub.stage([], async () => { throw new Error('fixture finished'); });

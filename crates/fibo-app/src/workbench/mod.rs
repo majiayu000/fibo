@@ -380,7 +380,7 @@ impl Workbench {
                     .update(cx, |this, cx| {
                         let crate::connection::StatusLink::Status { instance, status } = link
                         else {
-                            this.store.take_link(link);
+                            this.store.take_link(link, this.workspace.revision);
                             // Once the outage is long enough for its strip, show it and
                             // start a host if none answers.
                             cx.spawn(async move |this, cx| {
@@ -702,7 +702,7 @@ impl Workbench {
                 cx.notify();
             });
         }
-        self.store.set_recognition(status);
+        self.store.set_recognition(status, self.workspace.revision);
         if self.store.follow(revision, self.workspace.revision) {
             self.sync(cx);
         }

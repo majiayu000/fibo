@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { oops } from '@/actions';
 import { tr } from '@/i18n';
-import { NOT_YET, refresh, remote, supports, useHub, write } from '@/remote/hub';
+import { type Machine, getMachine, NOT_YET, refresh, remote, supports, useHub, write } from '@/remote/hub';
 import { setDraft, useDraft } from '@/store/draft';
 import { Icon } from '@/ui/icons';
 import { Label, Nav, Notice, Wide, mono, noOutline, useBottom } from '@/ui/kit';
@@ -50,16 +50,22 @@ function Mark({ text, query, t }: { text: string; query: string; t: Theme }) {
 }
 
 export default function Dirs() {
+  const { machine, at, device: openedWith } = useLocalSearchParams<{ machine: string; at?: string; device?: string }>();
+  const m = useHub().machines.find((x) => x.id === machine);
+  const device = m?.link.device;
+  // A path supplied by the new-session form belongs to the pairing that opened the picker.
+  const startAt = device && device === openedWith ? at : undefined;
+  return <DirectoryPicker key={JSON.stringify([machine, device, startAt])} machine={machine} at={startAt} m={m} />;
+}
+
+function DirectoryPicker({ machine, at, m }: { machine: string; at?: string; m?: Machine }) {
   const t = useTheme();
   const bottom = useBottom();
-  // `at`: the directory already chosen, so the picker opens there rather than at ~ again.
-  const { machine, at } = useLocalSearchParams<{ machine: string; at?: string }>();
-  const { machines } = useHub();
   const draft = useDraft();
-  const m = machines.find((x) => x.id === machine);
+  const device = m?.link.device;
   const online = m?.status === 'online';
   const can = supports(m, 'dirs');
-  const [path, setPath] = useState<string | undefined>(at || undefined);
+  const [location, setLocation] = useState<{ path?: string }>({ path: at || undefined });
   const [list, setList] = useState<Listing | null>(null);
   const hasListed = useRef(false);
   const [query, setQuery] = useState('');
@@ -72,18 +78,30 @@ export default function Dirs() {
   // Counting changes in a big tree can take the machine about three seconds.
   const [busy, setBusy] = useState(false);
   const typedPath = /^[~/]/.test(query.trim());
-  const visit = useRef<{ machine: string; at?: string } | null>(null);
+  const visit = useRef<symbol | null>(null);
   // A folder may be created after this picker has been left. Only its own visit
   // can select that folder in the new-session draft and navigate back.
   useFocusEffect(useCallback(() => {
-    visit.current = { machine, at };
+    visit.current = Symbol();
     return () => { visit.current = null; };
-  }, [machine, at]));
+  }, []));
+
+  function current(active: typeof visit.current) {
+    return !!active && visit.current === active && !!device && getMachine(machine)?.link.device === device;
+  }
+
+  function browseTo(path?: string) {
+    setPicked(null);
+    // Clicking the same directory after a read failure is another attempt.
+    setLocation((last) => last.path === path && !error ? last : { path });
+    setError('');
+  }
 
   useEffect(() => {
     const r = online && can ? remote(machine) : null;
     if (!r) return;
     let live = true;
+    const { path } = location;
     setBusy(true);
     r.request('dirs', path ? { path } : {})
       .then((l: Listing) => {
@@ -95,14 +113,14 @@ export default function Dirs() {
       .catch((e) => {
         if (!live) return;
         // The directory it opened at is gone: home, not a screen with nowhere to go.
-        if (path && path === at && !hasListed.current) setPath(undefined);
+        if (path && path === at && !hasListed.current) setLocation({});
         else setError((e as Error).message);
       })
       .finally(() => live && setBusy(false));
     return () => {
       live = false;
     };
-  }, [online, can, machine, path, at]);
+  }, [online, can, machine, location, at]);
 
   // Searching by name, a moment after typing stops.
   useEffect(() => {
@@ -128,19 +146,26 @@ export default function Dirs() {
   }, [query, typedPath, online, can, machine]);
 
   function choose(cwd: string, d?: Dir | null) {
+    if (!current(visit.current)) return;
     const space = m?.spaceDirs?.[cwd];
     const known = [d && about(d), space && tr('空间 {name}', { name: space })].filter(Boolean).join(' · ');
-    setDraft({ machine, cwd, about: known || undefined, space: pickDir(m?.spaceList ?? [], draft.space, cwd) });
+    const sameTarget = draft.machine === machine && draft.device === device;
+    setDraft({ machine, device, cwd, about: known || undefined,
+      space: pickDir(m?.spaceList ?? [], sameTarget ? draft.space : undefined, cwd),
+      resume: sameTarget ? draft.resume : undefined,
+    });
     router.back();
   }
 
   async function makeSpace(path: string) {
+    const active = visit.current;
+    if (!current(active)) return;
     setAdding(true);
     try {
-      await write(machine, 'addspace', { path });
-      await refresh(machine);
+      await write(machine, 'addspace', { path }, { device });
+      if (getMachine(machine)?.link.device === device) await refresh(machine);
     } catch (e) {
-      oops((e as Error).message);
+      if (current(active)) oops((e as Error).message);
     } finally {
       setAdding(false);
     }
@@ -148,14 +173,14 @@ export default function Dirs() {
 
   async function mkdir(name: string) {
     const active = visit.current;
-    if (!active) return;
+    if (!current(active)) return;
     const base = list?.path ?? '';
     const target = name.startsWith('/') || name.startsWith('~') ? name : `${base.replace(/\/$/, '')}/${name}`;
     try {
-      const ok = await write(active.machine, 'mkdir', { path: target });
-      if (visit.current === active) choose(ok?.path ?? target);
+      const ok = await write(machine, 'mkdir', { path: target }, { device });
+      if (current(active)) choose(ok?.path ?? target);
     } catch (e) {
-      if (visit.current === active) oops((e as Error).message);
+      if (current(active)) oops((e as Error).message);
     }
   }
 
@@ -186,7 +211,7 @@ export default function Dirs() {
         <>
           <ScrollView contentContainerStyle={{ paddingHorizontal: 18, gap: 12, paddingBottom: 16 }} keyboardShouldPersistTaps="handled">
             {!query && list && (
-              <PathBar crumbs={crumbs} onGo={setPath} />
+              <PathBar crumbs={crumbs} onGo={browseTo} />
             )}
             <View style={[s.search, { backgroundColor: t.card, borderColor: query ? t.focus : t.line }]}>
               <Icon name="search" size={16} width={2} color={t.dim} />
@@ -206,12 +231,15 @@ export default function Dirs() {
               )}
             </View>
             {!!error && <Notice tone="danger" text={error} />}
+            {!query && !list && !!error && (
+              <Wide kind="grey" label={tr('重试')} onPress={() => browseTo(location.path)} />
+            )}
             {!query && recent.length > 0 && (
               <>
                 <Label>{tr('最近用过')}</Label>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                   {recent.map((p) => (
-                    <Pressable key={p} onPress={() => setPath(p)} style={[s.chip, { borderColor: t.line }]}>
+                    <Pressable key={p} onPress={() => browseTo(p)} style={[s.chip, { borderColor: t.line }]}>
                       <Text style={{ color: t.text, fontSize: 14 }}>{p.split('/').filter(Boolean).pop()}</Text>
                     </Pressable>
                   ))}
@@ -256,7 +284,7 @@ export default function Dirs() {
                             </View>
                           )}
                         </Pressable>
-                        <Pressable onPress={() => setPath(d.path)} style={[s.enter, { borderColor: t.sep }]} accessibilityLabel={tr('打开 {name}', { name: d.name })}>
+                        <Pressable onPress={() => browseTo(d.path)} style={[s.enter, { borderColor: t.sep }]} accessibilityLabel={tr('打开 {name}', { name: d.name })}>
                           <Icon name="right" size={14} width={2} color={t.dim} />
                         </Pressable>
                       </View>

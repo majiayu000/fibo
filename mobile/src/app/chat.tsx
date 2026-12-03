@@ -57,15 +57,18 @@ const pendingText = (p: Pending) => (p.pictures ? `${tr('[{n} 张图片]', { n: 
 
 type Line = { kind: 'msg'; m: Message } | { kind: 'pending'; p: Pending; awaitingLog: boolean } | { kind: 'unsent'; item: Unsent } | { kind: 'live'; p: LiveProps };
 
+/** Without a card while offline, the terminal's own last saved conversation can still be shown. */
+function conversation(card: Card | undefined, machine: Machine | undefined) {
+  return card || machine?.status === 'online' ? card?.session ?? null : undefined;
+}
+
 export default function Chat() {
   const { machine, terminal } = useLocalSearchParams<{ machine: string; terminal: string }>();
   const { machines } = useHub();
   const m = machines.find((x) => x.id === machine);
   const device = m?.link.device;
   const card = m?.cards.find((c) => c.id === terminal);
-  // A known shell or closed terminal has no conversation. Without a card while
-  // offline, the terminal's own last saved conversation can still be shown.
-  const cardSession = card || m?.status === 'online' ? card?.session ?? null : undefined;
+  const cardSession = conversation(card, m);
   return <ChatDetail key={JSON.stringify({ machine, terminal, device, cardSession })} {...{ machine, terminal, device, machines, m, card, cardSession }} />;
 }
 
@@ -113,18 +116,19 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const draftSession = sendTarget(session, online, card?.session);
+  const draftTarget = useMemo(() => ({ machine, device, terminal, session: draftSession }), [machine, device, terminal, draftSession]);
   const outbox = useMemo(
     () => unsentItems.filter((u) => u.machine === machine && u.terminal === terminal && u.session === draftSession),
     [unsentItems, machine, terminal, draftSession],
   );
-  const pending = usePending(machine, terminal, draftSession);
+  const pending = usePending(draftTarget);
   const setPending = useCallback(
-    (change: (p: Pending[]) => Pending[]) => updatePending(machine, terminal, draftSession, change),
-    [machine, terminal, draftSession],
+    (change: (p: Pending[]) => Pending[]) => updatePending(draftTarget, change),
+    [draftTarget],
   );
   const displayedSession = session && card?.session === session && !fromCache ? session : null;
   const displayedTurn = card?.turn ?? '';
-  const activeKey = chatDraftKey(machine, terminal, draftSession);
+  const activeKey = chatDraftKey(draftTarget);
   const noticeScope = useMemo(() => ({ key: activeKey }), [activeKey]);
   const activeNotice = useRef<{ scope: typeof noticeScope; turnStamp: string } | null>(null);
   useLayoutEffect(() => {
@@ -403,16 +407,16 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         return false;
       }
     }
-    const sending = addPending(machine, terminal, to, {
+    const sending = addPending(draftTarget, {
       text, at: Date.now() / 1000, queued: working, pictures: pictures.length, how,
       after: last.current, generation: generation.current,
     });
     try {
       const images: string[] = [];
-      for (const p of pictures) images.push((await write(machine, 'image', { terminal, data: p.base64 })).path);
+      for (const p of pictures) images.push((await write(machine, 'image', { terminal, data: p.base64 }, { device })).path);
       // A line separate from the pictures: each CLI shows them as [Image #1] right before it.
       const words = images.length && text ? ` ${text}` : text;
-      await write(machine, 'send', { terminal, session: to, text: words, enter: true, ...(images.length ? { images } : {}), ...(how ? { how } : {}) });
+      await write(machine, 'send', { terminal, session: to, text: words, enter: true, ...(images.length ? { images } : {}), ...(how ? { how } : {}) }, { device });
       rememberSent(machine, terminal, to, images, pictures);
       showActionNotice('');
       return true;
@@ -683,7 +687,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         <Composer
           // Its own box per conversation: a link to another one must not bring these words along.
           key={activeKey}
-          draftTarget={{ machine, terminal, session: draftSession }}
+          draftTarget={device ? draftTarget : undefined}
           agent={agent}
           model={card?.model}
           permission={card?.permission}
@@ -695,7 +699,13 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           suggestion={suggestion}
           onSend={send}
           canAttach={supports(m, 'image')}
-          onTranscribe={online && supports(m, 'transcribe') ? (audio) => write(machine, 'transcribe', { audio, lang: lang() }).then((r) => String(r?.text ?? '')) : undefined}
+          voiceOwner={() => {
+            const current = getMachine(machine);
+            if (!device || current?.link.device !== device) return null;
+            const liveCard = current.cards.find((c) => c.id === terminal);
+            return conversation(liveCard, current) === cardSession ? noticeScope : null;
+          }}
+          onTranscribe={online && supports(m, 'transcribe') ? (audio) => write(machine, 'transcribe', { audio, lang: lang() }, { device }).then((r) => String(r?.text ?? '')) : undefined}
           canSteer={supports(m, 'steer') && steerable(card?.controls)}
           onError={showActionNotice}
           onStop={() => stop()}

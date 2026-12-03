@@ -373,7 +373,7 @@ impl Workbench {
             if c == Column::Running && !list.is_empty() {
                 self.tick_turn(cx);
             }
-            let mut ids: Vec<_> = self.mixed_ids(c, &list, &remote);
+            let (mut ids, active) = self.mixed_ids(c, &list, &remote);
             if c == Column::Done {
                 let mut done: Vec<&Task> = (self.workspace.tasks.iter().rev())
                     .filter(|t| {
@@ -392,9 +392,13 @@ impl Workbench {
             // Only this column's own sessions are read, on frames that already draw them.
             let reviewable =
                 c == Column::Needs && (list.iter()).any(|s| self.session_reviewable(s));
+            let count = match c {
+                Column::Running | Column::Needs => active,
+                _ => ids.len(),
+            };
             let column = self.column(
                 c,
-                ids.len(),
+                count,
                 self.card_list(c, ids, cx),
                 reviewable,
                 window.is_window_active(),

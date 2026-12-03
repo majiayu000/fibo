@@ -83,7 +83,9 @@ impl SettingsView {
                 } else if r.moving.as_deref() == Some(&x.relay)
                     || r.moving_earlier.contains(&x.relay)
                 {
-                    let note = if r.moving_left > 0 {
+                    let note = if r.devices_error.is_some() {
+                        t!("{relay}：暂时无法核对设备是否已确认", relay = x.relay)
+                    } else if r.moving_left > 0 {
                         t!(
                             "{relay}：还有 {n} 台设备未确认新地址，旧地址继续可用",
                             relay = x.relay,
@@ -214,7 +216,9 @@ impl SettingsView {
                         false,
                         t!("改过的地址或密钥"),
                         if moving {
-                            t!("保存后后台按新设置重新连接。旧地址保留到设备确认新地址")
+                            t!(
+                                "保存后会重新连接，迁移期间旧中继仍可用。已配对的手机下次连上时会自动更新地址。通过旧中继配对的电脑须用新中继重新配对，连通后再撤销旧配对。"
+                            )
                         } else {
                             t!("保存后后台按新的设置重新连接")
                         },
@@ -243,18 +247,24 @@ impl SettingsView {
             );
             link.extend(self.relay_rows());
         }
-        let mut phones = Vec::new();
+        let mut devices = Vec::new();
         if self.shows(Page::Phones, t!("操作记录"), cx) {
-            phones.push(
+            devices.push(
                 self.row(
                     true,
-                    t!("配对的手机"),
-                    t!("在标题栏的手机按钮里配对、断开、改权限或取消配对"),
-                    label(t!("{len} 台", len = r.devices.len())),
+                    t!("已配对设备"),
+                    r.devices_error
+                        .as_deref()
+                        .unwrap_or_else(|| t!("在标题栏的手机按钮里配对手机或管理已配对设备")),
+                    label(if r.devices_error.is_some() {
+                        t!("配对状态未知").into()
+                    } else {
+                        t!("{len} 台设备", len = r.devices.len())
+                    }),
                 )
                 .into_any_element(),
             );
-            phones.push(self.path_row(
+            devices.push(self.path_row(
                 false,
                 t!("操作记录"),
                 self.runtime.as_ref().map(|r| r.join("remote-log.jsonl")),
@@ -268,7 +278,7 @@ impl SettingsView {
         };
         self.cards(vec![
             (t!("连接"), link),
-            (t!("手机"), phones),
+            (t!("远程设备"), devices),
             (t!("其他电脑"), machines),
         ])
     }

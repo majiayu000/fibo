@@ -46,6 +46,17 @@ fn socket_of(root: &std::path::Path) -> std::path::PathBuf {
     root.join("workbench.sock")
 }
 
+/// The link state shown by the owning window for an embedded workbench.
+pub(super) fn embedded_link(store: &Store) -> Link {
+    match store.cut_off_reason() {
+        Some(why) if store.cut_off() => Link::Offline(why.to_owned()),
+        _ if store.workspace_instance().is_none() || store.reconnecting_workspace() => {
+            Link::Connecting
+        }
+        _ => Link::Online,
+    }
+}
+
 /// Where another machine's workbench opens at.
 #[derive(Clone)]
 pub(super) enum Go {
@@ -79,6 +90,17 @@ impl Workbench {
         (self.hosts.views.iter())
             .find(|(h, _)| h == host)
             .map(|(_, v)| v.clone())
+    }
+    /// Restore focus after a window layer closes over the currently shown workbench.
+    pub(super) fn restore_shown_focus(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.hosted_view() {
+            view.update(cx, |shown, cx| {
+                shown.nav.pending_focus = true;
+                cx.notify();
+            });
+        } else {
+            self.nav.pending_focus = true;
+        }
     }
     /// `host`'s own workbench in this window's place, at `go`; reached the first time.
     pub(super) fn show_host(
@@ -141,8 +163,17 @@ impl Workbench {
             })
             .collect();
         self.close_peek(cx); // Its machine index may have changed.
+        self.layout.remote_menu = None; // Its machine index may have changed too.
         for removed in old {
             let host = removed.view.lock().unwrap().spec.host.clone();
+            self.cancel_machine_space_for(&host, cx);
+            self.nav.trail.retire_host(&host);
+            if self.sidebar.machine_scope.as_deref() == Some(&host) {
+                self.sidebar.machine_scope = None;
+            }
+            if self.sidebar.machine_space_for(&host).is_some() {
+                self.sidebar.machine_space = None;
+            }
             if self.hosts.showing.as_ref() == Some(&host) {
                 self.leave_host(cx);
             }
@@ -158,6 +189,7 @@ impl Workbench {
                 self.hosts.wanted = None;
             }
             crate::attach::forget(&host);
+            crate::machines::set_latency(&host, None);
         }
         self.hosts.reach_again = true;
         self.refresh_remote_waiting();
@@ -173,6 +205,7 @@ impl Workbench {
         if known || self.hosts.opening.iter().any(|(h, _)| *h == host) {
             return;
         }
+        let owner = Arc::downgrade(&machine.view);
         let forward_path = machine.forward_path.clone();
         let attempt = Arc::new(crate::attach::Attempt::default());
         self.hosts.opening.push((host.clone(), attempt.clone()));
@@ -253,7 +286,15 @@ impl Workbench {
                         cx.spawn_in(window, async move |this, cx| {
                             cx.background_executor().timer(RETRY).await;
                             let _ = this.update_in(cx, |this, window, cx| {
-                                this.reach_host(again, window, cx)
+                                let Some(owner) = owner.upgrade() else {
+                                    return;
+                                };
+                                if this.machine_of(&again).is_some_and(|machine| {
+                                    Arc::ptr_eq(&machine.view, &owner)
+                                        && !owner.lock().unwrap().spec.quiet
+                                }) {
+                                    this.reach_host(again, window, cx);
+                                }
                             });
                         })
                         .detach();
@@ -317,10 +358,7 @@ impl Workbench {
         let now = fibo_core::content::now();
         let (spaces, _) = fibo_core::remote_cards::spaces(&w.workspace);
         let cards = fibo_core::remote_cards::cards(&w.workspace, w.store.recognition(), now);
-        let link = match w.store.cut_off_reason() {
-            Some(why) if w.store.cut_off() => Link::Offline(why.to_owned()),
-            _ => Link::Online,
-        };
+        let link = embedded_link(&w.store);
         let snapshot = w
             .store
             .workspace_instance()
@@ -388,17 +426,15 @@ impl Workbench {
     fn time_machine(&mut self, host: String, socket: std::path::PathBuf, cx: &mut Context<Self>) {
         let owner = self.machine_of(&host).unwrap().view.clone();
         cx.spawn(async move |this, cx| {
+            let current = |workbench: &Workbench| {
+                workbench
+                    .machine_of(&host)
+                    .is_some_and(|m| Arc::ptr_eq(&m.view, &owner))
+            };
             let mut kept = None;
             let mut last_route = None;
             loop {
-                if !this
-                    .update(cx, |this, _| {
-                        this.machine_of(&host)
-                            .is_some_and(|m| std::sync::Arc::ptr_eq(&m.view, &owner))
-                    })
-                    .unwrap_or(false)
-                {
-                    crate::machines::set_latency(&host, None);
+                if !this.update(cx, |this, _| current(this)).unwrap_or(false) {
                     return;
                 }
                 let socket = socket.clone();
@@ -408,16 +444,20 @@ impl Workbench {
                     })
                     .await;
                 kept = link;
-                let route = crate::attach::route(&host);
-                let moved = crate::machines::set_latency(&host, rtt) || route != last_route;
-                last_route = route;
-                if this
-                    .update(cx, |_, cx| {
-                        if moved {
-                            cx.notify()
+                if !this
+                    .update(cx, |this, cx| {
+                        // The blocking probe may have finished after settings retired its route.
+                        if !current(this) {
+                            return false;
                         }
+                        let route = crate::attach::route(&host);
+                        if crate::machines::set_latency(&host, rtt) || route != last_route {
+                            cx.notify();
+                        }
+                        last_route = route;
+                        true
                     })
-                    .is_err()
+                    .unwrap_or(false)
                 {
                     return;
                 }
@@ -447,9 +487,7 @@ impl Workbench {
             return peek.remote.as_ref().map(|r| r.machine);
         }
         let host = self.hosts.showing.as_deref()?;
-        self.machines
-            .iter()
-            .position(|m| m.view.lock().unwrap().spec.host == host)
+        self.machine_index(host)
     }
     pub(super) fn front_remote_history(&self, cx: &gpui::App) -> Option<(usize, String)> {
         if self.peek.is_some() {
@@ -535,9 +573,6 @@ impl Workbench {
     }
     /// Each frame: goes where it was asked to while it was not drawn.
     pub(super) fn settle_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.hosts.reach_again) {
-            self.reach_hosts(window, cx);
-        }
         // Drawn for the first time, or again after another was: the shown tab's panes are
         // made now, and its machine's hooks read as a window coming to the front reads them.
         if self.undrawn() {
@@ -698,7 +733,10 @@ impl Workbench {
     }
     /// The one space of another machine the list is narrowed to.
     pub fn visual_machine_space_filter(&self) -> Option<String> {
-        self.sidebar.machine_space.clone()
+        self.sidebar
+            .machine_space
+            .as_ref()
+            .map(|(_, id)| id.clone())
     }
     pub fn visual_show_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_home(window, cx);
@@ -719,8 +757,8 @@ impl Workbench {
         Some((host, space.unwrap_or_else(|| w.nav.space.clone())))
     }
     /// Whether the shown machine's space chip `id` is lit in this sidebar.
-    pub fn visual_machine_chip_lit(&self, id: &str) -> bool {
-        self.machine_chip_lit(id)
+    pub fn visual_machine_chip_lit(&self, host: &str, id: &str) -> bool {
+        self.sidebar.machine_space_for(host) == Some(id)
     }
     /// Drawn embedded: how wide the window's own sidebar beside it was, None when it was
     /// not drawn beside one.

@@ -9,6 +9,10 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+fn update_picker() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/screens/codex/update-real.txt")
+}
+
 fn needs_you(r: &mut Remote, id: &str) -> bool {
     let list = r.ok(json!({ "op": "list" }));
     let cards = list["terminals"].as_array().unwrap();
@@ -21,8 +25,7 @@ fn needs_you(r: &mut Remote, id: &str) -> bool {
 #[test]
 fn skipping_the_update_picker_into_a_running_turn_stops_the_wait_at_once() {
     let h = Host::start();
-    let page =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/screens/codex/update-real.txt");
+    let page = update_picker();
     // Esc, then a turn that redraws its working line every 0.2 s, like Codex's timer.
     let script = format!(
         "stty -icanon -echo -isig; cat {}; dd bs=1 count=1 2>/dev/null >/dev/null; n=0; while kill -0 $PPID 2>/dev/null; do n=$((n+1)); printf '\\033[2J\\033[H• Working (%ss • esc to interrupt)\\n\\n› Ask Codex to do anything\\n' $n; sleep 0.2; done",
@@ -46,4 +49,85 @@ fn skipping_the_update_picker_into_a_running_turn_stops_the_wait_at_once() {
         );
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+#[test]
+fn a_named_update_skip_replays_its_receipt_after_the_picker_is_gone() {
+    let h = Host::start();
+    let page = update_picker();
+    let captured = h.root.join("update-keys");
+    let script = format!(
+        "stty -icanon -echo -isig; cat {}; dd bs=1 count=1 2>/dev/null > {keys}; printf '\\033[2J\\033[HSKIPPED\\n'; cat >> {keys}",
+        shell_quote(&page.to_string_lossy()),
+        keys = shell_quote(&captured.to_string_lossy()),
+    );
+    h.launch("x", &h.root, &script);
+    h.wait_screen("x", "Update available");
+
+    let skip = json!({ "op": "update", "terminal": "x", "update": false, "request": "skip-once" });
+    let mut first = Remote::open(&h, None, &[]);
+    let receipt = first.ok(skip.clone());
+    assert_eq!(receipt, json!({}));
+    h.wait_screen("x", "SKIPPED");
+    assert_eq!(std::fs::read(&captured).unwrap(), [0x1b]);
+    drop(first);
+
+    let mut reconnected = Remote::open(&h, None, &[]);
+    assert_eq!(reconnected.ok(skip.clone()), receipt);
+    let error = reconnected.error(json!({
+        "op": "update", "terminal": "x", "update": false, "request": "skip-without-picker"
+    }));
+    assert!(error.contains("它已经不在问要不要更新了"), "{error}");
+    reconnected.ok(json!({
+        "op": "hello", "version": fibo_remote::protocol::VERSION, "client": "phone-2"
+    }));
+    let other = reconnected.error(skip);
+    assert!(other.contains("它已经不在问要不要更新了"), "{other}");
+    assert_eq!(std::fs::read(captured).unwrap(), [0x1b]);
+}
+
+#[test]
+fn a_replayed_update_skip_waits_while_the_picker_is_still_on_screen() {
+    let h = Host::start();
+    let page = update_picker();
+    let captured = h.root.join("update-keys");
+    let dismiss = h.root.join("dismiss-picker");
+    let script = format!(
+        "stty -icanon -echo -isig; cat {}; dd bs=1 count=1 2>/dev/null > {keys};
+         until [ -f {dismiss} ]; do sleep 0.05; done;
+         printf '\\033[2J\\033[HSKIPPED\\n'; cat >> {keys}",
+        shell_quote(&page.to_string_lossy()),
+        keys = shell_quote(&captured.to_string_lossy()),
+        dismiss = shell_quote(&dismiss.to_string_lossy()),
+    );
+    h.launch("x", &h.root, &script);
+    h.wait_screen("x", "Update available");
+    let mut first = Remote::open(&h, None, &[]);
+    let mut reconnected = Remote::open(&h, None, &[]);
+    let skip = json!({ "op": "update", "terminal": "x", "update": false, "request": "skip-once" });
+
+    std::thread::scope(|scope| {
+        let original = skip.clone();
+        let first = scope.spawn(move || first.ok(original));
+        let until = Instant::now() + Duration::from_secs(4);
+        while std::fs::read(&captured).as_deref().ok() != Some(&[0x1b]) {
+            assert!(Instant::now() < until, "the picker never received Escape");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (sent, reply) = std::sync::mpsc::channel();
+        scope.spawn(move || sent.send(reconnected.ask(skip)).unwrap());
+        let before_dismiss = reply.recv_timeout(Duration::from_millis(250));
+        std::fs::write(&dismiss, []).unwrap();
+        assert_eq!(
+            before_dismiss,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        );
+        assert_eq!(first.join().unwrap(), json!({}));
+        assert_eq!(
+            reply.recv_timeout(Duration::from_secs(3)).unwrap()["ok"],
+            json!({})
+        );
+    });
+    h.wait_screen("x", "SKIPPED");
+    assert_eq!(std::fs::read(captured).unwrap(), [0x1b]);
 }

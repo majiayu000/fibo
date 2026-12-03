@@ -386,7 +386,10 @@ export default function Inbox() {
 function newTask(machines: Machine[], filter: string | null) {
   const d = getDraft();
   const at = chipSpace(machines, filter, d.machine);
-  if (at && (at.space !== d.space || at.machine !== d.machine)) setDraft({ machine: at.machine, space: at.space, cwd: at.cwd, about: undefined });
+  const device = machines.find((m) => m.id === at?.machine)?.link.device;
+  if (at && device && (at.space !== d.space || at.machine !== d.machine || device !== d.device)) {
+    setDraft({ machine: at.machine, device, space: at.space, cwd: at.cwd, about: undefined, resume: undefined });
+  }
   router.push('/new');
 }
 

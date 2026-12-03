@@ -1,5 +1,5 @@
 use super::paths::{dir_name, standalone_root};
-use super::supervisor::{accept_identity, ready, relay_argv};
+use super::supervisor::{accept_identity, probe_identity, ready, relay_argv};
 use super::*;
 
 #[test]
@@ -70,8 +70,157 @@ fn an_unproven_first_ssh_child_does_not_admit_a_replacement() {
     );
     f.learn(Via::Ssh, answer("seen-in-discovery")).unwrap();
     accept_identity(&f, None, false).unwrap();
+    assert!(f.info().as_ref().unwrap().machine.0.is_empty());
+    assert!(pinned_command(&f, &["hooks"]).is_err());
     assert!(accept_identity(&f, Some("seen-in-discovery".into()), true).is_err());
     assert!(accept_identity(&f, None, true).is_err());
+}
+
+fn identity_host<'scope, 'env: 'scope, const N: usize>(
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+    instance: &'static str,
+    exchanges: [(
+        fibo_core::protocol::Request,
+        Option<fibo_core::protocol::Reply>,
+    ); N],
+) -> local::Stream {
+    use fibo_core::protocol::{CONTROL, MAJOR, Reply, Request, receive, send};
+    let (client, mut host) = local::Stream::pair().unwrap();
+    scope.spawn(move || {
+        host.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        assert!(matches!(
+            receive::<Request>(&mut host).unwrap(),
+            Request::Hello { major: MAJOR }
+        ));
+        send(
+            &mut host,
+            CONTROL,
+            &Reply::Hello {
+                major: MAJOR,
+                instance: instance.into(),
+                build: Default::default(),
+            },
+        )
+        .unwrap();
+        if N == 0 {
+            // A different process must not receive even the read-only check.
+            let error = receive::<Request>(&mut host).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        }
+        for (request, reply) in exchanges {
+            assert_eq!(
+                std::mem::discriminant(&receive::<Request>(&mut host).unwrap()),
+                std::mem::discriminant(&request),
+            );
+            if let Some(reply) = reply {
+                send(&mut host, CONTROL, &reply).unwrap();
+            }
+        }
+    });
+    client
+}
+
+#[test]
+fn old_ssh_eof_requires_the_same_instance_and_a_real_reply_before_first_view() {
+    use fibo_core::protocol::{Reply, Request};
+    std::thread::scope(|scope| {
+        let first = || identity_host(scope, "old-process", [(Request::MachineId, None)]);
+        let status = || Some(Reply::Recognition(Default::default()));
+        assert_eq!(
+            probe_identity(first(), true, || Ok(identity_host(
+                scope,
+                "old-process",
+                [
+                    (Request::RecognitionStatus, status()),
+                    (Request::MachineId, None),
+                ],
+            )))
+            .unwrap(),
+            None
+        );
+        assert!(
+            probe_identity(first(), true, || Ok(identity_host(
+                scope,
+                "replacement",
+                []
+            )))
+            .is_err()
+        );
+        assert!(
+            probe_identity(first(), true, || Ok(identity_host(
+                scope,
+                "old-process",
+                [(Request::RecognitionStatus, Some(Reply::Ok))],
+            )))
+            .is_err()
+        );
+        assert!(
+            probe_identity(first(), true, || Ok(identity_host(
+                scope,
+                "old-process",
+                [(Request::RecognitionStatus, None)],
+            )))
+            .is_err()
+        );
+    });
+}
+
+#[test]
+fn old_ssh_eof_never_reconnects_for_an_open_or_two_way_forward() {
+    use fibo_core::protocol::Request;
+    std::thread::scope(|scope| {
+        let initial = identity_host(scope, "old-process", [(Request::MachineId, None)]);
+        assert!(probe_identity(initial, false, || panic!("no reconnect")).is_err());
+        let empty = identity_host(scope, "", [(Request::MachineId, None)]);
+        assert!(probe_identity(empty, true, || panic!("no instance")).is_err());
+    });
+    let both = Forward::new(
+        Spec::new("same-alias".into()),
+        "/workbench.sock".into(),
+        true,
+    );
+    assert!(accept_identity(&both, None, false).is_err());
+}
+
+#[test]
+fn explicit_machine_id_and_older_error_keep_their_existing_handling() {
+    use fibo_core::protocol::{Reply, Request};
+    std::thread::scope(|scope| {
+        let stable_id = "the-stable-machine-id";
+        let probe = |reply| {
+            let initial = identity_host(scope, "current-host", [(Request::MachineId, Some(reply))]);
+            probe_identity(initial, true, || panic!("explicit reply"))
+        };
+        assert_eq!(
+            probe(Reply::Text(stable_id.into())).unwrap(),
+            Some(stable_id.into())
+        );
+        assert_eq!(probe(Reply::Error("Unknown request".into())).unwrap(), None);
+
+        let initial = identity_host(scope, "current-host", [(Request::MachineId, None)]);
+        let actual = probe_identity(initial, true, || {
+            Ok(identity_host(
+                scope,
+                "current-host",
+                [
+                    (
+                        Request::RecognitionStatus,
+                        Some(Reply::Recognition(Default::default())),
+                    ),
+                    (Request::MachineId, Some(Reply::Text(stable_id.into()))),
+                ],
+            ))
+        })
+        .unwrap();
+        let f = Forward::new(
+            Spec::new("same-alias".into()),
+            "/workbench.sock".into(),
+            false,
+        );
+        f.learn(Via::Ssh, answer("different-machine")).unwrap();
+        assert_eq!(actual.as_deref(), Some(stable_id));
+        assert!(accept_identity(&f, actual, false).is_err());
+    });
 }
 
 #[test]

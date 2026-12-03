@@ -1,5 +1,5 @@
 //! `ask`: what a screen asks of its user, read here so a phone never parses a terminal.
-use super::{named, ok_reply, text};
+use super::{named, named_id, ok_reply, text};
 use fibo_core::protocol::*;
 use fibo_host::screen_ask;
 use fibo_remote::protocol as rp;
@@ -150,6 +150,11 @@ pub(super) fn update(socket: &Path, request: &Value, client: Option<&str>) -> io
     let update = (request["update"].as_bool())
         .ok_or_else(|| io::Error::other(t!("update 需要 true 或 false")))?;
     if screen_ask::update_screen(&screen(socket, &id)?).is_none() {
+        if named_id(client, request)
+            .is_some_and(|id| matches!(rpc(socket, &Request::ConfirmApplied(id)), Ok(Reply::Ok)))
+        {
+            return Ok(json!({}));
+        }
         return Err(io::Error::other(t!("它已经不在问要不要更新了")));
     }
     let keys = vec![if update { "1" } else { "esc" }.to_owned()];

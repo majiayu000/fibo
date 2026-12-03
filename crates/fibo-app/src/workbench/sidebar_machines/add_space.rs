@@ -28,7 +28,7 @@ fn named_space(text: &str) -> Result<Space, &'static str> {
 }
 
 impl Workbench {
-    fn machine_index(&self, host: &str) -> Option<usize> {
+    pub(in crate::workbench) fn machine_index(&self, host: &str) -> Option<usize> {
         (0..self.machines.len()).find(|i| self.machine_host(*i).as_deref() == Some(host))
     }
     /// Whether a space can be made there now: connected, through its own workbench here.
@@ -40,8 +40,8 @@ impl Workbench {
     /// The space this machine's rows are narrowed to; one that has since gone narrows
     /// nothing.
     pub(in crate::workbench) fn machine_space_of(&self, index: usize) -> Option<rp::Space> {
-        let id = self.sidebar.machine_space.as_deref()?;
         let view = self.machines.get(index)?.view.lock().unwrap();
+        let id = self.sidebar.machine_space_for(&view.spec.host)?;
         view.spaces.iter().find(|s| s.id == id).cloned()
     }
 
@@ -63,7 +63,10 @@ impl Workbench {
         });
         let events = cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
             FieldEvent::Submit => this.submit_machine_space(window, cx),
-            FieldEvent::Cancel => this.cancel_machine_space(cx),
+            FieldEvent::Cancel => {
+                this.cancel_machine_space(cx);
+                this.restore_shown_focus(cx);
+            }
             FieldEvent::ClickOut => {}
         });
         window.focus(&field.focus_handle(cx), cx);
@@ -81,6 +84,21 @@ impl Workbench {
             cx.notify();
         }
     }
+    pub(in crate::workbench) fn cancel_machine_space_for(
+        &mut self,
+        host: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .layout
+            .adding_machine_space
+            .as_ref()
+            .is_some_and(|adding| adding.host == host)
+        {
+            self.cancel_machine_space(cx);
+        }
+    }
+
     /// Makes the space there under the typed name, chooses it, and shows it on the right,
     /// where its empty tab offers that machine's recent folders. Stays open saying why when
     /// there is no name or the machine went.
@@ -122,7 +140,7 @@ impl Workbench {
             }
         }
         self.layout.adding_machine_space = None;
-        self.sidebar.machine_space = Some(space.id.clone());
+        self.sidebar.machine_space = Some((host, space.id.clone()));
         self.sidebar.space_filter = None;
         let go = super::super::hosts::Go::Space(space.id);
         if !self.open_on_host(index, go, window, cx) {
@@ -380,7 +398,10 @@ impl Workbench {
             .map(|a| (a.field.read(cx).text.clone(), a.error.clone()))
     }
     pub fn visual_machine_space_chosen(&self) -> Option<String> {
-        self.sidebar.machine_space.clone()
+        self.sidebar
+            .machine_space
+            .as_ref()
+            .map(|(_, id)| id.clone())
     }
     pub fn visual_machine_adds_spaces(&self, index: usize) -> bool {
         self.machine_adds_spaces(index)

@@ -28,11 +28,7 @@ impl Workbench {
                 .bg(gpui::rgba(T::scrim()))
                 .on_mouse_down(
                     gpui::MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.settings = None;
-                        this.nav.pending_focus = true;
-                        cx.notify();
-                    }),
+                    cx.listener(|this, _, _, cx| this.close_settings(cx)),
                 )
                 .child(page)
                 .children(player.map(|p| div().absolute().inset_0().child(p))),

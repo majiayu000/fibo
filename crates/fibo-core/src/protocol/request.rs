@@ -369,6 +369,8 @@ pub enum Request {
         request: RequestId,
         inner: Box<Request>,
     },
+    /// Confirms an existing successful receipt without running the named request again.
+    ConfirmApplied(RequestId),
     /// Named keys (`enter`, `esc`, `up`, `ctrl-c`, a single character…) typed into a
     /// terminal in order, beside whoever is typing there; arrows follow the program's
     /// cursor-key mode. For clients with no keyboard of their own, such as a phone.

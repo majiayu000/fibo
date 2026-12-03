@@ -181,6 +181,44 @@ fn processes_changing_the_phones_lose_nothing_and_revive_nothing() {
     assert_settled(&dir.socket());
 }
 
+#[test]
+fn retrying_a_revocation_with_its_route_already_on_disk_does_not_duplicate_it() {
+    let dir = Dir::new();
+    let socket = dir.socket();
+    let (device, _) = add(&socket, "unchanged phone", Role::View).unwrap();
+    let route = device.route_hash().unwrap();
+    // The revocation record reached disk before a failed device-table update.
+    std::fs::write(revoked_file(&socket), &route).unwrap();
+    assert_eq!(routes(&load(&socket)), std::slice::from_ref(&route));
+
+    assert_eq!(remove(&socket, &device.id).unwrap().id, device.id);
+    assert!(load(&socket).is_empty());
+    assert_eq!(revoked(&socket), [route]);
+}
+
+#[test]
+fn preparing_more_revocations_does_not_evict_committed_history_at_capacity() {
+    let dir = Dir::new();
+    let socket = dir.socket();
+    let (removing, _) = add(&socket, "cancelled revoke", Role::View).unwrap();
+    let (remaining, _) = add(&socket, "another paired phone", Role::View).unwrap();
+    let history: Vec<_> = (0..wire::MAX_ROUTES).map(|n| format!("{n:064x}")).collect();
+    let route = removing.route_hash().unwrap();
+    let other = remaining.route_hash().unwrap();
+    let mut records = history.clone();
+    records.push(other);
+    records.push(route);
+    std::fs::write(revoked_file(&socket), records.join("\n")).unwrap();
+
+    stage_revocations(&socket, &[remaining], &[removing]).unwrap();
+    assert_eq!(revoked(&socket), records);
+    assert_eq!(
+        load(&socket).len(),
+        2,
+        "the device-table commit was never made"
+    );
+}
+
 /// Each phone ever added ends up exactly one of paired or revoked, however `clear` and `add`
 /// (`--new-code` beside a pairing in the App) fall.
 #[test]

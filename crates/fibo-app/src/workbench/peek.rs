@@ -101,6 +101,13 @@ impl Workbench {
             cx.notify();
         }
     }
+    /// Explicitly dismissing the focused peek returns input to the workbench beneath it.
+    pub(super) fn dismiss_peek(&mut self, cx: &mut Context<Self>) {
+        if self.peek.is_some() {
+            self.close_peek(cx);
+            self.restore_shown_focus(cx);
+        }
+    }
     /// A tab that now shows the peeked terminal takes it over: two attachments to one
     /// terminal would leave the tab's read-only.
     pub(super) fn drop_shown_peek(&mut self, shown: &[String]) {
@@ -286,7 +293,7 @@ impl Workbench {
             .child(
                 button("peek-close", "✕")
                     .aria_label(t!("关闭偷看"))
-                    .on_click(cx.listener(|this, _, _, cx| this.close_peek(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.dismiss_peek(cx))),
             );
         // A band says what this is: a layer over the tab, whose machine gets the typing
         // (direction C, docs/multi-machine/peek-marker.html, chosen 11-04).
@@ -331,7 +338,7 @@ impl Workbench {
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 let k = &event.keystroke;
                 if k.key == "escape" && !k.modifiers.modified() {
-                    this.close_peek(cx);
+                    this.dismiss_peek(cx);
                     cx.stop_propagation();
                 }
             }))

@@ -174,10 +174,14 @@ impl Workbench {
         cx: &Context<Self>,
     ) -> gpui::Div {
         let rows = self.remote_rows_of(index);
-        let spaces = self
-            .machines
-            .get(index)
-            .map_or_else(Vec::new, |m| m.view.lock().unwrap().spaces.clone());
+        let (host, spaces) = self.machines.get(index).map_or_else(
+            || (String::new(), Vec::new()),
+            |m| {
+                let view = m.view.lock().unwrap();
+                (view.spec.host.clone(), view.spaces.clone())
+            },
+        );
+        let selected = self.sidebar.machine_space_for(&host);
         let chips = spaces.into_iter().map(|space| {
             let need = rows
                 .iter()
@@ -185,11 +189,11 @@ impl Workbench {
                 .count();
             // Lit while it is the list's filter, as this machine's chips are: clicked again it
             // goes out, though that machine's main area stays on it.
-            let on = self.machine_chip_lit(&space.id);
+            let on = selected == Some(space.id.as_str());
             let pick = space.id.clone();
             div()
                 .id(gpui::SharedString::from(format!(
-                    "machine-space-{}",
+                    "machine-space-{host}-{}",
                     space.id
                 )))
                 .role(gpui::accesskit::Role::Button)
@@ -240,11 +244,6 @@ impl Workbench {
             .font_family(T::UI_FONT)
             .children(chips)
             .when(add, |d| d.child(self.add_space_chip(index, cx)))
-    }
-
-    /// Whether the shown machine's space chip `id` is lit.
-    pub(super) fn machine_chip_lit(&self, id: &str) -> bool {
-        self.sidebar.machine_space.as_deref() == Some(id)
     }
 
     fn section_heading(&self, h: Heading, cx: &Context<Self>) -> gpui::AnyElement {

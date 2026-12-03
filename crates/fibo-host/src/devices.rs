@@ -17,7 +17,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub use fibo_remote::role::{acts, Role};
 
 mod lock;
+mod relay_receipts;
+mod revocation;
 use lock::lock;
+pub(crate) use relay_receipts::relay_learned;
+pub use revocation::revoked;
+#[cfg(test)]
+use revocation::revoked_file;
+use revocation::stage_revocations;
 
 /// What a paired device is. A phone speaks the remote protocol; a computer's session is
 /// this machine's own native protocol, the same as `ssh -L` to its socket gives, so only
@@ -78,9 +85,11 @@ pub struct Device {
     /// A file from before computers reads as all phones.
     #[serde(default, skip_serializing_if = "Kind::is_phone")]
     pub kind: Kind,
-    /// The relay migration whose addresses this phone saved.
+    /// The last relay migration receipt. Older formats record no verified paths.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay_migration: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    relay_migration_routes: Vec<String>,
 }
 
 /// How long a phone "disconnected" from the computer stays out (plan stage 4).
@@ -119,27 +128,6 @@ pub fn routes(devices: &[Device]) -> Vec<String> {
         .collect();
     all.truncate(wire::MAX_ROUTES);
     all
-}
-
-fn revoked_file(socket: &Path) -> PathBuf {
-    socket.with_file_name("remote-routes-revoked")
-}
-
-/// Route hashes of the phones unpaired lately, newest last, at most [`wire::MAX_ROUTES`].
-pub fn revoked(socket: &Path) -> Vec<String> {
-    std::fs::read_to_string(revoked_file(socket))
-        .unwrap_or_default()
-        .lines()
-        .filter(|l| wire::is_token_hash(l))
-        .map(str::to_owned)
-        .collect()
-}
-
-fn revocations(socket: &Path, gone: &[Device]) -> io::Result<Vec<u8>> {
-    let mut list = hashes_for_update(&revoked_file(socket))?;
-    list.extend(gone.iter().filter_map(Device::route_hash));
-    let start = list.len().saturating_sub(wire::MAX_ROUTES);
-    Ok(list[start..].join("\n").into_bytes())
 }
 
 /// These lists are line-based, unlike the JSON device file. An invalid line is not empty.
@@ -253,9 +241,8 @@ pub fn load(socket: &Path) -> Vec<Device> {
         .unwrap_or_default()
 }
 
-/// For a change that is written back: a file that cannot be understood stays as it is, since
-/// saving over it would unpair every phone it holds.
-pub(crate) fn load_for_update(socket: &Path) -> io::Result<Vec<Device>> {
+/// For writes and connection state: an unreadable file cannot establish that a device is gone.
+pub fn load_for_update(socket: &Path) -> io::Result<Vec<Device>> {
     fibo_core::state_file::read_for_update(&file(socket))
 }
 
@@ -281,6 +268,7 @@ fn add_kind(socket: &Path, name: &str, role: Role, kind: Kind) -> io::Result<(De
         kicked: 0,
         kind,
         relay_migration: None,
+        relay_migration_routes: vec![],
     };
     let _held = lock(socket)?;
     let mut devices = load_for_update(socket)?;
@@ -307,21 +295,6 @@ pub fn confirm_pairing(socket: &Path, id: &str) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn relay_learned(socket: &Path, id: &str, migration: &str) -> io::Result<bool> {
-    let _held = lock(socket)?;
-    let mut devices = load_for_update(socket)?;
-    let device = devices
-        .iter_mut()
-        .find(|d| d.id == id && d.kind == Kind::Phone)
-        .ok_or_else(|| io::Error::other("phone no longer paired"))?;
-    if device.relay_migration.as_deref() == Some(migration) {
-        return Ok(false);
-    }
-    device.relay_migration = Some(migration.to_owned());
-    save(socket, &devices)?;
-    Ok(true)
-}
-
 /// The one device whose id starts with `needle`, or whose name is `needle`.
 fn find(devices: &[Device], needle: &str) -> io::Result<usize> {
     let hits: Vec<usize> = (0..devices.len())
@@ -343,9 +316,8 @@ pub fn remove(socket: &Path, needle: &str) -> io::Result<Device> {
     let _held = lock(socket)?;
     let mut devices = load_for_update(socket)?;
     let gone = devices.remove(find(&devices, needle)?);
-    let revoked = revocations(socket, std::slice::from_ref(&gone))?;
+    stage_revocations(socket, &devices, std::slice::from_ref(&gone))?;
     save(socket, &devices)?;
-    write_private(&revoked_file(socket), &revoked)?;
     Ok(gone)
 }
 
@@ -374,9 +346,8 @@ pub fn kick(socket: &Path, needle: &str) -> io::Result<Device> {
 pub fn clear(socket: &Path) -> io::Result<()> {
     let _held = lock(socket)?;
     let gone = load_for_update(socket)?;
-    let revoked = revocations(socket, &gone)?;
-    save(socket, &[])?;
-    write_private(&revoked_file(socket), &revoked)
+    stage_revocations(socket, &[], &gone)?;
+    save(socket, &[])
 }
 
 pub fn now_ms() -> u64 {
