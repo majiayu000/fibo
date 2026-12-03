@@ -1,3 +1,4 @@
+import type { ControlTarget } from '../remote/agentControl';
 import type { AgentControls } from '../remote/hub';
 // What a message sent while the Agent works becomes, per CLI: the phone pastes it and presses
 // Enter, and each CLI decides. Measured on the real CLIs (docs/phone-app/cli-turn-input.md):
@@ -29,6 +30,13 @@ const UNKNOWN: BusyWords = {
 };
 
 export type How = 'queue' | 'steer';
+
+/** The confirmation can only control the turn shown when it was opened. */
+export function queuedControlTarget(
+  selected: ControlTarget | null, session: string | null, turn: string, available: boolean,
+) {
+  return available && selected?.session === session && selected.turn === turn ? selected : null;
+}
 
 /** Said under a message sent with a `how` the computer pressed the key for. */
 export const HOW_NOTE: Record<How, string> = { queue: QUEUES.note, steer: STEERS.note };
