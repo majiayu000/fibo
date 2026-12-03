@@ -106,22 +106,26 @@ impl Status {
         }
     }
     /// Stopped and yours (要你处理, 11-03 定不再分处理和验收): waiting on you, failed, or a
-    /// turn that ended for you to check, with or without work left in the background.
+    /// turn that ended for you to check. Not 等后台: a monitor or a wakeup will bring it
+    /// back by itself, so it sits with 在跑 (12-03, `moving`).
     pub fn needs_you(self) -> bool {
-        matches!(
-            self,
-            Self::Waiting | Self::Error | Self::Review | Self::Background
-        )
+        matches!(self, Self::Waiting | Self::Error | Self::Review)
     }
     /// The Agent cannot go on without you: the urgent part of 要你处理, the only one that
     /// sounds and colors the 要你处理 chip orange or red (等你验收 gets a silent banner).
     pub fn blocked(self) -> bool {
         matches!(self, Self::Waiting | Self::Error)
     }
-    /// Work in flight: a turn under way. 等后台 is not: its turn ended and only a monitor
-    /// or a scheduled wakeup will bring it back, so it waits for you with 等你验收.
+    /// Work in flight: a turn under way, what spins and takes the running color. 等后台 is
+    /// not: its turn ended and only a monitor or a scheduled wakeup will bring it back.
     pub fn working(self) -> bool {
         matches!(self, Self::Running)
+    }
+    /// Goes on without you: a turn under way, or 等后台, which a monitor or a wakeup brings
+    /// back. Where 在跑 is a group or a count (the sidebar, the board, the chips), this is
+    /// what is in it; 等后台 keeps its own mark there (12-03).
+    pub fn moving(self) -> bool {
+        matches!(self, Self::Running | Self::Background)
     }
     /// The coarse phase scripts and the phone wait on: at work, asking you, or not
     /// moving (everything else, failed included).

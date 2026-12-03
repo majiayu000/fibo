@@ -17,22 +17,36 @@ fn what_needs_you_leads_then_running_then_stopped_and_quiet_last() {
     assert_eq!(order.quiet, ["quiet"]);
 }
 
-/// 要你处理 holds asking, failed, finished and 等后台 rows in one bucket (11-03); a
-/// finished turn that moved last must still not sit above one waiting for your answer.
+/// 要你处理 holds asking, failed and finished rows in one bucket (11-03); a finished
+/// turn that moved last must still not sit above one waiting for your answer.
 #[test]
 fn inside_needs_you_what_blocks_comes_before_a_newer_finished_turn() {
     let rows = [
-        ("background", Bucket::Attention, Status::Background, 90),
         ("review", Bucket::Attention, Status::Review, 80),
         ("asking", Bucket::Attention, Status::Waiting, 20),
         ("failed", Bucket::Attention, Status::Error, 30),
         ("asking-new", Bucket::Attention, Status::Waiting, 70),
     ];
     let order = recent_order(&rows);
-    assert_eq!(
-        order.need,
-        ["asking-new", "asking", "failed", "review", "background"]
-    );
+    assert_eq!(order.need, ["asking-new", "asking", "failed", "review"]);
+}
+
+/// 「为什么这个排序1分钟的会拍到下面啊」(12-03): a 等后台 row that moved a minute ago sat
+/// under a day-old 等你验收 at the bottom of 要你处理. A monitor or a wakeup brings it
+/// back by itself, so it is in 在跑, by when its turn started like a running one.
+#[test]
+fn waiting_on_a_wakeup_sits_in_running_not_needs_you() {
+    let rows: Vec<_> = [
+        ("day-old-review", Status::Review, 10),
+        ("background", Status::Background, 90),
+        ("running", Status::Running, 50),
+    ]
+    .into_iter()
+    .map(|(id, g, when)| (id, bucket(g), g, when))
+    .collect();
+    let order = recent_order(&rows);
+    assert_eq!(order.need, ["day-old-review"]);
+    assert_eq!(order.running, ["background", "running"]);
 }
 
 #[test]

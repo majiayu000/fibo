@@ -161,7 +161,7 @@ impl FrameFacts {
             }
             if managed && let Some(status) = status {
                 match status {
-                    status if status.working() => working += 1,
+                    status if status.moving() => working += 1,
                     Status::Review => review += 1,
                     _ => {}
                 }

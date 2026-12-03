@@ -190,7 +190,7 @@ impl Workbench {
         self.overview.show_stale =
             status_of(&self.workspace, s) == Status::Stale || self.overview.show_stale;
         self.overview.show_running =
-            status_of(&self.workspace, s).working() || self.overview.show_running;
+            status_of(&self.workspace, s).moving() || self.overview.show_running;
         if live_terminal(&self.workspace, s).is_some() {
             self.open_session(s, window, cx);
         } else {

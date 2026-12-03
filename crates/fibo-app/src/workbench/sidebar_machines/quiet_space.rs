@@ -87,7 +87,7 @@ impl Workbench {
                 s.managed()
                     && self.session_open(s)
                     && self.workspace.session_home(s) == Some(id)
-                    && status_of(&self.workspace, s).working()
+                    && status_of(&self.workspace, s).moving()
             })
             .count()
     }

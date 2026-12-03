@@ -67,7 +67,8 @@ pub fn column(w: &Workspace, s: &AgentSession, now: u64) -> Option<Column> {
     Some(match status::of(w, s, now) {
         // Just opened, no turn yet: nothing to put on a card.
         Status::Fresh => return None,
-        Status::Running => Column::Running,
+        // 等后台 too: a monitor or a wakeup brings it back (12-03).
+        g if g.moving() => Column::Running,
         // The one count of 要你处理 (status::needs_you): the chip, the sidebar and this
         // column agree. A finished or failed one whose tab you closed waits in 停下了.
         _ if w.needs_you(s, now) => Column::Needs,
@@ -83,11 +84,12 @@ fn completed_within(w: &Workspace, id: &str, now: u64, window: u64) -> bool {
 }
 
 /// The sidebar group a state falls in. 要你处理 holds every stopped turn that is yours
-/// (11-03): asking, failed, finished for you to check, or set to wake later; the sidebar narrows it to what `status::needs_you` counts.
+/// (11-03): asking, failed or finished for you to check; the sidebar narrows it to what
+/// `status::needs_you` counts. 在跑 holds what goes on by itself, 等后台 included (12-03).
 pub fn bucket(g: Status) -> Bucket {
     match g {
         _ if g.needs_you() => Bucket::Attention,
-        Status::Running => Bucket::Running,
+        _ if g.moving() => Bucket::Running,
         Status::Fresh => Bucket::Fresh,
         Status::Stale => Bucket::Stale,
         // Marked complete, put off or interrupted: no longer moving on its own.
@@ -95,14 +97,8 @@ pub fn bucket(g: Status) -> Bucket {
     }
 }
 
-/// What needs you, in this order: waiting on you, failed, a finished turn, one that a
-/// monitor or a wakeup will bring back.
-const NEEDS_ORDER: [Status; 4] = [
-    Status::Waiting,
-    Status::Error,
-    Status::Review,
-    Status::Background,
-];
+/// What needs you, in this order: waiting on you, failed, a finished turn.
+const NEEDS_ORDER: [Status; 3] = [Status::Waiting, Status::Error, Status::Review];
 /// Where a state stands inside 要你处理 (`NEEDS_ORDER`): what blocks the Agent before a
 /// finished turn to check. One that is not there goes last.
 pub fn needs_order(g: Status) -> usize {
