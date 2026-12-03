@@ -541,7 +541,9 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                     &mut index,
                     &mut association,
                     &roots,
-                    cfg!(target_os = "macos") && first_subscription && existing_index,
+                    first_subscription
+                        && existing_index
+                        && fibo_platform::file_watch::Watch::needs_startup_reconciliation(),
                 )?;
                 first_subscription = false;
                 // A probe only follows new logs and panes. A host that just took over has

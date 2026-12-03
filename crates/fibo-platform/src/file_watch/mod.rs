@@ -92,6 +92,11 @@ impl Watch {
     pub fn current_id() -> u64 {
         imp::current_id()
     }
+    /// This watcher can complete historical replay without reporting a file
+    /// written while the host was down or asking the caller to rescan.
+    pub fn needs_startup_reconciliation() -> bool {
+        cfg!(target_os = "macos")
+    }
     /// Watches `paths`, which need not exist yet, and reports what changed since `since`.
     pub fn start(paths: &[PathBuf], since: u64) -> io::Result<Self> {
         let (tx, rx) = sync_channel(16);
