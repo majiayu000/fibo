@@ -30,6 +30,25 @@ pub(super) struct RemoteTitle {
     pub(super) terminal: String,
 }
 
+impl RemoteTitle {
+    pub(super) fn presentation(
+        &self,
+        card: Option<&fibo_remote::protocol::Card>,
+    ) -> (Option<Status>, String, Option<String>) {
+        match card {
+            Some(card) => (
+                card.status.as_deref().and_then(Status::from_key),
+                super::machines::shown_title(card),
+                card.approval
+                    .clone()
+                    .filter(|approval| !approval.is_empty()),
+            ),
+            // The open pane can outlive its card. Keep the opening header in that case.
+            None => (self.status, self.title.clone(), None),
+        }
+    }
+}
+
 impl Workbench {
     /// A sidebar row: a session running out of sight floats up for a look when peek is
     /// turned on in settings; otherwise, or when it is already on screen or has nothing
@@ -181,21 +200,26 @@ impl Workbench {
         .detach();
         cx.notify();
     }
+    fn remote_peek_header(&self, remote: &RemoteTitle) -> (Option<Status>, String, Option<String>) {
+        self.with_remote_peek_card(remote, |card| remote.presentation(Some(card)))
+            .unwrap_or_else(|| remote.presentation(None))
+    }
+
     pub(super) fn peek_view(&self, peek: &Peek, cx: &Context<Self>) -> gpui::AnyElement {
         let session = self
             .workspace
             .agent_sessions
             .iter()
             .find(|s| s.id == peek.session);
-        let group = match &peek.remote {
-            Some(r) => r.status,
-            None => session.map(|s| status_of(&self.workspace, s)),
-        };
-        let title = match &peek.remote {
-            Some(r) => r.title.clone(),
-            None => session
-                .map(|s| self.session_title(s))
-                .unwrap_or_else(|| t!("终端").into()),
+        let (group, title, approval) = match &peek.remote {
+            Some(remote) => self.remote_peek_header(remote),
+            None => (
+                session.map(|s| status_of(&self.workspace, s)),
+                session
+                    .map(|s| self.session_title(s))
+                    .unwrap_or_else(|| t!("终端").into()),
+                self.peek_approval(),
+            ),
         };
         let remote = peek.remote.is_some();
         // Another machine's terminal is typed into and ended here while it is reached.
@@ -203,7 +227,6 @@ impl Workbench {
             (peek.remote.as_ref()).is_some_and(|r| self.machine_view(r.machine).is_some());
         let read_only = remote && !reached;
         let ends = remote && reached;
-        let approval = self.peek_approval();
         let state = match (&approval, group) {
             (Some(_), _) => Some(t!("等你批准").to_owned()),
             (None, Some(g)) => Some(g.label().to_owned()),
