@@ -397,6 +397,27 @@ pub(super) fn check_screen_wait(
     Ok(host.reconcile(shared, vec![session]))
 }
 
+impl Host {
+    /// The process a session's CLI runs as, to ask that CLI about it. Evidence names it
+    /// (`agent_pids`); until then, the only process of that CLI in its pane. A host that
+    /// just took over checks each bound pane's screen before it has asked a bare `claude`
+    /// which conversation it runs, and an idle one draws nothing to be checked again.
+    pub(super) fn cli_pid(&self, s: &AgentSession) -> Option<u32> {
+        let named = self.agent_pids.iter().find(|(_, id)| **id == s.id);
+        named.map(|(pid, _)| *pid).or_else(|| {
+            let terminal = s.terminal.as_ref()?;
+            let shell = self
+                .workspace
+                .terminals
+                .iter()
+                .find(|t| &t.id == terminal)?
+                .pid?;
+            crate::recognition::pane_cli(shell, s.runtime)
+                .filter(|pid| !self.agent_pids.contains_key(pid))
+        })
+    }
+}
+
 pub(super) fn apply_official(
     shared: &Shared,
     index: &crate::log_index::Index,

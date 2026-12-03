@@ -37,7 +37,9 @@ pub struct Transcript {
 }
 
 pub mod launched;
+mod pane_cli;
 mod processes;
+pub use pane_cli::pane_cli;
 pub use processes::{claude_transcript_off, processes};
 
 pub fn roots() -> io::Result<Vec<(Agent, PathBuf)>> {
