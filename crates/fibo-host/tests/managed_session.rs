@@ -37,6 +37,8 @@ mod handoff_store;
 mod hooks;
 #[path = "managed_session/lifecycle.rs"]
 mod lifecycle;
+#[path = "managed_session/lost_listings.rs"]
+mod lost_listings;
 #[path = "managed_session/outcome_recovery.rs"]
 mod outcome_recovery;
 #[path = "managed_session/ownership.rs"]
