@@ -63,6 +63,7 @@ fn a_codex_0172_first_prompt_binds_by_the_enter_that_started_its_turn() {
             began,
             cwd: transcript.cwd.clone(),
             first: None,
+            forked_from: None,
         };
         let pane = ScreenTerminal {
             terminal: "pty".into(),

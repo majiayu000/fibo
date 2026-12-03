@@ -246,6 +246,7 @@ impl Association {
                     .any(|(.., runtime, current)| current.is_none() && *runtime == t.runtime),
             )
         };
+        super::screen_match::release_subagents(shared, index)?;
         // Picked under the lock from the workspace itself: most batches stop at `fresh`
         // below, and a copy of the whole workspace made for them was thrown away.
         let (released, candidates) = {

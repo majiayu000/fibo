@@ -176,6 +176,10 @@ pub struct Content {
     /// characters of its id as Claude Code prints it. Empty while this session is the one in use.
     #[serde(default)]
     pub continued_in: String,
+    /// The CLI id of the conversation this one was forked from (Codex `forked_from_id`, the
+    /// session Claude Code's copied records name); empty for one that was not.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub forked_from: String,
     /// The model that last answered, as the log names it; empty until one has.
     #[serde(default)]
     pub model: String,

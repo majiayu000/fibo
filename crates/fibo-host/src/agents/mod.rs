@@ -13,6 +13,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub(crate) mod claude;
+mod claude_attach;
 pub mod claude_quota;
 mod claude_subagent_end;
 mod claude_suggestion;
@@ -313,6 +314,12 @@ pub trait Adapter: Sync {
     fn conversation_env(&self) -> Option<&'static str> {
         None
     }
+    /// A variable and value this CLI's background daemon sets on every session it runs. A
+    /// daemon keeps the environment of whichever terminal started it, so the terminal those
+    /// sessions' variables name is not theirs.
+    fn background_env(&self) -> Option<(&'static str, &'static str)> {
+        None
+    }
     /// Where this CLI finds skills, for one with no hook to be told things through.
     fn skills_dir(&self, _home: &Path) -> Option<PathBuf> {
         None
@@ -430,6 +437,22 @@ pub fn usage_line(
     adapter(agent).usage_line(line, since, state)
 }
 
+/// The terminal the calling process's environment names (`MOORING_TERMINAL`), unless an
+/// Agent's background daemon runs it: the daemon's sessions all name the terminal that
+/// happened to start it (Claude Code 2.1.335 forks and `--bg` sessions).
+pub fn terminal_env() -> Option<String> {
+    terminal_in(|name| std::env::var(name).ok())
+}
+pub(crate) fn terminal_in(var: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let daemon = Agent::all()
+        .into_iter()
+        .filter_map(|a| adapter(a).background_env())
+        .any(|(name, value)| var(name).is_some_and(|v| v == value));
+    if daemon {
+        return None;
+    }
+    var(fibo_core::protocol::TERMINAL_ENV).filter(|t| !t.is_empty())
+}
 /// The conversations the calling process says it runs in, in its CLI's own ids, for the
 /// CLIs that say so.
 pub fn calling_conversations() -> Vec<(Agent, String)> {

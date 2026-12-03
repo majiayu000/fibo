@@ -40,6 +40,13 @@ fn program_for(exe: &str) -> String {
 pub use fibo_platform::inspect::executable;
 
 pub fn query(program: &str) -> io::Result<Vec<Entry>> {
+    parse(&output(program)?)
+}
+/// The rows `agents --json` printed, as they are.
+pub fn rows(program: &str) -> io::Result<Vec<Value>> {
+    serde_json::from_slice(&output(program)?).map_err(io::Error::other)
+}
+fn output(program: &str) -> io::Result<Vec<u8>> {
     let mut command = Command::new(program);
     fibo_platform::process::no_console(&mut command);
     let child = command
@@ -66,7 +73,7 @@ pub fn query(program: &str) -> io::Result<Vec<Entry>> {
             output.status
         )));
     }
-    parse(&output.stdout)
+    Ok(output.stdout)
 }
 
 /// Entries this module can map; unknown shapes are skipped, not guessed.

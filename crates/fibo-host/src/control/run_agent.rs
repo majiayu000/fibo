@@ -31,15 +31,16 @@ pub(super) fn run_agent(a: Args) -> io::Result<()> {
     if task.trim().is_empty() {
         return Err(io::Error::other(t!("任务是空的")));
     }
+    let w = workspace(&a.socket)?;
     let from = match a.value("from") {
         Some(from) => from.to_owned(),
-        None => std::env::var("MOORING_TERMINAL").map_err(|_| {
+        None => super::todo::own_terminal(&w).ok_or_else(|| {
             io::Error::other(t!(
                 "不在 Fibo 终端里：用 --from <终端> 说要开在谁旁边、汇报给谁"
             ))
         })?,
     };
-    let parent = resolve(&workspace(&a.socket)?, &from)?;
+    let parent = resolve(&w, &from)?;
     let opened = open(&a, &parent, &[agent.command()], !a.has("split"))?;
     let report = !a.has("no-report");
     if report {

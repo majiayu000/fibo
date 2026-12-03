@@ -63,6 +63,11 @@ pub(super) fn thread<'a>(
     let Some((text, at)) = index.latest_user(&t.path)? else {
         return Ok(None);
     };
+    // A subagent's log starts with a copy of its parent's history, prompt and all: the
+    // parent's pane shows the same words, but it runs the parent (Codex thread_spawn).
+    if index.is_subagent(&t.path)? {
+        return Ok(None);
+    }
     let first = match first {
         true => index.first_user(&t.path)?.map(|(first, at)| {
             crate::recognition::launched::First::logged(
@@ -83,6 +88,9 @@ pub(super) fn thread<'a>(
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| t.cwd.clone()),
         first,
+        forked_from: (index.card(&t.path)?)
+            .map(|c| c.forked_from)
+            .filter(|f| !f.is_empty()),
     }))
 }
 type Submits = HashMap<String, std::collections::VecDeque<u64>>;
@@ -184,6 +192,33 @@ pub(super) fn terminals(
 }
 /// Ties each thread to its pane. Only a screen-tied thread gets here while bound: the
 /// evidence ended that link.
+/// Lets go of a pane its screen tied to a subagent's log (before 2026-12-03 a subagent's
+/// copy of its parent's prompt could win): the pane runs the parent, and is matched again.
+pub(super) fn release_subagents(
+    shared: &Shared,
+    index: &crate::log_index::Index,
+) -> io::Result<()> {
+    let mut host = lock(shared)?;
+    let mut wrong = vec![];
+    for s in host.workspace.agent_sessions.iter() {
+        if s.current && s.binding == Some(Binding::Screen) && index.is_subagent(&s.transcript)? {
+            wrong.push(s.id.clone());
+        }
+    }
+    if wrong.is_empty() {
+        return Ok(());
+    }
+    let mut next = host.workspace.clone();
+    for s in next
+        .agent_sessions
+        .iter_mut()
+        .filter(|s| wrong.contains(&s.id))
+    {
+        s.current = false;
+        host.released_logs.insert(s.transcript.clone());
+    }
+    host.commit(next)
+}
 pub(super) fn commit(
     shared: &Shared,
     bindings: Vec<(String, &Transcript)>,
@@ -338,3 +373,6 @@ mod one_per_terminal_tests {
         assert_eq!(one, [&(3, "a"), &(5, "b")]);
     }
 }
+#[cfg(test)]
+#[path = "screen_subagent_tests.rs"]
+mod subagent_tests;

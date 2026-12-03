@@ -33,11 +33,12 @@ fn session_named<'a>(w: &'a Workspace, ids: &[(Agent, String)]) -> Option<&'a Ag
             .any(|(a, id)| *a == s.runtime && *id == s.cli_session_id)
     })
 }
-fn own_terminal(w: &Workspace) -> Option<String> {
-    match calling_session(w) {
-        Some(session) => session.terminal.clone(),
-        None => std::env::var("MOORING_TERMINAL").ok(),
-    }
+pub(super) fn own_terminal(w: &Workspace) -> Option<String> {
+    // A conversation not tied to a pane yet still runs in the one its variable names,
+    // unless a background daemon runs it (`terminal_env`).
+    calling_session(w)
+        .and_then(|session| session.terminal.clone())
+        .or_else(fibo_host::terminal_env)
 }
 /// The conversation running the caller, if there is one.
 fn own_session(w: &Workspace) -> Option<String> {

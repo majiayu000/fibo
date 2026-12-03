@@ -69,6 +69,7 @@ fn thread<'a>(t: &'a Transcript, prompt: &str, at: u64) -> ScreenThread<'a> {
         began: None,
         cwd: t.cwd.clone(),
         first: Some(First::logged(prompt, at, true, false)),
+        forked_from: None,
     }
 }
 
@@ -84,6 +85,7 @@ fn went_on<'a>(
         key: screen_key(later),
         at: Some(at),
         first: Some(First::logged(prompt, began, false, false)),
+        forked_from: None,
         ..thread(t, prompt, began)
     }
 }
@@ -443,6 +445,7 @@ fn only_a_conversation_begun_with_that_task_after_the_start_in_its_folder_and_cl
     assert!(bound(&[other], &[ok()]).is_empty());
     let later = ScreenThread {
         first: Some(First::logged("先看一下目录结构", 995, false, false)),
+        forked_from: None,
         ..thread(&t, prompt, 1000)
     };
     assert!(bound(&[later], &[ok()]).is_empty());

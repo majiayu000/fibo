@@ -173,6 +173,13 @@ impl Adapter for Codex {
         let m = &v["payload"];
         // Whatever hides it, a Codex subagent still belongs to its parent.
         if v["type"] == "session_meta" {
+            // The first meta is this thread's own; a fork copies its source's after it.
+            if let Some(from) = m["forked_from_id"]
+                .as_str()
+                .filter(|_| parser.card.forked_from.is_empty())
+            {
+                parser.card.forked_from = from.to_owned();
+            }
             let spawn = &m["source"]["subagent"]["thread_spawn"];
             if let Some(parent) = spawn["parent_thread_id"]
                 .as_str()

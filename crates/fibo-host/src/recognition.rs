@@ -223,7 +223,12 @@ pub fn apply_hook(
             .any(|t| &t.id == id && t.state == ProcessState::Running)
     });
     let binding = if traced.is_none() && named.is_none() {
-        Binding::Continued
+        // Already bound to this conversation (an attach seen on its command line): the
+        // daemon's hook confirms that binding, it does not replace it.
+        let shown = outside_terminal(workspace, runtime, cli_id)
+            .and_then(|t| workspace.current_agent(&t).cloned())
+            .filter(|c| c.cli_session_id == cli_id);
+        shown.and_then(|c| c.binding).unwrap_or(Binding::Continued)
     } else {
         Binding::Hook
     };
@@ -236,7 +241,7 @@ pub fn apply_hook(
         }
         (Some(traced), _) => traced,
         (None, Some(named)) => named.to_owned(),
-        (None, None) => match continued_terminal(workspace, runtime, cli_id) {
+        (None, None) => match outside_terminal(workspace, runtime, cli_id) {
             Some(t) => t,
             None => {
                 return Err(io::Error::other(
@@ -287,6 +292,23 @@ pub fn apply_hook(
     let mut observed = bound(transcript, terminal, binding);
     observed.current = !ended;
     workspace.observe_agent(observed).map_err(io::Error::other)
+}
+/// The terminal a conversation run outside every terminal's process tree shows: one whose
+/// conversation went on in it (`continued_terminal`), or one already bound to it (a pane
+/// running `claude attach <id>`). Hooks from Claude Code's daemon arrive this way.
+pub fn outside_terminal(workspace: &Workspace, runtime: Agent, cli_id: &str) -> Option<String> {
+    continued_terminal(workspace, runtime, cli_id).or_else(|| {
+        workspace
+            .terminals
+            .iter()
+            .filter(|t| t.state == ProcessState::Running)
+            .find(|t| {
+                workspace
+                    .current_agent(&t.id)
+                    .is_some_and(|c| c.runtime == runtime && c.cli_session_id == cli_id)
+            })
+            .map(|t| t.id.clone())
+    })
 }
 /// Claude Code can hand a terminal's conversation to its background daemon: a forked
 /// session goes on outside the terminal's process tree, the old log ends with
@@ -537,6 +559,9 @@ pub struct ScreenThread<'a> {
     /// What it began with, read only while some pane's Agent was started with a first
     /// message.
     pub first: Option<launched::First>,
+    /// The conversation this one was forked from (`codex fork`, Claude's `/fork`): its
+    /// copied history puts that one's prompts on the same screen.
+    pub forked_from: Option<String>,
 }
 pub struct ScreenTerminal {
     pub terminal: String,
@@ -661,7 +686,20 @@ pub fn screen_bindings<'a>(
         let (Some(j), None) = (matched.next(), matched.next()) else {
             continue;
         };
-        if (0..threads.len()).filter(|&other| fits(other, j)).count() == 1 {
+        // A fork's screen shows its source's prompts too: the source does not stand
+        // against it there, and does not take the fork's pane.
+        let source_of = |a: &ScreenThread, b: &ScreenThread| {
+            a.forked_from.as_deref() == Some(b.transcript.cli_id.as_str())
+        };
+        if threads.iter().any(|other| source_of(other, thread))
+            && (0..threads.len()).any(|o| fits(o, j) && source_of(&threads[o], thread))
+        {
+            continue;
+        }
+        let rivals = (0..threads.len())
+            .filter(|&other| fits(other, j) && !source_of(thread, &threads[other]))
+            .count();
+        if rivals == 1 {
             out.push((terminals[j].terminal.clone(), thread.transcript));
         }
     }
