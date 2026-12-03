@@ -364,7 +364,9 @@ impl Workbench {
                 }
             }
             if self.overview.cleanup_review {
-                card = card.children(self.review_test_links(s, cx));
+                card = card
+                    .children(self.review_test_links(s, cx))
+                    .children(self.review_branch_section(s, cx));
             }
             page = page.child(card);
             let blocked = self.review_blocked(s);
@@ -410,6 +412,17 @@ impl Workbench {
                         t!("放弃 ⌫"),
                         QueueAction::Abandon,
                     )));
+            }
+            if self.overview.cleanup_review {
+                let parent = s.id.clone();
+                actions = actions.child(super::review_output::review_target(
+                    "branch",
+                    0,
+                    cx,
+                    quiet(button("link-review-branch", t!("关联支线"))).on_click(cx.listener(
+                        move |this, _, window, cx| this.open_branch_picker(&parent, window, cx),
+                    )),
+                ));
             }
             page = page.child(actions);
         } else {

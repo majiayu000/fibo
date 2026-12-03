@@ -117,21 +117,64 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
             s
         );
         let first = s.split("current=Some(\"").nth(1).unwrap().split('"').next().unwrap().to_owned();
+        macro_rules! review_click {
+            ($index:expr) => {{
+                frame!();
+                if let Some(point) = handle.update(cx, |v, _, _| v.visual_review_output_point($index)).unwrap() {
+                    cx.update_window(handle.into(), |_, w, a| {
+                        native_click(w, a, point, gpui::MouseButton::Left)
+                    }).unwrap();
+                }
+                state!("")
+            }}
+        }
+        if walk == "branch" {
+            let branches = |cx: &mut gpui::AsyncApp| handle.update(cx, |v, _, _| v.visual_review_branches()).unwrap();
+            review_click!(0);
+            state!("query:回归分支");
+            let choices = handle.update(cx, |v, _, c| v.visual_branch_options(c)).unwrap();
+            check!("same-title branches are separate candidates", choices == ["demo-7", "demo-10"], format!("{choices:?}"));
+            shot!("2a-branch-picker");
+            key!("escape");
+            check!("escaping the picker changes no association", branches(cx).is_empty(), format!("{:?}", branches(cx)));
+
+            review_click!(0);
+            state!("query:fixture-missing-branch");
+            let s = key!("enter");
+            check!("Enter on no result leaves review and branches alone", s.contains("queue=6") && branches(cx).is_empty(), s);
+            state!("query:demo-7");
+            let s = key!("enter");
+            let reports = branches(cx);
+            check!("the parent shows only the chosen branch's actual reply",
+                s.contains("index=0") && reports == [("demo-7".to_owned(), fibo_core::model::Outcome::Open, "已复核边界条件，回归通过。".to_owned())],
+                format!("{reports:?}"));
+            shot!("2b-branch-report");
+
+            let s = review_click!(1);
+            let opened = handle.update(cx, |v, _, _| v.visual_branch_tab("demo-7")).unwrap();
+            check!("the report opens the linked conversation and parks review",
+                s.contains("rest=6") && opened, s);
+            let s = state!("start");
+            check!("continuing review returns to the same parent", s.contains("index=0") && s.contains(&format!("current=Some(\"{first}\")")), s);
+
+            review_click!(2);
+            check!("unlink removes that relationship", branches(cx).is_empty(), format!("{:?}", branches(cx)));
+            review_click!(0);
+            state!("query:demo-10");
+            key!("enter");
+            let reports = branches(cx);
+            check!("an abandoned linked branch does not invent a reply",
+                reports == [("demo-10".to_owned(), fibo_core::model::Outcome::Abandoned, String::new())],
+                format!("{reports:?}"));
+            shot!("2c-abandoned-branch");
+            eprintln!("review branch evidence fails={fails}");
+            cx.update(|a| a.quit());
+            return;
+        }
         if walk == "output" {
             let quote = "review-source-marker: expected Escape focus";
             macro_rules! output {
                 () => { handle.update(cx, |v, _, c| v.visual_review_output_status(c)).unwrap() }
-            }
-            macro_rules! review_click {
-                ($index:expr) => {{
-                    frame!();
-                    if let Some(point) = handle.update(cx, |v, _, _| v.visual_review_output_point($index)).unwrap() {
-                        cx.update_window(handle.into(), |_, w, a| {
-                            native_click(w, a, point, gpui::MouseButton::Left)
-                        }).unwrap();
-                    }
-                    state!("")
-                }}
             }
             review_click!(0);
             let mut evidence = output!();

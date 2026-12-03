@@ -60,6 +60,24 @@ impl Workbench {
             id: s.id.clone(),
             quote,
         };
+        if let Some(parent) = &self.search.branch_parent {
+            let needle = SearchQuery::new(query);
+            let hits: Vec<_> = visible
+                .into_iter()
+                .filter(|s| &s.id != parent && !self.workspace.review_branches.contains_key(&s.id))
+                .filter(|s| {
+                    query.is_empty()
+                        || needle.matches(&format!(
+                            "{} {} {}",
+                            self.session_title(s),
+                            s.cli_session_id,
+                            s.cwd,
+                        ))
+                })
+                .map(|s| session(s, None))
+                .collect();
+            return vec![self.section(t!("选择支线会话"), hits.len().to_string(), hits)];
+        }
         let mut sections = Vec::new();
         if query.is_empty() {
             let group = self.search.group;
@@ -225,7 +243,7 @@ impl Workbench {
         self.search.message_result = None;
         self.search.message_failed = false;
         self.search.opened_message = None;
-        if query.is_empty() || !self.search.is_open() {
+        if query.is_empty() || !self.search.is_open() || self.search.branch_parent.is_some() {
             return;
         }
         self.request_message_page(query.to_owned(), Vec::new(), true, cx);
@@ -324,6 +342,24 @@ impl Workbench {
     pub(super) fn search_query(&self, cx: &gpui::App) -> String {
         self.search.field.read(cx).text.trim().to_owned()
     }
+    #[cfg(feature = "visual-test")]
+    pub fn visual_branch_options(&self, cx: &gpui::App) -> Vec<String> {
+        self.search_sections(&self.search_query(cx))
+            .into_iter()
+            .flat_map(|s| s.hits)
+            .filter_map(|hit| {
+                let Hit::Session { id, .. } = hit else {
+                    return None;
+                };
+                self.workspace
+                    .agent_sessions
+                    .iter()
+                    .find(|s| s.id == id)
+                    .map(|s| s.cli_session_id.clone())
+            })
+            .collect()
+    }
+
     fn selected_hit(&self, cx: &gpui::App) -> Option<Hit> {
         let sections = self.search_sections(&self.search_query(cx));
         let total = sections.iter().map(|s| s.hits.len()).sum();
@@ -367,6 +403,20 @@ impl Workbench {
         if let Hit::More { section, .. } = hit {
             *self.search.shown.entry(section).or_default() += MORE_STEP;
             cx.notify();
+            return;
+        }
+        if let Some(parent) = self.search.branch_parent.clone() {
+            if let Hit::Session { id, .. } = hit {
+                self.close_search(cx);
+                self.edit(
+                    Edit::ReviewBranch {
+                        parent,
+                        child: id,
+                        attach: true,
+                    },
+                    cx,
+                );
+            }
             return;
         }
         if !matches!(&hit, Hit::Message(_)) {
@@ -429,7 +479,8 @@ impl Workbench {
         }
         match self.selected_hit(cx) {
             Some(hit) => self.open_hit(hit, window, cx),
-            None if self.search.message_search.is_none()
+            None if self.search.branch_parent.is_none()
+                && self.search.message_search.is_none()
                 && !self.search.message_failed
                 && !self.search_query(cx).is_empty() =>
             {

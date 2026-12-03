@@ -53,6 +53,9 @@ pub struct Workspace {
     /// window on any machine (`model/seen_turns.rs`).
     #[serde(default)]
     pub seen_turns: std::collections::BTreeMap<String, String>,
+    /// A manually linked branch session ID and its parent session ID.
+    #[serde(default)]
+    pub review_branches: std::collections::BTreeMap<String, String>,
     pub spaces: Vec<Space>,
     pub tasks: Vec<Task>,
     pub tabs: Vec<Tab>,

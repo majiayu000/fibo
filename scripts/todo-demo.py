@@ -81,6 +81,10 @@ if cmd == 'start':
         (tools / name).write_text(AGENT % (str(root), str(home))); (tools / name).chmod(0o755)
     (tools / 'fibo').symlink_to(bindir / 'fibo')
     now = int(time.time())
+    branch_walk = os.environ.get('MOORING_REVIEW_QUEUE_EVIDENCE') == 'branch'
+    if branch_walk:
+        SESSIONS[7] = ('回归分支', 1, 120, 'done')
+        SESSIONS[10] = ('回归分支', 1, 240, 'stop')
     for n, (title, sp, ago, state) in enumerate(SESSIONS):
         project = root / 'projects' / SPACES[sp]; project.mkdir(parents=True, exist_ok=True)
         at = now - 60 * ago; cid = f'demo-{n}'
@@ -94,7 +98,8 @@ if cmd == 'start':
                     (at-4, 'response_item', {'type':'function_call', 'call_id':'test', 'name':'functions.exec_command', 'arguments':'{"cmd":"cargo test --lib shortcuts"}'}),
                     (at-3, 'response_item', {'type':'function_call_output', 'call_id':'test', 'output':'review-source-marker: expected Escape focus\nProcess exited with code 101\ntest result: FAILED. 2 passed; 1 failed'}),
                 ])
-            rec.append((at, 'event_msg', {'type': 'task_complete', 'last_agent_message': '做好了，请核对。'}))
+            reply = '已复核边界条件，回归通过。' if branch_walk and n == 7 else '做好了，请核对。'
+            rec.append((at, 'event_msg', {'type': 'task_complete', 'last_agent_message': reply}))
         elif state == 'stop': rec.append((at, 'event_msg', {'type': 'turn_aborted'}))
         (logs / (cid + '.jsonl')).write_text(''.join(json.dumps({'timestamp': t, 'type': k, 'payload': p}, ensure_ascii=False) + '\n' for t, k, p in rec))
         os.utime(logs / (cid + '.jsonl'), (at, at))
@@ -121,6 +126,8 @@ if cmd == 'start':
     for tid, title, sp in TODOS: edit(root, {'AddTask': {'id': tid, 'space': f's{sp}', 'title': title, 'description': '', 'acceptance': [], 'agent': 'Codex'}})
     w = rpc(root, 'Workspace')['Workspace']
     by = {s['cli_session_id']: s['id'] for s in w['agent_sessions']}
+    if branch_walk:
+        edit(root, {'SetOutcome': {'id': by['demo-10'], 'outcome': 'Abandoned'}})
     for n in (0, 4): edit(root, {'AssignTask': {'id': by[f'demo-{n}'], 'task': 't0'}})
     for text in ('键盘导航的方案定了：先做列表，再做看板。', '列表的 j/k 做完了，还差看板。'): edit(root, {'AddTaskNote': {'task': 't0', 'text': text, 'session': None}})
     if os.environ.get('NOAPP'):

@@ -75,6 +75,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS space_last_cwd (space_id TEXT PRIMARY KEY REFERENCES spaces(id), cwd TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS pinned_terminals (terminal_id TEXT PRIMARY KEY, position INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS seen_turns (session_id TEXT PRIMARY KEY, turn_key TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS review_branches (child_id TEXT PRIMARY KEY REFERENCES agent_sessions(id), parent_id TEXT NOT NULL REFERENCES agent_sessions(id));
             CREATE TABLE IF NOT EXISTS tab_order (tab_id TEXT PRIMARY KEY REFERENCES tabs(id), position INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS task_criteria (task_id TEXT NOT NULL REFERENCES tasks(id), id TEXT NOT NULL, position INTEGER NOT NULL,
                 description TEXT NOT NULL, evidence TEXT, PRIMARY KEY(task_id,id), UNIQUE(task_id,position));

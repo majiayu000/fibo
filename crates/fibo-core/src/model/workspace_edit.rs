@@ -10,6 +10,45 @@ fn validate_outcome(outcome: &Outcome) -> Result<(), String> {
     Ok(())
 }
 impl Workspace {
+    fn edit_review_branch(
+        &mut self,
+        parent: &str,
+        child: &str,
+        attach: bool,
+    ) -> Result<(), String> {
+        if let Some(linked) = self.review_branches.get(child) {
+            if linked != parent {
+                return Err(t!("这条支线已经关联到其他会话").into());
+            }
+            if !attach {
+                self.review_branches.remove(child);
+                return Ok(());
+            }
+        }
+        if !attach {
+            return Ok(());
+        }
+        if ![parent, child]
+            .into_iter()
+            .all(|id| self.agent_sessions.iter().any(|s| s.id == id))
+        {
+            return Err(t!("Agent 会话不存在").into());
+        }
+        let mut cursor = parent;
+        // One parent per branch. Walking the parents also catches a branch linked to itself.
+        loop {
+            if cursor == child {
+                return Err(t!("这会让支线回到自身").into());
+            }
+            let Some(next) = self.review_branches.get(cursor) else {
+                break;
+            };
+            cursor = next;
+        }
+        self.review_branches.insert(child.into(), parent.into());
+        Ok(())
+    }
+
     /// An outcome edit made on what the sender saw: refused once the session's outcome
     /// changed or its Agent began another turn. A resend uses its original receipt.
     fn check_seen(&self, id: &str, seen: &SeenSession) -> Result<&AgentSession, String> {
@@ -409,6 +448,13 @@ impl Workspace {
             }
             Edit::PinTerminal { id, pinned } => self.pin_terminal(&id, pinned)?,
             Edit::SeeTurn { session, turn } => self.see_turn(&session, turn)?,
+            Edit::ReviewBranch {
+                parent,
+                child,
+                attach,
+            } => {
+                self.edit_review_branch(&parent, &child, attach)?;
+            }
             Edit::SetOutcome { id, outcome, seen } => {
                 if let Some(seen) = seen {
                     self.check_seen(&id, &seen)?;

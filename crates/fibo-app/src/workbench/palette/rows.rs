@@ -172,7 +172,12 @@ impl Workbench {
                             let place = (self.workspace.session_space(s))
                                 .and_then(|space| self.space_name(space))
                                 .unwrap_or_else(|| home_relative(&self.host, &s.cwd));
-                            let sub = format!("{place} · {}", s.runtime.executable());
+                            let sub = if self.search.branch_parent.is_some() {
+                                let key: String = s.cli_session_id.chars().take(8).collect();
+                                format!("{place} · {} · {key}", s.runtime.executable())
+                            } else {
+                                format!("{place} · {}", s.runtime.executable())
+                            };
                             (
                                 glyph("❯"),
                                 self.session_title(s),
@@ -184,7 +189,8 @@ impl Workbench {
                     }
                 }
             };
-        let two_lines = !query.is_empty() && !sub.is_empty();
+        let two_lines =
+            (!query.is_empty() || self.search.branch_parent.is_some()) && !sub.is_empty();
         let open = hit.clone();
         let text = if two_lines {
             div()

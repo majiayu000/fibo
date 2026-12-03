@@ -207,6 +207,17 @@ impl Store {
             pins.push(row.map_err(db_error)?);
         }
         w.pinned_terminals = Some(pins);
+        if can_read("review_branches")? {
+            let mut links = self
+                .0
+                .prepare("SELECT child_id,parent_id FROM review_branches")
+                .map_err(db_error)?;
+            w.review_branches = links
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .map_err(db_error)?
+                .collect::<Result<_, _>>()
+                .map_err(db_error)?;
+        }
         if can_read("seen_turns")? {
             for row in self
                 .0
@@ -500,6 +511,20 @@ impl Store {
                 }
             }
         }
+        for child in before
+            .review_branches
+            .keys()
+            .filter(|child| !w.review_branches.contains_key(*child))
+        {
+            tx.execute("DELETE FROM review_branches WHERE child_id=?1", [child])
+                .map_err(db_error)?;
+        }
+        for (child, parent) in &w.review_branches {
+            if before.review_branches.get(child) != Some(parent) {
+                tx.execute("INSERT INTO review_branches VALUES(?1,?2) ON CONFLICT(child_id) DO UPDATE SET parent_id=excluded.parent_id", [child, parent])
+                    .map_err(db_error)?;
+            }
+        }
         for id in before
             .agent_launch
             .keys()
@@ -610,3 +635,6 @@ fn save_layout(db: &Connection, tab: &str, path: &str, tree: &Layout) -> io::Res
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod review_branches_tests;

@@ -263,6 +263,7 @@ mod machines;
 mod menu_bar;
 mod recent_dirs;
 mod remote_folder;
+mod review_branches;
 mod review_output;
 mod review_queue;
 #[cfg(feature = "visual-test")]

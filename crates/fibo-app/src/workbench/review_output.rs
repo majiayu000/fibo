@@ -134,6 +134,7 @@ impl Workbench {
                         .items_center()
                         .gap(px(T::S8))
                         .child(review_target(
+                            "output",
                             0,
                             cx,
                             quiet(button(
@@ -254,9 +255,9 @@ impl Workbench {
                             .flex()
                             .flex_wrap()
                             .gap(px(T::S8))
-                            .child(review_target(2, cx, source))
-                            .child(review_target(3, cx, copy))
-                            .child(review_target(4, cx, open)),
+                            .child(review_target("output", 2, cx, source))
+                            .child(review_target("output", 3, cx, copy))
+                            .child(review_target("output", 4, cx, open)),
                     ),
             );
         }
@@ -317,7 +318,7 @@ impl Workbench {
                 row = row.bg(T::color(T::chip()));
             }
             if index == 0 {
-                row = review_target(1, cx, row);
+                row = review_target("output", 1, cx, row);
             }
             lines = lines.child(row);
         }
@@ -328,14 +329,15 @@ impl Workbench {
     }
 }
 
-fn review_target(
+pub(super) fn review_target(
+    _walk: &str,
     _index: usize,
     _cx: &Context<Workbench>,
     row: gpui::Stateful<gpui::Div>,
 ) -> gpui::Stateful<gpui::Div> {
     #[cfg(feature = "visual-test")]
     {
-        if std::env::var_os("MOORING_REVIEW_QUEUE_EVIDENCE").is_some() {
+        if std::env::var("MOORING_REVIEW_QUEUE_EVIDENCE").as_deref() == Ok(_walk) {
             let entity = _cx.entity();
             return row.relative().child(
                 gpui::canvas(

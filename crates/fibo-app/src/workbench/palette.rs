@@ -87,6 +87,7 @@ pub(super) struct Search {
     message_result: Option<MessagePage>,
     message_failed: bool,
     opened_message: Option<message::OpenedMessage>,
+    branch_parent: Option<String>,
 }
 impl Search {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Workbench>) -> Self {
@@ -137,6 +138,7 @@ impl Search {
             message_result: None,
             message_failed: false,
             opened_message: None,
+            branch_parent: None,
         }
     }
     pub(super) fn is_open(&self) -> bool {
@@ -147,6 +149,7 @@ impl Search {
         self.open = false;
         self.message_search = None;
         self.opened_message = None;
+        self.branch_parent = None;
     }
     #[cfg(feature = "visual-test")]
     pub(super) fn field(&self) -> &Entity<Field> {
@@ -175,6 +178,7 @@ impl Workbench {
     pub(super) fn search_palette(&self, cx: &Context<Self>) -> gpui::AnyElement {
         let query = self.search_query(cx);
         let reading = self.search.opened_message.is_some();
+        let linking = self.search.branch_parent.is_some();
         let sections = if reading {
             Vec::new()
         } else {
@@ -206,7 +210,7 @@ impl Workbench {
             }
         }
         let preview = match selected {
-            Some(hit @ Hit::Session { id, quote }) => {
+            Some(hit @ Hit::Session { id, quote }) if !linking => {
                 self.hit_preview(id, quote.as_deref(), &query, hit.clone(), cx)
             }
             Some(open @ Hit::Message(hit)) => self.hit_preview(
@@ -224,7 +228,17 @@ impl Workbench {
                 .find(|s| s.title == Some(title))
                 .map_or(0, |s| s.total)
         };
-        let found = if query.is_empty() || reading {
+        let found = if linking {
+            let parent = self
+                .search
+                .branch_parent
+                .as_ref()
+                .and_then(|id| self.workspace.agent_sessions.iter().find(|s| &s.id == id));
+            Some(parent.map_or_else(
+                || t!("选择支线会话").to_owned(),
+                |s| t!("关联到「{title}」", title = self.session_title(s)),
+            ))
+        } else if query.is_empty() || reading {
             None
         } else if self.search.message_search.is_some() {
             Some(t!("正在搜索聊天正文…").to_owned())
@@ -266,6 +280,12 @@ impl Workbench {
             && !self.search.message_failed;
         let body = if let Some(message) = self.search.opened_message.as_ref() {
             self.search_message_body(message, cx).into_any_element()
+        } else if linking && total == 0 {
+            div()
+                .h(px(T::PALETTE_LIST))
+                .p(px(T::S16))
+                .child(label(t!("没有可关联的会话")))
+                .into_any_element()
         } else if nothing {
             self.no_results(&query, cx).into_any_element()
         } else {
@@ -300,6 +320,8 @@ impl Workbench {
             .map(|d| {
                 if reading {
                     d.child(keys("esc", t!("返回搜索结果")))
+                } else if linking {
+                    d.child(keys("↵", t!("关联支线")))
                 } else if nothing {
                     d.child(keys("⌫", t!("改关键词")))
                         .child(keys("↵", t!("新建会话")))
@@ -344,7 +366,9 @@ impl Workbench {
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(|this, event, _, cx| this.search_key(event, cx)))
             .child(field_row)
-            .when(query.is_empty(), |d| d.child(self.status_filters(cx)))
+            .when(query.is_empty() && !linking, |d| {
+                d.child(self.status_filters(cx))
+            })
             .child(body)
             .child(footer);
         // Deferred so it paints after the workbench's text, which the scrim must dim too.
@@ -529,6 +553,18 @@ impl Workbench {
         window.focus(&self.search.field.focus_handle(cx), cx);
         cx.notify();
     }
+    pub(super) fn open_branch_picker(
+        &mut self,
+        parent: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_search(window, cx);
+        self.search.branch_parent = Some(parent.into());
+        self.search.index = 0;
+        self.search.scroll.scroll_to_item(0);
+    }
+
     pub(super) fn close_search(&mut self, cx: &mut Context<Self>) {
         self.search.hide();
         self.restore_shown_focus(cx);
