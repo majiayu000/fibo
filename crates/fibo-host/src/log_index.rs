@@ -16,6 +16,7 @@ mod fork;
 mod recovery;
 mod search;
 mod tools;
+mod touch;
 mod update;
 
 use elide::Elide;
@@ -41,8 +42,14 @@ struct Cursor {
     pending: Vec<u8>,
     discard: bool,
     identity: Option<(String, String)>,
+    /// When the conversation last moved: the modification time it was last read at, or
+    /// its newest record when only the time moved since (`touch`).
     updated: u64,
     modified_nanos: Option<u32>,
+    /// The modification time last seen, when it is not `updated`.
+    seen: Option<u64>,
+    /// The digest of every byte read, when reading began at the first (`touch`).
+    digest: Option<i64>,
     /// Where `pending` stands inside a JSON string; rebuilt from it, never stored.
     elide: Elide,
 }
@@ -108,7 +115,7 @@ fn write_cursor(db: &Connection, key: &str, runtime: Agent, c: &Cursor) -> io::R
         .execute(params![key, nanos])
         .map_err(err)?;
     }
-    Ok(())
+    touch::write(db, key, c)
 }
 pub struct Index {
     db: Connection,
@@ -139,6 +146,7 @@ impl Index {
             CREATE INDEX IF NOT EXISTS log_identity ON log_files(runtime,cli_id);
             CREATE INDEX IF NOT EXISTS log_recent ON log_files(updated) WHERE cli_id IS NOT NULL;
             CREATE TABLE IF NOT EXISTS log_scan_roots(runtime TEXT NOT NULL,path TEXT NOT NULL,PRIMARY KEY(runtime,path));").map_err(err)?;
+        db.execute_batch(touch::SCHEMA).map_err(err)?;
         crate::content::schema(db)
     }
 
