@@ -70,13 +70,18 @@ pub(crate) mod one_or_many {
     }
 }
 
-/// Devices paired before the move (or in its second) without a receipt for these routes.
-pub(crate) fn left(moving: &Moving, devices: &[Device], migration: Option<&str>) -> usize {
+/// Devices paired before the move without proof of a route that is still registered.
+pub(crate) fn left(
+    moving: &Moving,
+    devices: &[Device],
+    migration: Option<&str>,
+    registered: &[&str],
+) -> usize {
     let now = crate::devices::now();
     devices
         .iter()
         .filter(|d| d.paired <= moving.since && !d.pairing_expired(now))
-        .filter(|d| migration.is_none_or(|id| !d.confirmed_relay_migration(id)))
+        .filter(|d| migration.is_none_or(|id| !d.confirmed_relay_migration(id, registered)))
         .count()
 }
 
@@ -205,28 +210,41 @@ mod tests {
 
     #[test]
     fn only_current_receipts_satisfy_a_move_and_expired_links_do_not_block() {
-        let device =
-            |id: &str, paired: u64, migration: Option<&str>, expires: Option<u64>| -> Device {
-                serde_json::from_value(serde_json::json!({
-                    "id": id, "name": id, "key": "", "role": "full", "paired": paired,
-                    "relay_migration": migration, "pairing_expires": expires,
-                }))
-                .unwrap()
-            };
+        let device = |id: &str,
+                      paired: u64,
+                      migration: Option<&str>,
+                      routes: &[&str],
+                      expires: Option<u64>|
+         -> Device {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "name": id, "key": "", "role": "full", "paired": paired,
+                "relay_migration": migration, "relay_migration_routes": routes,
+                "pairing_expires": expires,
+            }))
+            .unwrap()
+        };
         let moving = Moving {
             relay: "https://a".into(),
             key: None,
             since: 100,
         };
         let devices = [
-            device("old", 100, Some("earlier"), None),
-            device("saved-only", 10, Some("current"), None),
-            device("confirmed", 10, Some("verified:current"), None),
-            device("new", 150, None, None),
-            device("expired", 10, None, Some(90)),
+            device("old", 100, Some("verified-routes:earlier"), &["B"], None),
+            device("saved-only", 10, Some("current"), &[], None),
+            device("pathless", 10, Some("verified:current"), &[], None),
+            device(
+                "confirmed",
+                10,
+                Some("verified-routes:current"),
+                &["B", "C"],
+                None,
+            ),
+            device("new", 150, None, &[], None),
+            device("expired", 10, None, &[], Some(90)),
         ];
-        assert_eq!(left(&moving, &devices, Some("current")), 2);
-        assert_eq!(left(&moving, &devices[2..], Some("current")), 0);
-        assert_eq!(left(&moving, &devices, None), 3);
+        assert_eq!(left(&moving, &devices, Some("current"), &["B"]), 3);
+        assert_eq!(left(&moving, &devices[3..], Some("current"), &["C"]), 0);
+        assert_eq!(left(&moving, &devices, Some("current"), &["D"]), 4);
+        assert_eq!(left(&moving, &devices, None, &["B", "C"]), 4);
     }
 }

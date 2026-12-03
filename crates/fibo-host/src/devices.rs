@@ -17,8 +17,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub use fibo_remote::role::{acts, Role};
 
 mod lock;
+mod relay_receipts;
 mod revocation;
 use lock::lock;
+pub(crate) use relay_receipts::relay_learned;
 pub use revocation::revoked;
 #[cfg(test)]
 use revocation::revoked_file;
@@ -83,9 +85,11 @@ pub struct Device {
     /// A file from before computers reads as all phones.
     #[serde(default, skip_serializing_if = "Kind::is_phone")]
     pub kind: Kind,
-    /// The last relay migration receipt. Older files may have only a bare generation.
+    /// The last relay migration receipt. Older formats record no verified paths.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay_migration: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    relay_migration_routes: Vec<String>,
 }
 
 /// How long a phone "disconnected" from the computer stays out (plan stage 4).
@@ -264,6 +268,7 @@ fn add_kind(socket: &Path, name: &str, role: Role, kind: Kind) -> io::Result<(De
         kicked: 0,
         kind,
         relay_migration: None,
+        relay_migration_routes: vec![],
     };
     let _held = lock(socket)?;
     let mut devices = load_for_update(socket)?;
@@ -288,33 +293,6 @@ pub fn confirm_pairing(socket: &Path, id: &str) -> io::Result<()> {
         save(socket, &devices)?;
     }
     Ok(())
-}
-
-// Untagged receipts from before route verification prove only that the phone saved an address.
-const VERIFIED_RELAY_MIGRATION: &str = "verified:";
-
-impl Device {
-    pub(crate) fn confirmed_relay_migration(&self, migration: &str) -> bool {
-        self.relay_migration
-            .as_deref()
-            .and_then(|receipt| receipt.strip_prefix(VERIFIED_RELAY_MIGRATION))
-            == Some(migration)
-    }
-}
-
-pub(crate) fn relay_learned(socket: &Path, id: &str, migration: &str) -> io::Result<bool> {
-    let _held = lock(socket)?;
-    let mut devices = load_for_update(socket)?;
-    let device = devices
-        .iter_mut()
-        .find(|d| d.id == id && d.kind == Kind::Phone)
-        .ok_or_else(|| io::Error::other("phone no longer paired"))?;
-    if device.confirmed_relay_migration(migration) {
-        return Ok(false);
-    }
-    device.relay_migration = Some(format!("{VERIFIED_RELAY_MIGRATION}{migration}"));
-    save(socket, &devices)?;
-    Ok(true)
 }
 
 /// The one device whose id starts with `needle`, or whose name is `needle`.

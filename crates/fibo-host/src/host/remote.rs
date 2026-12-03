@@ -44,11 +44,13 @@ pub struct Config {
 
 impl Config {
     pub fn advertised_relays(&self) -> Vec<String> {
-        std::iter::once(&self.relay)
-            .chain(self.also.iter().map(|a| &a.relay))
+        self.retained_relays().map(str::to_owned).collect()
+    }
+
+    fn retained_relays(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.relay.as_str())
+            .chain(self.also.iter().map(|a| a.relay.as_str()))
             .filter(|relay| self.enabled && !relay.is_empty())
-            .cloned()
-            .collect()
     }
 
     fn same_routes(&self, other: &Self) -> bool {
@@ -56,14 +58,6 @@ impl Config {
             && self.relay == other.relay
             && self.key == other.key
             && self.also == other.also
-    }
-
-    /// A moving relay does not establish that the advertised replacement is usable.
-    fn registered(&self, live: &RemoteLive) -> bool {
-        live.relays.iter().any(|r| {
-            r.state == RemoteState::Connected
-                && (r.relay == self.relay || self.also.iter().any(|a| a.relay == r.relay))
-        })
     }
 
     /// The relays the child dials beside `relay`: `also`, then those phones move off.
@@ -124,6 +118,21 @@ struct Worker {
 }
 
 impl Inner {
+    fn registered_relays(&self) -> Vec<&str> {
+        if self.child.is_none() {
+            return Vec::new();
+        }
+        self.live
+            .relays
+            .iter()
+            .filter(|r| {
+                r.state == RemoteState::Connected
+                    && self.config.retained_relays().any(|a| a == r.relay)
+            })
+            .map(|r| r.relay.as_str())
+            .collect()
+    }
+
     fn report(&mut self, worker: Option<&str>, live: RemoteLive) -> Option<bool> {
         let active = self
             .child
@@ -145,7 +154,7 @@ impl Supervisor {
         let (config, live) = match load_for_update(root) {
             Ok(mut config) => {
                 let mut next = config.clone();
-                let settled = settle(root, &mut next, false).unwrap_or(false);
+                let settled = settle(root, &mut next, &[]).unwrap_or(false);
                 let needs_migration = !next.moving.is_empty() && next.migration.is_none();
                 if needs_migration {
                     next.migration = Some(uuid::Uuid::new_v4().to_string());
@@ -216,11 +225,12 @@ impl Supervisor {
             migration: None,
         };
         // A live report is for the worker's exact settings, including registration keys.
-        let registered = inner.child.is_some()
-            && saved == inner.config
-            && saved.same_routes(&config)
-            && config.registered(&inner.live);
-        let _ = settle(&self.root, &mut saved, registered);
+        let registered = if saved == inner.config && saved.same_routes(&config) {
+            inner.registered_relays()
+        } else {
+            Vec::new()
+        };
+        let _ = settle(&self.root, &mut saved, &registered);
         let now = crate::devices::now();
         config.moving = moving::after_save(&saved, &config, now, || {
             let devices = crate::devices::load_for_update(&self.socket())?;
@@ -272,12 +282,13 @@ impl Supervisor {
         let Some(mut changed) = inner.report(worker, live) else {
             return;
         };
-        if inner.finish_startup_move && inner.config.registered(&inner.live) {
+        let registered = inner.finish_startup_move.then(|| inner.registered_relays());
+        if let Some(registered) = registered.filter(|routes| !routes.is_empty()) {
             let found = load_for_update(&self.root)
                 .ok()
                 .filter(|saved| saved == &inner.config);
             if let Some(mut saved) = found {
-                match settle(&self.root, &mut saved, true) {
+                match settle(&self.root, &mut saved, &registered) {
                     Ok(false) => inner.finish_startup_move = false,
                     Ok(true) if save(&self.root, &saved).is_ok() => {
                         self.restart(&mut inner, saved);
@@ -311,7 +322,12 @@ impl Supervisor {
             // The newest move waits for every phone the earlier ones wait for, and more.
             moving: inner.config.moving.last().map(|m| m.relay.clone()),
             moving_left: inner.config.moving.last().map_or(0, |m| {
-                moving::left(m, &devices, inner.config.migration.as_deref())
+                moving::left(
+                    m,
+                    &devices,
+                    inner.config.migration.as_deref(),
+                    &inner.registered_relays(),
+                )
             }),
             moving_earlier: (inner.config.moving.iter().rev().skip(1))
                 .map(|m| m.relay.clone())
@@ -348,12 +364,12 @@ impl Supervisor {
         if !inner.config.enabled || inner.config.migration.as_deref() != Some(migration) {
             return Err(io::Error::other("relay migration changed"));
         }
-        if !inner.config.advertised_relays().iter().any(|r| r == relay) {
+        if !inner.config.retained_relays().any(|r| r == relay) {
             return Err(io::Error::other(
                 "relay migration requires a retained route",
             ));
         }
-        crate::devices::relay_learned(&self.socket(), device, migration)
+        crate::devices::relay_learned(&self.socket(), device, migration, relay)
     }
 
     pub(crate) fn socket(&self) -> PathBuf {
@@ -518,18 +534,18 @@ impl Drop for Supervisor {
     }
 }
 
-/// Drops moves with no remaining devices. Receipts only count once a replacement registered.
-fn settle(root: &Path, config: &mut Config, registered: bool) -> io::Result<bool> {
+/// Drops moves only once each eligible device has proven a currently registered route.
+fn settle(root: &Path, config: &mut Config, registered: &[&str]) -> io::Result<bool> {
     if config.moving.is_empty() {
         return Ok(false);
     }
     let socket = root.join("workbench.sock");
     let devices = crate::devices::load_for_update(&socket)?;
     let before = config.moving.len();
-    let migration = config.migration.as_deref().filter(|_| registered);
+    let migration = config.migration.as_deref();
     config
         .moving
-        .retain(|m| moving::left(m, &devices, migration) > 0);
+        .retain(|m| moving::left(m, &devices, migration, registered) > 0);
     if config.moving.is_empty() {
         config.migration = None;
     }

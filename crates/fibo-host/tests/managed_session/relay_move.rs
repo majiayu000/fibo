@@ -506,10 +506,12 @@ fn an_old_save_only_receipt_cannot_retire_a_relay_on_save_or_restart() {
     let mut legacy: serde_json::Value =
         serde_json::from_slice(&fs::read(&devices).unwrap()).unwrap();
     let migration = fibo_host::remote_config(&h.root).migration.unwrap();
-    legacy[0]["relay_migration"] = serde_json::json!(migration);
-    fs::write(&devices, serde_json::to_vec(&legacy).unwrap()).unwrap();
-    cli(&h, &["--enable", "--relay", &c]);
-    until(&h, "save did not count the legacy receipt", &proof_needed);
+    for old_receipt in [migration.clone(), format!("verified:{migration}")] {
+        legacy[0]["relay_migration"] = serde_json::json!(old_receipt);
+        fs::write(&devices, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        cli(&h, &["--enable", "--relay", &c]);
+        until(&h, "save did not count the legacy receipt", &proof_needed);
+    }
     let _next = super::restart_binding::take_over(&mut h);
     until(
         &h,
@@ -575,6 +577,113 @@ fn a_retained_backup_can_confirm_while_the_new_main_is_unavailable() {
     drop(phone);
     cli(&h, &["--enable", "--relay", &c, "--also", &b]);
     until(&h, "the backup proves the pairing can leave old A", &|s| {
+        s.moving.is_none()
+            && s.live
+                .relays
+                .iter()
+                .any(|r| r.relay == b && r.state == RemoteState::Connected)
+            && s.live.relays.iter().all(|r| r.relay != a)
+    });
+}
+
+#[test]
+fn a_proven_route_that_stops_registering_cannot_be_replaced_by_an_unproven_one() {
+    use fibo_core::protocol::{RemoteState, RemoteStatus};
+    use serde_json::json;
+
+    let h = Host::start();
+    let (a, _stop_a, _relay_a) = local_relay("127.0.0.1:0", Default::default());
+    let (b, _stop_b, _relay_b) = local_relay("127.0.0.1:0", Default::default());
+    let (c, stop_c, relay_c) = local_relay("127.0.0.1:0", Default::default());
+    cli(&h, &["--enable", "--relay", &a]);
+    until(&h, "initial A", &|s| s.live.state == RemoteState::Connected);
+    let original = pair(&h);
+    cli(&h, &["--enable", "--relay", &c, "--also", &b]);
+    until(&h, "A, B and C up", &|s| {
+        s.moving.as_deref() == Some(a.as_str())
+            && s.live.relays.len() == 3
+            && s.live
+                .relays
+                .iter()
+                .all(|r| r.state == RemoteState::Connected)
+    });
+
+    let mut c_link = original.clone();
+    c_link.relay = c.clone();
+    let mut phone = Phone::connect(&c_link);
+    let hello = route_hello(&mut phone);
+    confirm_relay_routes(&mut phone, &hello);
+    assert_eq!(recognition(&h).remote.moving_left, 0);
+    drop(phone);
+    stop_c.send(()).unwrap();
+    relay_c.join().unwrap();
+
+    let only_a_and_b_up = |s: &RemoteStatus| {
+        let connected: Vec<_> = s
+            .live
+            .relays
+            .iter()
+            .filter(|r| r.state == RemoteState::Connected)
+            .map(|r| r.relay.as_str())
+            .collect();
+        connected.len() == 2 && connected.contains(&a.as_str()) && connected.contains(&b.as_str())
+    };
+    let not_ready = until(&h, "Lost the proven C route", &only_a_and_b_up);
+    assert_eq!(not_ready.moving_left, 1);
+    cli(&h, &["--enable", "--relay", &c, "--also", &b]);
+    let still_waits = until(
+        &h,
+        "An unrelated B registration did not retire A",
+        &only_a_and_b_up,
+    );
+    assert_eq!(still_waits.moving.as_deref(), Some(a.as_str()));
+    assert_eq!(still_waits.moving_left, 1);
+    drop(Phone::connect(&original));
+
+    let mut b_link = original;
+    b_link.relay = b.clone();
+    let mut phone = Phone::connect(&b_link);
+    let ready = route_hello(&mut phone);
+    assert_eq!(
+        ready["ok"]["relay_migration"],
+        hello["ok"]["relay_migration"]
+    );
+    confirm_relay_routes(&mut phone, &ready);
+    confirm_relay_routes(&mut phone, &ready);
+    assert_eq!(recognition(&h).remote.moving_left, 0);
+    drop(phone);
+    let receipts = || -> serde_json::Value {
+        let table: serde_json::Value =
+            serde_json::from_slice(&fs::read(h.root.join("remote-devices.json")).unwrap()).unwrap();
+        table[0]["relay_migration_routes"].clone()
+    };
+    assert_eq!(receipts(), json!([c, b]));
+
+    cli(&h, &["--enable", "--relay", &b, "--also", &c]);
+    until(
+        &h,
+        "Switching configured routes starts a new generation",
+        &|s| {
+            s.relay == b
+                && s.moving.as_deref() == Some(a.as_str())
+                && s.live
+                    .relays
+                    .iter()
+                    .any(|r| r.relay == b && r.state == RemoteState::Connected)
+                && s.moving_left == 1
+        },
+    );
+    let mut phone = Phone::connect(&b_link);
+    let next = route_hello(&mut phone);
+    assert_ne!(
+        next["ok"]["relay_migration"],
+        hello["ok"]["relay_migration"]
+    );
+    confirm_relay_routes(&mut phone, &next);
+    assert_eq!(receipts(), json!([b]));
+    drop(phone);
+    cli(&h, &["--enable", "--relay", &b, "--also", &c]);
+    until(&h, "B alone has been proven and is registered", &|s| {
         s.moving.is_none()
             && s.live
                 .relays
