@@ -91,6 +91,7 @@ pub(super) fn join(text: &str, name: Option<&str>) -> io::Result<(String, bool)>
 /// that cannot be read is left as it is. One already reached by ssh keeps ssh and gets
 /// both ways (`auto`, docs/multi-machine/routes.md): true then.
 fn write_machine(file: &Path, host: &str) -> io::Result<bool> {
+    let _lock = fibo_core::agent::lock_machine_list(file)?;
     let mut list: Vec<Value> = match std::fs::read(file) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
             io::Error::other(t!("{display} 格式不对：{e}", display = file.display(), e))
@@ -109,9 +110,6 @@ fn write_machine(file: &Path, host: &str) -> io::Result<bool> {
             false
         }
     };
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
     fibo_platform::fs::write_atomic(file, &serde_json::to_vec_pretty(&list)?)?;
     Ok(both)
 }
@@ -119,6 +117,25 @@ fn write_machine(file: &Path, host: &str) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_joins_keep_every_machine() {
+        let dir = std::env::temp_dir().join(format!("fibo-join-{}", uuid::Uuid::new_v4()));
+        let file = dir.join("machines.json");
+        let ready = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for n in 0..4 {
+                let (file, ready) = (&file, &ready);
+                scope.spawn(move || {
+                    ready.wait();
+                    write_machine(file, &format!("machine-{n}")).unwrap();
+                });
+            }
+        });
+        let list: Vec<Value> = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(list.len(), 4);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn join_adds_the_machine_once_and_keeps_the_rest() {

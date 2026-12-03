@@ -340,6 +340,11 @@ impl Explained {
             .filter(|r| r.id == "approval")
             .and(self.question())
     }
+    /// True for a live approval menu, including permissions answered through the CLI API.
+    pub fn blocks_chat_input(&self) -> bool {
+        self.rule()
+            .is_some_and(|rule| matches!(rule.id.as_str(), "approval" | "permission"))
+    }
     /// Whether the menu's cursor is on its first option, the one Enter would choose.
     pub fn cursor_on_first(&self) -> bool {
         self.found.as_ref().is_ok_and(|h| {

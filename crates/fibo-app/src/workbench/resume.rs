@@ -138,7 +138,14 @@ impl Workbench {
                 s.id.clone(),
             ));
         }
-        self.launch_in_slot(true, None, Some(id), cx);
+        self.launch_in_slot(
+            Launch {
+                split: true,
+                replace: Some(id),
+                ..Launch::default()
+            },
+            cx,
+        );
         // Taken unless the launch bailed early; a leftover would hijack the next launch.
         self.resuming.resume = None;
     }

@@ -14,17 +14,29 @@ const SUBMIT_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
 impl Pane {
     /// Launch an Agent in this shell, then send `text` to the Agent as its first ask.
     /// Nothing is ever typed into the shell but the command.
-    pub fn start_agent(&mut self, command: &str, text: Option<String>, cx: &mut Context<Self>) {
+    pub fn start_agent(
+        &mut self,
+        command: &str,
+        text: Option<String>,
+        already_launched: Option<Agent>,
+        cx: &mut Context<Self>,
+    ) {
         self.handoff = Some(Handoff {
-            agent: Agent::all()
-                .into_iter()
-                .find(|a| command.starts_with(&a.command())),
+            agent: already_launched.or_else(|| {
+                Agent::all()
+                    .into_iter()
+                    .find(|a| command.starts_with(&a.command()))
+            }),
             command: Some(command.into()),
             text,
-            stage: Stage::Shell,
+            stage: if already_launched.is_some() {
+                Stage::Agent
+            } else {
+                Stage::Shell
+            },
             submit: true,
             started: Instant::now(),
-            released: false,
+            released: already_launched.is_some(),
             tail: String::new(),
             still: 0,
         });

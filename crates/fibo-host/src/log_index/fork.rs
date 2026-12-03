@@ -31,7 +31,8 @@ impl Fork {
     /// so none of the ~20 schema statements run again (about 1.1 ms a fork on a real index,
     /// against 0.008 ms reusing a connection).
     pub fn open(self) -> io::Result<Index> {
-        let db = Connection::open(&self.db).map_err(err)?;
+        let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(err)?;
         db.busy_timeout(Duration::from_secs(5)).map_err(err)?;
         // Per connection, as the host's own: WAL itself is kept in the database file.
         db.execute_batch("PRAGMA synchronous=NORMAL;")

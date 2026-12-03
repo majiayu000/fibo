@@ -1,4 +1,4 @@
-use crate::host::store::{CUT_OFF_NOTICE, Store, record_left};
+use crate::host::store::{CUT_OFF_NOTICE, Launch, Store, record_left};
 use crate::model::{search::*, session_state::*, time::*};
 use crate::ui::app_icon::{AppIcon, Chosen};
 use crate::{
@@ -161,6 +161,7 @@ enum MenuPage {
 }
 struct Form {
     kind: FormKind,
+    original: Option<Task>,
     fields: Vec<Entity<Field>>,
     agent: Agent,
     space: String,
@@ -308,6 +309,7 @@ mod statusbar_update;
 mod tabs;
 mod task_detail;
 mod tasks;
+mod workspace_sync;
 use tasks::TaskUi;
 #[cfg(test)]
 mod folder_tests;
@@ -376,7 +378,8 @@ impl Workbench {
             while let Some(link) = status_rx.next().await {
                 if this
                     .update(cx, |this, cx| {
-                        let crate::connection::StatusLink::Status(status) = link else {
+                        let crate::connection::StatusLink::Status { instance, status } = link
+                        else {
                             this.store.take_link(link);
                             // Once the outage is long enough for its strip, show it and
                             // start a host if none answers.
@@ -388,7 +391,9 @@ impl Workbench {
                             cx.notify();
                             return;
                         };
-                        this.receive_recognition(*status, cx);
+                        if this.store.observe_instance(&instance) {
+                            this.receive_recognition(*status, cx);
+                        }
                     })
                     .is_err()
                 {
@@ -519,7 +524,6 @@ impl Workbench {
                 cleanup_results: HashMap::new(),
                 cleanup_review: false,
                 review_rest: Vec::new(),
-                review_closing: None,
                 scroll: gpui::ScrollHandle::new(),
                 columns: Default::default(),
                 welcome: overview,
@@ -599,24 +603,47 @@ impl Workbench {
         this
     }
     /// Takes a snapshot unless a newer one already arrived by another reply.
-    fn apply_workspace(&mut self, mut w: Workspace, cx: &mut Context<Self>) {
-        if w.revision < self.workspace.revision {
-            return;
+    #[cfg(feature = "visual-test")]
+    fn apply_workspace(&mut self, w: Workspace, cx: &mut Context<Self>) {
+        if w.revision >= self.workspace.revision {
+            self.replace_workspace(w, cx);
         }
+    }
+    fn apply_host_workspace(
+        &mut self,
+        instance: Option<&str>,
+        w: Workspace,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .store
+            .accept_workspace(instance, w.revision, self.workspace.revision)
+        {
+            self.replace_workspace(w, cx);
+        }
+    }
+    fn replace_workspace(&mut self, mut w: Workspace, cx: &mut Context<Self>) {
+        self.follow_review_tabs(&w);
         if let Some(id) = self.overview.cleanup.get(self.overview.cleanup_index) {
             let old = self.workspace.agent_sessions.iter().find(|s| &s.id == id);
             let new = w.agent_sessions.iter().find(|s| &s.id == id);
-            if old
-                .zip(new)
-                .is_some_and(|(a, b)| a.outcome != b.outcome && b.outcome != Outcome::Open)
-            {
-                // Remembered per queued session so the steps show what each one became.
-                if let Some(b) = new {
-                    self.overview
-                        .cleanup_results
-                        .insert(id.clone(), b.outcome.clone());
-                }
-                self.overview.cleanup_index += 1;
+            let settled = new.filter(|b| {
+                old.is_some_and(|a| a.outcome != b.outcome && b.outcome != Outcome::Open)
+            });
+            if let Some(b) = settled {
+                // Remember what each queued session became while its card was selected.
+                self.overview
+                    .cleanup_results
+                    .insert(id.clone(), b.outcome.clone());
+            }
+            if new.is_none() || settled.is_some() {
+                let queue = &self.overview.cleanup;
+                self.overview.cleanup_index = cleanup::available_step(
+                    &w,
+                    queue,
+                    self.overview.cleanup_index + 1..queue.len(),
+                )
+                .unwrap_or(queue.len());
             }
         }
         // The host still holds the pre-drag ratio until mouse-up. Keep the local
@@ -628,7 +655,6 @@ impl Workbench {
         }
         self.workspace = w;
         self.facts.forget();
-        self.close_reviewed(cx);
         self.first_run_follow(cx);
         if let Some(view) = &self.settings
             && view.read(cx).values != self.workspace.settings
@@ -662,6 +688,7 @@ impl Workbench {
             || remote_cards_changed
             || previous.phase != status.phase
             || previous.detail != status.detail
+            || previous.workspace_write_error != status.workspace_write_error
             || previous.terminal_hints != status.terminal_hints
             || previous.terminal_notes != status.terminal_notes
             || previous.terminal_commands != status.terminal_commands
@@ -689,74 +716,6 @@ impl Workbench {
         }
     }
 
-    /// Background refresh after the host publishes a newer revision. Runs beside user
-    /// actions and coalesces bursts into one follow-up fetch.
-    pub(super) fn sync(&mut self, cx: &mut Context<Self>) {
-        if !self.store.begin_sync() {
-            return;
-        }
-        // Resent while the host is away for a moment (a newer one taking over drops the
-        // replies in flight), as a read safely is; fetched once with the menu bar.
-        let started = std::time::Instant::now();
-        let task = cx.background_spawn(self.store.refresh());
-        cx.spawn(async move |this, cx| {
-            let reply = task.await;
-            let rest = this.update(cx, |this, cx| {
-                let failure = match reply {
-                    Ok(Reply::Workspace(w)) => {
-                        this.apply_workspace(w, cx);
-                        None
-                    }
-                    Ok(_) => None,
-                    Err(e) => Some(e.to_string()),
-                };
-                this.store.settle_sync(&mut this.error, failure);
-                cx.notify();
-                this.store.rest_after(started.elapsed())
-            });
-            // Still syncing while it rests: changes meanwhile wait for the one after.
-            if let Ok(rest) = rest
-                && !rest.is_zero()
-            {
-                cx.background_executor().timer(rest).await;
-            }
-            let _ = this.update(cx, |this, cx| {
-                let again = this.store.end_sync();
-                if again || this.store.behind(this.workspace.revision) {
-                    this.sync(cx);
-                }
-            });
-        })
-        .detach();
-    }
-    pub(super) fn launch(&mut self, split: bool, task_id: Option<String>, cx: &mut Context<Self>) {
-        if !split
-            && self.resuming.resume.is_none()
-            && let Some(task) = task_id.as_deref()
-            && let Some(terminal) = self.workspace.task_terminal(task)
-        {
-            let id = terminal.id.clone();
-            if let Some(tab) = self.workspace.terminal_tab(&id) {
-                self.nav.space = tab.space.clone();
-                self.nav.tab = Some(tab.id.clone());
-                self.nav.focused = Some(id);
-                self.nav.pending_focus = true;
-                self.nav.overview = false;
-                self.nav.task_detail = None;
-                self.sync_panes(cx);
-                cx.notify();
-                return;
-            }
-        }
-        if let Some(task) = task_id
-            .as_ref()
-            .and_then(|id| self.workspace.tasks.iter().find(|t| &t.id == id))
-        {
-            self.nav.space = task.space.clone();
-        }
-        self.nav.task_detail = None;
-        self.launch_in_slot(split, task_id, None, cx);
-    }
     /// Puts `text` on the clipboard and marks the button `key` as having copied it.
     pub(super) fn copy_text(&mut self, key: &'static str, text: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));

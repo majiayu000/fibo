@@ -81,16 +81,23 @@ pub enum Op {
     },
     /// Answers the approval asking `question`; refused if it is no longer on screen.
     /// `always` takes the menu's 「don't ask again」 option, refused when it has none: never
-    /// a plain allow in its place. `subject` and `always_label` are what the client showed
-    /// ([`Ask`]): refused if the screen now asks or offers something else.
+    /// a plain allow in its place. `subject`, `detail` and `always_label` are what the client
+    /// showed ([`Ask`]): refused if the screen now asks or offers something else.
+    /// Paired phones need the displayed `session` and `turn` (empty before its first turn).
     Answer {
         terminal: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<String>,
         question: String,
         allow: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         always: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         subject: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         always_label: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,6 +123,10 @@ pub enum Op {
     /// none.
     Ask {
         terminal: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<String>,
     },
     /// A conversation as chat: [`Chat`]. Names the `terminal` running it (its current
     /// conversation) or the `session`. Without `after` or `before`, the newest `limit`
@@ -188,13 +199,15 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
-    /// `done`, `deferred`, `abandoned` or `open` for a conversation; with the card's `turn`, refused
-    /// once the Agent began another.
+    /// Sets a conversation's exact outcome using the card's observed outcome and turn.
     Outcome {
         session: String,
-        outcome: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        turn: Option<String>,
+        #[serde(rename = "next_outcome")]
+        outcome: Value,
+        seen: Value,
+        version: String,
+        /// An empty string is what a card without a turn observed.
+        turn: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
@@ -209,6 +222,10 @@ pub enum Op {
     },
     /// Answered `{}` at once: a client's heartbeat, to find a link that died quietly.
     Ping,
+    /// The phone persisted the routes sent in its `hello` response.
+    RelayLearned {
+        migration: String,
+    },
     /// What changed in a git work tree against HEAD, untracked files included: [`Diff`].
     /// Names the `terminal` whose directory it is, or the `cwd`. Read only. A role without
     /// `dirs` names a `terminal` only and gets [`Diff::summary`].
@@ -235,6 +252,16 @@ pub enum Op {
     /// Interrupts the Agent's turn, as the desktop's 中断 does; refused unless it runs.
     Stop {
         terminal: String,
+        session: String,
+        turn: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
+    /// Sends the messages already queued for this Agent, scoped to its current turn.
+    SendNow {
+        terminal: String,
+        session: String,
+        turn: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
@@ -247,6 +274,8 @@ pub enum Op {
     /// error says when it cannot: the Agent is busy, asking something, or no CLI it knows.
     Modes {
         terminal: String,
+        session: String,
+        turn: String,
         kind: String,
     },
     /// Picks an option's `key`; replies `{model, permission}`, what the CLI then shows. An
@@ -254,6 +283,8 @@ pub enum Op {
     /// the only way to it.
     SetMode {
         terminal: String,
+        session: String,
+        turn: String,
         kind: String,
         choice: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -331,10 +362,12 @@ impl Op {
             Self::Outcome { .. } => "outcome",
             Self::Close { .. } => "close",
             Self::Ping => "ping",
+            Self::RelayLearned { .. } => "relaylearned",
             Self::Diff { .. } => "diff",
             Self::Dirs { .. } => "dirs",
             Self::Mkdir { .. } => "mkdir",
             Self::Stop { .. } => "stop",
+            Self::SendNow { .. } => "sendnow",
             Self::Quota => "quota",
             Self::LastSession { .. } => "lastsession",
             Self::AddSpace { .. } => "addspace",
@@ -453,6 +486,8 @@ pub struct Hello {
     /// Every relay the machine is on; a phone dials them all. Absent before 11-26.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub relays: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_migration: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -467,42 +502,6 @@ pub struct List {
     /// What the board's 待办 holds; absent from hosts before 11-05.
     #[serde(default)]
     pub todos: Vec<Todo>,
-}
-
-/// A todo you have not closed. Hosts before 11-08 sent only those no conversation worked
-/// on yet, with only the first four fields.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Todo {
-    #[serde(default)]
-    pub agent_name: String,
-    pub id: String,
-    pub space: String,
-    pub title: String,
-    pub agent: String,
-    /// `status::TaskState::key`, and its words (`label`).
-    #[serde(default)]
-    pub state: Option<String>,
-    #[serde(default)]
-    pub state_label: Option<String>,
-    /// What you wrote when you noted it.
-    #[serde(default)]
-    pub said: String,
-    #[serde(default)]
-    pub acceptance: Vec<String>,
-    /// Progress written back, oldest first.
-    #[serde(default)]
-    pub notes: Vec<TodoNote>,
-    #[serde(default)]
-    pub created: Option<u64>,
-    /// The open terminal of a conversation working on it, to go to instead of starting one.
-    #[serde(default)]
-    pub terminal: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TodoNote {
-    pub at: u64,
-    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -555,12 +554,21 @@ pub struct Card {
     /// daemon): `agent` says which, this says so in the user's words. Phase stays `shell`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
-    /// The conversation's current turn, for `outcome`'s `turn`.
+    /// The conversation’s current turn, for settlement and Agent controls.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<String>,
     /// How the conversation was settled: open, done, deferred or abandoned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<String>,
+    /// The host expired a snooze on the turn still awaiting review.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reminder_due: bool,
+    /// The exact workspace outcome to echo as `seen` in `outcome`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome_seen: Option<Value>,
+    /// The host's version of that particular decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome_version: Option<String>,
     /// When the conversation last changed, in Unix seconds, so a board can mix its card
     /// with the desktop's own in time order.
     #[serde(default, skip_serializing_if = "Option::is_none")]

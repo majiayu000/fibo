@@ -1,6 +1,7 @@
 //! What installing does beyond copying: what a package is checked for and said to do, how it
 //! is swapped in, and what is kept of where it came from (see `market`).
 use super::*;
+use std::{fs, io};
 
 /// A package fetched and checked, waiting to be swapped in. Dropping it discards it.
 #[derive(Debug)]
@@ -72,57 +73,72 @@ impl Prepared {
         let had = target.exists();
         let provides_setup =
             |dir: &Path| plugin::check(dir).is_ok_and(|p| p.provides.contains(&Kind::Setup));
-        let old_setup = had && provides_setup(&target);
+        let pending = PendingInstall {
+            target: target
+                .file_name()
+                .expect("plugin directory name")
+                .to_owned(),
+            replaced: had,
+            new_setup: on && provides_setup(&stage),
+            old_setup: on && had && provides_setup(&target),
+        };
+        let install = pending_dir(&plugins, &id);
+        pending
+            .begin(&install)
+            .map_err(|err| discard(t!("装不进 {path}：{err}", path = target.display(), err)))?;
+        let old = install.join("old");
+        let rollback = |err: String| match pending.rollback(&plugins, &id, &install) {
+            Ok(()) if had => t!("没有更新，旧版还在：{err}", err),
+            Ok(()) => err,
+            Err(e) if had => t!(
+                "{err}；旧版也没能放回去（{e}）：{old}",
+                err,
+                e,
+                old = old.display()
+            ),
+            Err(e) => t!("{err}；也没能停用它：{e}", err, e),
+        };
+
         // The update drops its setup: this is the last time the old teardown exists.
-        if on && old_setup && !provides_setup(&stage) {
-            crate::setup::run(&plugins, &target, Phase::Teardown).map_err(|err| {
-                discard(t!(
-                    "没有更新：新版本不再带安装步骤，要先撤回旧版做的事，但 {err}",
-                    err
-                ))
-            })?;
-        }
-        let old = plugins.join(format!(".replaced-{id}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&old);
-        if had {
-            std::fs::rename(&target, &old).map_err(|err| {
-                discard(t!("换不掉旧的 {path}：{err}", path = target.display(), err))
-            })?;
-        }
-        if let Err(err) = std::fs::rename(&stage, &target) {
-            if had {
-                let _ = std::fs::rename(&old, &target);
-            }
+        if pending.old_setup
+            && !pending.new_setup
+            && let Err(err) = crate::setup::run(&plugins, &target, Phase::Teardown)
+        {
+            let _ = finish_install(&install);
             return Err(discard(t!(
-                "装不进 {path}：{err}",
-                path = target.display(),
+                "没有更新：新版本不再带安装步骤，要先撤回旧版做的事，但 {err}",
                 err
             )));
         }
-        if on && let Err(err) = crate::setup::run(&plugins, &target, Phase::Setup) {
-            let _ = crate::setup::run(&plugins, &target, Phase::Teardown);
-            if had {
-                let _ = std::fs::remove_dir_all(&target);
-                std::fs::rename(&old, &target).map_err(|e| {
-                    t!(
-                        "{err}；旧版也没能放回去（{e}）：{old}",
-                        err,
-                        e,
-                        old = old.display()
-                    )
-                })?;
-                if old_setup {
-                    let _ = crate::setup::run(&plugins, &target, Phase::Setup);
-                }
-                return Err(t!("没有更新，旧版还在：{err}", err));
-            }
-            plugin::mark_off(&plugins, &id).map_err(|e| t!("{err}；也没能停用它：{e}", err, e))?;
-            return Err(t!(
-                "装上了但没有启用：{err}；修好后在 设置 › 插件 里打开可以重试",
+        if had && let Err(err) = fs::rename(&target, &old) {
+            return Err(discard(rollback(t!(
+                "换不掉旧的 {path}：{err}",
+                path = target.display(),
                 err
-            ));
+            ))));
         }
-        let _ = std::fs::remove_dir_all(&old);
+        if let Err(err) = fs::rename(&stage, &target) {
+            return Err(discard(rollback(t!(
+                "装不进 {path}：{err}",
+                path = target.display(),
+                err
+            ))));
+        }
+        if pending.new_setup
+            && let Err(err) = crate::setup::run(&plugins, &target, Phase::Setup)
+        {
+            return Err(if had {
+                rollback(err)
+            } else {
+                rollback(t!(
+                    "装上了但没有启用：{err}；修好后在 设置 › 插件 里打开可以重试",
+                    err
+                ))
+            });
+        }
+        // Removing the record is the commit point. Only then can the previous files go.
+        finish_install(&install)
+            .map_err(|err| rollback(t!("装不进 {path}：{err}", path = target.display(), err)))?;
         self.save_source();
         Ok(target)
     }
@@ -238,8 +254,110 @@ pub(super) fn replacing(
     out
 }
 
-/// Clears what an install interrupted by a crash left: a staged copy is dropped, and a
-/// replaced copy whose plugin never came back is put back.
+const PENDING_DIR: &str = ".pending-install-";
+const RECORD: &str = "pending.json";
+
+fn pending_dir(plugins: &Path, id: &str) -> PathBuf {
+    plugins.join(format!("{PENDING_DIR}{id}"))
+}
+
+pub(crate) fn install_pending(plugins: &Path, id: &str) -> bool {
+    pending_dir(plugins, id)
+        .join(RECORD)
+        .try_exists()
+        .unwrap_or(true)
+}
+
+#[derive(Deserialize, Serialize)]
+struct PendingInstall {
+    target: std::ffi::OsString,
+    replaced: bool,
+    new_setup: bool,
+    old_setup: bool,
+}
+
+impl PendingInstall {
+    fn begin(&self, dir: &Path) -> io::Result<()> {
+        fs::create_dir(dir)?;
+        let written = serde_json::to_vec(self)
+            .map_err(io::Error::other)
+            .and_then(|bytes| fibo_platform::fs::write_private(&dir.join(RECORD), &bytes));
+        if written.is_err() {
+            let _ = fs::remove_dir_all(dir);
+        }
+        written
+    }
+
+    /// Repeatable after a process interruption. The old copy is kept while the record exists.
+    fn rollback(&self, plugins: &Path, id: &str, dir: &Path) -> io::Result<()> {
+        use crate::setup::Phase;
+        let name = Path::new(&self.target);
+        if name.file_name() != Some(name.as_os_str())
+            || self.target.to_string_lossy().starts_with('.')
+        {
+            return Err(io::Error::other("invalid plugin recovery directory"));
+        }
+        let target = plugins.join(name);
+        let old = dir.join("old");
+        let has_target = entry_exists(&target)?;
+        let has_backup = entry_exists(&old)?;
+        let check_target = || {
+            let found = plugin::check(&target).map_err(io::Error::other)?;
+            if found.id == id {
+                Ok(())
+            } else {
+                Err(io::Error::other(
+                    "plugin recovery found another plugin at its target",
+                ))
+            }
+        };
+        let run = |phase| {
+            if let Err(error) = crate::setup::run(plugins, &target, phase) {
+                eprintln!("plugin {id}: installation recovery {phase:?}: {error}");
+            }
+        };
+        if has_backup {
+            if has_target {
+                check_target()?;
+                if self.new_setup {
+                    run(Phase::Teardown);
+                }
+                fs::rename(&target, dir.join("discarded"))?;
+            }
+            fs::rename(&old, &target)?;
+        }
+        if self.replaced {
+            check_target()?;
+            if self.old_setup {
+                run(Phase::Setup);
+            }
+        } else if has_target {
+            check_target()?;
+            if self.new_setup {
+                run(Phase::Teardown);
+            }
+            plugin::mark_off(plugins, id)?;
+        }
+        finish_install(dir)
+    }
+}
+
+// A saved plugin directory may be a link that only resolves in its original position.
+fn entry_exists(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+fn finish_install(dir: &Path) -> io::Result<()> {
+    fs::remove_file(dir.join(RECORD))?;
+    let _ = fs::remove_dir_all(dir);
+    Ok(())
+}
+
+/// Clears what an install interrupted by a crash left and puts back incomplete replacements.
 pub fn recover(plugins: &Path) {
     let alive = |pid: &str| {
         pid.parse::<i32>()
@@ -250,7 +368,26 @@ pub fn recover(plugins: &Path) {
     };
     for e in std::fs::read_dir(plugins).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if let Some(rest) = name.strip_prefix(".installing-") {
+        if let Some(id) = name
+            .strip_prefix(PENDING_DIR)
+            .filter(|id| plugin::valid_id(id))
+        {
+            let dir = e.path();
+            if !e.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let restored = match fs::read(dir.join(RECORD)) {
+                Ok(bytes) => serde_json::from_slice::<PendingInstall>(&bytes)
+                    .map_err(io::Error::other)
+                    .and_then(|record| record.rollback(plugins, id, &dir)),
+                // Either the install finished or the directory was made before anything changed.
+                Err(err) if err.kind() == io::ErrorKind::NotFound => fs::remove_dir_all(&dir),
+                Err(err) => Err(err),
+            };
+            if let Err(error) = restored {
+                eprintln!("plugin {id}: interrupted installation: {error}");
+            }
+        } else if let Some(rest) = name.strip_prefix(".installing-") {
             let mut parts = rest.rsplitn(3, '-');
             let (_n, pid) = (parts.next(), parts.next());
             if !pid.is_some_and(alive) {
@@ -261,10 +398,20 @@ pub fn recover(plugins: &Path) {
             && !alive(pid)
         {
             let back = plugins.join(id);
-            if back.exists() {
-                let _ = std::fs::remove_dir_all(e.path());
-            } else {
-                let _ = std::fs::rename(e.path(), back);
+            match entry_exists(&back) {
+                Ok(false) => {
+                    if let Err(error) = fs::rename(e.path(), &back) {
+                        eprintln!("plugin {id}: interrupted installation: {error}");
+                    }
+                }
+                Ok(true) => {
+                    // Older installers left no evidence that setup finished.
+                    eprintln!(
+                        "plugin {id}: keeping previous copy in {}",
+                        e.path().display()
+                    );
+                }
+                Err(error) => eprintln!("plugin {id}: interrupted installation: {error}"),
             }
         }
     }

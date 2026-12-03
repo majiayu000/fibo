@@ -1,16 +1,58 @@
 //! Local paths for a standalone or sidebar forward.
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Where the standalone window keeps its forward and its per-host instance lock.
 pub fn root(host: &str) -> io::Result<PathBuf> {
-    Ok(machine_root(&runtime()?, host, None))
+    Ok(standalone_root(&runtime()?, host))
 }
 
-/// The sidebar's forward is private to this process. The standalone window can run
-/// beside it and its existing instance lock still names the same directory.
-pub fn embedded_root(host: &str) -> io::Result<PathBuf> {
-    Ok(machine_root(&runtime()?, host, Some(std::process::id())))
+/// The sidebar's socket belongs to one configuration of one machine. A retired
+/// forward's name must never reach its replacement while requests can still resend.
+pub struct EmbeddedPath(u64);
+
+impl Default for EmbeddedPath {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl EmbeddedPath {
+    pub fn root(&self) -> io::Result<PathBuf> {
+        self.at(&runtime()?, std::process::id())
+    }
+
+    pub(super) fn at(&self, runtime: &Path, pid: u32) -> io::Result<PathBuf> {
+        // Eleven characters fit the old shortest host path on macOS. The 50 bits
+        // encode the pid and an 18-bit sequence without collisions or wraparound.
+        if self.0 >= 1 << 18 {
+            return Err(io::Error::other("embedded forward names exhausted"));
+        }
+        let mut number = (u64::from(pid) << 18) | self.0;
+        let mut name = String::from("_");
+        for _ in 0..10 {
+            name.push(char::from(
+                b"0123456789abcdefghijklmnopqrstuv"[(number & 31) as usize],
+            ));
+            number >>= 5;
+        }
+        Ok(runtime.join(name))
+    }
+}
+
+/// Embedded directories hold only these sockets. A standalone directory also holds
+/// its instance lock, and keeps its existing stable name.
+pub(super) fn clear_embedded(local: &Path, both: bool) {
+    if let Some(root) = local.parent()
+        && root
+            .file_name()
+            .is_some_and(|n| n.as_encoded_bytes().starts_with(b"_"))
+    {
+        let _ = super::routes::clear_socket_names(local, both);
+        let _ = std::fs::remove_dir(root);
+    }
 }
 
 fn runtime() -> io::Result<PathBuf> {
@@ -18,23 +60,8 @@ fn runtime() -> io::Result<PathBuf> {
     Ok(fibo_core::legacy::runtime_dir(&home))
 }
 
-pub(super) fn machine_root(runtime: &Path, host: &str, embedded_pid: Option<u32>) -> PathBuf {
-    match embedded_pid {
-        None => runtime.join("m").join(dir_name(host)),
-        Some(pid) => {
-            // A flat, reserved name inside the same private runtime. Eleven bytes fit
-            // the old shortest host path on macOS, even when its alias had no ASCII prefix.
-            let mut hash = host_hash(&format!("{pid}:{host}"));
-            let mut name = String::from("_");
-            for _ in 0..10 {
-                name.push(char::from(
-                    b"0123456789abcdefghijklmnopqrstuv"[(hash & 31) as usize],
-                ));
-                hash >>= 5;
-            }
-            runtime.join(name)
-        }
-    }
+pub(super) fn standalone_root(runtime: &Path, host: &str) -> PathBuf {
+    runtime.join("m").join(dir_name(host))
 }
 /// `user@host` or an ssh alias as one short folder name: a readable start and a hash of
 /// the whole destination, so `alice@server` and `alice-server` never share a socket or a

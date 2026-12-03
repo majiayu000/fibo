@@ -18,6 +18,8 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod agent_exit;
+mod approval;
 mod archive;
 mod association;
 mod brief;
@@ -62,7 +64,7 @@ struct Host {
     workspace: Workspace,
     terminals: HashMap<String, LiveTerminal>,
     /// Terminals whose tab or pane was closed, let go of once they have ended.
-    closed: std::collections::HashSet<String>,
+    closed: HashMap<String, Arc<Closing>>,
     instance: String,
     index: crate::log_index::Index,
     /// Its own connection to the same index, for reading every known transcript without
@@ -91,17 +93,18 @@ struct Host {
     input_probes: std::collections::HashSet<String>,
     /// The CLIs this host started resuming a conversation, by pid: one that exits untied ends
     /// its terminal's start (`launch_probe::cli_exited`).
-    started_clis: HashMap<u32, String>,
+    started_clis: HashMap<u32, launch_probe::StartedCli>,
     deadlines: Option<SyncSender<()>>,
     /// Reaped or drained terminals whose latest exit state could not be written.
     pending_terminal_exits: std::collections::HashSet<String>,
+    pending_agent_exits: agent_exit::PendingExits,
     /// This host behind its lock, for work started from inside a commit.
     myself: std::sync::Weak<Mutex<Host>>,
     /// Terminal -> what its last quiet screen showed: the question and the rule that read
     /// it, or why none did. Live fallback only: never stored, cleared by the user's input;
     /// only a question appearing or going away is a new revision.
     /// Terminal -> what its CLI's own API says it asks.
-    http_asks: HashMap<String, crate::cli_http::Asked>,
+    http_asks: HashMap<String, http_ask::ScopedAsk>,
     screen_waits: HashMap<String, crate::screen_rules::Explained>,
     /// Terminal -> when the user last answered what its screen asked. A quiet-screen read
     /// taken before then saw the question still drawn and must not bring it back.
@@ -205,6 +208,7 @@ impl Host {
     fn answer_screen_wait(&mut self, terminal: &str) -> io::Result<()> {
         self.screen_answered
             .insert(terminal.into(), std::time::Instant::now());
+        self.http_asks.remove(terminal);
         self.note_answer(terminal)?;
         self.set_screen_wait(terminal, None)
     }
@@ -304,40 +308,6 @@ impl Host {
                 .map_err(io::Error::other)?,
         );
         status::offer_recognition(self, payload);
-        Ok(())
-    }
-    fn agent_exited(&mut self, pid: u32) -> io::Result<()> {
-        launch_probe::cli_exited(self, pid)?;
-        if let Some(terminal) = self
-            .unbound_pids
-            .remove(&pid)
-            .map(|(terminal, _)| terminal)
-            .or_else(|| self.unrecorded_pids.remove(&pid))
-        {
-            self.unhint(&terminal);
-            self.publish_status()?;
-        }
-        // A fork that carries the CLI's command line (a shell's subshell, a node wrapper's
-        // child) can end first: the conversation ends with the last process running it.
-        if let Some(id) = self
-            .agent_pids
-            .remove(&pid)
-            .filter(|id| !self.agent_pids.values().any(|other| other == id))
-        {
-            let mut next = self.workspace.clone();
-            if let Some(s) = next
-                .agent_sessions
-                .iter_mut()
-                .find(|s| s.id == id && s.current)
-            {
-                s.current = false;
-                self.released_logs.insert(s.transcript.clone());
-                if let Some(events) = &self.log_events {
-                    events.file(s.transcript.clone().into());
-                }
-                self.commit(next)?;
-            }
-        }
         Ok(())
     }
     fn observe_processes(
@@ -540,16 +510,11 @@ impl Host {
         said: Option<crate::program_status::Said>,
     ) -> io::Result<()> {
         let before = self.recognition.terminal_reports.get(terminal);
-        let next = said.map(|s| fibo_core::protocol::ProgramReport {
-            since: before
+        let next = said.map(|s| {
+            let since = before
                 .filter(|b| b.state == s.state)
-                .map_or_else(fibo_core::content::now, |b| b.since),
-            state: s.state,
-            kind: s.kind,
-            progress: s.progress,
-            app: s.app,
-            title: s.title,
-            msg: s.msg,
+                .map_or_else(fibo_core::content::now, |b| b.since);
+            s.report(since)
         });
         if before == next.as_ref() {
             return Ok(());
@@ -666,13 +631,29 @@ impl Host {
     /// Types the reports `fibo run`'s children left for starters that are idle now.
     /// Off this thread: typing takes the host lock, which a commit holds.
     fn deliver_reports(&mut self, w: &Workspace) {
-        for (parent, text) in self.report_back.plan(w) {
-            let Some(shared) = self.myself.upgrade() else {
-                return;
-            };
+        let Some(shared) = self.myself.upgrade() else {
+            return;
+        };
+        let revision = w.revision;
+        for delivery in self.report_back.plan(w) {
+            let shared = Arc::clone(&shared);
             thread::spawn(move || {
-                if let Err(e) = client::send_text(&shared, &parent, &text, true, None) {
-                    eprintln!("report to {parent}: {e}");
+                let result = client::send_report(
+                    &shared,
+                    delivery.terminal(),
+                    delivery.text(),
+                    &delivery.target,
+                );
+                if let Ok(mut host) = lock(&shared) {
+                    let changed = host.workspace.revision != revision;
+                    let unsent = result.as_ref().is_err_and(client::not_typed_error);
+                    host.report_back.finish(delivery, result);
+                    if unsent && changed {
+                        // A parent that became ready while the attempt was in flight
+                        // may have no further updates to wake the queue.
+                        let current = host.snapshot();
+                        host.deliver_reports(&current);
+                    }
                 }
             });
         }
@@ -684,13 +665,21 @@ impl Host {
     fn commit_applying(
         &mut self,
         mut next: Workspace,
-        applied: Option<&fibo_core::protocol::RequestId>,
+        applied: Option<crate::store::AppliedRequest<'_>>,
     ) -> io::Result<()> {
         next.revision = self.workspace.revision + 1;
-        // Whatever tied a terminal to its first conversation, or ended it, ends its start.
-        next.settle_starts();
+        // A nested CLI can bind before the distinct process we started has exited.
+        launch_probe::settle_starts(self, &mut next);
         self.readopt_archived(&mut next)?;
-        self.store.save_applying(&self.workspace, &next, applied)?;
+        if let Err(error) = self.store.save_applying(&self.workspace, &next, applied) {
+            let message = error.to_string();
+            if self.recognition.workspace_write_error.as_ref() != Some(&message) {
+                self.recognition.workspace_write_error = Some(message);
+                let _ = self.publish_status();
+            }
+            return Err(error);
+        }
+        self.recognition.workspace_write_error = None;
         // Terminals that just got their Agent conversation. The quiet-screen check after
         // the last output skipped them while unbound; a dialog drawn before binding (an
         // Agent that starts on an approval, or a slow identification under load) would
@@ -711,6 +700,14 @@ impl Host {
             let before = self.snapshot();
             self.hooks.changes(&before);
         }
+        // Reopening a pane supersedes its close, including any armed grace timer.
+        self.closed.retain(|id, closing| {
+            let unplaced = next.terminal_tab(id).is_none();
+            if !unplaced {
+                closing.cancel();
+            }
+            unplaced
+        });
         self.workspace = next;
         let reporting = !self.report_back.is_empty();
         if hooked || !self.event_subscribers.is_empty() || reporting {

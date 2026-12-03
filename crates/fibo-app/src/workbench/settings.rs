@@ -378,9 +378,8 @@ pub(super) struct SettingsView {
     pub(super) remote: fibo_core::protocol::RemoteStatus,
     relay: Entity<Field>,
     relay_key: Entity<Field>,
-    /// 备用中继 and its key (docs/decisions/2026-11-26-two-relays.md).
-    also: Entity<Field>,
-    also_key: Entity<Field>,
+    /// The backup relay draft, created on the first render of 手机与远程.
+    backup_relay: Option<remote::BackupRelayFields>,
     /// Why the phones setting was not sent.
     remote_error: Option<&'static str>,
     /// 其他电脑: `<config>/machines.json`, the new one's field and the last save's error.
@@ -421,19 +420,6 @@ impl SettingsView {
                 .placeholder(t!("可不填"))
         });
         cx.observe(&relay, |_, _, cx| cx.notify()).detach();
-        let also = cx.new(|cx| {
-            let saved = remote.also.first().map_or("", String::as_str);
-            Field::new(t!("备用中继"), saved, cx)
-                .compact()
-                .placeholder(t!("可不填"))
-        });
-        let also_key = cx.new(|cx| {
-            Field::new(t!("备用中继的密钥"), "", cx)
-                .compact()
-                .placeholder(t!("可不填"))
-        });
-        cx.observe(&also, |_, _, cx| cx.notify()).detach();
-        cx.observe(&also_key, |_, _, cx| cx.notify()).detach();
         let machine_field = cx.new(|cx| {
             Field::new(t!("电脑"), "", cx)
                 .compact()
@@ -498,8 +484,7 @@ impl SettingsView {
             remote,
             relay,
             relay_key,
-            also,
-            also_key,
+            backup_relay: None,
             remote_error: None,
             machines,
             machine_field,
@@ -648,7 +633,7 @@ impl SettingsView {
         }
         page
     }
-    fn content(&self, page: Page, cx: &Context<Self>) -> gpui::Div {
+    fn content(&mut self, page: Page, cx: &mut Context<Self>) -> gpui::Div {
         match page {
             Page::General => self.general_page(cx),
             Page::Look => match self.editor {
@@ -663,7 +648,7 @@ impl SettingsView {
             Page::About => self.about_page(cx),
         }
     }
-    fn body(&self, cx: &Context<Self>) -> gpui::Div {
+    fn body(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         if self.query(cx).is_empty() {
             return self.content(self.page, cx);
         }

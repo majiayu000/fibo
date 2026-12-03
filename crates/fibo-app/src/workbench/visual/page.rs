@@ -109,11 +109,7 @@ impl Workbench {
                     Column::Needs
                 };
                 let card = self.column_sessions(from, now()).first().map(|s| {
-                    super::board_drawer::DraggedCard {
-                        id: s.id.clone(),
-                        title: self.session_title(s),
-                        from,
-                    }
+                    super::board_drawer::DraggedCard::local(self, s, self.session_title(s), from)
                 });
                 if let Some(card) = card {
                     self.drop_card(&card, Column::Done, cx);
@@ -275,8 +271,9 @@ impl Workbench {
                     .unwrap()
                     .agent
                     .command();
-                self.layout.panes["pstart"]
-                    .update(cx, |pane, cx| pane.start_agent(&command, Some(text), cx));
+                self.layout.panes["pstart"].update(cx, |pane, cx| {
+                    pane.start_agent(&command, Some(text), None, cx)
+                });
             }
             "Cleanup" | "CleanupOpen" => {
                 self.overview.cleanup = self

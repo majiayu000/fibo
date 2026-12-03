@@ -1,12 +1,18 @@
 use crate::model::Workspace;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 mod frame;
 mod input;
 mod request;
 pub use frame::*;
-pub use input::{TrustPrompt, TurnInput, UpdatePrompt};
+pub use input::{
+    AgentControl, ApprovalAnswer, ControlTarget, PictureInput, TrustPrompt, TurnInput, UpdatePrompt,
+};
 pub use request::{HookFacts, HookShell, Request};
+
+/// Launch-private identity of the relay worker reporting to the host.
+pub const REMOTE_WORKER_ENV: &str = "MOORING_RELAY_WORKER";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RemoteChange {
@@ -15,6 +21,8 @@ pub enum RemoteChange {
     /// Ends its open sessions now; it stays paired and may connect again.
     Kick,
     Revoke,
+    /// The authenticated phone saved the routes from this migration.
+    RelayLearned(String),
     /// Changed outside the host (`fibo remote --revoke`): show the app again.
     Refresh,
 }
@@ -149,6 +157,12 @@ pub enum Reply {
         build: Build,
     },
     Workspace(Workspace),
+    Space(crate::model::Space),
+    OutcomeApplied {
+        version: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        current: Option<crate::model::Outcome>,
+    },
     /// [`Request::Brief`]'s workspace reply.
     WorkspaceDelta(Box<crate::workspace_delta::Delta>),
     Cwd(String),
@@ -167,9 +181,15 @@ pub enum Reply {
     /// then their PTY descriptors in this order in one SCM_RIGHTS message.
     Handoff {
         terminals: Vec<Handed>,
+        /// Closing groups can survive the PTY's original shell.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        closing: Vec<HandedClose>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reports: Option<HandedReports>,
     },
     Ok,
     Text(String),
+    Approval(fibo_remote::protocol::Ask),
     /// Folders by full path (`ListDirs`).
     Dirs(Vec<String>),
     /// [`Request::AssociateScreen`]: the conversation that terminal now holds; None when
@@ -291,6 +311,49 @@ pub struct Handed {
     pub rows: u16,
     pub title: String,
     pub cell: (u32, u32),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedClose {
+    pub terminal: String,
+    pub groups: Vec<HandedStopGroup>,
+    /// Unix milliseconds at which the first host would finish the stop.
+    pub deadline_ms: u64,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedStopGroup {
+    pub id: i32,
+    /// Original members' PIDs and process births in Unix microseconds.
+    pub members: Vec<(u32, u64)>,
+}
+/// Child reports handed over at a point when no report is being typed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedReports {
+    pub links: HashMap<String, ReportLink>,
+    pub queued: Vec<HandedReportQueue>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ReportRecipient {
+    pub terminal: String,
+    pub session: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportLink {
+    pub parent: ReportRecipient,
+    /// The last turn end seen, whether it has been reported or is still waiting.
+    pub last: Option<String>,
+    /// The last queued report. Codex may settle the turn key after it writes its answer.
+    pub said: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedReportQueue {
+    pub parent: ReportRecipient,
+    pub reports: Vec<HandedReport>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedReport {
+    pub child: String,
+    pub text: String,
 }
 /// The program a host runs, fixed when it started: a rebuilt binary does not change a
 /// running host, so a client compares this with the host it would start itself.
@@ -449,6 +512,9 @@ pub struct RecognitionStatus {
     #[serde(default)]
     pub terminal_modes: crate::modes::Modes,
     pub workspace_revision: u64,
+    /// Why saving the workspace failed. Cleared after the next successful commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_write_error: Option<String>,
     /// Understands [`Request::Brief`]: hosts before it drop a connection that sends one.
     #[serde(default)]
     pub brief: bool,
@@ -484,6 +550,7 @@ impl Default for RecognitionStatus {
             terminal_reports: Default::default(),
             terminal_modes: Default::default(),
             workspace_revision: 0,
+            workspace_write_error: None,
             brief: false,
             brief_all: false,
             plugins_revision: 0,

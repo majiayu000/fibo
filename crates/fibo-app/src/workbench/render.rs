@@ -27,7 +27,6 @@ impl Render for Workbench {
         self.settle_changes(window, cx);
         self.before_render(window, cx);
         self.settle_board_transients(cx);
-        self.return_to_queue(cx);
         // The overview and 逐个清理 take the main area beside the sidebar; the top bar,
         // sidebar and tab strip stay, so leaving is a click in the same place or Esc.
         let page = if self.tasks.form.is_some() {
@@ -57,7 +56,7 @@ impl Render for Workbench {
             && self.layout.renaming_tab.is_none()
             && self.layout.renaming_session.is_none()
             && self.layout.renaming_space.is_none()
-            && !self.nav.overview
+            && !self.overview_active()
         {
             if let Some(pane) = self
                 .nav
@@ -84,7 +83,7 @@ impl Render for Workbench {
         let collapsed = self.sidebar_folded();
         // Standard style puts the tabs in this row, so the current tab is not named a
         // second time; only the overview and a task's page, which no tab stands for.
-        let here = if self.nav.overview || !self.overview.cleanup.is_empty() {
+        let here = if self.overview_active() {
             Some(t!("鸟瞰全部").to_owned())
         } else if let Some(task) = self
             .nav
@@ -180,7 +179,7 @@ impl Render for Workbench {
         // A toggle: the same spot goes into the overview and back out of it. Standard
         // style names it, so the way to every space's work is not a bare glyph.
         tail.push({
-            let on = self.nav.overview || !self.overview.cleanup.is_empty();
+            let on = self.overview_active();
             let toggle = icon_button(
                 "overview",
                 "icons/grid.svg",
@@ -212,7 +211,9 @@ impl Render for Workbench {
                 })
                 .into()
             })
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_overview(on, cx)));
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.toggle_overview(this.overview_active(), cx);
+            }));
             self.record_toggle(toggle, cx).into_any_element()
         });
         // Phones are reached from the sidebar's foot (连接手机); once one is paired its

@@ -29,6 +29,7 @@ pub(super) fn fixture() -> (Host, std::path::PathBuf) {
         started_clis: HashMap::new(),
         deadlines: None,
         pending_terminal_exits: Default::default(),
+        pending_agent_exits: Default::default(),
         myself: std::sync::Weak::new(),
         http_asks: HashMap::new(),
         screen_waits: HashMap::new(),
@@ -64,6 +65,36 @@ pub(super) fn session(
         binding: None,
     }
 }
+#[test]
+fn a_workspace_write_error_stays_visible_until_a_commit_succeeds() {
+    let (mut host, root) = fixture();
+    let revision = host.workspace.revision;
+    let mut next = host.workspace.clone();
+    next.edit(Edit::AddSpace(Space {
+        id: "health-fixture".into(),
+        name: "Health".into(),
+        cwd: "/tmp".into(),
+    }))
+    .unwrap();
+    host.store.refuse_next_commit();
+    let error = host.commit(next.clone()).unwrap_err();
+    let status = recognition_status(&host);
+    assert_eq!(status.workspace_revision, revision);
+    assert_eq!(status.workspace_write_error, Some(error.to_string()));
+    assert!(host.workspace.spaces.is_empty());
+
+    host.store.refuse_next_commit();
+    assert!(host.commit(next.clone()).is_err());
+    assert!(recognition_status(&host).workspace_write_error.is_some());
+    host.commit(next).unwrap();
+    let status = recognition_status(&host);
+    assert_eq!(status.workspace_revision, revision + 1);
+    assert!(status.workspace_write_error.is_none());
+    assert_eq!(host.workspace.spaces[0].id, "health-fixture");
+    drop(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn snapshot_keeps_only_retained_content_and_applies_screen_wait_without_mutating_source() {
     use fibo_core::content::{Content, Turn};

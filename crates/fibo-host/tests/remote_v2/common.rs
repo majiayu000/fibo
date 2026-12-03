@@ -290,6 +290,23 @@ impl Remote {
             .unwrap_or_else(|| panic!("{v} should fail: {reply}"))
             .to_owned()
     }
+    pub fn scoped(&mut self, mut request: Value) -> Value {
+        let list = self.ok(json!({ "op": "list" }));
+        let card = (list["terminals"].as_array().unwrap().iter())
+            .find(|c| c["id"] == request["terminal"])
+            .expect("the fixture's terminal is on the list");
+        request["session"] = card["session"].clone();
+        request["turn"] = card["turn"].as_str().unwrap_or_default().into();
+        request
+    }
+    pub fn ok_control(&mut self, request: Value) -> Value {
+        let request = self.scoped(request);
+        self.ok(request)
+    }
+    pub fn error_control(&mut self, request: Value) -> String {
+        let request = self.scoped(request);
+        self.error(request)
+    }
     pub fn ops(&self) -> Vec<String> {
         serde_json::from_value(self.hello["ok"]["ops"].clone()).unwrap()
     }

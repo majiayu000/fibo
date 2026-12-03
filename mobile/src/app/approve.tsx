@@ -1,12 +1,12 @@
 // One approval, large: what it wants to run in big mono type, what it said just before,
 // 拒绝 and 允许, the menu's own 「don't ask again」 option in its
 // words (none when the menu has none), and 「拒绝，并告诉它…」.
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { approve, deny, oops } from '@/actions';
-import { remote, supports, useHub } from '@/remote/hub';
-import { useAsk } from '@/remote/useAsk';
+import { type Card, type Machine, NOT_YET, remote, supports, useHub } from '@/remote/hub';
+import { approvalScope, useAsk } from '@/remote/useAsk';
 import { PAGE_ANSWERS } from '@/ui/answers';
 import { cardTitle } from '@/ui/format';
 import { SpaceMark } from '@/ui/icons';
@@ -19,51 +19,68 @@ import { useSettled } from '@/ui/useHold';
 import { tr } from '@/i18n';
 
 export default function Approve() {
-  const t = useTheme();
-  const bottom = useBottom();
   const { machine, terminal } = useLocalSearchParams<{ machine: string; terminal: string }>();
   const { machines } = useHub();
   const m = machines.find((x) => x.id === machine);
   const card = m?.cards.find((c) => c.id === terminal);
+  // A terminal can name another conversation or turn while this route stays open.
+  const key = JSON.stringify([machine, terminal, ...approvalScope(card)]);
+  return <Approval key={key} machine={machine} terminal={terminal} m={m} card={card} />;
+}
+
+function Approval({ machine, terminal, m, card }: { machine: string; terminal: string; m?: Machine; card?: Card }) {
+  const t = useTheme();
+  const bottom = useBottom();
   const online = m?.status === 'online';
   const ask = useAsk(machine, card, online);
   const [said, setSaid] = useState('');
   const [telling, setTelling] = useState(false);
   const [busy, setBusy] = useState(false);
   const answering = useRef(false);
+  const visit = useRef<symbol | null>(null);
+  useFocusEffect(useCallback(() => {
+    visit.current = Symbol();
+    return () => { visit.current = null; };
+  }, []));
 
-  // What it said just before asking: its last message.
+  // What it said just before asking: the last message of this conversation.
+  const session = card?.session;
   useEffect(() => {
     const r = online ? remote(machine) : null;
-    if (!r) return;
+    if (!r || !session) return;
     let live = true;
-    r.request('chat', { terminal, limit: 4 })
+    r.request('chat', { terminal, session, limit: 4 })
       .then((p) => {
+        if (!live || p.session !== session) return;
         const last = [...(p.messages ?? [])].reverse().find((x: { role: string }) => x.role === 'agent');
-        if (live && last) setSaid(String(last.text).trim().split('\n')[0].slice(0, 160));
+        setSaid(last ? String(last.text).trim().split('\n')[0].slice(0, 160) : '');
       })
       .catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [online, machine, terminal]);
+  }, [online, machine, terminal, session]);
 
   // What it asks arrives after the page does; 允许 waits until that has been up a moment.
-  const settled = useSettled(`${ask.subject}|${ask.note}|${ask.always}`);
+  const settled = useSettled(JSON.stringify([ask.subject, ask.note, ask.detail, ask.always]));
   const off = busy || !settled.ready;
   const gone = !card?.approval;
-  const can = supports(m, 'answer');
+  const can = !!card?.session && supports(m, 'approvalscope');
   const space = m && card ? spaceName(m, card) : '';
 
-  async function run(f: () => Promise<unknown>) {
-    if (answering.current || !settled.passes()) return;
+  async function run(f: () => Promise<boolean>, closeTell = false) {
+    const started = visit.current;
+    if (!started || answering.current || !settled.passes()) return;
     answering.current = true;
     setBusy(true);
     try {
       const done = await f();
-      if (done !== false) router.back();
+      if (done && visit.current === started) {
+        if (closeTell) setTelling(false);
+        router.back();
+      }
     } catch (e) {
-      oops((e as Error).message);
+      if (visit.current === started) oops((e as Error).message);
     } finally {
       answering.current = false;
       setBusy(false);
@@ -128,8 +145,10 @@ export default function Approve() {
                   </View>
                 ))}
               </View>
-            ) : (
-              <Notice text={tr('这台手机的权限是「只看」，不能答审批')} />
+            ) : online && (
+              <Notice text={supports(m, 'approvalscope')
+                ? tr('审批所属的对话已变，请重新打开审批')
+                : supports(m, 'answer') ? tr(NOT_YET) : tr('这台手机的权限是「只看」，不能答审批')} />
             )}
           </View>
         )}
@@ -161,11 +180,7 @@ export default function Approve() {
         onClose={() => setTelling(false)}
         onSend={(text) => {
           if (!card) return;
-          run(async () => {
-            const sent = await deny(machine, card, ask, text);
-            if (sent) setTelling(false);
-            return sent;
-          });
+          run(() => deny(machine, card, ask, text), true);
         }}
       />
     </View>

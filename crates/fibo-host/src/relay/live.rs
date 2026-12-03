@@ -1,10 +1,10 @@
 use crate::remote::{Activity, Observer};
 use fibo_core::protocol::{
-    rpc, RelayLive, RemoteAct, RemoteLive, RemotePhone, RemoteState, Request,
+    rpc, RelayLive, RemoteAct, RemoteLive, RemotePhone, RemoteState, Request, REMOTE_WORKER_ENV,
 };
 use fibo_host::devices;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{mpsc as std_mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -23,7 +23,7 @@ struct Now {
 #[derive(Clone)]
 pub(super) struct Live {
     inner: Arc<Mutex<Now>>,
-    report: Option<(PathBuf, std_mpsc::Sender<()>)>,
+    report: Option<(PathBuf, Option<String>, std_mpsc::Sender<()>)>,
     scope: String,
 }
 
@@ -32,16 +32,17 @@ impl Live {
         let inner = Arc::new(Mutex::new(Now::default()));
         let report = socket.map(|socket| {
             let (wake, woken) = std_mpsc::channel::<()>();
-            let (inner, at) = (inner.clone(), socket.clone());
+            let worker = std::env::var(REMOTE_WORKER_ENV).ok();
+            let (inner, at, token) = (inner.clone(), socket.clone(), worker.clone());
             thread::spawn(move || {
                 while woken.recv().is_ok() {
                     // Changes in the next moment go out together.
                     thread::sleep(Duration::from_millis(100));
                     while woken.try_recv().is_ok() {}
-                    let _ = rpc(&at, &Request::RemoteReport(snapshot(&inner)));
+                    publish(&at, token.clone(), snapshot(&inner));
                 }
             });
-            (socket, wake)
+            (socket, worker, wake)
         });
         Self {
             inner,
@@ -70,7 +71,7 @@ impl Live {
         if let Ok(mut i) = self.inner.lock() {
             f(&mut i);
         }
-        if let Some((_, wake)) = &self.report {
+        if let Some((_, _, wake)) = &self.report {
             let _ = wake.send(());
         }
     }
@@ -88,8 +89,8 @@ impl Live {
     }
     /// Sends the last state now, before the process ends.
     pub(super) fn flush(&self) {
-        if let Some((socket, _)) = &self.report {
-            let _ = rpc(socket, &Request::RemoteReport(snapshot(&self.inner)));
+        if let Some((socket, worker, _)) = &self.report {
+            publish(socket, worker.clone(), snapshot(&self.inner));
         }
     }
     pub(super) fn joined(&self, session: &str, device: &str) {
@@ -135,6 +136,10 @@ impl Live {
             })
         })
     }
+}
+
+fn publish(socket: &Path, worker: Option<String>, live: RemoteLive) {
+    let _ = rpc(socket, &Request::RemoteReport { worker, live });
 }
 
 /// One relay up is enough for phones to reach the machine, so that is the state shown;

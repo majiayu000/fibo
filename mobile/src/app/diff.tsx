@@ -2,11 +2,11 @@
 // this phone, and a summary card with 要求修改 (a sentence to the Agent) and 让它提交
 // (「提交吧」). A phone paired as 只看 or 能答审批 gets `summary`: what this turn changed,
 // names and counts only, from the conversation's log (the computer runs no git for it).
-import { useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useIsFocused, useLocalSearchParams } from 'expo-router';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { oops, sendToConversation } from '@/actions';
-import { NOT_YET, remote, supports, useHub } from '@/remote/hub';
+import { type Card, type Machine, NOT_YET, remote, supports, useHub } from '@/remote/hub';
 import { useReviewed } from '@/store/reviewed';
 import { Icon } from '@/ui/icons';
 import { Btn, Nav, Notice, TITLE_WEIGHT, mono, useBottom } from '@/ui/kit';
@@ -71,14 +71,23 @@ function FileCard({ f, t, seen, onTick, open, onOpen, names }: { f: File; t: The
   );
 }
 
+type DiffRoute = { machine: string; terminal?: string; cwd?: string };
+
 export default function DiffScreen() {
-  const t = useTheme();
-  const bottom = useBottom();
-  const { machine, terminal, cwd } = useLocalSearchParams<{ machine: string; terminal?: string; cwd?: string }>();
+  const { machine, terminal, cwd } = useLocalSearchParams<DiffRoute>();
   const { machines } = useHub();
   const m = machines.find((x) => x.id === machine);
-  const online = m?.status === 'online';
   const card = m?.cards.find((c) => c.id === terminal);
+  return (
+    <DiffDetail key={JSON.stringify([machine, terminal, cwd, card?.session])}
+      machine={machine} terminal={terminal} cwd={cwd} m={m} card={card} />
+  );
+}
+
+function DiffDetail({ machine, terminal, cwd, m, card }: DiffRoute & { m?: Machine; card?: Card }) {
+  const t = useTheme();
+  const bottom = useBottom();
+  const online = m?.status === 'online';
   const cardSession = card?.session ?? null;
   // Read again when the Agent starts or ends a turn: a change asked for from this page lands
   // while it is open (2026-11-17 phone walk: +2 −1 stayed after the edit).
@@ -90,6 +99,12 @@ export default function DiffScreen() {
   const [asking, setAsking] = useState(false);
   const [sent, setSent] = useState('');
   const reviewed = useReviewed(machine, diff?.cwd ?? '');
+  const focused = useIsFocused();
+  const visit = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    visit.current = focused ? Symbol() : null;
+    return () => { visit.current = null; };
+  }, [focused]);
 
   useEffect(() => {
     const r = online && can ? remote(machine) : null;
@@ -113,10 +128,15 @@ export default function DiffScreen() {
   const check = checkLine(diff?.checks);
   const seen = files.filter((f) => reviewed.has(f.path, f.patch)).length;
   const words = diffWords(diff);
-  const say = (text: string) =>
-    sendToConversation(machine, { id: terminal ?? '', session: diff?.session }, text)
+  const say = (text: string) => {
+    const started = visit.current;
+    if (!started || !terminal || !diff) return;
+    sendToConversation(machine, { id: terminal, session: diff.session }, text)
       .then(() => setSent(text))
-      .catch((e) => oops((e as Error).message));
+      .catch((e) => {
+        if (visit.current === started) oops((e as Error).message);
+      });
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>

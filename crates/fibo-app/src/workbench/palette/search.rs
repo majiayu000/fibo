@@ -325,10 +325,11 @@ impl Workbench {
         self.search.field.read(cx).text.trim().to_owned()
     }
     fn selected_hit(&self, cx: &gpui::App) -> Option<Hit> {
-        self.search_sections(&self.search_query(cx))
-            .into_iter()
-            .flat_map(|s| s.hits)
-            .nth(self.search.index)
+        let sections = self.search_sections(&self.search_query(cx));
+        let total = sections.iter().map(|s| s.hits.len()).sum();
+        displayed_hit(&sections, self.search.index, total)
+            .1
+            .cloned()
     }
     /// ↑ ↓ move through every row; Tab and ⇧Tab jump between groups.
     pub(super) fn search_key(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
@@ -442,5 +443,49 @@ impl Workbench {
             f.set_text(text);
             cx.notify();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn displayed_hit_remains_selectable_after_search_results_shrink() {
+        let mut sections = [Section {
+            title: None,
+            note: String::new(),
+            total: 3,
+            hits: vec![
+                Hit::Task("first".into()),
+                Hit::Task("second".into()),
+                Hit::More {
+                    section: "tasks",
+                    hidden: 1,
+                },
+            ],
+        }];
+        let selected = 1;
+        assert_eq!(
+            displayed_hit(&sections, selected, 3),
+            (1, Some(&Hit::Task("second".into())))
+        );
+        sections[0].hits.truncate(1);
+        assert_eq!(
+            displayed_hit(&sections, selected, 1),
+            (0, Some(&Hit::Task("first".into())))
+        );
+
+        sections[0].hits.insert(0, Hit::Task("newer".into()));
+        assert_eq!(
+            displayed_hit(&sections, selected, 2),
+            (1, Some(&Hit::Task("first".into())))
+        );
+        sections[0].hits.swap(0, 1);
+        assert_eq!(
+            displayed_hit(&sections, selected, 2),
+            (1, Some(&Hit::Task("newer".into())))
+        );
+        assert_eq!(displayed_hit(&[], selected, 0), (0, None));
     }
 }

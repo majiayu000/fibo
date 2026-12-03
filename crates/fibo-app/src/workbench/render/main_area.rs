@@ -1,7 +1,23 @@
 //! The main column's notices, active page and pane grid.
 use super::*;
 
+fn menu_status(cx: &gpui::App, embedded: bool) -> Option<String> {
+    // The menu bar watches the host of the outer window.
+    if embedded {
+        return None;
+    }
+    cx.try_global::<crate::desktop::Status>()
+        .map(|s| s.0.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
 impl Workbench {
+    pub(super) fn open_task_detail(&self) -> Option<&Task> {
+        let id = self.nav.task_detail.as_ref()?;
+        self.workspace.tasks.iter().find(|task| &task.id == id)
+    }
+
     pub(super) fn main_area(
         &self,
         terminal_style: bool,
@@ -22,14 +38,11 @@ impl Workbench {
             .when(!terminal_style, |d| d.bg(T::surface(T::pane())))
             .map(|d| self.tab_drop_area(d, cx))
             .child(header);
-        // Indexing in progress is a top-bar note; only a lost link to the host is worth a
+        // Indexing in progress is a top-bar note; a lost link to the host is worth a
         // strip, in words the user can act on. A missing official status source is not:
         // logs and screens still tell the state. The menubar's failed refresh is the same
         // outage, so while the link is down it only adds to the strip's details.
-        let status = cx
-            .try_global::<crate::desktop::Status>()
-            .map(|s| s.0.clone())
-            .filter(|s| !s.is_empty());
+        let status = menu_status(cx, self.hosts.embedded);
         if self.store.cut_off() {
             let mut details: Vec<String> = self
                 .store
@@ -48,6 +61,12 @@ impl Workbench {
             let (text, detail) = status.split_once('：').unwrap_or((&status, ""));
             let details = vec![detail.to_string()];
             main = main.child(self.notice_strip(text, details, false, cx));
+        }
+        if !self.store.link_down()
+            && let Some(error) = &self.store.recognition().workspace_write_error
+        {
+            main =
+                main.child(self.notice_strip(t!("工作区保存失败"), vec![error.clone()], false, cx));
         }
         if let Some(strip) = self.error_strip(cx) {
             main = main.child(strip);
@@ -120,12 +139,7 @@ impl Workbench {
                     }))
                     .child(page),
             );
-        } else if let Some(task) = self
-            .nav
-            .task_detail
-            .as_ref()
-            .and_then(|id| self.workspace.tasks.iter().find(|t| &t.id == id))
-        {
+        } else if let Some(task) = self.open_task_detail() {
             main = main.child(self.task_detail_view(task, cx));
         } else {
             // No strip for the tab's todo above the panes: its acceptance progress is in the
@@ -155,5 +169,22 @@ impl Workbench {
             main = main.child(grid);
         }
         main
+    }
+}
+
+#[cfg(all(test, feature = "visual-test"))]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn menu_failure_stays_with_the_outer_hosts_view(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::desktop::Status("outer host refresh failed".into()));
+            assert_eq!(
+                menu_status(cx, false).as_deref(),
+                Some("outer host refresh failed")
+            );
+            assert_eq!(menu_status(cx, true), None);
+        });
     }
 }

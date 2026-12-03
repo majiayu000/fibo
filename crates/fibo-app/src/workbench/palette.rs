@@ -59,6 +59,11 @@ pub(super) struct Section {
     pub total: usize,
     pub hits: Vec<Hit>,
 }
+/// The visible row at the remembered index, clamped when the results have shrunk.
+fn displayed_hit(sections: &[Section], index: usize, total: usize) -> (usize, Option<&Hit>) {
+    let index = index.min(total.saturating_sub(1));
+    (index, sections.iter().flat_map(|s| &s.hits).nth(index))
+}
 /// The current page and the bounds used to reach it. Older pages are fetched on demand.
 struct MessagePage {
     query: String,
@@ -176,8 +181,7 @@ impl Workbench {
             self.search_sections(&query)
         };
         let total: usize = sections.iter().map(|s| s.hits.len()).sum();
-        let index = self.search.index.min(total.saturating_sub(1));
-        let selected = sections.iter().flat_map(|s| &s.hits).nth(index).cloned();
+        let (index, selected) = displayed_hit(&sections, self.search.index, total);
         // Each row is one direct child of the list, so the scroll handle can reveal it.
         let mut list = div()
             .id("search-list")
@@ -201,7 +205,7 @@ impl Workbench {
                 row += 1;
             }
         }
-        let preview = match &selected {
+        let preview = match selected {
             Some(hit @ Hit::Session { id, quote }) => {
                 self.hit_preview(id, quote.as_deref(), &query, hit.clone(), cx)
             }

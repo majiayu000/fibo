@@ -1,5 +1,5 @@
 //! Which theme shows: light or dark or following macOS, and one theme for each side.
-//! `appearance` keeps the mode; `theme-light` and `theme-dark` each keep a theme's id.
+//! The selected mode and both theme IDs are saved in a single `appearance.json`.
 use super::{
     palette::Palette,
     style::Style,
@@ -9,8 +9,11 @@ use super::{
 use fibo_core::terminal::Scheme;
 use fibo_core::theme::ThemeFile;
 use gpui::{App, Global, WindowAppearance};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Mode {
     /// Follows macOS, switching when the system does.
     System,
@@ -36,7 +39,7 @@ impl Mode {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Appearance {
     pub mode: Mode,
     pub light: String,
@@ -65,9 +68,17 @@ impl Appearance {
         self
     }
     pub fn load() -> Self {
+        super::status_colors::config_dir().map_or_else(Self::default, |dir| Self::load_at(&dir))
+    }
+
+    fn load_at(dir: &Path) -> Self {
+        if let Ok(bytes) = std::fs::read(dir.join("appearance.json"))
+            && let Ok(saved) = serde_json::from_slice(&bytes)
+        {
+            return saved;
+        }
         let read = |name: &str| {
-            let path = super::status_colors::config_dir()?.join(name);
-            let text = std::fs::read_to_string(path).ok()?;
+            let text = std::fs::read_to_string(dir.join(name)).ok()?;
             Some(text.trim().to_owned()).filter(|t| !t.is_empty())
         };
         let mut out = read("appearance")
@@ -80,17 +91,20 @@ impl Appearance {
         }
         out
     }
+
     pub(super) fn save(&self) -> Result<(), String> {
         let dir = super::status_colors::config_dir().ok_or(t!("找不到配置目录"))?;
-        let write = |name: &str, text: &str| {
-            fibo_platform::fs::write_atomic(&dir.join(name), text.as_bytes())
-                .map_err(|e| t!("无法保存 {path}：{e}", path = dir.join(name).display(), e))
-        };
-        std::fs::create_dir_all(&dir)
+        self.save_at(&dir)
+    }
+
+    fn save_at(&self, dir: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(dir)
             .map_err(|e| t!("无法保存 {path}：{e}", path = dir.display(), e))?;
-        write("appearance", self.mode.name())?;
-        write("theme-light", &self.light)?;
-        write("theme-dark", &self.dark)
+        let file = dir.join("appearance.json");
+        let value = serde_json::to_vec(self)
+            .map_err(|e| t!("无法保存 {path}：{e}", path = file.display(), e))?;
+        fibo_platform::fs::write_atomic(&file, &value)
+            .map_err(|e| t!("无法保存 {path}：{e}", path = file.display(), e))
     }
     /// Which side shows. The terminal-native style is dark unless light was picked
     /// outright (Keepline repo, specs/terminal-workbench/design/main-directions.html).
@@ -255,6 +269,32 @@ mod tests {
             assert_eq!(a.light, "light");
         }
     }
+    #[test]
+    fn a_failed_save_leaves_the_loaded_appearance_and_a_success_installs_all_fields() {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("fibo-appearance-{}", std::process::id()));
+        fs::create_dir_all(root.join("appearance.json")).unwrap();
+        fs::write(root.join("appearance"), "dark").unwrap();
+        fs::write(root.join("theme-light"), "light").unwrap();
+        fs::write(root.join("theme-dark"), "pine").unwrap();
+        let before = Appearance::load_at(&root);
+        assert_eq!(before.mode, Mode::Dark);
+        assert_eq!(before.dark, "pine");
+        let next = Appearance {
+            mode: Mode::Light,
+            light: "paper".into(),
+            ..before.clone()
+        };
+
+        assert!(next.save_at(&root).is_err());
+        assert_eq!(Appearance::load_at(&root), before);
+        fs::remove_dir(root.join("appearance.json")).unwrap();
+        next.save_at(&root).unwrap();
+        assert_eq!(Appearance::load_at(&root), next);
+        assert_eq!(fs::read_to_string(root.join("appearance")).unwrap(), "dark");
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn system_follows_macos() {
         let standard = Style::Standard;

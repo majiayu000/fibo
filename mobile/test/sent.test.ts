@@ -34,26 +34,26 @@ test('written while the computer is away, a message still knows its conversation
   expect(sendTarget(null, false, undefined)).toBe(null);
 });
 
-test('a bubble shows the pictures this phone sent with it, and only those', () => {
+test('a bubble uses exact uploaded paths, and keeps ambiguous image tags as labels', () => {
+  const a = '/u/fibo/phone-images/a.png';
+  const b = '/u/fibo/phone-images/b.png';
   const sent: SentPictures[] = [
-    { machine: 'm', terminal: 't', words: '看这两张', at: 1000, files: ['a.jpg', 'b.jpg'] },
-    { machine: 'm', terminal: 't', words: '再看一张', at: 1100, files: ['c.jpg'] },
+    { machine: 'm', terminal: 't', session: 's', paths: [a], files: ['a.jpg'] },
+    { machine: 'm', terminal: 't', session: 's', paths: [b], files: ['b.jpg'] },
+    { machine: 'm', terminal: 't', files: ['unknown.jpg'] },
   ];
-  // Claude Code in a chat logs the words, then the tags.
-  expect(picturesFor(sent, 'm', 't', '看这两张[Image #1][Image #2]', 1003)).toEqual(['a.jpg', 'b.jpg']);
-  // A new task: Claude Code's `@path` after the words, Codex's tag before them.
-  expect(picturesFor(sent, 'm', 't', '再看一张\n\n@/u/fibo/phone-images/x.jpg', 1104)).toEqual(['c.jpg']);
-  expect(picturesFor(sent, 'm', 't', '[Image #1]\n再看一张', 1104)).toEqual(['c.jpg']);
-  // The same words without a picture, another terminal, or long after: not this send.
-  expect(picturesFor(sent, 'm', 't', '看这两张', 1003)).toBe(null);
-  expect(picturesFor(sent, 'm', 'other', '看这两张[Image #1][Image #2]', 1003)).toBe(null);
-  expect(picturesFor(sent, 'm', 't', '看这两张[Image #1][Image #2]', 5000)).toBe(null);
+  expect(picturesFor(sent, 'm', 't', 's', `看图 @${a}`)).toEqual(['a.jpg']);
+  expect(picturesFor(sent, 'm', 't', 's', `看图 @${b}`)).toEqual(['b.jpg']);
+  expect(picturesFor(sent, 'm', 't', 's', '看图[Image #1]')).toBeNull();
+  expect(picturesFor(sent, 'm', 't', 's', `看图 @${b} [Image #2]`)).toBeNull();
+  expect(picturesFor(sent, 'm', 't', 'other', `看图 @${a}`)).toBeNull();
+  expect(picturesFor(sent, 'other', 't', 's', `看图 @${a}`)).toBeNull();
   expect(wordsBeside('[Image #1] [Image #2] 看这两张')).toBe('看这两张');
 });
 
 test('the oldest sends fall off, so their copies can be deleted', () => {
-  const s = (n: number): SentPictures => ({ machine: 'm', terminal: 't', words: String(n), at: n, files: [`${n}.jpg`] });
+  const s = (n: number): SentPictures => ({ machine: 'm', terminal: 't', files: [`${n}.jpg`] });
   const { kept, dropped } = keepNewest([s(1), s(2), s(3)], 2);
-  expect(kept.map((x) => x.at)).toEqual([2, 3]);
-  expect(dropped.map((x) => x.at)).toEqual([1]);
+  expect(kept.flatMap((x) => x.files)).toEqual(['2.jpg', '3.jpg']);
+  expect(dropped.flatMap((x) => x.files)).toEqual(['1.jpg']);
 });

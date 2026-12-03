@@ -2,7 +2,7 @@
 // folds. Fetched when opened and kept only while this screen is; a tool's text is never
 // saved on the phone.
 import { router, useLocalSearchParams } from 'expo-router';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { NOT_YET, remote, supports, useHub } from '@/remote/hub';
 import { Icon, type IconName } from '@/ui/icons';
@@ -49,12 +49,21 @@ function summaryWords(tools: Summary | undefined, shown: number, more: boolean):
 
 type Page = { tools?: Summary; calls: ToolCall[]; next?: number; gone?: boolean };
 
+type ToolsRoute = { machine: string; terminal: string; session: string; seq?: string; stopped?: string };
+
 export default function ToolsScreen() {
-  const t = useTheme();
-  const bottom = useBottom();
   // No `seq`: the turn still going, since the last thing it said; `stopped`: the turn stopped
   // before it answered, up to where it was stopped.
-  const { machine, terminal, session, seq, stopped } = useLocalSearchParams<{ machine: string; terminal: string; session: string; seq?: string; stopped?: string }>();
+  const { machine, terminal, session, seq, stopped } = useLocalSearchParams<ToolsRoute>();
+  return (
+    <ToolCalls key={JSON.stringify([machine, terminal, session, seq, stopped])}
+      machine={machine} terminal={terminal} session={session} seq={seq} stopped={stopped} />
+  );
+}
+
+function ToolCalls({ machine, terminal, session, seq, stopped }: ToolsRoute) {
+  const t = useTheme();
+  const bottom = useBottom();
   const { machines } = useHub();
   const m = machines.find((x) => x.id === machine);
   const online = m?.status === 'online';
@@ -66,16 +75,23 @@ export default function ToolsScreen() {
   const [loading, setLoading] = useState(true);
   const next = useRef<number | undefined>(undefined);
   const busy = useRef(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
 
   const page = useCallback(
     async (after?: number) => {
       const r = remote(machine);
-      if (!r || busy.current) return;
+      if (!r || !mounted.current || busy.current) return;
       busy.current = true;
       try {
         const ask: Record<string, unknown> = seq ? { session, seq: Number(seq) } : stopped ? { session, stopped: true } : { session };
         if (after !== undefined) ask.after = after;
         const p: Page = await r.request('toolcalls', ask);
+        if (!mounted.current) return;
         next.current = p.next;
         if (after === undefined) {
           setTools(p.tools);
@@ -87,10 +103,10 @@ export default function ToolsScreen() {
         busy.current = false;
         if (p.next !== undefined && p.calls.length === 0) await page(p.next);
       } catch (e) {
-        setError((e as Error).message);
+        if (mounted.current) setError((e as Error).message);
       } finally {
         busy.current = false;
-        setLoading(false);
+        if (mounted.current) setLoading(false);
       }
     },
     [machine, session, seq, stopped],

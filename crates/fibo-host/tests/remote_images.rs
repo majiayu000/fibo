@@ -145,6 +145,156 @@ fn the_words_wait_until_the_cli_shows_the_picture() {
     );
 }
 
+// The first path becomes an attachment, even if there are further paths still pending.
+// A wire log counts every input byte, including a premature paste without submit.
+const BOUND_CLI: &str = r#"
+import os, sys, threading, time
+wire = open(sys.argv[1], "ab", buffering=0)
+seen = b""
+started = False
+os.write(1, b"READY")
+def show():
+    time.sleep(1.0)
+    os.write(1, b"\r\n> [Image #17] ")
+while True:
+    got = os.read(0, 4096)
+    if not got:
+        break
+    wire.write(got)
+    seen += got
+    if b".png" in seen and not started:
+        started = True
+        threading.Thread(target=show).start()
+"#;
+
+fn bound(h: &Host) -> (String, std::path::PathBuf) {
+    use fibo_core::model::shell_quote;
+    let dir = scratch(h, "bound-images");
+    let wire = dir.join("wire");
+    let cli = dir.join("bound_cli.py");
+    fs::write(&cli, BOUND_CLI).unwrap();
+    let body = format!(
+        "stty raw -echo; python3 {} {}",
+        shell_quote(&cli.to_string_lossy()),
+        shell_quote(&wire.to_string_lossy()),
+    );
+    h.claude(
+        "bound",
+        &dir,
+        &[json!({
+            "type":"user","uuid":"u","cwd":dir,"entrypoint":"cli",
+            "userType":"external","message":{"content":"image fixture"},
+        })],
+        &body,
+    );
+    h.wait_screen("bound", "READY");
+    (
+        h.workspace().current_agent("bound").unwrap().id.clone(),
+        wire,
+    )
+}
+
+fn uploaded(r: &mut Remote) -> String {
+    r.ok(json!({ "op": "image", "data": PNG }))["path"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn assert_wire(wire: &std::path::Path, expected: &str) {
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let actual = fs::read(wire).unwrap_or_default();
+        if actual == expected.as_bytes() {
+            break;
+        }
+        assert!(Instant::now() < until, "{actual:?} != {expected:?}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+#[test]
+fn a_bound_send_waits_for_all_pictures_and_replays_its_first_result() {
+    let h = Host::start();
+    let (session, wire) = bound(&h);
+    let mut r = Remote::open(&h, None, &[]);
+    let a = uploaded(&mut r);
+    let b = uploaded(&mut r);
+    let send = json!({
+        "op":"send", "terminal":"bound", "session":session, "images":[a,b],
+        "text":" inspect these", "enter":true, "request":"bound-partial",
+    });
+    let refusal = r.error(send.clone());
+    // The first image was visible. The second was never confirmed, so neither the
+    // message text nor the submit key was written, even by another bridge's replay.
+    assert!(h.screen("bound").contains("[Image #17]"));
+    assert!(
+        refusal.contains("未提交") || refusal.contains("not submitted"),
+        "{refusal}"
+    );
+    assert_wire(&wire, &format!("{a}{b}"));
+    drop(r);
+    let mut another = Remote::open(&h, None, &[]);
+    assert_eq!(another.error(send), refusal);
+    assert_eq!(fs::read(wire).unwrap(), format!("{a}{b}").as_bytes());
+}
+
+#[test]
+fn a_confirmed_bound_send_returns_success_once_after_a_bridge_reconnects() {
+    let h = Host::start();
+    let (session, wire) = bound(&h);
+    let mut r = Remote::open(&h, None, &[]);
+    let a = uploaded(&mut r);
+    let send = json!({
+        "op":"send", "terminal":"bound", "session":session, "images":[a],
+        "text":" inspect this", "enter":true, "request":"bound-complete",
+    });
+    r.ok(send.clone());
+    assert!(h.screen("bound").contains("[Image #17]"));
+    assert_wire(&wire, &format!("{a} inspect this\r"));
+    fs::remove_file(&a).unwrap();
+    drop(r);
+    let mut another = Remote::open(&h, None, &[]);
+    another.ok(send);
+    assert_eq!(
+        fs::read(wire).unwrap(),
+        format!("{a} inspect this\r").as_bytes()
+    );
+}
+
+#[test]
+fn an_old_inflight_attachment_receipt_does_not_paste_the_path_again() {
+    use fibo_core::protocol::{Reply, Request, RequestId};
+    let h = Host::start();
+    let (session, wire) = bound(&h);
+    let mut r = Remote::open(&h, None, &[]);
+    let a = uploaded(&mut r);
+    // The previous bridge crashed after its separately named image paste.
+    let previous = h.call(Request::Once {
+        request: RequestId {
+            client: "remote:phone-1".into(),
+            id: "old-inflight#image0".into(),
+        },
+        inner: Box::new(Request::SendText {
+            id: "bound".into(),
+            session: Some(session.clone()),
+            text: a.clone(),
+            submit: false,
+        }),
+    });
+    assert!(matches!(previous, Ok(Reply::Ok)), "{previous:?}");
+    assert_wire(&wire, &a);
+    let refusal = r.error(json!({
+        "op":"send", "terminal":"bound", "session":session, "images":[a],
+        "text":" inspect this", "enter":true, "request":"old-inflight",
+    }));
+    assert!(
+        refusal.contains("附件输入记录") || refusal.contains("attachment paste"),
+        "{refusal}"
+    );
+    assert_eq!(fs::read(wire).unwrap(), a.as_bytes());
+}
+
 /// Another computer's window has no clipboard or files there: its picture is kept here like
 /// a phone's, and the path it gets back is one a phone's `send` may name too.
 #[test]

@@ -17,7 +17,10 @@
 //!
 //! The host shows one record per terminal: the root, else the most urgent child.
 use base64::Engine;
+use fibo_core::{content::now, protocol::ProgramReport};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::io;
 
 const OSC: &[u8] = b"\x1b]";
 /// The longest sequence kept; a longer one is dropped, not buffered.
@@ -36,7 +39,7 @@ pub const PROBE_REPLY: &[u8] =
     b"\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\";
 
 /// One record as the program reported it, its `app` inherited when it gave none.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Said {
     pub state: String,
     pub kind: Option<String>,
@@ -44,6 +47,20 @@ pub struct Said {
     pub app: String,
     pub title: String,
     pub msg: String,
+}
+
+impl Said {
+    pub fn report(self, since: u64) -> ProgramReport {
+        ProgramReport {
+            since,
+            state: self.state,
+            kind: self.kind,
+            progress: self.progress,
+            app: self.app,
+            title: self.title,
+            msg: self.msg,
+        }
+    }
 }
 
 /// What one read changed.
@@ -55,7 +72,7 @@ pub struct Scan {
     pub reply: Vec<u8>,
 }
 
-#[derive(Default)]
+#[derive(Default, Deserialize, Serialize)]
 pub struct Scanner {
     partial: Vec<u8>,
     records: BTreeMap<String, Said>,
@@ -64,6 +81,32 @@ pub struct Scanner {
 }
 
 impl Scanner {
+    /// The per-terminal READY payload. A fresh scanner uses the old empty frame.
+    pub fn handoff(&self, last_report: Option<&ProgramReport>) -> io::Result<Vec<u8>> {
+        if self.records.is_empty() && self.partial.is_empty() && !self.reported {
+            return Ok(Vec::new());
+        }
+        // The reader can finish a scan before it gets the host lock to publish it.
+        // Only inherit the previous timestamp when it names the visible state.
+        let since = self.shown().map_or(0, |shown| {
+            last_report
+                .filter(|report| report.state == shown.state)
+                .map_or_else(now, |report| report.since)
+        });
+        serde_json::to_vec(&(self, since)).map_err(io::Error::other)
+    }
+
+    /// Rebuild the projection from the scanner, including the outcome of later clears.
+    pub fn from_handoff(bytes: &[u8]) -> io::Result<(Self, Option<ProgramReport>)> {
+        if bytes.is_empty() {
+            return Ok((Self::default(), None));
+        }
+        let (scanner, since): (Self, u64) =
+            serde_json::from_slice(bytes).map_err(io::Error::other)?;
+        let report = scanner.shown().map(|said| said.report(since));
+        Ok((scanner, report))
+    }
+
     pub fn scan(&mut self, bytes: &[u8]) -> Scan {
         let before = self.shown();
         let mut reply = vec![];
@@ -334,6 +377,71 @@ mod tests {
             title: String::new(),
             msg: String::new(),
         }
+    }
+
+    #[test]
+    fn handoff_keeps_the_parser_and_takes_state_from_the_scanner() {
+        let mut old = Scanner::default();
+        assert!(old.handoff(None).unwrap().is_empty());
+        let (empty, report) = Scanner::from_handoff(&[]).unwrap();
+        assert!(empty.records.is_empty() && report.is_none());
+        assert!(Scanner::from_handoff(b"not a snapshot").is_err());
+
+        old.scan(b"\x1b]7501;state=working:id=deploy:app=terraform\x07");
+        old.scan(b"\x1b]7501;state=blocked:id=deploy/us\x07");
+        old.scan(b"\x1b]7501;state=done:id=deploy/eu");
+        let stale = said("working").report(7);
+        let frame = old.handoff(Some(&stale)).unwrap();
+        let (mut next, report) = Scanner::from_handoff(&frame).unwrap();
+        let report = report.unwrap();
+        assert_eq!(report.state, "blocked");
+        assert_eq!(report.app, "terraform");
+        assert_ne!(report.since, stale.since);
+
+        next.scan(b"\x07\x1b]7501;state=clear:id=deploy/us\x07");
+        assert_eq!(next.records["deploy/eu"].state, "done");
+        assert_eq!(next.shown().unwrap().state, "working");
+        next.scan(b"\x1b]7501;state=clear:id=deploy\x07");
+        assert!(next.records.is_empty());
+
+        // No active report does not mean OSC 9;4 maps again.
+        let (mut next, report) = Scanner::from_handoff(&next.handoff(None).unwrap()).unwrap();
+        assert!(report.is_none());
+        assert_eq!(next.scan(b"\x1b]9;4;1;80\x07").change, None);
+        next.scan(b"\x1bc");
+        assert!(next.scan(b"\x1b]9;4;1;80\x07").change.is_some());
+    }
+
+    #[test]
+    fn a_full_status_tree_fits_one_terminal_frame() {
+        let mut s = Scanner::default();
+        let app = "a".repeat(MAX_APP);
+        // Backslashes require escaping in JSON and reach the worst-case decoded size.
+        let title = b64(&"\\".repeat(MAX_TITLE.1));
+        let msg = b64(&"\\".repeat(MAX_MSG.1));
+        for n in 0..MAX_RECORDS {
+            let id = format!("{n:032}/{n:032}/{n:032}/{n:029}");
+            s.scan(
+                format!("\x1b]7501;state=working:app={app}:id={id}:title={title}:msg={msg}\x07")
+                    .as_bytes(),
+            );
+        }
+        let partial = b"\x1b]7501;state=working:msg=";
+        let mut tail = partial.to_vec();
+        tail.resize(LONGEST, b'a');
+        s.scan(&tail);
+        assert_eq!(s.records.len(), MAX_RECORDS);
+        assert_eq!(s.partial.len(), LONGEST);
+        let frame = s.handoff(None).unwrap();
+        eprintln!(
+            "program status handoff: {} records, {} bytes",
+            s.records.len(),
+            frame.len()
+        );
+        assert!(frame.len() < fibo_core::protocol::MAX_FRAME);
+        let (next, _) = Scanner::from_handoff(&frame).unwrap();
+        assert_eq!(next.records, s.records);
+        assert_eq!(next.partial, s.partial);
     }
 
     #[test]

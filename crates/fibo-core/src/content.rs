@@ -268,6 +268,11 @@ impl Content {
     }
 }
 impl Content {
+    /// Start of the indexed turn in Unix seconds, or zero before a start was observed.
+    pub fn turn_started_at(&self) -> u64 {
+        self.turn_started
+    }
+
     /// Identity of the recorded end, used to order live cues within the same second.
     pub fn ended_turn(&self) -> Option<(u64, &str)> {
         matches!(self.turn, Turn::Completed | Turn::Interrupted)

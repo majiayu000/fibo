@@ -103,10 +103,10 @@ impl Workbench {
                 let status = card.status.as_deref().and_then(Status::from_key);
                 let title = shown_title(card);
                 let word = card.status_label.clone();
-                let shown = self
-                    .peek
-                    .as_ref()
-                    .is_some_and(|p| p.terminal == remote_key(&view, &card.id));
+                let shown = self.peek.as_ref().is_some_and(|p| {
+                    p.remote.as_ref().is_some_and(|r| r.machine == index)
+                        && p.terminal == remote_key(&view, &card.id)
+                });
                 let open = (index, card.clone(), name.clone());
                 out.push(
                     div()
@@ -199,7 +199,9 @@ impl Workbench {
             return;
         };
         let key = remote_key(&remote.view.lock().unwrap(), &card.id);
-        if self.peek.as_ref().is_none_or(|p| p.terminal != key) {
+        if self.peek.as_ref().is_none_or(|p| {
+            p.terminal != key || p.remote.as_ref().is_none_or(|r| r.machine != index)
+        }) {
             let id = card.id.clone();
             let pane = cx.new(|cx| Pane::peek_at(&socket, &id, cx));
             cx.observe(&pane, |this, _, cx| this.pane_changed(cx))
@@ -362,10 +364,10 @@ impl Workbench {
         self.open_remote_peek(index, card, &name, window, cx);
         true
     }
-    /// Other machines' cards on the board now: terminal id and column.
+    /// Other machines' cards on the board now: terminal or session id and column.
     pub fn visual_remote_columns(&self) -> Vec<(String, &'static str)> {
         (self.remote_cards().into_iter())
-            .map(|r| (r.card.id, r.column.key()))
+            .map(|r| (r.target_id().to_owned(), r.column.key()))
             .collect()
     }
     /// Opens the board, as 鸟瞰 does.
@@ -384,21 +386,19 @@ impl Workbench {
         let Some(r) = self
             .remote_cards()
             .into_iter()
-            .find(|r| r.index == index && r.card.id == terminal)
+            .find(|r| r.index == index && r.target_id() == terminal)
         else {
             return;
         };
-        let card = super::board_drawer::DraggedCard {
-            id: super::board::remote::remote_id(index, terminal),
-            title: shown_title(&r.card),
-            from: r.column,
+        let Some(card) = self.drag_remote_card(&r, r.title(), cx) else {
+            return;
         };
         let to = if done {
             super::board::Column::Done
         } else {
             super::board::Column::Needs
         };
-        self.settle_remote(&card, to, cx);
+        self.drop_card(&card, to, cx);
     }
     /// The sidebar's 「＋」 on machine `index`'s heading.
     pub fn visual_open_remote_shell(

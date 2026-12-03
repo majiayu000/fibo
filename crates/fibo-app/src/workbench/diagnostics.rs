@@ -37,7 +37,7 @@ static SPINNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 pub(super) enum DiagnosticAction {
     Close,
     Terminal(String),
-    Recovered(Box<Workspace>, String),
+    Recovered(Box<Workspace>, String, String),
 }
 
 /// Dropping a diagnostic operation shuts its socket, including a pending connect.
@@ -62,7 +62,11 @@ impl Drop for DiagnosticConnection {
 }
 
 impl ConnectionState {
-    fn connect(&self, path: PathBuf, timeout: Option<Duration>) -> io::Result<local::Stream> {
+    fn connect(
+        &self,
+        path: PathBuf,
+        timeout: Option<Duration>,
+    ) -> io::Result<(local::Stream, String)> {
         let mut stream = local::Stream::connect(path)?;
         {
             let mut slot = self.socket.lock().unwrap();
@@ -74,14 +78,16 @@ impl ConnectionState {
         stream.set_read_timeout(Some(REPLY_WAIT))?;
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
         send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
-        if !matches!(
-            receive::<Reply>(&mut stream)?,
-            Reply::Hello { major: MAJOR, .. }
-        ) {
+        let Reply::Hello {
+            major: MAJOR,
+            instance,
+            ..
+        } = receive::<Reply>(&mut stream)?
+        else {
             return Err(io::Error::other(t!("诊断连接握手失败")));
-        }
+        };
         stream.set_read_timeout(timeout)?;
-        Ok(stream)
+        Ok((stream, instance))
     }
 }
 
@@ -104,7 +110,7 @@ impl Sampling {
             let read = || -> io::Result<()> {
                 // Reports come about 8 s apart, later when the machine is busy: a loaded
                 // Mac is when this is opened, so a tight limit failed exactly then.
-                let mut stream = connection.connect(path, Some(REPLY_WAIT))?;
+                let (mut stream, _) = connection.connect(path, Some(REPLY_WAIT))?;
                 send(&mut stream, CONTROL, &Request::Diagnose)?;
                 requested.store(true, Ordering::Release);
                 loop {
@@ -599,9 +605,9 @@ impl Workbench {
             let terminal = match action {
                 DiagnosticAction::Close => None,
                 DiagnosticAction::Terminal(id) => Some(id),
-                DiagnosticAction::Recovered(workspace, id) => {
-                    this.apply_workspace((**workspace).clone(), cx);
-                    Some(id)
+                DiagnosticAction::Recovered(workspace, id, instance) => {
+                    this.apply_host_workspace(Some(instance), (**workspace).clone(), cx);
+                    this.store.current_instance(Some(instance)).then_some(id)
                 }
             };
             if let Some(id) = terminal

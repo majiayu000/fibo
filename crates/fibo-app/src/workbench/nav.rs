@@ -35,9 +35,8 @@ pub(super) struct Spot {
     pub(super) host: Option<String>,
     /// The terminal focused in that machine's main area, its own id there.
     pub(super) hosted: Option<String>,
-    /// Another machine's terminal peeked at over this page: its machine, its own id there
-    /// and the machine's name as the peek's title shows it.
-    pub(super) peek: Option<(usize, String, String)>,
+    /// Stable machine and terminal key of a remote peek.
+    pub(super) peek: Option<String>,
     pub(super) page: Page,
     pub(super) focused: Option<String>,
     pub(super) here: Option<String>,

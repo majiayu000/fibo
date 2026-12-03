@@ -2,6 +2,7 @@
 use super::Pane;
 use fibo_core::terminal::{SearchMatch, libghostty_vt::terminal::ScrollViewport};
 use gpui::{App, Context, Focusable, Window, prelude::*};
+use std::sync::Arc;
 
 impl Pane {
     pub fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -122,10 +123,13 @@ impl Pane {
             return;
         };
         self.search.searched = Some(query.clone());
+        self.search.request_sequence = self.search.request_sequence.wrapping_add(1);
+        let request_sequence = self.search.request_sequence;
         let expected = query.clone();
         let state = self.connection.state.clone();
+        let search_state = state.clone();
         let job = cx.background_spawn(async move {
-            state
+            search_state
                 .lock()
                 .map_err(|_| "terminal lock poisoned".to_owned())?
                 .vt
@@ -137,7 +141,10 @@ impl Pane {
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
-                if this.search.searched.as_deref() != Some(expected.as_str()) {
+                if this.search.request_sequence != request_sequence
+                    || this.search.searched.as_deref() != Some(expected.as_str())
+                    || !Arc::ptr_eq(&this.connection.state, &state)
+                {
                     return;
                 }
                 match result {

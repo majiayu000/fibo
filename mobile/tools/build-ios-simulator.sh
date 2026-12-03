@@ -7,7 +7,7 @@ evidence="$(cd .. && pwd)/target/ios-evidence"
 mkdir -p "$evidence"
 
 bun install --frozen-lockfile
-bun test
+bun test "$PWD/test"
 bun run typecheck
 CI=1 bunx expo prebuild -p ios --no-install
 (cd ios && pod install)

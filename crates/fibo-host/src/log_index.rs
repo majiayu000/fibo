@@ -42,6 +42,7 @@ struct Cursor {
     discard: bool,
     identity: Option<(String, String)>,
     updated: u64,
+    modified_nanos: Option<u32>,
     /// Where `pending` stands inside a JSON string; rebuilt from it, never stored.
     elide: Elide,
 }
@@ -98,6 +99,15 @@ impl Held {
 fn write_cursor(db: &Connection, key: &str, runtime: Agent, c: &Cursor) -> io::Result<()> {
     db.prepare_cached("INSERT INTO log_files VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(path) DO UPDATE SET runtime=excluded.runtime,dev=excluded.dev,inode=excluded.inode,offset=excluded.offset,pending=excluded.pending,discard=excluded.discard,cli_id=excluded.cli_id,cwd=excluded.cwd,updated=excluded.updated").map_err(err)?.execute(
         params![key,runtime.executable(),i64::try_from(c.dev).map_err(err)?,i64::try_from(c.inode).map_err(err)?,i64::try_from(c.offset).map_err(err)?,c.pending,c.discard,c.identity.as_ref().map(|v| &v.0),c.identity.as_ref().map(|v| &v.1),i64::try_from(c.updated).map_err(err)?]).map_err(err)?;
+    if let Some(nanos) = c.modified_nanos {
+        db.prepare_cached(
+            "INSERT INTO log_mtime VALUES(?1,?2)
+             ON CONFLICT(path) DO UPDATE SET nanos=excluded.nanos",
+        )
+        .map_err(err)?
+        .execute(params![key, nanos])
+        .map_err(err)?;
+    }
     Ok(())
 }
 pub struct Index {
@@ -111,61 +121,65 @@ pub struct Index {
 }
 impl Index {
     pub fn open(root: &Path, roots: Vec<(Agent, PathBuf)>) -> io::Result<Self> {
-        Self::connect(root, roots, true)
+        let index = Self::connect(root, roots)?;
+        index
+            .db
+            .execute_batch("PRAGMA journal_mode=WAL;")
+            .map_err(err)?;
+        Self::create_schema(&index.db)?;
+        Ok(index)
     }
 
-    pub fn open_existing(root: &Path, roots: Vec<(Agent, PathBuf)>) -> io::Result<Self> {
-        Self::connect(root, roots, false)
+    pub(crate) fn create_schema(db: &Connection) -> io::Result<()> {
+        db.execute_batch("CREATE TABLE IF NOT EXISTS log_index (id INTEGER PRIMARY KEY CHECK(id=1), event_id INTEGER NOT NULL, error TEXT);
+            CREATE TABLE IF NOT EXISTS log_scan_dirs(path TEXT PRIMARY KEY,runtime TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS log_mtime(path TEXT PRIMARY KEY,nanos INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS log_generations(path TEXT PRIMARY KEY,generation TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS log_files(path TEXT PRIMARY KEY,runtime TEXT NOT NULL,dev INTEGER NOT NULL,inode INTEGER NOT NULL,offset INTEGER NOT NULL,pending BLOB NOT NULL,discard INTEGER NOT NULL,cli_id TEXT,cwd TEXT,updated INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS log_identity ON log_files(runtime,cli_id);
+            CREATE INDEX IF NOT EXISTS log_recent ON log_files(updated) WHERE cli_id IS NOT NULL;
+            CREATE TABLE IF NOT EXISTS log_scan_roots(runtime TEXT NOT NULL,path TEXT NOT NULL,PRIMARY KEY(runtime,path));").map_err(err)?;
+        crate::content::schema(db)
     }
 
-    fn connect(root: &Path, roots: Vec<(Agent, PathBuf)>, initialize: bool) -> io::Result<Self> {
-        let path = root.join("workbench.sqlite");
-        let db = if initialize {
-            Connection::open(path)
-        } else {
-            Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-        }
-        .map_err(err)?;
+    pub(crate) fn connect(root: &Path, roots: Vec<(Agent, PathBuf)>) -> io::Result<Self> {
+        Self::connect_with_flags(root, roots, OpenFlags::default())
+    }
+
+    /// The previous host still owns this database during handoff preparation.
+    pub(crate) fn connect_existing(root: &Path, roots: Vec<(Agent, PathBuf)>) -> io::Result<Self> {
+        Self::connect_with_flags(root, roots, OpenFlags::SQLITE_OPEN_READ_WRITE)
+    }
+
+    fn connect_with_flags(
+        root: &Path,
+        roots: Vec<(Agent, PathBuf)>,
+        flags: OpenFlags,
+    ) -> io::Result<Self> {
+        let db = Connection::open_with_flags(root.join("workbench.sqlite"), flags).map_err(err)?;
         db.busy_timeout(Duration::from_secs(5)).map_err(err)?;
-        // NORMAL keeps WAL commits atomic and ordered; a power loss can drop only the last ones,
-        // whose lines are read again from the logs.
+        // NORMAL keeps WAL commits ordered; only power loss or an OS crash can lose
+        // the most recent ones, whose lines are read again from their logs.
         db.execute_batch("PRAGMA synchronous=NORMAL;")
             .map_err(err)?;
         let roots = roots
             .into_iter()
             .map(|(a, p)| Ok((a, normalized(&p)?)))
             .collect::<io::Result<Vec<_>>>()?;
-        let index = Self {
+        Ok(Self {
             db,
             roots,
             recent_days: 7,
             counts: IoCounts::default(),
             gate: std::sync::Arc::new(std::sync::Mutex::new(Held::default())),
             touched: Vec::new(),
-        };
-        if initialize {
-            index.initialize_schema()?;
-        }
-        Ok(index)
-    }
-
-    pub fn initialize_schema(&self) -> io::Result<()> {
-        self.db.execute_batch("PRAGMA journal_mode=WAL;
-            CREATE TABLE IF NOT EXISTS log_index (id INTEGER PRIMARY KEY CHECK(id=1), event_id INTEGER NOT NULL, error TEXT);
-            CREATE TABLE IF NOT EXISTS log_scan_dirs(path TEXT PRIMARY KEY,runtime TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS log_generations(path TEXT PRIMARY KEY,generation TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS log_files(path TEXT PRIMARY KEY,runtime TEXT NOT NULL,dev INTEGER NOT NULL,inode INTEGER NOT NULL,offset INTEGER NOT NULL,pending BLOB NOT NULL,discard INTEGER NOT NULL,cli_id TEXT,cwd TEXT,updated INTEGER NOT NULL);
-            CREATE INDEX IF NOT EXISTS log_identity ON log_files(runtime,cli_id);
-            CREATE INDEX IF NOT EXISTS log_recent ON log_files(updated) WHERE cli_id IS NOT NULL;
-            CREATE TABLE IF NOT EXISTS log_scan_roots(runtime TEXT NOT NULL,path TEXT NOT NULL,PRIMARY KEY(runtime,path));").map_err(err)?;
-        crate::content::schema(&self.db)
+        })
     }
     /// A second connection to this same index. Under the host lock, take
     /// [`Index::forker`] and open it after the lock is let go.
     pub fn fork_current(&self) -> io::Result<Self> {
         self.forker()?.open()
     }
-    #[cfg(test)]
     pub fn fork(&self, root: &Path) -> io::Result<Self> {
         let mut index = Self::open(root, self.roots.clone())?;
         index.gate = self.gate.clone();
@@ -603,7 +617,7 @@ impl Index {
         Ok(out)
     }
     pub fn card(&self, path: &str) -> io::Result<Option<fibo_core::content::Content>> {
-        self.card_at(path, None)
+        self.card_at(&self.db, path, None)
     }
     pub fn card_for(
         &self,
@@ -611,10 +625,21 @@ impl Index {
         cli_id: &str,
         path: &str,
     ) -> io::Result<Option<fibo_core::content::Content>> {
-        self.card_at(path, Some((runtime, cli_id)))
+        self.card_at(&self.db, path, Some((runtime, cli_id)))
+    }
+    /// Reads through the startup transaction, whose schema is still private.
+    pub(crate) fn startup_card(
+        &self,
+        db: &Connection,
+        runtime: Agent,
+        cli_id: &str,
+        path: &str,
+    ) -> io::Result<Option<fibo_core::content::Content>> {
+        self.card_at(db, path, Some((runtime, cli_id)))
     }
     fn card_at(
         &self,
+        db: &Connection,
         path: &str,
         owner: Option<(Agent, &str)>,
     ) -> io::Result<Option<fibo_core::content::Content>> {
@@ -629,7 +654,7 @@ impl Index {
                         && e.cursor.identity.as_ref().is_some_and(|(key, _)| key == id)
                 })
                 .then(|| e.parser.card.clone()),
-            None => crate::content::card(&self.db, path, owner)?,
+            None => crate::content::card(db, path, owner)?,
         };
         drop(held);
         if let Some(c) = card.as_mut().filter(|c| c.name.is_empty()) {

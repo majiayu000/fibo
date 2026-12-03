@@ -228,7 +228,7 @@ impl Workbench {
         self.sidebar.toggled.clear();
         self.sidebar.motion.clear_folds();
         self.sidebar.motion.arrive_plain();
-        self.sidebar.save();
+        self.sidebar.save_preset();
         cx.notify();
     }
     /// ⌘B: the column folds to a rail and back, as Claude's desktop app does.
@@ -239,7 +239,7 @@ impl Workbench {
             return;
         }
         self.sidebar.collapsed = !self.sidebar.collapsed;
-        self.sidebar.save();
+        self.sidebar.save_collapsed();
         cx.notify();
     }
     /// A group's heading in the 状态 / 目录 presets: small, its count in monospace, no rule.

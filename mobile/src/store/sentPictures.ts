@@ -13,13 +13,23 @@ const MOST = 80;
 let sent: SentPictures[] = readJson<SentPictures[]>(DIR, INDEX, []);
 const listeners = new Set<() => void>();
 
-/** Keeps copies of `pictures`, sent with `words` to the terminal's conversation. */
-export function rememberSent(machine: string, terminal: string, words: string, pictures: Picture[]) {
-  if (!pictures.length) return;
-  const stamp = Date.now().toString(36);
-  const files = pictures.map((p, i) => keepCopy(DIR, p.uri, `${stamp}-${i}.jpg`)).filter((f): f is string => !!f);
+/** Keeps local copies only when each can be mapped back to its exact uploaded path. */
+let copySequence = 0;
+export function rememberSent(machine: string, terminal: string, session: string | null, uploads: string[], pictures: Picture[]) {
+  if (!uploads.length) return;
+  const stamp = `${Date.now().toString(36)}-${++copySequence}`;
+  const files: string[] = [];
+  const paths: string[] = [];
+  for (const [i, path] of uploads.entries()) {
+    const picture = pictures[i];
+    if (!picture) continue;
+    const file = keepCopy(DIR, picture.uri, `${stamp}-${i}.jpg`);
+    if (!file) continue;
+    files.push(file);
+    paths.push(path);
+  }
   if (!files.length) return;
-  const { kept, dropped } = keepNewest([...sent, { machine, terminal, words, at: Date.now() / 1000, files }], MOST);
+  const { kept, dropped } = keepNewest([...sent, { machine, terminal, session, paths, files }], MOST);
   for (const d of dropped) d.files.forEach(remove);
   sent = kept;
   writeJson(DIR, INDEX, sent);

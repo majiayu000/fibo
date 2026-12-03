@@ -1,7 +1,7 @@
 //! `modes` and `setmode`: the phone's model and permission tags. The host looks at the terminal
 //! and presses the keys (`host/client/modes.rs`); this only carries the request.
 use super::{named, text};
-use fibo_core::modes::{ModeKind, ModeReply, ModeRequest};
+use fibo_core::modes::{ModeKind, ModeReply};
 use fibo_core::protocol::*;
 use fibo_remote::protocol as rp;
 use serde_json::{json, Value};
@@ -18,11 +18,12 @@ fn kind(request: &Value) -> io::Result<ModeKind> {
 }
 
 pub(super) fn options(socket: &Path, request: &Value) -> io::Result<Value> {
-    let ask = ModeRequest::Options {
+    let ask = Request::ControlAgent {
         id: text(request, "terminal")?.to_owned(),
-        kind: kind(request)?,
+        target: super::turn_input::target(request, false)?,
+        action: AgentControl::ModeOptions(kind(request)?),
     };
-    match rpc(socket, &Request::Modes(ask))? {
+    match rpc(socket, &ask)? {
         Reply::Modes(ModeReply::Options(o)) => Ok(json!(rp::ModeOptions {
             note: o.note,
             options: (o.options.into_iter())
@@ -40,14 +41,17 @@ pub(super) fn options(socket: &Path, request: &Value) -> io::Result<Value> {
 }
 
 pub(super) fn set(socket: &Path, request: &Value, client: Option<&str>) -> io::Result<Value> {
-    let ask = ModeRequest::Set {
+    let ask = Request::ControlAgent {
         id: text(request, "terminal")?.to_owned(),
-        kind: kind(request)?,
-        choice: text(request, "choice")?.to_owned(),
-        // Only a literal `true`: nothing else a client sends opens the full mode.
-        allow_full: request["allow_full"] == Value::Bool(true),
+        target: super::turn_input::target(request, false)?,
+        action: AgentControl::SetMode {
+            kind: kind(request)?,
+            choice: text(request, "choice")?.to_owned(),
+            // Only literal true carries the user's confirmation.
+            allow_full: request["allow_full"] == Value::Bool(true),
+        },
     };
-    match rpc(socket, &named(client, request, Request::Modes(ask)))? {
+    match rpc(socket, &named(client, request, ask))? {
         Reply::Modes(ModeReply::Now {
             model,
             permission,

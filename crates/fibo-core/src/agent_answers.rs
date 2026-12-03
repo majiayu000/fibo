@@ -6,7 +6,8 @@ use serde_json::Value;
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Answers {
-    /// GET: a JSON array of what it is asking now.
+    /// GET: a JSON array of pending approvals. Each entry identifies its CLI session as
+    /// `sessionID`, as in the OpenCode permission API.
     pub pending: String,
     /// Pointer to an entry's id, for `{id}` in `reply`.
     pub id: String,

@@ -13,7 +13,6 @@ field content-name	crates/fibo-host/src/control.rs	1
 field content-name	crates/fibo-host/src/plugins_cmd.rs	1
 field content-name	mobile/src/ui/toolview.ts	1
 field content-title	crates/fibo-app/src/native.m	1
-field content-title	crates/fibo-app/src/workbench/board/remote.rs	2
 field content-title	crates/fibo-app/src/workbench/board_drawer.rs	3
 field content-title	crates/fibo-app/src/workbench/machines.rs	1
 field content-title	mobile/src/ui/format.ts	1
@@ -45,8 +44,10 @@ field turn	crates/fibo-host/src/host/report_back.rs	2
 field turn	crates/fibo-host/src/host/snapshot.rs	6
 field turn	crates/fibo-host/src/host/status.rs	1
 field turn	crates/fibo-host/src/plugin_hooks.rs	1
-field turn	mobile/src/actions.ts	2
+field turn	crates/fibo-host/src/remote/asks.rs	1
 field turn	mobile/src/app/chat.tsx	1
+field turn	mobile/src/remote/outcome.ts	1
+field turn	mobile/src/remote/useAsk.ts	2
 field turn_started	crates/fibo-app/src/workbench/board/card.rs	1
 field turn_started	crates/fibo-app/src/workbench/sessions/here_card.rs	1
 field turn_started	crates/fibo-app/src/workbench/sidebar_flat.rs	1
@@ -54,7 +55,6 @@ field turn_started	crates/fibo-app/src/workbench/sidebar_list/dense_row.rs	1
 field turn_started	crates/fibo-app/src/workbench/sidebar_machines/shared_row.rs	1
 field turn_started	crates/fibo-app/src/workbench/sidebar_recent.rs	1
 field turn_started	crates/fibo-app/src/workbench/sidebar_wasm.rs	2
-field turn_started	crates/fibo-host/src/host/association.rs	1
 field turn_started	crates/fibo-host/src/host/snapshot.rs	1
 in-front	crates/fibo-app/src/workbench/sidebar_list/list_scroll.rs	1
 in-front	crates/fibo-app/src/workbench/sidebar_machines.rs	2

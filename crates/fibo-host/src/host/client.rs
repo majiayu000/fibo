@@ -2,12 +2,14 @@
 //! newer host.
 use super::*;
 use fibo_platform::local;
+pub(super) mod agent_control;
 mod edit;
 mod hook;
 mod last_dir;
 mod launch;
 mod modes;
 mod once;
+mod pictures;
 mod recover_terminal;
 mod stop;
 mod suggestion;
@@ -164,10 +166,24 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let mut host = lock(shared)?;
-        let locked = Instant::now();
-        // The new host takes live terminals. Settle known failed exit writes before
-        // accepting a handoff that would otherwise leave them behind with this host.
+        let frozen = Instant::now();
+        // Settle known failed exit writes before handing off the remaining PTYs.
+        // These commits can also start a child report.
         retry_terminal_exits(&mut host)?;
+        host.retry_agent_exits()?;
+        // Input may be idle between a report's paste and Enter. Keep the original
+        // host responsible until it knows whether to remove or retain that report.
+        if host.report_back.is_sending() {
+            drop(host);
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "an Agent report is still being sent; the current host still owns it",
+                ));
+            }
+            thread::sleep(Duration::from_millis(20));
+            continue;
+        }
         let mut held = vec![];
         let mut paused = vec![];
         let mut pending = None;
@@ -184,7 +200,7 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
             held.push((id.clone(), live));
         }
         let Some(pending) = pending else {
-            let result = hand_over_paused(stream, &mut held, locked);
+            let result = hand_over_paused(stream, &mut held, &host, frozen);
             // On failure, resume replies before the read pumps can take the terminal locks.
             drop(paused);
             return result;
@@ -201,7 +217,8 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
 fn hand_over_paused(
     mut stream: local::Stream,
     held: &mut [(String, std::sync::MutexGuard<'_, Live>)],
-    locked: Instant,
+    host: &Host,
+    frozen: Instant,
 ) -> io::Result<()> {
     let terminals: Vec<_> = held
         .iter()
@@ -215,12 +232,29 @@ fn hand_over_paused(
         })
         .collect();
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
-    send(&mut stream, CONTROL, &Reply::Handoff { terminals })?;
-    for (_, live) in held.iter_mut() {
+    let closing = host
+        .closed
+        .values()
+        .filter(|state| state.armed() && state.request().is_none())
+        .map(|state| state.handed.clone())
+        .collect();
+    send(
+        &mut stream,
+        CONTROL,
+        &Reply::Handoff {
+            terminals,
+            closing,
+            reports: host.report_back.handoff(),
+        },
+    )?;
+    for (id, live) in held.iter_mut() {
         for chunk in live.vt.snapshot()?.chunks(MAX_FRAME - 1) {
             write_frame(&mut stream, SNAPSHOT, chunk)?;
         }
-        write_frame(&mut stream, READY, &[])?;
+        let reports = live
+            .reports
+            .handoff(host.recognition.terminal_reports.get(id))?;
+        write_frame(&mut stream, READY, &reports)?;
     }
     let masters: Vec<_> = held.iter().map(|(_, live)| &live.master).collect();
     term::send_masters(&stream, &masters)?;
@@ -230,14 +264,13 @@ fn hand_over_paused(
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     match read_frame(&mut stream) {
         Ok((ACK, taken)) if taken == HANDOFF_TAKEN => {
-            eprintln!(
-                "handed {count} terminals to a newer host; exiting (frozen_ms={})",
-                locked.elapsed().as_millis()
-            );
+            let freeze_ms = frozen.elapsed().as_millis();
+            eprintln!("handed {count} terminals to a newer host; exiting (frozen_ms={freeze_ms})");
             std::process::exit(0);
         }
         other => Err(io::Error::other(format!(
-            "handoff not confirmed, still serving: {other:?}"
+            "handoff not confirmed, still serving ({} ms frozen): {other:?}",
+            frozen.elapsed().as_millis()
         ))),
     }
 }
@@ -254,6 +287,10 @@ fn supervisor(shared: &Shared) -> io::Result<std::sync::Arc<super::remote::Super
 
 pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
     match request {
+        Request::MachineId => {
+            let socket = supervisor(shared)?.socket();
+            Ok(Reply::Text(crate::devices::machine(&socket)?.id))
+        }
         Request::RecognitionStatus => Ok(Reply::Recognition(recognition_status(&*lock(shared)?))),
         Request::Quotas => {
             // Plugins' files and commands are read outside the lock.
@@ -344,8 +381,16 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Size { cols, rows })
         }
         Request::Edit { edit, request } => edit::edit(shared, edit, request),
+        Request::DecideOutcome {
+            edit,
+            version,
+            request,
+        } => edit::decide_outcome(shared, edit, &version, request),
+        Request::AddFolderSpace { path, request } => edit::add_folder_space(shared, &path, request),
         Request::Once { request, inner } => once::once(shared, request, *inner),
-        request @ Request::Launch { .. } => launch::dispatch(shared, request),
+        request @ (Request::Launch { .. }
+        | Request::LaunchTab { .. }
+        | Request::LaunchTaskSplit { .. }) => launch::dispatch(shared, request),
         request @ (Request::Chat { .. }
         | Request::ToolCalls { .. }
         | Request::ToolCall { .. }
@@ -386,8 +431,25 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             let text = lock(terminal)?.vt.tail_text(rows.clamp(1, 10_000))?;
             Ok(Reply::Text(text))
         }
+        Request::ReadApproval { id, target } => {
+            let host = lock(shared)?;
+            agent_control::session(&host.workspace, &id, &target)?;
+            if let Some(ask) = host.http_approval(&id) {
+                return Ok(Reply::Approval(ask));
+            }
+            let terminal = host
+                .terminals
+                .get(&id)
+                .ok_or_else(|| io::Error::other("terminal not found"))?;
+            let tail = lock(terminal)?.vt.tail_text(400)?;
+            drop(host);
+            crate::screen_ask::approval_details(&tail).map(Reply::Approval)
+        }
         Request::InputSuggestion { id } => suggestion::read(shared, &id),
-        Request::Modes(ask) => modes::run(shared, ask),
+        Request::Modes(ask) => modes::run(shared, ask, None),
+        Request::ControlAgent { id, target, action } => {
+            agent_control::run(shared, id, target, action)
+        }
         Request::AssociateScreen { id } => super::screen_match::associate_pane(shared, &id),
         Request::HandingOver { id, start } => {
             super::launch_probe::handing_over(shared, &id, start).map(|()| Reply::Ok)
@@ -406,7 +468,12 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             input.session.as_deref(),
         )
         .map(|()| Reply::Ok),
-        Request::ReportTo { child, parent } => {
+        Request::SendPictures(input) => pictures::send(shared, &input).map(|()| Reply::Ok),
+        Request::ReportToSession {
+            child,
+            parent,
+            parent_session,
+        } => {
             let mut host = lock(shared)?;
             for id in [&child, &parent] {
                 if !host.terminals.contains_key(id) {
@@ -417,7 +484,8 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 return Err(io::Error::other(t!("不能让终端向自己汇报")));
             }
             let w = host.snapshot();
-            host.report_back.link(&w, &child, &parent);
+            host.report_back
+                .link(&w, &child, &parent, &parent_session)?;
             Ok(Reply::Ok)
         }
         Request::AnswerApproval {
@@ -425,11 +493,32 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             question,
             allow,
         } => {
-            answer_approval(shared, &id, &question, allow, false)?;
+            super::approval::answer(
+                shared,
+                ApprovalAnswer {
+                    id,
+                    question,
+                    allow,
+                    ..Default::default()
+                },
+            )?;
             Ok(Reply::Ok)
         }
         Request::AnswerAlways { id, question } => {
-            answer_approval(shared, &id, &question, true, true)?;
+            super::approval::answer(
+                shared,
+                ApprovalAnswer {
+                    id,
+                    question,
+                    allow: true,
+                    always: true,
+                    ..Default::default()
+                },
+            )?;
+            Ok(Reply::Ok)
+        }
+        Request::AnswerPrompt(answer) => {
+            super::approval::answer(shared, answer)?;
             Ok(Reply::Ok)
         }
         Request::AnswerTrust { id, folder, trust } => {
@@ -445,10 +534,10 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Ok)
         }
         Request::Interrupt { id } => {
-            interrupt(shared, &id)?;
+            interrupt(shared, &id, None)?;
             Ok(Reply::Ok)
         }
-        Request::AwaitInterrupt { id } => stop::await_interrupt(shared, &id),
+        Request::AwaitInterrupt { id } => stop::await_interrupt(shared, &id, None),
         Request::RemoteConfigure {
             enabled,
             relay,
@@ -486,13 +575,18 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 RemoteChange::Revoke => {
                     crate::devices::remove(&socket, &device)?;
                 }
+                RemoteChange::RelayLearned(migration) => {
+                    if !remote.relay_learned(&device, &migration)? {
+                        return Ok(Reply::Ok);
+                    }
+                }
                 RemoteChange::Refresh => (),
             }
             remote.refresh();
             Ok(Reply::Ok)
         }
-        Request::RemoteReport(live) => {
-            supervisor(shared)?.report(live);
+        Request::RemoteReport { worker, live } => {
+            supervisor(shared)?.report(worker.as_deref(), live);
             Ok(Reply::Ok)
         }
         Request::SaveImage { data } => {

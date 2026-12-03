@@ -15,7 +15,10 @@ fn a_cut_off_link_starts_the_host_once_per_outage() {
     ));
     assert!(!store.start_host_once(), "a blip within the grace period");
 
-    store.take_link(StatusLink::Status(Box::default()));
+    store.take_link(StatusLink::Status {
+        instance: "fake".into(),
+        status: Box::default(),
+    });
     let long_ago = Instant::now() - CUT_OFF_NOTICE;
     store.lost_at("识别状态连接中断：connection refused".into(), long_ago);
     assert!(store.start_host_once(), "cut off, and no host was started");
@@ -31,7 +34,10 @@ fn a_cut_off_link_starts_the_host_once_per_outage() {
     );
 
     // The host answers again: the next outage gets its own start.
-    store.take_link(StatusLink::Status(Box::default()));
+    store.take_link(StatusLink::Status {
+        instance: "fake".into(),
+        status: Box::default(),
+    });
     assert!(!store.start_failed());
     store.lost_at("识别状态连接中断：broken pipe".into(), long_ago);
     assert!(store.start_host_once(), "a later outage started no host");
@@ -49,7 +55,10 @@ fn a_host_saying_interrupted_is_not_a_cut_link() {
         detail: "日志目录暂不可用，等待重建事件".into(),
         ..RecognitionStatus::default()
     };
-    store.take_link(StatusLink::Status(Box::new(interrupted)));
+    store.take_link(StatusLink::Status {
+        instance: "fake".into(),
+        status: Box::new(interrupted),
+    });
     assert!(!store.link_down(), "a host status is not a cut link");
     assert_eq!(store.recognition().phase, RecognitionPhase::Interrupted);
 
@@ -62,7 +71,10 @@ fn a_host_saying_interrupted_is_not_a_cut_link() {
     // The last status stays on screen while the link is down.
     assert_eq!(store.recognition().phase, RecognitionPhase::Interrupted);
 
-    store.take_link(StatusLink::Status(Box::default()));
+    store.take_link(StatusLink::Status {
+        instance: "fake".into(),
+        status: Box::default(),
+    });
     assert!(!store.link_down());
 }
 
@@ -114,4 +126,65 @@ fn statuses_during_a_refresh_do_not_queue_another() {
     assert!(!store.behind(8));
     store.set_recognition(at(9));
     assert!(store.behind(8) && store.follow(9, 8));
+}
+
+#[test]
+fn a_new_instance_accepts_a_restored_revision_and_rejects_a_late_reply() {
+    let (tx, _rx) = futures::channel::mpsc::unbounded();
+    let mut store = Store::new("/nonexistent/fibo.sock".into(), tx);
+    let status = |instance: &str, revision| StatusLink::Status {
+        instance: instance.into(),
+        status: Box::new(RecognitionStatus {
+            workspace_revision: revision,
+            ..RecognitionStatus::default()
+        }),
+    };
+
+    store.take_link(status("before", 7));
+    assert!(store.accept_workspace(Some("before"), 7, 7));
+    assert!(store.begin_sync());
+    store.take_link(status("restored", 2));
+    assert!(!store.accept_workspace(Some("before"), 8, 7));
+    assert!(
+        store.end_sync(),
+        "the old fetch queues a refresh for the new host"
+    );
+    assert!(
+        store.follow(2, 7),
+        "an equal or smaller revision still needs a refresh"
+    );
+    assert!(store.accept_workspace(Some("restored"), 2, 7));
+    assert!(!store.accept_workspace(Some("before"), 9, 2));
+    assert!(!store.behind(2));
+
+    store.take_link(StatusLink::Lost("connection closed".into()));
+    store.take_link(status("restored", 2));
+    assert!(
+        !store.follow(2, 2),
+        "the same instance retains revision ordering"
+    );
+    assert!(!store.accept_workspace(Some("restored"), 1, 2));
+    assert!(store.accept_workspace(Some("restored"), 3, 2));
+}
+
+#[test]
+fn a_write_can_confirm_on_the_new_host_before_its_status_arrives() {
+    let (tx, _rx) = futures::channel::mpsc::unbounded();
+    let mut store = Store::new("/nonexistent/fibo.sock".into(), tx);
+    assert!(store.observe_instance("before"));
+    assert!(store.accept_workspace(Some("before"), 7, 7));
+
+    assert!(store.observe_receipt(Some("before"), Some("after")));
+    assert!(store.accept_workspace(Some("after"), 2, 7));
+    assert!(
+        !store.observe_instance("before"),
+        "a queued status cannot restore the previous cache"
+    );
+    assert!(!store.observe_receipt(Some("before"), Some("before")));
+    assert!(
+        !store.observe_receipt(None, Some("unknown-old")),
+        "an earlier caller cannot advance the current instance"
+    );
+    assert!(store.observe_instance("after"));
+    assert_eq!(store.instance(), Some("after"));
 }

@@ -213,8 +213,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.nav.overview = false;
-        self.tasks.editing_task = None;
+        // A form owns the keyboard while the queue remains underneath it.
+        if self.overview.cleanup.is_empty() {
+            self.nav.overview = false;
+        }
         self.sync_panes(cx);
         let fields = match kind {
             FormKind::Defer | FormKind::TaskDefer => vec![
@@ -238,6 +240,7 @@ impl Workbench {
         window.focus(&fields[0].focus_handle(cx), cx);
         self.tasks.form = Some(Form {
             kind,
+            original: None,
             fields,
             agent: self.workspace.settings.default_agent,
             space: self.attended_or_first(self.nav.space.clone()),
@@ -336,37 +339,39 @@ impl Workbench {
         form.criteria.insert(to.min(form.criteria.len()), row);
         cx.notify();
     }
-    /// The todo the form would save now; duplicate criteria are merged with their evidence.
+    /// The todo preview merges duplicate criteria along with the evidence shown now.
     pub(super) fn form_task(&self, form: &Form, cx: &gpui::App) -> Task {
-        let existing = self
-            .tasks
-            .editing_task
-            .as_ref()
-            .and_then(|id| self.workspace.tasks.iter().find(|t| &t.id == id));
+        let mut task = Self::task_draft(form, cx);
+        if let Some(current) = self.workspace.tasks.iter().find(|t| t.id == task.id) {
+            for row in &mut task.acceptance {
+                if let Some(source) = current.acceptance.iter().find(|c| c.id == row.id) {
+                    row.evidence.clone_from(&source.evidence);
+                }
+            }
+        }
+        task.acceptance = merge_criteria(task.acceptance);
+        task
+    }
+
+    fn task_draft(form: &Form, cx: &gpui::App) -> Task {
         let acceptance = form
             .criteria
             .iter()
-            .map(|row| {
-                let description = row.field.read(cx).text.trim().to_owned();
-                existing
-                    .and_then(|t| t.acceptance.iter().find(|c| c.id == row.id))
-                    .map(|c| AcceptanceCriterion {
-                        description: description.clone(),
-                        ..c.clone()
-                    })
-                    .unwrap_or_else(|| AcceptanceCriterion {
-                        id: row.id.clone(),
-                        description: description.clone(),
-                        evidence: vec![],
-                    })
+            .map(|row| AcceptanceCriterion {
+                id: row.id.clone(),
+                description: row.field.read(cx).text.trim().to_owned(),
+                evidence: vec![],
             })
             .collect();
         Task {
-            id: self.tasks.editing_task.clone().unwrap_or_default(),
+            id: form
+                .original
+                .as_ref()
+                .map_or_else(String::new, |task| task.id.clone()),
             space: form.space.clone(),
             title: form.fields[0].read(cx).text.trim().to_owned(),
             description: form.fields[1].read(cx).text.clone(),
-            acceptance: merge_criteria(acceptance),
+            acceptance,
             agent: form.agent,
         }
     }
@@ -441,21 +446,20 @@ impl Workbench {
                     cx.notify();
                     return;
                 }
-                let mut task = self.form_task(&form, cx);
-                if task.id.is_empty() {
-                    task.id = id();
-                }
-                if start {
-                    self.tasks.start_after_save = Some(task.id.clone());
-                }
-                if self.tasks.editing_task.is_some() {
-                    Edit::UpdateTask(task)
+                let mut task = Self::task_draft(&form, cx);
+                if let Some(original) = &form.original {
+                    Edit::EditTask {
+                        before: Box::new(original.clone()),
+                        after: task,
+                    }
                 } else {
+                    task.id = id();
+                    task.acceptance = merge_criteria(task.acceptance);
                     Edit::AddTask(task)
                 }
             }
         };
-        form.sending = Some(self.edit_named(edit, cx));
+        form.sending = Some(self.edit_maybe_start_task(edit, start, cx));
         self.tasks.form = Some(form);
     }
     pub(super) fn form_panel(
@@ -533,14 +537,14 @@ impl Workbench {
                     )
                     .child(
                         button("cancel", t!("取消")).on_click(cx.listener(|this, _, _, cx| {
-                            this.tasks.form = None;
+                            this.close_form();
                             cx.notify();
                         })),
                     ),
             )
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, _, cx| {
                 if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
-                    this.tasks.form = None;
+                    this.close_form();
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -554,7 +558,9 @@ impl Workbench {
     ) {
         self.show_form(FormKind::Task, window, cx);
         self.fill_task_form(task, window, cx);
-        self.tasks.editing_task = Some(task.id.clone());
+        if let Some(form) = &mut self.tasks.form {
+            form.original = Some(task.clone());
+        }
     }
     /// Puts a todo's title, description, space, Agent and criteria into the open form.
     pub(super) fn fill_task_form(

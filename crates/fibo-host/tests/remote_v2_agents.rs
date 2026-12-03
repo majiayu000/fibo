@@ -159,7 +159,8 @@ fn remote_stop_interrupts_a_working_agent_and_refuses_anything_else() {
         assert!(Instant::now() < until, "never working");
         std::thread::sleep(Duration::from_millis(100));
     }
-    r.ok(json!({ "op": "stop", "terminal": "busy", "request": "s1" }));
+    let request = r.scoped(json!({ "op": "stop", "terminal": "busy", "request": "s1" }));
+    r.ok(request.clone());
     h.wait_screen("busy", "INTERRUPTED");
     // The Agent survives an interrupt: the terminal still runs.
     assert!(h
@@ -174,27 +175,33 @@ fn remote_stop_interrupts_a_working_agent_and_refuses_anything_else() {
     }
     // It no longer works: a resend after a lost reply still gets the first reply and types
     // nothing, a new stop is refused.
-    r.ok(json!({ "op": "stop", "terminal": "busy", "request": "s1" }));
-    let e = r.error(json!({ "op": "stop", "terminal": "busy", "request": "s1b" }));
+    r.ok(request);
+    let e = r.error_control(json!({ "op": "stop", "terminal": "busy", "request": "s1b" }));
     assert!(e.contains("没有要中断的"), "{e}");
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(h.screen("busy").matches("INTERRUPTED").count(), 1);
 
     h.launch("plain", Path::new("/tmp"), "sleep 60");
     let e = r.error(json!({ "op": "stop", "terminal": "plain", "request": "s2" }));
-    assert!(e.contains("没有 Agent 对话"), "{e}");
+    assert!(e.contains("没有收到对话和轮次"), "{e}");
     let mut answer = Remote::open(&h, Some("answer"), &[]);
-    let e = answer.error(json!({ "op": "stop", "terminal": "busy", "request": "s3" }));
+    let e = answer.error_control(json!({ "op": "stop", "terminal": "busy", "request": "s3" }));
     assert!(e.contains("不能 stop"), "{e}");
 }
 
 /// A fake Codex 0.166 at work: it names each key it gets, logs an aborted turn on `ends`,
 /// and on Ctrl-C draws the menu the real one does, its cursor on `cursor`.
 fn fake_codex(h: &Host, id: &str, ends: &[&str], cursor: u8) {
-    fake_codex_saying(h, id, ends, cursor, "")
+    fake_codex_saying(h, id, ends, cursor, "");
 }
 /// With `esc` printed on Esc: what the real one draws once it has interrupted.
-fn fake_codex_saying(h: &Host, id: &str, ends: &[&str], cursor: u8, esc: &str) {
+fn fake_codex_saying(
+    h: &Host,
+    id: &str,
+    ends: &[&str],
+    cursor: u8,
+    esc: &str,
+) -> std::path::PathBuf {
     let now = fibo_core::content::now();
     let started = json!({"type":"event_msg","timestamp":now,"payload":{"type":"task_started","turn_id":"t1"}});
     let aborted = json!({"type":"event_msg","timestamp":now,"payload":{"type":"turn_aborted"}});
@@ -203,7 +210,9 @@ fn fake_codex_saying(h: &Host, id: &str, ends: &[&str], cursor: u8, esc: &str) {
     let mark = |n: u8| if n == cursor { "›" } else { " " };
     let menu = format!(
         "printf '\\n  Task is still running\\n  Choose what happens to the current task.\\n\\n{} 1. Cancel task        Stop the current task and stay in Codex\\n{} 2. Run in background  Exit Codex and leave the task running\\n{} 3. Exit               Stop the current task and exit Codex\\n\\n  enter select · esc back\\n'",
-        mark(1), mark(2), mark(3)
+        mark(1),
+        mark(2),
+        mark(3)
     );
     let path = h.root.join("logs/codex");
     let rollout = format!("$(grep -l 'marker-{id}\"' {}/* | head -1)", path.display());
@@ -218,7 +227,7 @@ fn fake_codex_saying(h: &Host, id: &str, ends: &[&str], cursor: u8, esc: &str) {
     std::fs::write(&keys, body).unwrap();
     let script = format!("/bin/sh {}", shell_quote(&keys.to_string_lossy()));
     let marker = json!({"type":"response_item","timestamp":now,"payload":{"type":"reasoning","summary":[],"id":format!("marker-{id}")}});
-    h.codex(id, Path::new("/tmp"), &[marker, started], &script);
+    h.codex(id, Path::new("/tmp"), &[marker, started], &script)
 }
 /// Asks until the list says `want` about terminal `id`.
 fn wait_phase(r: &mut Remote, id: &str, want: &str) {
@@ -243,7 +252,7 @@ fn remote_stop_on_codex_presses_esc_and_replies_once_it_stopped() {
     fake_codex(&h, "esc", &["1b"], 1);
     let mut r = Remote::open(&h, None, &[]);
     wait_phase(&mut r, "esc", "working");
-    r.ok(json!({ "op": "stop", "terminal": "esc", "request": "s1" }));
+    r.ok_control(json!({ "op": "stop", "terminal": "esc", "request": "s1" }));
     let screen = h.screen("esc");
     assert!(screen.contains("keys: 1b"), "{screen}");
     let list = r.ok(json!({ "op": "list" }));
@@ -251,6 +260,56 @@ fn remote_stop_on_codex_presses_esc_and_replies_once_it_stopped() {
     let card = cards.iter().find(|c| c["id"] == "esc").unwrap();
     assert_ne!(card["phase"], "working", "replied before it stopped");
     assert!(card["session"].is_string(), "the Agent stays");
+}
+
+#[test]
+fn delayed_stop_and_confirmation_cannot_follow_the_terminal_to_a_new_turn() {
+    use fibo_core::protocol::{AgentControl, ControlTarget};
+    use std::io::Write;
+
+    let h = Host::start();
+    let path = fake_codex_saying(&h, "esc", &["1b"], 1, "");
+    let mut r = Remote::open(&h, None, &[]);
+    wait_phase(&mut r, "esc", "working");
+    let first = r.scoped(json!({ "op": "stop", "terminal": "esc", "request": "earlier" }));
+    let target = ControlTarget {
+        session: first["session"].as_str().unwrap().to_owned(),
+        turn: first["turn"].as_str().unwrap().to_owned(),
+    };
+    assert!(!target.turn.is_empty());
+    let next = json!({
+        "type": "event_msg", "timestamp": fibo_core::content::now(),
+        "payload": { "type": "task_started", "turn_id": "second-turn" },
+    });
+    writeln!(
+        std::fs::OpenOptions::new().append(true).open(path).unwrap(),
+        "{next}"
+    )
+    .unwrap();
+    let until = Instant::now() + Duration::from_secs(30);
+    let later = loop {
+        let current = r.scoped(json!({ "op": "stop", "terminal": "esc", "request": "later" }));
+        if current["turn"] != first["turn"] {
+            break current;
+        }
+        assert!(Instant::now() < until, "the next turn did not show");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(later["session"], first["session"]);
+    let refused = r.error(first);
+    assert!(refused.contains("终端中的对话或轮次已变"), "{refused}");
+    let ended = h
+        .call(Request::ControlAgent {
+            id: "esc".into(),
+            target,
+            action: AgentControl::AwaitInterrupt,
+        })
+        .unwrap_err()
+        .to_string();
+    assert!(ended.contains("终端中的对话或轮次已变"), "{ended}");
+    assert!(!h.screen("esc").contains("KEY="));
+    r.ok(later);
+    assert!(h.screen("esc").contains("keys: 1b"));
 }
 
 /// The window's 中断这一轮 sends these same two requests straight to the host: the key is the
@@ -305,7 +364,7 @@ fn remote_stop_answers_the_cancel_menu_only_with_the_cursor_on_cancel() {
         r.ok(json!({ "op": "keys", "terminal": id, "keys": ["ctrl-c"], "request": format!("k-{id}") }));
         h.wait_screen(id, "enter select");
     }
-    r.ok(json!({ "op": "stop", "terminal": "on", "request": "s1" }));
+    r.ok_control(json!({ "op": "stop", "terminal": "on", "request": "s1" }));
     let screen = h.screen("on");
     assert!(
         screen.contains("keys: 03 0a") || screen.contains("keys: 03 0d"),
@@ -313,7 +372,7 @@ fn remote_stop_answers_the_cancel_menu_only_with_the_cursor_on_cancel() {
     );
     assert!(!screen.contains("KEY=1b"), "{screen}");
 
-    let e = r.error(json!({ "op": "stop", "terminal": "exit", "request": "s2" }));
+    let e = r.error_control(json!({ "op": "stop", "terminal": "exit", "request": "s2" }));
     assert!(e.contains("Cancel task"), "{e}");
     let screen = h.screen("exit");
     assert!(
@@ -332,7 +391,7 @@ fn remote_stop_reports_a_command_still_running_after_codex_logs_the_interrupt() 
     fake_codex_saying(&h, "left", &["1b"], 1, LEFT_RUNNING);
     let mut r = Remote::open(&h, None, &[]);
     wait_phase(&mut r, "left", "working");
-    let error = r.error(json!({ "op": "stop", "terminal": "left", "request": "s1" }));
+    let error = r.error_control(json!({ "op": "stop", "terminal": "left", "request": "s1" }));
     assert!(error.contains("回合已中断，Codex 仍有后台命令"), "{error}");
     let screen = h.screen("left");
     assert!(
@@ -348,7 +407,7 @@ fn remote_stop_never_uses_the_slash_command_to_close_every_background_job() {
     fake_codex_saying(&h, "server", &["0a", "0d"], 1, LEFT_RUNNING);
     let mut r = Remote::open(&h, None, &[]);
     wait_phase(&mut r, "server", "working");
-    let error = r.error(json!({ "op": "stop", "terminal": "server", "request": "s1" }));
+    let error = r.error_control(json!({ "op": "stop", "terminal": "server", "request": "s1" }));
     assert!(error.contains("仍有后台命令"), "{error}");
     let screen = h.screen("server");
     assert!(
@@ -364,7 +423,7 @@ fn remote_stop_says_so_when_the_agent_keeps_working() {
     fake_codex(&h, "deaf", &[], 1);
     let mut r = Remote::open(&h, None, &[]);
     wait_phase(&mut r, "deaf", "working");
-    let e = r.error(json!({ "op": "stop", "terminal": "deaf", "request": "s1" }));
+    let e = r.error_control(json!({ "op": "stop", "terminal": "deaf", "request": "s1" }));
     assert!(e.contains("暂时还没确认停下"), "{e}");
     assert!(h.screen("deaf").contains("KEY=1b"));
 }
@@ -457,4 +516,32 @@ fn remote_chat_tools_sum_what_the_agent_did_before_each_message() {
         (Some(1), Some(true)),
         "{entry}"
     );
+}
+
+#[test]
+fn send_now_rejects_old_targets_and_types_the_queue_key_for_the_current_turn() {
+    let h = Host::start();
+    let user = json!({
+        "type": "user", "uuid": "current-turn", "cwd": "/project",
+        "entrypoint": "cli", "userType": "external", "message": {"content": "run the tests"},
+    });
+    let reader = "import os; data = b''\nwhile len(data) < 7: data += os.read(0, 7 - len(data))\nprint('PRESSED=' + data.hex(), flush=True)\nos.read(0, 1)";
+    let shell = format!(
+        "stty -icanon -echo; echo READY; python3 -c {}",
+        shell_quote(reader)
+    );
+    h.claude("queue", Path::new("/tmp"), &[user], &shell);
+    h.wait_screen("queue", "READY");
+    let mut r = Remote::open(&h, None, &[]);
+    wait_phase(&mut r, "queue", "working");
+    let current = r.scoped(json!({ "op": "sendnow", "terminal": "queue" }));
+    for field in ["session", "turn"] {
+        let mut stale = current.clone();
+        stale[field] = "outdated".into();
+        let error = r.error(stale);
+        assert!(error.contains("终端中的对话或轮次已变"), "{error}");
+    }
+    assert!(!h.screen("queue").contains("PRESSED="));
+    r.ok(current);
+    h.wait_screen("queue", "PRESSED=1b5b31333b3575");
 }

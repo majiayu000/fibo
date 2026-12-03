@@ -23,6 +23,51 @@ const INPUT_FOR: Duration = Duration::from_secs(120);
 /// The least time between two process looks while its input shows but nothing tied it.
 const TIE_EVERY: Duration = Duration::from_secs(2);
 
+pub(super) struct StartedCli {
+    pub(super) terminal: String,
+    pub(super) start: AgentStart,
+    pub(super) shadowed: bool,
+}
+
+impl StartedCli {
+    pub(super) fn owns(&self, terminal: &str, start: &AgentStart) -> bool {
+        self.terminal == terminal && &self.start == start
+    }
+}
+
+pub(super) fn shows_another(workspace: &Workspace, terminal: &str, start: &AgentStart) -> bool {
+    start.resume.as_ref().is_some_and(|resume| {
+        workspace
+            .current_agent(terminal)
+            .is_some_and(|s| s.runtime != start.agent || &s.cli_session_id != resume)
+    })
+}
+
+pub(super) fn settle_starts(host: &Host, next: &mut Workspace) {
+    let keep: Vec<_> = next
+        .agent_starts
+        .iter()
+        .filter(|(terminal, start)| {
+            shows_another(next, terminal, start)
+                && (host
+                    .started_clis
+                    .values()
+                    .any(|owner| owner.shadowed && owner.owns(terminal, start))
+                    || (host.workspace.agent_starts.get(*terminal) == Some(start)
+                        && shows_another(&host.workspace, terminal, start)))
+                && next.terminals.iter().any(|t| {
+                    &t.id == *terminal
+                        && matches!(t.state, ProcessState::Starting | ProcessState::Running)
+                })
+        })
+        .map(|(terminal, start)| (terminal.clone(), start.clone()))
+        .collect();
+    next.settle_starts();
+    // An already saved pair survives the first commit after a warm handover, before
+    // the new host has reinstalled the original process's exit watch.
+    next.agent_starts.extend(keep);
+}
+
 /// Looks until the terminal runs a conversation, or its Agent is seen there (its log will
 /// tie it from then on), or it ends; at most `LOOKS.len()` times. An Agent resuming a
 /// conversation is tied once it shows its input, which nothing announces either: its
@@ -138,15 +183,35 @@ pub(super) fn input_shown(live: &Live, agent: Agent) -> io::Result<bool> {
 /// tied nothing, its start is over. A CLI started there later by hand resumes nothing the
 /// host knows of.
 pub(super) fn cli_exited(host: &mut Host, pid: u32) -> io::Result<()> {
-    let Some(terminal) = host.started_clis.remove(&pid) else {
+    let Some(ended) = host.started_clis.remove(&pid) else {
         return Ok(());
     };
-    if !waiting(host, &terminal) || host.started_clis.values().any(|t| *t == terminal) {
+    if host
+        .started_clis
+        .values()
+        .any(|other| other.owns(&ended.terminal, &ended.start))
+    {
         return Ok(());
     }
-    let mut next = host.workspace.clone();
-    next.agent_starts.remove(&terminal);
-    host.commit(next)
+    host.launch_attempt_exited(&ended.terminal, &ended.start)
+}
+
+/// The shell's launch exit also covers a CLI that failed before process observation.
+pub(super) fn finish_waiting(host: &mut Host, terminal: &str) -> io::Result<()> {
+    let Some(start) = host.workspace.agent_starts.get(terminal).cloned() else {
+        return Ok(());
+    };
+    // A nested CLI may cause a shell exit mark of its own. The reserved resume
+    // already has an exact process to report its own exit.
+    if shows_another(&host.workspace, terminal, &start)
+        || host
+            .started_clis
+            .values()
+            .any(|owner| owner.shadowed && owner.owns(terminal, &start))
+    {
+        return Ok(());
+    }
+    host.launch_attempt_exited(terminal, &start)
 }
 
 /// `Request::HandingOver`: `fibo run` types its task into `terminal` now, so that is the
@@ -168,6 +233,8 @@ pub(super) fn handing_over(shared: &Shared, terminal: &str, start: AgentStart) -
         next.agent_starts
             .insert(terminal.to_owned(), AgentStart { at, ..start });
         host.commit(next)?;
+        // Even a same-second repeat of the same start supersedes the old exit.
+        host.forget_launch_exit(terminal);
     }
     look_for_started(shared, terminal);
     Ok(())

@@ -193,7 +193,14 @@ fn a_failed_final_exit_is_retried_without_another_notification() {
         live.exit_code = exit_code;
     }
     host.terminals.insert(id.into(), Arc::clone(&terminal));
-    host.closed.insert(id.into());
+    host.closed.insert(
+        id.into(),
+        Arc::new(Closing::new(HandedClose {
+            terminal: id.into(),
+            groups: vec![],
+            deadline_ms: 0,
+        })),
+    );
     let shared = Arc::new(Mutex::new(host));
     super::super::runtime::start_deadlines(&shared).unwrap();
 
@@ -228,7 +235,7 @@ fn a_failed_final_exit_is_retried_without_another_notification() {
     {
         let host = lock(&shared).unwrap();
         assert!(!host.terminals.contains_key(id), "released the closed PTY");
-        assert!(!host.closed.contains(id));
+        assert!(!host.closed.contains_key(id));
         assert!(!host.workspace.agent_sessions[0].current);
     }
     let (db, _) = Store::open(&root).unwrap();

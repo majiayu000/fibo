@@ -18,30 +18,68 @@ async function ids(): Promise<string[]> {
   return value;
 }
 
-export async function loadMachines(): Promise<Link[]> {
-  const out: Link[] = [];
-  for (const id of await ids()) {
-    const text = await store.get(entry(id));
-    if (!text) continue;
-    try {
-      out.push(parseLink(text));
-    } catch {
-      // A link this version cannot read is skipped, not deleted.
+// The index and its entries must be read and changed as one operation in this app.
+let pending: Promise<unknown> = Promise.resolve();
+function inOrder<T>(operation: () => Promise<T>): Promise<T> {
+  const current = pending.then(operation);
+  pending = current.catch(() => undefined);
+  return current;
+}
+
+export function loadMachines(): Promise<Link[]> {
+  return inOrder(async () => {
+    const out: Link[] = [];
+    for (const id of await ids()) {
+      const text = await store.get(entry(id));
+      if (!text) continue;
+      try {
+        out.push(parseLink(text));
+      } catch {
+        // A link this version cannot read is skipped, not deleted.
+      }
     }
-  }
-  return out;
+    return out;
+  });
 }
 
 /** Pairing the same machine again replaces its old link. */
-export async function saveMachine(link: Link): Promise<void> {
-  const id = machineId(link);
-  const all = await ids();
-  await store.set(entry(id), linkText(link));
-  if (!all.includes(id)) await store.set(INDEX, JSON.stringify([...all, id]));
+export function saveMachine(link: Link): Promise<void> {
+  return inOrder(async () => {
+    const id = machineId(link);
+    const all = await ids();
+    await store.set(entry(id), linkText(link));
+    if (all.includes(id)) return;
+    try {
+      await store.set(INDEX, JSON.stringify([...all, id]));
+    } catch (error) {
+      await store.del(entry(id)).catch(() => undefined);
+      throw error;
+    }
+  });
 }
 
-export async function forgetMachine(id: string): Promise<void> {
-  const all = await ids();
-  await store.del(entry(id));
-  await store.set(INDEX, JSON.stringify(all.filter((x) => x !== id)));
+/** Apply the relay list learned by a link only while that pairing is still saved. */
+export function saveMachineRelays(link: Link): Promise<boolean> {
+  return inOrder(async () => {
+    const id = machineId(link);
+    if (!(await ids()).includes(id)) return false;
+    const raw = await store.get(entry(id));
+    if (!raw) return false;
+    const saved = parseLink(raw);
+    if (saved.device !== link.device || saved.relay !== link.relay) return false;
+    if (JSON.stringify(saved.alts ?? []) !== JSON.stringify(link.alts ?? [])) {
+      await store.set(entry(id), linkText({ ...saved, alts: link.alts }));
+    }
+    return true;
+  });
+}
+
+export function forgetMachine(id: string): Promise<void> {
+  return inOrder(async () => {
+    const all = await ids();
+    await store.set(INDEX, JSON.stringify(all.filter((x) => x !== id)));
+    // The index controls what is restored. A cleanup failure cannot undo that removal
+    // or leave the live machine usable after the phone has logically forgotten it.
+    await store.del(entry(id)).catch(() => undefined);
+  });
 }

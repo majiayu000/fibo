@@ -71,8 +71,11 @@ fn outcome_edits_depend_on_what_their_sender_saw_not_the_revision() {
     w.revision += 100;
     w.edit(done(&seen)).unwrap();
     assert_eq!(w.agent_sessions[0].outcome, Outcome::Completed);
-    // Sent twice, it is what was asked already.
-    w.edit(done(&seen)).unwrap();
+    // A distinct request from the stale view must not gain the right to undo.
+    // Retransmission with the same request id is handled by the host's receipt.
+    assert!(w.edit(done(&seen)).unwrap_err().contains("刚被改过"));
+    let current = done(&w);
+    w.edit(current).unwrap();
     // Reopened, then the Agent starts another turn: the old look is refused.
     w.change_outcome("s", Outcome::Open, 0, "test").unwrap();
     let seen = w.clone();

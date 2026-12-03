@@ -31,7 +31,7 @@ impl Workbench {
                         div()
                             .text_size(px(T::FORM_TITLE))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(if self.tasks.editing_task.is_some() {
+                            .child(if form.original.is_some() {
                                 t!("编辑待办")
                             } else {
                                 t!("新建待办")

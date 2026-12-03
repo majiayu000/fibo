@@ -4,6 +4,8 @@
 import { Alert, Platform } from 'react-native';
 import { tr } from './i18n';
 import { type Card, getMachine, NOT_YET, refresh, write } from './remote/hub';
+import { type ControlTarget, controlRemote, writeAgentControl } from './remote/agentControl';
+import { type Outcome, type SessionOutcome, SNOOZE, outcomeUndo, sessionOutcome } from './remote/outcome';
 import { readSettings } from './store/settings';
 import { FULL_CONFIRM, type ModeKind, type ModeOption } from './ui/modes';
 import { type Ask, asksTwice } from './ui/parse';
@@ -32,12 +34,22 @@ async function answerOnce(machine: string, terminal: string, run: () => Promise<
   }
 }
 
+function answerFields(card: Card, ask: Ask) {
+  const { id, session, turn = '', approval } = card;
+  if (!session) throw new Error(tr('审批所属的对话已变，请重新打开审批'));
+  return {
+    terminal: id, session, turn, question: approval,
+    ...(ask.known ? { subject: ask.subject, detail: ask.detail } : {}),
+  };
+}
+
 /**
  * Allows the approval `card` shows. `ask` is what it asks about, for the second
  * confirmation; the machine refuses if the screen has moved on to another. `always` picks
  * the menu's "don't ask again" option, the one `ask.always` words: refused if it has changed.
  */
 export async function approve(machine: string, card: Card, ask: Ask, always = false): Promise<boolean> {
+  const shown = answerFields(card, ask);
   const done = await answerOnce(machine, card.id, async () => {
     if ((await readSettings()).confirmDanger && asksTwice(ask)) {
       const what = ask.known ? ask.subject : tr('电脑没读出它要做什么，打开终端看一眼更稳妥。');
@@ -45,12 +57,10 @@ export async function approve(machine: string, card: Card, ask: Ask, always = fa
       if (!sure) return false;
     }
     await write(machine, 'answer', {
-      terminal: card.id,
-      question: card.approval,
+      ...shown,
       allow: true,
-      ...(ask.known ? { subject: ask.subject } : {}),
       ...(always ? { always: true, always_label: ask.always } : {}),
-    });
+    }, { capability: 'approvalscope' });
     setTimeout(() => refresh(machine), 300);
     return true;
   });
@@ -59,9 +69,10 @@ export async function approve(machine: string, card: Card, ask: Ask, always = fa
 
 /** Refuses it, then sends feedback only after the original conversation leaves its menu. */
 export async function deny(machine: string, card: Card, ask: Ask, feedback?: string): Promise<boolean> {
-  const target = { id: card.id, session: card.session };
+  const shown = answerFields(card, ask);
+  const target = { id: shown.terminal, session: shown.session };
   return answerOnce(machine, card.id, async () => {
-    await write(machine, 'answer', { terminal: card.id, question: card.approval, allow: false, ...(ask.known ? { subject: ask.subject } : {}) });
+    await write(machine, 'answer', { ...shown, allow: false }, { capability: 'approvalscope' });
     setTimeout(() => refresh(machine), 300);
     if (!feedback) return true;
     // Keep the shared lock through the acknowledgement, menu exit, and feedback delivery.
@@ -107,11 +118,14 @@ export async function answerUpdate(machine: string, card: Card, update: boolean)
  * shows then. The one that stops asking goes through a second confirmation first, and
  * only then carries `allow_full`, without which the computer refuses it. False: the person said no.
  */
-export async function switchMode(machine: string, terminal: string, kind: ModeKind, option: ModeOption): Promise<boolean> {
+export async function switchMode(machine: string, terminal: string, target: ControlTarget, kind: ModeKind, option: ModeOption): Promise<boolean> {
+  if (!controlRemote(machine)) {
+    throw new Error(tr('手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本'));
+  }
   if (option.full) {
     if (!(await confirm(FULL_CONFIRM.title, FULL_CONFIRM.detail, FULL_CONFIRM.ok, true))) return false;
   }
-  await write(machine, 'setmode', { terminal, kind, choice: option.key, ...(option.full ? { allow_full: true } : {}) });
+  await writeAgentControl(machine, 'setmode', { terminal, ...target, kind, choice: option.key, ...(option.full ? { allow_full: true } : {}) });
   setTimeout(() => refresh(machine), 200);
   return true;
 }
@@ -121,21 +135,23 @@ export function sendToConversation(machine: string, card: Pick<Card, 'id' | 'ses
   return write(machine, 'send', { terminal: card.id, session: card.session ?? '', text, enter: true });
 }
 
-/** Settles a conversation: 已处理 is `done`, 稍后提醒 `deferred` (the machine brings it back in an hour), back to the inbox `open`. */
-export async function settle(machine: string, card: Card, outcome: 'done' | 'deferred' | 'abandoned' | 'open') {
-  if (!card.session) throw new Error(tr('这个终端里没有 Agent 对话'));
-  await write(machine, 'outcome', {
-    session: card.session,
-    outcome,
-    ...(card.turn && outcome !== 'open' ? { turn: card.turn } : {}),
-  });
-  setTimeout(() => refresh(machine), 200);
+/** Writes against the card shown by the phone and returns the outcome that undo restores. */
+export async function settle(machine: string, card: Card & { outcome_version?: string }, outcome: SessionOutcome) {
+  const fields = sessionOutcome(card, outcome);
+  try {
+    const receipt = await write(machine, 'outcome', fields);
+    const undo = outcomeUndo(fields.seen, receipt);
+    const after: Outcome | undefined = outcome === SNOOZE ? receipt.current : outcome;
+    return undo && after ? { ...undo, after } : null;
+  } finally {
+    setTimeout(() => refresh(machine), 200);
+  }
 }
 
 /** Shows an error the way the platform does. */
 export function oops(text: string) {
   if (Platform.OS === 'web') globalThis.alert?.(text);
-  else Alert.alert(text);
+  else Alert.alert('', text);
 }
 
 /** 先不管 a space on the computer, or take it back (`spacequiet`); the list then says so. */

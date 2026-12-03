@@ -2,19 +2,20 @@
 // line that opens each call it made; the approval or question it waits on; a composer card whose
 // send key turns into stop while the Agent runs.
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, Pressable, Text, View } from 'react-native';
 import { approve, deny, oops } from '@/actions';
+import { type ControlTarget, writeAgentControl } from '@/remote/agentControl';
 import { catchUp } from '@/remote/gap';
 import { mergeChat as merge, readChatPage } from '@/remote/chatHistory';
-import { refresh, remote, speaksV2, supports, useHub, write } from '@/remote/hub';
+import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, useHub, write } from '@/remote/hub';
 import { UNSURE } from '@/remote/named';
-import { useAsk } from '@/remote/useAsk';
+import { approvalScope, useAsk } from '@/remote/useAsk';
 import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
-import { type ChatDraft, chatDraft, keepChatDraft } from '@/store/chatDraft';
-import { drop, enqueue, retry, useOutbox } from '@/store/outbox';
-import { type Pending, updatePending, usePending } from '@/store/pending';
+import { chatDraftKey } from '@/store/chatDraft';
+import { type Unsent, enqueue, useOutbox } from '@/store/outbox';
+import { type Pending, addPending, pendingDisplayMatches, retireLogged, schedulePendingExpiry, updatePending, usePending } from '@/store/pending';
 import { rememberSent, useSentPictures } from '@/store/sentPictures';
 import { countUse } from '@/store/suggestionCounts';
 import { suggestionStats } from '@/store/suggestions';
@@ -34,39 +35,69 @@ import { Btn, Nav, Notice, Pill, mono } from '@/ui/kit';
 import { type Message, Mine, Theirs } from '@/ui/message';
 import { partialWords, readBackWords } from '@/ui/parse';
 import { WaitPanel } from '@/ui/waitpanel';
-import { sendBlocked, starting as startingView, stillBlocks, waitView } from '@/ui/waits';
+import { sendBlocked, starting as startingView, waitView } from '@/ui/waits';
 import { RunningWord, spaceName } from '@/ui/row';
 import { TerminalSheet } from '@/ui/sheets';
 import { hasEffort, type ModeKind } from '@/ui/modes';
 import { ModeSheet } from '@/ui/modesheet';
 import { agentName, statusColor } from '@/ui/status';
 import { TrustAsk } from '@/ui/trust';
+import { UnsentLine } from '@/ui/unsentLine';
 import { UpdateAsk } from '@/ui/update';
-import { picturesFor, sameWords, sendTarget, shownWords, wordsBeside } from '@/ui/sent';
+import { picturesFor, sendTarget, shownWords, wordsBeside } from '@/ui/sent';
 import { useTheme } from '@/ui/theme';
 import { useSettled } from '@/ui/useHold';
 import { lang, tr } from '@/i18n';
 
 const POLL_MS = 2000;
+type ControlSelection = { machine: string; terminal: string; target: ControlTarget };
 
 /** A message on its way, as its bubble shows it. */
 const pendingText = (p: Pending) => (p.pictures ? `${tr('[{n} 张图片]', { n: p.pictures })} ${p.text}`.trim() : p.text);
 
-type Line = { kind: 'msg'; m: Message } | { kind: 'pending'; p: Pending } | { kind: 'unsent'; id: string; text: string; error?: string } | { kind: 'live'; p: LiveProps };
+type Line = { kind: 'msg'; m: Message } | { kind: 'pending'; p: Pending; awaitingLog: boolean } | { kind: 'unsent'; item: Unsent } | { kind: 'live'; p: LiveProps };
 
 export default function Chat() {
-  const t = useTheme();
   const { machine, terminal } = useLocalSearchParams<{ machine: string; terminal: string }>();
   const { machines } = useHub();
   const m = machines.find((x) => x.id === machine);
+  const device = m?.link.device;
   const card = m?.cards.find((c) => c.id === terminal);
+  // A known shell or closed terminal has no conversation. Without a card while
+  // offline, the terminal's own last saved conversation can still be shown.
+  const cardSession = card || m?.status === 'online' ? card?.session ?? null : undefined;
+  return <ChatDetail key={JSON.stringify({ machine, terminal, device, cardSession })} {...{ machine, terminal, device, machines, m, card, cardSession }} />;
+}
+
+type ChatDetailProps = {
+  machine: string;
+  terminal: string;
+  device: string | undefined;
+  machines: Machine[];
+  m: Machine | undefined;
+  card: Card | undefined;
+  cardSession: string | null | undefined;
+};
+
+function ChatDetail({ machine, terminal, device, machines, m, card, cardSession }: ChatDetailProps) {
+  const t = useTheme();
   const online = m?.status === 'online';
   const tools = speaksV2(m);
   const unsentItems = useOutbox();
-  const outbox = useMemo(() => unsentItems.filter((u) => u.machine === machine && u.terminal === terminal), [unsentItems, machine, terminal]);
 
-  // Opened while the computer is away: the messages seen last time, until it answers.
-  const [cached] = useState(() => cachedChat<Message>(machine, terminal));
+  const [cached] = useState(() => {
+    if (cardSession === null) return null;
+    const saved = cachedChat<Message>(machine, terminal, device);
+    return cardSession === undefined || saved?.session === cardSession ? saved : null;
+  });
+  // A timer may fire before React commits the remount after a pairing change.
+  const readRemote = useCallback(
+    () => device && getMachine(machine)?.link.device === device ? remote(machine) : null,
+    [machine, device],
+  );
+  const saveChat = useCallback((session: string, messages: Message[]) => {
+    cacheChat(machine, terminal, session, messages, device);
+  }, [machine, terminal, device]);
   const [messages, setMessages] = useState<Message[]>(() => cached?.messages ?? []);
   const [session, setSession] = useState<string | null>(() => cached?.session ?? null);
   const [fromCache, setFromCache] = useState(!!cached);
@@ -81,35 +112,85 @@ export default function Chat() {
   const paging = useRef(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  // Kept per terminal, not in this screen: a deep link to another conversation reuses it.
-  const pending = usePending(machine, terminal);
-  const setPending = useCallback((change: (p: Pending[]) => Pending[]) => updatePending(machine, terminal, change), [machine, terminal]);
-  const keepDraft = useCallback((d: ChatDraft) => keepChatDraft(machine, terminal, d), [machine, terminal]);
+  const draftSession = sendTarget(session, online, card?.session);
+  const outbox = useMemo(
+    () => unsentItems.filter((u) => u.machine === machine && u.terminal === terminal && u.session === draftSession),
+    [unsentItems, machine, terminal, draftSession],
+  );
+  const pending = usePending(machine, terminal, draftSession);
+  const setPending = useCallback(
+    (change: (p: Pending[]) => Pending[]) => updatePending(machine, terminal, draftSession, change),
+    [machine, terminal, draftSession],
+  );
+  const displayedSession = session && card?.session === session && !fromCache ? session : null;
+  const displayedTurn = card?.turn ?? '';
+  const activeKey = chatDraftKey(machine, terminal, draftSession);
+  const noticeScope = useMemo(() => ({ key: activeKey }), [activeKey]);
+  const activeNotice = useRef<{ scope: typeof noticeScope; turnStamp: string } | null>(null);
+  useLayoutEffect(() => {
+    activeNotice.current = { scope: noticeScope, turnStamp: displayedSession ? displayedTurn : '' };
+    return () => { activeNotice.current = null; };
+  }, [noticeScope, displayedSession, displayedTurn]);
+  // A reply still settles the request for its original target. Only its notice follows this screen.
+  function showActionNotice(message: string, turn?: string) {
+    const current = activeNotice.current;
+    if (current?.scope === noticeScope && (turn === undefined || current.turnStamp === turn)) setError(message);
+  }
+
+  const scopedControls = supports(m, 'agentcontrol');
   // What asks you in another conversation: said here, or it waits until you go back home.
   const elsewhere = useMemo(() => asksElsewhereLine(asksElsewhere(machines, machine, terminal)), [machines, machine, terminal]);
   const [term, setTerm] = useState(false);
-  const [queuedOpen, setQueuedOpen] = useState(false);
+  const [queuedOpen, setQueuedOpen] = useState<ControlSelection | null>(null);
   // The box keeps its focus under the sheet, and Android hands it back when the sheet closes:
   // after 「立刻发送」 the keyboard came up on its own (real phone, 2026-11-11). Let go of it first.
   const openQueued = useCallback(() => {
+    if (!scopedControls || !displayedSession || !displayedTurn) return;
     Keyboard.dismiss();
-    setQueuedOpen(true);
-  }, []);
-  const [picking, setPicking] = useState<ModeKind | null>(null);
+    setQueuedOpen({ machine, terminal, target: { session: displayedSession, turn: displayedTurn } });
+  }, [scopedControls, displayedSession, displayedTurn, machine, terminal]);
+  const focused = useIsFocused();
+  const [picking, setPicking] = useState<(ControlSelection & { kind: ModeKind }) | null>(null);
+  const { turn: selectedTurn } = picking?.target ?? {};
+  const displayedMode = focused && picking?.machine === machine && picking.terminal === terminal
+    && picking.target.session === displayedSession && selectedTurn === displayedTurn ? picking : null;
+  const activeMode = useRef<typeof picking>(null);
+  useLayoutEffect(() => {
+    activeMode.current = displayedMode;
+    if (picking && !displayedMode) setPicking(null);
+    return () => { activeMode.current = null; };
+  }, [displayedMode, picking]);
+  function closeMode() {
+    if (!displayedMode || activeMode.current !== displayedMode) return;
+    // A reply can arrive before the dismissal renders.
+    activeMode.current = null;
+    setPicking(null);
+  }
+  function showModeError(message: string) {
+    if (displayedMode && activeMode.current === displayedMode) oops(message);
+  }
+  function openMode(kind: ModeKind) {
+    if (!displayedSession) return;
+    if (!scopedControls) {
+      setError(tr('手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本'));
+      return;
+    }
+    setPicking({ machine, terminal, kind, target: { session: displayedSession, turn: displayedTurn } });
+  }
   const generation = useRef<string | null>(null);
   const last = useRef(0);
-  /** The text a send was just held back for: sent again, it goes. */
-  const warned = useRef('');
-  // The guard's own line, so it goes once what it was about is over and nothing else's does.
-  const guarded = useRef('');
   last.current = messages.at(-1)?.seq ?? 0;
 
   // The newest page; again whenever the connection comes back, and when the terminal's
   // card names another conversation (a new one started in the same terminal).
   const shown = useRef<string | null>(null);
-  const cardSession = card?.session ?? null;
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   useEffect(() => {
-    const r = online ? remote(machine) : null;
+    const r = online ? readRemote() : null;
     // A shell without a session has nothing to fetch; do not inspect translated errors.
     if (!r || !cardSession) {
       setLoading(false);
@@ -118,9 +199,14 @@ export default function Chat() {
     let live = true;
     const extra = tools ? { tools: true } : {};
     const requestedGeneration = generation.current;
-    readChatPage<Message>(fields => r.request('chat', fields), { terminal, limit: 50, ...extra }, requestedGeneration)
+    // Catch-up belongs to the page this request installs.
+    let scope = { session: shown.current, generation: requestedGeneration };
+    const stillCurrent = () => live && shown.current === scope.session && generation.current === scope.generation;
+    readChatPage<Message>(
+      fields => r.request('chat', fields), { terminal, session: cardSession, limit: 50, ...extra }, requestedGeneration,
+    )
       .then(async (page) => {
-        if (!live || (shown.current === page.session && generation.current !== requestedGeneration)) return;
+        if (!live || page.session !== cardSession || (shown.current === page.session && generation.current !== requestedGeneration)) return;
         // What was kept from last time is replaced, never merged: the log may have moved on.
         const same = !showingCache.current && (shown.current === null || shown.current === page.session);
         showingCache.current = false;
@@ -128,7 +214,13 @@ export default function Chat() {
         const had = same && !page.reset ? last.current : 0;
         generation.current = page.generation;
         shown.current = page.session;
-        if (!same || page.reset) setReadAll(false);
+        scope = { session: page.session, generation: page.generation };
+        if (!same || page.reset) {
+          setReadAll(false);
+          setReadFailed('');
+          // Save the authoritative replacement before the screen can close or go offline again.
+          saveChat(page.session, page.messages);
+        }
         setSession(page.session);
         setMore(page.more);
         setPartial(!!page.partial);
@@ -137,38 +229,41 @@ export default function Chat() {
         setError('');
         // Back after a while: what came between the last one seen and this page.
         const gap = await catchUp<Message>(
-          (after, limit) => r.request('chat', { session: page.session, after, limit, ...extra }).then((p) => p.generation === page.generation ? p.messages : []),
+          async (after, limit) => {
+            if (!stillCurrent()) return [];
+            const p = await r.request('chat', { session: page.session, after, limit, ...extra });
+            return p.generation === page.generation ? p.messages : [];
+          },
           had,
           page.messages[0]?.seq,
           page.more,
         );
-        if (live && gap.length && shown.current === page.session && generation.current === page.generation) setMessages((have) => merge(have, gap));
+        if (gap.length && stillCurrent()) setMessages((have) => merge(have, gap));
       })
-      .catch((e) => live && setError(e.message))
+      .catch((e) => stillCurrent() && setError(e.message))
       .finally(() => live && setLoading(false));
     return () => {
       live = false;
     };
-  }, [online, machine, terminal, cardSession, tools]);
+  }, [online, readRemote, terminal, cardSession, tools, saveChat]);
 
   // Kept for next time the computer is away; a second after the last change, not on every one.
   useEffect(() => {
     if (!online || !session || fromCache || !messages.length) return;
-    const keep = setTimeout(() => cacheChat(machine, terminal, session, messages), 1000);
+    const keep = setTimeout(() => saveChat(session, messages), 1000);
     return () => clearTimeout(keep);
-  }, [online, session, fromCache, messages, machine, terminal]);
+  }, [online, session, fromCache, messages, saveChat]);
 
   // New messages: the Agent's words mid-turn raise no event, so ask every two seconds.
   // Only while this screen shows: a tool's page opened over it asks nothing, and the next tick
   // after coming back asks for whatever came meanwhile.
-  const focused = useIsFocused();
   useEffect(() => {
     if (!session || !online || !focused) return;
     let polling = false;
     let live = true;
     const timer = setInterval(async () => {
       if (polling) return;
-      const r = remote(machine);
+      const r = readRemote();
       if (!r) return;
       polling = true;
       const requestedGeneration = generation.current;
@@ -178,140 +273,179 @@ export default function Chat() {
         // Drop a late answer after another request reset the history or left this screen.
         if (!live || shown.current !== session || generation.current !== requestedGeneration) return;
         generation.current = page.generation;
-        if (page.reset) { setMore(page.more); setPartial(!!page.partial); setReadAll(false); }
+        if (page.reset) {
+          setMore(page.more);
+          setPartial(!!page.partial);
+          setReadAll(false);
+          setReadFailed('');
+          saveChat(page.session, page.messages);
+        }
         if (page.messages.length || page.reset) setMessages((have) => merge(have, page.messages, page.reset));
       } catch {
         // The next tick or the reconnect tries again.
       } finally { polling = false; }
     }, POLL_MS);
     return () => { live = false; clearInterval(timer); };
-  }, [session, online, machine, tools, focused]);
+  }, [session, online, readRemote, tools, focused, saveChat]);
 
   // A sent message shows until the log has it. Sent while the Agent works, it waits in the
   // Agent's own queue until the step at hand is done, which can take minutes: it stays as long
   // as the turn runs, and half a minute after.
   const working = online && card?.phase === 'working';
   const ranAt = useRef({ terminal: '', at: 0 });
-  if (ranAt.current.terminal !== `${machine}\n${terminal}`) ranAt.current = { terminal: `${machine}\n${terminal}`, at: 0 };
+  if (ranAt.current.terminal !== activeKey) ranAt.current = { terminal: activeKey, at: 0 };
   if (working) ranAt.current.at = Date.now() / 1000;
+  const history = generation.current;
   useEffect(() => {
-    setPending((p) =>
-      p.filter(
-        (x) =>
-          Date.now() / 1000 - Math.max(x.at, ranAt.current.at) < 30 &&
-          !messages.some((m) => m.role === 'user' && m.at >= x.at - 5 && sameWords(m.text, x.text, x.pictures)),
-      ),
-    );
-  }, [messages, working, setPending]);
+    setPending((p) => retireLogged(p, messages, history));
+  }, [messages, history, setPending]);
+  useEffect(() => schedulePendingExpiry(pending, working, ranAt.current.at, setPending),
+    [pending, working, setPending]);
 
   const canReadBack = partial && !more && !readAll && supports(m, 'backfill');
   // Scrolled to the top: the next page, or when the index ends, the next stretch of the log.
   const older = useCallback(async () => {
-    const r = remote(machine);
+    const r = readRemote();
     if (!r || !session || paging.current) return;
     if (!canReadBack && !(more && messages.length)) return;
+    const requestedGeneration = generation.current;
+    const stillCurrent = () => mounted.current && shown.current === session && generation.current === requestedGeneration;
+    if (!stillCurrent()) return;
+    const stalePage = Symbol('stale chat history');
     paging.current = true;
     const extra = tools ? { tools: true } : {};
-    const requestedGeneration = generation.current;
     try {
       if (canReadBack) {
         setReadingBack(true);
         setReadFailed('');
         // Each call reads for at most about a second; a stretch of the log may hold no message.
         let reply = await r.request('backfill', { session });
-        while (!reply.added && !reply.done && shown.current === session && generation.current === requestedGeneration) {
+        while (!reply.added && !reply.done && stillCurrent()) {
           reply = await r.request('backfill', { session });
         }
+        if (!stillCurrent()) return;
         if (reply.done) setReadAll(true);
       }
       const before = messages[0] ? { before: messages[0].seq } : { limit: 50 };
-      const page = await readChatPage<Message>(fields => r.request('chat', fields),
-        { session, ...before, ...extra }, requestedGeneration);
-      if (shown.current !== session || generation.current !== requestedGeneration) return;
+      const page = await readChatPage<Message>(fields => {
+        // A history reset can make readChatPage fetch again after the first response.
+        if (!stillCurrent()) throw stalePage;
+        return r.request('chat', fields);
+      }, { session, ...before, ...extra }, requestedGeneration);
+      if (!stillCurrent()) return;
       generation.current = page.generation;
-      if (page.reset) setReadAll(false);
+      if (page.reset) {
+        setReadAll(false);
+        setReadFailed('');
+        saveChat(page.session, page.messages);
+      }
       setMore(page.more);
       setPartial(!!page.partial);
       setMessages((have) => merge(have, page.messages, page.reset));
     } catch (e) {
-      setReadFailed((e as Error).message);
+      if (e !== stalePage && stillCurrent()) setReadFailed((e as Error).message);
     } finally {
       paging.current = false;
-      setReadingBack(false);
+      if (mounted.current) setReadingBack(false);
     }
-  }, [machine, session, more, messages, tools, canReadBack]);
+  }, [readRemote, session, more, messages, tools, canReadBack, saveChat]);
+
+  const approval = !!(online && card?.approval);
+  const waiting = online && card?.phase === 'waiting' && !card.approval ? card.waiting : null;
+  const starting = online && card?.phase === 'shell' && !!card.agent && !card.trust && !card.update;
+  const view = waitView(waiting) ?? (starting ? startingView() : null);
+  // Repeating the text confirms the menu that showed the warning.
+  const waitScope = useMemo(
+    () => ({ chat: noticeScope, cardSession, turn: displayedTurn, approval, waiting, starting }),
+    [noticeScope, cardSession, displayedTurn, approval, waiting, starting],
+  );
+  const guarded = useRef<{ scope: typeof waitScope; text: string | null; notice: string } | null>(null);
+  useEffect(() => {
+    const before = guarded.current;
+    if (!before || before.scope === waitScope) return;
+    guarded.current = null;
+    setError((message) => (message === before.notice ? '' : message));
+  }, [waitScope]);
 
   /**
    * Sends `text`; while the computer is away it waits in the outbox instead. Pictures go to the
    * computer first, which then pastes each before the words; they need it online.
    */
   async function send(text: string, pictures: Picture[] = [], how?: How): Promise<boolean> {
-    const blocked = online && card?.approval
+    const previous = guarded.current;
+    const again = previous?.scope === waitScope && previous.text === text;
+    const blocked = approval
       ? tr('它在等你批准，先允许或拒绝，再发送消息')
-      : sendBlocked(view, waiting, warned.current === text);
-    warned.current = blocked ? text : '';
+      : sendBlocked(view, waiting, again);
     if (blocked) {
-      guarded.current = blocked;
-      setError(blocked);
+      guarded.current = { scope: waitScope, text, notice: blocked };
+      showActionNotice(blocked);
       return false;
     }
-    const to = sendTarget(session, online, card?.session);
-    if (!to) {
-      setError(tr('尚未识别对话，暂时不能发送'));
+    if (previous?.scope === waitScope) previous.text = null;
+    const to = draftSession;
+    if (!to || !device) {
+      showActionNotice(tr('尚未识别对话，暂时不能发送'));
       return false;
     }
     if (!online && pictures.length) {
-      setError(tr('电脑没连上，图片要连上后才能发'));
+      showActionNotice(tr('电脑没连上，图片要连上后才能发'));
       return false;
     }
     if (!online) {
       // Queued only once it is saved; otherwise the words stay in the box.
       try {
-        await enqueue({ machine, terminal, session: to, text });
-        setError('');
+        await enqueue({ machine, terminal, session: to, text, device });
+        showActionNotice('');
         return true;
       } catch {
-        setError(tr('未能保存待发送消息，文字还留在输入框里，请重试'));
+        showActionNotice(tr('未能保存待发送消息，草稿已保留，请重试'));
         return false;
       }
     }
-    setPending((p) => [...p, { text, at: Date.now() / 1000, queued: working, pictures: pictures.length, how }]);
+    const sending = addPending(machine, terminal, to, {
+      text, at: Date.now() / 1000, queued: working, pictures: pictures.length, how,
+      after: last.current, generation: generation.current,
+    });
     try {
       const images: string[] = [];
       for (const p of pictures) images.push((await write(machine, 'image', { terminal, data: p.base64 })).path);
       // A line separate from the pictures: each CLI shows them as [Image #1] right before it.
       const words = images.length && text ? ` ${text}` : text;
-      await write(machine, 'send', { terminal, session, text: words, enter: true, ...(images.length ? { images } : {}), ...(how ? { how } : {}) });
-      rememberSent(machine, terminal, text, pictures);
-      setError('');
+      await write(machine, 'send', { terminal, session: to, text: words, enter: true, ...(images.length ? { images } : {}), ...(how ? { how } : {}) });
+      rememberSent(machine, terminal, to, images, pictures);
+      showActionNotice('');
       return true;
     } catch (e) {
-      setPending((p) => p.filter((x) => x.text !== text));
+      setPending((p) => p.filter((x) => x.id !== sending));
       const why = (e as Error).message;
-      setError(why === tr(UNSURE) ? why : tr('没发出去：{why}', { why }));
+      showActionNotice(why === tr(UNSURE) ? why : tr('没发出去：{why}', { why }));
       return false;
     }
   }
 
   // Queued messages go to the Agent now, not after the step at hand: its queue goes as one.
   async function sendNow() {
-    setQueuedOpen(false);
+    if (!queuedOpen || queuedOpen.machine !== machine || queuedOpen.terminal !== terminal || queuedOpen.target.session !== draftSession) return;
+    const { turn: requestedTurn } = queuedOpen.target;
+    const queued = new Set(pending.filter((p) => p.how === 'queue'));
+    setQueuedOpen(null);
     try {
-      await write(machine, 'sendnow', { terminal });
-      setPending((p) => p.map((x) => (x.how === 'queue' ? { ...x, now: true } : x)));
-      setError('');
+      await writeAgentControl(machine, 'sendnow', { terminal, ...queuedOpen.target });
+      setPending((p) => p.map((x) => (queued.has(x) ? { ...x, now: true } : x)));
+      showActionNotice('', requestedTurn);
     } catch (e) {
-      setError(tr('没立刻发出去：{why}', { why: (e as Error).message }));
+      showActionNotice(tr('没立刻发出去：{why}', { why: (e as Error).message }), requestedTurn);
     }
   }
 
   async function act(op: string, fields: Record<string, unknown>) {
     try {
       await write(machine, op, { terminal, ...fields });
-      setError('');
+      showActionNotice('');
       setTimeout(() => refresh(machine), 300);
     } catch (e) {
-      setError((e as Error).message);
+      showActionNotice((e as Error).message);
     }
   }
 
@@ -320,37 +454,31 @@ export default function Chat() {
   }
 
   async function stop() {
+    if (!displayedSession || !displayedTurn) return;
+    if (!scopedControls) {
+      showActionNotice(tr('手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本'));
+      return;
+    }
     try {
-      const done = await write(machine, 'stop', { terminal });
-      setError(done?.closed_background ? tr('这一轮中断了。它后台没结束的命令也一起关了。') : '');
+      const done = await writeAgentControl(machine, 'stop', { terminal, session: displayedSession, turn: displayedTurn });
+      showActionNotice(done?.closed_background ? tr('这一轮中断了。它后台没结束的命令也一起关了。') : '', displayedTurn);
       setTimeout(() => refresh(machine), 300);
     } catch (e) {
-      setError((e as Error).message);
+      showActionNotice((e as Error).message, displayedTurn);
     }
   }
 
   const ask = useAsk(machine, card, online);
   const [askLines, setAskLines] = useState<number | null>(null);
-  const answerButtons = rowAnswers(ask, askLines, supports(m, 'answer'));
-  const settled = useSettled(`${ask.subject}|${ask.note}|${answerButtons.join()}`);
-  const waiting = online && card?.phase === 'waiting' && !card.approval ? card.waiting : null;
-  const starting = online && card?.phase === 'shell' && !!card.agent && !card.trust && !card.update;
-  const view = waitView(waiting) ?? (starting ? startingView() : null);
-  const blocks = stillBlocks(!!(online && card?.approval), view, waiting);
-  useEffect(() => {
-    if (blocks || !guarded.current) return;
-    const said = guarded.current;
-    guarded.current = '';
-    warned.current = '';
-    setError((e) => (e === said ? '' : e));
-  }, [blocks]);
+  const answerButtons = rowAnswers(ask, askLines, !!card?.session && supports(m, 'approvalscope'));
+  const settled = useSettled(JSON.stringify([...approvalScope(card), ask.subject, ask.note, ask.detail, answerButtons]));
   const agent = agentName(card);
   const running = online && card?.phase === 'working';
-  const canSendNow = !!running && supports(m, 'sendnow') && sendsNow(card?.controls);
+  const canSendNow = !!running && !!displayedSession && !!displayedTurn && scopedControls && supports(m, 'sendnow') && sendsNow(card?.controls);
   // Only Claude offers one, only between turns with nothing else being asked. The card names
   // the turn, so this does not wait on the messages of a conversation still being read.
   const turnEnded = online && card?.controls?.suggestion && card.phase === 'idle' && !card.trust && supports(m, 'suggestion');
-  const suggestion = useSuggestion(machine, terminal, card?.session ?? null, turnEnded ? (card.turn ?? null) : null);
+  const suggestion = useSuggestion(machine, terminal, card?.session ?? null, turnEnded ? (displayedTurn || null) : null);
   const toDiff = useCallback(() => router.push({ pathname: '/diff', params: { machine, terminal } }), [machine, terminal]);
   const toFile = useCallback((path: string) => router.push({ pathname: '/file', params: { machine, terminal, path } }), [machine, terminal]);
   const toTools = useCallback(
@@ -392,45 +520,42 @@ export default function Chat() {
 
   // Inverted list: index 0 sits at the bottom.
   const rows: Line[] = useMemo(
-    () => [
-      ...outbox.map((u) => ({ kind: 'unsent' as const, id: u.id, text: u.text, error: u.error })).reverse(),
-      ...pending.map((p) => ({ kind: 'pending' as const, p })).reverse(),
-      ...(live ? [{ kind: 'live' as const, p: live }] : []),
-      ...[...messages].reverse().map((m) => ({ kind: 'msg' as const, m })),
-    ],
-    [messages, pending, outbox, live],
+    () => {
+      const matched = pendingDisplayMatches(pending, messages, history);
+      return [
+        ...outbox.map((item) => ({ kind: 'unsent' as const, item })).reverse(),
+        ...pending.map((p) => ({ kind: 'pending' as const, p, awaitingLog: matched.has(p.id) })).reverse(),
+        ...(live ? [{ kind: 'live' as const, p: live }] : []),
+        ...[...messages].reverse().map((m) => ({ kind: 'msg' as const, m })),
+      ];
+    },
+    [messages, pending, outbox, live, history],
   );
 
   // The hub's heartbeat redraws this screen; a row redraws only when its own message changes.
   const renderItem = useCallback(
-    ({ item: l }: { item: Line }) =>
-      l.kind === 'live' ? (
+    ({ item: l }: { item: Line }) => {
+      if (l.kind === 'pending') {
+        const text = l.awaitingLog ? tr('等待会话记录确认…') : pendingText(l.p);
+        return l.p.how === 'queue' && !l.p.now && canSendNow ? (
+          <Mine text={text} note={tr(QUEUED_TAP)} tone="queued" onPress={openQueued} />
+        ) : (
+          <Mine text={text} note={l.p.now ? tr(SENT_NOW) : l.p.how ? tr(HOW_NOTE[l.p.how]) : l.p.queued ? tr(whileBusy(card?.controls).note) : tr('发送中…')} tone="pending" />
+        );
+      }
+      return l.kind === 'live' ? (
         <LiveWork {...l.p} />
       ) : l.kind === 'msg' ? (
         l.m.role === 'user' ? (
-          <UserLine m={l.m} files={picturesFor(sentPictures, machine, terminal, l.m.text, l.m.at)} />
+          <UserLine m={l.m} files={picturesFor(sentPictures, machine, terminal, session, l.m.text)} />
         ) : (
           <Theirs m={l.m} agent={agent} onTools={toTools} onFile={toFile} />
         )
-      ) : l.kind === 'pending' ? (
-        l.p.how === 'queue' && !l.p.now && canSendNow ? (
-          <Mine text={pendingText(l.p)} note={tr(QUEUED_TAP)} tone="queued" onPress={openQueued} />
-        ) : (
-          <Mine text={pendingText(l.p)} note={l.p.now ? tr(SENT_NOW) : l.p.how ? tr(HOW_NOTE[l.p.how]) : l.p.queued ? tr(whileBusy(card?.controls).note) : tr('发送中…')} tone="pending" />
-        )
       ) : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={l.text}
-          accessibilityHint={l.error ? tr('点一下重发，按住删除') : tr('重连后发送（按住删除）')}
-          onPress={() => l.error && retry(l.id).catch(() => oops(tr('未能保存重试状态，请重试')))}
-          onLongPress={() => drop(l.id).catch(() => oops(tr('未能删除待发送消息，请重试')))}
-        >
-          {/* What a tap does first: a long reason after it must not push it out of sight (11-16 walk). */}
-          <Mine text={l.text} note={l.error ? tr('没发出去（点一下重发，按住删除）：{why}', { why: l.error }) : tr('重连后发送（按住删除）')} tone={l.error ? 'error' : 'pending'} />
-        </Pressable>
-      ),
-    [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal],
+        <UnsentLine item={l.item} device={device} />
+      );
+    },
+    [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal, session, device],
   );
 
   return (
@@ -488,7 +613,7 @@ export default function Chat() {
         <FlatList
           inverted
           data={rows}
-          keyExtractor={(l) => (l.kind === 'live' ? 'live' : l.kind === 'msg' ? `m${l.m.seq}` : l.kind === 'pending' ? `p${l.p.at}${l.p.text}` : `u${l.id}`)}
+          keyExtractor={(l) => (l.kind === 'live' ? 'live' : l.kind === 'msg' ? `m${l.m.seq}` : l.kind === 'pending' ? `p${l.p.id}` : `u${l.item.id}`)}
           renderItem={renderItem}
           initialNumToRender={8}
           maxToRenderPerBatch={6}
@@ -557,43 +682,44 @@ export default function Chat() {
       ) : (
         <Composer
           // Its own box per conversation: a link to another one must not bring these words along.
-          key={`${machine}\n${terminal}`}
-          kept={chatDraft(machine, terminal)}
-          onKeep={keepDraft}
+          key={activeKey}
+          draftTarget={{ machine, terminal, session: draftSession }}
           agent={agent}
           model={card?.model}
           permission={card?.permission}
           permissionFull={card?.permission_full}
           running={!!running}
           controls={card?.controls}
-          canStop={supports(m, 'stop')}
+          canStop={!!displayedSession && !!displayedTurn && supports(m, 'stop')}
           offline={!online}
           suggestion={suggestion}
           onSend={send}
           canAttach={supports(m, 'image')}
           onTranscribe={online && supports(m, 'transcribe') ? (audio) => write(machine, 'transcribe', { audio, lang: lang() }).then((r) => String(r?.text ?? '')) : undefined}
           canSteer={supports(m, 'steer') && steerable(card?.controls)}
-          onError={setError}
+          onError={showActionNotice}
           onStop={() => stop()}
           onUseSuggestion={() => suggestionStats.set(countUse)}
-          onModel={supports(m, 'setmode') ? () => setPicking('model') : undefined}
-          onPermission={supports(m, 'setmode') ? () => setPicking('permission') : undefined}
+          onModel={!!displayedSession && supports(m, 'setmode') ? () => openMode('model') : undefined}
+          onPermission={!!displayedSession && supports(m, 'setmode') ? () => openMode('permission') : undefined}
         />
       )}
-      {queuedOpen && (
+      {queuedOpen?.machine === machine && queuedOpen.terminal === terminal && queuedOpen.target.session === draftSession && (
         <QueuedSheet
           texts={pending.filter((p) => p.how === 'queue' && !p.now).map(pendingText)}
           onSendNow={sendNow}
-          onClose={() => setQueuedOpen(false)}
+          onClose={() => setQueuedOpen(null)}
         />
       )}
       <TerminalSheet visible={term} machine={machine} terminal={terminal} onClose={() => setTerm(false)} />
-      {!!picking && <ModeSheet
+      {displayedMode && <ModeSheet
           machine={machine}
           terminal={terminal}
-          kind={picking}
-          effort={picking === 'model' && supports(m, 'effort') && hasEffort(card?.controls)}
-          onClose={() => setPicking(null)}
+          target={displayedMode.target}
+          kind={displayedMode.kind}
+          effort={displayedMode.kind === 'model' && supports(m, 'effort') && hasEffort(card?.controls)}
+          onClose={closeMode}
+          onError={showModeError}
         />}
     </KeyboardSafe>
   );

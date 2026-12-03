@@ -142,6 +142,8 @@
 "无法读取进程目录，未检查工作区" = "Could not read process directories. Worktrees were not checked."
 "另一个工作区正在清理" = "Another worktree is being cleaned up."
 "结束终端" = "End terminal"
+"原终端未连接，无法确认停止" = "The original terminal is disconnected, so its stop could not be confirmed."
+"画面已关闭，终端停止还未完成：{e}" = "The pane closed, but stopping its terminal is still pending: {e}"
 "无窗格终端已退出或已放入窗格" = "The unplaced terminal exited or now has a pane."
 "没有窗格的终端 {count} 个 {arrow}" = "{count} terminals without panes {arrow}"
 "内存 {mem} · 启动于 {started}" = "Memory {mem} · Started {started}"
@@ -271,3 +273,5 @@
 "退出" = "Quit"
 "Fibo 没能打开工作台" = "Fibo couldn't open its workbench"
 "后台日志：{path}" = "Background service log: {path}"
+
+"工作区保存失败" = "Workspace could not be saved"

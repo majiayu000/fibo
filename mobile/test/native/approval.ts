@@ -6,7 +6,7 @@ import { setLanguage } from '../../src/i18n';
 setLanguage('zh');
 mock.module('react-native', () => rn());
 mock.module('../../src/store/settings', () => ({ readSettings:async()=>({ confirmDanger:false }) }));
-let sent: {op:string; fields:any}[] = [];
+let sent: {op:string; fields:any; capability?: string}[] = [];
 let answer: (() => Promise<void>) | null = null;
 let send: (() => Promise<void>) | null = null;
 let refreshes = 0;
@@ -15,8 +15,14 @@ let changed = false;
 const card = {id:'t',session:'s',approval:'approve?'} as Card;
 mock.module('../../src/remote/hub', () => ({
   NOT_YET:'old',
-  write: async (_machine:string, op:string, fields:any) => { sent.push({op,fields}); if(op==='answer') await answer?.(); if(op==='send') await send?.(); },
+  write: async (_machine:string, op:string, fields:any, options?: { capability?: string }) => {
+    sent.push({op, fields, capability: options?.capability});
+    if(op==='answer') await answer?.();
+    if(op==='send') await send?.();
+  },
   refresh: async () => { refreshes++; },
+  supports: () => false,
+  remote: () => null,
   getMachine: () => ({status:'online',cards:[{...card,session:changed?'different':'s',approval:refreshes>=clearAfter?'':card.approval}]}),
 }));
 const {approve,deny} = await import('../../src/actions');
@@ -30,8 +36,24 @@ test('a concurrent allow blocks denial and sends no explanation', async()=>{
   await new Promise(r=>setTimeout(r,0));
   expect(await deny('m',card,ask,'do not run')).toBe(false);
   expect(sent.map(x=>x.op)).toEqual(['answer']);
-  expect(sent[0].fields.allow).toBe(true);
+  expect(sent[0]).toEqual({
+    op: 'answer', capability: 'approvalscope',
+    fields: { terminal: 't', session: 's', turn: '', question: 'approve?', allow: true },
+  });
   release(); await allowing;
+});
+test('an approval passes the displayed conversation, turn and details', async()=>{
+  const shown = askFrom({ subject: 'notes.txt', detail: 'new note', always: 'remember choice' }, 'approve?');
+  expect(await approve('m', { ...card, turn: 'round-2' }, shown, true)).toBe(true);
+  expect(sent[0]).toEqual({
+    op: 'answer', capability: 'approvalscope',
+    fields: {
+      terminal: 't', session: 's', turn: 'round-2', question: 'approve?', allow: true,
+      subject: 'notes.txt', detail: 'new note', always: true, always_label: 'remember choice',
+    },
+  });
+  await expect(deny('m', { ...card, session: undefined }, shown)).rejects.toThrow('审批所属');
+  expect(sent).toHaveLength(1);
 });
 test('failed denial sends no explanation', async()=>{
   answer=async()=>{throw new Error('refused');};

@@ -70,6 +70,20 @@ fn cards_say_branch_time_doing_model_and_permission_for_a_running_turn() {
         card(&mut r, "work")["status"] == "running"
     });
     let c = card(&mut r, "work");
+    assert!(c.get("outcome_seen").is_none());
+    assert!(c.get("outcome_version").is_none());
+    for role in [Some("answer"), None] {
+        let mut client = Remote::open(&h, role, &[]);
+        let cards = client.ok(json!({ "op": "cards" }));
+        let card = cards["changed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "work")
+            .unwrap();
+        assert_eq!(card.get("outcome_seen").is_some(), role.is_none());
+        assert_eq!(card.get("outcome_version").is_some(), role.is_none());
+    }
     assert_eq!(c["branch"], "feat/linked", "a linked work tree: {c}");
     assert_eq!(c["running_since"], began, "{c}");
     assert_eq!(c["doing"], "运行 cargo build -p app", "{c}");
@@ -325,6 +339,81 @@ fn addspace_makes_one_space_for_a_folder_for_the_full_role_only() {
     assert!(!answer.ops().contains(&"addspace".into()));
     let e = answer.error(json!({ "op": "addspace", "path": path, "request": "a4" }));
     assert!(e.contains("不能 addspace"), "{e}");
+}
+
+#[test]
+fn addspace_replay_returns_the_same_space_after_the_desktop_moves_it() {
+    let h = Host::start();
+    let first = scratch(&h, "before");
+    let moved = scratch(&h, "after");
+    let mut phone = Remote::open(&h, None, &[]);
+    let add = json!({ "op": "addspace", "path": first, "request": "lost-reply" });
+    let original = phone.ok(add.clone());
+    let id = original["id"].as_str().unwrap().to_owned();
+    let matched = json!({ "op": "addspace", "path": first, "request": "matched-existing" });
+    assert_eq!(phone.ok(matched.clone()), original);
+    h.call(Request::Edit {
+        request: None,
+        edit: Edit::UpdateSpace(Space {
+            id: id.clone(),
+            cwd: moved.to_string_lossy().into_owned(),
+            name: "Renamed".into(),
+        }),
+    })
+    .unwrap();
+    drop(phone);
+    let mut phone = Remote::open(&h, None, &[]);
+    fs::remove_dir(&first).unwrap();
+    for request in [&add, &matched] {
+        assert_eq!(
+            phone.ok(request.clone()),
+            json!({ "id": id, "name": "Renamed", "cwd": moved }),
+            "replay must name the original space, using its current directory"
+        );
+    }
+    fs::create_dir(&first).unwrap();
+    let mut other = Remote::open(&h, None, &[]);
+    let replacement =
+        other.ok(json!({ "op": "addspace", "path": first, "request": "new-request" }));
+    assert_ne!(replacement["id"], id);
+    assert_eq!(phone.ok(add.clone())["id"], id, "still the original space");
+    h.call(Request::Edit {
+        request: None,
+        edit: Edit::RemoveSpace { id: id.clone() },
+    })
+    .unwrap();
+    for request in [add, matched] {
+        assert!(phone.error(request).contains("空间不存在"));
+    }
+    assert!(h.workspace().spaces.iter().all(|s| s.id != id));
+}
+
+#[test]
+fn addspace_replay_without_a_target_from_an_older_host_is_refused() {
+    let h = Host::start();
+    let folder = scratch(&h, "legacy-space");
+    h.call(Request::Edit {
+        request: Some(RequestId {
+            client: "remote:phone-1".into(),
+            id: "old".into(),
+        }),
+        edit: Edit::AddSpace(Space {
+            id: "old-space".into(),
+            name: "Legacy space".into(),
+            cwd: folder.to_string_lossy().into_owned(),
+        }),
+    })
+    .unwrap();
+    let before = h.workspace().spaces;
+    let mut phone = Remote::open(&h, None, &[]);
+    assert!(phone
+        .error(json!({ "op": "addspace", "path": folder, "request": "old" }))
+        .contains("空间不存在"));
+    assert_eq!(h.workspace().spaces, before);
+    assert_eq!(
+        phone.ok(json!({ "op": "addspace", "path": folder, "request": "new" }))["id"],
+        "old-space"
+    );
 }
 
 /// The phone names the space: the tab goes there even when the folder is outside it (it used

@@ -48,6 +48,8 @@ pub(super) struct Search {
     pub(super) matches: Vec<fibo_core::terminal::SearchMatch>,
     /// The query `matches` came from; Enter on an edited query searches again.
     pub(super) searched: Option<String>,
+    /// A restored search and a manual search can submit the same text.
+    pub(super) request_sequence: u64,
     pub(super) _events: Option<gpui::Subscription>,
     /// The match the view moved to; ↑/↓ and Enter step through them.
     pub(super) current_match: Option<usize>,

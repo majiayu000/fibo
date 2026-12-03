@@ -93,6 +93,8 @@ printf '\033]7501;state=working:app=deploy:progress=30\033\\'
 
 在 Fibo 终端里，Agent 可以用 `fibo` 命令读别的终端、给别的 Agent 发话。`fibo run` 派另一个 Agent 去做一件事；它每结束一轮，结果会以 `<fibo from=…>` 自动回到派活那一方的输入框，谁都不用轮询。
 
+自动回报只发往原父终端里的原会话，两者在宿主热接管后仍在时，待发报告可以继续投递。冷重启后恢复对话会打开新终端，已写入日志的答复可在子会话历史里查看。
+
 ```sh
 fibo list
 fibo run codex "审一下这个分支的改动，只列真正的 bug"

@@ -1,8 +1,8 @@
 // Picking the directory a new task runs in: browse the computer's folders level by
 // level, search them by name, type a full path, or make a new folder. Folders only; the
 // computer gives this to full-control phones alone.
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { oops } from '@/actions';
 import { tr } from '@/i18n';
@@ -72,6 +72,13 @@ export default function Dirs() {
   // Counting changes in a big tree can take the machine about three seconds.
   const [busy, setBusy] = useState(false);
   const typedPath = /^[~/]/.test(query.trim());
+  const visit = useRef<{ machine: string; at?: string } | null>(null);
+  // A folder may be created after this picker has been left. Only its own visit
+  // can select that folder in the new-session draft and navigate back.
+  useFocusEffect(useCallback(() => {
+    visit.current = { machine, at };
+    return () => { visit.current = null; };
+  }, [machine, at]));
 
   useEffect(() => {
     const r = online && can ? remote(machine) : null;
@@ -140,13 +147,15 @@ export default function Dirs() {
   }
 
   async function mkdir(name: string) {
+    const active = visit.current;
+    if (!active) return;
     const base = list?.path ?? '';
     const target = name.startsWith('/') || name.startsWith('~') ? name : `${base.replace(/\/$/, '')}/${name}`;
     try {
-      const ok = await write(machine, 'mkdir', { path: target });
-      choose(ok?.path ?? target);
+      const ok = await write(active.machine, 'mkdir', { path: target });
+      if (visit.current === active) choose(ok?.path ?? target);
     } catch (e) {
-      oops((e as Error).message);
+      if (visit.current === active) oops((e as Error).message);
     }
   }
 

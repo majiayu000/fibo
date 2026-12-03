@@ -3,8 +3,8 @@
 // holds its effort, as the CLI's own /model does.
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { oops, switchMode } from '../actions';
-import { remote } from '../remote/hub';
+import { switchMode } from '../actions';
+import { type ControlTarget, controlRemote } from '../remote/agentControl';
 import { EffortRow } from './effortrow';
 import { Frame } from './sheets';
 import { kindName, type ModeKind, type ModeOption, type ModeOptions } from './modes';
@@ -15,16 +15,20 @@ import { tr } from '../i18n';
 export function ModeSheet({
   machine,
   terminal,
+  target,
   kind,
   effort,
   onClose,
+  onError,
 }: {
   machine: string;
   terminal: string;
+  target: ControlTarget;
   kind: ModeKind;
   /** Show its effort under the models: the computer and the CLI can change it. */
   effort?: boolean;
   onClose: () => void;
+  onError: (message: string) => void;
 }) {
   const t = useTheme();
   const [got, setGot] = useState<ModeOptions | null>(null);
@@ -32,26 +36,26 @@ export function ModeSheet({
   const [busy, setBusy] = useState('');
   useEffect(() => {
     let live = true;
-    const r = remote(machine);
+    const r = controlRemote(machine);
     if (!r) {
       setError(tr('电脑没连上'));
       return;
     }
-    r.request('modes', { terminal, kind })
+    r.request('modes', { terminal, ...target, kind })
       .then((x) => live && setGot(x))
       .catch((e) => live && setError((e as Error).message));
     return () => {
       live = false;
     };
-  }, [machine, terminal, kind]);
+  }, [machine, terminal, target, kind]);
   async function pick(o: ModeOption) {
     if (busy || o.current) return;
     setBusy(o.key);
     try {
-      if (await switchMode(machine, terminal, kind, o)) onClose();
+      if (await switchMode(machine, terminal, target, kind, o)) onClose();
     } catch (e) {
       // What it really is goes with the refusal; the tag keeps saying what the computer says.
-      oops((e as Error).message);
+      onError((e as Error).message);
     } finally {
       setBusy('');
     }
@@ -90,7 +94,7 @@ export function ModeSheet({
           </Pressable>
         ))}
       </ScrollView>
-      {effort && <EffortRow machine={machine} terminal={terminal} start={!!got || !!error} />}
+      {effort && <EffortRow machine={machine} terminal={terminal} target={target} start={!!got || !!error} onError={onError} />}
       {!!got?.note && <Text style={{ color: t.dim, fontSize: 13, lineHeight: 18 }}>{got.note}</Text>}
     </Frame>
   );

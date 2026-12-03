@@ -55,7 +55,7 @@ test('a failed save does not claim the new value and a later save can retry', as
   expect(p.get().n).toBe(6);
 });
 
-test('a broken machine index prevents both pairing and forgetting before any mutation', () => {
+test('machine storage rejects a broken index and serializes pairing and forgetting', () => {
   // hub.test.ts mocks machines for the whole Bun process; ask the real store in a fresh one.
   const output = join(tmpdir(), `fibo-machines-${crypto.randomUUID()}.json`);
   try {
@@ -64,8 +64,29 @@ test('a broken machine index prevents both pairing and forgetting before any mut
     });
     expect(JSON.parse(readFileSync(output, 'utf8'))).toEqual({
       saveRejected: true, forgetRejected: true, writes: 0, deletes: 0, index: '{broken', machine: 'kept',
+      paired: ['stored', 'other'], afterForget: [['other', 'Updated'], ['third', 'Third']], freshDevice: 'new-phone',
+      learned: ['wss://second.test'], afterLateHello: ['third'], finalIndex: ['third'],
+      rejectedForget: true, stillPaired: true, rejectedPair: true, cleaned: true, removedDespiteCleanupError: true,
     });
   } finally {
     rmSync(output, { force: true });
   }
+});
+
+
+test('a newer connection reconciles a delayed relay save for the same pairing', () => {
+  execFileSync(process.execPath, [new URL('./native/hub-storage.ts', import.meta.url).pathname], {
+    encoding: 'utf8',
+    stdio: 'pipe',
+    timeout: 5000,
+  });
+});
+
+
+test('a cold start restores a card file only for the pairing that saved it', () => {
+  execFileSync(process.execPath, [new URL('./native/hub-storage.ts', import.meta.url).pathname, 'snapshot'], {
+    encoding: 'utf8',
+    stdio: 'pipe',
+    timeout: 5000,
+  });
 });

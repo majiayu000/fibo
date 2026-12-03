@@ -1,7 +1,7 @@
 //! `ask`: what a screen asks of its user, read here so a phone never parses a terminal.
 use super::{named, ok_reply, text};
 use fibo_core::protocol::*;
-use fibo_host::{screen_ask, screen_rules};
+use fibo_host::screen_ask;
 use fibo_remote::protocol as rp;
 use serde_json::{json, Value};
 use std::io;
@@ -43,50 +43,76 @@ fn read_ask(socket: &Path, terminal: &str) -> io::Result<rp::Ask> {
         }
     }
     let tail = screen(socket, terminal)?;
-    // The same reading that made the card's `approval`: a question scrolled up is none.
-    let seen = screen_rules::explain(screen_rules::default_rules(), &tail);
-    let question = (seen.approval())
-        .ok_or_else(|| io::Error::other(t!("画面上现在没有审批")))?
-        .to_owned();
-    let a = screen_ask::approval_ask(&tail).unwrap_or_default();
-    Ok(rp::Ask {
-        question,
-        kind: a.kind,
-        subject: a.subject,
-        note: a.note,
-        detail: a.detail,
-        truncated: a.truncated,
-        always: seen
-            .always_option()
-            .map(|o| screen_ask::always_words(&o.text)),
-    })
+    screen_ask::approval_details(&tail)
 }
 
-pub(super) fn ask(socket: &Path, terminal: &str) -> io::Result<Value> {
-    Ok(json!(read_ask(socket, terminal)?))
+pub(super) fn ask(socket: &Path, terminal: &str, request: &Value) -> io::Result<Value> {
+    // Older clients only know how to read the terminal. A scoped client requires the host
+    // to confirm its target, even when the relay still runs a binary from before this read.
+    if request.get("session").is_none() && request.get("turn").is_none() {
+        return Ok(json!(read_ask(socket, terminal)?));
+    }
+    let target = super::turn_input::target(request, false)?;
+    let read = Request::ReadApproval {
+        id: terminal.to_owned(),
+        target: target.clone(),
+    };
+    match rpc(socket, &read)? {
+        Reply::Approval(ask) => {
+            let mut value = json!(ask);
+            value["session"] = json!(target.session);
+            value["turn"] = json!(target.turn);
+            Ok(value)
+        }
+        Reply::Error(e) => Err(io::Error::other(e)),
+        other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
+    }
 }
 
-/// An `answer` carrying the `subject` its client showed answers that one or nothing: the
-/// question is the same words for every command, and the Agent may have moved on since. So
-/// with the `always_label` its button read: what it grants is what the person agreed to.
-pub(super) fn same_subject(socket: &Path, terminal: &str, request: &Value) -> io::Result<()> {
-    let (showed, label) = (
-        request["subject"].as_str(),
-        request["always_label"].as_str(),
-    );
-    if showed.is_none() && label.is_none() {
-        return Ok(());
+pub(super) fn answer(
+    socket: &Path,
+    request: &Value,
+    client: Option<&str>,
+    device: Option<&(String, String)>,
+) -> io::Result<Value> {
+    let client = device.map(|(id, _)| id.as_str()).or(client);
+    let answer = answer_request(request, device.is_some())?;
+    ok_reply(rpc(socket, &named(client, request, answer))?)
+}
+
+fn answer_request(request: &Value, paired: bool) -> io::Result<Request> {
+    let target = (paired || request.get("session").is_some() || request.get("turn").is_some())
+        .then(|| super::turn_input::target(request, false))
+        .transpose()?;
+    let shown = |field| {
+        request
+            .get(field)
+            .map(|_| text(request, field).map(str::to_owned))
+            .transpose()
+    };
+    let always = request["always"].as_bool().unwrap_or(false);
+    let allow = match request["allow"].as_bool() {
+        Some(false) if always => {
+            return Err(io::Error::other(t!("always 只能和 allow: true 一起")))
+        }
+        None if always && target.is_none() => true,
+        Some(allow) => allow,
+        None => return Err(io::Error::other(t!("answer 需要 allow: true 或 false"))),
+    };
+    let always_label = shown("always_label")?;
+    if target.is_some() && always && always_label.as_deref().is_none_or(str::is_empty) {
+        return Err(io::Error::other(t!("这个审批没有「不再询问」这一项")));
     }
-    let now = read_ask(socket, terminal)?;
-    if showed.is_some_and(|s| s != now.subject) {
-        return Err(io::Error::other(t!(
-            "画面上的审批已经换了一条，请重新看一眼"
-        )));
-    }
-    if label.is_some_and(|l| now.always.as_deref() != Some(l)) {
-        return Err(io::Error::other(t!("菜单上这一项已经变了，请重新看一眼")));
-    }
-    Ok(())
+    Ok(Request::AnswerPrompt(ApprovalAnswer {
+        target,
+        id: text(request, "terminal")?.to_owned(),
+        question: text(request, "question")?.to_owned(),
+        subject: shown("subject")?,
+        detail: shown("detail")?,
+        always_label,
+        allow,
+        always,
+    }))
 }
 
 /// How long a `trust` watches for the prompt to go.
@@ -148,6 +174,39 @@ pub(super) fn update(socket: &Path, request: &Value, client: Option<&str>) -> io
 mod api_tests {
     use super::*;
     use fibo_core::content::Content;
+    #[test]
+    fn a_paired_phone_needs_the_displayed_scope() {
+        let mut request = json!({
+            "terminal": "fixture",
+            "question": "Allow the edit?",
+            "subject": "README",
+            "detail": "A short update",
+            "allow": true,
+        });
+        let Request::AnswerPrompt(legacy) = answer_request(&request, false).unwrap() else {
+            panic!("legacy unpaired request");
+        };
+        assert!(legacy.target.is_none());
+        assert!(answer_request(&request, true).is_err());
+        request["session"] = json!("fixture session");
+        request["turn"] = json!("");
+        let Request::AnswerPrompt(scoped) = answer_request(&request, true).unwrap() else {
+            panic!("scoped phone request");
+        };
+        assert_eq!(
+            scoped.target,
+            Some(ControlTarget {
+                session: "fixture session".into(),
+                turn: String::new(),
+            })
+        );
+        assert_eq!(scoped.detail.as_deref(), Some("A short update"));
+        request["always"] = json!(true);
+        assert!(answer_request(&request, true).is_err());
+        request["always_label"] = json!("Always allow this kind of edit");
+        assert!(answer_request(&request, true).is_ok());
+    }
+
     /// Undoing this for a registry lookup brings back 「电脑没读出它要做什么」 on a real phone
     /// whenever the plugin was updated after the relay process started (2026-11-07).
     #[test]

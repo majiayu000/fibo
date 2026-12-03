@@ -10,7 +10,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.nav.tab = Some(id.to_owned());
-        if self.nav.overview || !self.overview.cleanup.is_empty() {
+        if self.overview_active() {
             self.leave_overview(cx);
         }
         self.sync_panes(cx);
@@ -101,7 +101,7 @@ impl Workbench {
                 return true;
             }
             Action::Overview => {
-                self.toggle_overview(self.nav.overview, cx);
+                self.toggle_overview(self.overview_active(), cx);
                 return true;
             }
             Action::NewTodo => {

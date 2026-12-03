@@ -50,10 +50,11 @@ On the 2000-session workspace of scripts/perf-fixture.py, with no turn running:
   window several times a second).
 """
 import fcntl, os, pathlib, re, signal, subprocess, sys, tempfile
+from decimal import Decimal
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BASELINE = ROOT / 'crates/fibo-app/perf-baseline.txt'
-BUDGET = 0.15
+BUDGET = Decimal('0.15')
 SHARE_BUDGET = 2.0
 FIXTURE = [sys.executable, str(ROOT / 'scripts/perf-fixture.py')]
 LOCK = pathlib.Path.home() / 'Library/Caches/MooringPerf/gate.lock'
@@ -297,10 +298,12 @@ def main():
             v = measured.get(k)
             if k.endswith('-share') or v is None or not counted:
                 continue
-            change = (v - b) / b
-            print(f'perf-gate: {k} {v:.2f} M instructions, baseline {b:.2f} ({change:+.1%})')
+            # Keep decimal instruction counts exact at the budget boundary.
+            actual, baseline = Decimal(str(v)), Decimal(str(b))
+            change = (actual - baseline) / baseline
+            print(f'perf-gate: {k} {actual:f} M instructions, baseline {baseline:f} ({change:+.1%})')
             if change > BUDGET:
-                fails.append(f'{k}: {v:.2f} M instructions, {change:+.1%} over the baseline {b:.2f} (budget +{BUDGET:.0%})')
+                fails.append(f'{k}: {actual:f} M instructions, {change:+.1%} over the baseline {baseline:f} (budget +{BUDGET:.0%})')
             elif change < -BUDGET:
                 print(f'perf-gate: {k} is {-change:.0%} under the baseline; lower it with MOORING_PERF_UPDATE=1')
     for f in fails:

@@ -26,12 +26,13 @@ const { FULL_CONFIRM, FULL_WORDS, hasEffort, isFull, kindName, rowSaysFull } = a
 
 const FULL = { key: 'bypassPermissions', label: FULL_WORDS, full: true };
 const PLAIN = { key: 'plan', label: '只做计划' };
+const target = { session: 'conversation-one', turn: 'turn-seven' };
 
 /** A machine that keeps what it was asked; `named` adds a request id each write. */
 class Fake {
   ended = null;
   async request(op: string, fields: any = {}) {
-    if (op === 'hello') return { version: 2, role: 'full', ops: ['setmode'], machine: { name: 'mac' }, os: 'macos' };
+    if (op === 'hello') return { version: 2, role: 'full', ops: ['setmode', 'agentcontrol'], machine: { name: 'mac' }, os: 'macos' };
     if (op === 'setmode') sent.push({ op, ...fields });
     return { terminals: [], spaces: [] };
   }
@@ -53,28 +54,28 @@ beforeEach(async () => {
 
 const plain = () => sent.map(({ request, ...rest }) => rest);
 
-test('an ordinary mode goes at once and carries nothing extra', async () => {
-  expect(await switchMode('modes-m', 't', 'permission', PLAIN)).toBe(true);
+test('an ordinary mode carries its captured session and turn without a confirmation', async () => {
+  expect(await switchMode('modes-m', 't', target, 'permission', PLAIN)).toBe(true);
   expect(asked).toEqual([]);
-  expect(plain()).toEqual([{ op: 'setmode', terminal: 't', kind: 'permission', choice: 'plan' }]);
+  expect(plain()).toEqual([{ op: 'setmode', terminal: 't', ...target, kind: 'permission', choice: 'plan' }]);
 });
 
 test('a model never asks and never carries it', async () => {
-  await switchMode('modes-m', 't', 'model', { key: 'Sonnet 5.5', label: 'Sonnet 5.5' });
+  await switchMode('modes-m', 't', target, 'model', { key: 'Sonnet 5.5', label: 'Sonnet 5.5' });
   expect(asked).toEqual([]);
   expect(sent[0].allow_full).toBeUndefined();
 });
 
 test('the full mode says what it means first, and no is no', async () => {
   answer = false;
-  expect(await switchMode('modes-m', 't', 'permission', FULL)).toBe(false);
+  expect(await switchMode('modes-m', 't', target, 'permission', FULL)).toBe(false);
   expect(sent).toEqual([]);
   expect(asked[0]).toContain('不再问你');
   expect(asked[0]).toContain(FULL_CONFIRM.title);
 });
 
 test('confirmed, it carries allow_full', async () => {
-  expect(await switchMode('modes-m', 't', 'permission', FULL)).toBe(true);
+  expect(await switchMode('modes-m', 't', target, 'permission', FULL)).toBe(true);
   expect(sent[0].allow_full).toBe(true);
   expect(sent[0].choice).toBe('bypassPermissions');
 });
@@ -96,9 +97,9 @@ test('a row says it only when it is the exception', () => {
 });
 
 test('an effort goes as its own kind, and the host says whether it is offered', async () => {
-  expect(await switchMode('modes-m', 't', 'effort', { key: 'xhigh', label: 'xhigh' })).toBe(true);
+  expect(await switchMode('modes-m', 't', target, 'effort', { key: 'xhigh', label: 'xhigh' })).toBe(true);
   expect(asked).toEqual([]);
-  expect(plain()).toEqual([{ op: 'setmode', terminal: 't', kind: 'effort', choice: 'xhigh' }]);
+  expect(plain()).toEqual([{ op: 'setmode', terminal: 't', ...target, kind: 'effort', choice: 'xhigh' }]);
   expect(kindName('effort')).toBe('强度');
   expect([hasEffort({ steer: false, send_now: false, effort: true }), hasEffort({ steer: true, send_now: true, effort: true }), hasEffort({ steer: false, send_now: false, effort: false }), hasEffort(undefined)]).toEqual([true, true, false, false]);
 });

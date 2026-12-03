@@ -81,23 +81,31 @@ mod tests {
             .insert("session".into(), "seen-turn".into());
         db.save(&before, &after).unwrap();
         drop(db);
-        let (db, loaded) = Store::open_existing(&dir).unwrap();
+        let (db, loaded) = Store::open_existing_for_handoff(&dir, &kept).unwrap();
         assert_eq!(loaded.agent_starts.get("t"), Some(&start));
         assert_eq!(loaded.seen_turns, after.seen_turns);
         assert_eq!(loaded.revision, after.revision);
-        // A row this host cannot read is no evidence, never a failed load.
-        db.0.execute("UPDATE agent_starts SET start='{\"agent\":1}'", [])
-            .unwrap();
+        assert!(db
+            .0
+            .execute("UPDATE meta SET revision=revision+1", [])
+            .is_err());
         drop(db);
-        let (db, unreadable) = Store::open_keeping(&dir, &kept).unwrap();
+        // A row this host cannot read is no evidence, never a failed load.
+        let writer = Connection::open(dir.join("workbench.sqlite")).unwrap();
+        writer
+            .execute("UPDATE agent_starts SET start='{\"agent\":1}'", [])
+            .unwrap();
+        let (db, unreadable) = Store::open_existing_for_handoff(&dir, &kept).unwrap();
         assert!(unreadable.agent_starts.is_empty());
         assert_eq!(unreadable.terminals.len(), 1);
-        db.0.execute_batch(
-            "DROP TABLE agent_starts;
+        drop(db);
+        writer
+            .execute_batch(
+                "DROP TABLE agent_starts;
              CREATE TABLE agent_starts(terminal_id TEXT PRIMARY KEY, broken TEXT);",
-        )
-        .unwrap();
-        let error = Store::open_existing(&dir)
+            )
+            .unwrap();
+        let error = Store::open_existing_for_handoff(&dir, &kept)
             .err()
             .expect("broken table must fail");
         assert!(
@@ -105,12 +113,18 @@ mod tests {
             "{error}"
         );
         // What a host from before wrote: no such table at all.
-        db.0.execute_batch("DROP TABLE agent_starts; DROP TABLE seen_turns;")
+        writer
+            .execute_batch("DROP TABLE agent_starts; DROP TABLE seen_turns;")
             .unwrap();
-        drop(db);
-        let (db, old) = Store::open_existing(&dir).unwrap();
+        writer.pragma_update(None, "user_version", 0).unwrap();
+        drop(writer);
+        let (db, old) = Store::open_existing_for_handoff(&dir, &kept).unwrap();
         assert!(old.seen_turns.is_empty());
         assert_eq!(old.revision, unreadable.revision);
+        let version: i32 =
+            db.0.pragma_query_value(None, "user_version", |row| row.get(0))
+                .unwrap();
+        assert_eq!(version, 0, "preparation must not stamp the schema");
         let optional_tables: i64 =
             db.0.query_row(
                 "SELECT count(*) FROM sqlite_master WHERE name IN ('agent_starts','seen_turns')",

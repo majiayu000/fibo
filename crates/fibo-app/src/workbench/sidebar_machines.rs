@@ -10,6 +10,7 @@ use fibo_core::sidebar::{Bucket, Machines, Preset, all as all_presets};
 use fibo_remote::protocol::{Card, Phase};
 
 mod add_space;
+pub(super) mod attention;
 pub(super) mod quiet;
 mod quiet_space;
 mod remote_menu;
@@ -23,7 +24,7 @@ pub(in crate::workbench) use add_space::AddingSpace;
 /// (`MachineRow`).
 pub(super) struct RemoteRow {
     /// The name its host reports, which its peek's title shows.
-    host_name: String,
+    pub(super) host_name: String,
     pub(super) online: bool,
     key: String,
     pub(super) card: Card,
@@ -142,6 +143,15 @@ impl Workbench {
             })
             .collect()
     }
+    pub(super) fn remote_row_with_key(&self, key: &str) -> Option<(usize, RemoteRow)> {
+        (0..self.machines.len()).find_map(|index| {
+            let row = self
+                .remote_rows_of(index)
+                .into_iter()
+                .find(|r| r.key == key)?;
+            Some((index, row))
+        })
+    }
     /// The other machines' rows that go in 会话优先's own list.
     pub(super) fn listed_remote_rows<'a>(&'a self, cx: &'a gpui::App) -> Vec<MachineRow<'a>> {
         match (self.machine_scope(), self.machine_layout()) {
@@ -178,31 +188,6 @@ impl Workbench {
         })
     }
 
-    /// ⌘J: the next session that needs you, on any machine; the column follows it there.
-    /// What needs you on the other machines: the count and whether any of it asks or
-    /// failed. The title row draws on every terminal frame, so this copies nothing.
-    fn remote_wants(&self) -> (usize, bool, bool) {
-        let (mut count, mut asks, mut failed) = (0, false, false);
-        for machine in &self.machines {
-            let view = machine.view.lock().unwrap();
-            if view.link != Link::Online || view.spec.quiet {
-                continue;
-            }
-            for card in view
-                .terminals
-                .iter()
-                .filter(|c| c.needs_you && listed_card(c))
-            {
-                count += 1;
-                match card.status.as_deref().and_then(Status::from_key) {
-                    Some(Status::Waiting) => asks = true,
-                    Some(Status::Error) => failed = true,
-                    _ => {}
-                }
-            }
-        }
-        (count, asks, failed)
-    }
     /// This machine's terminals asking to trust their folder or to update first that 要你处理
     /// counts beside its sessions (`status::first_ask_needs_you`), in a fixed order.
     pub(super) fn trust_asks(&self) -> Vec<String> {
@@ -231,7 +216,7 @@ impl Workbench {
         let facts = self.facts();
         let (waiting, error) = (facts.needs_asking, facts.needs_failed);
         let needs = self.local_needs();
-        let (there, asks, failed) = self.remote_wants();
+        let (there, asks, failed) = self.hosts.remote_waiting.wants;
         let group = if asks || waiting || needs > self.needs_you().len() {
             Status::Waiting
         } else if failed || error {
@@ -290,6 +275,7 @@ impl Workbench {
             Here(AgentSession),
             Trust(String),
             There(usize, Box<Card>, String),
+            Saved(usize, String),
         }
         // What blocks an Agent comes up before a finished turn to check (`needs_order`).
         let tier = |g: Option<Status>| g.map_or(usize::MAX, fibo_core::status_group::needs_order);
@@ -307,26 +293,51 @@ impl Workbench {
                 .into_iter()
                 .map(|t| (tier(Some(Status::Waiting)), t.clone(), Next::Trust(t))),
         );
-        for index in 0..self.machines.len() {
-            for r in self.remote_rows_of(index) {
-                if r.online && !r.quiet && r.card.needs_you {
-                    let g = r.card.status.as_deref().and_then(Status::from_key);
-                    all.push((
-                        tier(g),
-                        r.key,
-                        Next::There(index, Box::new(r.card), r.host_name),
-                    ));
-                }
-            }
+        all.extend(self.remote_waiting_rows().map(|(index, r)| {
+            let g = r.card.status.as_deref().and_then(Status::from_key);
+            (
+                tier(g),
+                r.key,
+                Next::There(index, Box::new(r.card), r.host_name),
+            )
+        }));
+        for &index in &self.hosts.remote_waiting.routes {
+            let view = self.machines[index].view.lock().unwrap();
+            all.extend(view.board_history.iter().filter(|s| s.needs_you).map(|s| {
+                (
+                    tier(Some(s.status)),
+                    super::board::remote::remote_session_id(index, &s.id),
+                    Next::Saved(index, s.id.clone()),
+                )
+            }));
         }
         if all.is_empty() {
             return;
         }
         all.sort_by_key(|(tier, _, _)| *tier);
         let current = self.here_key(cx);
+        let remote_history = self.front_remote_history(cx);
+        let reading_history = remote_history.is_some();
+        let remote_current = remote_history
+            .or_else(|| self.front_remote_terminal(cx))
+            .map(|(route, target)| {
+                (
+                    self.hosts.remote_waiting.owner_for(&self.machines, route),
+                    target,
+                )
+            });
         let at = all
             .iter()
-            .position(|(_, key, _)| Some(key) == current.as_ref());
+            .position(|(_, key, next)| match (next, &remote_current) {
+                (Next::There(index, card, _), Some((owner, terminal))) if !reading_history => {
+                    *owner == Some(*index) && terminal == &card.id
+                }
+                (Next::Saved(index, id), Some((owner, session))) if reading_history => {
+                    *owner == Some(*index) && session == id
+                }
+                (_, Some(_)) => false,
+                (_, None) => Some(key) == current.as_ref(),
+            });
         let index = next_index(all.len(), at);
         let (_, key, next) = all.swap_remove(index);
         self.note_jump(&key, cx);
@@ -354,8 +365,20 @@ impl Workbench {
                 self.reveal_machine(Some(index), Some(&card.space));
                 self.open_remote_peek(index, *card, &name, window, cx);
             }
+            Next::Saved(index, id) => {
+                self.reveal_machine(Some(index), None);
+                self.open_remote_board_session(index, &id, window, cx);
+            }
         }
         self.note_landed();
+    }
+    fn remote_waiting_rows(&self) -> impl Iterator<Item = (usize, RemoteRow)> + '_ {
+        self.hosts.remote_waiting.routes.iter().flat_map(|&index| {
+            self.remote_rows_of(index)
+                .into_iter()
+                .filter(|r| r.card.needs_you)
+                .map(move |r| (index, r))
+        })
     }
     /// Makes sure the session opened by a jump is on the list: a space shown alone stays
     /// so when the row is in it, on this machine and on another alike.
@@ -413,7 +436,7 @@ impl Workbench {
         self.next_waiting(window, cx);
     }
     pub fn visual_wants(&self) -> usize {
-        self.local_needs() + self.remote_wants().0
+        self.local_needs() + self.hosts.remote_waiting.wants.0
     }
     pub fn visual_rail_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_settings_page(settings::Page::Phones, window, cx);

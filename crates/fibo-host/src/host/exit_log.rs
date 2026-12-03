@@ -35,7 +35,7 @@ pub(super) fn exited(
 impl super::Host {
     /// Records that the command `terminal` was opened to run exited. Called holding the
     /// host, so the terminal's lock comes second.
-    pub(super) fn launch_exited(&self, terminal: &str, exit: Option<i32>) {
+    pub(super) fn launch_exited(&mut self, terminal: &str, exit: Option<i32>) {
         let placed = self.workspace.terminals.iter().find(|t| t.id == terminal);
         // The line the shell ran, without the shell around it or the text handed to it.
         let command = placed.and_then(|t| t.argv.get(4)).map(|line| {
@@ -49,6 +49,9 @@ impl super::Host {
         };
         let session = self.workspace.current_agent(terminal);
         exited(terminal, command, session, exit, &tail);
+        if let Err(error) = super::launch_probe::finish_waiting(self, terminal) {
+            eprintln!("terminal {terminal}: save ended launch: {error}");
+        }
     }
 }
 

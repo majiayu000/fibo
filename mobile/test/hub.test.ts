@@ -18,9 +18,11 @@ mock.module('react-native', () =>
 );
 let forgetFailure = false;
 const saved: any[] = [];
+let persistRelays = async (link: any) => { saved.push(link); return true; };
 mock.module('../src/store/machines', () => ({
   loadMachines: async () => [],
   saveMachine: async (l: any) => { saved.push(l); },
+  saveMachineRelays: (link: any) => persistRelays(link),
   forgetMachine: async () => { if (forgetFailure) throw new Error('Keychain delete failed'); },
   machineId: (l: any) => l.machine,
 }));
@@ -31,16 +33,29 @@ const hub = await import('../src/remote/hub');
 
 /** A connection a fake relay hands out; `end` is its socket closing. */
 let protocolVersion = 2;
+let helloOps = ['send'];
 let helloRelays: string[] | undefined;
+let helloMigration: string | undefined;
 class Fake {
   ended: any = null;
   closed = false;
   handlers: ((e: any) => void)[] = [];
   lists = 0;
-  async request(op: string) {
+  learned: string[] = [];
+  approvals: Record<string, unknown>[] = [];
+  dropApprovalReply = false;
+  async request(op: string, fields?: Record<string, unknown>) {
     if (this.ended) throw new Error('gone');
-    if (op === 'hello') return { version: protocolVersion, role: 'full', ops: ['send'], machine: { name: 'mac' }, os: 'macos', relays: helloRelays };
+    if (op === 'hello') return { version: protocolVersion, role: 'full', ops: helloOps, machine: { name: 'mac' }, os: 'macos', relays: helloRelays, relay_migration: helloMigration };
     if (op === 'list') { this.lists++; return { terminals: [], spaces: [] }; }
+    if (op === 'relaylearned' && typeof fields?.migration === 'string') this.learned.push(fields.migration);
+    if (op === 'answer' && fields) {
+      this.approvals.push(fields);
+      if (this.dropApprovalReply) {
+        this.end({ code: 1012, reason: 'lost reply' });
+        throw new Error('gone');
+      }
+    }
     return {};
   }
   async stream() {
@@ -210,6 +225,34 @@ test('the old connection ending after a new pairing leaves the new one', async (
   expect(hub.getMachine('m2')?.status).toBe('online');
 });
 
+test('a failed first dial after changing devices does not reuse the previous heartbeat', async () => {
+  const machine = 'heartbeat-pairing';
+  const now = Date.now;
+  const pairThenFail = async (device: string) => {
+    const from = dials.length;
+    const done = hub.pair(linkFor(machine, device));
+    await settle();
+    answer(from);
+    await settle();
+    dials[from + 1].reject(Object.assign(new Error('machine left'), { code: 1012 }));
+    await done;
+    expect(hub.getMachine(machine)?.link.device).toBe(device);
+    expect(hub.getMachine(machine)?.status).toBe('offline');
+    return hub.getMachine(machine)?.seen;
+  };
+  try {
+    Date.now = () => 100_000;
+    await paired(linkFor(machine, 'first-device'));
+    expect(hub.getMachine(machine)?.seen).toBe(100);
+    Date.now = () => 200_000;
+    expect(await pairThenFail('first-device')).toBe(100);
+    expect(await pairThenFail('replacement-device')).toBeUndefined();
+  } finally {
+    Date.now = now;
+    await hub.forget(machine);
+  }
+});
+
 test('pairing again mid-dial drops that dial and dials the new link', async () => {
   const socket = await paired(linkFor('m3'));
   socket.end({ code: 4401, reason: '' });
@@ -288,6 +331,39 @@ test('an old computer shows update guidance and receives no list or queued input
     protocolVersion = 2;
   }
 });
+for (const supported of [true, false]) {
+  test(`a lost approval reply is retried only on a scoped host (${supported})`, async () => {
+    async function connect(ops: string[]) {
+      helloOps = ops;
+      dials.at(-1)?.socket?.close();
+      hub.reconnect('m1');
+      await answerAll();
+      expect(hub.getMachine('m1')?.status).toBe('online');
+      return dials.at(-1)!.socket!;
+    }
+    try {
+      const first = await connect(['answer', 'approvalscope']);
+      first.dropApprovalReply = true;
+      const payload = { terminal: 'fixture', session: 'conversation', turn: 'round', question: 'Confirm?', allow: false };
+      const response = hub.write('m1', 'answer', payload, { capability: 'approvalscope' }).then(
+        () => null,
+        (error) => String((error as Error).message),
+      );
+      expect(first.approvals).toEqual([{ ...payload, request: expect.any(String) }]);
+      const next = await connect(supported ? ['answer', 'approvalscope'] : ['answer']);
+      const error = await response;
+      if (supported) {
+        expect(error).toBeNull();
+        expect(next.approvals).toEqual(first.approvals);
+      } else {
+        expect(error).toMatch(/更新|Update/i);
+        expect(next.approvals).toEqual([]);
+      }
+    } finally {
+      helloOps = ['send'];
+    }
+  });
+}
 test('an identical refresh preserves the machine reference for subscribers', async () => {
   const before = hub.getMachine('m1');
   await hub.refresh('m1');
@@ -311,11 +387,97 @@ test('the relays hello names are kept with the pairing for the next dial', async
   await answerAll();
   expect(hub.getMachine('m1')?.link.alts).toEqual(['ws://y']);
   expect(saved.map((l) => l.alts)).toEqual([['ws://y']]);
-  // The next dial is handed both; the same list again is not saved again.
+  // The next dial is handed both. Its equal list is still checked by the store.
   dials[dials.length - 1].socket!.end({ code: 1012, reason: '' });
   hub.reconnect('m1');
   expect(dials[dials.length - 1].link.alts).toEqual(['ws://y']);
   await answerAll();
-  expect(saved.length).toBe(1);
+  expect(saved.map((l) => l.alts)).toEqual([['ws://y'], ['ws://y']]);
   helloRelays = undefined;
+});
+
+test('migration is confirmed only after saving for the current pairing and connection', async () => {
+  const storage = persistRelays;
+  const awaitingSave = Promise.withResolvers<boolean>();
+  let wrote: any;
+  helloRelays = ['ws://new.test'];
+  helloMigration = 'current-routes';
+  const redial = async () => {
+    dials.at(-1)!.socket!.end({ code: 1012, reason: '' });
+    await settle();
+    hub.reconnect('m1');
+    await answerAll();
+    return dials.at(-1)!.socket!;
+  };
+  try {
+    const previous = hub.getMachine('m1')!.link.alts;
+    persistRelays = async (link) => {
+      wrote = link;
+      return awaitingSave.promise;
+    };
+    const duringWrite = await redial();
+    expect(wrote.alts).toEqual(['ws://new.test']);
+    expect(duringWrite.learned).toEqual([]);
+    expect(hub.getMachine('m1')!.link.alts).toEqual(previous);
+    awaitingSave.reject(new Error('could not save routing information'));
+    await settle();
+    expect(duringWrite.learned).toEqual([]);
+    expect(hub.getMachine('m1')!.link.alts).toEqual(previous);
+
+    persistRelays = async () => false;
+    const stalePairing = await redial();
+    expect(stalePairing.learned).toEqual([]);
+
+    persistRelays = storage;
+    const current = await redial();
+    expect(current.learned).toEqual(['current-routes']);
+    expect(hub.getMachine('m1')!.link.alts).toEqual(['ws://new.test']);
+  } finally {
+    helloRelays = undefined;
+    helloMigration = undefined;
+    persistRelays = storage;
+  }
+});
+
+test('a connection waits for its live cards and labels a failed refresh as syncing', async () => {
+  const previous = dials.at(-1)!.socket!;
+  previous.end({ code: 1012, reason: '' });
+  await settle();
+  hub.reconnect('m1');
+  const pending = dials.at(-1)!;
+  let sendCount = 0;
+  let rejectList = false;
+  const firstList = Promise.withResolvers<any>();
+  pending.socket = new class extends Fake {
+    override async request(op: string) {
+      if (op === 'send') sendCount++;
+      if (op === 'list') {
+        if (rejectList) throw new Error('list failed while connected');
+        return firstList.promise;
+      }
+      return super.request(op);
+    }
+  }();
+  pending.resolve(pending.socket);
+  await settle();
+  expect(hub.getMachine('m1')?.status).toBe('syncing');
+  expect(hub.supports(hub.getMachine('m1'), 'send')).toBe(false);
+  const sent = hub.write('m1', 'send', { text: 'when fresh' });
+  await settle();
+  expect(sendCount).toBe(0);
+  firstList.resolve({ terminals: [{ id: 'fresh' }], spaces: [] });
+  await sent;
+  expect(sendCount).toBe(1);
+  expect(hub.getMachine('m1')?.status).toBe('online');
+  expect(hub.getMachine('m1')?.cards.at(0)?.id).toBe('fresh');
+
+  rejectList = true;
+  await hub.refresh('m1');
+  expect(hub.getMachine('m1')?.status).toBe('syncing');
+  expect(hub.getMachine('m1')?.error).toBeTruthy();
+  expect(hub.getMachine('m1')?.cards.at(0)?.id).toBe('fresh');
+  rejectList = false;
+  await hub.refresh('m1');
+  expect(hub.getMachine('m1')?.status).toBe('online');
+  expect(hub.getMachine('m1')?.error).toBeUndefined();
 });

@@ -5,6 +5,10 @@ edition = "2024"
 publish = false
 license = "MIT"
 
+[features]
+default = ["terminal"]
+terminal = ["dep:libghostty-vt"]
+
 [dependencies]
 uuid = { version = "1", features = ["v4"] }
 serde.workspace = true
@@ -16,5 +20,13 @@ sha2 = "0.10"
 rustc-hash = "2"
 ed25519-dalek = "2"
 getrandom = "0.3"
-libghostty-vt.workspace = true
+libghostty-vt = { workspace = true, optional = true }
 similar = { version = "3.2.1", default-features = false, features = ["std"] }
+
+[[test]]
+name = "pin_scan_bench"
+required-features = ["terminal"]
+
+[[example]]
+name = "search_bench"
+required-features = ["terminal"]

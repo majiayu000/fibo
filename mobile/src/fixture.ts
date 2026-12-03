@@ -59,7 +59,7 @@ const PROMO_SPACES: Record<string, { id: string; name: string; cwd: string }[]> 
   ],
 };
 
-const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome'];
+const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'approvalscope', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome'];
 
 const card = (o: Record<string, unknown>) => ({
   space: 's-mooring',
@@ -250,7 +250,7 @@ function remote(machine: string) {
       case 'read':
         return { text: SCREEN };
       case 'ask':
-        return { question: 'Do you want to proceed?', kind: 'Bash command', subject: 'git push origin main', note: '推送 main 到远端', always: '允许，git push 命令以后不再询问' };
+        return { session: f.session, turn: f.turn, question: 'Do you want to proceed?', kind: 'Bash command', subject: 'git push origin main', note: '推送 main 到远端', always: '允许，git push 命令以后不再询问' };
       case 'suggestion':
         return { session: `sess-${f.terminal}`, text: '跑一下测试再提交' };
       case 'chat':
@@ -284,6 +284,6 @@ export function install() {
     return remote(l.machine) as never;
   });
   outboxReady.then(() => {
-    if (!PROMO && !unsent().length) return enqueue({ machine: 'air', terminal: 'x', session: 'fixture-air', text: '测完把 APK 装到手机上' });
+    if (!PROMO && !unsent().length) return enqueue({ machine: 'air', terminal: 'x', session: 'fixture-air', text: '测完把 APK 装到手机上', device: 'fixture-air' });
   }).catch(() => console.warn('Could not save the screenshot outbox fixture'));
 }

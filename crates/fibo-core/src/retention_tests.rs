@@ -144,3 +144,40 @@ fn restart_markers_stay_for_recoverable_terminals_and_go_when_archived() {
     assert!(!w.lost_agents.contains_key("pty-closed"));
     assert_eq!(w.lost_agents.get("pty-shell"), Some(&None));
 }
+
+#[test]
+fn a_conversation_resumed_elsewhere_no_longer_belongs_to_the_lost_pane() {
+    let mut w = crate::sample::every_state();
+    let mut recovery = w
+        .agent_sessions
+        .iter()
+        .find(|s| s.id == "review")
+        .unwrap()
+        .clone();
+    w.agent_sessions
+        .iter_mut()
+        .find(|s| s.id == "review")
+        .unwrap()
+        .current = false;
+    for terminal in w
+        .terminals
+        .iter_mut()
+        .filter(|t| ["pty-review", "pty-closed"].contains(&t.id.as_str()))
+    {
+        terminal.state = ProcessState::Interrupted;
+        w.lost_agents
+            .insert(terminal.id.clone(), Some(recovery.id.clone()));
+    }
+    w.tabs.retain(|t| t.id != "tab-closed");
+    w.agent_sessions.retain(|s| s.id != "fresh");
+    recovery.terminal = Some("pty-fresh".into());
+    // The first sighting in a live replacement is what retires the old suggestions.
+    w.observe_agent(recovery).unwrap();
+    assert_eq!(w.current_agent("pty-fresh").unwrap().id, "review");
+    assert_eq!(w.lost_agents.get("pty-review"), Some(&None));
+    assert!(!w.lost_agents.contains_key("pty-closed"));
+    assert!(
+        w.terminal_tab("pty-review").is_some(),
+        "the old pane remains a shell"
+    );
+}

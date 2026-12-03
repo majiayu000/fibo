@@ -96,6 +96,11 @@ fn a_recovery_write_failure_after_ack_does_not_drop_the_pty() {
     }
     assert!(host.child.wait().unwrap().success());
     host.child = replacement;
+    assert_eq!(
+        extra_tables(&db),
+        0,
+        "the failed recovery also rolled back schema"
+    );
     db.execute_batch("DROP TRIGGER recovery_blocked").unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     while host.call(Request::Workspace).is_err() {

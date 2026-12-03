@@ -121,7 +121,11 @@ fn must_scan_repairs_only_event_subtree_and_publishes_status_then_continues() {
     let mut scopes = vec![];
     assert!(!event_scopes(&batch, &roots, &mut scopes));
     let before = index.counts.clone();
-    recover_logs(&shared, &mut index, &mut Association::default(), &scopes).unwrap();
+    assert!(
+        recover_logs(&shared, &mut index, &mut Association::default(), &scopes)
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(index.counts.directories - before.directories, 1);
     assert_eq!(
         index
@@ -295,7 +299,11 @@ fn a_deleted_log_folder_ends_its_repair_healthy() {
 
     fs::remove_dir_all(logs.join("gone")).unwrap();
     let scopes = vec![logs.join("gone")];
-    recover_logs(&shared, &mut index, &mut Association::default(), &scopes).unwrap();
+    assert!(
+        recover_logs(&shared, &mut index, &mut Association::default(), &scopes)
+            .unwrap()
+            .is_none()
+    );
 
     let last = published(&rx).pop().unwrap();
     assert_eq!(last.phase, RecognitionPhase::Healthy, "{}", last.detail);
@@ -320,7 +328,9 @@ fn a_batch_commits_only_when_a_card_it_read_changed() {
     let root = root.canonicalize().unwrap();
     let logs = root.join("logs");
     let ask = |text: &str| {
-        format!("{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"user_message\",\"message\":\"{text}\"}}}}\n")
+        format!(
+            "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"user_message\",\"message\":\"{text}\"}}}}\n"
+        )
     };
     let log = logs.join("a.jsonl");
     let meta = "{\"type\":\"session_meta\",\"payload\":{\"id\":\"a\",\"cwd\":\"/tmp\"}}\n";
@@ -632,6 +642,7 @@ fn shared_host(root: &std::path::Path, index: &crate::log_index::Index) -> Share
         started_clis: HashMap::new(),
         deadlines: None,
         pending_terminal_exits: Default::default(),
+        pending_agent_exits: Default::default(),
         myself: std::sync::Weak::new(),
         http_asks: HashMap::new(),
         screen_waits: HashMap::new(),

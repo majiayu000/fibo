@@ -191,6 +191,32 @@ fn the_js_phone_client_chats_through_a_real_relay() {
     ))
     .unwrap();
 
+    // This test exercises the phone transport. Bind the fixture through the
+    // same startup hook a real Agent sends, before the phone asks for its chat.
+    wait_file(&path);
+    let pid = h
+        .workspace()
+        .terminals
+        .iter()
+        .find(|terminal| terminal.id == "phone-chat")
+        .and_then(|terminal| terminal.pid)
+        .expect("the fixture Agent's PID");
+    h.call(Request::Hook {
+        runtime: Agent::Claude,
+        pid,
+        cli_session_id: id,
+        transcript: path.to_string_lossy().into_owned(),
+        ended: false,
+        event: None,
+        facts: Default::default(),
+        terminal: Some("phone-chat".into()),
+        cwd: "/project".into(),
+    })
+    .unwrap();
+    wait_for(&h, "the startup hook never bound the fixture Agent", |w| {
+        w.current_agent("phone-chat").is_some()
+    });
+
     let (base, _stop, _relay) = local_relay("127.0.0.1:0", Default::default());
     let root = h.root.to_string_lossy().into_owned();
     let link = pair(&root, &base, "JS 手机", "full");

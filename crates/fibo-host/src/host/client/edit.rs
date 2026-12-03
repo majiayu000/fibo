@@ -1,6 +1,11 @@
 //! `Request::Edit`: one change to the workspace, and what a resend of it gets.
 use super::*;
-use fibo_core::protocol::RequestId;
+mod closing;
+use crate::store::AppliedRequest;
+use fibo_core::{
+    model::{Space, Workspace},
+    protocol::RequestId,
+};
 
 /// Each edit names the objects it changes and, where it depends on what its sender saw,
 /// says so itself (`Edit::SetOutcome`'s `seen`); the workspace revision moves with every
@@ -10,6 +15,12 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
     let mut host = lock(shared)?;
     if let Some(r) = &request {
         if let Some(first) = host.store.settled(r)? {
+            if first.is_err() {
+                if let Some(pending) = host.store.pending_close(r)? {
+                    closing::finish(&mut host, pending, Some(r), closing::Delivery::Replay)?;
+                    return Ok(Reply::Workspace(host.snapshot()));
+                }
+            }
             return first
                 .map(|()| Reply::Workspace(host.snapshot()))
                 .map_err(io::Error::other);
@@ -23,6 +34,124 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
         host.store.refused(r, &refused)?;
     }
     Err(io::Error::other(refused))
+}
+
+/// Read, validate and apply the decision under the same lock as native edits.
+pub(super) fn decide_outcome(
+    shared: &Shared,
+    edit: Edit,
+    seen_version: &str,
+    request: Option<RequestId>,
+) -> io::Result<Reply> {
+    let mut host = lock(shared)?;
+    let version = |w: &Workspace| match &edit {
+        Edit::SetOutcome {
+            id, seen: Some(_), ..
+        } => w.session_outcome_version(id),
+        Edit::SetTaskOutcome {
+            id, seen: Some(_), ..
+        } => w.task_outcome_version(id),
+        _ => None,
+    };
+    let outcome = |w: &Workspace| match &edit {
+        Edit::SetOutcome { id, .. } => w
+            .agent_sessions
+            .iter()
+            .find(|s| &s.id == id)
+            .map(|s| s.outcome.clone()),
+        _ => None,
+    };
+    if let Some(request) = &request {
+        if let Some(first) = host.store.settled(request)? {
+            first.map_err(io::Error::other)?;
+            let applied = host.store.outcome_version(request)?;
+            let current = applied.as_ref().and_then(|applied| {
+                (version(&host.workspace).as_ref() == Some(applied))
+                    .then(|| outcome(&host.workspace))
+                    .flatten()
+            });
+            return Ok(Reply::OutcomeApplied {
+                version: applied,
+                current,
+            });
+        }
+    }
+    let mut next = host.workspace.clone();
+    let result = if version(&host.workspace).as_deref() == Some(seen_version) {
+        next.edit(edit.clone())
+    } else {
+        Err(t!("这次看到的结局已变，请刷新后再操作").into())
+    };
+    if let Err(reason) = result {
+        if let Some(request) = &request {
+            host.store.refused(request, &reason)?;
+        }
+        return Err(io::Error::other(reason));
+    }
+    // A no-op did not give the phone ownership of the existing decision.
+    let version = version(&next).filter(|version| version != seen_version);
+    let applied = request.as_ref().map(|id| AppliedRequest {
+        id,
+        space: None,
+        outcome_version: version.as_deref(),
+        closing: None,
+    });
+    let current = version.as_ref().and_then(|_| outcome(&next));
+    host.commit_applying(next, applied)?;
+    Ok(Reply::OutcomeApplied { version, current })
+}
+
+/// Resolves folder reuse and the original request target under the same lock as edits.
+pub(super) fn add_folder_space(
+    shared: &Shared,
+    path: &str,
+    request: Option<RequestId>,
+) -> io::Result<Reply> {
+    let path = std::path::Path::new(path);
+    let is_dir = path.is_dir();
+    let mut host = lock(shared)?;
+    if let Some(request) = &request {
+        if let Some(first) = host.store.settled(request)? {
+            first.map_err(io::Error::other)?;
+            let target = host.store.addspace_target(request)?;
+            let space = target.and_then(|id| host.workspace.spaces.iter().find(|s| s.id == id));
+            return space
+                .cloned()
+                .map(Reply::Space)
+                .ok_or_else(|| io::Error::other(t!("空间不存在")));
+        }
+    }
+    if !is_dir {
+        return Err(io::Error::other(t!("目录不存在")));
+    }
+    let cwd = path.to_string_lossy().trim_end_matches('/').to_owned();
+    if let Some(space) = (host.workspace.spaces.iter())
+        .find(|s| s.cwd.trim_end_matches('/') == cwd)
+        .cloned()
+    {
+        if let Some(request) = &request {
+            host.store.record_existing_space(request, &space.id)?;
+        }
+        return Ok(Reply::Space(space));
+    }
+    let space = Space {
+        id: uuid::Uuid::new_v4().simple().to_string(),
+        name: path
+            .file_name()
+            .map_or_else(|| cwd.clone(), |n| n.to_string_lossy().into_owned()),
+        cwd,
+    };
+    let mut next = host.workspace.clone();
+    next.edit(Edit::AddSpace(space.clone()))
+        .map_err(io::Error::other)?;
+    let applied = request.as_ref().map(|id| AppliedRequest {
+        id,
+        space: Some(&space.id),
+        outcome_version: None,
+        closing: None,
+    });
+    host.commit_applying(next, applied)?;
+    Ok(Reply::Space(space))
 }
 
 /// The inner error refuses the edit for good: a resend gets it again. The outer one (the
@@ -72,7 +201,11 @@ fn apply(
     // Closing a tab or a pane ends what ran in it; placement alone never does.
     let stopped = match &edit {
         Edit::CloseTab { id, .. } => host.workspace.tab_terminals(id),
-        Edit::ClosePane { terminal } => vec![terminal.clone()],
+        Edit::ClosePane { terminal }
+        | Edit::CompleteReview {
+            terminal: Some(terminal),
+            ..
+        } => vec![terminal.clone()],
         Edit::RemoveSpace { id } => host
             .workspace
             .tabs
@@ -87,16 +220,19 @@ fn apply(
         return Ok(Err(e));
     }
     super::last_dir::remember(host, &stopped, &mut next);
-    host.commit_applying(next, request)?;
-    for id in &stopped {
-        if let Some(Err(e)) = host.terminals.get(id).map(stop_terminal) {
-            eprintln!("stop closed terminal {id}: {e}");
-        }
-    }
-    // One that had already ended goes now; the rest go as they end.
-    if !stopped.is_empty() {
-        host.closed.extend(stopped);
-        release_ended(host);
+    let pending = closing::capture(host, &stopped)?;
+    // Legacy callers have no receipt to replay, but their stop still has to survive a host restart.
+    let local_request = (request.is_none() && pending.is_some()).then(RequestId::fresh);
+    let request = request.or(local_request.as_ref());
+    let applied = request.map(|id| AppliedRequest {
+        id,
+        space: None,
+        outcome_version: None,
+        closing: pending.as_ref(),
+    });
+    host.commit_applying(next, applied)?;
+    if let Some(pending) = pending {
+        closing::finish(host, pending, request, closing::Delivery::First)?;
     }
     Ok(Ok(Reply::Workspace(host.snapshot())))
 }

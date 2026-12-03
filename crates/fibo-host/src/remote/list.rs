@@ -3,7 +3,7 @@
 //! branch comes from `.git/HEAD` through a short cache, never a git process.
 use crate::control;
 use fibo_core::{git_head, model::*, protocol::*, status};
-use fibo_remote::protocol as rp;
+use fibo_remote::{protocol as rp, role::Role};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io;
@@ -35,19 +35,28 @@ fn branch(cwd: &str) -> Option<String> {
 }
 
 /// Spaces and running terminals as cards: what each Agent is doing and what it asks.
-pub(super) fn list(w: &Workspace, seen: &RecognitionStatus, socket: &Path) -> io::Result<Value> {
+pub(super) fn list(
+    w: &Workspace,
+    seen: &RecognitionStatus,
+    socket: &Path,
+    role: Role,
+) -> io::Result<Value> {
     let now = fibo_core::content::now();
     // The rules are core's (`remote_cards`); what only this host can tell is added here.
     let terminals: Vec<_> = (fibo_core::remote_cards::cards(w, seen, now).into_iter())
         .map(|mut card| {
             card.controls = fibo_core::remote_cards::agent(w, seen, &card.id).map(controls);
             card.branch = branch(&card.cwd);
+            if !role.allows("outcome") {
+                card.outcome_seen = None;
+                card.outcome_version = None;
+            }
             card
         })
         .collect();
     let (spaces, quiet) = fibo_core::remote_cards::spaces(w);
     let todos = (status::unfinished_todos(w, now).into_iter())
-        .map(|t| todo(w, t, now))
+        .map(|t| todo(w, t, now, role.allows("todooutcome")))
         .collect();
     Ok(json!(rp::List {
         machine: super::machine(socket)?,
@@ -80,7 +89,7 @@ fn controls(agent: Agent) -> fibo_remote::cards::AgentControls {
 
 /// A todo with what the phone shows of it: its state, your words, the progress so far, and
 /// the terminal of a conversation working on it.
-fn todo(w: &Workspace, t: &Task, now: u64) -> rp::Todo {
+fn todo(w: &Workspace, t: &Task, now: u64, can_settle: bool) -> rp::Todo {
     let state = status::task_state(w, t, now);
     let log = w.task_logs.get(&t.id);
     let terminal = (w.agent_sessions.iter())
@@ -96,6 +105,9 @@ fn todo(w: &Workspace, t: &Task, now: u64) -> rp::Todo {
         agent_name: t.agent.name().to_owned(),
         state: Some(state.key().to_owned()),
         state_label: Some(state.label().to_owned()),
+        outcome_seen: can_settle
+            .then(|| json!(w.task_outcomes.get(&t.id).cloned().unwrap_or_default())),
+        outcome_version: can_settle.then(|| w.task_outcome_version(&t.id)).flatten(),
         said: t.description.trim().to_owned(),
         acceptance: t.acceptance.iter().map(|c| c.description.clone()).collect(),
         notes: (log.map(|l| l.notes.as_slice()).unwrap_or_default().iter())
@@ -127,8 +139,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fibo-quiet-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let read = |w: &Workspace| -> rp::List {
-            serde_json::from_value(list(w, &Default::default(), &dir.join("sock")).unwrap())
-                .unwrap()
+            serde_json::from_value(
+                list(w, &Default::default(), &dir.join("sock"), Role::Full).unwrap(),
+            )
+            .unwrap()
         };
         let all = read(&w);
         assert!(!all.terminals.is_empty());
@@ -171,10 +185,10 @@ mod tests {
             agent: Agent::Claude,
         });
         let now = fibo_core::content::now();
-        assert_eq!(todo(&w, w.tasks.last().unwrap(), now).terminal, None);
+        assert_eq!(todo(&w, w.tasks.last().unwrap(), now, true).terminal, None);
         w.agent_sessions[session].task = Some("phone-todo".into());
         let live = status::live_terminal(&w, &w.agent_sessions[session]).map(|t| t.id.clone());
-        let t = todo(&w, w.tasks.last().unwrap(), now);
+        let t = todo(&w, w.tasks.last().unwrap(), now, true);
         assert_eq!(t.terminal, live);
         assert_eq!(
             t.state_label.as_deref(),
@@ -188,9 +202,10 @@ mod tests {
         let w = fibo_core::sample::every_state();
         let dir = std::env::temp_dir().join(format!("fibo-cards-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let list: rp::List =
-            serde_json::from_value(list(&w, &Default::default(), &dir.join("sock")).unwrap())
-                .unwrap();
+        let list: rp::List = serde_json::from_value(
+            list(&w, &Default::default(), &dir.join("sock"), Role::Full).unwrap(),
+        )
+        .unwrap();
         let at = fibo_core::content::now();
         assert!(!list.terminals.is_empty());
         for card in &list.terminals {
@@ -266,9 +281,10 @@ mod tests {
         }];
         let dir = std::env::temp_dir().join(format!("fibo-left-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let list: rp::List =
-            serde_json::from_value(list(&w, &Default::default(), &dir.join("sock")).unwrap())
-                .unwrap();
+        let list: rp::List = serde_json::from_value(
+            list(&w, &Default::default(), &dir.join("sock"), Role::Full).unwrap(),
+        )
+        .unwrap();
         let card = (list.terminals.iter())
             .find(|c| c.session.as_deref() == Some(session.as_str()))
             .unwrap();
@@ -299,7 +315,7 @@ mod tests {
             .subagents = vec![sub.clone()];
         let dir = std::env::temp_dir().join(format!("fibo-subs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let mut json = list(&w, &Default::default(), &dir.join("sock")).unwrap();
+        let mut json = list(&w, &Default::default(), &dir.join("sock"), Role::Full).unwrap();
         let list: rp::List = serde_json::from_value(json.clone()).unwrap();
         let card = (list.terminals.iter())
             .find(|c| c.session.as_deref() == Some(session.as_str()))
@@ -338,7 +354,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fibo-unbound-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let list: rp::List =
-            serde_json::from_value(list(&w, &seen, &dir.join("sock")).unwrap()).unwrap();
+            serde_json::from_value(list(&w, &seen, &dir.join("sock"), Role::Full).unwrap())
+                .unwrap();
         let card = list.terminals.iter().find(|c| c.id == shell).unwrap();
         assert_eq!(card.phase, rp::Phase::Shell);
         assert_eq!(card.agent.as_deref(), Some("codex"));
@@ -382,7 +399,8 @@ mod tests {
         let mut seen = RecognitionStatus::default();
         let card = |w: &fibo_core::model::Workspace, seen: &RecognitionStatus| {
             let reply: rp::List =
-                serde_json::from_value(list(w, seen, &dir.join("sock")).unwrap()).unwrap();
+                serde_json::from_value(list(w, seen, &dir.join("sock"), Role::Full).unwrap())
+                    .unwrap();
             reply
                 .terminals
                 .into_iter()

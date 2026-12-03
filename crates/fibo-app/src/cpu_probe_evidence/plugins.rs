@@ -168,7 +168,7 @@ pub(super) async fn run(
     opens.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.total_cmp(&b.0)));
     let middle = opens[OPENS / 2];
     out.push(format!(
-        "settings-open: {:.2} ms wall, {:.2} M instructions; the middle of {OPENS}, the first {:.2} ms, {:.2} M",
+        "settings-open: {:.2} ms wall, {:.6} M instructions; the middle of {OPENS}, the first {:.2} ms, {:.2} M",
         middle.0, middle.1, first.0, first.1
     ));
     // Settings on a plain page first: what is the page's and what is settings' own.

@@ -6,13 +6,14 @@
 import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import { tk, tr } from '../i18n';
-import { forgetMachine, loadMachines, machineId, saveMachine } from '../store/machines';
+import { forgetMachine, loadMachines, machineId, saveMachine, saveMachineRelays } from '../store/machines';
 import { forgetQuota } from '../store/quota';
 import { type CardsReply, patch, refreshWait } from './cards';
-import { HEARTBEAT_MS, Remote, type RemoteError } from './client';
-import { named } from './named';
+import { HEARTBEAT_MS, Remote, RemoteError } from './client';
+import { named, UNSURE } from './named';
 import { closeOutcome } from './close';
 import type { Link } from './link';
+import type { Outcome } from './outcome';
 import type { Space } from '../ui/spaces';
 
 export type Phase = 'working' | 'waiting' | 'idle' | 'shell';
@@ -51,6 +52,8 @@ export type Card = {
   turn?: string | null;
   /** open, done, deferred or abandoned. */
   outcome?: string | null;
+  outcome_seen?: Outcome;
+  reminder_due?: boolean;
   /** When the conversation last changed, Unix seconds. */
   updated?: number | null;
   /** The branch checked out in its directory. */
@@ -78,6 +81,7 @@ export type Todo = {
   state?: string | null;
   /** Its words for that state, shown as they are. */
   state_label?: string | null;
+  outcome_seen?: Outcome;
   /** What you wrote when you noted it. */
   said?: string;
   acceptance?: string[];
@@ -93,7 +97,7 @@ export type Machine = {
   id: string;
   link: Link;
   name: string;
-  status: 'connecting' | 'online' | 'offline' | 'refused';
+  status: 'connecting' | 'syncing' | 'online' | 'offline' | 'refused';
   /** Why it is offline or refused, as people read it. */
   error?: string;
   role?: 'view' | 'answer' | 'full';
@@ -137,6 +141,7 @@ export function stage(links: Link[], d: Dial) {
   beats.clear();
   dialing.clear();
   flights.clear();
+  shelved.clear();
   for (const id of [...retry.keys()]) stopRetry(id);
 }
 const listeners = new Set<() => void>();
@@ -177,11 +182,11 @@ const get = (id: string) => state.machines.find((m) => m.id === id);
 
 /** What a computer last listed, kept on this phone: at a cold start with the computer away
  *  its rows show as 「断开前：…」 instead of an empty home screen. */
-export type SavedCards = Pick<Machine, 'cards' | 'spaces' | 'spaceDirs' | 'seen'>;
+export type SavedCards = Pick<Machine, 'cards' | 'spaces' | 'spaceDirs' | 'seen'> & { device: string; snapshotAt?: number };
 export type CardShelf = { read: (id: string) => SavedCards | null; write: (id: string, saved: SavedCards) => void; drop: (id: string) => void };
 let shelf: CardShelf | null = null;
-/** What last went on the shelf per machine, so an unchanged list is not written again. */
-const shelved = new Map<string, string>();
+/** The last confirmed snapshot per machine, outside the state that redraws the screens. */
+const shelved = new Map<string, SavedCards>();
 
 /** Where the lists are kept; the root layout passes the file-backed one, tests their own. */
 export function keepCardsIn(s: CardShelf | null) {
@@ -191,12 +196,21 @@ export function keepCardsIn(s: CardShelf | null) {
 
 function shelve(id: string) {
   const m = get(id);
-  if (!shelf || !m || m.status !== 'online') return;
-  const saved: SavedCards = { cards: m.cards, spaces: m.spaces, spaceDirs: m.spaceDirs, seen: m.seen };
-  const text = JSON.stringify(saved);
-  if (shelved.get(id) === text) return;
-  shelved.set(id, text);
-  shelf.write(id, saved);
+  if (!m || m.status !== 'online') return;
+  const snapshotAt = Math.floor(Date.now() / 1000);
+  const previous = shelved.get(id);
+  // The hub keeps the same references for equal cards and workspace names.
+  if (previous?.snapshotAt === snapshotAt && previous.cards === m.cards
+    && previous.spaces === m.spaces && previous.spaceDirs === m.spaceDirs && previous.seen === m.seen) return;
+  const saved: SavedCards = { device: m.link.device, cards: m.cards, spaces: m.spaces, spaceDirs: m.spaceDirs, seen: m.seen, snapshotAt };
+  shelved.set(id, saved);
+  shelf?.write(id, saved);
+}
+
+/** Seconds since the epoch, when the machine last confirmed the conversations on this phone. */
+export function lastSnapshotAt(id: string): number | undefined {
+  const at = shelved.get(id)?.snapshotAt;
+  return typeof at === 'number' && Number.isFinite(at) && at > 0 ? at : undefined;
 }
 
 /** What `spaces` says, as a machine keeps it; only when the reply says it. */
@@ -219,39 +233,49 @@ const revs = new WeakMap<Remote, number>();
 
 /** The list from the machine: as what changed when it can say that, else whole. */
 async function load(id: string, r: Remote) {
-  if (!supports(get(id), 'cards')) {
+  if (!get(id)?.ops.includes('cards')) {
     const list = await r.request('list');
-    set(id, { cards: list.terminals, ...listed({ ...list, spaces: list.spaces ?? [], todos: list.todos ?? [] }, id) });
+    if (remotes.get(id) !== r) return;
+    if (!Array.isArray(list.terminals)) throw new Error('invalid list response');
+    set(id, { cards: list.terminals, ...listed({ ...list, spaces: list.spaces ?? [], todos: list.todos ?? [] }, id), status: 'online', error: undefined });
     shelve(id);
     return;
   }
   const since = revs.get(r);
   const reply: CardsReply<Card> & Parameters<typeof listed>[0] = await r.request('cards', since === undefined ? {} : { since });
   if (remotes.get(id) !== r) return;
+  if (!Number.isSafeInteger(reply.rev) || reply.rev < 1 || (since === undefined && !Array.isArray(reply.order))) {
+    throw new Error('invalid cards response');
+  }
   const cards = patch(since === undefined ? [] : (get(id)?.cards ?? []), reply);
   if (!cards) {
+    if (since === undefined) throw new Error('invalid full cards response');
     // It named a card this phone does not have: out of step, so the whole list.
     revs.delete(r);
     return load(id, r);
   }
   revs.set(r, reply.rev);
-  set(id, { cards, ...listed(reply, id) });
+  set(id, { cards, ...listed(reply, id), status: 'online', error: undefined });
   shelve(id);
 }
 
 /** The refresh on its way for a machine, and the one that follows it if more were asked for. */
-const flights = new Map<string, { done: Promise<void>; again?: Promise<void> }>();
+type CardFlight = { remote: Remote; done: Promise<void>; again?: Promise<void> };
+const flights = new Map<string, CardFlight>();
 
 /** Reads the list now, or once more after the read in flight: their answers would race. */
 function refresh(id: string): Promise<void> {
-  const flying = flights.get(id);
-  if (flying) return (flying.again ??= flying.done.then(() => refresh(id)));
   const r = remotes.get(id);
-  if (!r) return Promise.resolve();
-  const flight: { done: Promise<void>; again?: Promise<void> } = {
+  const status = get(id)?.status;
+  if (!r || (status !== 'syncing' && status !== 'online')) return Promise.resolve();
+  const flying = flights.get(id);
+  if (flying?.remote === r) return (flying.again ??= flying.done.then(() => refresh(id)));
+  const flight: CardFlight = {
+    remote: r,
     done: load(id, r)
-      // A failed list on a live connection shows as the connection ending.
-      .catch(() => undefined)
+      .catch(() => {
+        if (remotes.get(id) === r) set(id, { status: 'syncing', error: tr('会话未同步，请稍后重试') });
+      })
       .finally(() => {
         if (flights.get(id) === flight) flights.delete(id);
       }),
@@ -312,9 +336,9 @@ async function connect(id: string) {
     }, HEARTBEAT_MS);
     r.onEnded(() => clearInterval(beat));
     retry.delete(id);
-    learnRelays(id, hello.relays);
+    learnRelays(id, r, hello.relays, hello.relay_migration);
     set(id, {
-      status: 'online',
+      status: 'syncing',
       role: hello.role,
       ops: hello.ops ?? [],
       name: hello.machine?.name || m.name,
@@ -335,14 +359,18 @@ async function connect(id: string) {
 }
 
 /** The relays the machine says it is on, kept with its pairing for the next dial. */
-function learnRelays(id: string, relays: unknown) {
+function learnRelays(id: string, r: Remote, relays: unknown, migration: unknown) {
   const m = get(id);
   if (!m || !Array.isArray(relays)) return;
   const alts = relays.filter((r): r is string => typeof r === 'string' && !!r && r !== m.link.relay);
-  if (JSON.stringify(alts) === JSON.stringify(m.link.alts ?? [])) return;
+  const changed = JSON.stringify(alts) !== JSON.stringify(m.link.alts ?? []);
+  // Even an equal list must repair a late save started by the previous connection.
   const link = { ...m.link, alts };
-  set(id, { link });
-  void saveMachine(link).catch(() => undefined);
+  void saveMachineRelays(link).then(async (saved) => {
+    if (!saved || remotes.get(id) !== r) return;
+    if (changed) set(id, { link });
+    if (typeof migration === 'string') await r.request('relaylearned', { migration });
+  }).catch(() => undefined);
 }
 
 /** The heartbeat, timed: the phone's own measure of the link's latency. */
@@ -415,13 +443,16 @@ export async function start() {
       } catch {
         // An unreadable copy is no copy: the computer's next list replaces it.
       }
+      // A new pairing starts cold even if the previous pairing left a file for this machine.
+      if (!saved?.device || saved.device !== link.device || !Array.isArray(saved.cards)) saved = null;
+      if (saved) shelved.set(id, saved);
       return {
         id,
         link,
         name: link.name,
         status: 'offline' as const,
         ops: [],
-        cards: Array.isArray(saved?.cards) ? saved.cards : [],
+        cards: saved?.cards ?? [],
         spaces: saved?.spaces ?? {},
         ...(saved?.spaceDirs && { spaceDirs: saved.spaceDirs }),
         ...(saved?.seen && { seen: saved.seen }),
@@ -437,7 +468,7 @@ export async function start() {
       if (m.status === 'offline') {
         stopRetry(m.id);
         connect(m.id);
-      } else if (m.status === 'online') refresh(m.id);
+      } else if (m.status === 'online' || m.status === 'syncing') refresh(m.id);
     }
   });
 }
@@ -448,18 +479,23 @@ export async function pair(link: Link) {
   probe.close();
   await saveMachine(link);
   const id = machineId(link);
+  const previous = get(id);
   const old = remotes.get(id);
   remotes.delete(id);
   old?.close();
   dialing.delete(id);
   stopRetry(id);
+  shelved.delete(id);
+  // It is still the same computer, but a heartbeat belongs to the pairing that measured it.
+  const clearedHeartbeat = previous?.link.device !== link.device && beats.delete(id);
   const fresh: Machine = { id, link, name: link.name, status: 'offline', ops: [], cards: [], spaces: {} };
   state = {
     ...state,
-    machines: get(id)
+    machines: previous
       ? state.machines.map((m) => (m.id === id ? fresh : m))
       : [...state.machines, fresh],
   };
+  if (clearedHeartbeat) beatListeners.forEach((l) => l());
   listeners.forEach((l) => l());
   await connect(id);
 }
@@ -472,18 +508,20 @@ export async function forget(id: string) {
   old?.close();
   dialing.delete(id);
   stopRetry(id);
-  await forgetQuota(id);
+  const quota = forgetQuota(id);
   shelf?.drop(id);
   shelved.delete(id);
   beats.delete(id);
   beatListeners.forEach((l) => l());
   state = { ...state, machines: state.machines.filter((m) => m.id !== id) };
   listeners.forEach((l) => l());
+  await quota;
 }
 
 export function reconnect(id: string) {
   stopRetry(id);
-  connect(id);
+  if (get(id)?.status === 'syncing') void refresh(id);
+  else connect(id);
 }
 
 /** Whether the machine offers `op` to this phone (its `hello` lists it). */
@@ -514,6 +552,25 @@ export function useHub(): State {
 }
 
 /** A write named by a request id, sent again under it after a reconnect (`named.ts`). */
-export function write(machine: string, op: string, fields: Record<string, unknown>) {
-  return named(() => remotes.get(machine), op, fields);
+export function write(
+  machine: string,
+  op: string,
+  fields: Record<string, unknown>,
+  options: { device?: string; capability?: string } = {},
+) {
+  const device = options.device ?? get(machine)?.link.device;
+  return named(() => {
+    // The host's deduplication key includes this device. A new pairing cannot
+    // safely replay an operation that could have taken under the previous one.
+    const current = get(machine);
+    if (current?.link.device !== device) throw new RemoteError(tr(UNSURE));
+    const link = remotes.get(machine);
+    if (current?.status !== 'online') return undefined;
+    if (options.capability && link && !link.ended) {
+      if (!supports(current, options.capability)) {
+        throw new RemoteError(tr('这台电脑的 Fibo 还不支持，更新后可用'));
+      }
+    }
+    return link;
+  }, op, fields);
 }

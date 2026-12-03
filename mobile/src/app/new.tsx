@@ -5,8 +5,8 @@
 // to talk, and sending starts it (user, 2026-11-29: 「它和我们的正常的输入方式不太一样，它就是搞成了两套了」).
 // The space its tab goes in is shown and sent, so it never lands somewhere unsaid; the
 // Pictures picked here go with the first message, on a computer that says it takes them.
-import { router } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { confirm, oops } from '@/actions';
 import { lang, tr } from '@/i18n';
@@ -30,6 +30,7 @@ export default function NewTask() {
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const lastLookup = useRef(0);
   const online = machines.filter((m) => m.status === 'online');
   const m = machines.find((x) => x.id === draft.machine) ?? online[0] ?? machines[0];
   const transcribe = m && supports(m, 'transcribe') ? (audio: string) => write(m.id, 'transcribe', { audio, lang: lang() }).then((r) => String(r?.text ?? '')) : undefined;
@@ -65,22 +66,33 @@ export default function NewTask() {
 
   // Another directory, Agent or computer: another 「上次」.
   useEffect(() => {
+    lastLookup.current++;
     setNote('');
     if (getDraft().resume) setDraft({ resume: undefined });
-  }, [draft.cwd, draft.agent, draft.machine]);
+  }, [cwd, draft.cwd, draft.agent, draft.machine, draft.space]);
+  useFocusEffect(useCallback(() => () => {
+    lastLookup.current++;
+  }, []));
 
   /** Finds the last conversation here. One still running is not opened again: you go to it. */
   async function findLast() {
     const r = m ? remote(m.id) : null;
-    if (!m || !r || !cwd) return;
+    if (!m || !r || !cwd || busy) return;
+    const lookup = ++lastLookup.current;
+    const current = () => {
+      const chosen = getDraft();
+      return lookup === lastLookup.current && chosen.machine === m.id
+        && chosen.cwd === draft.cwd && chosen.agent === draft.agent && chosen.space === draft.space;
+    };
     setNote('');
     try {
-      const { session: found } = await r.request('lastsession', { cwd: cwd, agent: draft.agent });
+      const { session: found } = await r.request('lastsession', { cwd, agent: draft.agent });
+      if (!current()) return;
       if (!found) setNote(tr('这个目录里没有 {agent} 的旧对话', { agent: m?.agentNames?.[draft.agent] || draft.agent }));
       else if (found.terminal) router.replace({ pathname: '/chat', params: { machine: m.id, terminal: found.terminal } });
       else setDraft({ resume: { id: found.id, title: found.title, updated: found.updated } });
     } catch (e) {
-      setNote((e as Error).message);
+      if (current()) setNote((e as Error).message);
     }
   }
 
@@ -90,6 +102,7 @@ export default function NewTask() {
       oops(missing || tr('先选一个目录'));
       return false;
     }
+    lastLookup.current++;
     setBusy(true);
     try {
       const space = land.space?.id;
@@ -97,7 +110,7 @@ export default function NewTask() {
       for (const p of canPicture ? pictures : []) images.push((await write(m.id, 'image', { data: p.base64 })).path);
       const where = { ...(space ? { space } : {}), ...(images.length ? { images } : {}) };
       const ok = await write(m.id, 'open', draft.resume ? { resume: draft.resume.id, ...where, ...(prompt ? { prompt } : {}) } : { cwd: cwd, agent: draft.agent, prompt, ...where });
-      if (ok?.terminal && images.length) rememberSent(m.id, ok.terminal, prompt, pictures);
+      if (ok?.terminal && images.length) rememberSent(m.id, ok.terminal, draft.resume?.id ?? null, images, pictures);
       const ignored = ignoredPick(spaces, space, cwd, ok ?? {});
       resetDraft();
       await refresh(m.id);

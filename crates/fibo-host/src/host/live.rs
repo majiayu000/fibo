@@ -3,6 +3,13 @@
 use super::*;
 use fibo_platform::local;
 
+mod stop;
+pub(super) use stop::{
+    dispatch_close, mark_ended_close, prepare_close, resume_closed_terminal, stop_terminal, Closing,
+};
+#[cfg(test)]
+use stop::{has_original_member, stop_terminal_with, HANGUP_GRACE};
+
 pub(super) type Frame = (u8, Arc<Vec<u8>>);
 /// Input read off a viewer's socket but not yet written to the PTY; past this it is refused.
 const INBOX_LIMIT: usize = 4 << 20;
@@ -149,79 +156,6 @@ pub(super) fn resync(
     Ok(frames)
 }
 
-/// Hang up one terminal, as closing a terminal window does: SIGHUP to the shell's
-/// process group and to its foreground job's. An interactive zsh ignores SIGTERM and
-/// runs an Agent in a group of its own, so SIGTERM to the shell's group alone ended
-/// neither. A terminal that already ended is left alone. Whatever ignores the hangup is
-/// killed after `HANGUP_GRACE`: the tab is gone, so nothing could stop it later.
-pub(super) fn stop_terminal(terminal: &LiveTerminal) -> io::Result<()> {
-    stop_terminal_with(terminal, fibo_platform::process::hang_up_group)
-}
-fn stop_terminal_with(
-    terminal: &LiveTerminal,
-    hang_up: impl Fn(i32) -> io::Result<()>,
-) -> io::Result<()> {
-    let live = lock(terminal)?;
-    if live.exited && live.drained {
-        return Ok(());
-    }
-    let shell = live.pid as i32;
-    let foreground = live.master.foreground_group().filter(|&g| g != shell);
-    drop(live);
-    // Only this terminal's own process groups, never a name-based kill.
-    let groups: Vec<_> = std::iter::once(shell)
-        .chain(foreground)
-        .map(|group| {
-            let members: Vec<_> = fibo_platform::process::group_members(group)
-                .into_iter()
-                .filter_map(|pid| fibo_platform::inspect::started_micros(pid).map(|at| (pid, at)))
-                .collect();
-            (group, members)
-        })
-        .collect();
-    let mut error = None;
-    for (group, _) in &groups {
-        if let Err(e) = hang_up(*group) {
-            error.get_or_insert(e);
-        }
-    }
-    let weak = Arc::downgrade(terminal);
-    thread::spawn(move || {
-        thread::sleep(HANGUP_GRACE);
-        let terminal = weak.upgrade();
-        let live = terminal.as_ref().and_then(|terminal| lock(terminal).ok());
-        for (group, members) in &groups {
-            // HUP can end the leader and detach the PTY while a child survives. Any
-            // original member still in the group identifies it, without trusting a reused PID.
-            let same_group = has_original_member(*group, members);
-            let still_attached = live.as_ref().is_some_and(|live| {
-                (*group == shell && !live.exited) || Some(*group) == live.master.foreground_group()
-            });
-            let still_ours = same_group || still_attached;
-            if !still_ours {
-                continue;
-            }
-            if let Err(e) = fibo_platform::process::kill_group(*group) {
-                eprintln!("kill closed terminal's group {group}: {e}");
-            }
-        }
-    });
-    error.map_or(Ok(()), Err)
-}
-
-fn has_original_member(group: i32, members: &[(u32, u64)]) -> bool {
-    fibo_platform::process::group_members(group)
-        .into_iter()
-        .any(|pid| {
-            members.iter().any(|&(original, at)| {
-                pid == original && fibo_platform::inspect::started_micros(pid) == Some(at)
-            })
-        })
-}
-
-/// Long enough for an Agent to save its conversation on hangup.
-const HANGUP_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
-
 fn record_exit(shared: &Shared, terminal: &LiveTerminal, id: &str) -> io::Result<()> {
     let mut host = lock(shared)?;
     if !host
@@ -335,7 +269,7 @@ pub(super) fn release_ended(host: &mut Host) {
         workspace,
         ..
     } = host;
-    closed.retain(|id| {
+    closed.retain(|id, closing| {
         // A physically ended PTY may still be needed to retry its exit write.
         let ended = !terminals.contains_key(id)
             || workspace
@@ -345,7 +279,7 @@ pub(super) fn release_ended(host: &mut Host) {
         if ended {
             terminals.remove(id);
         }
-        !ended
+        !ended || closing.armed()
     });
 }
 
@@ -437,10 +371,13 @@ pub(super) fn pump(
         let wait = quiet_at.map(|at| at.saturating_duration_since(Instant::now()));
         // Only reading the PTY ends this loop. Screen checks, query replies and titles are
         // side work: if they fail, the terminal must keep streaming instead of freezing.
-        let n = match reader.next(&mut bytes, wait)? {
+        // The reader and the handoff snapshot use the same lock while taking Unix bytes.
+        let (read, live) = reader.next_with_guard(&mut bytes, wait, || lock(terminal))?;
+        let n = match read {
             term::Read::Data(n) => n,
             term::Read::Closed => return Ok(()),
             term::Read::Quiet => {
+                drop(live);
                 quiet_at = check_screen_wait(terminal, shared, id).unwrap_or_else(|e| {
                     eprintln!("terminal {id}: screen check: {e}");
                     None
@@ -449,7 +386,10 @@ pub(super) fn pump(
             }
         };
         quiet_at = Some(Instant::now() + SCREEN_QUIET);
-        let mut live = lock(terminal)?;
+        let mut live = match live {
+            Some(live) => live,
+            None => lock(terminal)?,
+        };
         let Live {
             marks, master, pid, ..
         } = &mut *live;

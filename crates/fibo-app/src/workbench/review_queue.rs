@@ -7,24 +7,10 @@
 use super::board::Column;
 use super::*;
 
-/// What 逐个验收 may mark and queue.
-pub(super) fn reviewable(status: Status, left_behind: bool) -> bool {
-    status == Status::Review && !left_behind
-}
-
-/// The terminal to close once the mark is in: the session's live one, unless closing it
-/// would break into a turn or leave a question unanswered.
-pub(super) fn terminal_to_close(session: Option<&str>, interrupted: bool) -> Option<String> {
-    session.filter(|_| !interrupted).map(str::to_owned)
-}
-
 impl Workbench {
     /// What 逐个验收 may mark and queue, of this workspace's sessions.
     pub(super) fn session_reviewable(&self, s: &AgentSession) -> bool {
-        reviewable(
-            status_of(&self.workspace, s),
-            fibo_core::status::left_behind(&self.workspace, s).is_some(),
-        )
+        fibo_core::status::can_complete_review(&self.workspace, s, now())
     }
     pub(super) fn start_review(&mut self, at: u64, cx: &mut Context<Self>) {
         let queue: Vec<String> = (self.column_sessions(Column::Needs, at).into_iter())
@@ -49,55 +35,60 @@ impl Workbench {
             &mut o.review_rest,
         );
     }
-    /// A form opened from the queue took the keyboard and left 鸟瞰: however it closed
-    /// (saved, 取消, Esc), the queue's page and its keys come back.
-    pub(super) fn return_to_queue(&mut self, cx: &mut Context<Self>) {
-        if !self.overview.cleanup.is_empty() && self.tasks.form.is_none() && !self.nav.overview {
-            self.nav.overview = true;
-            self.nav.pending_focus = true;
-            self.sync_panes(cx);
-        }
-    }
     /// The state that keeps this queued session from being marked here, if any.
     pub(super) fn review_blocked(&self, s: &AgentSession) -> Option<Status> {
         (self.overview.cleanup_review && !self.session_reviewable(s))
             .then(|| status_of(&self.workspace, s))
     }
-    /// 完成 on the queue's page. In 逐个验收 the terminal closes after the host accepts the
-    /// mark, as it refuses one made on a turn the window had not seen start yet.
-    pub(super) fn complete_queued(&mut self, id: String, cx: &mut Context<Self>) {
+    /// Capture the turn and its terminal from the card. During review the host makes
+    /// the decision and takes the pane out as one edit.
+    pub(super) fn queue_completion(&self, session: &AgentSession) -> Edit {
+        let id = session.id.clone();
+        let seen = self.workspace.seen_session(session);
         if self.overview.cleanup_review {
-            self.overview.review_closing = Some(id.clone());
-        }
-        self.edit(
-            Edit::SetOutcome {
-                seen: None,
+            Edit::CompleteReview {
+                version: self
+                    .workspace
+                    .session_outcome_version(&id)
+                    .unwrap_or_default(),
                 id,
+                seen,
+                terminal: live_terminal(&self.workspace, session).map(|t| t.id.clone()),
+            }
+        } else {
+            Edit::SetOutcome {
+                id,
+                seen: Some(seen),
                 outcome: Outcome::Completed,
-            },
-            cx,
-        );
+            }
+        }
     }
-    /// Runs on each new snapshot: closes the terminal of the session whose mark just landed.
-    pub(super) fn close_reviewed(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.overview.review_closing.clone() else {
-            return;
-        };
-        let Some(s) = (self.workspace.agent_sessions.iter()).find(|s| s.id == id) else {
-            self.overview.review_closing = None;
-            return;
-        };
-        if s.outcome != Outcome::Completed {
+
+    /// When the accepted snapshot removes the selected tab, keep the close navigation:
+    /// the next surviving tab on the right, or one on the left.
+    pub(super) fn follow_review_tabs(&mut self, next: &Workspace) {
+        if !self.overview.cleanup_review {
             return;
         }
-        let live = live_terminal(&self.workspace, s).map(|t| t.id.clone());
-        self.overview.review_closing = None;
-        let interrupted = live
-            .as_ref()
-            .is_some_and(|t| interrupts(&self.running_agents(&Closing::Pane(t.clone()))));
-        if let Some(terminal) = terminal_to_close(live.as_deref(), interrupted) {
-            self.close_now(Closing::Pane(terminal), cx);
+        let Some(current) = self.nav.tab.as_deref() else {
+            return;
+        };
+        let survives = |id: &str| next.tabs.iter().any(|tab| tab.id == id);
+        if survives(current) {
+            return;
         }
+        let Some(at) = self.workspace.tabs.iter().position(|tab| tab.id == current) else {
+            return;
+        };
+        let (left, right) = self.workspace.tabs.split_at(at);
+        self.nav.tab = right[1..]
+            .iter()
+            .chain(left.iter().rev())
+            .find(|tab| tab.space == self.nav.space && survives(&tab.id))
+            .map(|tab| tab.id.clone());
+        self.nav.zoomed = None;
+        self.nav.focused = None;
+        self.nav.pending_focus = true;
     }
 }
 
@@ -116,7 +107,7 @@ impl Workbench {
         match step {
             "board" => self.show_overview(cx),
             "start" => self.start_review(now(), cx),
-            "skip" => self.overview.cleanup_index += 1,
+            "skip" => self.skip_cleanup(),
             "defersave" => {
                 if let Some(form) = &self.tasks.form {
                     form.fields[0].update(cx, |f, _| f.set_text(not_ui!("等周一再看")));
@@ -179,32 +170,6 @@ impl Workbench {
         (self.workspace.agent_sessions.iter())
             .find(|s| &s.id == id)
             .map(|s| s.transcript.clone())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_finished_turn_can_be_marked_with_one_key() {
-        for status in Status::ALL {
-            assert_eq!(
-                reviewable(status, false),
-                status == Status::Review,
-                "{status:?}"
-            );
-            assert!(
-                !reviewable(status, true),
-                "enter would end a server: {status:?}"
-            );
-        }
-    }
-    #[test]
-    fn a_terminal_with_a_live_agent_stays_open() {
-        assert_eq!(terminal_to_close(Some("t"), false).as_deref(), Some("t"));
-        assert_eq!(terminal_to_close(Some("t"), true), None);
-        assert_eq!(terminal_to_close(None, false), None);
     }
 }
 

@@ -9,8 +9,9 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { BlurTargetView } from 'expo-blur';
 import { approve, deny, oops, settle } from '@/actions';
 import { tk, tr } from '@/i18n';
-import { type Card, type Machine, reconnect, supports, useHub } from '@/remote/hub';
-import { useAsk } from '@/remote/useAsk';
+import { type Card, type Machine, lastSnapshotAt, reconnect, supports, useHub } from '@/remote/hub';
+import { SNOOZE } from '@/remote/outcome';
+import { approvalScope, useAsk } from '@/remote/useAsk';
 import { setInboxView, useInboxView } from '@/store/inboxView';
 import { drop, useOutbox } from '@/store/outbox';
 import { rowAnswers } from '@/ui/answers';
@@ -25,13 +26,13 @@ import { StickyBelow, StickyOffset } from '@/ui/sticky';
 import { chipSpace } from '@/ui/spaces';
 import { FiboTitle } from '@/ui/fibomark';
 import { getDraft, setDraft } from '@/store/draft';
-import { type Arranged, type Item, arrange, connectionLine, elsewhereLine, foldLabel, itemKey, pulse, namesComputer, offlineRows, restLabel, runningShown, shelve, undoTo } from '@/ui/inbox';
+import { type Arranged, type Item, arrange, connectionLine, elsewhereLine, foldLabel, itemKey, pulse, namesComputer, offlineRows, restLabel, runningShown, shelve } from '@/ui/inbox';
 import { TabBar } from '@/ui/tabs';
 import { statusColor } from '@/ui/status';
 import { Swipe, justSwiped } from '@/ui/swipe';
 import { TrustAsk } from '@/ui/trust';
 import { UpdateAsk } from '@/ui/update';
-import { type Theme, useTheme } from '@/ui/theme';
+import { ago, type Theme, useTheme } from '@/ui/theme';
 import { useHold, useSettled } from '@/ui/useHold';
 
 const open = (m: Machine, c: Card) => {
@@ -49,11 +50,11 @@ function run(p: Promise<unknown>) {
 function ApprovalRow({ m, c, t, place, named }: Item & { t: Theme; place: string; named: boolean }) {
   const online = m.status === 'online';
   const ask = useAsk(m.id, c, online);
-  const can = supports(m, 'answer');
+  const can = !!c.session && supports(m, 'approvalscope');
   const [lines, setLines] = useState<number | null>(null);
   const buttons = rowAnswers(ask, lines, can);
   // A change from 看全文 to 允许 is a new button under the finger: the wait starts again.
-  const settled = useSettled(`${ask.subject}|${ask.note}|${place}|${buttons.join()}`);
+  const settled = useSettled(JSON.stringify([...approvalScope(c), ask.subject, ask.note, ask.detail, place, buttons]));
   // Until the list shows the answer, the row is what it was: no second answer for what comes next.
   const [busy, setBusy] = useState(false);
   const off = busy || !settled.ready;
@@ -138,13 +139,15 @@ function Swiped({ m, c, t, last, nth, named, boxed, onSettle }: Item & { t: Them
 }
 
 function Offline({ m, t }: { m: Machine; t: Theme }) {
+  const at = m.status === 'offline' || (m.status === 'syncing' && m.error) ? lastSnapshotAt(m.id) : undefined;
   return (
     <Pressable onPress={() => reconnect(m.id)} style={[s.offline, { borderColor: t.sep }]}>
       <View style={[s.dotSmall, { backgroundColor: m.status === 'refused' ? t.err : t.dim }]} />
       <Text style={{ color: t.text, fontSize: 13 }}>{m.name || tr('电脑')}</Text>
       {/* All of it: the reason ends with what to do, cut off on a real phone (11-16 walk). */}
       <Text style={{ color: m.status === 'refused' ? t.err : t.dim, fontSize: 13, flex: 1 }}>
-        {m.status === 'connecting' ? tr('正在连接…') : tr('{why} · 点这里重试', { why: m.error ?? tr('没连上') })}
+        {m.status === 'connecting' ? tr('正在连接…') : m.status === 'syncing' && !m.error ? tr('正在同步会话…') : tr('{why} · 点这里重试', { why: m.error ?? tr('没连上') })}
+        {at === undefined ? null : ` · ${tr('会话快照：{when}', { when: ago(at) })}`}
       </Text>
     </Pressable>
   );
@@ -168,7 +171,7 @@ export default function Inbox() {
   if (!shown.current || !hold.held()) shown.current = arrange(machines, shown.current?.pins ?? []);
   const view = useInboxView();
   const shelf = shelve(shown.current, view.space);
-  const { pinned, ahead, review, running, behind, later, done } = shelf;
+  const { pinned, ahead, review, running, behind, cached, later, done } = shelf;
   const named = namesComputer(machines);
   const line = connectionLine(machines);
   const now = pulse(shelf);
@@ -183,10 +186,11 @@ export default function Inbox() {
   const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(undoTimer.current), []);
   const onSettle: Settler = (m, c, outcome) => {
-    const before = undoTo(c);
-    settle(m.id, c, outcome).then(() => {
+    const next = outcome === 'done' ? 'Completed' : SNOOZE;
+    settle(m.id, c, next).then((receipt) => {
+      if (!receipt) return;
       clearTimeout(undoTimer.current);
-      setUndo({ text: tr(UNDO_WORDS[outcome]), back: () => run(settle(m.id, c, before)) });
+      setUndo({ text: tr(UNDO_WORDS[outcome]), back: () => run(settle(m.id, { ...c, outcome_seen: receipt.after, outcome_version: receipt.version }, receipt.before)) });
       undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
     }, (e) => oops((e as Error).message));
   };
@@ -250,6 +254,8 @@ export default function Inbox() {
   }
   if (behind.length > 0) stick('g-rest', <Group label={restLabel(behind)} />);
   behind.forEach((i) => nodes.push(<Swiped key={itemKey(i)} m={i.m} c={i.c} t={t} named={named} onSettle={onSettle} />));
+  if (cached.length > 0) stick('g-cached', <Group label={tr('上次快照 · {n}', { n: cached.length })} />);
+  cached.forEach((i) => nodes.push(<Row key={itemKey(i)} m={i.m} c={i.c} named={named} onPress={() => open(i.m, i.c)} />));
   if (loaded && machines.some((m) => m.status === 'online') && shelf.empty)
     nodes.push(
       <Text key="nothing" style={[s.emptyText, { color: t.dim, paddingVertical: 24 }]}>
@@ -297,7 +303,7 @@ export default function Inbox() {
     if (showDone)
       done.forEach(({ m, c }) =>
         nodes.push(
-          <Swipe key={`${m.id}/${c.id}`} right={{ label: tr('放回收件箱'), color: t.well, fg: t.text, run: () => run(settle(m.id, c, 'open')) }}>
+          <Swipe key={`${m.id}/${c.id}`} right={{ label: tr('放回收件箱'), color: t.well, fg: t.text, run: () => run(settle(m.id, c, 'Open')) }}>
             <Row m={m} c={c} named={named} dim right={{ text: tr('已处理') }} onPress={() => open(m, c)} />
           </Swipe>,
         ),

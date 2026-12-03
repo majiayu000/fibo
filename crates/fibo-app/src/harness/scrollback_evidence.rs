@@ -13,10 +13,21 @@ pub(super) fn start(
         let handle = *handle;
         cx.spawn(async move |cx| {
             use gpui::InputEvent;
+            const APPENDED: &str = "FIBO-append-25";
+            let page = std::env::var("MOORING_PAGE_LIST").unwrap_or_default();
+            let append = page == "ScrollbackTabSwitchAppend";
+            let gate = append.then(|| directory.join(format!("append-{}.go", std::process::id())));
             cx.background_executor().timer(Duration::from_secs(2)).await;
             std::fs::create_dir_all(&directory).unwrap();
             let pane = handle.update(cx, |view, _, _| view.visual_shown_pane()).unwrap();
-            pane.update(cx, |p, cx| p.visual_type("clear; seq 1 300\r", cx));
+            let command = if let Some(gate) = &gate {
+                assert!(!gate.exists(), "use a fresh evidence directory");
+                let gate = fibo_platform::shell::quote_posix(&gate.to_string_lossy());
+                format!("clear; seq 1 300; while [ ! -f {gate} ]; do sleep 0.05; done; printf 'FIBO-append-%s\\n' 25\r")
+            } else {
+                "clear; seq 1 300\r".into()
+            };
+            pane.update(cx, |p, cx| p.visual_type(&command, cx));
             for _ in 0..50 {
                 cx.background_executor().timer(Duration::from_millis(200)).await;
                 if pane.update(cx, |p, _| p.visual_text()).lines().any(|l| l.trim() == "300") { break; }
@@ -29,7 +40,7 @@ pub(super) fn start(
                     window.render_to_image().unwrap().save(path).unwrap();
                 }).unwrap();
             };
-            if std::env::var("MOORING_PAGE_LIST").as_deref() == Ok("ScrollbackTabSwitch") {
+            if append || page == "ScrollbackTabSwitch" {
                 handle
                     .update(cx, |_, window, cx| {
                         pane.update(cx, |p, cx| p.visual_search("25", window, cx))
@@ -37,7 +48,18 @@ pub(super) fn start(
                     .unwrap();
                 cx.background_executor().timer(Duration::from_millis(500)).await;
                 pane.update(cx, |p, cx| p.visual_scroll_row(90, cx));
-                pane.update(cx, |p, cx| p.select_all(cx));
+                if append {
+                    // Select rows that the new output cannot change, as a native drag does.
+                    let (from, to) = pane.read_with(cx, |p, _| (p.visual_cell(2, 0), p.visual_cell(4, 1)));
+                    let (from, to) = (from.expect("pane laid out"), to.expect("pane laid out"));
+                    cx.update_window(handle.into(), |_, window, app| {
+                        window.dispatch_event(gpui::MouseDownEvent { button: gpui::MouseButton::Left, position: from, modifiers: Default::default(), click_count: 1, first_mouse: false }.to_platform_input(), app);
+                        window.dispatch_event(gpui::MouseMoveEvent { position: to, pressed_button: Some(gpui::MouseButton::Left), modifiers: Default::default() }.to_platform_input(), app);
+                        window.dispatch_event(gpui::MouseUpEvent { button: gpui::MouseButton::Left, position: to, modifiers: Default::default(), click_count: 1 }.to_platform_input(), app);
+                    }).unwrap();
+                } else {
+                    pane.update(cx, |p, cx| p.select_all(cx));
+                }
                 shot("6-before-tab-switch.png", cx);
                 let view = |pane: &gpui::Entity<crate::terminal::pane::Pane>, cx: &gpui::AsyncApp| {
                     pane.read_with(cx, |p, _| {
@@ -46,6 +68,23 @@ pub(super) fn start(
                 };
                 let before = view(&pane, cx);
                 assert!(!before.1.1.is_empty() && before.2.is_some());
+                let search_kept = |after: &(Option<usize>, Vec<usize>)| {
+                    if append {
+                        after.0 == before.1.0
+                            && after.1.starts_with(&before.1.1)
+                            && after.1.len() > before.1.1.len()
+                    } else {
+                        after == &before.1
+                    }
+                };
+                let socket = handle.update(cx, |v, _, _| v.visual_socket()).unwrap();
+                let terminal = pane.read_with(cx, |p, _| p.terminal_id().to_owned());
+                let pid = || match rpc(&socket, &Request::Workspace).unwrap() {
+                    Reply::Workspace(w) => w.terminals.iter()
+                        .find(|t| t.id == terminal).and_then(|t| t.pid),
+                    reply => panic!("unexpected workspace reply {reply:?}"),
+                };
+                let original_pid = append.then(|| pid().expect("original PTY process is running"));
                 let old_tab = handle
                     .update(cx, |v, _, _| v.visual_tabs().1.expect("shown tab"))
                     .unwrap();
@@ -65,11 +104,40 @@ pub(super) fn start(
                 assert!(switched, "a different tab becomes visible");
                 shot("7-other-tab.png", cx);
                 assert!(old_pane.upgrade().is_none(), "hidden pane releases its connection");
-                handle.update(cx, |v, _, cx| v.visual_show_tab(&old_tab, cx)).unwrap();
+                if let Some(gate) = gate {
+                    std::fs::write(gate, b"").unwrap();
+                    let mut saw_append = false;
+                    for _ in 0..50 {
+                        cx.background_executor().timer(Duration::from_millis(100)).await;
+                        if matches!(
+                            rpc(&socket, &Request::ReadScreen { id: terminal.clone(), rows: 20 }),
+                            Ok(Reply::Text(text)) if text.lines().any(|line| line.trim() == APPENDED)
+                        ) {
+                            saw_append = true;
+                            break;
+                        }
+                    }
+                    assert!(saw_append, "the host read the trailing line before the tab returned");
+                    assert_eq!(pid(), original_pid, "the same PTY produced the trailing line");
+                    eprintln!("hidden terminal {terminal} PID {original_pid:?} produced {APPENDED}");
+                }
+                // Click the tab so GPUI draws the reattached pane before we wait for its search.
+                let at = handle.update(cx, |v, _, _| {
+                    let (ids, _, _) = v.visual_tab_row();
+                    let index = ids.iter().position(|id| id == &old_tab).expect("old tab is in the tab row");
+                    let label = v.visual_tab_bounds()[index];
+                    gpui::point(label.left() + px(14.), label.center().y)
+                }).unwrap();
+                cx.update_window(handle.into(), |_, window, app| {
+                    native_click(window, app, at, gpui::MouseButton::Left);
+                }).unwrap();
+                let selected = handle.update(cx, |v, _, _| v.visual_tab_row().1).unwrap();
+                assert_eq!(selected.as_ref(), Some(&old_tab), "the native click selects the old tab");
                 let returned = handle.update(cx, |v, _, _| v.visual_shown_pane()).unwrap();
                 for _ in 0..30 {
                     cx.background_executor().timer(Duration::from_millis(100)).await;
-                    if view(&returned, cx) == before {
+                    let after = view(&returned, cx);
+                    if after.0 == before.0 && after.2 == before.2 && search_kept(&after.1) {
                         break;
                     }
                 }
@@ -82,7 +150,7 @@ pub(super) fn start(
                     after.2.as_ref().map_or(0, String::len),
                 );
                 assert_eq!(before.0, after.0, "switching tabs preserves the first visible row");
-                assert_eq!(before.1, after.1, "switching tabs preserves search matches");
+                assert!(search_kept(&after.1), "search keeps its current match and includes new output: {:?} -> {:?}", before.1, after.1);
                 assert!(before.2 == after.2, "switching tabs preserves the selected text");
                 eprintln!("tab switch native PASS");
                 cx.update(|cx| cx.quit());

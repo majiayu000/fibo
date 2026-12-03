@@ -1,11 +1,12 @@
 // One todo: your words, what done means, the progress written back, newest first. 接着做 goes
 // to the conversation working on it, or starts its Agent for it; 标记完成 is yours, with an undo.
-import { router, useLocalSearchParams } from 'expo-router';
-import { useRef, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { oops } from '@/actions';
 import { tr } from '@/i18n';
 import { type Todo, refresh, supports, useHub, write } from '@/remote/hub';
+import { type OutcomeUndo, outcomeUndo, todoOutcome } from '@/remote/outcome';
 import { Nav, Notice, Wide, useBottom } from '@/ui/kit';
 import { agentName } from '@/ui/status';
 import { ago, useTheme } from '@/ui/theme';
@@ -13,8 +14,12 @@ import { todoSpace } from '@/ui/todos';
 import { StateWord } from '@/ui/todoWord';
 
 export default function TodoScreen() {
-  const t = useTheme();
   const { machine, id } = useLocalSearchParams<{ machine: string; id: string }>();
+  return <TodoDetail key={JSON.stringify([machine, id])} machine={machine} id={id} />;
+}
+
+function TodoDetail({ machine, id }: { machine: string; id: string }) {
+  const t = useTheme();
   const { machines } = useHub();
   const m = machines.find((x) => x.id === machine);
   const live = m?.todos?.find((x) => x.id === id);
@@ -22,8 +27,14 @@ export default function TodoScreen() {
   const seen = useRef<Todo | undefined>(undefined);
   if (live) seen.current = live;
   const todo = live ?? seen.current;
-  const [closed, setClosed] = useState(false);
+  const [closed, setClosed] = useState<OutcomeUndo | null>(null);
   const [busy, setBusy] = useState(false);
+  // Returning to a mounted detail is a new visit for navigation and alerts.
+  const visit = useRef<symbol | null>(null);
+  useFocusEffect(useCallback(() => {
+    visit.current = Symbol();
+    return () => { visit.current = null; };
+  }, []));
   const bottom = useBottom();
 
   if (!m || !todo) {
@@ -34,36 +45,45 @@ export default function TodoScreen() {
       </View>
     );
   }
-  const canClose = supports(m, 'todooutcome');
+  const canClose = !!live && supports(m, 'todooutcome');
   // A computer that knows `todoadd` also starts a todo when asked to open one.
-  const canStart = !!todo.terminal || (supports(m, 'open') && supports(m, 'todoadd'));
+  const canStart = !!live && (!!live.terminal || (supports(m, 'open') && supports(m, 'todoadd')));
   const notes = [...(todo.notes ?? [])].reverse();
 
-  async function settle(outcome: 'done' | 'open') {
+  async function settle() {
+    if (!closed && !live) return;
+    const started = visit.current;
     setBusy(true);
     try {
-      await write(m!.id, 'todooutcome', { task: todo!.id, outcome });
-      setClosed(outcome === 'done');
-      await refresh(m!.id);
+      const fields = closed
+        ? todoOutcome({ id: todo!.id, outcome_seen: 'Completed', outcome_version: closed.version }, closed.before)
+        : todoOutcome(todo!, 'Completed');
+      const receipt = await write(m!.id, 'todooutcome', fields);
+      setClosed(closed ? null : outcomeUndo(fields.seen, receipt));
     } catch (e) {
-      oops((e as Error).message);
+      if (started && visit.current === started) oops((e as Error).message);
     } finally {
+      await refresh(m!.id);
       setBusy(false);
     }
   }
 
   async function work() {
-    if (todo!.terminal) {
-      router.push({ pathname: '/chat', params: { machine: m!.id, terminal: todo!.terminal } });
+    if (!live) return;
+    const started = visit.current;
+    if (live.terminal) {
+      router.push({ pathname: '/chat', params: { machine: m!.id, terminal: live.terminal } });
       return;
     }
     setBusy(true);
     try {
-      const ok = await write(m!.id, 'open', { task: todo!.id });
+      const ok = await write(m!.id, 'open', { task: live.id });
       await refresh(m!.id);
-      if (ok?.terminal) router.push({ pathname: '/chat', params: { machine: m!.id, terminal: ok.terminal } });
+      if (started && visit.current === started && ok?.terminal) {
+        router.push({ pathname: '/chat', params: { machine: m!.id, terminal: ok.terminal } });
+      }
     } catch (e) {
-      oops((e as Error).message);
+      if (started && visit.current === started) oops((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -71,7 +91,7 @@ export default function TodoScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <Nav rule title={tr('待办')} right={closed ? undefined : <StateWord todo={todo} t={t} />} />
+      <Nav rule title={tr('待办')} right={!closed && live ? <StateWord todo={live} t={t} /> : undefined} />
       <ScrollView contentContainerStyle={{ paddingBottom: 16 }}>
         <View style={{ paddingHorizontal: 18, paddingTop: 16, gap: 4 }}>
           <Text selectable style={{ fontSize: 19, lineHeight: 27, fontWeight: '600', color: t.text }}>
@@ -115,14 +135,14 @@ export default function TodoScreen() {
       {closed ? (
         <View style={[s.btns, { borderColor: t.sep, paddingBottom: bottom + 12 }]}>
           <Text style={{ flex: 1, fontSize: 15, color: t.text }}>{tr('已标记完成')}</Text>
-          <Wide kind="outline" label={tr('撤销')} disabled={busy} onPress={() => settle('open')} height={44} />
+          <Wide kind="outline" label={tr('撤销')} disabled={busy} onPress={settle} height={44} />
         </View>
       ) : (
         (canClose || canStart) && (
           <View style={[s.btns, { borderColor: t.sep, paddingBottom: bottom + 12 }]}>
             {canClose && (
               <View style={{ flex: 1 }}>
-                <Wide kind="outline" label={tr('标记完成')} disabled={busy} onPress={() => settle('done')} />
+                <Wide kind="outline" label={tr('标记完成')} disabled={busy} onPress={settle} />
               </View>
             )}
             {canStart && (

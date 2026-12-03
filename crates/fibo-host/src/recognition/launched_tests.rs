@@ -672,12 +672,45 @@ fn a_resumed_cli_is_tied_once_it_shows_its_input() {
         argv: &argv_of,
     };
     let found = resume(&mut w, &logs, &[shell.clone(), cli.clone()], &live);
-    assert_eq!(found, [(101, "resumed".to_owned())], "its CLI is found");
+    assert_eq!(
+        found
+            .owners
+            .iter()
+            .map(|owner| (owner.pid, owner.terminal.as_str(), owner.shadowed))
+            .collect::<Vec<_>>(),
+        [(101, "resumed", false)],
+        "its CLI is found"
+    );
+    assert!(found.absent.is_empty());
     assert!(
         w.current_agent("resumed").is_none(),
         "tied before its input"
     );
     tie(&mut w, &logs, &[shell, cli]);
+    assert!(w.current_agent("resumed").is_some());
+}
+
+#[test]
+fn a_nested_conversation_does_not_hide_the_original_resume_exit() {
+    let (mut w, logs, shell, cli) = resumed();
+    let nested = process(302, cli.pid, Some(opencode()), Some("ses_y"));
+    assert_eq!(
+        tie(&mut w, &logs, &[shell, cli, nested]),
+        [(101, "resumed".to_owned())],
+        "watch the real resume process while its child runs another session"
+    );
+    assert!(
+        w.current_agent("resumed").is_none(),
+        "the nested child's input must not bind the original conversation"
+    );
+
+    let (mut w, logs, shell, cli) = resumed();
+    let same_session = process(102, cli.pid, Some(opencode()), None);
+    assert_eq!(
+        tie(&mut w, &logs, &[shell, cli, same_session]),
+        [(102, "resumed".to_owned())],
+        "a child carrying the original resume id still owns the visible input"
+    );
     assert!(w.current_agent("resumed").is_some());
 }
 
@@ -723,6 +756,10 @@ fn tie(w: &mut Workspace, logs: &[Transcript], processes: &[Process]) -> Vec<(u3
         argv: &argv_of,
     };
     resume(w, logs, processes, &live)
+        .owners
+        .into_iter()
+        .map(|owner| (owner.pid, owner.terminal))
+        .collect()
 }
 
 /// The command lines of the processes these tests make: the host's resume command for most,
@@ -731,6 +768,9 @@ fn argv_of(pid: u32) -> Vec<String> {
     match pid {
         300 => vec!["opencode".into()],
         301 => ["opencode", "--port", "0", "--session=ses_x"]
+            .map(String::from)
+            .to_vec(),
+        302 => ["opencode", "--session", "ses_y"]
             .map(String::from)
             .to_vec(),
         _ => ["opencode", "--port", "0", "--session", "ses_x"]

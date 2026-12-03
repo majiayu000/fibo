@@ -123,6 +123,7 @@
 "这个目录没有签名，不能确认文件是谁发的" = "This catalog is unsigned; cannot verify who published the files"
 
 [market_install]
+"上一次安装没完成，重启 Fibo 后再试" = "The previous installation did not finish. Restart Fibo and try again."
 "已经装过了" = "Already installed"
 "{path} 已被别的东西占用（不是插件 {id}），没有安装；把它移走或改名后再装" = "{path} is already taken by something else (not plugin {id}), so it wasn't installed; move or rename it first"
 "没有更新：新版本不再带安装步骤，要先撤回旧版做的事，但 {err}" = "Not updated: the new version removes setup steps, and undoing the old version's changes failed: {err}"

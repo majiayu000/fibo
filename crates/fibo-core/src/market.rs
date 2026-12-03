@@ -667,6 +667,9 @@ impl Offer {
     pub fn prepare(&self, plugins: &Path) -> Result<Prepared, String> {
         let e = &self.entry;
         e.check()?;
+        if install_pending(plugins, &e.id) {
+            return Err(t!("上一次安装没完成，重启 Fibo 后再试").into());
+        }
         std::fs::create_dir_all(plugins).map_err(|e| t!("建不了插件目录：{e}", e))?;
         static STAGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = STAGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

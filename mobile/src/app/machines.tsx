@@ -16,7 +16,7 @@ const OS: Record<string, string> = { macos: 'macOS', linux: 'Linux', windows: 'W
 async function remove(m: Machine) {
   const ok = await confirm(
     tr('从手机上移除「{name}」？', { name: m.name || tr('电脑') }),
-    tr('要再连这台电脑得重新扫码配对。电脑那边的配对记录不受影响。'),
+    tr('要再连这台电脑得重新扫码配对。电脑那边的配对记录不受影响。这台电脑在手机上的未发送消息会一并删除。'),
     tr('移除'),
     true,
   );
@@ -55,7 +55,7 @@ function MachineCard({ m, t }: { m: Machine; t: Theme }) {
           {m.name || tr('电脑')}
         </Text>
         <Text style={{ marginLeft: 'auto', fontSize: 13, color: online ? t.ok : t.dim, fontWeight: online ? '600' : '400' }}>
-          {online ? tr('在线') : m.status === 'connecting' ? tr('正在连接') : m.seen ? tr('{when}在线', { when: ago(m.seen) }) : tr('不在线')}
+          {online ? tr('在线') : m.status === 'connecting' ? tr('正在连接') : m.status === 'syncing' ? tr('正在同步会话…') : m.seen ? tr('{when}在线', { when: ago(m.seen) }) : tr('不在线')}
         </Text>
       </View>
       {online ? (

@@ -192,7 +192,16 @@ impl TextPosition {
     }
 
     fn restore(self, vt: &mut Vt) {
-        if History::of(vt).as_ref() != Some(&self.history) {
+        let Some(history) = History::of(vt) else {
+            return;
+        };
+        // An append can add rows without moving the ones the user was reading.
+        // Check the saved text at its original coordinates before restoring it.
+        if history.screen != self.history.screen
+            || history.cols != self.history.cols
+            || history.rows != self.history.rows
+            || history.total < self.history.total
+        {
             return;
         }
         if let Some((row, context)) = self.scroll
@@ -366,6 +375,38 @@ mod tests {
         bookmark.restore(&mut fresh);
         assert_eq!(fresh.viewport().unwrap().0, 4);
         assert_eq!(fresh.selection_text().unwrap(), selected);
+    }
+
+    #[test]
+    fn reading_position_survives_background_output_appended_to_the_same_terminal() {
+        let mut host = transcript("saved");
+        let mut last_pane = Vt::restore(&host.snapshot().unwrap()).unwrap();
+        let bookmark = bookmark(&mut last_pane);
+        let selected = last_pane.selection_text().unwrap();
+
+        host.feed(b"new trailing line\r\n");
+        let mut next_pane = Vt::restore(&host.snapshot().unwrap()).unwrap();
+        assert!(next_pane.viewport().unwrap().1 > bookmark.history.total);
+        bookmark.restore(&mut next_pane);
+
+        assert_eq!(next_pane.viewport().unwrap().0, 4);
+        assert_eq!(next_pane.selection_text().unwrap(), selected);
+    }
+
+    #[test]
+    fn reading_position_does_not_mark_an_evicted_row_after_background_output() {
+        let mut host = transcript("saved");
+        let mut last_pane = Vt::restore(&host.snapshot().unwrap()).unwrap();
+        let bookmark = bookmark(&mut last_pane);
+        host.feed(b"other line\r\n".repeat(5_100).as_slice());
+        assert!(host.search("saved").unwrap().is_empty());
+        let mut next_pane = Vt::restore(&host.snapshot().unwrap()).unwrap();
+        let following = next_pane.viewport().unwrap();
+
+        bookmark.restore(&mut next_pane);
+
+        assert_eq!(next_pane.viewport().unwrap(), following);
+        assert!(next_pane.selection_text().unwrap().is_none());
     }
 
     #[test]

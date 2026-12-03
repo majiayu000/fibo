@@ -145,19 +145,79 @@ pub(super) fn refresh_agents(
         shown: &shown,
         argv: &argv,
     };
-    for (pid, terminal) in
-        crate::recognition::launched::resume(&mut next, transcripts, &processes, &live)
+    let scan = crate::recognition::launched::resume(&mut next, transcripts, &processes, &live);
+    let mut new_starts = Vec::new();
+    for crate::recognition::launched::ResumeOwner {
+        pid,
+        terminal,
+        shadowed,
+    } in scan.owners
     {
-        host.started_clis.insert(pid, terminal);
+        let Some(start) = host.workspace.agent_starts.get(&terminal).cloned() else {
+            continue;
+        };
+        match host.started_clis.entry(pid) {
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                if entry.get().owns(&terminal, &start) {
+                    entry.get_mut().shadowed = shadowed;
+                }
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(super::launch_probe::StartedCli {
+                    terminal,
+                    start,
+                    shadowed,
+                });
+                new_starts.push(pid);
+            }
+        }
+    }
+    for terminal in scan.absent {
+        let Some(start) = next.agent_starts.get(&terminal) else {
+            continue;
+        };
+        // The process snapshot must be for the same saved pair, rather than for
+        // a new attempt made while the scan ran. A live watch handles its own exit.
+        if workspace.agent_starts.get(&terminal) == Some(start)
+            && super::launch_probe::shows_another(&workspace, &terminal, start)
+            && !host
+                .started_clis
+                .values()
+                .any(|owner| owner.owns(&terminal, start))
+        {
+            next.agent_starts.remove(&terminal);
+        }
     }
     crate::recognition::record_launch(&mut next, &processes);
     if next.agent_sessions != host.workspace.agent_sessions
         || next.agent_launch != host.workspace.agent_launch
+        || next.agent_starts != host.workspace.agent_starts
     {
         host.commit(next)?;
     }
-    host.observe_processes(&processes, &files)?;
-    Ok(())
+    let observed = host.observe_processes(&processes, &files);
+    for pid in new_starts {
+        // A nested CLI can keep an exact resume process out of the UI's process
+        // watches. Its exit still ends the start, without making it a UI target.
+        if !host.started_clis.contains_key(&pid)
+            || host.agent_pids.contains_key(&pid)
+            || host.unbound_pids.contains_key(&pid)
+            || host.unrecorded_pids.contains_key(&pid)
+        {
+            continue;
+        }
+        if let Some(exits) = &host.exits {
+            match exits.watch(pid) {
+                Ok(true) => (),
+                Ok(false) => host.agent_exited(pid)?,
+                Err(error) => {
+                    host.started_clis.remove(&pid);
+                    return Err(error);
+                }
+            }
+        }
+    }
+    observed
 }
 /// A process found before its CLI registered it stays unidentified until something else
 /// changes; the registry changing is that moment. Event-driven, like the log watch.

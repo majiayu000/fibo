@@ -1,11 +1,18 @@
 use fibo_core::model::*;
-use rusqlite::{params, Connection, OpenFlags};
-use std::{io, path::Path};
+use rusqlite::{params, Connection};
+use std::io;
 mod archive;
+mod outcome_turns;
 mod requests;
 mod starts;
+mod startup;
 
+#[cfg(test)]
+mod schema_tests;
+
+pub(crate) use requests::{AppliedRequest, PendingClose, StopTarget};
 pub struct Store(Connection);
+const SCHEMA_VERSION: i32 = 1;
 fn db_error(error: impl std::error::Error + Send + Sync + 'static) -> io::Error {
     io::Error::other(error)
 }
@@ -20,15 +27,6 @@ fn enum_value<T: serde::de::DeserializeOwned>(name: String) -> io::Result<T> {
 }
 /// A criterion's evidence column: a JSON list of attached session records, NULL when there
 /// is none. Anything else fails the load rather than quietly dropping what proved it.
-/// Refuses a database an older build left: it is not read, migrated or deleted, so nothing in
-/// it is lost; the user starts on a new runtime directory instead.
-fn old_format(root: &Path, what: &str) -> io::Error {
-    io::Error::other(format!(
-        "{} 是旧版本的格式（{what}），这个版本不读也不改它，不自动迁移或删除；\
-         用 --runtime <新目录> 启动，换一个新的运行目录",
-        root.join("workbench.sqlite").display()
-    ))
-}
 fn criterion_evidence(column: Option<String>) -> io::Result<Vec<CriterionEvidence>> {
     column.map_or(Ok(vec![]), |text| {
         serde_json::from_str(&text)
@@ -37,175 +35,6 @@ fn criterion_evidence(column: Option<String>) -> io::Result<Vec<CriterionEvidenc
 }
 
 impl Store {
-    #[cfg(test)]
-    pub fn open(root: &Path) -> io::Result<(Self, Workspace)> {
-        Self::open_keeping(root, &Default::default())
-    }
-    /// Like `open`, except that terminals in `kept` were handed over alive by the previous
-    /// host: they stay running and keep their current Agent.
-    pub fn open_keeping(
-        root: &Path,
-        kept: &std::collections::HashSet<String>,
-    ) -> io::Result<(Self, Workspace)> {
-        let (mut store, mut workspace) = Self::open_workspace(root, true)?;
-        store.recover_unhanded(&mut workspace, kept)?;
-        Ok((store, workspace))
-    }
-
-    /// The active host has already initialized the database. A replacement can
-    /// prepare from those rows, but only the runtime owner may change them.
-    pub fn open_existing(root: &Path) -> io::Result<(Self, Workspace)> {
-        Self::open_workspace(root, false)
-    }
-
-    fn open_workspace(root: &Path, initialize: bool) -> io::Result<(Self, Workspace)> {
-        let path = root.join("workbench.sqlite");
-        let db = if initialize {
-            Connection::open(path)
-        } else {
-            Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-        }
-        .map_err(db_error)?;
-        db.busy_timeout(std::time::Duration::from_secs(5))
-            .map_err(db_error)?;
-        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;")
-            .map_err(db_error)?;
-        let old: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='workspace')",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(db_error)?;
-        let old_grid: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('terminals') WHERE name='position')",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(db_error)?;
-        if old_grid {
-            return Err(old_format(root, "固定网格布局"));
-        }
-        if old {
-            return Err(old_format(root, "workspace JSON"));
-        }
-        if initialize {
-            Self::initialize(&db)?;
-        }
-        // Tabs are deleted when closed, with their panes and place in the order. A row an
-        // older build only marked closed, or left without panes or a place, is that build's.
-        let old_tabs: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM tabs WHERE closed<>0 OR id NOT IN (SELECT tab_id FROM tab_layout_nodes) OR id NOT IN (SELECT tab_id FROM tab_order))",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(db_error)?;
-        if old_tabs {
-            return Err(old_format(root, "只标记关闭或没有窗格、没有顺序的标签行"));
-        }
-        let store = Self(db);
-        let workspace = store.load(initialize)?;
-        Ok((store, workspace))
-    }
-
-    fn initialize(db: &Connection) -> io::Result<()> {
-        // WAL + NORMAL (docs/plan.md, stage 3): a crashed process loses nothing; only power loss
-        // or an OS crash can drop the last few commits. Layout, tasks and outcomes can take that,
-        // and commits under the host lock no longer fsync every time.
-        db.execute_batch("PRAGMA journal_mode=WAL;
-            CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
-            INSERT OR IGNORE INTO meta VALUES(1,0);
-            CREATE TABLE IF NOT EXISTS app_settings (id INTEGER PRIMARY KEY CHECK(id=1), notifications INTEGER NOT NULL, stale_days INTEGER NOT NULL, away_minutes INTEGER NOT NULL, default_agent TEXT NOT NULL);
-            INSERT OR IGNORE INTO app_settings VALUES(1,0,3,30,'Codex');
-            CREATE TABLE IF NOT EXISTS app_sound (id INTEGER PRIMARY KEY CHECK(id=1), sound INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS notification_receipts (session_id TEXT PRIMARY KEY, fact_key TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS client_state (id INTEGER PRIMARY KEY CHECK(id=1), last_left INTEGER NOT NULL);
-            INSERT OR IGNORE INTO client_state VALUES(1,0);
-            CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, name TEXT NOT NULL, cwd TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, space_id TEXT NOT NULL REFERENCES spaces(id), title TEXT NOT NULL, description TEXT NOT NULL, runtime TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS outcome_history (sequence INTEGER PRIMARY KEY, session_id TEXT NOT NULL, before_json TEXT NOT NULL, after_json TEXT NOT NULL, at INTEGER NOT NULL, reason TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS task_outcomes (task_id TEXT PRIMARY KEY REFERENCES tasks(id), outcome TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS task_logs (task_id TEXT PRIMARY KEY REFERENCES tasks(id), log TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS pending_tasks (terminal_id TEXT PRIMARY KEY REFERENCES terminals(id), task_id TEXT REFERENCES tasks(id));
-            CREATE TABLE IF NOT EXISTS lost_agents (terminal_id TEXT PRIMARY KEY REFERENCES terminals(id), session_id TEXT REFERENCES agent_sessions(id));
-            CREATE TABLE IF NOT EXISTS lost_shell_since (terminal_id TEXT PRIMARY KEY REFERENCES lost_agents(terminal_id) ON DELETE CASCADE, interrupted_at INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS agent_launch (session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id), flags TEXT NOT NULL);
-            -- A removed space keeps its row: its terminals and settled tasks still point at it.
-            CREATE TABLE IF NOT EXISTS removed_spaces (space_id TEXT PRIMARY KEY REFERENCES spaces(id));
-            CREATE TABLE IF NOT EXISTS quiet_spaces (space_id TEXT PRIMARY KEY REFERENCES spaces(id));
-            CREATE TABLE IF NOT EXISTS space_last_cwd (space_id TEXT PRIMARY KEY REFERENCES spaces(id), cwd TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS pinned_terminals (terminal_id TEXT PRIMARY KEY, position INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS seen_turns (session_id TEXT PRIMARY KEY, turn_key TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS tab_order (tab_id TEXT PRIMARY KEY REFERENCES tabs(id), position INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS task_criteria (task_id TEXT NOT NULL REFERENCES tasks(id), id TEXT NOT NULL, position INTEGER NOT NULL,
-                description TEXT NOT NULL, evidence TEXT, PRIMARY KEY(task_id,id), UNIQUE(task_id,position));
-            CREATE TABLE IF NOT EXISTS tabs (id TEXT PRIMARY KEY, space_id TEXT NOT NULL REFERENCES spaces(id), default_task_id TEXT REFERENCES tasks(id), title TEXT NOT NULL, closed INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS terminals (id TEXT PRIMARY KEY, space_id TEXT NOT NULL REFERENCES spaces(id), argv TEXT NOT NULL, cwd TEXT NOT NULL, pid INTEGER, process_state TEXT NOT NULL, exit_code INTEGER, error TEXT);
-            CREATE TABLE IF NOT EXISTS tab_layout_nodes (tab_id TEXT NOT NULL REFERENCES tabs(id), path TEXT NOT NULL, terminal_id TEXT UNIQUE REFERENCES terminals(id), axis TEXT, ratio INTEGER, PRIMARY KEY(tab_id,path), CHECK ((terminal_id IS NOT NULL AND axis IS NULL AND ratio IS NULL) OR (terminal_id IS NULL AND axis IN ('Right','Down') AND ratio BETWEEN 1 AND 9999)));
-            CREATE TABLE IF NOT EXISTS agent_sessions (id TEXT PRIMARY KEY, runtime TEXT NOT NULL, cli_session_id TEXT NOT NULL,
-                terminal_id TEXT REFERENCES terminals(id), is_current INTEGER NOT NULL, task_id TEXT REFERENCES tasks(id),
-                outcome TEXT NOT NULL, deferred_reason TEXT, deferred_until INTEGER, updated INTEGER NOT NULL, cwd TEXT NOT NULL, transcript TEXT NOT NULL,
-                UNIQUE(runtime,cli_session_id));
-            CREATE UNIQUE INDEX IF NOT EXISTS one_current_agent_per_terminal ON agent_sessions(terminal_id) WHERE is_current=1;
-            -- Beside agent_sessions, not in it: a host from before keeps writing its full rows.
-            CREATE TABLE IF NOT EXISTS agent_bindings (session_id TEXT PRIMARY KEY, evidence TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS session_names (session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id), name TEXT NOT NULL);")
-            .map_err(db_error)?;
-        db.execute_batch(requests::TABLE).map_err(db_error)?;
-        db.execute_batch(starts::TABLE).map_err(db_error)
-    }
-
-    /// Only after taking the runtime lock: a compatible older host may not have
-    /// the ancillary tables this version maintains.
-    pub fn recover_handoff(
-        &mut self,
-        before: &mut Workspace,
-        kept: &std::collections::HashSet<String>,
-    ) -> io::Result<()> {
-        Self::initialize(&self.0)?;
-        self.recover_unhanded(before, kept)
-    }
-
-    fn recover_unhanded(
-        &mut self,
-        before: &mut Workspace,
-        kept: &std::collections::HashSet<String>,
-    ) -> io::Result<()> {
-        let mut workspace = before.clone();
-        // Names pinned on tabs before a name had one owner move onto their conversation.
-        workspace.adopt_tab_names();
-        for terminal in &mut workspace.terminals {
-            if !kept.contains(&terminal.id)
-                && matches!(
-                    terminal.state,
-                    ProcessState::Starting | ProcessState::Running | ProcessState::Draining
-                )
-            {
-                // Recorded before `current` is cleared below: the conversation still
-                // running when the host went away is the one to resume in its place.
-                let agent = workspace
-                    .agent_sessions
-                    .iter()
-                    .find(|s| s.current && s.terminal.as_ref() == Some(&terminal.id))
-                    .map(|s| s.id.clone());
-                workspace.lost_agents.insert(terminal.id.clone(), agent);
-                terminal.state = ProcessState::Interrupted;
-                terminal.error = Some("后台已重启，原 PTY 不可重新连接；可用原 CLI 恢复".into());
-            }
-        }
-        for session in &mut workspace.agent_sessions {
-            if !session.terminal.as_ref().is_some_and(|t| kept.contains(t)) {
-                session.current = false;
-            }
-        }
-        workspace.revision += 1;
-        self.save(before, &workspace)?;
-        *before = workspace;
-        Ok(())
-    }
-
     pub fn claim_notification(&self, session: &str, key: &str) -> io::Result<bool> {
         self.0.execute("INSERT INTO notification_receipts VALUES(?1,?2) ON CONFLICT(session_id) DO UPDATE SET fact_key=excluded.fact_key WHERE fact_key<>excluded.fact_key",params![session,key]).map(|n|n>0).map_err(db_error)
     }
@@ -220,11 +49,14 @@ impl Store {
             .map_err(db_error)?
             .flatten())
     }
-    fn load(&self, initialized: bool) -> io::Result<Workspace> {
-        // Before ACK only the old owner may add tables. These two pieces of metadata
-        // are empty on a compatible host whose schema predates them.
-        let can_read = |name: &str| {
-            if initialized {
+    fn load(
+        &self,
+        kept: &std::collections::HashSet<String>,
+        cutoff: Option<i64>,
+        allow_missing_handoff_tables: bool,
+    ) -> io::Result<Workspace> {
+        let can_read = |name| {
+            if !allow_missing_handoff_tables {
                 return Ok(true);
             }
             self.0
@@ -434,42 +266,16 @@ impl Store {
         for row in rows {
             w.tabs.push(row.map_err(db_error)?);
         }
-        let mut statement = self
-            .0
-            .prepare(&format!("{} ORDER BY rowid", archive::TERMINALS))
-            .map_err(db_error)?;
-        let mut rows = statement.query([]).map_err(db_error)?;
-        while let Some(r) = rows.next().map_err(db_error)? {
-            w.terminals.push(archive::terminal(r)?);
-        }
         for tab in &mut w.tabs {
             tab.layout = load_layout(&self.0, &tab.id, "")?;
         }
-        let mut statement = self
-            .0
-            .prepare(&format!("{} ORDER BY a.rowid", archive::SESSIONS))
-            .map_err(db_error)?;
-        let mut rows = statement.query([]).map_err(db_error)?;
-        while let Some(r) = rows.next().map_err(db_error)? {
-            w.agent_sessions.push(archive::session(r)?);
-        }
-        // A table of its own, so a daemon from before naming still writes agent_sessions.
-        let mut statement = self
-            .0
-            .prepare("SELECT session_id,name FROM session_names")
-            .map_err(db_error)?;
-        let mut rows = statement.query([]).map_err(db_error)?;
-        while let Some(r) = rows.next().map_err(db_error)? {
-            let id: String = r.get(0).map_err(db_error)?;
-            if let Some(s) = w.agent_sessions.iter_mut().find(|s| s.id == id) {
-                s.name = r.get(1).map_err(db_error)?;
-            }
-        }
+        self.load_working_rows(&mut w, kept, cutoff)?;
         if can_read("agent_starts")? {
             starts::load(&self.0, &mut w)?;
         }
         Ok(w)
     }
+    #[cfg(test)]
     pub fn save(&mut self, before: &Workspace, w: &Workspace) -> io::Result<()> {
         self.save_applying(before, w, None)
     }
@@ -478,11 +284,21 @@ impl Store {
         &mut self,
         before: &Workspace,
         w: &Workspace,
-        applied: Option<&fibo_core::protocol::RequestId>,
+        applied: Option<AppliedRequest<'_>>,
     ) -> io::Result<()> {
         let tx = self.0.transaction().map_err(db_error)?;
+        Self::write_workspace(&tx, before, w, applied)?;
+        tx.commit().map_err(db_error)
+    }
+
+    fn write_workspace(
+        tx: &Connection,
+        before: &Workspace,
+        w: &Workspace,
+        applied: Option<AppliedRequest<'_>>,
+    ) -> io::Result<()> {
         if let Some(request) = applied {
-            requests::record(&tx, request, None)?;
+            requests::record_applied(tx, request)?;
         }
         if before.settings != w.settings {
             tx.execute("UPDATE app_settings SET notifications=?1,stale_days=?2,away_minutes=?3,default_agent=?4 WHERE id=1",params![w.settings.notifications,w.settings.stale_days,w.settings.away_minutes,enum_name(&w.settings.default_agent)?]).map_err(db_error)?;
@@ -584,7 +400,7 @@ impl Store {
             tx.execute("INSERT INTO terminals VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(id) DO UPDATE SET space_id=excluded.space_id,argv=excluded.argv,cwd=excluded.cwd,pid=excluded.pid,process_state=excluded.process_state,exit_code=excluded.exit_code,error=excluded.error",params![t.id,t.space,serde_json::to_string(&t.argv).map_err(db_error)?,t.cwd,t.pid,enum_name(&t.state)?,t.exit_code,t.error]).map_err(db_error)?;
         }
         // After its terminal's row, which it refers to.
-        starts::save(&tx, before, w)?;
+        starts::save(tx, before, w)?;
         let order = |w: &Workspace| w.tabs.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
         if order(before) != order(w) {
             for (position, tab) in w.tabs.iter().enumerate() {
@@ -602,8 +418,11 @@ impl Store {
         }
         for tab in tabs {
             if let Some(tree) = &tab.layout {
-                save_layout(&tx, &tab.id, "", tree)?;
+                save_layout(tx, &tab.id, "", tree)?;
             }
+        }
+        if before.tabs != w.tabs {
+            requests::cancel_reopened(tx, w)?;
         }
         let sessions = changed(&before.agent_sessions, &w.agent_sessions, |s| &s.id);
         for s in &sessions {
@@ -642,6 +461,7 @@ impl Store {
         }
         for h in w.outcome_history.iter().skip(before.outcome_history.len()) {
             tx.execute("INSERT INTO outcome_history(session_id,before_json,after_json,at,reason) VALUES(?1,?2,?3,?4,?5)",params![h.session,serde_json::to_string(&h.before).map_err(db_error)?,serde_json::to_string(&h.after).map_err(db_error)?,i64::try_from(h.at).map_err(db_error)?,h.reason]).map_err(db_error)?;
+            outcome_turns::record(tx, w, h)?;
         }
         for (id, log) in &w.task_logs {
             if before.task_logs.get(id) != Some(log) {
@@ -712,7 +532,7 @@ impl Store {
             [i64::try_from(w.revision).map_err(db_error)?],
         )
         .map_err(db_error)?;
-        tx.commit().map_err(db_error)
+        Ok(())
     }
 }
 

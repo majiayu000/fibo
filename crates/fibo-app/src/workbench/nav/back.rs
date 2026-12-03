@@ -6,12 +6,12 @@ use super::Spot;
 impl Workbench {
     /// Where the user is now, to come back to.
     fn spot(&self, cx: &gpui::App) -> Spot {
-        let peek = self.peek.as_ref().and_then(|p| p.remote.as_ref());
+        let peek = self.peek.as_ref().filter(|p| p.remote.is_some());
         Spot {
             host: self.hosts.showing.clone(),
             hosted: (self.hosts.showing.as_ref())
                 .and_then(|_| self.hosted_view()?.read(cx).nav.focused.clone()),
-            peek: peek.map(|r| (r.machine, r.terminal.clone(), r.host.clone())),
+            peek: peek.map(|p| p.terminal.clone()),
             page: self.nav.page(),
             focused: self.nav.focused.clone(),
             here: self.overview.here.clone(),
@@ -66,13 +66,13 @@ impl Workbench {
         let Some(to) = self.nav.trail.back(from) else {
             return;
         };
+        self.cancel_host_pick();
         self.close_peek(cx);
-        if let Some((index, terminal, name)) = &to.peek {
-            let row = (self.remote_rows_of(*index).into_iter()).find(|r| r.card.id == *terminal);
-            if let Some(row) = row {
-                self.open_remote_peek(*index, row.card, name, window, cx);
-                return;
-            }
+        if let Some(key) = &to.peek
+            && let Some((index, row)) = self.remote_row_with_key(key)
+        {
+            self.open_remote_peek(index, row.card, &row.host_name, window, cx);
+            return;
         }
         if let Some(host) = to
             .host

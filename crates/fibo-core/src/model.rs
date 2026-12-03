@@ -12,6 +12,8 @@ pub struct Workspace {
     #[serde(default)]
     pub outcome_history: History,
     #[serde(default)]
+    pub outcome_versions: OutcomeVersions,
+    #[serde(default)]
     pub task_outcomes: std::collections::HashMap<String, Outcome>,
     /// When each todo was written down and closed, and the progress written back.
     #[serde(default)]
@@ -343,6 +345,14 @@ impl Outcome {
 }
 
 impl Workspace {
+    /// The outcome and turn this copy shows for a session.
+    pub fn seen_session(&self, session: &AgentSession) -> SeenSession {
+        SeenSession {
+            outcome: session.outcome.clone(),
+            turn: self.current_turn(&session.id).unwrap_or_default().into(),
+        }
+    }
+
     /// Fills an outcome edit's `seen` from this copy, the one its sender is looking at.
     pub fn stamp(&self, edit: &mut Edit) {
         match edit {
@@ -351,14 +361,7 @@ impl Workspace {
                     .agent_sessions
                     .iter()
                     .find(|s| &s.id == id)
-                    .map(|s| SeenSession {
-                        outcome: s.outcome.clone(),
-                        turn: self
-                            .content
-                            .get(id.as_str())
-                            .map(|c| c.turn_key.clone())
-                            .unwrap_or_default(),
-                    });
+                    .map(|s| self.seen_session(s));
             }
             Edit::SetTaskOutcome { id, seen, .. } if seen.is_none() => {
                 *seen = Some(
@@ -549,13 +552,16 @@ impl Workspace {
 
 mod agent_start;
 mod history;
+mod outcome_versions;
 pub use agent_start::AgentStart;
 pub use history::History;
+pub use outcome_versions::OutcomeVersions;
 mod edit;
 pub use edit::{Edit, SeenSession};
 mod pins;
 mod seen_turns;
 mod space;
+mod task_edit;
 mod task_log;
 pub use task_log::{NOTE_LIMIT, TaskLog, TaskNote, short_id};
 mod tab_names;

@@ -138,7 +138,7 @@ pub fn install(job: &Install, tools: &dyn Tools, step: &dyn Fn(Step)) -> Result<
     })?;
     let result = replaceable(bundle, &stage)
         .map_err(Failure::NoPermission)
-        .and_then(|()| fetch_and_swap(job, zip, sums, &stage, &name, tools, step));
+        .and_then(|()| fetch_and_swap(job, zip, sums, &stage, tools, step));
     let _ = std::fs::remove_dir_all(&stage);
     result
 }
@@ -148,7 +148,6 @@ fn fetch_and_swap(
     zip: &super::Asset,
     sums: &super::Asset,
     stage: &Path,
-    name: &str,
     tools: &dyn Tools,
     step: &dyn Fn(Step),
 ) -> Result<(), Failure> {
@@ -164,7 +163,8 @@ fn fetch_and_swap(
     let app = single_app(stage)?;
     verify_app(&app, &job.release.version, job.allow_unnotarized, tools)?;
     step(Step::Swapping);
-    swap(job.bundle, &app, name)
+    fibo_platform::app_bundle::exchange(job.bundle, &app)
+        .map_err(|e| Failure::Swap(t!("{display}：{e}", display = job.bundle.display(), e)))
 }
 
 /// Downloads `asset` into `folder` and checks it against the release's `SHA256SUMS`; the
@@ -268,29 +268,6 @@ fn replaceable(bundle: &Path, mine: &Path) -> Result<(), String> {
         Ok(false) => Err(t!("{display} 不属于当前用户", display = bundle.display())),
         Err(e) => Err(t!("{display}：{e}", display = bundle.display(), e)),
     }
-}
-
-/// Swaps `new` in at `bundle` by rename, keeping the old one until the new one is in place.
-fn swap(bundle: &Path, new: &Path, name: &str) -> Result<(), Failure> {
-    let retired = bundle.with_file_name(format!(".{name}.retired"));
-    let _ = std::fs::remove_dir_all(&retired);
-    std::fs::rename(bundle, &retired)
-        .map_err(|e| Failure::Swap(t!("移开 {display}：{e}", display = bundle.display(), e)))?;
-    if let Err(e) = std::fs::rename(new, bundle) {
-        let back = std::fs::rename(&retired, bundle);
-        return Err(Failure::Swap(match back {
-            Ok(()) => t!("放入新版本：{e}", e),
-            Err(b) => t!(
-                "放入新版本：{e}；旧版本留在 {display}：{b}",
-                e,
-                display = retired.display(),
-                b
-            ),
-        }));
-    }
-    // Running processes keep the old files open past the unlink.
-    let _ = std::fs::remove_dir_all(&retired);
-    Ok(())
 }
 
 pub fn sha256_file(path: &Path) -> Result<String, String> {

@@ -44,6 +44,16 @@ impl QueueAction {
     }
 }
 
+/// The next visible session in the given direction. The queue keeps the original steps
+/// and their results even when an archived session is no longer available to open.
+pub(super) fn available_step(
+    w: &Workspace,
+    queue: &[String],
+    mut candidates: impl Iterator<Item = usize>,
+) -> Option<usize> {
+    candidates.find(|&i| w.agent_sessions.iter().any(|s| s.id == queue[i]))
+}
+
 impl Workbench {
     /// 逐个清理's keys, the same actions as its buttons: ⏎ 完成, C 继续, L 稍后再看,
     /// ⌫ 放弃. Only while a session is shown; anything else falls through.
@@ -80,7 +90,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         match action {
-            QueueAction::Complete => self.complete_queued(s.id.clone(), cx),
+            QueueAction::Complete => self.edit(self.queue_completion(s), cx),
             QueueAction::Abandon => self.edit(
                 Edit::SetOutcome {
                     seen: None,
@@ -99,6 +109,22 @@ impl Workbench {
             }
         }
         cx.notify();
+    }
+    pub(super) fn skip_cleanup(&mut self) {
+        let queue = &self.overview.cleanup;
+        self.overview.cleanup_index = available_step(
+            &self.workspace,
+            queue,
+            self.overview.cleanup_index.saturating_add(1)..queue.len(),
+        )
+        .unwrap_or(queue.len());
+    }
+    fn previous_cleanup(&mut self) {
+        let queue = &self.overview.cleanup;
+        let current = self.overview.cleanup_index.min(queue.len());
+        if let Some(step) = available_step(&self.workspace, queue, (0..current).rev()) {
+            self.overview.cleanup_index = step;
+        }
     }
     fn cleanup_step(&self, index: usize, id: &str) -> Step {
         if index == self.overview.cleanup_index {
@@ -355,11 +381,11 @@ impl Workbench {
                     }))
                 };
             if blocked.is_none() {
-                actions = actions.child(solid(act(
-                    not_ui!("完成"),
-                    t!("完成 ⏎"),
-                    QueueAction::Complete,
-                )));
+                let edit = self.queue_completion(s);
+                actions = actions
+                    .child(solid(button(not_ui!("完成"), t!("完成 ⏎")).on_click(
+                        cx.listener(move |this, _, _, cx| this.edit(edit.clone(), cx)),
+                    )));
             }
             actions = actions.child(quiet(act(
                 "cleanup-continue",
@@ -395,8 +421,7 @@ impl Workbench {
                     button("cleanup-previous", t!("← 上一个"))
                         .text_color(T::color(T::secondary()))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.overview.cleanup_index =
-                                this.overview.cleanup_index.saturating_sub(1);
+                            this.previous_cleanup();
                             cx.notify();
                         })),
                 )
@@ -404,8 +429,7 @@ impl Workbench {
                     button("cleanup-skip", t!("跳过 →"))
                         .text_color(T::color(T::secondary()))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.overview.cleanup_index =
-                                (this.overview.cleanup_index + 1).min(this.overview.cleanup.len());
+                            this.skip_cleanup();
                             cx.notify();
                         })),
                 ),
@@ -427,7 +451,40 @@ impl Workbench {
 
 #[cfg(test)]
 mod tests {
-    use super::QueueAction;
+    use super::{QueueAction, available_step};
+
+    #[test]
+    fn queue_navigation_skips_archived_steps_in_both_directions() {
+        let mut w = super::super::tests::fixture();
+        let queue = ["done", "gone-1", "gone-2", "next"].map(str::to_owned);
+        let mut session = w.agent_sessions[0].clone();
+        session.terminal = None;
+        session.current = false;
+        w.agent_sessions = queue
+            .iter()
+            .map(|id| {
+                let mut s = session.clone();
+                s.id = id.clone();
+                s
+            })
+            .collect();
+        let range = 1..queue.len();
+        assert_eq!(available_step(&w, &queue, range.clone()), Some(1));
+        assert!(fibo_core::retention::leave_out(
+            &mut w,
+            &["gone-1".into(), "gone-2".into()].into_iter().collect(),
+            &Default::default(),
+        ));
+        assert_eq!(available_step(&w, &queue, range.clone()), Some(3));
+        assert_eq!(available_step(&w, &queue, (0..3).rev()), Some(0));
+        assert!(fibo_core::retention::leave_out(
+            &mut w,
+            &["next".into()].into_iter().collect(),
+            &Default::default(),
+        ));
+        assert_eq!(available_step(&w, &queue, range), None);
+        assert_eq!(available_step(&w, &queue, (0..queue.len()).rev()), Some(0));
+    }
 
     #[test]
     fn each_key_does_what_its_button_does() {

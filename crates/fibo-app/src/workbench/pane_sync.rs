@@ -9,7 +9,7 @@ pub(super) fn zoom_kept(zoomed: Option<String>, target: &str) -> Option<String> 
 
 impl Workbench {
     pub(super) fn sync_panes(&mut self, cx: &mut Context<Self>) {
-        let ids = if self.nav.overview {
+        let ids = if self.overview_active() {
             Vec::new()
         } else {
             self.workspace

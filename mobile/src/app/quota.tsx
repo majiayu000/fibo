@@ -5,7 +5,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { type Machine, NOT_YET, remote, supports, useHub } from '@/remote/hub';
 import { tr } from '@/i18n';
-import { type QuotaReading as Reading, type QuotaLevel, quotaStore } from '@/store/quota';
+import { type QuotaReading as Reading, type QuotaLevel, quotaForPairing, quotaStore } from '@/store/quota';
 import { Nav, Notice, useBottom } from '@/ui/kit';
 import { quotaView, quotaWindowView, quotaStale, windowName } from '@/ui/parse';
 import { useNow } from '@/ui/now';
@@ -59,31 +59,33 @@ function AgentCard({ r, t }: { r: Reading; t: Theme }) {
 
 /** One computer's readings: live while it is on, what it last said once it is off. */
 function MachineQuota({ m, named, t }: { m: Machine; named: boolean; t: Theme }) {
-  const store = quotaStore(m.id);
-  const saved = useSyncExternalStore(store.subscribe, store.get).agents;
-  const [error, setError] = useState('');
-  const able = supports(m, 'quota');
+  const { id, link: { device } } = m;
+  const store = quotaStore(id);
+  const saved = quotaForPairing(useSyncExternalStore(store.subscribe, store.get), device);
+  const r = supports(m, 'quota') ? remote(id) : null;
+  const [failure, setFailure] = useState<{ source: typeof r; message: string } | null>(null);
+  const error = failure?.source === r ? failure.message : '';
 
   useEffect(() => {
-    const r = able ? remote(m.id) : null;
     if (!r) return;
     let live = true;
+    const current = () => live && remote(id) === r;
     const load = () =>
       r
         .request('quota', {})
         .then(async (q) => {
-          if (!live) return;
-          await store.set({ agents: q.agents ?? [] });
-          setError('');
+          if (!current()) return;
+          await store.set({ device, agents: q.agents ?? [] });
+          if (current()) setFailure(null);
         })
-        .catch((e) => live && setError((e as Error).message));
+        .catch((e) => current() && setFailure({ source: r, message: (e as Error).message }));
     load();
     const timer = setInterval(load, 60_000);
     return () => {
       live = false;
       clearInterval(timer);
     };
-  }, [able, m.id, store]);
+  }, [id, device, r, store]);
 
   const view = quotaView(m.status === 'online', m.ops.includes('quota'), saved);
   const newest = saved?.reduce((n, a) => Math.max(n, a.at), 0);
