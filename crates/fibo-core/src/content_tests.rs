@@ -177,3 +177,38 @@ fn headline_drops_the_labels_the_state_already_says() {
     };
     assert_eq!(c.headline(), "修复登录跳转");
 }
+
+#[test]
+fn failed_tests_separate_turns_written_in_the_same_second() {
+    let source = |offset| Source {
+        path: "fixture.jsonl".into(),
+        inode: 1,
+        offset,
+    };
+    let test = |offset, at| Evidence {
+        kind: "test".into(),
+        summary: String::new(),
+        exit_code: Some(1),
+        at,
+        source: source(offset),
+    };
+    let mut c = Content {
+        turn_started: 100,
+        turn_start_source: Some(source(40)),
+        evidence: vec![test(20, 100), test(60, 100), test(80, 101)],
+        ..Default::default()
+    };
+    let offsets = |c: &Content| {
+        c.failed_tests()
+            .map(|test| test.source.offset)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(offsets(&c), [60, 80]);
+    c.turn_start_source = None;
+    let old: Content = serde_json::from_value(serde_json::to_value(c).unwrap()).unwrap();
+    assert_eq!(
+        offsets(&old),
+        [80],
+        "old cards cannot order same-second results"
+    );
+}

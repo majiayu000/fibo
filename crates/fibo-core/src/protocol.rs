@@ -249,6 +249,10 @@ pub enum Reply {
         log: ToolLog,
         row: ToolRow,
     },
+    TestOutput {
+        text: String,
+        truncated: bool,
+    },
     TurnChanges(crate::turn_diff::TurnChanges),
     TurnFile(crate::turn_diff::TurnFile),
     /// A terminal size in cells: what a split's new pane starts at (`SplitRoom`).

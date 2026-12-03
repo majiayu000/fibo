@@ -396,6 +396,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         request @ (Request::Chat { .. }
         | Request::ToolCalls { .. }
         | Request::ToolCall { .. }
+        | Request::ReadTestOutput { .. }
         | Request::Backfill { .. }) => tool_rows::dispatch(shared, request),
         Request::SearchMessages {
             query,

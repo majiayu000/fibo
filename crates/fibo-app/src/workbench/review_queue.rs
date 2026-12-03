@@ -28,6 +28,7 @@ impl Workbench {
     /// `leave_queue`.
     pub(super) fn leave_for_one(&mut self) {
         let o = &mut self.overview;
+        o.review_output = None;
         leave_queue(
             &mut o.cleanup,
             o.cleanup_index,
@@ -108,6 +109,7 @@ impl Workbench {
             "board" => self.show_overview(cx),
             "start" => self.start_review(now(), cx),
             "skip" => self.skip_cleanup(),
+            "query" => self.set_query(title, cx),
             "defersave" => {
                 if let Some(form) = &self.tasks.form {
                     form.fields[0].update(cx, |f, _| f.set_text(not_ui!("等周一再看")));

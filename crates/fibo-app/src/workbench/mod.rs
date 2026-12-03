@@ -263,6 +263,8 @@ mod machines;
 mod menu_bar;
 mod recent_dirs;
 mod remote_folder;
+mod review_branches;
+mod review_output;
 mod review_queue;
 #[cfg(feature = "visual-test")]
 pub use layout::ChangesProbe;
@@ -524,6 +526,9 @@ impl Workbench {
                 cleanup_index: 0,
                 cleanup_results: HashMap::new(),
                 cleanup_review: false,
+                review_output: None,
+                #[cfg(feature = "visual-test")]
+                review_output_points: [None; 5],
                 review_rest: Vec::new(),
                 scroll: gpui::ScrollHandle::new(),
                 columns: Default::default(),

@@ -1,5 +1,6 @@
 //! MOORING_REVIEW_QUEUE_EVIDENCE=1, run by scripts/todo-demo.py: 逐个验收's table of states
 //! with real keys and a real click, each checked against the host's copy of the workspace.
+//! Use MOORING_REVIEW_QUEUE_EVIDENCE=output for the failed-test follow-up walk.
 //! Simulated agents, no model, its own host and HOME.
 use super::*;
 use gpui::WindowHandle;
@@ -8,9 +9,9 @@ use std::time::Duration;
 use workbench::Workbench;
 
 pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut App) -> bool {
-    if std::env::var_os("MOORING_REVIEW_QUEUE_EVIDENCE").is_none() {
+    let Ok(walk) = std::env::var("MOORING_REVIEW_QUEUE_EVIDENCE") else {
         return false;
-    }
+    };
     let directory = directory.to_owned();
     cx.spawn(async move |cx| {
         let executor = cx.background_executor().clone();
@@ -116,6 +117,113 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
             s
         );
         let first = s.split("current=Some(\"").nth(1).unwrap().split('"').next().unwrap().to_owned();
+        macro_rules! review_click {
+            ($index:expr) => {{
+                frame!();
+                if let Some(point) = handle.update(cx, |v, _, _| v.visual_review_output_point($index)).unwrap() {
+                    cx.update_window(handle.into(), |_, w, a| {
+                        native_click(w, a, point, gpui::MouseButton::Left)
+                    }).unwrap();
+                }
+                state!("")
+            }}
+        }
+        if walk == "branch" {
+            let branches = |cx: &mut gpui::AsyncApp| handle.update(cx, |v, _, _| v.visual_review_branches()).unwrap();
+            review_click!(0);
+            state!("query:回归分支");
+            let choices = handle.update(cx, |v, _, c| v.visual_branch_options(c)).unwrap();
+            check!("same-title branches are separate candidates", choices == ["demo-7", "demo-10"], format!("{choices:?}"));
+            shot!("2a-branch-picker");
+            key!("escape");
+            check!("escaping the picker changes no association", branches(cx).is_empty(), format!("{:?}", branches(cx)));
+
+            review_click!(0);
+            state!("query:fixture-missing-branch");
+            let s = key!("enter");
+            check!("Enter on no result leaves review and branches alone", s.contains("queue=6") && branches(cx).is_empty(), s);
+            state!("query:demo-7");
+            let s = key!("enter");
+            let reports = branches(cx);
+            check!("the parent shows only the chosen branch's actual reply",
+                s.contains("index=0") && reports == [("demo-7".to_owned(), fibo_core::model::Outcome::Open, "已复核边界条件，回归通过。".to_owned())],
+                format!("{reports:?}"));
+            shot!("2b-branch-report");
+
+            let s = review_click!(1);
+            let opened = handle.update(cx, |v, _, _| v.visual_branch_tab("demo-7")).unwrap();
+            check!("the report opens the linked conversation and parks review",
+                s.contains("rest=6") && opened, s);
+            let s = state!("start");
+            check!("continuing review returns to the same parent", s.contains("index=0") && s.contains(&format!("current=Some(\"{first}\")")), s);
+
+            review_click!(2);
+            check!("unlink removes that relationship", branches(cx).is_empty(), format!("{:?}", branches(cx)));
+            review_click!(0);
+            state!("query:demo-10");
+            key!("enter");
+            let reports = branches(cx);
+            check!("an abandoned linked branch does not invent a reply",
+                reports == [("demo-10".to_owned(), fibo_core::model::Outcome::Abandoned, String::new())],
+                format!("{reports:?}"));
+            shot!("2c-abandoned-branch");
+            eprintln!("review branch evidence fails={fails}");
+            cx.update(|a| a.quit());
+            return;
+        }
+        if walk == "output" {
+            let quote = "review-source-marker: expected Escape focus";
+            macro_rules! output {
+                () => { handle.update(cx, |v, _, c| v.visual_review_output_status(c)).unwrap() }
+            }
+            review_click!(0);
+            let mut evidence = output!();
+            for _ in 0..8 {
+                if evidence != "loading" { break }
+                state!("");
+                evidence = output!();
+            }
+            shot!("2a-test-output");
+            check!("the failed test opens its exact log output", evidence.contains(quote), evidence);
+            let s = key!("enter");
+            check!("Enter in output does not complete the review", s.contains("index=0") && has(&s, &first, "live=true"), s);
+            review_click!(1);
+            frame!();
+            cx.update_window(handle.into(), |_, w, a| {
+                for key in ["cmd-a", "r", "e", "c", "h", "e", "c", "k"] {
+                    w.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), a);
+                }
+            }).unwrap();
+            let evidence = output!();
+            shot!("2b-follow-up-draft");
+            check!("the focused draft accepts typing and keeps the exact quote", evidence.contains("draft=\"recheck\"") && evidence.contains(quote), evidence);
+            review_click!(2);
+            let evidence = output!();
+            check!("the draft source returns to the same log output", evidence.contains(quote) && !evidence.starts_with("draft="), evidence);
+            review_click!(1);
+            let copy = handle.update(cx, |_, _, c| c.read_from_clipboard()).unwrap();
+            review_click!(3);
+            let copied = handle.update(cx, |_, _, c| {
+                c.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default()
+            }).unwrap();
+            check!("copy carries the edited request and preserved quote", copied.starts_with("recheck\n") && copied.contains(quote) && copied.contains("cargo test --lib shortcuts"), format!("{} bytes copied", copied.len()));
+            let s = key!("escape");
+            check!("Esc returns to the same review item", s.contains("index=0") && s.contains("queue=6") && output!().is_empty(), s);
+            review_click!(0);
+            let evidence = output!();
+            check!("reopening the failure keeps its draft", evidence.contains("draft=\"recheck\"") && evidence.contains(quote), evidence);
+            let s = review_click!(4);
+            check!("copy and open leaves the queue for this same session",
+                s.contains("overview=false") && s.contains("rest=6") && has(&s, &first, "tab=true"), s);
+            if let Some(copy) = copy {
+                handle.update(cx, |_, _, c| c.write_to_clipboard(copy)).unwrap();
+            }
+            let s = state!("start");
+            check!("resuming review restores the original item", s.contains("index=0") && s.contains(&format!("current=Some(\"{first}\")")), s);
+            eprintln!("review output evidence fails={fails}");
+            cx.update(|a| a.quit());
+            return;
+        }
         let s = key!("enter");
         check!(
             "Enter marks it, moves on and closes its stopped terminal",

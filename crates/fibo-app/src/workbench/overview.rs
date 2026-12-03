@@ -30,6 +30,9 @@ pub(super) struct OverviewState {
     pub(super) cleanup_results: HashMap<String, Outcome>,
     /// The queue is 逐个验收: 要你处理's finished turns, not 逐个清理's leftovers.
     pub(super) cleanup_review: bool,
+    pub(super) review_output: Option<super::review_output::ReviewOutput>,
+    #[cfg(feature = "visual-test")]
+    pub(super) review_output_points: [Option<gpui::Point<gpui::Pixels>>; 5],
     /// What was left of 逐个验收 when 继续 opened one of them: 接着验收 picks up there.
     pub(super) review_rest: Vec<String>,
     pub(super) show_running: bool,
@@ -93,6 +96,7 @@ impl Workbench {
     }
     /// 逐个清理 over these sessions, in order.
     pub(super) fn start_cleanup(&mut self, queue: Vec<String>, cx: &mut Context<Self>) {
+        self.overview.review_output = None;
         self.overview.cleanup = queue;
         self.overview.cleanup_index = cleanup::available_step(
             &self.workspace,
@@ -143,6 +147,7 @@ impl Workbench {
         self.overview.welcome = false;
         self.overview.cleanup.clear();
         self.overview.card_menu = None;
+        self.overview.review_output = None;
         self.nav.overview = false;
         self.nav.task_detail = None;
         self.nav.pending_focus = true;

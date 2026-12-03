@@ -398,6 +398,7 @@ impl Parser {
                 id.into()
             };
             self.card.turn_started = at;
+            self.card.turn_start_source = (!source.path.is_empty()).then(|| source.clone());
             self.card.turn_key = self.turn_id.clone();
             self.card.completed_claim = false;
             self.card.waiting.clear();

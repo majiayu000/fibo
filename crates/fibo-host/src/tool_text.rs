@@ -2,6 +2,9 @@
 //! in: terminal colours off, binary and base64 replaced by a note, secrets hidden. Everything
 //! a phone reads of it is cut from that cleaned text, so a secret cannot straddle a cut and
 //! offsets stay the same from one request to the next.
+mod log;
+pub use log::{ToolLogReader, MOST_LINE};
+
 use crate::redact::redact;
 use fibo_remote::protocol::{ToolSlice, ToolText};
 

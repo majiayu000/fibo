@@ -766,3 +766,26 @@ fn parsed_permission_semantics_follow_new_modes_not_the_display_words() {
     let old: fibo_core::content::Content = serde_json::from_value(saved).unwrap();
     assert_eq!(old.permission_full, None);
 }
+
+#[test]
+fn a_second_turn_in_the_same_second_lists_only_its_test() {
+    let mut p = Parser::default();
+    let start = |p: &mut Parser, id| {
+        add(
+            p,
+            json!({"type":"event_msg","timestamp":"2026-10-21T00:00:00Z","payload":{"type":"task_started","turn_id":id}}),
+        );
+    };
+    let fail = |p: &mut Parser, id| {
+        call(p, id, "functions.exec_command", json!({"cmd":"cargo test"}));
+        result(p, id, "Process exited with code 101\ntest result: FAILED");
+    };
+    start(&mut p, "first");
+    fail(&mut p, "failure-one");
+    assert_eq!(p.card.failed_tests().count(), 1);
+    start(&mut p, "second");
+    assert_eq!(p.card.failed_tests().count(), 0);
+    assert!(p.card.evidence.iter().any(|e| e.kind == "test"));
+    fail(&mut p, "failure-two");
+    assert_eq!(p.card.failed_tests().count(), 1);
+}

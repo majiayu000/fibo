@@ -53,6 +53,9 @@ pub struct Workspace {
     /// window on any machine (`model/seen_turns.rs`).
     #[serde(default)]
     pub seen_turns: std::collections::BTreeMap<String, String>,
+    /// A manually linked branch session ID and its parent session ID.
+    #[serde(default)]
+    pub review_branches: std::collections::BTreeMap<String, String>,
     pub spaces: Vec<Space>,
     pub tasks: Vec<Task>,
     pub tabs: Vec<Tab>,
@@ -352,6 +355,15 @@ pub struct OutcomeChange {
     pub reason: String,
 }
 impl Outcome {
+    /// An abandoned conversation has its own label once its live work has ended.
+    pub fn session_status_label(&self, status: crate::status::Status) -> &'static str {
+        if *self == Self::Abandoned && status == crate::status::Status::Closed {
+            t!("已放弃")
+        } else {
+            status.label()
+        }
+    }
+
     pub fn needs_review(&self, now: u64) -> bool {
         matches!(self, Self::Open) || matches!(self, Self::Deferred { until, .. } if *until <= now)
     }

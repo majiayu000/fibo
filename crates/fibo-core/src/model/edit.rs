@@ -159,6 +159,12 @@ pub enum Edit {
         session: String,
         turn: String,
     },
+    /// Link an existing session to a review item, or remove that exact link.
+    ReviewBranch {
+        parent: String,
+        child: String,
+        attach: bool,
+    },
 }
 
 /// The part of a session an outcome edit depends on, as its sender saw it.

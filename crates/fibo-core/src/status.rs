@@ -687,6 +687,15 @@ mod tests {
             .turn = Turn::Running;
         s.outcome = Outcome::Completed;
         assert_eq!(of(&w, &s, NOW), Status::Running);
+        s.outcome = Outcome::Abandoned;
+        for (turn, label) in [
+            (Turn::Running, Status::Running.label()),
+            (Turn::Waiting, Status::Waiting.label()),
+            (Turn::Completed, crate::t!("已放弃")),
+        ] {
+            std::sync::Arc::make_mut(w.content.get_mut("s").unwrap()).turn = turn;
+            assert_eq!(s.outcome.session_status_label(of(&w, &s, NOW)), label);
+        }
     }
 
     #[test]

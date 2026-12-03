@@ -75,6 +75,7 @@ impl Host {
             if !working {
                 c.turn = Turn::Running;
                 c.turn_started = since;
+                c.turn_start_source = None;
                 c.signal = cue.into();
                 c.signal_at = since;
                 c.signal_detail = detail.into();
@@ -156,6 +157,7 @@ impl Host {
             space_last_cwd,
             pinned_terminals,
             seen_turns,
+            review_branches,
             spaces,
             tasks,
             tabs,
@@ -190,6 +192,7 @@ impl Host {
             space_last_cwd: space_last_cwd.clone(),
             pinned_terminals: pinned_terminals.clone(),
             seen_turns: seen_turns.clone(),
+            review_branches: review_branches.clone(),
             spaces: spaces.clone(),
             tasks: tasks.clone(),
             tabs: tabs.clone(),
