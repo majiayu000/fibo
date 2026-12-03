@@ -245,10 +245,8 @@ fn a_live_turn_is_done_only_when_you_say_so() {
         .insert("live".into(), std::sync::Arc::new(ended(true, wakeup)));
     assert!(session_status(&w, &unseen, &s) == (Status::Background, false));
     assert_eq!(Status::Background.label(), "等后台");
-    // 要你处理 holds it with the finished ones (11-03: 处理 and 验收 are one group).
-    assert!(
-        super::sidebar_list::bucket(Status::Background) == fibo_core::sidebar::Bucket::Attention
-    );
+    // It goes on by itself, so it sits in 在跑, not 要你处理 (12-03).
+    assert!(super::sidebar_list::bucket(Status::Background) == fibo_core::sidebar::Bucket::Running);
 
     // A failed turn says so.
     w.content.insert(
@@ -751,7 +749,7 @@ fn every_projection_of_a_status_agrees() {
     use fibo_core::sidebar::Bucket;
     for s in Status::ALL {
         let b = super::sidebar_list::bucket(s);
-        assert_eq!(b == Bucket::Running, s.working(), "{s:?}");
+        assert_eq!(b == Bucket::Running, s.moving(), "{s:?}");
         assert_eq!(b == Bucket::Attention, s.needs_you(), "{s:?}");
     }
 }

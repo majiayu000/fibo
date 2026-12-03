@@ -148,7 +148,7 @@ impl Workbench {
             let after = ids
                 .iter()
                 .filter_map(|id| self.pane_status(id))
-                .filter(|(g, attention)| *attention || g.working())
+                .filter(|(g, attention)| *attention || g.moving())
                 .min_by_key(|(g, _)| crate::workbench::layout::urgency(*g))
                 .map(|(g, _)| g)
                 .filter(|_| !active && !terminal_style);

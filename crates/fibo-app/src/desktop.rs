@@ -226,7 +226,7 @@ fn panel(w: &Workspace, link: &Link) -> String {
         }
         match group {
             State::Review => review += 1,
-            g if g.working() => running += 1,
+            g if g.moving() => running += 1,
             State::Stale => stale += 1,
             State::Waiting => waiting += 1,
             State::Error => errors += 1,

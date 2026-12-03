@@ -182,7 +182,7 @@ impl Workbench {
                 s.current
                     && self.session_hidden(s).is_none()
                     && !self.session_closed(s)
-                    && status_of(&self.workspace, s).working()
+                    && status_of(&self.workspace, s).moving()
                     && !needs.iter().any(|n| n.id == s.id)
             })
             .collect();

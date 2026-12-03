@@ -55,7 +55,7 @@ pub(super) fn paint(color: bool, code: &str, s: &str) -> String {
 fn tone(s: Option<Status>) -> &'static str {
     match s {
         Some(s) if s.blocked() => "38;5;209",
-        Some(Status::Running) => "38;5;221",
+        Some(s) if s.moving() => "38;5;221",
         Some(s) if s.needs_you() => "38;5;79",
         _ => "2",
     }
@@ -69,7 +69,7 @@ pub(super) fn render(mut lines: Vec<Line>, home: &str, color: bool) -> String {
         .count();
     let running = lines
         .iter()
-        .filter(|l| l.status.is_some_and(Status::working))
+        .filter(|l| l.status.is_some_and(Status::moving))
         .count();
     let mut out = format!(
         "{}\n",

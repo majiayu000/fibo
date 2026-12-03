@@ -44,7 +44,8 @@ fn every_sample_reads_one_name_one_state() {
     let sub = w.terminals.iter().find(|t| t.id == "pty-subdir").unwrap();
     assert_eq!(w.terminal_cwd(sub), "/project/web");
     // 要你处理 is every stopped turn that is yours (asking, failed, finished for you to
-    // check, set to wake later), current in a tab, not put off, closed or hidden.
+    // check), current in a tab, not put off, closed or hidden. One set to wake later goes
+    // on by itself: it is in 在跑 (12-03).
     let needs: Vec<_> = CASES
         .iter()
         .filter(|c| w.needs_you(by(c), at))
@@ -55,7 +56,6 @@ fn every_sample_reads_one_name_one_state() {
         [
             "waiting",
             "error",
-            "background",
             "review",
             "renamed",
             "tasked",
@@ -77,6 +77,7 @@ fn every_sample_reads_one_name_one_state() {
         }
     }
     assert_eq!(status::of(&w, by("background"), at), Status::Background);
+    assert!(Status::Background.moving() && !Status::Background.needs_you());
     assert_eq!(status::of(&w, by("closed"), at), Status::Closed);
 }
 

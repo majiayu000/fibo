@@ -138,6 +138,11 @@ impl Workbench {
                 };
                 let detail = |from: &Workbench, l: &Listed| {
                     let ask = || asks(from, l).then(|| second(from, l)).flatten();
+                    // 等后台 sits in 在跑 with its turn over (12-03): it says what will
+                    // wake it, not a turn's latest record.
+                    if l.1 == Status::Background {
+                        return ask();
+                    }
                     recent_detail_in(&from.workspace, l.0, key, ask)
                 };
                 match item {
