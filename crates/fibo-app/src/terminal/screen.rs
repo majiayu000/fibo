@@ -154,6 +154,14 @@ pub fn allowed_link(uri: &str) -> bool {
 /// when it reaches the right edge (`cols`) as an Agent's own line breaking leaves a long
 /// path, so a path broken by a narrow pane is still one word.
 fn find_paths(rows: &[Vec<(u16, u16, char)>], wrapped: &[bool], cols: u16) -> Vec<Link> {
+    // Even a path that wraps across rows needs a slash or a dot.
+    if !rows
+        .iter()
+        .flatten()
+        .any(|&(_, _, c)| matches!(c, '/' | '.'))
+    {
+        return Vec::new();
+    }
     let words: Vec<Vec<(usize, usize)>> = rows.iter().map(|cells| row_words(cells)).collect();
     let text = |y: usize, (i, end): (usize, usize)| -> String {
         rows[y][i..end].iter().map(|c| c.2).collect()
@@ -338,7 +346,9 @@ fn text_links(row: u16, cells: &[(u16, u16, char)]) -> Vec<Link> {
     let mut i = 0;
     while i < cells.len() {
         let boundary = i == 0 || !cells[i - 1].2.is_ascii_alphanumeric();
-        if !(boundary && (starts_with(i, "https://") || starts_with(i, "http://"))) {
+        if cells[i].2 != 'h'
+            || !(boundary && (starts_with(i, "https://") || starts_with(i, "http://")))
+        {
             i += 1;
             continue;
         }

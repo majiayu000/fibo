@@ -54,6 +54,7 @@ impl Capture {
         let mut y = 0usize;
         let mut text = String::new();
         let mut line = Vec::new();
+        let mut uri = Vec::new();
         let mut plain_blank = None;
         while let Some(row) = rows.next() {
             if out.rows.len() <= y {
@@ -70,37 +71,59 @@ impl Capture {
             out.links.retain(|link| link.row != y as u16);
             let mut b = RowBuilder::new(&mut out.rows[y]);
             let mut cells = self.cells.update(row)?;
-            let mut x = 0u16;
             line.clear();
-            while let Some(cell) = cells.next() {
-                let raw = cell.raw_cell()?;
+            for (x, raw) in row.cells_raw()?.enumerate() {
+                let x = x as u16;
                 if let Some((blank, fg)) = plain_blank
                     && raw == blank
                 {
                     line.push((x, 1, ' '));
                     b.push(x, 1, " ", fg, None, Attrs::default());
-                    x += 1;
                     continue;
                 }
                 let wide = raw.wide()?;
                 if matches!(wide, CellWide::SpacerTail | CellWide::SpacerHead) {
-                    x += 1;
                     continue;
                 }
+                let tag = raw.content_tag()?;
+                let styled = raw.has_styling()?;
+                // The raw row already supplies a single codepoint. Only clusters and
+                // explicit styles or backgrounds need a cell iterator lookup.
+                if styled || tag != CellContentTag::Codepoint {
+                    cells.select(x)?;
+                }
                 text.clear();
-                let empty = cell.graphemes_len()? == 0;
+                match tag {
+                    CellContentTag::Codepoint => {
+                        let codepoint = raw.codepoint()?;
+                        if codepoint != 0 {
+                            text.push(
+                                char::from_u32(codepoint)
+                                    .ok_or(libghostty_vt::Error::InvalidValue)?,
+                            );
+                        }
+                    }
+                    CellContentTag::CodepointGrapheme => cells.graphemes_utf8(&mut text)?,
+                    CellContentTag::BgColorPalette | CellContentTag::BgColorRgb => {}
+                }
+                let empty = text.is_empty();
                 if empty {
                     text.push(' ');
-                } else {
-                    cell.graphemes_utf8(&mut text)?;
                 }
-                let set_fg = cell.fg_color()?;
+                let set_fg = if styled { cells.fg_color()? } else { None };
                 let mut fg = set_fg.map(|c| rgb(c.r, c.g, c.b)).unwrap_or(def_fg);
-                let mut bg = cell.bg_color()?.map(|c| rgb(c.r, c.g, c.b));
+                let mut bg = if styled
+                    || matches!(
+                        tag,
+                        CellContentTag::BgColorPalette | CellContentTag::BgColorRgb
+                    ) {
+                    cells.bg_color()?.map(|c| rgb(c.r, c.g, c.b))
+                } else {
+                    None
+                };
                 let mut attrs = Attrs::default();
-                let styled = cell.has_styling()?;
                 if styled {
-                    let st = cell.style()?;
+                    let st = cells.style()?;
                     if st.bold && set_fg.is_none() {
                         fg = bold_fg.unwrap_or(fg);
                     }
@@ -146,8 +169,7 @@ impl Capture {
                     && bg.is_none()
                     && !styled
                     && !linked
-                    && raw.content_tag()? == CellContentTag::Codepoint
-                    && raw.codepoint()? == 0
+                    && tag == CellContentTag::Codepoint
                 {
                     plain_blank = Some((raw, fg));
                 }
@@ -157,7 +179,9 @@ impl Capture {
                         .grid_ref(libghostty_vt::terminal::Point::Viewport(
                             libghostty_vt::terminal::PointCoordinate { x, y: y as u32 },
                         ))?;
-                    let mut uri = vec![0; 8192];
+                    if uri.is_empty() {
+                        uri.resize(8192, 0);
+                    }
                     if let Ok(n) = grid.hyperlink_uri(&mut uri)
                         && let Ok(uri) = std::str::from_utf8(&uri[..n])
                         && allowed_link(uri)
@@ -174,7 +198,6 @@ impl Capture {
                 }
                 line.push((x, width, text.chars().next().unwrap_or(' ')));
                 b.push(x, width, &text, fg, bg, attrs);
-                x += 1;
             }
             if out.cells.len() <= y {
                 out.cells.resize(y + 1, Vec::new());
@@ -228,11 +251,7 @@ impl Capture {
             .cursor
             .map(|c| rgb(c.r, c.g, c.b))
             .unwrap_or_else(crate::ui::theme::Theme::terminal_fg);
-        out.background = vt
-            .terminal()
-            .bg_color()?
-            .map(|c| rgb(c.r, c.g, c.b))
-            .unwrap_or_else(crate::ui::theme::Theme::terminal_bg);
+        out.background = def_bg;
         snap.clean()?;
         Ok(changed)
     }
