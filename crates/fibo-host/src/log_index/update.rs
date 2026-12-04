@@ -2,6 +2,8 @@
 #[path = "update/initial_tail.rs"]
 mod initial_tail;
 
+use fibo_core::content::Source;
+
 use super::{
     deletion::{indexed_inode, regular_file},
     *,
@@ -342,7 +344,11 @@ impl Index {
             Some(p) => p,
             None => crate::content::load(&self.db, &key)?,
         };
-        let seeded = stored.rules == crate::content::RULES;
+        // Rules 21 only recover a question missing from the saved projection. The
+        // previously indexed message rows, generation and file cursor are still valid.
+        let refresh_initial_ask = (stored.rules, crate::content::RULES) == (20, 21);
+        let seeded = stored.rules == crate::content::RULES || refresh_initial_ask;
+        let refresh_recent = (!seeded || refresh_initial_ask) && self.recent(updated);
         let known = cursor.as_ref().is_some_and(|c| c.identity.is_some());
         // At the same length, a changed modification time cannot be an append: it is a
         // rewrite, unless every byte is what was read (`touch`).
@@ -362,7 +368,7 @@ impl Index {
             if !same || meta.len() < c.offset || rewritten {
                 cursor = None;
                 replaced = true;
-            } else if c.offset == meta.len() && (seeded || !self.recent(updated)) {
+            } else if c.offset == meta.len() && !refresh_recent {
                 if touched && in_db && ahead.is_none() {
                     write_cursor(&self.db, &key, runtime, c)?;
                     self.counts.writes += 1;
@@ -520,9 +526,6 @@ impl Index {
                         );
                     } else {
                         parser.card.partial_history = true;
-                        if tail_from == Some(line_offset) {
-                            tail_from = Some(c.offset);
-                        }
                     }
                     c.pending.clear();
                     c.elide = Elide::default();
@@ -539,8 +542,16 @@ impl Index {
                 }
             }
         }
-        if let Some(from) = tail_from {
-            self.recover_before_tail(runtime, &mut file, from, &key, id.inode, &mut parser)?;
+        let refresh_initial_ask = refresh_initial_ask && !fresh;
+        if let Some(offset) = tail_from.or_else(|| {
+            (refresh_initial_ask && parser.card.from_offset > 0).then_some(parser.card.from_offset)
+        }) {
+            let source = Source {
+                path: key.clone(),
+                inode: id.inode,
+                offset,
+            };
+            self.recover_before_tail(runtime, &mut file, source, c.offset, &mut parser)?;
         }
         if self.recent(updated) {
             if let Some(q) = c
@@ -576,8 +587,12 @@ impl Index {
         c.digest = digest.map(|d| d as i64);
         let tx = self.db.savepoint().map_err(err)?;
         // Records are keyed by where they were read: written now, read again harmlessly.
-        let now_written =
-            !defer || !in_db || replaced || !seeded || (c.identity.is_some() && !known);
+        let now_written = !defer
+            || !in_db
+            || replaced
+            || !seeded
+            || refresh_initial_ask
+            || (c.identity.is_some() && !known);
         if now_written {
             write_cursor(&tx, &key, runtime, &c)?;
         }

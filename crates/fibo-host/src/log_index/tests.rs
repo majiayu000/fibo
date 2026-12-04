@@ -11,6 +11,8 @@ mod codex_first_turn;
 mod deletion;
 #[path = "generation_tests.rs"]
 mod generation;
+#[path = "initial_tail_tests.rs"]
+mod initial_tail;
 #[path = "left_behind_tests.rs"]
 mod left_behind;
 #[path = "query_perf_tests.rs"]
@@ -734,55 +736,4 @@ fn changing_a_runtime_root_imports_existing_files_once() {
         IoCounts::default(),
         "unchanged root was scanned again"
     );
-}
-
-#[test]
-fn initial_claude_tail_pins_the_prompt_before_a_long_completed_reply() {
-    let f = Fixture::new();
-    let path = f.0.join("logs/long-claude-reply.jsonl");
-    let ask = |id: &str, text: &str| {
-        serde_json::json!({
-            "type": "user", "uuid": id, "sessionId": "long-claude-reply",
-            "cwd": "/repo", "entrypoint": "cli", "userType": "external",
-            "message": { "content": text },
-        })
-    };
-    let first = ask("first", "请看第一版方案");
-    let latest = ask("latest", "我是说 你开新的pr");
-    let reply = serde_json::json!({
-        "type": "assistant",
-        "message": { "model": "claude-opus-5-5", "content": [{ "type": "text", "text": "处理中" }] },
-    });
-    let prefix = format!("{first}\n{reply}\n");
-    let ending = "{\"type\":\"system\",\"subtype\":\"turn_duration\"}\n";
-    // Cut the tail partway through the latest prompt, also exercising that boundary.
-    let output = format!("{reply}\n").repeat(800);
-    let filler = " ".repeat(128 * 1024 - output.len() - ending.len() - 5);
-    fs::write(
-        &path,
-        format!("{prefix}{latest}\n{filler}\n{output}{ending}"),
-    )
-    .unwrap();
-    let mut index = f.index();
-    index.update(Agent::Claude, &path, true).unwrap();
-    drop(index);
-    let mut index = f.index();
-    let path_str = path.to_str().unwrap();
-    let card = index.card(path_str).unwrap().unwrap();
-    assert!(card.partial_history);
-    assert_eq!(card.title, "请看第一版方案");
-    assert_eq!(card.turn, fibo_core::content::Turn::Completed);
-    let latest = card.asks.last().unwrap();
-    assert_eq!(latest.text, "我是说 你开新的pr");
-    assert_eq!(latest.source.offset, prefix.len() as u64);
-
-    fs::OpenOptions::new()
-        .append(true)
-        .open(&path)
-        .unwrap()
-        .write_all(format!("{}\n", ask("next", "再看下一版")).as_bytes())
-        .unwrap();
-    index.update(Agent::Claude, &path, false).unwrap();
-    let card = index.card(path_str).unwrap().unwrap();
-    assert_eq!(card.asks.last().unwrap().text, "再看下一版");
 }
