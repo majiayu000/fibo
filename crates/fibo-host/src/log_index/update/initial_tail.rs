@@ -1,0 +1,88 @@
+//! Recover the current prompt and turn from the bounded gap before a recent log's first read.
+use super::*;
+
+impl Index {
+    pub(super) fn recover_before_tail(
+        &mut self,
+        runtime: Agent,
+        file: &mut File,
+        tail: u64,
+        path: &str,
+        inode: u64,
+        parser: &mut crate::content::Parser,
+    ) -> io::Result<()> {
+        use fibo_core::content::{Source, Turn};
+
+        let mid_turn = parser
+            .records
+            .iter()
+            .any(|r| matches!(r.kind.as_str(), "assistant" | "tool_result"));
+        let mut need_turn = parser.card.turn == Turn::Unknown && mid_turn;
+        let mut need_ask = (mid_turn || parser.card.turn != Turn::Unknown)
+            && parser
+                .card
+                .asks
+                .last()
+                .is_none_or(|q| q.source.offset < tail);
+        if !need_turn && !need_ask {
+            return Ok(());
+        }
+
+        // A long reply can push its prompt outside the 128 KiB tail even when the
+        // tail records a completed turn. The prefix still names the conversation.
+        // Use the same lookback bounds as recovering a turn that is still running.
+        for window in [1024 * 1024u64, 8 * 1024 * 1024] {
+            let start = tail.saturating_sub(window);
+            file.seek(SeekFrom::Start(start))?;
+            let mut body = Vec::new();
+            (&mut *file).take(tail - start).read_to_end(&mut body)?;
+            self.counts.bytes += body.len() as u64;
+            let skip = if start == 0 {
+                0
+            } else {
+                body.iter()
+                    .position(|b| *b == b'\n')
+                    .map_or(body.len(), |i| i + 1)
+            };
+            let mut probe = crate::content::Parser::default();
+            let mut offset = start + skip as u64;
+            for line in body[skip..].split_inclusive(|b| *b == b'\n') {
+                if let Some(record) = line.strip_suffix(b"\n") {
+                    probe.add(
+                        runtime,
+                        record,
+                        Source {
+                            path: path.into(),
+                            inode,
+                            offset,
+                        },
+                    );
+                }
+                offset += line.len() as u64;
+            }
+
+            if let Some(ask) = probe.card.asks.pop().filter(|_| need_ask) {
+                if parser
+                    .card
+                    .asks
+                    .last()
+                    .is_none_or(|q| q.source.offset < ask.source.offset)
+                {
+                    parser.card.asks.push(ask);
+                }
+                need_ask = false;
+            }
+            if need_turn && probe.card.turn != Turn::Unknown {
+                parser.card.turn = probe.card.turn;
+                parser.card.turn_started = probe.card.turn_started;
+                parser.card.waited = probe.card.waited;
+                parser.card.turn_key = probe.card.turn_key;
+                need_turn = false;
+            }
+            if start == 0 || (!need_ask && !need_turn) {
+                break;
+            }
+        }
+        Ok(())
+    }
+}

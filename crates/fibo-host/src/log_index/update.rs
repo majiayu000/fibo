@@ -1,4 +1,7 @@
 //! The write path: reading a log's new lines into its card and flushing them.
+#[path = "update/initial_tail.rs"]
+mod initial_tail;
+
 use super::{
     deletion::{indexed_inode, regular_file},
     *,
@@ -117,58 +120,6 @@ impl Index {
         crate::content::save(&tx, path, &parser)?;
         tx.commit().map_err(err)?;
         drop(held);
-        Ok(())
-    }
-    /// A first read of a recent log takes its last 128 KiB. When that tail is the middle
-    /// of a turn (replies or tool results, but no start or end), the turn began earlier:
-    /// look back, up to 8 MiB before the tail, for the last record that settled the turn.
-    /// Otherwise a turn that wrote more than the tail reads as unknown, and a running Agent
-    /// shows as finished. A tail with no turn activity costs nothing more.
-    fn find_turn_start(
-        &mut self,
-        runtime: Agent,
-        file: &mut File,
-        tail: u64,
-        parser: &mut crate::content::Parser,
-    ) -> io::Result<()> {
-        let mid_turn = parser
-            .records
-            .iter()
-            .any(|r| matches!(r.kind.as_str(), "assistant" | "tool_result"));
-        if parser.card.turn != fibo_core::content::Turn::Unknown || !mid_turn {
-            return Ok(());
-        }
-        for window in [1024 * 1024u64, 8 * 1024 * 1024] {
-            let start = tail.saturating_sub(window);
-            file.seek(SeekFrom::Start(start))?;
-            let mut body = Vec::new();
-            (&mut *file).take(tail - start).read_to_end(&mut body)?;
-            self.counts.bytes += body.len() as u64;
-            // A window that starts mid-line drops that line; the tail's own first line,
-            // cut where the tail began, was never read.
-            let lines = if start == 0 {
-                &body[..]
-            } else {
-                body.iter()
-                    .position(|b| *b == b'\n')
-                    .map_or(&body[..0], |i| &body[i + 1..])
-            };
-            let mut probe = crate::content::Parser::default();
-            for line in lines.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-                probe.add(runtime, line, fibo_core::content::Source::default());
-            }
-            // The tail settled nothing, so the turn stands where this stretch left it.
-            if probe.card.turn != fibo_core::content::Turn::Unknown {
-                parser.card.turn = probe.card.turn;
-                parser.card.turn_started = probe.card.turn_started;
-                parser.card.waited = probe.card.waited;
-                parser.card.turn_key = probe.card.turn_key;
-                return Ok(());
-            }
-            if start == 0 {
-                return Ok(());
-            }
-        }
         Ok(())
     }
     /// Read [offset, captured size) only; a bounded partial line survives restart.
@@ -569,6 +520,9 @@ impl Index {
                         );
                     } else {
                         parser.card.partial_history = true;
+                        if tail_from == Some(line_offset) {
+                            tail_from = Some(c.offset);
+                        }
                     }
                     c.pending.clear();
                     c.elide = Elide::default();
@@ -586,7 +540,7 @@ impl Index {
             }
         }
         if let Some(from) = tail_from {
-            self.find_turn_start(runtime, &mut file, from, &mut parser)?;
+            self.recover_before_tail(runtime, &mut file, from, &key, id.inode, &mut parser)?;
         }
         if self.recent(updated) {
             if let Some(q) = c
