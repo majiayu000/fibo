@@ -417,6 +417,9 @@ fn run() -> io::Result<()> {
         cx.set_global(ui::pinned_ask::PinnedAsk::load());
         cx.set_global(ui::running_spin::RunningSpin::load());
         cx.set_global(keymap::Keymap::load());
+        if attach.is_none() && initial.is_ok() {
+            ui::appearance::share_launch_colors(&root, cx);
+        }
         ui::appearance::apply(cx);
         update::start(cx);
         set_menus(cx);

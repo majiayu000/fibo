@@ -6,11 +6,11 @@ use super::{
     theme::Theme,
     themes::{Entry, Themes},
 };
-use fibo_core::terminal::Scheme;
 use fibo_core::theme::ThemeFile;
+use fibo_core::{scheme::LaunchColors, terminal::Scheme};
 use gpui::{App, Global, WindowAppearance};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -176,11 +176,52 @@ pub fn resolve<'a>(
 /// What the window should show now.
 pub fn shown(cx: &App) -> Option<Shown<'_>> {
     let draft = cx.try_global::<Preview>().and_then(|p| p.0);
-    let chosen = cx.try_global::<Appearance>().and_then(|chosen| {
-        let light = chosen.shows_light(cx.window_appearance(), super::style::current(cx));
-        chosen.entry(cx.try_global::<Themes>()?, light)
+    resolve(draft, super::space_themes::entry(cx), chosen(cx))
+}
+
+fn chosen(cx: &App) -> Option<&Entry> {
+    let chosen = cx.try_global::<Appearance>()?;
+    let light = chosen.shows_light(cx.window_appearance(), super::style::current(cx));
+    chosen.entry(cx.try_global::<Themes>()?, light)
+}
+
+struct LaunchColorState {
+    runtime: PathBuf,
+    saved: Option<LaunchColors>,
+}
+impl Global for LaunchColorState {}
+
+pub fn share_launch_colors(runtime: &Path, cx: &mut App) {
+    cx.set_global(LaunchColorState {
+        runtime: runtime.to_owned(),
+        saved: None,
     });
-    resolve(draft, super::space_themes::entry(cx), chosen)
+}
+
+fn save_launch_colors(cx: &mut App) {
+    let Some(state) = cx.try_global::<LaunchColorState>() else {
+        return;
+    };
+    let (Some(default), Some(themes)) = (chosen(cx), cx.try_global::<Themes>()) else {
+        return;
+    };
+    let spaces = cx
+        .try_global::<super::space_themes::SpaceThemes>()
+        .into_iter()
+        .flat_map(|spaces| spaces.overrides())
+        .filter_map(|(space, theme)| Some((space.clone(), themes.get(theme)?.palette.term)))
+        .collect();
+    let colors = LaunchColors {
+        default: default.palette.term,
+        spaces,
+    };
+    if state.saved.as_ref() == Some(&colors) {
+        return;
+    }
+    match colors.save(&state.runtime) {
+        Ok(()) => cx.global_mut::<LaunchColorState>().saved = Some(colors),
+        Err(error) => eprintln!("fibo: saving terminal launch colors: {error}"),
+    }
 }
 pub fn preview(file: Option<&ThemeFile>, cx: &mut App) {
     cx.set_global(Preview(file.map(Palette::of_file)));
@@ -189,6 +230,7 @@ pub fn preview(file: Option<&ThemeFile>, cx: &mut App) {
 }
 /// Re-read the choice against the system appearance and repaint every window.
 pub fn apply(cx: &mut App) {
+    save_launch_colors(cx);
     let wanted = shown(cx).map(|shown| shown.palette);
     if let Some(palette) = wanted
         && Theme::install(palette)

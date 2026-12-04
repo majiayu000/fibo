@@ -119,3 +119,83 @@ fn forward(mut client: UnixStream, host: &std::path::Path, arrived: &(Mutex<usiz
         write_frame(&mut client, kind, &reply).unwrap();
     }
 }
+
+#[test]
+fn remote_open_initializes_the_pty_with_the_destination_spaces_colors() {
+    use fibo_core::model::{Edit, Space};
+    use fibo_core::scheme::{LaunchColors, Scheme, TermColors};
+
+    let h = Host::start();
+    let cwd = scratch(&h, "project");
+    h.call(Request::Edit {
+        request: None,
+        edit: Edit::AddSpace(Space {
+            id: "custom".into(),
+            name: "Custom".into(),
+            cwd: cwd.to_string_lossy().into_owned(),
+        }),
+    })
+    .unwrap();
+    let shell = h.root.join("palette-probe");
+    fs::write(
+        &shell,
+        r#"#!/usr/bin/env python3
+import os, select, tty
+
+tty.setraw(0)
+os.write(1, b"\x1b]11;?\x07")
+answer = b""
+while select.select([0], [], [], 0.3)[0]:
+    answer += os.read(0, 1024)
+os.write(1, b"\r\nPALETTE " + os.environ["COLORFGBG"].encode() + b" "
+         + answer.hex().encode() + b" END\r\n")
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut remote = Remote::open(&h, None, &[("SHELL", &shell)]);
+    let mut open = |space: &str, request: &str, env: &str, osc: &[u8]| {
+        let result = remote.ok(json!({
+            "op": "open", "space": space, "cwd": cwd, "request": request
+        }));
+        let terminal = result["terminal"].as_str().unwrap();
+        h.wait_screen(terminal, " END");
+        let screen = h.screen(terminal);
+        let hex: String = osc.iter().map(|byte| format!("{byte:02x}")).collect();
+        let expected = format!("PALETTE {env} {hex} END");
+        assert!(screen.contains(&expected), "{request}: {screen}");
+        eprintln!("{request}: {expected}");
+    };
+    open(
+        "s",
+        "without-desktop",
+        "15;0",
+        b"\x1b]11;rgb:0e0e/0e0e/1111\x07",
+    );
+
+    let mut colors = LaunchColors {
+        default: Scheme::Light.colors(),
+        spaces: [(
+            "custom".into(),
+            TermColors::new(0xdfdfdf, 0x123456, None, [None; 16]),
+        )]
+        .into(),
+    };
+    colors.save(&h.root).unwrap();
+    open("s", "light", "0;15", b"\x1b]11;rgb:ffff/ffff/ffff\x07");
+    open(
+        "custom",
+        "custom-theme",
+        "15;0",
+        b"\x1b]11;rgb:1212/3434/5656\x07",
+    );
+
+    colors.default = Scheme::Slate.colors();
+    colors.save(&h.root).unwrap();
+    open(
+        "s",
+        "dark-after-switch",
+        "15;0",
+        b"\x1b]11;rgb:2121/2525/2c2c\x07",
+    );
+}

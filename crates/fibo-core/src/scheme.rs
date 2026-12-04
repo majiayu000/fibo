@@ -1,5 +1,34 @@
 //! The colors a terminal paints with: the built-in schemes and any theme's.
 
+use std::{collections::BTreeMap, io, path::Path};
+
+/// The desktop's resolved terminal colors for launches made by its local host.
+/// Kept in the runtime so the host can still launch correctly with the window closed.
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LaunchColors {
+    pub default: TermColors,
+    pub spaces: BTreeMap<String, TermColors>,
+}
+
+impl LaunchColors {
+    const FILE: &str = "launch-colors.json";
+
+    pub fn save(&self, runtime: &Path) -> io::Result<()> {
+        let bytes = serde_json::to_vec(self)?;
+        fibo_platform::fs::write_atomic(&runtime.join(Self::FILE), &bytes)
+    }
+
+    pub fn for_socket(socket: &Path, space: &str) -> TermColors {
+        socket
+            .parent()
+            .and_then(|runtime| std::fs::read(runtime.join(Self::FILE)).ok())
+            .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
+            .map_or_else(TermColors::default, |colors| {
+                colors.spaces.get(space).copied().unwrap_or(colors.default)
+            })
+    }
+}
+
 /// Default colors of every terminal. The display paints unset cells with them, and
 /// programs read the same values back through OSC 10/11/12 (Codex tints its input
 /// box from the background, so an unanswered query leaves it flat).

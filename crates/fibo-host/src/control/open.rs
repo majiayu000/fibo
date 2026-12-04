@@ -231,6 +231,7 @@ pub(super) fn open(a: &Args, needle: &str, command: &[String], to_tab: bool) -> 
         Placement::Beside { cols, rows, .. } => (*cols, *rows),
         Placement::NewTab { .. } => (100, 30),
     };
+    let colors = fibo_core::scheme::LaunchColors::for_socket(&a.socket, &source.space);
     match rpc(
         &a.socket,
         &Request::Launch {
@@ -240,8 +241,8 @@ pub(super) fn open(a: &Args, needle: &str, command: &[String], to_tab: bool) -> 
             cwd,
             cols,
             rows,
-            scheme: Default::default(),
-            colors: None,
+            scheme: colors.base(),
+            colors: Some(colors),
             start: None,
         },
     )? {
