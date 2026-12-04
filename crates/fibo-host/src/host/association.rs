@@ -606,13 +606,22 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                         .any(|e| e.flags & flag::IDS_WRAPPED != 0);
                     if restart {
                         // Watch before repairing. Replay from the last committed checkpoint, not 'now',
-                        // so restarting one stream cannot discard queued events for the other CLI root.
+                        // to retain historical events on backends that can replay them.
                         if wrapped {
                             checkpoint = fibo_platform::file_watch::Watch::current_id();
                             index.reset_checkpoint(checkpoint)?;
                         }
                         watch = fibo_platform::file_watch::Watch::start(&roots, checkpoint)?;
                         lock(&shared)?.log_events = Some(watch.notifier());
+                        // The old queue can hold events for another root, and macOS replay can
+                        // omit them. Reconcile every configured root before advancing the cursor.
+                        if !wrapped
+                            && fibo_platform::file_watch::Watch::needs_startup_reconciliation()
+                        {
+                            for root in &roots {
+                                fibo_platform::file_watch::add_scope(&mut scopes, root, &roots);
+                            }
+                        }
                     }
                     if !scopes.is_empty() {
                         let repaired = recover_logs(
