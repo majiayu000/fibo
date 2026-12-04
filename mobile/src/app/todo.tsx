@@ -81,7 +81,7 @@ function TodoDetail({ m, machine, id }: { m?: Machine; machine: string; id: stri
       const ok = await write(machine, 'open', { task: live.id }, { device });
       if (currentPairing()) await refresh(machine);
       if (currentPairing() && visit.current === started && ok?.terminal) {
-        router.push({ pathname: '/chat', params: { machine, terminal: ok.terminal } });
+        router.push({ pathname: '/chat', params: { machine, terminal: ok.terminal, newConversation: '1' } });
       }
     } catch (e) {
       if (currentPairing() && visit.current === started) oops((e as Error).message);
