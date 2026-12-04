@@ -560,9 +560,11 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                 loop {
                     // Asked before it waits as well as after: a reload that came while this
                     // subscription was starting had no notifier to wake it with.
-                    if let Some(roots) = lock(&shared)?.new_roots.take() {
-                        index.flush()?;
+                    let new_roots = lock(&shared)?.new_roots.take();
+                    if let Some(roots) = new_roots {
+                        // Retry with the new roots even if flushing the old batch fails.
                         index.roots = roots;
+                        index.flush()?;
                         return Ok(());
                     }
                     // Held cards wait at most a second for the database. With nothing held the
@@ -579,9 +581,10 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                     };
                     // Plugins changed which CLIs exist: start over with their directories. The
                     // checkpoint replays whatever this batch held.
-                    if let Some(roots) = lock(&shared)?.new_roots.take() {
-                        index.flush()?;
+                    let new_roots = lock(&shared)?.new_roots.take();
+                    if let Some(roots) = new_roots {
                         index.roots = roots;
+                        index.flush()?;
                         return Ok(());
                     }
                     // A single bounded burst window starts ONLY after a native event arrives.

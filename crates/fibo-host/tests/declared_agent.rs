@@ -1,6 +1,8 @@
 //! A CLI Fibo was never compiled to know, added by a declaration file alone: the
 //! daemon recognises it, binds its transcript to the terminal and can stop it, or, with no
 //! transcript declared, says so on the terminal. See docs/architecture/PLUGIN_SYSTEM.md.
+#[path = "declared_agent/reload.rs"]
+mod reload;
 #[path = "support/tied.rs"]
 mod tied;
 use fibo_core::{model::*, protocol::*};
