@@ -147,21 +147,23 @@ impl Association {
         {
             let mut host = lock(shared)?;
             let mut next = host.workspace.clone();
-            let mut positions = (transcripts.len() >= INDEX_MIN_ROWS
-                && next.agent_sessions.len() >= INDEX_MIN_ROWS)
+            let large_batch = transcripts.len() >= INDEX_MIN_ROWS;
+            let mut positions = (large_batch && next.agent_sessions.len() >= INDEX_MIN_ROWS)
                 .then(|| session_positions(transcripts, &next.agent_sessions));
             for t in transcripts {
                 if session_position(positions.as_ref(), &next.agent_sessions, t).is_none()
                     && index.recent(t.updated)
                 {
-                    let position = next.agent_sessions.len();
-                    next.observe_agent(crate::recognition::observation(t, None))
-                        .map_err(io::Error::other)?;
+                    let position =
+                        next.append_unbound_agent(crate::recognition::observation(t, None));
                     if let Some(known) = &mut positions {
                         known
                             .entry(t.runtime)
                             .or_default()
                             .insert(&t.cli_id, Some(position));
+                    } else if large_batch && next.agent_sessions.len() == INDEX_MIN_ROWS {
+                        // Cold imports can grow from empty to thousands in the same batch.
+                        positions = Some(session_positions(transcripts, &next.agent_sessions));
                     }
                 }
             }

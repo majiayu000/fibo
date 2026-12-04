@@ -463,6 +463,45 @@ fn large_log_batch_keeps_existing_identities_and_applies_duplicate_paths_in_orde
 }
 
 #[test]
+fn a_large_first_import_keeps_log_identity_order_without_binding_terminals() {
+    use crate::recognition::Transcript;
+
+    let (host, root) = super::tests::fixture();
+    let index = crate::log_index::Index::open(&root, vec![]).unwrap();
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(host));
+    let now = fibo_core::content::now();
+    let transcript = |runtime, cli_id: String, path: &str, updated| Transcript {
+        runtime,
+        cli_id,
+        path: path.into(),
+        cwd: "/repo".into(),
+        updated,
+    };
+    let mut batch = vec![
+        transcript(Agent::Codex, "same".into(), "first", now),
+        transcript(Agent::Claude, "same".into(), "claude", now),
+        transcript(Agent::Codex, "same".into(), "last", now),
+        transcript(Agent::Codex, "old".into(), "old", 0),
+    ];
+    batch.extend((0..128).map(|n| transcript(Agent::Codex, format!("new-{n}"), "new", now)));
+    Association::default()
+        .apply(&shared, &index, &batch)
+        .unwrap();
+    let host = lock(&shared).unwrap();
+    let sessions = &host.workspace.agent_sessions;
+    assert_eq!(sessions.len(), 130);
+    assert_eq!(sessions[0].transcript, "last");
+    assert_eq!(sessions[1].runtime, Agent::Claude);
+    assert_eq!(sessions[1].transcript, "claude");
+    assert_eq!(sessions[129].cli_session_id, "new-127");
+    assert!(sessions.iter().all(|s| s.terminal.is_none()));
+    drop(host);
+    drop(shared);
+    drop(index);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn startup_checks_for_missed_logs_even_after_a_later_event_advances_the_cursor() {
     let root =
         std::env::temp_dir().join(format!("fibo-startup-reconcile-{}", uuid::Uuid::new_v4()));
