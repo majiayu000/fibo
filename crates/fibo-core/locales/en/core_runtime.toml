@@ -186,4 +186,4 @@
 "这台电脑上还不能保存密钥：目前只支持 macOS 钥匙串" = "Secrets can't be kept on this computer yet: only the macOS Keychain is supported"
 
 "在手机上选了稍后提醒" = "Snoozed on the phone"
-"启动时正在校对会话日志" = "Checking conversation logs during startup"
+"正在校对会话日志" = "Checking conversation logs"

@@ -299,7 +299,7 @@ impl Association {
 /// succeeded but projection did not, the caller retries from the cached cards.
 #[derive(Clone, Copy)]
 pub(super) enum LogRecovery {
-    Startup,
+    Subscription,
     EventGap,
 }
 
@@ -316,7 +316,7 @@ pub(super) fn recover_logs(
     // Persist scope before repairing: restart resumes only this unfinished subtree.
     index.queue_recovery(scopes)?;
     let detail = match reason {
-        LogRecovery::Startup => fibo_core::t!("启动时正在校对会话日志"),
+        LogRecovery::Subscription => fibo_core::t!("正在校对会话日志"),
         LogRecovery::EventGap => {
             publish_recognition(
                 shared,
@@ -331,10 +331,10 @@ pub(super) fn recover_logs(
     publish_recognition(shared, index, RecognitionPhase::Recovering, detail, scopes)?;
     let mut recovery = crate::log_index::Recovery::new(index, scopes);
     let mut projection_error = None;
-    let startup = matches!(reason, LogRecovery::Startup);
+    let reconcile = matches!(reason, LogRecovery::Subscription);
     loop {
         let (done, transcripts) = recovery.step(index)?;
-        if !startup {
+        if !reconcile {
             let error = association.apply(shared, index, &transcripts).err();
             projection_error = projection_error.or(error);
         }
@@ -347,7 +347,7 @@ pub(super) fn recover_logs(
     let lost = index.lost_logs(scopes)?;
     index.finish_recovery(scopes)?;
     let touched = index.take_touched();
-    let projected = if startup {
+    let projected = if reconcile {
         Association::apply_removals(shared, index)?;
         association.apply(shared, index, &index.cached()?)
     } else {
@@ -487,25 +487,29 @@ pub(super) fn follow_associated(
     Ok(())
 }
 /// The caller has already attached the live watch. Recognition becomes healthy
-/// only after the startup check, while readers can still query the saved index.
+/// only after reconciliation, while readers can still query the saved index.
 pub(super) fn load_log_index_after_watch(
     shared: &Shared,
     index: &mut crate::log_index::Index,
     association: &mut Association,
     roots: &[std::path::PathBuf],
-    verify_startup: bool,
+    reconcile: bool,
 ) -> io::Result<()> {
     index.bootstrap()?;
     Association::apply_removals(shared, index)?;
-    if verify_startup && !roots.is_empty() {
-        // FSEvents can finish replay without reporting writes made while the host was down.
+    if reconcile && !roots.is_empty() {
+        // FSEvents can finish replay without reporting writes made between subscriptions.
         let mut scopes = Vec::new();
         for root in roots {
             fibo_platform::file_watch::add_scope(&mut scopes, root, roots);
         }
-        if let Some(error) =
-            recover_logs(shared, index, association, &scopes, LogRecovery::Startup)?
-        {
+        if let Some(error) = recover_logs(
+            shared,
+            index,
+            association,
+            &scopes,
+            LogRecovery::Subscription,
+        )? {
             return Err(error);
         }
     } else {
@@ -521,7 +525,6 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
         // Any error restarts the subscription from the durable checkpoint, like a daemon
         // restart would; `initialize` clears the stored error once it is running again.
         let mut retry = SUBSCRIPTION_RETRY_MIN;
-        let mut first_subscription = true;
         loop {
             let started = Instant::now();
             let result = (|| -> io::Result<()> {
@@ -542,11 +545,9 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                     &mut index,
                     &mut association,
                     &roots,
-                    first_subscription
-                        && existing_index
+                    existing_index
                         && fibo_platform::file_watch::Watch::needs_startup_reconciliation(),
                 )?;
-                first_subscription = false;
                 // A probe only follows new logs and panes. A host that just took over has
                 // to find the processes of the conversations it inherited, too: a quiet
                 // Agent sends no hook that would tell it.
@@ -559,9 +560,11 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                 loop {
                     // Asked before it waits as well as after: a reload that came while this
                     // subscription was starting had no notifier to wake it with.
-                    if let Some(roots) = lock(&shared)?.new_roots.take() {
-                        index.flush()?;
+                    let new_roots = lock(&shared)?.new_roots.take();
+                    if let Some(roots) = new_roots {
+                        // Retry with the new roots even if flushing the old batch fails.
                         index.roots = roots;
+                        index.flush()?;
                         return Ok(());
                     }
                     // Held cards wait at most a second for the database. With nothing held the
@@ -578,9 +581,10 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                     };
                     // Plugins changed which CLIs exist: start over with their directories. The
                     // checkpoint replays whatever this batch held.
-                    if let Some(roots) = lock(&shared)?.new_roots.take() {
-                        index.flush()?;
+                    let new_roots = lock(&shared)?.new_roots.take();
+                    if let Some(roots) = new_roots {
                         index.roots = roots;
+                        index.flush()?;
                         return Ok(());
                     }
                     // A single bounded burst window starts ONLY after a native event arrives.
@@ -596,22 +600,35 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                             Err(e) => return Err(io::Error::other(e)),
                         }
                     }
-                    let mut scopes = watch.take_overflow();
+                    let overflow = watch.take_overflow();
+                    let mut scopes = overflow.scopes;
                     let overflowed = !scopes.is_empty();
-                    let restart = event_scopes(&batch, &roots, &mut scopes) || overflowed;
-                    let wrapped = batch
-                        .events
-                        .iter()
-                        .any(|e| e.flags & flag::IDS_WRAPPED != 0);
+                    let wrapped = overflow.ids_wrapped
+                        || batch
+                            .events
+                            .iter()
+                            .any(|e| e.flags & flag::IDS_WRAPPED != 0);
+                    let restart =
+                        event_scopes(&batch, &roots, &mut scopes) || overflowed || wrapped;
                     if restart {
                         // Watch before repairing. Replay from the last committed checkpoint, not 'now',
-                        // so restarting one stream cannot discard queued events for the other CLI root.
+                        // to retain historical events on backends that can replay them.
                         if wrapped {
                             checkpoint = fibo_platform::file_watch::Watch::current_id();
                             index.reset_checkpoint(checkpoint)?;
                         }
                         watch = fibo_platform::file_watch::Watch::start(&roots, checkpoint)?;
                         lock(&shared)?.log_events = Some(watch.notifier());
+                        // The old queue can hold events for another root, and macOS replay can
+                        // omit them. Reconcile every configured root before advancing the cursor.
+                        if overflow.ids_wrapped
+                            || (!wrapped
+                                && fibo_platform::file_watch::Watch::needs_startup_reconciliation())
+                        {
+                            for root in &roots {
+                                fibo_platform::file_watch::add_scope(&mut scopes, root, &roots);
+                            }
+                        }
                     }
                     if !scopes.is_empty() {
                         let repaired = recover_logs(

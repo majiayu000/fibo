@@ -320,12 +320,26 @@ fn recognition_status_stream_recovers_after_log_root_is_rebuilt() {
         receive::<Reply>(&mut stream).unwrap(),
         Reply::Recognition(_)
     ));
+    let fixture_root = h.root.canonicalize().unwrap();
+    let moved = fixture_root.join("logs/codex");
+    let retained = fixture_root.join("logs/claude");
     fs::rename(&root, h.root.join("moved-codex")).unwrap();
     loop {
         let Reply::Recognition(status) = receive::<Reply>(&mut stream).unwrap() else {
             panic!("status frame required")
         };
         if status.phase == RecognitionPhase::Interrupted {
+            if fibo_platform::file_watch::Watch::needs_startup_reconciliation() {
+                let mut scopes = status.scopes.iter().map(std::path::Path::new);
+                if !scopes.clone().any(|path| path == moved.as_path()) {
+                    continue;
+                }
+                assert!(
+                    scopes.any(|path| path == retained.as_path()),
+                    "replacing the stream must reconcile the retained root: {:?}",
+                    status.scopes
+                );
+            }
             break;
         }
     }

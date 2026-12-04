@@ -201,7 +201,7 @@ impl Index {
 
     /// The starting checkpoint and whether it came from an existing index.
     pub(crate) fn initialize_subscription(&mut self) -> io::Result<(u64, bool)> {
-        if let Some((event, error)) = self
+        if let Some((mut event, error)) = self
             .db
             .query_row("SELECT event_id,error FROM log_index WHERE id=1", [], |r| {
                 Ok((r.get::<_, i64>(0)? as u64, r.get::<_, Option<String>>(1)?))
@@ -216,6 +216,15 @@ impl Index {
                     .map_err(err)?;
             }
             self.seed_new_roots()?;
+            if Watch::needs_startup_reconciliation() {
+                let current = Watch::current_id();
+                if current != 0 && current < event {
+                    // A checkpoint from a previous journal generation cannot advance here.
+                    // The subscription reconciles all roots after installing the new watch.
+                    self.reset_checkpoint(current)?;
+                    event = current;
+                }
+            }
             return Ok((event, true));
         }
         let event = Watch::current_id();
