@@ -42,6 +42,48 @@ impl Drop for Fixture {
 fn line(id: &str) -> String {
     format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":\"/tmp\"}}}}\n")
 }
+#[cfg(target_os = "macos")]
+#[test]
+fn native_journal_checkpoint_lowers_a_saved_future_value() {
+    let f = Fixture::new();
+    let mut i = f.index();
+    i.initialize().unwrap();
+    i.reset_checkpoint(i64::MAX as u64).unwrap();
+    drop(i);
+
+    let mut reopened = f.index();
+    let before = Watch::current_id();
+    assert_ne!(before, 0);
+    let (checkpoint, existing) = reopened.initialize_subscription().unwrap();
+    assert!(existing);
+    assert!((before..=Watch::current_id()).contains(&checkpoint));
+    assert_eq!(reopened.initialize().unwrap(), checkpoint);
+
+    reopened.checkpoint(checkpoint + 1).unwrap();
+    let saved: i64 = reopened
+        .db
+        .query_row("SELECT event_id FROM log_index", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(saved as u64, checkpoint + 1);
+}
+#[cfg(target_os = "macos")]
+#[test]
+fn native_journal_checkpoint_keeps_a_valid_older_value() {
+    let f = Fixture::new();
+    let mut i = f.index();
+    let initial = i.initialize().unwrap();
+    assert!(initial > 1);
+    i.reset_checkpoint(initial - 1).unwrap();
+    drop(i);
+
+    let mut reopened = f.index();
+    assert_eq!(
+        reopened.initialize_subscription().unwrap(),
+        (initial - 1, true)
+    );
+    reopened.checkpoint(initial).unwrap();
+    assert_eq!(reopened.initialize().unwrap(), initial);
+}
 /// `MOORING_BENCH_LOG=<real Claude transcript> cargo test --release -p fibo-host
 /// --lib append_cost -- --ignored --nocapture`: indexes all but the last 500 lines, then
 /// appends them one at a time, flushing every 10 as a log moving at 10 lines a second
