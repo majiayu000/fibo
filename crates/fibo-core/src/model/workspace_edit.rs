@@ -154,6 +154,10 @@ impl Workspace {
         let prior = self.agent_sessions.iter().position(|s| {
             s.runtime == observed.runtime && s.cli_session_id == observed.cli_session_id
         });
+        if prior.is_none() && observed.terminal.is_none() {
+            self.append_unbound_agent(observed);
+            return Ok(());
+        }
         if let Some(index) = prior {
             let old = &self.agent_sessions[index];
             // Only a terminal still running holds it: one that exited (or is gone) while
@@ -244,6 +248,15 @@ impl Workspace {
         self.adopt_tab_name(&id);
         self.revision += 1;
         Ok(())
+    }
+    /// Adds a log-only observation whose runtime and CLI id have already been
+    /// checked against this workspace. It cannot bind a terminal or name a tab.
+    pub fn append_unbound_agent(&mut self, observed: AgentSession) -> usize {
+        debug_assert!(observed.terminal.is_none());
+        let position = self.agent_sessions.len();
+        self.agent_sessions.push(observed);
+        self.revision += 1;
+        position
     }
     /// A name is kept once, on the conversation. A tab named before (or without) its
     /// Agent hands that name to the conversation it comes to hold alone, and stops

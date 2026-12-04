@@ -530,3 +530,36 @@ fn find_paths_instructions_on_a_dense_screen() {
         s.paths.len()
     );
 }
+#[test]
+fn mixed_cells_keep_their_style_and_link_after_plain_cells_are_read() {
+    let mut vt = Vt::new(24, 4).unwrap();
+    vt.feed(
+        concat!(
+            "A\x1b[38;2;253;42;24;48;2;18;25;35m界\x1b[0mBe\u{301}\r\n",
+            "\x1b[48;2;180;20;40m\x1b[3X\x1b[0m\r\n",
+            "\x1b]8;;https://example.test/long-link\x1b\\甲\x1b]8;;\x1b\\ ",
+            "\x1b]8;;https://b.test\x1b\\B\x1b]8;;\x1b\\",
+        )
+        .as_bytes(),
+    );
+    let screen = capture(&vt).unwrap();
+    let wide = screen.rows[0].iter().find(|r| r.text == "界").unwrap();
+    assert_eq!((wide.col, wide.cols), (1, 2));
+    assert_eq!(
+        (wide.fg, wide.bg),
+        (rgb(253, 42, 24), Some(rgb(18, 25, 35)))
+    );
+    let combined = screen.rows[0]
+        .iter()
+        .find(|r| r.text == "e\u{301}")
+        .unwrap();
+    assert_eq!((combined.col, combined.cols), (4, 1));
+    let erased = &screen.rows[1][0];
+    assert_eq!((erased.cols, erased.bg), (3, Some(rgb(180, 20, 40))));
+    assert_eq!(
+        screen.link_at(2, 1).unwrap().uri,
+        "https://example.test/long-link"
+    );
+    assert!(screen.link_at(2, 2).is_none());
+    assert_eq!(screen.link_at(2, 3).unwrap().uri, "https://b.test");
+}

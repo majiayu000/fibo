@@ -112,7 +112,7 @@ fn load_attached_workspace(
         |request| {
             attempt.check()?;
             send(&mut stream, CONTROL, request)?;
-            match receive::<Reply>(&mut stream)? {
+            match receive_reply(&mut stream)? {
                 Reply::Error(message) => Err(io::Error::other(message)),
                 reply => Ok(reply),
             }

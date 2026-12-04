@@ -38,25 +38,23 @@ pub(super) fn serve_client(
         ));
     }
     stream.set_write_timeout(Some(REPLY_STALL))?;
-    match receive::<Request>(&mut stream)? {
-        Request::Hello { major: MAJOR } => send(
+    let Some(split_workspace) = receive_client_hello(&mut stream)? else {
+        send(
             &mut stream,
             CONTROL,
-            &Reply::Hello {
-                major: MAJOR,
-                instance: lock(&host)?.instance.clone(),
-                build: BUILD.clone(),
-            },
-        )?,
-        _ => {
-            send(
-                &mut stream,
-                CONTROL,
-                &Reply::Error(format!("protocol major {MAJOR} required")),
-            )?;
-            return Ok(());
-        }
-    }
+            &Reply::Error(format!("protocol major {MAJOR} required")),
+        )?;
+        return Ok(());
+    };
+    send(
+        &mut stream,
+        CONTROL,
+        &Reply::Hello {
+            major: MAJOR,
+            instance: lock(&host)?.instance.clone(),
+            build: BUILD.clone(),
+        },
+    )?;
     loop {
         let request = match request_frame(&mut stream)? {
             Ok(request) => request,
@@ -137,7 +135,7 @@ pub(super) fn serve_client(
         }
         let result = super::brief::dispatch(&host, request);
         let reply = result.unwrap_or_else(|e| Reply::Error(e.to_string()));
-        send(&mut stream, CONTROL, &reply)?;
+        send_reply(&mut stream, &reply, split_workspace)?;
     }
 }
 
