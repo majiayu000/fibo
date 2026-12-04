@@ -36,6 +36,8 @@
 
 <img src="docs/site/assets/shot-main.webp" alt="Fibo with three panes: Codex waiting for an answer, Claude Code running, Codex ready for review; the sidebar lists Needs you 3 and Running 2" width="900" />
 
+<sub>If Fibo keeps you from missing an agent, a ⭐ on this repo helps other people find it.</sub>
+
 </div>
 
 ---
