@@ -49,9 +49,29 @@ pub struct Event {
 pub struct Batch {
     pub events: Vec<Event>,
 }
+#[derive(Default)]
+pub struct Overflow {
+    pub scopes: Vec<PathBuf>,
+    pub ids_wrapped: bool,
+}
+impl Overflow {
+    fn is_empty(&self) -> bool {
+        self.scopes.is_empty() && !self.ids_wrapped
+    }
+
+    fn record(&mut self, path: &Path, flags: u32, roots: &[PathBuf]) {
+        self.ids_wrapped |= flags & flag::IDS_WRAPPED != 0;
+        let scope = if flags & flag::IS_DIR != 0 {
+            path
+        } else {
+            path.parent().unwrap_or(path)
+        };
+        add_scope(&mut self.scopes, scope, roots);
+    }
+}
 pub(crate) struct Callback {
     tx: SyncSender<Batch>,
-    overflow: Arc<Mutex<Vec<PathBuf>>>,
+    overflow: Mutex<Overflow>,
     pub(crate) roots: Vec<PathBuf>,
 }
 impl Callback {
@@ -61,8 +81,7 @@ impl Callback {
             || self.roots.iter().any(|root| event.path.starts_with(root))
     }
     /// Storing scopes for what a batch that does not fit left out.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(crate) fn overflow(&self) -> std::sync::MutexGuard<'_, Vec<PathBuf>> {
+    fn overflow(&self) -> std::sync::MutexGuard<'_, Overflow> {
         self.overflow.lock().unwrap_or_else(|p| p.into_inner())
     }
 }
@@ -102,7 +121,7 @@ impl Watch {
         let (tx, rx) = sync_channel(16);
         let callback = Arc::new(Callback {
             tx,
-            overflow: Arc::new(Mutex::new(vec![])),
+            overflow: Mutex::default(),
             roots: paths.to_vec(),
         });
         let imp = imp::Watch::start(Arc::clone(&callback), since)?;
@@ -117,36 +136,25 @@ impl Watch {
     pub fn follow(&self, paths: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
         self.imp.follow(paths)
     }
-    /// What did not fit the queue, as directories to look through.
-    pub fn take_overflow(&self) -> Vec<PathBuf> {
+    /// Work left out of the queue, including whether the journal cursor lost its meaning.
+    pub fn take_overflow(&self) -> Overflow {
         std::mem::take(&mut *self.callback.overflow())
     }
 }
 pub(crate) fn deliver(context: &Callback, batch: Batch) {
-    if batch.events.is_empty()
-        && context
-            .overflow
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .is_empty()
-    {
+    // Keep a full queue's wakeup and its repair work ordered for the receiving thread.
+    let mut overflow = context.overflow();
+    if batch.events.is_empty() && overflow.is_empty() {
         return;
     }
     if let Err(error) = context.tx.try_send(batch) {
-        let mut scopes = context.overflow.lock().unwrap_or_else(|p| p.into_inner());
         let batch = match error {
             std::sync::mpsc::TrySendError::Full(batch)
             | std::sync::mpsc::TrySendError::Disconnected(batch) => batch,
         };
         for event in batch.events {
-            let path = if event.flags & flag::IS_DIR != 0 {
-                event.path.as_path()
-            } else {
-                event.path.parent().unwrap_or(&event.path)
-            };
-            add_scope(&mut scopes, path, &context.roots);
+            overflow.record(&event.path, event.flags, &context.roots);
         }
-        // A full queue already contains a wakeup. The worker consumes these scopes atomically.
     }
 }
 /// Keep disjoint scopes inside configured roots. An event for an ancestor is clipped to its CLI root.
@@ -195,7 +203,7 @@ mod tests {
         let (tx, rx) = sync_channel(1);
         let context = Callback {
             tx,
-            overflow: Arc::new(Mutex::new(vec![])),
+            overflow: Mutex::default(),
             roots: vec![PathBuf::from("/logs")],
         };
         let event = |path: &str| Batch {
@@ -208,14 +216,53 @@ mod tests {
         deliver(&context, event("/logs/a/one.jsonl"));
         deliver(&context, event("/logs/b/two.jsonl"));
         deliver(&context, event("/logs/b/deep/three.jsonl"));
-        let scopes = std::mem::take(&mut *context.overflow.lock().unwrap());
-        assert_eq!(scopes, vec![PathBuf::from("/logs/b")]);
+        let overflow = std::mem::take(&mut *context.overflow());
+        assert_eq!(overflow.scopes, vec![PathBuf::from("/logs/b")]);
+        assert!(!overflow.ids_wrapped);
         rx.recv().unwrap();
         deliver(&context, event("/logs/c/four.jsonl"));
         assert_eq!(
             rx.recv().unwrap().events[0].path,
             PathBuf::from("/logs/c/four.jsonl")
         );
-        assert!(context.overflow.lock().unwrap().is_empty());
+        assert!(context.overflow().is_empty());
+    }
+
+    #[test]
+    fn overflow_keeps_a_journal_wrap_alongside_an_older_queued_id() {
+        let (tx, rx) = sync_channel(1);
+        let context = Callback {
+            tx,
+            overflow: Mutex::default(),
+            roots: vec![PathBuf::from("/logs")],
+        };
+        deliver(
+            &context,
+            Batch {
+                events: vec![Event {
+                    path: PathBuf::from("/logs/old.jsonl"),
+                    flags: 0,
+                    id: u64::MAX - 6,
+                }],
+            },
+        );
+        deliver(
+            &context,
+            Batch {
+                events: vec![Event {
+                    path: PathBuf::from("/outside/journal"),
+                    flags: flag::IDS_WRAPPED,
+                    id: 2,
+                }],
+            },
+        );
+        assert_eq!(rx.try_recv().unwrap().events[0].id, u64::MAX - 6);
+        let overflow = std::mem::take(&mut *context.overflow());
+        assert!(overflow.scopes.is_empty());
+        assert!(
+            overflow.ids_wrapped,
+            "a full queue discarded the journal wrap"
+        );
+        assert!(context.overflow().is_empty());
     }
 }

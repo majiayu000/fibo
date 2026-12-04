@@ -1,6 +1,6 @@
 //! FSEvents for what changes under the roots, including replay from a durable checkpoint,
 //! and a vnode watch per followed file. No polling.
-use super::{Batch, Callback, Event, add_scope, deliver, flag};
+use super::{Batch, Callback, Event, deliver, flag};
 use std::{
     ffi::{CStr, CString, c_char, c_void},
     io,
@@ -65,6 +65,8 @@ pub struct Watch {
     _callback: Arc<Callback>,
     vnodes: Vnodes,
 }
+const MAX_CALLBACK_EVENTS: usize = 16_384;
+
 unsafe extern "C" fn callback(
     _: Ref,
     info: *mut c_void,
@@ -75,15 +77,15 @@ unsafe extern "C" fn callback(
 ) {
     // FSEvents owns these arrays until this callback returns. Do not retain pointers.
     let context = unsafe { &*(info as *const Callback) };
-    if count > 16_384 {
-        let mut scopes = context.overflow();
-        for i in 16_384..count {
+    if count > MAX_CALLBACK_EVENTS {
+        let mut overflow = context.overflow();
+        for i in MAX_CALLBACK_EVENTS..count {
             let path = unsafe { CStr::from_ptr(*(paths as *const *const c_char).add(i)) };
             let path = PathBuf::from(std::ffi::OsString::from_vec(path.to_bytes().to_vec()));
-            add_scope(&mut scopes, path.parent().unwrap_or(&path), &context.roots);
+            overflow.record(&path, unsafe { *flags.add(i) }, &context.roots);
         }
     }
-    let events: Vec<_> = (0..count.min(16_384))
+    let events: Vec<_> = (0..count.min(MAX_CALLBACK_EVENTS))
         .map(|i| unsafe {
             let path = CStr::from_ptr(*(paths as *const *const c_char).add(i));
             Event {
@@ -380,6 +382,8 @@ impl Drop for Vnodes {
 }
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn a_missing_root_is_watched_as_itself_not_its_ancestor() {
         let base = super::super::normalized(&std::env::temp_dir())
@@ -390,5 +394,43 @@ mod tests {
         let watched = super::watched(std::slice::from_ref(&root));
         std::fs::remove_dir_all(&base).unwrap();
         assert_eq!(watched.into_iter().collect::<Vec<_>>(), vec![root]);
+    }
+
+    #[test]
+    fn a_journal_wrap_past_the_callback_cap_still_wakes_the_listener() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let context = Callback {
+            tx,
+            overflow: Mutex::default(),
+            roots: vec![PathBuf::from("/logs")],
+        };
+        let count = MAX_CALLBACK_EVENTS + 1;
+        let path = CString::new("/outside/journal").unwrap();
+        let mut paths = vec![path.as_ptr(); count];
+        let mut flags = vec![0; count];
+        flags[MAX_CALLBACK_EVENTS] = flag::IDS_WRAPPED;
+        let ids = vec![2; count];
+        // SAFETY: each array has count entries, and the context and C string outlive the call.
+        unsafe {
+            callback(
+                ptr::null(),
+                ptr::from_ref(&context).cast_mut().cast(),
+                count,
+                paths.as_mut_ptr().cast(),
+                flags.as_ptr(),
+                ids.as_ptr(),
+            );
+        }
+        assert!(
+            rx.try_recv().is_ok(),
+            "a capped journal wrap must wake the listener"
+        );
+        let overflow = std::mem::take(&mut *context.overflow());
+        assert!(overflow.scopes.is_empty());
+        assert!(
+            overflow.ids_wrapped,
+            "the callback tail discarded the journal wrap"
+        );
+        assert!(context.overflow().is_empty());
     }
 }

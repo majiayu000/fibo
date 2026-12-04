@@ -597,13 +597,16 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                             Err(e) => return Err(io::Error::other(e)),
                         }
                     }
-                    let mut scopes = watch.take_overflow();
+                    let overflow = watch.take_overflow();
+                    let mut scopes = overflow.scopes;
                     let overflowed = !scopes.is_empty();
-                    let restart = event_scopes(&batch, &roots, &mut scopes) || overflowed;
-                    let wrapped = batch
-                        .events
-                        .iter()
-                        .any(|e| e.flags & flag::IDS_WRAPPED != 0);
+                    let wrapped = overflow.ids_wrapped
+                        || batch
+                            .events
+                            .iter()
+                            .any(|e| e.flags & flag::IDS_WRAPPED != 0);
+                    let restart =
+                        event_scopes(&batch, &roots, &mut scopes) || overflowed || wrapped;
                     if restart {
                         // Watch before repairing. Replay from the last committed checkpoint, not 'now',
                         // to retain historical events on backends that can replay them.
@@ -615,8 +618,9 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                         lock(&shared)?.log_events = Some(watch.notifier());
                         // The old queue can hold events for another root, and macOS replay can
                         // omit them. Reconcile every configured root before advancing the cursor.
-                        if !wrapped
-                            && fibo_platform::file_watch::Watch::needs_startup_reconciliation()
+                        if overflow.ids_wrapped
+                            || (!wrapped
+                                && fibo_platform::file_watch::Watch::needs_startup_reconciliation())
                         {
                             for root in &roots {
                                 fibo_platform::file_watch::add_scope(&mut scopes, root, &roots);

@@ -581,7 +581,7 @@ mod tests {
         let (tx, _rx) = sync_channel(16);
         let callback = Arc::new(Callback {
             tx,
-            overflow: Arc::new(Mutex::new(vec![])),
+            overflow: Mutex::default(),
             roots: vec![root.clone()],
         });
         // SAFETY: asks for a new port with no file on it yet.
