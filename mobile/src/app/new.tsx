@@ -156,7 +156,10 @@ export default function NewTask() {
       const ignored = ignoredPick(spaces, space, cwd, ok ?? {});
       resetDraft();
       if (ignored) oops(ignored);
-      if (ok?.terminal) router.replace({ pathname: '/chat', params: { machine: m.id, terminal: ok.terminal } });
+      if (ok?.terminal) router.replace({
+        pathname: '/chat',
+        params: { machine: m.id, terminal: ok.terminal, ...(draft.resume ? {} : { newConversation: '1' }) },
+      });
       else router.back();
       return true;
     } catch (e) {
