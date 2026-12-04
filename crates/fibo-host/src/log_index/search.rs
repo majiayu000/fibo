@@ -8,9 +8,9 @@ use rusqlite::functions::FunctionFlags;
 
 const LIMIT: usize = 100;
 
-/// SQLite lowercases ASCII only. Keep its fast path when every possible match
-/// also lowercases to ASCII without using a non-ASCII character.
-fn sqlite_ascii_match(query: &str) -> bool {
+/// An ASCII byte match is sufficient when no query letter can also match
+/// a non-ASCII character after lowercasing.
+fn ascii_only_match(query: &str) -> bool {
     if !query.is_ascii() || !query.bytes().any(|b| b.is_ascii_alphabetic()) {
         return false;
     }
@@ -81,6 +81,17 @@ fn search(
     }
     let sessions = serde_json::to_string(sessions).map_err(err)?;
     register_log_runtime(db)?;
+    let literal = ascii_only_match(query)
+        .then(|| {
+            // Compile a literal matcher once instead of lowercasing and allocating
+            // a new copy of every ASCII or mixed-language message SQLite checks.
+            regex::bytes::RegexBuilder::new(&regex::escape(query))
+                .case_insensitive(true)
+                .unicode(false)
+                .build()
+                .ok()
+        })
+        .flatten();
     let needle = SearchQuery::new(query);
     db.create_scalar_function(
         "message_search_position",
@@ -88,9 +99,13 @@ fn search(
         FunctionFlags::SQLITE_DETERMINISTIC,
         move |ctx| {
             let text = ctx.get_raw(0).as_str()?;
-            Ok(needle
-                .position(text)
-                .map_or(0, |position| position as i64 + 1))
+            let position = match &literal {
+                Some(literal) => literal
+                    .find(text.as_bytes())
+                    .map(|found| text[..found.start()].chars().count()),
+                None => needle.position(text),
+            };
+            Ok(position.map_or(0, |position| position as i64 + 1))
         },
     )
     .map_err(err)?;
@@ -101,8 +116,7 @@ fn search(
         .prepare_cached(
             "WITH matches AS (
                 SELECT s.id, r.path, r.at, r.kind, r.text, r.inode, r.offset, r.ordinal,
-                       CASE WHEN ?9 THEN instr(lower(r.text), lower(?2))
-                            ELSE message_search_position(r.text) END AS position
+                       message_search_position(r.text) AS position
                 FROM agent_sessions s
                 JOIN log_files l ON l.path = s.transcript AND l.cli_id = s.cli_session_id
                                 AND l.runtime = message_log_runtime(s.runtime)
@@ -133,8 +147,7 @@ fn search(
                 before.map(|p| p.session.as_str()),
                 before.map(|p| p.inode),
                 before.map(|p| p.offset),
-                before.map(|p| p.ordinal),
-                sqlite_ascii_match(query)
+                before.map(|p| p.ordinal)
             ],
             |row| {
                 Ok(MessageMatch {
@@ -260,6 +273,29 @@ mod tests {
                 "query: {query}"
             );
         }
+    }
+
+    #[test]
+    fn ascii_search_keeps_literal_punctuation_and_character_offsets() {
+        let db = fixture();
+        let prefix = "前".repeat(60);
+        let text = format!("{prefix}🙂[ID.7] then [idX7]");
+        db.execute(
+            "INSERT INTO session_records VALUES ('log',1,10,0,10,'user',?1,'',NULL)",
+            [&text],
+        )
+        .unwrap();
+        let (hits, cursor) = search(&db, "[id.7]", &["s".into()], None).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(cursor.is_none());
+        assert_eq!(
+            hits[0].text,
+            format!("…{}🙂[ID.7] then [idX7]", "前".repeat(59))
+        );
+        assert!(search(&db, "id.8", &["s".into()], None)
+            .unwrap()
+            .0
+            .is_empty());
     }
 
     #[test]
