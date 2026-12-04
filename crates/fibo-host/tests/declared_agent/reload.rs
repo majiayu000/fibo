@@ -61,17 +61,20 @@ fn a_reload_keeps_new_log_roots_when_flushing_the_old_watch_fails() {
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .unwrap();
     assert!(matches!(h.call(Request::ReloadPlugins).unwrap(), Reply::Ok));
-    // The index connection waits up to five seconds for a writer to release SQLite.
-    std::thread::sleep(Duration::from_millis(5700));
-    lock.rollback().unwrap();
 
-    let deadline = Instant::now() + Duration::from_secs(12);
+    // Keep the writer locked until the failure is observed. The flush and the attempt
+    // to persist its error can each wait for SQLite's busy timeout.
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
         assert!(
-            Instant::now() < deadline,
+            !remaining.is_zero(),
             "the reload did not encounter the write lock"
         );
-        let Reply::Recognition(status) = receive(&mut stream).unwrap() else {
+        stream.set_read_timeout(Some(remaining)).unwrap();
+        let Reply::Recognition(status) =
+            receive(&mut stream).expect("the reload did not report the SQLite write lock")
+        else {
             panic!("expected log recognition status");
         };
         if status.plugins_revision > before.plugins_revision
@@ -82,6 +85,7 @@ fn a_reload_keeps_new_log_roots_when_flushing_the_old_watch_fails() {
             break;
         }
     }
+    lock.rollback().unwrap();
 
     let indexed = |sid: &str| {
         db.query_row(
