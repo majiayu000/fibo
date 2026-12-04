@@ -13,6 +13,8 @@ mod chat;
 mod deletion;
 mod elide;
 mod fork;
+#[cfg(test)]
+mod held_trim_tests;
 mod recovery;
 mod search;
 mod tools;
@@ -89,7 +91,28 @@ impl Held {
     }
     /// Forget clean entries beyond the limit, least recently used first.
     fn trim(&mut self) {
-        while self.entries.len() > HELD_CLEAN {
+        let excess = self.entries.len().saturating_sub(HELD_CLEAN);
+        if excess >= 8 {
+            let mut clean: Vec<_> = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, entry))| entry.dirty.is_none())
+                .map(|(order, (path, entry))| ((entry.used, order), path))
+                .collect();
+            if clean.len() > excess {
+                // At the same time, the old scan picked the first map entry.
+                clean.select_nth_unstable_by_key(excess, |(key, _)| *key);
+                clean.truncate(excess);
+            }
+            let expired: Vec<_> = clean.into_iter().map(|(_, path)| path.clone()).collect();
+            for path in expired {
+                self.entries.remove(&path);
+            }
+            return;
+        }
+        // A small trim keeps the allocation-free scan for selecting candidates.
+        for _ in 0..excess {
             let Some(key) = self
                 .entries
                 .iter()
