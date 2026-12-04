@@ -337,6 +337,74 @@ fn an_agent_plugin_takes_effect_and_leaves_without_a_restart() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn reloading_a_plugin_reconciles_roots_that_were_already_watched() {
+    let h = Host::start(declaration(true));
+    h.wait("the initial watch did not finish", |h| {
+        h.recognition().phase == RecognitionPhase::Healthy
+    });
+    let retained = h.root.join("logs/fake").canonicalize().unwrap();
+    let extra = h.root.join("logs/extra");
+    fs::create_dir(&extra).unwrap();
+    let extra = extra.canonicalize().unwrap();
+    let plugin = h.root.join("plugins/extra");
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(
+        plugin.join("plugin.json"),
+        r#"{"api":1,"id":"extra","name":"Extra","provides":["agent"]}"#,
+    )
+    .unwrap();
+    let mut spec: serde_json::Value = serde_json::from_str(&declaration(true)(&h.root)).unwrap();
+    spec["id"] = "extra".into();
+    spec["executable"] = "extra-cli".into();
+    spec["transcripts"]["root"] = serde_json::json!(extra);
+    fs::write(plugin.join("agent.json"), spec.to_string()).unwrap();
+
+    let mut stream = UnixStream::connect(h.root.join("workbench.sock")).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    send(&mut stream, CONTROL, &Request::Hello { major: MAJOR }).unwrap();
+    let _: Reply = receive(&mut stream).unwrap();
+    send(&mut stream, CONTROL, &Request::WatchRecognition).unwrap();
+    let Reply::Recognition(before) = receive(&mut stream).unwrap() else {
+        panic!("expected the prior watch status");
+    };
+    assert!(matches!(h.call(Request::ReloadPlugins).unwrap(), Reply::Ok));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "the retained root was never reconciled"
+        );
+        let Reply::Recognition(status) =
+            receive(&mut stream).expect("the retained root was never reconciled")
+        else {
+            panic!("expected log recognition status");
+        };
+        if status.plugins_revision > before.plugins_revision
+            && status.phase == RecognitionPhase::Recovering
+            && [&retained, &extra].iter().all(|path| {
+                status
+                    .scopes
+                    .iter()
+                    .any(|scope| Path::new(scope) == path.as_path())
+            })
+        {
+            eprintln!(
+                "reloaded plugin revision {}: {:?}",
+                status.plugins_revision, status.scopes
+            );
+            break;
+        }
+    }
+    h.wait("the replacement subscription did not finish", |h| {
+        h.recognition().phase == RecognitionPhase::Healthy
+    });
+    eprintln!("the same host returned to Healthy after reconciliation");
+}
+
+#[test]
 fn a_declared_cli_without_transcripts_is_named_on_its_terminal_until_it_exits() {
     let h = Host::start(declaration(false));
     // Two lines: the first is the Enter that prompts a scan, the second ends the CLI.

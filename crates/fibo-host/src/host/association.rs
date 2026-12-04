@@ -299,7 +299,7 @@ impl Association {
 /// succeeded but projection did not, the caller retries from the cached cards.
 #[derive(Clone, Copy)]
 pub(super) enum LogRecovery {
-    Startup,
+    Subscription,
     EventGap,
 }
 
@@ -316,7 +316,7 @@ pub(super) fn recover_logs(
     // Persist scope before repairing: restart resumes only this unfinished subtree.
     index.queue_recovery(scopes)?;
     let detail = match reason {
-        LogRecovery::Startup => fibo_core::t!("启动时正在校对会话日志"),
+        LogRecovery::Subscription => fibo_core::t!("正在校对会话日志"),
         LogRecovery::EventGap => {
             publish_recognition(
                 shared,
@@ -331,10 +331,10 @@ pub(super) fn recover_logs(
     publish_recognition(shared, index, RecognitionPhase::Recovering, detail, scopes)?;
     let mut recovery = crate::log_index::Recovery::new(index, scopes);
     let mut projection_error = None;
-    let startup = matches!(reason, LogRecovery::Startup);
+    let reconcile = matches!(reason, LogRecovery::Subscription);
     loop {
         let (done, transcripts) = recovery.step(index)?;
-        if !startup {
+        if !reconcile {
             let error = association.apply(shared, index, &transcripts).err();
             projection_error = projection_error.or(error);
         }
@@ -347,7 +347,7 @@ pub(super) fn recover_logs(
     let lost = index.lost_logs(scopes)?;
     index.finish_recovery(scopes)?;
     let touched = index.take_touched();
-    let projected = if startup {
+    let projected = if reconcile {
         Association::apply_removals(shared, index)?;
         association.apply(shared, index, &index.cached()?)
     } else {
@@ -487,25 +487,29 @@ pub(super) fn follow_associated(
     Ok(())
 }
 /// The caller has already attached the live watch. Recognition becomes healthy
-/// only after the startup check, while readers can still query the saved index.
+/// only after reconciliation, while readers can still query the saved index.
 pub(super) fn load_log_index_after_watch(
     shared: &Shared,
     index: &mut crate::log_index::Index,
     association: &mut Association,
     roots: &[std::path::PathBuf],
-    verify_startup: bool,
+    reconcile: bool,
 ) -> io::Result<()> {
     index.bootstrap()?;
     Association::apply_removals(shared, index)?;
-    if verify_startup && !roots.is_empty() {
-        // FSEvents can finish replay without reporting writes made while the host was down.
+    if reconcile && !roots.is_empty() {
+        // FSEvents can finish replay without reporting writes made between subscriptions.
         let mut scopes = Vec::new();
         for root in roots {
             fibo_platform::file_watch::add_scope(&mut scopes, root, roots);
         }
-        if let Some(error) =
-            recover_logs(shared, index, association, &scopes, LogRecovery::Startup)?
-        {
+        if let Some(error) = recover_logs(
+            shared,
+            index,
+            association,
+            &scopes,
+            LogRecovery::Subscription,
+        )? {
             return Err(error);
         }
     } else {
@@ -521,7 +525,6 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
         // Any error restarts the subscription from the durable checkpoint, like a daemon
         // restart would; `initialize` clears the stored error once it is running again.
         let mut retry = SUBSCRIPTION_RETRY_MIN;
-        let mut first_subscription = true;
         loop {
             let started = Instant::now();
             let result = (|| -> io::Result<()> {
@@ -542,11 +545,9 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                     &mut index,
                     &mut association,
                     &roots,
-                    first_subscription
-                        && existing_index
+                    existing_index
                         && fibo_platform::file_watch::Watch::needs_startup_reconciliation(),
                 )?;
-                first_subscription = false;
                 // A probe only follows new logs and panes. A host that just took over has
                 // to find the processes of the conversations it inherited, too: a quiet
                 // Agent sends no hook that would tell it.
