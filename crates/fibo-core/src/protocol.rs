@@ -4,11 +4,13 @@ use std::collections::HashMap;
 
 mod frame;
 mod input;
+mod large_reply;
 mod request;
 pub use frame::*;
 pub use input::{
     AgentControl, ApprovalAnswer, ControlTarget, PictureInput, TrustPrompt, TurnInput, UpdatePrompt,
 };
+pub use large_reply::{receive_client_hello, receive_reply, send_client_hello, send_reply};
 pub use request::{HookFacts, HookShell, Request};
 
 /// Launch-private identity of the relay worker reporting to the host.

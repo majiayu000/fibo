@@ -34,3 +34,47 @@ fn a_reader_that_stalls_past_the_old_timeout_still_gets_the_whole_reply() {
     let big = w.spaces.iter().find(|s| s.id == "big").expect("the space");
     assert_eq!(big.name.len(), 4 << 20);
 }
+
+#[test]
+fn a_negotiated_client_gets_large_workspace_and_large_initial_delta() {
+    let (mut host, _root) = super::tests::fixture();
+    let name = "中".repeat(MAX_FRAME / 3 + 1);
+    host.workspace.spaces.push(fibo_core::model::Space {
+        id: "large-workspace".into(),
+        name: name.clone(),
+        cwd: String::new(),
+    });
+    let (server, mut window) = local::Stream::pair().unwrap();
+    let server = thread::spawn(move || client::serve_client(server, Arc::new(Mutex::new(host)), 9));
+    window
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .unwrap();
+    send_client_hello(&mut window).unwrap();
+    assert!(matches!(receive(&mut window).unwrap(), Reply::Hello { .. }));
+    for request in [
+        Request::Workspace,
+        Request::BriefAll(None, Box::new(Request::Workspace)),
+    ] {
+        send(&mut window, CONTROL, &request).unwrap();
+        let workspace = match receive_reply(&mut window).unwrap() {
+            Reply::Workspace(workspace) => workspace,
+            Reply::WorkspaceDelta(delta) => {
+                fibo_core::workspace_delta::apply(*delta, None)
+                    .unwrap()
+                    .workspace
+            }
+            other => panic!("expected workspace, got {other:?}"),
+        };
+        let space = workspace
+            .spaces
+            .iter()
+            .find(|s| s.id == "large-workspace")
+            .unwrap();
+        assert_eq!(space.name, name);
+    }
+    drop(window);
+    assert_eq!(
+        server.join().unwrap().unwrap_err().kind(),
+        io::ErrorKind::UnexpectedEof
+    );
+}

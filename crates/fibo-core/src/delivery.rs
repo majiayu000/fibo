@@ -3,7 +3,7 @@
 //! however often it is sent, and the reads change nothing, so a dropped link or a host
 //! restarting is waited out by sending the same request again; only after the patience
 //! runs out does the sender hear that the outcome is unknown, never nothing.
-use crate::protocol::{CONTROL, MAJOR, receive, send};
+use crate::protocol::{CONTROL, MAJOR, receive, receive_reply, send, send_client_hello};
 use crate::protocol::{Reply, Request};
 use std::io;
 use std::path::Path;
@@ -117,7 +117,7 @@ fn attempt_with_hello<'a>(socket: &Path, request: impl FnOnce(String) -> &'a Req
     if let Err(e) = timeouts {
         return unsent(CONNECT, e);
     }
-    if let Err(e) = send(&mut stream, CONTROL, &Request::Hello { major: MAJOR }) {
+    if let Err(e) = send_client_hello(&mut stream) {
         return unsent("send hello", e);
     }
     let request = match receive::<Reply>(&mut stream) {
@@ -135,7 +135,7 @@ fn attempt_with_hello<'a>(socket: &Path, request: impl FnOnce(String) -> &'a Req
             error: stage("send request", e),
         };
     }
-    match receive::<Reply>(&mut stream) {
+    match receive_reply(&mut stream) {
         Ok(Reply::Error(message)) => Settled::Refused(message),
         Ok(reply) => Settled::Confirmed(reply),
         Err(e) => Settled::Unknown {
