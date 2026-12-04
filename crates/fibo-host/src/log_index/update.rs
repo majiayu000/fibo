@@ -1,4 +1,9 @@
 //! The write path: reading a log's new lines into its card and flushing them.
+#[path = "update/initial_tail.rs"]
+mod initial_tail;
+
+use fibo_core::content::Source;
+
 use super::{
     deletion::{indexed_inode, regular_file},
     *,
@@ -117,58 +122,6 @@ impl Index {
         crate::content::save(&tx, path, &parser)?;
         tx.commit().map_err(err)?;
         drop(held);
-        Ok(())
-    }
-    /// A first read of a recent log takes its last 128 KiB. When that tail is the middle
-    /// of a turn (replies or tool results, but no start or end), the turn began earlier:
-    /// look back, up to 8 MiB before the tail, for the last record that settled the turn.
-    /// Otherwise a turn that wrote more than the tail reads as unknown, and a running Agent
-    /// shows as finished. A tail with no turn activity costs nothing more.
-    fn find_turn_start(
-        &mut self,
-        runtime: Agent,
-        file: &mut File,
-        tail: u64,
-        parser: &mut crate::content::Parser,
-    ) -> io::Result<()> {
-        let mid_turn = parser
-            .records
-            .iter()
-            .any(|r| matches!(r.kind.as_str(), "assistant" | "tool_result"));
-        if parser.card.turn != fibo_core::content::Turn::Unknown || !mid_turn {
-            return Ok(());
-        }
-        for window in [1024 * 1024u64, 8 * 1024 * 1024] {
-            let start = tail.saturating_sub(window);
-            file.seek(SeekFrom::Start(start))?;
-            let mut body = Vec::new();
-            (&mut *file).take(tail - start).read_to_end(&mut body)?;
-            self.counts.bytes += body.len() as u64;
-            // A window that starts mid-line drops that line; the tail's own first line,
-            // cut where the tail began, was never read.
-            let lines = if start == 0 {
-                &body[..]
-            } else {
-                body.iter()
-                    .position(|b| *b == b'\n')
-                    .map_or(&body[..0], |i| &body[i + 1..])
-            };
-            let mut probe = crate::content::Parser::default();
-            for line in lines.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-                probe.add(runtime, line, fibo_core::content::Source::default());
-            }
-            // The tail settled nothing, so the turn stands where this stretch left it.
-            if probe.card.turn != fibo_core::content::Turn::Unknown {
-                parser.card.turn = probe.card.turn;
-                parser.card.turn_started = probe.card.turn_started;
-                parser.card.waited = probe.card.waited;
-                parser.card.turn_key = probe.card.turn_key;
-                return Ok(());
-            }
-            if start == 0 {
-                return Ok(());
-            }
-        }
         Ok(())
     }
     /// Read [offset, captured size) only; a bounded partial line survives restart.
@@ -391,7 +344,11 @@ impl Index {
             Some(p) => p,
             None => crate::content::load(&self.db, &key)?,
         };
-        let seeded = stored.rules == crate::content::RULES;
+        // Rules 21 only recover a question missing from the saved projection. The
+        // previously indexed message rows, generation and file cursor are still valid.
+        let refresh_initial_ask = (stored.rules, crate::content::RULES) == (20, 21);
+        let seeded = stored.rules == crate::content::RULES || refresh_initial_ask;
+        let refresh_recent = (!seeded || refresh_initial_ask) && self.recent(updated);
         let known = cursor.as_ref().is_some_and(|c| c.identity.is_some());
         // At the same length, a changed modification time cannot be an append: it is a
         // rewrite, unless every byte is what was read (`touch`).
@@ -411,7 +368,7 @@ impl Index {
             if !same || meta.len() < c.offset || rewritten {
                 cursor = None;
                 replaced = true;
-            } else if c.offset == meta.len() && (seeded || !self.recent(updated)) {
+            } else if c.offset == meta.len() && !refresh_recent {
                 if touched && in_db && ahead.is_none() {
                     write_cursor(&self.db, &key, runtime, c)?;
                     self.counts.writes += 1;
@@ -585,8 +542,16 @@ impl Index {
                 }
             }
         }
-        if let Some(from) = tail_from {
-            self.find_turn_start(runtime, &mut file, from, &mut parser)?;
+        let refresh_initial_ask = refresh_initial_ask && !fresh;
+        if let Some(offset) = tail_from.or_else(|| {
+            (refresh_initial_ask && parser.card.from_offset > 0).then_some(parser.card.from_offset)
+        }) {
+            let source = Source {
+                path: key.clone(),
+                inode: id.inode,
+                offset,
+            };
+            self.recover_before_tail(runtime, &mut file, source, c.offset, &mut parser)?;
         }
         if self.recent(updated) {
             if let Some(q) = c
@@ -622,8 +587,12 @@ impl Index {
         c.digest = digest.map(|d| d as i64);
         let tx = self.db.savepoint().map_err(err)?;
         // Records are keyed by where they were read: written now, read again harmlessly.
-        let now_written =
-            !defer || !in_db || replaced || !seeded || (c.identity.is_some() && !known);
+        let now_written = !defer
+            || !in_db
+            || replaced
+            || !seeded
+            || refresh_initial_ask
+            || (c.identity.is_some() && !known);
         if now_written {
             write_cursor(&tx, &key, runtime, &c)?;
         }
