@@ -216,6 +216,7 @@ pub(super) fn open(
         .filter(|c| Path::new(c).is_dir())
         .or_else(fibo_platform::dirs::home_str)
         .ok_or_else(|| io::Error::other(t!("目录不存在")))?;
+    let colors = fibo_core::scheme::LaunchColors::for_socket(socket, &space.id);
     let launch = Request::Launch {
         id: terminal.clone(),
         space: space.id.clone(),
@@ -223,8 +224,8 @@ pub(super) fn open(
         cwd,
         cols: 100,
         rows: 30,
-        scheme: Default::default(),
-        colors: None,
+        scheme: colors.base(),
+        colors: Some(colors),
         start: agent_start,
     };
     let launch = Request::LaunchTab {
