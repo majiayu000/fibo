@@ -4,6 +4,8 @@
 
   python3 scripts/perf-gate.py BIN_DIR [OUT]
 
+A host-only takeover of 24 PTYs records lock-to-ACK time with 7700 stored sessions.
+
 On the 2000-session workspace of scripts/perf-fixture.py, with no turn running:
 - a frame that only a terminal asked for, and a full redraw, must stay within BUDGET of
   the instructions in crates/fibo-app/perf-baseline.txt. Retired instructions, not
@@ -107,6 +109,8 @@ def main():
     lock = wait_for_other_gates()  # Held until this process ends.
     bindir = pathlib.Path(sys.argv[1]).resolve()
     out = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else ROOT / 'target/perf-gate').resolve()
+    with tempfile.TemporaryDirectory(prefix='fibo-handoff-', dir='/tmp') as root:
+        subprocess.run(FIXTURE + ['handoff', root, str(bindir), str(out / 'handoff')], check=True)
     fails = []
     text = probe(bindir, out / 'frames', 'startup,title-check,frames-pane,frames-changes,frames-main,frames-motion,frames-arrive,redraw-check,recognition-check,typing-check,history-check', catch_up=False)
     if 'history-check:' not in text:

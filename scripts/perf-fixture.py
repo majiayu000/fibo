@@ -8,6 +8,7 @@ fibo-app/visual-test`; BIN_DIR is where those binaries are.
 
   python3 scripts/perf-fixture.py prepare RUN_DIR BIN_DIR [N] [T] [SPIN]  # SPIN terminals print a spinner
   python3 scripts/perf-fixture.py probe RUN_DIR BIN_DIR OUT frames-pane,frames-main,redraw-check
+  python3 scripts/perf-fixture.py handoff RUN_DIR BIN_DIR OUT   # 7700 sessions, 24 live PTYs
   python3 scripts/perf-fixture.py live RUN_DIR BIN_DIR [SECS]   # the real window on screen, CPU over SECS
   python3 scripts/perf-fixture.py stop RUN_DIR
 
@@ -17,7 +18,7 @@ is passed through for redraw-check; NORUN=1 at prepare leaves no turn running, s
 clock ticks the sidebar. FEWNEED=1 leaves little to act on, so the running rows fit the
 list's limit. MACHINE=1 at prepare configures a machine that never connects.
 """
-import json, os, pathlib, signal, socket, sqlite3, struct, subprocess, sys, time
+import json, os, pathlib, re, signal, socket, sqlite3, struct, subprocess, sys, time
 def read(s, n):
     b = b''
     while len(b) < n:
@@ -26,9 +27,9 @@ def read(s, n):
 def send(s, o):
     b = b'\1' + json.dumps(o).encode(); s.sendall(struct.pack('>I', len(b)) + b)
 def receive(s): return json.loads(read(s, struct.unpack('>I', read(s, 4))[0])[1:])
-def rpc(root, o):
+def rpc(root, o, timeout=30):
     with socket.socket(socket.AF_UNIX) as s:
-        s.settimeout(30); s.connect(str(pathlib.Path(root) / 'runtime/workbench.sock'))
+        s.settimeout(timeout); s.connect(str(pathlib.Path(root) / 'runtime/workbench.sock'))
         send(s, {'Hello': {'major': 3}}); receive(s); send(s, o); return receive(s)
 def edit(root, o):
     r = rpc(root, {'Edit': {'edit': o}}); assert 'Error' not in r, r; return r
@@ -100,6 +101,12 @@ def interrupted(signum, _frame):
 
 
 names = ['工作空间', 'sys', '模型上线 work', 'mooring', 'codex-mall', 'blog', 'notes', 'infra']
+
+
+def host_environment(home):
+    return {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': str(home), 'CODEX_HOME': str(home / '.codex'), 'CLAUDE_CONFIG_DIR': str(home / '.claude'), 'LANG': 'en_US.UTF-8'}
+
+
 def prepare(root, bindir, N=2000, T=60, SPIN=0):
     root.mkdir(parents=True, exist_ok=True)
     home = root / "home"
@@ -150,7 +157,7 @@ def prepare(root, bindir, N=2000, T=60, SPIN=0):
                    (stamp, 'event_msg', {'type': 'task_complete', 'last_agent_message': '做完了。'})]
             (logs / (cid + '.jsonl')).write_text(''.join(json.dumps({'timestamp': at, 'type': t, 'payload': p}, ensure_ascii=False) + '\n' for at, t, p in rec))
             os.utime(logs / (cid + '.jsonl'), (stamp, stamp))
-        env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': str(home), 'CODEX_HOME': str(home / '.codex'), 'CLAUDE_CONFIG_DIR': str(home / '.claude'), 'LANG': 'en_US.UTF-8'}
+        env = host_environment(home)
         with (root / 'host.log').open('w') as log:
             host = subprocess.Popen([str(bindir / 'fibo'), 'serve', '--runtime', str(root / 'runtime')], env=env, stdout=subprocess.DEVNULL, stderr=log, start_new_session=True)
         state = {'root': str(root), 'home': str(home), 'host': host.pid, 'processes': owned_processes(processes(), [host.pid])}
@@ -201,12 +208,71 @@ def prepare(root, bindir, N=2000, T=60, SPIN=0):
         (root / 'state.json').write_text(json.dumps(state))
         print('bound', bound)
         print({k: state[k] for k in ('root', 'home', 'host')}, len(w['agent_sessions']), 'sessions', len(w['terminals']), 'terminals', len(w['tabs']), 'tabs')
+        return host
     except BaseException:
         if host is not None:
             stop_tree(host.pid)
             host.wait(timeout=5)
             (root / "state.json").unlink(missing_ok=True)
         raise
+
+
+def handoff(root, bindir, out):
+    """Measure the old host's lock-to-ACK freeze with the large #604 workspace."""
+    os.environ.update(OLD='5000', SUB='700')
+    out.mkdir(parents=True, exist_ok=True)
+    old = prepare(root, bindir, N=2000, T=24)
+    replacement = None
+    recorded = False
+    state_file = root / 'state.json'
+    try:
+        state = json.loads(state_file.read_text())
+        before = {t['id']: t['pid'] for t in rpc(root, 'Workspace')['Workspace']['terminals']}
+        assert len(before) == 24 and all(before.values()), before
+        db_path = root / 'runtime/workbench.sqlite'
+        with sqlite3.connect(db_path) as db:
+            sessions = db.execute('SELECT count(*) FROM agent_sessions').fetchone()[0]
+        assert sessions == 7700, f'expected 7700 stored sessions, found {sessions}'
+        with (out / 'replacement.log').open('w') as log:
+            replacement = subprocess.Popen(
+                [str(bindir / 'fibo'), 'serve', '--runtime', str(root / 'runtime'), '--takeover'],
+                env=host_environment(root / 'home'), stdout=subprocess.DEVNULL, stderr=log,
+                start_new_session=True,
+            )
+        # The original PTYs outlive the old host. Keep their saved identities
+        # and add the replacement so either failure path can stop the whole fixture.
+        state['processes'].update({str(pid): row for pid, row in
+                                   owned_processes(processes(), [replacement.pid]).items()})
+        next_state = state_file.with_suffix('.next')
+        next_state.write_text(json.dumps(state))
+        next_state.replace(state_file)
+        recorded = str(replacement.pid) in state['processes']
+        assert old.wait(timeout=30) == 0, 'previous host did not confirm the takeover'
+        deadline = time.monotonic() + 30
+        while True:
+            remaining = deadline - time.monotonic()
+            assert replacement.poll() is None and remaining > 0, 'replacement did not serve'
+            try:
+                reply = rpc(root, 'Workspace', timeout=min(remaining, 2))
+                if 'Workspace' in reply:
+                    break
+            except (OSError, AssertionError):
+                pass  # The replacement has not published the new listener yet.
+            time.sleep(.05)
+        after = {t['id']: t['pid'] for t in reply['Workspace']['terminals']}
+        assert after == before, (before, after)
+        samples = re.findall(r'^handed 24 terminals to a newer host; exiting \(frozen_ms=(\d+)\)$',
+                             (root / 'host.log').read_text(), re.M)
+        assert len(samples) == 1, f'expected one measured handoff, found {samples}'
+        print(f'handoff: {sessions} stored sessions, {len(before)} PTYs kept, frozen_ms={samples[0]}')
+    finally:
+        if not recorded and replacement is not None and replacement.poll() is None:
+            stop_tree(replacement.pid)
+        stop(root)
+        old.wait(timeout=10)
+        if replacement is not None:
+            replacement.wait(timeout=10)
+        (out / 'previous.log').write_bytes((root / 'host.log').read_bytes())
 
 
 def live(root, bindir, secs, sample=None):
@@ -242,6 +308,9 @@ def main():
         return
     if cmd == 'stop':
         stop(root)
+        return
+    if cmd == 'handoff':
+        handoff(root, pathlib.Path(sys.argv[3]).resolve(), pathlib.Path(sys.argv[4]).resolve())
         return
     s = json.loads((root / 'state.json').read_text()); home = pathlib.Path(s['home'])
     if cmd == 'probe':
