@@ -521,8 +521,12 @@ fn startup_checks_for_missed_logs_even_after_a_later_event_advances_the_cursor()
     };
 
     let mut first = crate::log_index::Index::open(&root, roots.clone()).unwrap();
-    let (checkpoint, existing) = first.initialize_subscription().unwrap();
+    let (now, existing) = first.initialize_subscription().unwrap();
     assert!(!existing);
+    // On macOS a saved checkpoint past the journal's current id is lowered to it, and a
+    // quiet machine may not reach `now + 2` by the last check. Start below `now` instead.
+    let checkpoint = now.saturating_sub(2);
+    first.reset_checkpoint(checkpoint).unwrap();
     write_log(&logs.join("known.jsonl"), "known");
     first.bootstrap().unwrap();
     first.checkpoint(checkpoint + 1).unwrap();
