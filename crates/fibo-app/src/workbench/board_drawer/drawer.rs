@@ -231,6 +231,23 @@ impl Workbench {
         if let Some(branch) = self.git_branch(&s.cwd, cx) {
             props.push(prop(t!("分支"), div().into_any_element(), branch));
         }
+        if let Some(pr) = self.pr_status(s, cx) {
+            let (text, tone) = super::super::pr_status::pr_words(&pr);
+            let url = pr.url.clone();
+            let mark = div()
+                .id("drawer-pr")
+                .size(px(T::BOARD_PILL_DOT))
+                .rounded_full()
+                .when_some(tone, |d, c| d.bg(c));
+            props.push(
+                div()
+                    .id("drawer-pr-row")
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| cx.open_url(&url))
+                    .child(prop("PR", mark.into_any_element(), text))
+                    .into_any_element(),
+            );
+        }
         props.push(prop(
             t!("回合"),
             div().into_any_element(),

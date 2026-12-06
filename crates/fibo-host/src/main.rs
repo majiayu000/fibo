@@ -4,6 +4,7 @@ extern crate fibo_core;
 mod control;
 mod hooks_cmd;
 mod plugins_cmd;
+mod programs;
 mod relay;
 mod remote;
 mod themes_cmd;

@@ -200,14 +200,35 @@ impl Workbench {
             let (dot, ink, _) = g.colors();
             pill(g.label(), dot.opacity(0.42), Some(dot), ink)
         };
+        // The PR rides at the end of the branch's pill: the name gives way first, so a narrow
+        // card keeps both instead of squeezing a separate branch pill to a sliver.
+        let pr = self.pr_status(session, cx);
         let branch_pill = branch.as_ref().map(|b| {
             let hue = branch_hue(b).map_or(T::color(T::muted()), T::color);
-            name_pill(
-                b.rsplit('/').next().unwrap_or(b).to_owned(),
-                hue.opacity(0.4),
-                Some(hue),
-                T::color(T::body()),
-            )
+            let text = b.rsplit('/').next().unwrap_or(b).to_owned();
+            let (edge, ink) = (hue.opacity(0.4), T::color(T::body()));
+            let id = gpui::SharedString::from(format!("card-branch-{}", session.id));
+            let Some(pr) = &pr else {
+                return name_pill(text, edge, Some(hue), ink).id(id);
+            };
+            // The name truncates first; on a card too narrow even for the PR, the pill clips
+            // it rather than drawing past its own edge.
+            let (words, tone) = super::pr_status::pr_words(pr);
+            let url = pr.url.clone();
+            name_pill(text, edge, Some(hue), ink)
+                .overflow_hidden()
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(tone.unwrap_or(T::color(T::muted())))
+                        .child(words),
+                )
+                .id(id)
+                .cursor_pointer()
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    cx.open_url(&url);
+                })
         });
         let mut left: Vec<gpui::AnyElement> = vec![];
         match (column, asks_you) {

@@ -408,9 +408,15 @@ impl Workbench {
             line.flex_1().min_w_0()
         };
         let place = there.map(|r| (r.index, r.target().to_owned()));
-        let tip = there
-            .and_then(|r| self.there_tip(r))
-            .unwrap_or_else(|| from.session_tip(session));
+        let there_tip = there.and_then(|r| self.there_tip(r));
+        let local_tip = there_tip.is_none().then(|| {
+            from.session_hover_tip(
+                session,
+                from.session_tip(session),
+                cx.entity().downgrade(),
+                cx,
+            )
+        });
         let row = flat_row_box(row, selected, two)
             .when(!two && renaming.is_none(), |d| d.h(px(ONE_LINE_ROW)))
             .when(dropped, |d| d.opacity(0.55))
@@ -472,7 +478,11 @@ impl Workbench {
             // The hover card would cover the right-click menu.
             .when(
                 self.layout.session_menu.is_none() && self.layout.remote_menu.is_none(),
-                |d| d.tooltip(super::diagnostics::tip_lines(tip)),
+                |d| match (local_tip, there_tip) {
+                    (Some(tip), _) => d.tooltip(tip),
+                    (None, Some(tip)) => d.tooltip(super::diagnostics::tip_lines(tip)),
+                    (None, None) => d,
+                },
             );
         let row = match there {
             None => row.on_mouse_down(

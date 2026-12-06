@@ -11,6 +11,7 @@ mod modes;
 mod new_worktree;
 mod once;
 mod pictures;
+mod pr_status;
 mod recover_terminal;
 mod stop;
 mod suggestion;
@@ -448,6 +449,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             crate::screen_ask::approval_details(&tail).map(Reply::Approval)
         }
         Request::InputSuggestion { id } => suggestion::read(shared, &id),
+        Request::PrStatus { session } => pr_status::read(shared, &session),
         Request::Modes(ask) => modes::run(shared, ask, None),
         Request::ControlAgent { id, target, action } => {
             agent_control::run(shared, id, target, action)

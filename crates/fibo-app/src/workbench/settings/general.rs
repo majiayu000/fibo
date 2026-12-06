@@ -88,11 +88,30 @@ impl SettingsView {
                 .into_any_element(),
             );
         }
+        let mut github = Vec::new();
+        if self.shows(Page::General, t!("查 PR 和 CI 状态"), cx) {
+            let on = crate::ui::pr_checks::enabled(cx);
+            let toggle =
+                switch("pr-status-toggle", on).on_click(cx.listener(move |this, _, _, cx| {
+                    this.text_error = crate::ui::pr_checks::choose(!on, cx).err();
+                    cx.notify();
+                }));
+            github.push(
+                self.row(
+                    true,
+                    t!("查 PR 和 CI 状态"),
+                    t!("用这台电脑的 gh 查会话所在分支的 PR，显示在看板卡片上；只在你看看板时查，每个目录每分钟最多一次"),
+                    toggle,
+                )
+                .into_any_element(),
+            );
+        }
         self.cards(vec![
             (t!("启动"), start),
             ("Agent Hook", self.hook_card(cx)),
             (t!("会话整理"), tidy),
             (t!("侧栏"), sidebar),
+            ("GitHub", github),
         ])
     }
     fn default_agent_picker(&self, cx: &Context<Self>) -> gpui::Div {

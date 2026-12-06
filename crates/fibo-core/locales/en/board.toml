@@ -3,6 +3,9 @@
 [board]
 "只看 {name}" = "Only {name}"
 "欢迎回来" = "Welcome back"
+"已合入" = "merged"
+"未合入" = "closed"
+"草稿" = "draft"
 "鸟瞰全部" = "Board"
 "还没有会话：在终端里运行 claude 或 codex，它们会按进度出现在下面几列 · Esc 回到工作区" = "No sessions yet: run claude or codex in a terminal and they show up in the columns below as they progress · Esc back to workspace"
 "{open} 个没收尾 · Esc 回到工作区" = "{open} open · Esc back to workspace"

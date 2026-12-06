@@ -170,8 +170,11 @@ impl Workbench {
             })
             // The hover card would cover the right-click menu.
             .when(self.layout.session_menu.is_none(), |d| {
-                d.tooltip(super::super::diagnostics::tip_lines(
+                d.tooltip(self.session_hover_tip(
+                    session,
                     self.session_tip(session),
+                    cx.entity().downgrade(),
+                    cx,
                 ))
             })
             .on_mouse_down(
