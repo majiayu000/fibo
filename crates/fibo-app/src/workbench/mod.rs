@@ -266,6 +266,7 @@ mod remote_folder;
 mod review_branches;
 mod review_output;
 mod review_queue;
+mod worktree_switch;
 #[cfg(feature = "visual-test")]
 pub use layout::ChangesProbe;
 use layout::LayoutState;

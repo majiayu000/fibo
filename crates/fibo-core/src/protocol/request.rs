@@ -323,6 +323,13 @@ pub enum Request {
     MakeDir {
         path: String,
     },
+    /// A session's own git worktree (`new_worktree`): a new `fibo/<name>` branch from the
+    /// current HEAD of the repository `from` is in, checked out beside that repository.
+    /// `Text`, its path; on failure nothing it made is left. Hosts before it refuse it.
+    NewWorktree {
+        from: String,
+        name: String,
+    },
     /// `fibo run`: each time the Agent in `child` ends a turn (done, a question, an
     /// error), its last reply goes into `parent`'s Agent input, wrapped as
     /// `<fibo from=…>`, once that Agent is idle. Ends when either terminal exits.

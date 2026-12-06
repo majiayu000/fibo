@@ -1,6 +1,6 @@
 # 会话开在独立的 worktree 里
 
-状态：方案，待用户拍板，未改代码。对应 [#600](https://github.com/majiayu000/fibo/issues/600)（11-26 竞品对照，汇总在 #621）。
+状态：12-06 用户拍板四个问题都取推荐（见 [决定](../decisions/2026-12-06-session-worktrees.md)）；第 1 步和第 2 步的窗口开关已做，侧栏分支和第 3–5 步待做。对应 [#600](https://github.com/majiayu000/fibo/issues/600)（11-26 竞品对照，汇总在 #621）。
 
 ## 要支撑的决定
 

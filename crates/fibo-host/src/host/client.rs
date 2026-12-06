@@ -8,6 +8,7 @@ mod hook;
 mod last_dir;
 mod launch;
 mod modes;
+mod new_worktree;
 mod once;
 mod pictures;
 mod recover_terminal;
@@ -603,6 +604,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             let made = crate::folders::make_dir(&path)?;
             Ok(Reply::Text(made.to_string_lossy().into_owned()))
         }
+        Request::NewWorktree { from, name } => Ok(Reply::Text(new_worktree::make(&from, &name)?)),
         Request::TerminalCwd { id } => {
             let host = lock(shared)?;
             let terminal = host

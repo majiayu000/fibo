@@ -123,7 +123,7 @@ fn in_use(w: &WorkspaceDirs, processes: &[PathBuf], path: &Path) -> bool {
         .any(|cwd| cwd.starts_with(path))
 }
 
-fn git_command(cwd: &Path) -> Command {
+pub(super) fn git_command(cwd: &Path) -> Command {
     let mut command = fibo_core::git::command(cwd);
     // The host may have inherited a caller's Git context. Here only -C selects a repository.
     for name in [

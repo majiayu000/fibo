@@ -73,6 +73,7 @@ mod tab_wheel_evidence;
 mod todo_flow_evidence;
 mod wheel_evidence;
 mod why_evidence;
+mod worktree_evidence;
 
 /// Runs the evidence script the environment asks for against the opened workbench.
 /// The first line of main, where the CPU probe's `startup` counts from.
@@ -104,6 +105,7 @@ pub fn start(
         || pinned_ask_evidence::start(handle, evidence.clone(), cx)
         || todo_flow_evidence::start(handle, evidence.clone(), cx)
         || focus_jump_evidence::start(handle, evidence.clone(), cx)
+        || worktree_evidence::start(handle, evidence.clone(), cx)
     {
         return;
     }

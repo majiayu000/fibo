@@ -26,6 +26,8 @@ pub struct Launch {
     pub task: Option<String>,
     pub replace: Option<String>,
     pub another: bool,
+    /// New work starts in its own new git worktree (#600).
+    pub worktree: bool,
 }
 
 pub struct Store {
@@ -331,10 +333,14 @@ impl Store {
     /// shell first asks the host for that shell's current directory. Given `spaces`, a
     /// new tab whose directory lies in a space inside its own goes to that space. Given
     /// `task`, the terminal is started for that to-do before it is placed, so a split into
-    /// the to-do's tab takes it (a split there otherwise does not).
+    /// the to-do's tab takes it (a split there otherwise does not). Given `worktree`, a
+    /// new worktree named after it is made from that directory first and the terminal
+    /// starts there; nothing is launched when it can't be made.
+    #[allow(clippy::too_many_arguments)]
     pub fn launch(
         &self,
         cwd_source: Option<String>,
+        worktree: Option<String>,
         spaces: Option<Vec<Space>>,
         mut request: Request,
         mut place: Edit,
@@ -353,6 +359,24 @@ impl Store {
                 && let Request::Launch { cwd, .. } = &mut request
             {
                 *cwd = current;
+            }
+            if let Some(name) = worktree
+                && let Request::Launch { cwd, .. } = &mut request
+            {
+                match rpc(
+                    &socket,
+                    &Request::NewWorktree {
+                        from: cwd.clone(),
+                        name,
+                    },
+                ) {
+                    Ok(Reply::Text(path)) => *cwd = path,
+                    Ok(other) => {
+                        let why = format!("unexpected reply: {other:?}");
+                        return (None, Err(io::Error::other(why)));
+                    }
+                    Err(e) => return (None, Err(worktree_refusal(e))),
+                }
             }
             if let Some(spaces) = spaces
                 && let Request::Launch { space, cwd, .. } = &mut request
@@ -452,5 +476,17 @@ pub fn repeat_key(request: &Request) -> Option<String> {
         },
         Request::Workspace => Some("workspace".into()),
         _ => None,
+    }
+}
+
+/// A host built before `NewWorktree` can't read the request at all.
+fn worktree_refusal(error: io::Error) -> io::Error {
+    if error
+        .to_string()
+        .starts_with("unsupported or invalid request")
+    {
+        io::Error::other(t!("后台版本太旧，建不了 worktree；重启后台后再试"))
+    } else {
+        error
     }
 }

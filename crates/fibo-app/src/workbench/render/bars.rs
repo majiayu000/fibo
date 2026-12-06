@@ -299,7 +299,9 @@ impl Workbench {
                     agent.name().to_owned(),
                     Some(mark(agent, T::color(T::link()))),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| this.run_agent_here(agent, cx)))
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.start_from_empty_tab(Some(agent), cx)),
+                )
                 .into_any_element(),
             );
         }
@@ -319,7 +321,7 @@ impl Workbench {
         }
         others.push(
             link("empty-tab-new".into(), t!("空终端").into(), None)
-                .on_click(cx.listener(|this, _, _, cx| this.launch(false, None, cx)))
+                .on_click(cx.listener(|this, _, _, cx| this.start_from_empty_tab(None, cx)))
                 .into_any_element(),
         );
         let split = crate::keymap::current(cx)
@@ -351,6 +353,7 @@ impl Workbench {
                     .when_some(space, |d, s| d.child(self.space_dir_line(s, cx))),
             )
             .children(space.and_then(|s| self.dir_picker(s, cx)))
+            .children(space.and_then(|s| self.worktree_switch(&s.id, cx)))
             .child(
                 super::super::overview::solid(marked_button(
                     format!("empty-tab-{}", first.executable()),
@@ -362,7 +365,7 @@ impl Workbench {
                     if this.agent_missing(first) {
                         this.say_not_installed(first, cx);
                     } else {
-                        this.run_agent_here(first, cx);
+                        this.start_from_empty_tab(Some(first), cx);
                     }
                 })),
             )

@@ -48,6 +48,7 @@ impl Workbench {
             task: task_id,
             replace,
             another,
+            worktree,
         } = launch;
         // A queued ordinary start may resume after a peer's workspace already arrived.
         // Reuse its terminal before deciding to split a tab or start another one.
@@ -153,6 +154,7 @@ impl Workbench {
         };
         let new_work = replace.is_none() && resume.is_none();
         let resuming = resume.as_ref().map(|r| r.2.clone());
+        let pending_cwd = pending.as_ref().map(|(_, cwd)| cwd.clone());
         let task = task_id
             .as_ref()
             .and_then(|id| self.workspace.tasks.iter().find(|t| &t.id == id));
@@ -261,7 +263,7 @@ impl Workbench {
         let cwd = resume
             .map(|r| r.1)
             .or(task_cwd)
-            .or(pending.map(|(_, cwd)| cwd))
+            .or(pending_cwd.clone())
             .unwrap_or_else(|| {
                 previous
                     .map(|t| t.cwd)
@@ -272,6 +274,15 @@ impl Workbench {
             Some(branch) => branch.cwd.clone(),
             None => usable_cwd(&self.host, [cwd, space_dir]),
         };
+        // Its own worktree only for new work, named after the to-do or the Agent and time.
+        let worktree = (worktree && new_work && pending_cwd.is_none()).then(|| match task {
+            Some(t) => t.title.clone(),
+            None => format!(
+                "{} {}",
+                agent.map_or("shell", |a| a.executable()),
+                fibo_core::time::clock(now())
+            ),
+        });
         let cwd_source = inherited
             .filter(|t| t.state == ProcessState::Running)
             .filter(|_| branch.is_none() && task_id.is_none() && resuming.is_none())
@@ -304,6 +315,7 @@ impl Workbench {
         let sent = self.store.instance().map(str::to_owned);
         let job = cx.background_spawn(self.store.launch(
             cwd_source,
+            worktree,
             spaces,
             request,
             place,
