@@ -14,8 +14,6 @@ const MODEL: &str = "ggml-large-v3-turbo-q5_0.bin";
 /// Skips what no one says: without it, a pause before speaking came back as a video's opening
 /// credits (2026-11-28 phone: 「优优独播剧场——YoYo Television Series Exclusive」).
 const VAD: &str = "ggml-silero-v5.1.2.bin";
-/// Brew's folders: an App started from Finder has neither on its PATH.
-const MORE_PATHS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
 /// Steers whisper to simplified Chinese with punctuation, and to the words said to an Agent.
 const ZH_PROMPT: &str =
     "以下是普通话，用简体中文和标点。会提到 Claude、Codex、bun test、cargo、git、PR 这类编程词。";
@@ -24,17 +22,11 @@ fn model(socket: &Path) -> PathBuf {
     socket.with_file_name("models").join(MODEL)
 }
 
-/// A program on PATH or in brew's folders.
-fn program(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    (std::env::split_paths(&path).chain(MORE_PATHS.iter().map(PathBuf::from)))
-        .map(|d| d.join(name))
-        .find(|p| p.is_file())
-}
-
 /// Both programs and the model are here: the phone may offer its microphone through this computer.
 pub(super) fn available(socket: &Path) -> bool {
-    model(socket).is_file() && program("ffmpeg").is_some() && program("whisper-cli").is_some()
+    model(socket).is_file()
+        && crate::programs::find("ffmpeg").is_some()
+        && crate::programs::find("whisper-cli").is_some()
 }
 
 pub(super) fn transcribe(socket: &Path, request: &Value) -> io::Result<Value> {
@@ -44,8 +36,8 @@ pub(super) fn transcribe(socket: &Path, request: &Value) -> io::Result<Value> {
     let english = request.get("lang").and_then(Value::as_str) == Some("en");
     let missing = || io::Error::other(t!("这台电脑还没装好语音识别"));
     let (ffmpeg, whisper) = (
-        program("ffmpeg").ok_or_else(missing)?,
-        program("whisper-cli").ok_or_else(missing)?,
+        crate::programs::find("ffmpeg").ok_or_else(missing)?,
+        crate::programs::find("whisper-cli").ok_or_else(missing)?,
     );
     let model = model(socket);
     if !model.is_file() {

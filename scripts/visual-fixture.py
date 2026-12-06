@@ -28,6 +28,8 @@ handoff, for Main.
 MOORING_FIXTURE_FRESH=1 with MOORING_FIXTURE_BOARD adds a Codex just opened, not spoken to yet.
 MOORING_FIXTURE_UNLINKED=1 at prepare adds a tab of Agents no conversation is tied to, for the
 SidebarUnlinked-* pages.
+MOORING_FIXTURE_PR=1 at prepare turns on 查 PR 和 CI 状态 and puts a `gh` first on the host's
+PATH that answers from recorded output by project: passed, failed, running, a draft, none.
 """
 import json, os, pathlib, shlex, socket, struct, subprocess, sys, tempfile, time
 
@@ -79,6 +81,25 @@ TASKS = [
     ('健身', '', []),
     ('睡觉', '', []),
 ]
+
+
+def fake_gh(root, home, names):
+    """A `gh` that prints a recorded `gh pr view --json` by project, with the setting on."""
+    config = home / '.config/fibo'; config.mkdir(parents=True, exist_ok=True)
+    (config / 'pr-status').write_text('on\n')
+    run = lambda status, conclusion: {'__typename': 'CheckRun', 'status': status, 'conclusion': conclusion}
+    answers = [(602, 'OPEN', False, [run('COMPLETED', 'SUCCESS')] * 3),
+               (611, 'OPEN', False, [run('COMPLETED', 'SUCCESS'), run('COMPLETED', 'FAILURE')]),
+               (640, 'OPEN', False, [run('COMPLETED', 'SUCCESS'), run('IN_PROGRESS', '')]),
+               (655, 'OPEN', True, [])]
+    lines = ['#!/bin/sh', 'case "$(basename "$PWD")" in']
+    for name, (number, state, draft, checks) in zip(names, answers):
+        out = json.dumps({'number': number, 'url': f'https://github.com/example/fixture/pull/{number}', 'state': state, 'isDraft': draft, 'reviewDecision': '', 'statusCheckRollup': checks})
+        lines.append(f'  {shlex.quote(name)}) printf %s {shlex.quote(out)} ;;')
+    lines += ['  *) echo "no pull requests found" >&2; exit 1 ;;', 'esac']
+    bin_dir = root / 'fake-gh'; bin_dir.mkdir(exist_ok=True)
+    (bin_dir / 'gh').write_text('\n'.join(lines) + '\n'); (bin_dir / 'gh').chmod(0o755)
+    return str(bin_dir)
 
 
 def call(cid, n, cmd, output, at):
@@ -221,6 +242,7 @@ if sys.argv[1] == 'prepare':
                          if os.environ['MOORING_FIXTURE_CHILD_ADAPTERS'] == 'more'
                          else visual_child_fixture.prepare(root, home, BIN, now))
     env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': str(home), 'CODEX_HOME': str(home / '.codex'), 'CLAUDE_CONFIG_DIR': str(home / '.claude'), 'LANG': 'en_US.UTF-8'}
+    if os.environ.get('MOORING_FIXTURE_PR'): env['PATH'] = fake_gh(root, home, names) + ':' + env['PATH']
     host = subprocess.Popen([str(BIN / 'fibo'), 'serve', '--runtime', str(root / 'runtime')], env=env, stdout=subprocess.DEVNULL, stderr=open(root / 'host.log', 'w'), start_new_session=True)
     STATE.write_text(json.dumps({'root': str(root), 'home': str(home), 'host': host.pid}))
     deadline = time.monotonic() + 30

@@ -19,6 +19,7 @@ mod official;
 pub mod pictures;
 pub mod plugin_hooks;
 mod program_status;
+mod programs;
 mod prompt_modes;
 mod pty;
 pub mod recognition;

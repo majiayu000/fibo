@@ -256,6 +256,8 @@ pub enum Reply {
         truncated: bool,
     },
     TurnChanges(crate::turn_diff::TurnChanges),
+    /// `None`: no `gh`, not signed in, not on GitHub, offline or no pull request.
+    PrStatus(Option<crate::pr_status::PrStatus>),
     TurnFile(crate::turn_diff::TurnFile),
     /// A terminal size in cells: what a split's new pane starts at (`SplitRoom`).
     Size {

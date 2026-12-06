@@ -279,6 +279,7 @@ mod pane_menu;
 mod pressure;
 use overview::OverviewState;
 mod palette;
+mod pr_status;
 use palette::Search;
 mod hosts;
 mod latency;

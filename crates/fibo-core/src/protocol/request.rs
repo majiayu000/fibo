@@ -285,6 +285,12 @@ pub enum Request {
     InputSuggestion {
         id: String,
     },
+    /// The pull request of the branch a session's folder is on, read with `gh` on this
+    /// computer when someone looks: [`Reply::PrStatus`]. A host before this refuses it, which
+    /// the window reads as no pull request.
+    PrStatus {
+        session: String,
+    },
     /// `fibo run`, just before it types its task in: `start`'s first message is the one the
     /// terminal's Agent gets now, kept as `Workspace::agent_starts` the way a `Launch`'s start
     /// is. Not at launch: a run that never hands its task over has started nothing. Ignored

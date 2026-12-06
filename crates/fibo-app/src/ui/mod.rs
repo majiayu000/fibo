@@ -10,6 +10,7 @@ pub mod language;
 pub mod palette;
 pub mod peek;
 pub mod pinned_ask;
+pub mod pr_checks;
 pub mod running_spin;
 pub mod space_themes;
 pub mod status_colors;

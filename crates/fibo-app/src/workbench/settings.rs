@@ -126,7 +126,7 @@ impl Page {
     }
 }
 /// Every searchable setting: its page, its title and the words that find it.
-const ENTRIES: [(Page, &str, &str); 41] = [
+const ENTRIES: [(Page, &str, &str); 42] = [
     (
         Page::General,
         "Agent Hook",
@@ -181,6 +181,11 @@ const ENTRIES: [(Page, &str, &str); 41] = [
         Page::General,
         tk!("偷看浮层"),
         tk!("peek 浮层 预览 侧栏 点开 会话 审批"),
+    ),
+    (
+        Page::General,
+        tk!("查 PR 和 CI 状态"),
+        tk!("github gh pull request pr ci checks 分支 看板 联网"),
     ),
     (
         Page::Look,

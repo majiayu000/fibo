@@ -227,6 +227,7 @@ fn first_rows(gpu_rows: usize) -> usize {
 const COLORED: usize = 5;
 
 /// One line of a hover card.
+#[derive(Clone)]
 pub(super) enum TipLine {
     Title(String),
     Text(String),
@@ -290,6 +291,17 @@ pub(super) fn tip_lines(
 ) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
     let lines = std::rc::Rc::new(lines);
     move |_, cx| cx.new(|_| Tip(lines.clone())).into()
+}
+/// `tip_lines` with one more line worked out only when the card shows, not on every redraw.
+pub(super) fn tip_lines_more(
+    lines: Vec<TipLine>,
+    more: impl Fn(&mut gpui::App) -> Option<TipLine> + 'static,
+) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    move |_, cx| {
+        let mut all = lines.clone();
+        all.extend(more(cx));
+        cx.new(|_| Tip(std::rc::Rc::new(all))).into()
+    }
 }
 /// Digits of equal width, so columns of numbers line up.
 pub(super) fn tabular() -> gpui::FontFeatures {
