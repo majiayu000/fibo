@@ -21,6 +21,7 @@ pub mod legacy;
 pub mod market;
 pub mod model;
 pub mod modes;
+pub mod new_worktree;
 pub mod outbox;
 pub mod plugin;
 pub mod plugin_category;

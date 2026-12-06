@@ -193,3 +193,8 @@
 "点选一行，写进跟进草稿" = "Choose a line to quote in a follow-up draft"
 "输出较长，这里显示开头" = "Showing the beginning of the output"
 "复制并打开会话" = "Copy and open session"
+
+[session worktrees]
+"后台版本太旧，建不了 worktree；重启后台后再试" = "The background host is too old to make worktrees; restart it and try again"
+"在新 worktree 里" = "In a new worktree"
+"新分支 fibo/…，从当前 HEAD 开，放在仓库旁边的 <仓库名>-worktrees 里" = "A new fibo/… branch from the current HEAD, beside the repository in <repo>-worktrees"

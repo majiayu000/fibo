@@ -28,6 +28,7 @@ mod theme_editor;
 mod theme_material;
 mod updates;
 mod widgets;
+pub(in crate::workbench) use widgets::switch as on_off;
 use widgets::{card, heading, keycap, secondary, segment, segments, switch};
 
 /// The chord button keeps one width, recording or not.

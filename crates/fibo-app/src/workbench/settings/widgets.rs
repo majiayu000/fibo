@@ -83,7 +83,10 @@ pub(super) fn segments() -> gpui::Div {
         .border_color(T::color(T::border()))
 }
 /// An on/off switch; the knob sits on the side it means.
-pub(super) fn switch(id: impl Into<gpui::ElementId>, on: bool) -> gpui::Stateful<gpui::Div> {
+pub(in crate::workbench) fn switch(
+    id: impl Into<gpui::ElementId>,
+    on: bool,
+) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .role(gpui::accesskit::Role::Switch)

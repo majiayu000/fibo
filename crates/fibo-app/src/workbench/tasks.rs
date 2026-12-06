@@ -8,6 +8,9 @@ pub(super) struct TaskUi {
     /// The task whose 开始 is waiting for an Agent choice; true when it is "再开一个会话".
     pub(super) picking: Option<(String, bool)>,
     pub(super) last_agent: Option<Agent>,
+    /// 「在新 worktree 里」: new work gets its own worktree; off until turned on, then
+    /// kept for the next start (#600).
+    pub(super) in_worktree: bool,
     pub(super) form: Option<Form>,
     /// One-line capture in the sidebar; the full form is its "展开".
     pub(super) quick_task: Option<(Entity<Field>, gpui::Subscription)>,
@@ -226,11 +229,13 @@ impl Workbench {
             self.nav.tab = Some(tab);
             self.sync_panes(cx);
         }
+        let worktree = self.worktree_wanted_for_task(&task, cx);
         self.launch_in_slot(
             Launch {
                 split,
                 task: Some(task),
                 another,
+                worktree,
                 ..Launch::default()
             },
             cx,
@@ -290,6 +295,7 @@ impl Workbench {
                 })),
             );
         }
+        row = row.children(self.worktree_switch_for_task(task, cx));
         let plain = task.to_owned();
         // On the board only: the sidebar's todo list stays as it was.
         row = row.when(self.nav.overview, |row| {

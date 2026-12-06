@@ -187,3 +187,8 @@
 
 "在手机上选了稍后提醒" = "Snoozed on the phone"
 "正在校对会话日志" = "Checking conversation logs"
+
+[session worktrees]
+"这里不是 git 仓库，开不了新 worktree" = "This folder isn't in a git repository, so it can't get a new worktree"
+"{name} 的名字都被占了，换个名字再试" = "Every name for {name} is taken; try another name"
+"没能建 worktree：{why}" = "Couldn't make the worktree: {why}"
