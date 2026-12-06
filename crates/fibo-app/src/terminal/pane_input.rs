@@ -329,7 +329,12 @@ impl Pane {
             crate::terminal::keyboard::encode(vt, key, &k.key, mods)
         })();
         match result {
-            Ok(bytes) => self.input(bytes, cx),
+            Ok(bytes) => {
+                let enter = k.key == "enter" && !k.modifiers.modified();
+                if self.input_sent(bytes, cx) && enter {
+                    self.reply_draft_entered(cx);
+                }
+            }
             Err(error) => {
                 self.local_error = Some(error);
                 cx.notify();

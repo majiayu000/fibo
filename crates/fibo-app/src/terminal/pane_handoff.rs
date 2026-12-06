@@ -1,11 +1,15 @@
-//! Starting an Agent in the shell and placing a todo's text in its input box.
+//! Starting an Agent in the shell and placing a task or reply draft in its input box.
 use super::state::{Handoff, Stage};
 use super::{HandoffState, Pane};
+use crate::ui::{
+    theme::Theme as T,
+    widgets::{button, label},
+};
 use fibo_core::agent::Agent;
 use fibo_core::agent_input::any_input_ready;
 use fibo_core::terminal::command_missing;
 use fibo_core::terminal::libghostty_vt::terminal::Mode;
-use gpui::Context;
+use gpui::{ClipboardItem, Context, Div, div, prelude::*, px};
 use std::time::Instant;
 
 const HANDOFF_LIMIT: u64 = 60;
@@ -21,22 +25,45 @@ impl Pane {
         already_launched: Option<Agent>,
         cx: &mut Context<Self>,
     ) {
-        self.handoff = Some(Handoff {
-            agent: already_launched.or_else(|| {
-                Agent::all()
-                    .into_iter()
-                    .find(|a| command.starts_with(&a.command()))
-            }),
-            command: Some(command.into()),
+        let agent = already_launched.or_else(|| {
+            Agent::all()
+                .into_iter()
+                .find(|a| command.starts_with(&a.command()))
+        });
+        self.start_handoff(
+            agent,
+            command.to_owned(),
             text,
-            stage: if already_launched.is_some() {
+            true,
+            already_launched.is_some(),
+            cx,
+        );
+    }
+    /// Give the new conversation a draft, leaving its first submission to the user.
+    pub fn start_reply_draft(&mut self, agent: Agent, text: String, cx: &mut Context<Self>) {
+        self.start_handoff(Some(agent), agent.command(), Some(text), false, false, cx);
+    }
+    fn start_handoff(
+        &mut self,
+        agent: Option<Agent>,
+        command: String,
+        text: Option<String>,
+        submit: bool,
+        already_launched: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.handoff = Some(Handoff {
+            agent,
+            command: Some(command),
+            text,
+            stage: if already_launched {
                 Stage::Agent
             } else {
                 Stage::Shell
             },
-            submit: true,
+            submit,
             started: Instant::now(),
-            released: already_launched.is_some(),
+            released: already_launched,
             tail: String::new(),
             still: 0,
         });
@@ -92,6 +119,63 @@ impl Pane {
             Stage::NotReady => HandoffState::NotReady,
             Stage::Missing => HandoffState::Missing,
         })
+    }
+    fn reply_draft(&self) -> Option<&Handoff> {
+        self.handoff
+            .as_ref()
+            .filter(|h| h.command.is_some() && !h.submit)
+    }
+
+    pub(super) fn reply_draft_bar(&self, cx: &Context<Self>) -> Option<Div> {
+        let handoff = self.reply_draft()?;
+        let stuck = matches!(handoff.stage, Stage::NotReady | Stage::Missing);
+        let message = match handoff.stage {
+            Stage::Shell | Stage::Agent => t!("正在启动支线，等待 Agent 输入框就绪").to_owned(),
+            Stage::Placed => t!("已放入原回复草稿，写下后续任务后按回车发送").to_owned(),
+            Stage::NotReady => t!("Agent 还没准备好，内容没有发送").to_owned(),
+            Stage::Missing => t!(
+                "找不到 {agent} 命令，内容没有发送。先安装它或把它加进 PATH，再点「再试一次」",
+                agent = handoff.agent?.name()
+            ),
+        };
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .flex_wrap()
+                .items_center()
+                .gap(px(T::S6))
+                .px(px(T::S12))
+                .py(px(T::S4))
+                .bg(T::surface(T::panel()))
+                .child(label(message))
+                .when(stuck, |bar| {
+                    bar.child(
+                        button("reply-draft-retry", t!("再试一次"))
+                            .on_click(cx.listener(|pane, _, _, cx| pane.retry_handoff(cx))),
+                    )
+                })
+                .child(
+                    button("reply-draft-copy", t!("复制内容")).on_click(cx.listener(
+                        |pane, _, _, cx| {
+                            if let Some(text) = pane.reply_draft().and_then(|h| h.text.clone()) {
+                                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                                pane.show_toast(t!("已复制原回复草稿"), cx);
+                            }
+                        },
+                    )),
+                )
+                .child(
+                    button("reply-draft-hide", t!("收起"))
+                        .on_click(cx.listener(|pane, _, _, cx| pane.dismiss_handoff(cx))),
+                ),
+        )
+    }
+
+    pub(super) fn reply_draft_entered(&mut self, cx: &mut Context<Self>) {
+        if self.reply_draft().is_some_and(|h| h.stage == Stage::Placed) {
+            self.dismiss_handoff(cx);
+        }
     }
     // A short-lived 250 ms check that ends with the handoff; idle panes keep no timer.
     fn watch_handoff(&mut self, cx: &mut Context<Self>) {
@@ -253,8 +337,7 @@ impl Pane {
         } else {
             command.as_bytes().to_vec()
         };
-        self.input(bytes, cx);
-        true
+        self.input_sent(bytes, cx)
     }
 }
 #[cfg(test)]
