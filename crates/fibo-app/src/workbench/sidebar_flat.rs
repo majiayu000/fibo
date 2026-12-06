@@ -313,8 +313,14 @@ impl Workbench {
         let subs_live = matches!(g, Status::Running | Status::Background);
         let subs_open = self.subagents_open(&key, selected);
         let two = detail.is_some() || unfolded || subs.is_some();
+        // 等你验收 in a conversation you closed is not 要你处理, and it sits under 已完成:
+        // its ring is grey there, not the green one of the group above.
+        let set_aside = bucket(g) == Bucket::Attention
+            && there.map_or_else(|| from.row_bucket(&(session, g, attention)), |r| r.bucket)
+                == Bucket::Stopped;
         let title_ink = match bucket(g) {
             _ if quiet => F::third(),
+            _ if set_aside => F::quiet(),
             Bucket::Attention | Bucket::Running | Bucket::Done => F::title(),
             Bucket::Stopped | Bucket::Fresh => F::quiet(),
             Bucket::Stale => F::second(),
@@ -397,7 +403,7 @@ impl Workbench {
             .child(if quiet {
                 super::sidebar_machines::quiet::quiet_ring().into_any_element()
             } else {
-                self.flat_session_mark(g, attention, cx)
+                self.flat_session_mark(if set_aside { Status::Paused } else { g }, attention, cx)
             });
         // A one-line row is laid out flat and at its known height: every wrapper whose
         // size comes from its content has taffy measure the row again, and a redraw of
