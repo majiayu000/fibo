@@ -36,6 +36,8 @@
 
 <img src="docs/site/assets/shot-main.webp" alt="Fibo 三个窗格：Codex 等你回答、Claude Code 在跑、Codex 等你验收；侧栏列出要你处理 3 个、在跑 2 个" width="900" />
 
+<sub>如果 Fibo 让你少漏了一个 Agent，给这个仓库点个 ⭐，能让更多人找到它。</sub>
+
 </div>
 
 ---
