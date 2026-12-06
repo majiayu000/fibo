@@ -195,6 +195,12 @@ fn answering_an_approval_rereads_the_screen_and_never_types_into_what_replaced_i
 fn command_line_splits_a_pane_beside_a_terminal_and_closes_it() {
     let h = Host::start();
     h.setup();
+    fibo_core::scheme::LaunchColors {
+        default: fibo_core::scheme::Scheme::Light.colors(),
+        ..Default::default()
+    }
+    .save(&h.root)
+    .unwrap();
     let cli = |args: &[&str]| {
         // The runtime goes first: after `--` it would be part of the pane's command.
         let mut command = Command::new(env!("CARGO_BIN_EXE_fibo"));
@@ -242,7 +248,7 @@ fn command_line_splits_a_pane_beside_a_terminal_and_closes_it() {
         "--size",
         "0.3",
         "--",
-        "echo split-$((6*7))",
+        "echo split-$((6*7))-$COLORFGBG",
     ]);
     assert!(ok, "{err}");
     let id = out.trim().to_owned();
@@ -259,7 +265,8 @@ fn command_line_splits_a_pane_beside_a_terminal_and_closes_it() {
     let until = Instant::now() + Duration::from_secs(10);
     loop {
         let (_, screen, _) = cli(&["read", &id, "--lines", "10"]);
-        if screen.contains("split-42") {
+        if screen.contains("split-42-0;15") {
+            eprintln!("split printed split-42-0;15");
             break;
         }
         assert!(Instant::now() < until, "the command never ran:\n{screen}");

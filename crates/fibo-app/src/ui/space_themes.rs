@@ -51,6 +51,10 @@ impl SpaceThemes {
             .map_err(|e| t!("无法保存 {path}：{e}", path = path.display(), e))?;
         Ok(chosen)
     }
+    pub(super) fn overrides(&self) -> impl Iterator<Item = (&String, &String)> {
+        self.chosen.iter()
+    }
+
     pub fn of(&self, space: &str) -> Option<&str> {
         self.chosen.get(space).map(String::as_str)
     }

@@ -1,7 +1,7 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Platform, Pressable, Text, View } from 'react-native';
 import { setLanguage, tr, useLang } from '@/i18n';
 import { keepCardsIn, start } from '@/remote/hub';
 import { Pump } from '@/remote/pump';
@@ -52,6 +52,22 @@ function useOpened() {
 export default function Layout() {
   const t = useTheme();
   const { opened, error, retry } = useOpened();
+  const [reduceMotion, setReduceMotion] = useState(true);
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    let reading = true;
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => {
+      reading = false;
+      setReduceMotion(enabled);
+    });
+    void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => {
+      if (reading) setReduceMotion(enabled);
+    }).catch(() => undefined);
+    return () => {
+      reading = false;
+      subscription.remove();
+    };
+  }, []);
   // The language setting reaches the words through i18n's own store; the tree is keyed by it, so
   // every screen draws again in the new language (the stack starts over from the home page).
   const lang = useLang();
@@ -82,7 +98,15 @@ export default function Layout() {
             <Stack.Screen name="me" options={{ animation: 'none' }} />
             <Stack.Screen name="search" options={{ animation: 'fade' }} />
             <Stack.Screen name="pair" />
-            <Stack.Screen name="chat" />
+            <Stack.Screen
+              name="chat"
+              options={({ route }) =>
+                // The new-task form is replaced, so Back skips the submitted form.
+                route.params && 'newConversation' in route.params && route.params.newConversation === '1'
+                  ? { animation: reduceMotion ? 'none' : 'fade_from_bottom', animationDuration: 220, animationTypeForReplace: 'push' }
+                  : {}
+              }
+            />
             <Stack.Screen name="approve" />
             <Stack.Screen name="tools" />
             <Stack.Screen name="tool" />
