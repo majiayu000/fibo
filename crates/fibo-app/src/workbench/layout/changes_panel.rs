@@ -7,12 +7,13 @@
 //! the host for the list of files; choosing one asks for that file. So however many files a
 //! turn touched, only the one on screen costs anything, and none of it is ever in the
 //! workspace snapshot.
-use super::changes_rows::{ROW_HEIGHT, Row, empty_words, matching, row_element, rows_of, warning};
+use super::changes_rows::{ROW_HEIGHT, Row, matching, row_element, rows_of, warning};
 use super::*;
 use crate::terminal::pane::{Hovered, Pane};
 use crate::ui::field::Field;
 use crate::ui::tone::Tone;
 use fibo_core::turn_diff::{FileSummary, LineKind, TurnChanges, TurnFile};
+use fibo_remote::protocol::Diff;
 use gpui::{ScrollStrategy, UniformListScrollHandle};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -31,6 +32,7 @@ const READING_AFTER: Duration = Duration::from_millis(150);
 pub(super) enum Load {
     Reading { say: bool },
     Failed,
+    OutsideGit,
     Ready(Arc<TurnChanges>),
 }
 
@@ -49,18 +51,23 @@ pub(super) enum Detail {
 
 /// One pane's panel, kept when closed so reopening returns to the same file and place.
 pub(in crate::workbench) struct ChangesSlot {
-    /// The turn it shows: another means it is out of date.
-    pub(super) key: (u64, u64),
+    /// The turn it shows, or None for a Git snapshot of the worktree.
+    pub(super) key: Option<(u64, u64)>,
     pub(super) open: bool,
     /// It covers the lower part of the terminal rather than the upper.
     pub(super) below: bool,
     pub(super) view: Entity<ChangesPanel>,
 }
 
+pub(super) enum Source {
+    Turn(String),
+    Git(Option<Diff>),
+}
+
 pub(in crate::workbench) struct ChangesPanel {
     pub(super) workbench: gpui::WeakEntity<Workbench>,
     pub(super) terminal: String,
-    pub(super) session: String,
+    pub(super) source: Source,
     pub(super) pane: Option<Entity<Pane>>,
     pub(super) focus: gpui::FocusHandle,
     pub(super) load: Load,
@@ -82,14 +89,14 @@ impl ChangesPanel {
     pub(super) fn new(
         workbench: gpui::WeakEntity<Workbench>,
         terminal: String,
-        session: String,
+        source: Source,
         pane: Option<Entity<Pane>>,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
             workbench,
             terminal,
-            session,
+            source,
             pane,
             focus: cx.focus_handle(),
             load: Load::Reading { say: false },
@@ -115,8 +122,13 @@ impl ChangesPanel {
 
     /// Asks again, after a failure.
     fn read_again(&mut self, cx: &mut Context<Self>) {
-        let request = Request::TurnChanges {
-            session: self.session.clone(),
+        let request = match &self.source {
+            Source::Turn(session) => Request::TurnChanges {
+                session: session.clone(),
+            },
+            Source::Git(_) => Request::GitChanges {
+                terminal: self.terminal.clone(),
+            },
         };
         let asked = self.workbench.read_with(cx, |w, _| w.store.send(request));
         if let Ok(asked) = asked {
@@ -154,10 +166,23 @@ impl ChangesPanel {
     }
 
     pub(super) fn loaded(&mut self, reply: std::io::Result<Reply>, cx: &mut Context<Self>) {
-        let Ok(Reply::TurnChanges(changes)) = reply else {
-            self.load = Load::Failed;
-            cx.notify();
-            return;
+        let changes = match (&mut self.source, reply) {
+            (Source::Turn(_), Ok(Reply::TurnChanges(changes))) => changes,
+            (Source::Git(snapshot), Ok(Reply::GitChanges(Some(diff)))) => {
+                let changes = super::git_changes::summaries(&diff);
+                *snapshot = Some(diff);
+                changes
+            }
+            (Source::Git(_), Ok(Reply::GitChanges(None))) => {
+                self.load = Load::OutsideGit;
+                cx.notify();
+                return;
+            }
+            _ => {
+                self.load = Load::Failed;
+                cx.notify();
+                return;
+            }
         };
         self.matches = Arc::new((0..changes.files.len()).collect());
         let many = changes.files.len() > FILTER_FROM;
@@ -225,28 +250,36 @@ impl ChangesPanel {
     }
 
     fn read_file(&mut self, file: usize, summary: FileSummary, cx: &mut Context<Self>) {
-        let Some(log) = self.changes().map(|c| c.log) else {
-            return;
-        };
-        let request = Request::TurnFile {
-            session: self.session.clone(),
-            log,
-            path: summary.path,
-            lines: summary.lines,
-        };
-        let Ok(asked) = self.workbench.read_with(cx, |w, _| w.store.send(request)) else {
-            return;
+        let git = self.git_file(file).cloned();
+        let asked = if let Source::Turn(session) = &self.source {
+            let Some(log) = self.changes().map(|c| c.log) else {
+                return;
+            };
+            let request = Request::TurnFile {
+                session: session.clone(),
+                log,
+                path: summary.path,
+                lines: summary.lines,
+            };
+            let Ok(asked) = self.workbench.read_with(cx, |w, _| w.store.send(request)) else {
+                return;
+            };
+            Some(asked)
+        } else {
+            None
         };
         self.details.insert(file, Detail::Reading { say: false });
         // Building the rows copies every line, so that happens away from the window too.
         let read = cx.background_spawn(async move {
-            match asked.await {
-                Ok(Reply::TurnFile(file)) => {
-                    let rows = rows_of(&file);
-                    Some((file, rows))
-                }
-                _ => None,
-            }
+            let file = if let Some(git) = git {
+                super::git_changes::file(git)
+            } else if let Ok(Reply::TurnFile(file)) = asked?.await {
+                file
+            } else {
+                return None;
+            };
+            let rows = rows_of(&file);
+            Some((file, rows))
         });
         cx.spawn(async move |this, cx| {
             let read = read.await;
@@ -319,7 +352,11 @@ impl ChangesPanel {
         let Some(summary) = self.changes().and_then(|c| c.files.get(self.selected)) else {
             return;
         };
-        let path = summary.path.clone().into();
+        let root = self.git_snapshot().map(|g| PathBuf::from(&g.cwd));
+        let path = root.as_ref().map_or_else(
+            || summary.path.clone().into(),
+            |dir| dir.join(&summary.path),
+        );
         let first = match self.details.get(&self.selected) {
             Some(Detail::Ready(shown)) => (shown.file.hunks.iter().flat_map(|h| &h.lines))
                 .find(|l| l.kind == LineKind::Added)
@@ -330,7 +367,7 @@ impl ChangesPanel {
             path,
             at: first,
             whole: true,
-            cwd: None,
+            cwd: root,
         };
         if let Some(pane) = &self.pane {
             pane.update(cx, |pane, cx| pane.open_target(&target, false, cx));
@@ -485,13 +522,14 @@ impl ChangesPanel {
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(T::color(T::primary()))
-                    .child(t!("看改动")),
+                    .child(self.source_label()),
             ),
         };
         row.child(div().flex_1())
             // Files on an attached machine do not open here (`Pane::open_target`).
             .when(
                 summary.is_some()
+                    && self.git_file(self.selected).is_none_or(|f| f.status != "D")
                     && self
                         .pane
                         .as_ref()
@@ -546,24 +584,27 @@ impl ChangesPanel {
                     .into_any_element();
             }
             Load::Failed => {
-                return Self::middle_words(t!("读不到这一轮的会话记录"))
+                return Self::middle_words(self.failure_label())
                     .child(
                         Self::retry_button("changes-retry")
                             .on_click(cx.listener(|this, _, _, cx| this.read_again(cx))),
                     )
                     .into_any_element();
             }
+            Load::OutsideGit => {
+                return Self::middle_words(t!("当前目录不是 Git 工作树")).into_any_element();
+            }
             Load::Ready(_) => {}
         }
         let Some(summary) = summary else {
-            return Self::middle_words(t!("这一轮没有文件改动")).into_any_element();
+            return Self::middle_words(self.empty_label()).into_any_element();
         };
         let detail = self.details.get(&self.selected);
         let read = match detail {
             Some(Detail::Ready(shown)) => Some(shown),
             _ => None,
         };
-        if let Some(words) = empty_words(summary, read.map(|s| s.file.as_ref())) {
+        if let Some(words) = self.detail_empty_words(summary, read.map(|s| s.file.as_ref())) {
             return Self::middle_words(words).into_any_element();
         }
         match detail {
@@ -660,11 +701,7 @@ impl Render for ChangesPanel {
             .border_color(T::color(T::border()))
             .text_size(px(T::PANE_FOOTER_SIZE))
             .text_color(T::color(T::muted()))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .child(t!("用命令或脚本改的文件不在这里")),
-            )
+            .child(div().flex_shrink_0().child(self.footer_label()))
             .child(div().flex_1())
             .when(many, |d| d.child(hint("Tab", t!("下一个文件"))))
             .when(self.filter.is_some(), |d| {
@@ -712,6 +749,9 @@ impl Render for ChangesPanel {
                 .size_full()
             }))
             .child(self.title(summary, cx))
+            .when(self.git_snapshot().is_some_and(|g| g.truncated), |d| {
+                d.child(notice(t!("部分 Git 改动未完整显示").into()))
+            })
             .children(warn)
             .children(cut)
             .child(body)

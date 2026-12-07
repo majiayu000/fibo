@@ -3,6 +3,7 @@ use super::*;
 mod crowded;
 mod fixture;
 mod focus_jump;
+mod git_changes;
 pub use focus_jump::FocusState;
 mod history;
 mod input_owner;

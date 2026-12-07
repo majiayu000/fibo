@@ -1,5 +1,5 @@
 //! Each pane's 看改动 panel: opening, closing, and closing itself when its turn moves on.
-use super::changes_panel::{COVERS, ChangesPanel, ChangesSlot};
+use super::changes_panel::{COVERS, ChangesPanel, ChangesSlot, Source};
 #[cfg(feature = "visual-test")]
 use super::changes_panel::{Detail, Shown};
 use super::*;
@@ -31,7 +31,13 @@ impl Workbench {
             session: session.clone(),
         });
         let view = cx.new(|cx| {
-            let mut panel = ChangesPanel::new(workbench, String::new(), session.clone(), None, cx);
+            let mut panel = ChangesPanel::new(
+                workbench,
+                String::new(),
+                Source::Turn(session.clone()),
+                None,
+                cx,
+            );
             panel.read(asked, cx);
             panel
         });
@@ -87,7 +93,7 @@ impl Workbench {
     ) -> Option<gpui::Div> {
         let slot = self.layout.changes.get(terminal).filter(|s| s.open)?;
         let key = session.map_or((0, 0), |s| self.changes_key(s));
-        (slot.key == key).then(|| {
+        slot.key.is_none_or(|turn| turn == key).then(|| {
             let style = gpui::StyleRefinement {
                 size: gpui::SizeRefinement {
                     width: Some(gpui::relative(1.).into()),
@@ -106,8 +112,11 @@ impl Workbench {
         })
     }
 
-    pub(in crate::workbench) fn changes_shown(&self, terminal: &str) -> bool {
-        self.layout.changes.get(terminal).is_some_and(|s| s.open)
+    pub(in crate::workbench) fn turn_changes_shown(&self, terminal: &str) -> bool {
+        self.layout
+            .changes
+            .get(terminal)
+            .is_some_and(|s| s.open && s.key.is_some())
     }
 
     /// The 看改动 button.
@@ -118,7 +127,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.changes_shown(terminal) {
+        if self.turn_changes_shown(terminal) {
             return self.close_changes(terminal, window, cx);
         }
         let Some(pane) = self.layout.panes.get(terminal).cloned() else {
@@ -129,7 +138,7 @@ impl Workbench {
         let below = pane.read(cx).cursor_depth().is_some_and(|d| d < COVERS);
         let key = self.changes_key(session);
         let reuse = (self.layout.changes.get(terminal))
-            .filter(|s| s.key == key)
+            .filter(|s| s.key == Some(key))
             .map(|s| s.view.clone());
         let view = reuse.unwrap_or_else(|| {
             let workbench = cx.entity().downgrade();
@@ -138,11 +147,24 @@ impl Workbench {
                 session: session.clone(),
             });
             cx.new(|cx| {
-                let mut panel = ChangesPanel::new(workbench, terminal, session, Some(pane), cx);
+                let mut panel =
+                    ChangesPanel::new(workbench, terminal, Source::Turn(session), Some(pane), cx);
                 panel.read(asked, cx);
                 panel
             })
         });
+        self.show_changes(terminal, Some(key), below, view, window, cx);
+    }
+
+    pub(super) fn show_changes(
+        &mut self,
+        terminal: &str,
+        key: Option<(u64, u64)>,
+        below: bool,
+        view: Entity<ChangesPanel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         window.focus(&view.read(cx).focus.clone(), cx);
         let open = ChangesSlot {
             key,
@@ -195,8 +217,10 @@ impl Workbench {
                 continue;
             };
             // A key of nothing is the performance probe's: real turns have touched a file.
-            let current_turn = reviewing && current == Some(slot.key);
-            if slot.open && !current_turn && slot.key != (0, 0) {
+            let stale_turn = slot
+                .key
+                .is_some_and(|key| key != (0, 0) && !(reviewing && current == Some(key)));
+            if slot.open && stale_turn {
                 slot.open = false;
                 if slot.view.read(cx).focus.contains_focused(window, cx) {
                     let pane = self.layout.panes.get(&id).map(|p| p.focus_handle(cx));
@@ -292,8 +316,13 @@ impl Workbench {
         let workbench = cx.entity().downgrade();
         let terminal = terminal.to_owned();
         let view = cx.new(|cx| {
-            let mut panel =
-                ChangesPanel::new(workbench, terminal.clone(), String::new(), Some(pane), cx);
+            let mut panel = ChangesPanel::new(
+                workbench,
+                terminal.clone(),
+                Source::Turn(String::new()),
+                Some(pane),
+                cx,
+            );
             // Already known, so choosing it asks the host for nothing.
             let rows = super::changes_rows::rows_of(&first);
             panel.details.insert(
@@ -308,7 +337,7 @@ impl Workbench {
             panel
         });
         let slot = ChangesSlot {
-            key: (0, 0),
+            key: Some((0, 0)),
             open: true,
             below: false,
             view,

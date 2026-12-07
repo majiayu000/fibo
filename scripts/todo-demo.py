@@ -70,6 +70,43 @@ SESSIONS = [  # title, space, minutes ago, state
 ]
 SPACES = ['mooring', '工作空间', 'her', 'codex 专用']
 TODOS = [('t0', '键盘操作补齐', 0), ('t1', '给 CLI 加离线模式', 2), ('t2', '周五前交报销单', 1)]
+def git_changes_fixture(root, env):
+    for name in ('alpha', 'beta', 'outside'):
+        work = root / f'git-{name}'
+        nested = work / 'nested'
+        nested.mkdir(parents=True)
+
+        def git(*args):
+            subprocess.run(
+                ['git', '-C', str(work), '-c', 'user.name=Fixture', '-c',
+                 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', *args],
+                env=env, check=True, stdout=subprocess.DEVNULL,
+            )
+
+        if name == 'outside':
+            command = 'exec sleep 3600'
+        else:
+            git('init', '-q', '-b', name)
+            (work / 'edited.txt').write_text('before\n')
+            (work / 'staged.txt').write_text('before staging\n')
+            git('add', '.')
+            git('commit', '-qm', 'fixture base')
+            command = (f"printf '{name} shell\\n' >> ../edited.txt; "
+                       f"printf '{name} staged\\n' >> ../staged.txt; "
+                       f"printf '{name} untracked\\n' > ../untracked.txt; "
+                       "git add ../staged.txt && exec sleep 3600")
+        terminal = f'git-{name}'
+        result = rpc(root, {'Launch': {
+            'id': terminal, 'space': 's0', 'argv': ['/bin/sh', '-c', command],
+            'cwd': str(nested), 'cols': 100, 'rows': 35,
+        }})
+        assert 'Error' not in result, result
+        edit(root, {'CreateTab': {'tab': {
+            'id': terminal, 'space': 's0', 'title': terminal, 'closed': False,
+            'default_task': None, 'layout': {'Leaf': terminal},
+        }}})
+
+
 cmd = sys.argv[1]
 if cmd == 'start':
     bindir = pathlib.Path(sys.argv[2]).resolve()
@@ -142,6 +179,8 @@ if cmd == 'start':
         edit(root, {'SetOutcome': {'id': by['demo-10'], 'outcome': 'Abandoned'}})
     for n in (0, 4): edit(root, {'AssignTask': {'id': by[f'demo-{n}'], 'task': 't0'}})
     for text in ('键盘导航的方案定了：先做列表，再做看板。', '列表的 j/k 做完了，还差看板。'): edit(root, {'AddTaskNote': {'task': 't0', 'text': text, 'session': None}})
+    if walk == 'git-changes':
+        git_changes_fixture(root, env)
     if os.environ.get('NOAPP'):
         STATE.write_text(json.dumps({'root': str(root), 'home': str(home), 'host': host.pid, 'app': 0})); print('host only', root); sys.exit()
     evidence = sys.argv[3:] and ['--visual-evidence', str(pathlib.Path(sys.argv[3]).resolve())]

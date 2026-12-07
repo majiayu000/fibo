@@ -13,6 +13,10 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
     let Ok(walk) = std::env::var("MOORING_REVIEW_QUEUE_EVIDENCE") else {
         return false;
     };
+    if walk == "git-changes" {
+        Workbench::visual_git_changes_evidence(handle, directory, native_click, cx);
+        return true;
+    }
     let directory = directory.to_owned();
     cx.spawn(async move |cx| {
         let executor = cx.background_executor().clone();
