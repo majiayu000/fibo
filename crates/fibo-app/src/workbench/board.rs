@@ -444,6 +444,7 @@ impl Workbench {
                     .px(px(T::OVERVIEW_X))
                     .pb(px(T::S16))
                     .overflow_x_scroll()
+                    .track_scroll(&self.overview.column_scroll)
                     .children(columns),
             )
             .children(self.lift_view(cx))

@@ -44,7 +44,7 @@ pub(in crate::workbench) fn layer_key(
 
 impl Workbench {
     /// Settings, diagnostics and ⌘P hold the focus and close themselves on Esc.
-    fn self_keyed_layer(&self) -> bool {
+    pub(super) fn self_keyed_layer(&self) -> bool {
         self.settings.is_some() || self.diagnostics.is_some() || self.search.is_open()
     }
     pub(super) fn menu_open(&self) -> bool {
@@ -111,7 +111,7 @@ impl Workbench {
         if fate != LayerKey::Pass {
             cx.stop_propagation();
             window.prevent_default();
-        } else if !self.menu_open() {
+        } else {
             self.session_region_key(&event.keystroke, window, cx);
         }
     }

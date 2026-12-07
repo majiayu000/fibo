@@ -259,6 +259,11 @@ impl Workbench {
             })
             .group(hover_group.clone())
             .map(|card| super::super::render::session_keys::session_control(card, &title, state))
+            .tab_stop(false)
+            .when(
+                self.overview.keyboard_card.as_ref() == Some(&session.id),
+                |card| card.track_focus(&self.overview.card_focus),
+            )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.overview.card_menu = None;
                 this.overview.drawer = Some(enter.id.clone());

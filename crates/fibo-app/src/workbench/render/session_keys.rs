@@ -31,16 +31,10 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         if !matches!(key.key.as_str(), "tab" | "escape" | "up" | "down")
-            || self.tasks.form.is_some()
-            || self.tasks.board_quick.is_some()
-            || self.tasks.picking.is_some()
-            || self.nav.task_detail.is_some()
-            || self.layout.renaming_tab.is_some()
-            || self.layout.renaming_session.is_some()
-            || self.layout.renaming_space.is_some()
-            || !self.overview.cleanup.is_empty()
-            || self.overview.drawer.is_some()
-            || self.overview.card_menu.is_some()
+            || self.session_keys_blocked()
+            || self
+                .hosted_view()
+                .is_some_and(|shown| shown.read(cx).session_keys_blocked())
         {
             return;
         }
@@ -49,7 +43,11 @@ impl Workbench {
             return;
         }
         let sidebar = self.sidebar_focus.contains_focused(window, cx);
-        let board = self.nav.overview && self.overview.focus.contains_focused(window, cx);
+        let board = self.nav.overview
+            && !self.overview.closed_only
+            && !self.overview.show_closed
+            && !self.overview.show_hidden
+            && self.overview.focus.contains_focused(window, cx);
         if modifiers.control {
             if key.key != "tab" || self.sidebar_folded() || self.hosts.embedded {
                 return;
@@ -65,7 +63,10 @@ impl Workbench {
                 "tab" | "up" | "down"
                     if (sidebar || board) && (!modifiers.shift || key.key == "tab") =>
                 {
-                    if modifiers.shift || key.key == "up" {
+                    let previous = modifiers.shift || key.key == "up";
+                    if board {
+                        self.step_board_keyboard(previous, window, cx);
+                    } else if previous {
                         window.focus_prev(cx);
                     } else {
                         window.focus_next(cx);
@@ -77,6 +78,22 @@ impl Workbench {
         cx.stop_propagation();
         window.prevent_default();
         cx.notify();
+    }
+
+    fn session_keys_blocked(&self) -> bool {
+        self.self_keyed_layer()
+            || self.menu_open()
+            || self.layout.confirm_close.is_some()
+            || self.tasks.form.is_some()
+            || self.tasks.board_quick.is_some()
+            || self.tasks.picking.is_some()
+            || self.nav.task_detail.is_some()
+            || self.layout.renaming_tab.is_some()
+            || self.layout.renaming_session.is_some()
+            || self.layout.renaming_space.is_some()
+            || !self.overview.cleanup.is_empty()
+            || self.overview.drawer.is_some()
+            || self.overview.card_menu.is_some()
     }
 }
 

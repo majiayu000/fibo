@@ -539,6 +539,9 @@ impl Workbench {
                 columns: Default::default(),
                 welcome: overview,
                 focus: cx.focus_handle(),
+                card_focus: cx.focus_handle(),
+                keyboard_card: None,
+                column_scroll: gpui::ScrollHandle::new(),
                 #[cfg(feature = "visual-test")]
                 toggle_at: None,
             },

@@ -23,6 +23,9 @@ impl Render for Workbench {
         if std::mem::take(&mut self.hosts.reach_again) {
             self.reach_hosts(window, cx);
         }
+        if self.sidebar.collapsed && self.sidebar_focus.contains_focused(window, cx) {
+            self.restore_shown_focus(cx);
+        }
         // Another machine's spaces picked: its own workbench beside this window's sidebar.
         if let Some(view) = self.hosted_view() {
             return self.hosted_frame(view, window, cx);

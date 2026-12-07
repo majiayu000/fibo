@@ -63,6 +63,10 @@ pub(super) struct OverviewState {
     pub(super) welcome: bool,
     /// Holds keyboard focus while the overview shows, so Esc returns to the panes.
     pub(super) focus: gpui::FocusHandle,
+    /// One focus handle follows the keyboard selection across the virtualized board cards.
+    pub(super) card_focus: gpui::FocusHandle,
+    pub(super) keyboard_card: Option<String>,
+    pub(super) column_scroll: gpui::ScrollHandle,
     /// Where the top bar's toggle was drawn, for native click evidence.
     #[cfg(feature = "visual-test")]
     pub(super) toggle_at: Option<gpui::Bounds<gpui::Pixels>>,
