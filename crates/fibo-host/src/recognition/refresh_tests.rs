@@ -36,6 +36,52 @@ fn a_log_that_did_not_move_is_not_observed_again() {
     assert_eq!((updated("c1"), updated("c2")), (20, 10));
 }
 
+#[test]
+fn one_log_refresh_matches_the_batch_for_duplicate_cli_ids() {
+    let mut workspace = Workspace::default();
+    let claude = log("collision", 10);
+    let codex = Transcript {
+        runtime: Agent::Codex,
+        path: "/codex/collision.jsonl".into(),
+        ..claude.clone()
+    };
+    // Match the first row of the right runtime, even if imported data contains duplicates.
+    for t in [&codex, &claude, &claude] {
+        workspace.append_unbound_agent(observation(t, None));
+    }
+    workspace.agent_sessions[1].outcome = Outcome::Completed;
+    let before = workspace.clone();
+    let refresh = |w: &mut Workspace, logs: &[Transcript]| {
+        reconcile(w, logs, &[], &HashMap::new()).unwrap();
+    };
+    refresh(&mut workspace, &[]);
+    refresh(&mut workspace, std::slice::from_ref(&claude));
+    assert_eq!(workspace.revision, before.revision);
+
+    // Moving a file can leave its timestamp unchanged.
+    let moved = Transcript {
+        path: "/renamed/collision.jsonl".into(),
+        cwd: "/renamed".into(),
+        ..claude
+    };
+    let mut batch = before.clone();
+    refresh(&mut batch, &[moved.clone(), log("unknown", 20)]);
+    refresh(&mut workspace, std::slice::from_ref(&moved));
+
+    assert_eq!(workspace.revision, before.revision + 1);
+    assert_eq!(workspace.revision, batch.revision);
+    assert_eq!(workspace.agent_sessions, batch.agent_sessions);
+    let [other_runtime, updated, duplicate] = workspace.agent_sessions.as_slice() else {
+        panic!("metadata refresh changed the session count");
+    };
+    assert_eq!(other_runtime, &before.agent_sessions[0]);
+    assert_eq!(duplicate, &before.agent_sessions[2]);
+    assert_eq!(updated.id, before.agent_sessions[1].id);
+    assert_eq!(updated.outcome, Outcome::Completed);
+    assert_eq!(updated.transcript, moved.path);
+    assert_eq!(updated.cwd, moved.cwd);
+}
+
 /// The loop before the skip, kept to check the new one against real data.
 fn observe_all(w: &mut Workspace, transcripts: &[Transcript]) {
     let known: std::collections::HashSet<_> = w
