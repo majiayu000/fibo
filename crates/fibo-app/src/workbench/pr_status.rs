@@ -93,8 +93,9 @@ impl Workbench {
             if let Some(asked) = asked.borrow_mut().take().filter(|_| ask) {
                 let (dir, redraw) = (dir.clone(), redraw.clone());
                 let reply = cx.background_spawn(asked);
-                cx.spawn(async move |cx| {
+                cx.spawn(async move |tip, cx| {
                     if land(dir, reply.await) {
+                        let _ = tip.update(cx, |_, cx| cx.notify());
                         let _ = redraw.update(cx, |_, cx| cx.notify());
                     }
                 })
