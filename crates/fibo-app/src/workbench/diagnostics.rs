@@ -237,9 +237,14 @@ pub(super) enum TipLine {
     Labeled(String, String),
 }
 /// A hover card: a bold title, then detail lines, the secondary ones dimmer.
-struct Tip(std::rc::Rc<Vec<TipLine>>);
+pub(super) struct Tip {
+    lines: std::rc::Rc<Vec<TipLine>>,
+    extra: Option<ExtraTipLine>,
+}
+
+type ExtraTipLine = std::rc::Rc<dyn Fn(&mut Context<Tip>) -> Option<TipLine>>;
 impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         const QUIET: f32 = 0.62;
         let mut card = div()
             .max_w(px(T::TIP_WIDTH))
@@ -251,7 +256,8 @@ impl Render for Tip {
             .text_size(px(T::SMALL))
             .font_features(tabular())
             .shadow_lg();
-        for line in self.0.iter() {
+        let extra = self.extra.as_ref().and_then(|read| read(cx));
+        for line in self.lines.iter().chain(extra.iter()) {
             card = card.child(match line {
                 TipLine::Title(text) => div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -290,17 +296,27 @@ pub(super) fn tip_lines(
     lines: Vec<TipLine>,
 ) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
     let lines = std::rc::Rc::new(lines);
-    move |_, cx| cx.new(|_| Tip(lines.clone())).into()
+    move |_, cx| {
+        cx.new(|_| Tip {
+            lines: lines.clone(),
+            extra: None,
+        })
+        .into()
+    }
 }
-/// `tip_lines` with one more line worked out only when the card shows, not on every redraw.
+/// A hover card whose extra line follows replies while the card is open.
 pub(super) fn tip_lines_more(
     lines: Vec<TipLine>,
-    more: impl Fn(&mut gpui::App) -> Option<TipLine> + 'static,
+    more: impl Fn(&mut Context<Tip>) -> Option<TipLine> + 'static,
 ) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    let lines = std::rc::Rc::new(lines);
+    let extra = std::rc::Rc::new(more);
     move |_, cx| {
-        let mut all = lines.clone();
-        all.extend(more(cx));
-        cx.new(|_| Tip(std::rc::Rc::new(all))).into()
+        cx.new(|_| Tip {
+            lines: lines.clone(),
+            extra: Some(extra.clone()),
+        })
+        .into()
     }
 }
 /// Digits of equal width, so columns of numbers line up.
