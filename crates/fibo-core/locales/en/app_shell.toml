@@ -165,6 +165,7 @@
 "移除工作区" = "Remove worktree"
 "target/ {target} · 整个目录 {total}" = "target/ {target} · Entire directory {total}"
 "空间 {name}" = "Space {name}"
+"Fibo 为会话建的" = "Created by Fibo for a session"
 "工作区已变化、在使用中或含有要保留的文件，请重新扫描" = "The worktree changed, is in use, or contains files to keep. Scan again."
 "Fibo 窗口" = "Fibo window"
 "Fibo 后台" = "Fibo host"

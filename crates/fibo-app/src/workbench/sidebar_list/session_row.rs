@@ -152,6 +152,11 @@ impl Workbench {
                         ))
                     })
                     .child(title)
+                    .children(self.sidebar_session_branch(
+                        session,
+                        self.workspace.session_space(session),
+                        cx,
+                    ))
                     .child(if attention { dot(g) } else { seen_dot(g) })
                     .child(trailing),
             )

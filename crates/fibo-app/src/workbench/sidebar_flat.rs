@@ -349,9 +349,9 @@ impl Workbench {
             None => self.space_filter().is_some(),
             Some(_) => self.machine_scope().is_some() && self.sidebar.machine_space.is_some(),
         };
-        let space = (!narrowed)
-            .then(|| from.workspace.session_space(session))
-            .flatten()
+        let session_space = from.workspace.session_space(session);
+        let space = session_space
+            .filter(|_| !narrowed)
             .and_then(|id| from.workspace.spaces.iter().find(|s| s.id == id))
             .map(|s| match there {
                 Some(r) => self.there_tag(r, &s.id, &s.name),
@@ -385,6 +385,12 @@ impl Workbench {
             .items_center()
             .gap(px(T::S8))
             .child(title)
+            .children(
+                there
+                    .is_none()
+                    .then(|| from.sidebar_session_branch(session, session_space, cx))
+                    .flatten(),
+            )
             .children(there.and_then(|r| self.there_mark(r)))
             .children(space)
             .child(

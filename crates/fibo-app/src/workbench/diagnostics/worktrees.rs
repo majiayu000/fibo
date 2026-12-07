@@ -210,6 +210,11 @@ impl DiagnosticView {
                             row.branch,
                             commit_time(row.committed_at)
                         )))
+                        .when(
+                            row.branch
+                                .starts_with(fibo_core::new_worktree::BRANCH_PREFIX),
+                            |d| d.child(label(t!("Fibo 为会话建的"))),
+                        )
                         .child(label(row.path.clone()))
                         .child(label(t!(
                             "target/ {target} · 整个目录 {total}",
