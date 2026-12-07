@@ -12,6 +12,19 @@ type Branches = HashMap<String, (std::time::Instant, Option<String>)>;
 static BRANCHES: std::sync::LazyLock<std::sync::Mutex<Branches>> =
     std::sync::LazyLock::new(Default::default);
 const BRANCH_TTL: Duration = Duration::from_secs(10);
+
+fn session_branch_label(
+    session_dir: &str,
+    space_dir: Option<&str>,
+    branch_at: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    if space_dir == Some(session_dir) {
+        return None;
+    }
+    let base_branch = space_dir.and_then(&branch_at);
+    branch_at(session_dir).filter(|branch| base_branch.as_ref() != Some(branch))
+}
+
 impl Workbench {
     /// A pane's status as the sidebar shows it, and whether it asks for attention; a
     /// conversation already closed out and no longer live shows none.
@@ -113,14 +126,10 @@ impl Workbench {
         if self.host.attached() {
             return None;
         }
-        let space = space?;
-        let base = &self.workspace.spaces.iter().find(|s| s.id == space)?.cwd;
-        if *base == session.cwd {
-            return None;
-        }
-        let base_branch = self.git_branch(base, cx)?;
-        let branch = self.git_branch(&session.cwd, cx)?;
-        (base_branch != branch).then(|| {
+        let base = space
+            .and_then(|id| self.workspace.spaces.iter().find(|s| s.id == id))
+            .map(|s| s.cwd.as_str());
+        session_branch_label(&session.cwd, base, |dir| self.git_branch(dir, cx)).map(|branch| {
             div()
                 .flex_shrink_0()
                 .max_w(px(T::SIDEBAR_BRANCH_WIDTH))
@@ -394,5 +403,33 @@ impl Workbench {
                     cx.notify();
                 })),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::session_branch_label;
+
+    #[test]
+    fn sidebar_shows_a_session_branch_unless_the_space_already_shows_it() {
+        let branch_at = |dir: &str| match dir {
+            "/code/main" => Some("main".into()),
+            "/code/session" | "/code/other-worktree" => Some("fibo/task".into()),
+            _ => None,
+        };
+        for space in [None, Some(""), Some("/code"), Some("/code/main")] {
+            assert_eq!(
+                session_branch_label("/code/session", space, branch_at).as_deref(),
+                Some("fibo/task"),
+                "space directory: {space:?}"
+            );
+        }
+        for space in [Some("/code/session"), Some("/code/other-worktree")] {
+            assert_eq!(
+                session_branch_label("/code/session", space, branch_at),
+                None
+            );
+        }
+        assert_eq!(session_branch_label("/code/plain", None, branch_at), None);
     }
 }
