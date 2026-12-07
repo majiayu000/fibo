@@ -169,7 +169,14 @@ impl Render for SidebarView {
                     .iter()
                     .find(|s| s.id == w.nav.space)
                     .map_or(t!("工作空间").to_owned(), |s| s.name.clone());
-                w.sidebar_view(&name, cx).map(IntoElement::into_any_element)
+                w.sidebar_view(&name, cx).map(|sidebar| {
+                    sidebar
+                        .id("sidebar-focus")
+                        .track_focus(&w.sidebar_focus)
+                        .tab_group()
+                        .focus_visible(super::render::session_keys::focus_ring)
+                        .into_any_element()
+                })
             })
             .ok()
             .flatten()

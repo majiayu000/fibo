@@ -82,6 +82,7 @@ impl Workbench {
         };
         div()
             .id(gpui::SharedString::from(format!("session-{}", session.id)))
+            .map(|row| super::super::render::session_keys::session_control(row, &self.session_title(session), g))
             .px(px(T::S8))
             .py(px(T::S4))
             .flex()

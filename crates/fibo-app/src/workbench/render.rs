@@ -8,6 +8,7 @@ mod keys;
 mod launch;
 mod layer_keys;
 mod main_area;
+pub(super) mod session_keys;
 mod strip;
 mod tabs;
 pub(super) use bars::marked_button;

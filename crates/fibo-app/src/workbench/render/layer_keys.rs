@@ -111,6 +111,8 @@ impl Workbench {
         if fate != LayerKey::Pass {
             cx.stop_propagation();
             window.prevent_default();
+        } else if !self.menu_open() {
+            self.session_region_key(&event.keystroke, window, cx);
         }
     }
 }

@@ -82,6 +82,10 @@ impl Workbench {
                     .flex()
                     .flex_col()
                     .track_focus(&self.overview.focus)
+                    .when(self.nav.overview, |area| {
+                        area.tab_group()
+                            .focus_visible(super::session_keys::focus_ring)
+                    })
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(|this, _, window, cx| {

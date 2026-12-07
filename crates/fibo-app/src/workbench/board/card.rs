@@ -163,7 +163,8 @@ impl Workbench {
         let enter = session.clone();
         let menu_id = session.id.clone();
         // 要你处理's cards say what they wait on: the status, its age and the question.
-        let asks_you = (column == Column::Needs).then(|| status_of(&self.workspace, session));
+        let state = status_of(&self.workspace, session);
+        let asks_you = (column == Column::Needs).then_some(state);
         let content = self.workspace.content.get(&session.id);
         let space_id = self
             .workspace
@@ -241,7 +242,7 @@ impl Workbench {
                 left.push(status_pill(group).into_any_element());
             }
             (Column::Stale, None) => left.push(status_pill(Status::Stale).into_any_element()),
-            (Column::Review, None) if status_of(&self.workspace, session) == Status::Paused => {
+            (Column::Review, None) if state == Status::Paused => {
                 left.push(status_pill(Status::Paused).into_any_element());
                 left.extend(branch_pill.map(|p| p.into_any_element()));
             }
@@ -257,10 +258,7 @@ impl Workbench {
                 d.on_hover(cx.listener(move |this, on: &bool, _, cx| this.hover_task(&t, *on, cx)))
             })
             .group(hover_group.clone())
-            .aria_label(gpui::SharedString::from(t!(
-                "会话：{title}",
-                title = self.session_title(session)
-            )))
+            .map(|card| super::super::render::session_keys::session_control(card, &title, state))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.overview.card_menu = None;
                 this.overview.drawer = Some(enter.id.clone());

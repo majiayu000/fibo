@@ -45,8 +45,13 @@ impl Workbench {
         let ids = attachable_ids(&self.workspace, ids);
         self.drop_shown_peek(&ids);
         if self.nav.focused.as_ref().is_none_or(|id| !ids.contains(id)) {
-            self.nav.focused = ids.first().cloned();
-            self.nav.pending_focus = true;
+            let focused = ids.first().cloned();
+            // A workspace update on the board has no panes to synchronize. It should not
+            // move the keyboard from a card back to the board's container.
+            if self.nav.focused != focused || !self.overview_active() {
+                self.nav.pending_focus = true;
+            }
+            self.nav.focused = focused;
         }
         let workspace = &self.workspace;
         let can_return = |id: &str| {
