@@ -413,19 +413,29 @@ pub fn reconcile(
     processes: &[Process],
     open_files: &HashMap<u32, Vec<String>>,
 ) -> io::Result<()> {
-    // Every log ever seen comes in (10k on a long-used install) and observing one scans
-    // every session, all under the host lock: only a log that moved is observed again.
-    let mut known: HashMap<String, Vec<usize>> = HashMap::new();
-    for (i, s) in workspace.agent_sessions.iter().enumerate() {
-        known.entry(s.cli_session_id.clone()).or_default().push(i);
-    }
+    // A watcher update usually has one log. Look it up directly; the full
+    // refresh can amortize an index across thousands of transcripts.
+    let known = (transcripts.len() > 1).then(|| {
+        let mut by_id: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, s) in workspace.agent_sessions.iter().enumerate() {
+            by_id.entry(s.cli_session_id.clone()).or_default().push(i);
+        }
+        by_id
+    });
     for t in transcripts {
         // Observing a known conversation replaces it in place, so these positions hold.
-        let Some(s) = known.get(&t.cli_id).and_then(|at| {
-            at.iter()
-                .map(|&i| &workspace.agent_sessions[i])
-                .find(|s| s.runtime == t.runtime)
-        }) else {
+        let session = match &known {
+            Some(by_id) => by_id.get(&t.cli_id).and_then(|at| {
+                at.iter()
+                    .map(|&i| &workspace.agent_sessions[i])
+                    .find(|s| s.runtime == t.runtime)
+            }),
+            None => workspace
+                .agent_sessions
+                .iter()
+                .find(|s| s.runtime == t.runtime && s.cli_session_id == t.cli_id),
+        };
+        let Some(s) = session else {
             continue;
         };
         if s.updated >= t.updated && s.cwd == t.cwd && s.transcript == t.path {
