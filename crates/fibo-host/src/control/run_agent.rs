@@ -41,7 +41,11 @@ pub(super) fn run_agent(a: Args) -> io::Result<()> {
         })?,
     };
     let parent = resolve(&before, &from)?;
-    let opened = open(&a, &parent, &[agent.command()], !a.has("split"))?;
+    let timeout = Duration::from_secs(a.number("timeout", 90)?);
+    let worktree = a
+        .has("worktree")
+        .then(|| a.value("worktree").unwrap_or(&task));
+    let opened = open(&a, &parent, &[agent.command()], !a.has("split"), worktree)?;
     let report = if a.has("no-report") {
         false
     } else {
@@ -72,7 +76,6 @@ pub(super) fn run_agent(a: Args) -> io::Result<()> {
             true
         }
     };
-    let timeout = Duration::from_secs(a.number("timeout", 90)?);
     if let Err(e) = hand_over(&a.socket, agent, &opened.id, &task, timeout) {
         return Err(io::Error::other(t!(
             "{e}（终端 {id} 留着，fibo read {id} 看画面）",
@@ -81,17 +84,18 @@ pub(super) fn run_agent(a: Args) -> io::Result<()> {
         )));
     }
     if a.has("json") {
-        println!(
-            "{}",
-            serde_json::json!({
-                "id": opened.id,
-                "agent": agent_label(agent),
-                "tab": opened.tab,
-                "tab_title": opened.tab_title,
-                "beside": opened.beside,
-                "report_to": report.then_some(&parent),
-            })
-        );
+        let mut reply = serde_json::json!({
+            "id": opened.id,
+            "agent": agent_label(agent),
+            "tab": opened.tab,
+            "tab_title": opened.tab_title,
+            "beside": opened.beside,
+            "report_to": report.then_some(&parent),
+        });
+        if let Some(worktree) = opened.worktree {
+            reply["worktree"] = worktree.into();
+        }
+        println!("{reply}");
     } else {
         println!("{}", opened.id);
         let place = if opened.beside.is_some() {

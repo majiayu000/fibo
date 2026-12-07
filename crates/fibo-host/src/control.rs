@@ -43,6 +43,13 @@ impl Command {
     pub(crate) fn usage(&self) -> &'static str {
         i18n::say(self.usage)
     }
+    /// An explicit worktree name uses '=' so it cannot consume an Agent or its task.
+    fn flag<'a>(&self, raw: &'a str) -> (&'a str, Option<&'a str>) {
+        match (self.name, raw.strip_prefix("worktree=")) {
+            ("run", Some(name)) => ("worktree", Some(name)),
+            _ => (raw, None),
+        }
+    }
 }
 pub(crate) const COMMANDS: &[Command] = &[
     Command {
@@ -122,12 +129,13 @@ fibo split <终端> [--down] [--size 0.5] [--tab|--here] [--cwd 目录] [--json]
     Command {
         name: "run",
         valued: &["cwd", "from", "timeout"],
-        switches: &["split", "no-report", "json"],
+        switches: &["split", "no-report", "json", "worktree"],
         usage: tk!("\
-fibo run <agent> <任务|-> [--split] [--cwd 目录] [--no-report] [--from <终端>] [--timeout 秒] [--json]
+fibo run <agent> <任务|-> [--split] [--cwd 目录] [--worktree[=名字]] [--no-report] [--from <终端>] [--timeout 秒] [--json]
                                              派一个 Agent 去做事：开在旁屏标签（--split 开在旁边），等它出现输入框
                                              再交任务；它每结束一轮，结果自动发回你的输入框（<fibo from=…>）；
-                                             不在 Fibo 终端里时用 --from 说开在谁旁边、汇报给谁"),
+                                             不在 Fibo 终端里时用 --from 说开在谁旁边、汇报给谁；
+                                             --worktree 在新的 Git worktree 里启动，省略名字时取任务第一句"),
     },
     Command {
         name: "close",
@@ -439,6 +447,7 @@ pub(crate) fn check(cmd: &Command, args: &[String]) -> io::Result<bool> {
         let Some(name) = arg.strip_prefix("--") else {
             continue;
         };
+        let (name, _) = cmd.flag(name);
         if name == "runtime" || cmd.valued.contains(&name) {
             match args.next() {
                 Some(v) if help_flag(v) => return Ok(true),
@@ -614,13 +623,14 @@ impl Args {
                         .into(),
                 );
             } else if let Some(name) = arg.strip_prefix("--") {
+                let (name, attached) = cmd.flag(name);
                 let value = if valued.contains(&name) {
                     Some(
                         args.next()
                             .ok_or_else(|| io::Error::other(t!("--{name} 需要一个值", name)))?,
                     )
                 } else {
-                    None
+                    attached.map(str::to_owned)
                 };
                 flags.push((name.to_owned(), value));
             } else {

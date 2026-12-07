@@ -109,9 +109,10 @@ pub(super) struct Opened {
     pub(super) beside: Option<String>,
     /// Why it went to a side tab instead of beside, when it did.
     pub(super) overflow: Option<String>,
+    pub(super) worktree: Option<String>,
 }
 pub(super) fn split(a: Args) -> io::Result<()> {
-    let opened = open(&a, a.arg(0, t!("终端"))?, &a.rest, a.has("tab"))?;
+    let opened = open(&a, a.arg(0, t!("终端"))?, &a.rest, a.has("tab"), None)?;
     if a.has("json") {
         println!(
             "{}",
@@ -141,7 +142,13 @@ pub(super) fn split(a: Args) -> io::Result<()> {
 }
 /// Opens a shell beside `needle`'s terminal (or in its side tab when `to_tab`, when that
 /// tab is full, or when a split would leave a half too small) running `command`.
-pub(super) fn open(a: &Args, needle: &str, command: &[String], to_tab: bool) -> io::Result<Opened> {
+pub(super) fn open(
+    a: &Args,
+    needle: &str,
+    command: &[String],
+    to_tab: bool,
+    worktree_name: Option<&str>,
+) -> io::Result<Opened> {
     if a.has("here") && to_tab {
         return Err(io::Error::other(t!("--here 和 --tab 只能选一个")));
     }
@@ -207,7 +214,7 @@ pub(super) fn open(a: &Args, needle: &str, command: &[String], to_tab: bool) -> 
         Some(p) => p,
         None => side_placement(&a.socket, &w, &side_owner(&w, tab, &target), command)?,
     };
-    let cwd = match a.value("cwd") {
+    let mut cwd = match a.value("cwd") {
         Some(dir) => fibo_platform::fs::canonical(Path::new(dir))
             .map_err(|e| io::Error::other(t!("--cwd {dir}：{e}", dir, e)))?
             .to_string_lossy()
@@ -217,6 +224,19 @@ pub(super) fn open(a: &Args, needle: &str, command: &[String], to_tab: bool) -> 
             Ok(Reply::Cwd(dir)) if Path::new(&dir).is_dir() => dir,
             _ => source.cwd.clone(),
         },
+    };
+    let worktree = if let Some(name) = worktree_name {
+        let request = Request::NewWorktree {
+            from: cwd,
+            name: name.to_owned(),
+        };
+        cwd = match rpc(&a.socket, &request)? {
+            Reply::Text(path) => path,
+            other => return Err(io::Error::other(format!("unexpected reply: {other:?}"))),
+        };
+        Some(cwd.clone())
+    } else {
+        None
     };
     let argv = split_argv(&fibo_platform::shell::interactive(), command);
     let id = format!(
@@ -296,6 +316,7 @@ pub(super) fn open(a: &Args, needle: &str, command: &[String], to_tab: bool) -> 
         id,
         beside,
         overflow: overflow.then_some(why),
+        worktree,
     })
 }
 /// A login shell, or one that runs `command` first and stays open after it, the way a
