@@ -111,6 +111,11 @@ impl Workbench {
             "start" => self.start_review(now(), cx),
             "skip" => self.skip_cleanup(),
             "query" => self.set_query(title, cx),
+            "workspace-update" => {
+                let mut updated = self.workspace.clone();
+                updated.revision += 1;
+                self.apply_workspace(updated, cx);
+            }
             "defersave" => {
                 if let Some(form) = &self.tasks.form {
                     form.fields[0].update(cx, |f, _| f.set_text(not_ui!("等周一再看")));

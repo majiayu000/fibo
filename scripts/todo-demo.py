@@ -97,10 +97,13 @@ if cmd == 'start':
             if n == 9 and walk == 'changes':
                 path = project / 'review-example.txt'
                 path.write_text('after review\n')
+                changes = {str(path): {'type': 'update', 'unified_diff': '@@ -1,1 +1,1 @@\n-before review\n+after review\n'}}
+                for file_number in range(20):
+                    extra = project / f'extra-{file_number:02}.txt'
+                    extra.write_text('extra\n')
+                    changes[str(extra)] = {'type': 'add', 'content': 'extra\n'}
                 rec.append((at-4, 'event_msg', {'type': 'item_completed', 'item': {
-                    'type': 'FileChange', 'status': 'completed', 'changes': {
-                        str(path): {'type': 'update', 'unified_diff': '@@ -1,1 +1,1 @@\n-before review\n+after review\n'},
-                    },
+                    'type': 'FileChange', 'status': 'completed', 'changes': changes,
                 }}))
             if n == 9 and walk == 'output':
                 rec.extend([

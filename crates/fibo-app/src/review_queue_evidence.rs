@@ -138,9 +138,20 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
             let opened = review_click!(0);
             let actual = files(cx).unwrap_or_default();
             check!("the card button reads this turn's recorded file without leaving the queue",
-                same_card(&opened) && actual.len() == 1 && actual[0].ends_with("/review-example.txt"),
+                same_card(&opened) && actual.iter().any(|file| file.ends_with("/review-example.txt")),
                 format!("{opened}; files={actual:?}"));
             shot!("2a-changes");
+            let focus = |cx: &mut gpui::AsyncApp| {
+                handle.update(cx, |v, w, c| v.visual_review_change_focus(w, c)).unwrap()
+            };
+            check!("the review diff initially has focus", focus(cx) == (true, false), format!("{:?}", focus(cx)));
+            state!("workspace-update");
+            check!("a workspace update keeps the review diff focused", focus(cx) == (true, false), format!("{:?}", focus(cx)));
+            key!("cmd-f");
+            check!("command-F focuses the file filter", focus(cx) == (false, true), format!("{:?}", focus(cx)));
+            state!("workspace-update");
+            check!("a workspace update keeps the file filter focused", focus(cx) == (false, true), format!("{:?}", focus(cx)));
+            key!("escape");
             let blocked = key!("enter");
             check!("Enter in the diff cannot complete the current card",
                 same_card(&blocked) && blocked.contains("review_changes=true"), blocked);

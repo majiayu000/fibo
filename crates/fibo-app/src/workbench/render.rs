@@ -54,7 +54,9 @@ impl Render for Workbench {
             && self.diagnostics.is_none()
             && self.settings.is_none()
         {
-            window.focus(&self.overview.focus, cx);
+            if !self.focus_review_changes(window, cx) {
+                window.focus(&self.overview.focus, cx);
+            }
             self.nav.pending_focus = false;
         }
         if self.nav.pending_focus

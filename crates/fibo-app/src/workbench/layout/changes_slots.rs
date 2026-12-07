@@ -52,6 +52,22 @@ impl Workbench {
             .then(|| review.view.clone())
     }
 
+    /// Keep the file filter's focus if a workspace update wants to focus the review page.
+    pub(in crate::workbench) fn focus_review_changes(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(view) = self.review_changes_view() else {
+            return false;
+        };
+        let focus = view.read(cx).focus.clone();
+        if !focus.contains_focused(window, cx) {
+            window.focus(&focus, cx);
+        }
+        true
+    }
+
     pub(in crate::workbench) fn close_review_changes(&mut self, cx: &mut Context<Self>) {
         self.overview.review_changes = None;
         self.nav.pending_focus = true;
@@ -214,6 +230,20 @@ pub struct ChangesProbe {
 
 #[cfg(feature = "visual-test")]
 impl Workbench {
+    pub fn visual_review_change_focus(&self, window: &Window, cx: &gpui::App) -> (bool, bool) {
+        let Some(view) = self.review_changes_view() else {
+            return (false, false);
+        };
+        let panel = view.read(cx);
+        (
+            panel.focus.is_focused(window),
+            panel
+                .filter
+                .as_ref()
+                .is_some_and(|field| field.focus_handle(cx).is_focused(window)),
+        )
+    }
+
     pub fn visual_review_change_files(&self, cx: &gpui::App) -> Option<Vec<String>> {
         let view = self.review_changes_view()?;
         let changes = view.read(cx).changes()?;
