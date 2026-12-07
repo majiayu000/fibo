@@ -1,6 +1,6 @@
 # 会话开在独立的 worktree 里
 
-状态：12-06 用户拍板四个问题都取推荐（见 [决定](../decisions/2026-12-06-session-worktrees.md)）；第 1 步和第 2 步的窗口开关已做，侧栏分支和第 3–5 步待做。对应 [#600](https://github.com/majiayu000/fibo/issues/600)（11-26 竞品对照，汇总在 #621）。
+状态：12-06 用户拍板四个问题都取推荐（见 [决定](../decisions/2026-12-06-session-worktrees.md)）；第 1 步、窗口开关和第 3 步的 CLI 入口已做，侧栏分支和第 4–5 步待做。对应 [#600](https://github.com/majiayu000/fibo/issues/600)（11-26 竞品对照，汇总在 #621）。
 
 ## 要支撑的决定
 
@@ -60,7 +60,7 @@ A。分步，每步一个 PR：
 
 1. core + host：`git.rs` 的 `worktree_add`、host 的 `Worktree` 请求；失败原样说明（走 `t!`），不留半建目录。单测：临时仓库里建成；分支已存在时报错且不覆盖；非 git 目录报错。
 2. 窗口：新标签和待办「开始」选 Agent 的地方加「在新 worktree 里」开关（默认关，记住上次的选择），开着时先 `Worktree` 再 `Launch`。侧栏会话行在分支和空间默认分支不同时显示分支名。
-3. `fibo run --worktree [name]`：同一个请求，`from` 是调用方终端的目录；`--json` 带上 `worktree` 路径。
+3. `fibo run <agent> <任务> --worktree[=名字]`：同一个请求，`from` 默认是调用方终端的目录，可用 `--cwd` 指定；`--json` 带上 `worktree` 路径。
 4. 手机新任务：`open` 请求加 `worktree`，界面加同一个开关；`docs/phone-app/walkthrough.md` 加一项走查。
 5. 收尾：会话标完成后，诊断的可回收清单里标出「Fibo 为会话建的」。不自动删：删掉会丢没合并的提交。
 

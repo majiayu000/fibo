@@ -467,3 +467,138 @@ fn running_an_agent_keeps_the_task_as_the_panes_start_once_it_hands_it_over() {
         "the host keeps no start for the Agent `fibo run` began"
     );
 }
+
+#[test]
+fn running_an_agent_in_a_worktree_keeps_two_named_launches_isolated() {
+    let h = Host::start();
+    h.setup();
+    let repo = h.root.join("repo");
+    fs::create_dir(&repo).unwrap();
+    let repo = repo.canonicalize().unwrap();
+    let git = |cwd: &std::path::Path, args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(cwd)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&repo, &["init", "-qb", "main"]);
+    fs::write(repo.join("tracked"), "committed").unwrap();
+    git(&repo, &["add", "tracked"]);
+    git(&repo, &["commit", "-qm", "initial"]);
+    fs::write(repo.join("tracked"), "local change").unwrap();
+
+    let fake = h.root.join("fake-codex-worktree");
+    fs::write(
+        &fake,
+        "#!/bin/sh\nprintf '› Ask Codex to do anything\\n'\nexec cat >/dev/null\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut launch = h.launch("base", "exec /bin/sh -i");
+    if let Request::Launch { cwd, .. } = &mut launch {
+        *cwd = repo.to_string_lossy().into_owned();
+    }
+    h.call(launch).unwrap();
+    h.call(Request::Edit {
+        request: None,
+        edit: Edit::CreateTab {
+            tab: Tab {
+                id: "base-tab".into(),
+                space: "s".into(),
+                default_task: None,
+                title: String::new(),
+                layout: Some(Layout::Leaf("base".into())),
+            },
+        },
+    })
+    .unwrap();
+
+    let run = |options: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_fibo"))
+            .args(["run", "--runtime", &h.root.to_string_lossy()])
+            .args([
+                "codex",
+                "Check notes。Then report",
+                "--from",
+                "base",
+                "--timeout",
+                "20",
+                "--no-report",
+                "--json",
+            ])
+            .args(options)
+            .env("SHELL", &fake)
+            .output()
+            .unwrap()
+    };
+    let outside = h.root.to_str().unwrap();
+    let rejected = run(&["--cwd", outside, "--worktree"]);
+    assert!(!rejected.status.success());
+    assert_eq!(h.workspace().terminals.len(), 1);
+
+    let mut paths = Vec::new();
+    for (flag, name) in [
+        ("--worktree", "check-notes"),
+        ("--worktree=Check notes", "check-notes-2"),
+    ] {
+        let output = run(&[flag]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let path = std::path::PathBuf::from(response["worktree"].as_str().unwrap());
+        assert_eq!(
+            path,
+            repo.parent().unwrap().join("repo-worktrees").join(name)
+        );
+        assert_eq!(
+            git(&path, &["branch", "--show-current"]),
+            format!("fibo/{name}")
+        );
+        assert_eq!(
+            git(&path, &["rev-parse", "HEAD"]),
+            git(&repo, &["rev-parse", "HEAD"])
+        );
+        let workspace = h.workspace();
+        let terminal = workspace
+            .terminals
+            .iter()
+            .find(|t| Some(t.id.as_str()) == response["id"].as_str())
+            .unwrap();
+        assert_eq!(std::path::Path::new(&terminal.cwd), path);
+        assert_eq!(terminal.space, "s");
+        assert_eq!(
+            fs::read_to_string(path.join("tracked")).unwrap(),
+            "committed"
+        );
+        paths.push(path);
+    }
+    fs::write(paths[0].join("tracked"), "first agent").unwrap();
+    assert_eq!(
+        fs::read_to_string(paths[1].join("tracked")).unwrap(),
+        "committed"
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("tracked")).unwrap(),
+        "local change"
+    );
+}

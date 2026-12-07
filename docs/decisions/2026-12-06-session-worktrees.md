@@ -26,12 +26,13 @@ decision-makers: [user]
 ## Consequences
 
 - 第一步只接窗口的两处：空标签页、待办「开始」的 Agent 选择。另一台电脑画在这里时不显示开关（窗口读不到那台的目录是不是 git 仓库）。
+- `fibo run <agent> <任务> --worktree` 从调用方终端的目录建立 worktree。可用 `--cwd` 指定起点，用 `--worktree=名字` 指定名称。`--json` 会返回 worktree 路径。
 - 建好了但随后 `Launch` 失败，worktree 留着：它是完整的 worktree，进诊断的可回收清单。
 - 不自动删、不自动合并。
 
 ## 还没做（spec 的后续步）
 
-`fibo run --worktree [name]`、手机新任务的开关、侧栏会话行显示分支（和 #602 同一处，等它合入后再做）、可回收清单里标「Fibo 为会话建的」、开关跨重启记住。
+手机新任务的开关、侧栏会话行显示分支（和 #602 同一处，等它合入后再做）、可回收清单里标「Fibo 为会话建的」、开关跨重启记住。
 
 ## Verification
 
