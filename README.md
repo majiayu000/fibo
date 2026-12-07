@@ -121,6 +121,24 @@ tmux keeps terminals running after the window closes, and Fibo's host does the s
 2. If it runs behind a wrapper (a sandbox, a VM), start it with `FIBO_AGENT=claude` (or `codex`, …) so Fibo knows what it is; the old name `MOORING_AGENT` works too.
 3. `fibo explain <terminal>` shows how Fibo read that screen; `fibo hooks status` shows whether the agent's hooks are installed and current.
 
+**Why does macOS keep asking whether Fibo can access other apps' data when I inspect Docker images?**
+Docker Desktop's credential helper can access Docker's protected app data when it runs under a Fibo terminal. macOS can name Fibo in the dialog because it hosts the terminal. A new helper process can trigger the prompt again even after you click Allow.
+
+For `docker buildx imagetools inspect`, use a separate [Docker CLI configuration](https://docs.docker.com/reference/cli/docker/) with the [macOS Keychain helper](https://docs.docker.com/reference/cli/docker/login/#credential-stores). This example assumes Docker Desktop is in `/Applications` and `docker-credential-osxkeychain` is on your `PATH`.
+
+```sh
+fibo_docker_config=$(mktemp -d)
+cat > "${fibo_docker_config:?}/config.json" <<'JSON'
+{
+  "credsStore": "osxkeychain",
+  "cliPluginsExtraDirs": ["/Applications/Docker.app/Contents/Resources/cli-plugins"]
+}
+JSON
+docker --config "${fibo_docker_config:?}" buildx imagetools inspect docker.io/library/alpine:3.22
+```
+
+Pass the same `--config "$fibo_docker_config"` for subsequent inspections. If a private registry needs authentication, use `docker --config "$fibo_docker_config" login <registry>` to store its credentials in Keychain.
+
 **I used Mooring or Keepline. What changes?**
 Nothing to redo. On first start Fibo moves `~/.config/mooring` to `~/.config/fibo` (a link stays at the old place), keeps using the old runtime directory so the old host hands its terminals over, and still answers to `mooring` and `MOORING_*`; programs in its terminals also get `FIBO_*`. An app updated in place keeps its folder name (`Mooring.app`); macOS asks once more for notifications, since the app's identifier changed. Run `fibo hooks install` once if Keepline's hook entries are still there.
 

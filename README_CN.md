@@ -121,6 +121,24 @@ tmux 能让终端在窗口关掉后继续跑，Fibo 的后台也一样。tmux �
 2. 套在包装器（沙盒、虚拟机）里运行时，启动前设 `FIBO_AGENT=claude`（或 `codex` 等），让 Fibo 认得它；旧名 `MOORING_AGENT` 也认。
 3. `fibo explain <终端>` 看 Fibo 怎么读这块屏；`fibo hooks status` 看 Agent 的 hook 装了没有、是不是最新。
 
+**为什么检查 Docker 镜像时，macOS 反复询问 Fibo 能否访问其他 App 的数据？**
+在 Fibo 终端里调用 Docker 时，Docker Desktop 的凭据助手可能访问 Docker 的受保护数据。macOS 会把这次访问归到承载终端的 Fibo 名下。点过「允许」以后，下一个凭据助手进程仍可能触发弹窗。
+
+使用 `docker buildx imagetools inspect` 时，可以给这条命令指定一份独立的 [Docker CLI 配置](https://docs.docker.com/reference/cli/docker/)，使用 [macOS 钥匙串助手](https://docs.docker.com/reference/cli/docker/login/#credential-stores)。以下示例要求 Docker Desktop 安装在 `/Applications`，且 `PATH` 中能找到 `docker-credential-osxkeychain`。
+
+```sh
+fibo_docker_config=$(mktemp -d)
+cat > "${fibo_docker_config:?}/config.json" <<'JSON'
+{
+  "credsStore": "osxkeychain",
+  "cliPluginsExtraDirs": ["/Applications/Docker.app/Contents/Resources/cli-plugins"]
+}
+JSON
+docker --config "${fibo_docker_config:?}" buildx imagetools inspect docker.io/library/alpine:3.22
+```
+
+后续查询可以继续传入同一个 `--config "$fibo_docker_config"`。如果私有镜像仓库需要登录，用 `docker --config "$fibo_docker_config" login <registry>` 将凭据存入钥匙串。
+
 **以前用的是 Mooring 或 Keepline，要做什么？**
 不用重来。Fibo 第一次启动时会把 `~/.config/mooring` 搬到 `~/.config/fibo`（原位置留一个链接），继续用旧的运行目录，让老后台把终端交接过来；`mooring` 命令和 `MOORING_*` 变量也照样认，终端里的程序另外还能读到 `FIBO_*`。原地更新的 App 文件夹名不变（还叫 `Mooring.app`）；App 的标识换了，macOS 会再问一次通知权限。Keepline 的 hook 条目还在的话，运行一次 `fibo hooks install`。
 
