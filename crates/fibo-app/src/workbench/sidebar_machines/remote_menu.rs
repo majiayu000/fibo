@@ -121,6 +121,14 @@ impl Workbench {
                 self.open_remote_peek(index, r.card, &r.host_name, window, cx);
                 return;
             }
+            // Continuing needs that machine's workbench even if peek is enabled.
+            (SessionAction::Continue, _) => {
+                let Some(host) = self.machine_host(index) else {
+                    return;
+                };
+                self.close_peek(cx);
+                self.show_host(host, None, window, cx);
+            }
             // Ended there: that machine resumes it in its own main area, shown here.
             (SessionAction::Open, None) => {
                 let space = self.machine_view(index).and_then(|v| {

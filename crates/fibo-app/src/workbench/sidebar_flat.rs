@@ -297,6 +297,8 @@ impl Workbench {
         let quiet = there.is_some_and(|r| r.quiet());
         let dropped = there.is_some_and(|r| r.dropped());
         let done = g == Status::Closed;
+        let fold_remote =
+            done && there.is_some_and(|_| completed_card_needed(&from.workspace, session));
         let unfolded = done && self.layout.done_open.as_deref() == Some(key.as_str());
         // Subagents take the second line, except on a row that asks you something.
         let subs = from
@@ -506,8 +508,9 @@ impl Workbench {
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     let rename = event.click_count() == 2;
                     match &place {
-                        Some(_) if done && !rename => this.toggle_done(&key_click, cx),
+                        Some(_) if fold_remote && !rename => this.toggle_done(&key_click, cx),
                         Some((index, terminal)) => {
+                            this.layout.done_open = None;
                             this.click_there(*index, terminal, rename, window, cx)
                         }
                         None if rename => this.rename_session(&open.id, window, cx),
@@ -529,14 +532,17 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Done with: a click unfolds what it ended with instead of resuming it.
-        if done {
+        if done && completed_card_needed(&self.workspace, session) {
             self.toggle_done(&session.id, cx);
             return;
         }
-        // Any other row folds the unfolded ✓ away.
         self.layout.done_open = None;
-        self.peek_or_open(session, window, cx)
+        if done {
+            self.close_peek(cx);
+            self.open_session(session, window, cx);
+        } else {
+            self.peek_or_open(session, window, cx);
+        }
     }
     /// Unfolds the ✓ row keyed `key`, or folds it when it is the one unfolded.
     pub(super) fn toggle_done(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -611,10 +617,14 @@ impl Workbench {
                                     cx.stop_propagation();
                                     this.layout.done_open = None;
                                     match &place {
-                                        Some((index, target)) => {
-                                            this.click_there(*index, target, false, window, cx)
-                                        }
-                                        None => this.peek_or_open(&resume, window, cx),
+                                        Some((index, target)) => this.remote_action(
+                                            *index,
+                                            target,
+                                            &SessionAction::Continue,
+                                            window,
+                                            cx,
+                                        ),
+                                        None => this.continue_session(&resume, window, cx),
                                     }
                                 }
                             }),
@@ -753,4 +763,8 @@ impl Workbench {
                     .on_click(cx.listener(|this, _, window, cx| this.show_settings(window, cx))),
             )
     }
+}
+
+pub(super) fn completed_card_needed(workspace: &Workspace, session: &AgentSession) -> bool {
+    live_terminal(workspace, session).is_none()
 }

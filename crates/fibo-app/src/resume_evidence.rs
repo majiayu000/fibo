@@ -1,10 +1,10 @@
 //! MOORING_RESUME_EVIDENCE: a conversation comes back once, against a real host killed for
 //! real. Each step saves a picture and is checked against the host's workspace:
 //! 1. clicking a conversation whose pane was lost reopens it in that tab, no new tab;
-//! 2. showing a lost pane whose conversation already runs elsewhere removes the pane and
+//! 2. Continue on a completed conversation clears its outcome and resumes in its tab;
+//! 3. showing a lost pane whose conversation already runs elsewhere removes the pane and
 //!    moves to where it runs, starting nothing;
-//! 3. showing a lost pane whose conversation you marked done removes it, starting nothing;
-//! 4. clicking such a conversation's row is you asking: it resumes in the pane's tab.
+//! 4. showing a lost pane whose conversation you marked done removes it, starting nothing.
 //!
 //! Run with PATH=/usr/bin:/bin and a scratch HOME: the resumes find no `claude` and stay
 //! in their shell.
@@ -65,7 +65,13 @@ pub(super) fn start(
                     let at = fibo_core::content::now();
                     let row = serde_json::json!({"type":"user","sessionId":id,"uuid":"u0","cwd":"/tmp","entrypoint":"cli","userType":"external","timestamp":at,"message":{"content":tid}});
                     let log = logs.join(format!("{id}.jsonl"));
-                    std::fs::write(&log, format!("{row}\n")).unwrap();
+                    let reply = serde_json::json!({"type":"assistant","sessionId":id,"uuid":"a0","timestamp":at,"message":{"stop_reason":"end_turn","content":[{"type":"text","text":"整理好了，请核对。"}]}});
+                    let transcript = if tid == "asked" {
+                        format!("{row}\n{reply}\n")
+                    } else {
+                        format!("{row}\n")
+                    };
+                    std::fs::write(&log, transcript).unwrap();
                     let script = format!("printf '%s\\n' '⏺ {tid}'; sleep 600");
                     vec![
                         "/bin/sh".into(),
@@ -146,6 +152,29 @@ pub(super) fn start(
                 },
             });
         }
+        call(Request::Edit {
+            request: None,
+            edit: Edit::PinTerminal { id: "asked".into(), pinned: true },
+        });
+        let before = workspace();
+        let pid = before.terminals.iter().find(|t| t.id == "asked").unwrap().pid;
+        for _ in 0..40 {
+            if handle.update(cx, |v, _, _| v.visual_revision()).unwrap() >= before.revision {
+                break;
+            }
+            wait(250).await;
+        }
+        cx.update(|a| a.set_global(crate::ui::peek::PeekChoice(true)));
+        handle.update(cx, |v, w, a| v.visual_click_row(&four, w, a)).unwrap();
+        assert_eq!(handle.update(cx, |v, _, _| v.visual_shown_tab()).unwrap().as_deref(), Some("tab-asked"));
+        assert!(handle.update(cx, |v, _, _| v.visual_peek_state()).unwrap().is_none());
+        let w = workspace();
+        assert_eq!(w.terminals.iter().find(|t| t.id == "asked").unwrap().pid, pid);
+        assert_eq!(w.agent_sessions.iter().find(|s| s.cli_session_id == four).unwrap().outcome, Outcome::Completed);
+        shot("0-pinned-completed-opened.png", cx);
+        eprintln!("resume native: clicking a pinned completed row opens the same terminal and preserves completion PASS");
+        cx.update(|a| a.set_global(crate::ui::peek::PeekChoice(false)));
+        handle.update(cx, |v, _, a| v.visual_peek_show_tab("shell", a)).unwrap();
 
         // The host dies for real; the app restarts it and the panes come back lost.
         let killed = std::process::Command::new("/usr/bin/pkill")
@@ -225,7 +254,34 @@ pub(super) fn start(
         shot("2-clicked-resumed-in-place.png", cx);
         eprintln!("resume native: click reopens in the lost pane's tab PASS");
 
-        // 2. Already running elsewhere: showing the lost pane must not start it again.
+        // 2. Continue reopens it in place and clears the outcome.
+        let before = workspace().tabs.len();
+        handle.update(cx, |v, w, a| v.visual_continue_cli_session(&four, w, a)).unwrap();
+        for _ in 0..40 {
+            wait(250).await;
+            let w = workspace();
+            if !resumes(&w, &four).is_empty()
+                && w.agent_sessions.iter().any(|s| s.cli_session_id == four && s.outcome == Outcome::Open)
+            {
+                break;
+            }
+        }
+        wait(500).await;
+        let w = workspace();
+        let started = resumes(&w, &four);
+        assert_eq!(started.len(), 1, "expected one resume of the clicked done session: {started:?}");
+        assert_eq!(w.tabs.len(), before, "the click opened another tab");
+        assert_eq!(w.tab_terminals("tab-asked"), started, "resumed outside its own tab");
+        assert_eq!(
+            w.agent_sessions.iter().find(|s| s.cli_session_id == four).unwrap().outcome,
+            Outcome::Open,
+            "continuing did not clear the completion mark",
+        );
+        assert_eq!(handle.update(cx, |v, _, _| v.visual_shown_tab()).unwrap().as_deref(), Some("tab-asked"));
+        shot("5-done-clicked-resumed.png", cx);
+        eprintln!("resume native: continuing a done session clears its outcome and resumes it in place PASS");
+
+        // 3. Already running elsewhere: showing the lost pane must not start it again.
         launch("again", Some(&two));
         for _ in 0..120 {
             if bound(&two, "again") {
@@ -251,7 +307,7 @@ pub(super) fn start(
         shot("3-dead-tab-gone.png", cx);
         eprintln!("resume native: lost pane of a running session goes away PASS");
 
-        // 3. Marked done: showing its lost pane must not bring it back.
+        // 4. Marked done: showing its lost pane must not bring it back.
         handle.update(cx, |v, _, a| v.visual_peek_show_tab("done", a)).unwrap();
         for _ in 0..40 {
             wait(250).await;
@@ -267,24 +323,6 @@ pub(super) fn start(
         shot("4-done-tab-gone.png", cx);
         eprintln!("resume native: lost pane of a done session goes away PASS");
 
-        // 4. Its row clicked: you asked, so it resumes in place.
-        let before = workspace().tabs.len();
-        handle.update(cx, |v, w, a| v.visual_open_cli_session(&four, w, a)).unwrap();
-        for _ in 0..40 {
-            wait(250).await;
-            if !resumes(&workspace(), &four).is_empty() {
-                break;
-            }
-        }
-        wait(500).await;
-        let w = workspace();
-        let started = resumes(&w, &four);
-        assert_eq!(started.len(), 1, "expected one resume of the clicked done session: {started:?}");
-        assert_eq!(w.tabs.len(), before, "the click opened another tab");
-        assert_eq!(w.tab_terminals("tab-asked"), started, "resumed outside its own tab");
-        assert_eq!(handle.update(cx, |v, _, _| v.visual_shown_tab()).unwrap().as_deref(), Some("tab-asked"));
-        shot("5-done-clicked-resumed.png", cx);
-        eprintln!("resume native: clicking a done session resumes it in place PASS");
         cx.update(|cx| cx.quit());
     })
     .detach();

@@ -555,6 +555,10 @@ impl Workbench {
                 if parts.get(4) == Some(&"pop") {
                     self.statusbar = Some(super::statusbar::StatusPop::Sessions);
                 }
+                if parts.get(4) == Some(&"doneclick") {
+                    let session = self.visual_session_of("dense-s6");
+                    self.click_row(&session, true, window, cx);
+                }
             }
             _ => panic!("unknown visual page"),
         }

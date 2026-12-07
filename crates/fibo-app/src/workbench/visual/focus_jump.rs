@@ -29,7 +29,18 @@ impl Workbench {
     /// A click on the sidebar row of the conversation with this CLI id.
     pub fn visual_click_row(&mut self, cli_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.visual_session_of(cli_id);
-        self.click_row(&session, false, window, cx);
+        let done = status_of(&self.workspace, &session) == Status::Closed;
+        self.click_row(&session, done, window, cx);
+    }
+    /// The completion card's 继续对话 action.
+    pub fn visual_continue_cli_session(
+        &mut self,
+        cli_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let session = self.visual_session_of(cli_id);
+        self.continue_session(&session, window, cx);
     }
     /// The terminal the conversation with this CLI id runs in.
     pub fn visual_terminal_of(&self, cli_id: &str) -> Option<String> {
