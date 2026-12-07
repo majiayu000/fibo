@@ -97,6 +97,18 @@ def probe(bindir, out, plan, catch_up, machine=False, running=False):
     return r.stdout
 
 
+def coverage_probe(bindir, out):
+    with tempfile.TemporaryDirectory(prefix='fibo-coverage-', dir='/tmp') as root:
+        try:
+            subprocess.run(FIXTURE + ['coverage', root, str(bindir), str(out)], check=True)
+        finally:
+            # The fixture normally stops itself; a killed child cannot run its cleanup.
+            subprocess.run(FIXTURE + ['stop', root], check=True)
+    match = re.search(r'^frames-overview: [^\n]*?([\d.]+) M instructions',
+                      (out / 'cpu.txt').read_text(), re.M)
+    return float(match[1]) if match else None
+
+
 def plugin_shares(ms, text):
     """Costs a machine without a counter can compare: within one process, against a frame
     the same process drew, so the machine's speed cancels out. A theme's share is the probe's
@@ -111,6 +123,7 @@ def main():
     out = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else ROOT / 'target/perf-gate').resolve()
     with tempfile.TemporaryDirectory(prefix='fibo-handoff-', dir='/tmp') as root:
         subprocess.run(FIXTURE + ['handoff', root, str(bindir), str(out / 'handoff')], check=True)
+    coverage_cost = coverage_probe(bindir, out / 'coverage')
     fails = []
     text = probe(bindir, out / 'frames', 'startup,title-check,frames-pane,frames-changes,frames-main,frames-motion,frames-arrive,redraw-check,recognition-check,typing-check,history-check', catch_up=False)
     if 'history-check:' not in text:
@@ -159,6 +172,10 @@ def main():
             fails.append(f'terminal output drew the open 看改动 panel {panel.group(2)} times: it must stay cached')
     # MOORING_PERF_NO_COUNTER=1 takes the runner's path on real hardware, to test it.
     counted = all(v > 0 for v in measured.values()) and not os.environ.get('MOORING_PERF_NO_COUNTER')
+    if coverage_cost is None or (counted and coverage_cost <= 0):
+        fails.append('no overview instruction result from the coverage fixture')
+    else:
+        measured['frames-overview-coverage'] = coverage_cost
     # 按机器 and the rail need a machine configured, which changes the column for the rest.
     with_machine = probe(bindir, out / 'machine', 'frames-section,frames-rail', catch_up=False, machine=True)
     found = {k: float(v) for k, v in re.findall(r'(frames-\w+): [^\n;]*?([\d.]+) M instructions', with_machine)}

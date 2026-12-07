@@ -6,6 +6,7 @@ frames-changes 6.36
 frames-changesdraw 15.39
 frames-main 41.32
 frames-motion 49.47
+frames-overview-coverage 44.16
 frames-pane 4.52
 frames-rail 45.24
 frames-railrest 43.94
