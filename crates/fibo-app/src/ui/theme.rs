@@ -360,6 +360,8 @@ impl Theme {
     pub const S20: f32 = 20.;
     /// Wide enough for a session title beside its space tag, time and state.
     pub const SIDEBAR: f32 = 316.;
+    /// A long branch name leaves room for the session title.
+    pub const SIDEBAR_BRANCH_WIDTH: f32 = 108.;
     pub const TOP: f32 = 46.;
     /// macOS draws the traffic lights inside the top bar; its content starts after them.
     pub const TRAFFIC_LIGHT_X: f32 = 16.;
