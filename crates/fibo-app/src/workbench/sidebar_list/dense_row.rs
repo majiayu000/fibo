@@ -113,6 +113,11 @@ impl Workbench {
                         ))
                     })
                     .child(title)
+                    .children(self.sidebar_session_branch(
+                        session,
+                        self.workspace.session_space(session),
+                        cx,
+                    ))
                     .child(
                         div()
                             .flex_shrink_0()

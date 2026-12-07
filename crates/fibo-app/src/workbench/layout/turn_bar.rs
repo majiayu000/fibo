@@ -104,6 +104,33 @@ impl Workbench {
         .detach();
         old
     }
+    pub(in crate::workbench) fn sidebar_session_branch(
+        &self,
+        session: &AgentSession,
+        space: Option<&str>,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Div> {
+        if self.host.attached() {
+            return None;
+        }
+        let space = space?;
+        let base = &self.workspace.spaces.iter().find(|s| s.id == space)?.cwd;
+        if *base == session.cwd {
+            return None;
+        }
+        let base_branch = self.git_branch(base, cx)?;
+        let branch = self.git_branch(&session.cwd, cx)?;
+        (base_branch != branch).then(|| {
+            div()
+                .flex_shrink_0()
+                .max_w(px(108.))
+                .truncate()
+                .font_family(T::mono(cx).family)
+                .text_size(px(T::CHIP_SIZE))
+                .text_color(T::color(T::muted()))
+                .child(branch)
+        })
+    }
     /// The directory the pane's program is in: as the terminal reports it, else where its
     /// conversation or its terminal started.
     pub(super) fn pane_cwd(

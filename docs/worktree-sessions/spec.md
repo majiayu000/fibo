@@ -1,6 +1,6 @@
 # 会话开在独立的 worktree 里
 
-状态：12-06 用户拍板四个问题都取推荐（见 [决定](../decisions/2026-12-06-session-worktrees.md)）；第 1 步、窗口开关和第 3 步的 CLI 入口已做，侧栏分支和第 4–5 步待做。对应 [#600](https://github.com/majiayu000/fibo/issues/600)（11-26 竞品对照，汇总在 #621）。
+状态：12-06 用户拍板四个问题都取推荐（见 [决定](../decisions/2026-12-06-session-worktrees.md)）；桌面和 CLI 已支持独立 worktree。桌面侧栏显示与空间不同的分支，诊断按 `fibo/` 前缀标记会话 worktree。第 4 步手机入口待做。对应 [#600](https://github.com/majiayu000/fibo/issues/600)（11-26 竞品对照，汇总在 #621）。
 
 ## 要支撑的决定
 
