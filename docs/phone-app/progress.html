@@ -85,7 +85,7 @@ a { color: inherit; text-underline-offset: 3px; }
 <tr><td>2</td><td><s>确认中继证书能自动续期</s> 已确认（11-16）</td><td><span class="tag ok">做完</span></td><td>定时任务在 11-11 03:21 和 11-14 15:20 各自动换过一张，每次都在旧证书到期前约 3 天，中间没有断档。现在这张到 11-21 06:22。还缺的是续期失败时的告警：失败了没人知道</td></tr>
 <tr><td>3</td><td>高峰时再量一次流量，清掉用完的手机工作区</td><td><span class="tag todo">我</span></td><td>真机 0.7 MB/时是在每分钟 10 个事件时量的，之前的峰值是每分钟 72 个，那个条件真机还没量</td></tr>
 <tr><td>4</td><td>推送通知</td><td><span class="tag you">你定账号</span> <span class="tag todo">我做</span></td><td>最大的功能缺口。需要 FCM；国内安卓可能还要接厂商推送</td></tr>
-<tr><td>5</td><td>中继换成域名 <code>relay.niannian.site</code></td><td><span class="tag you">你加解析</span> <span class="tag todo">我做</span></td><td>现在用 IP，换服务器就要重新配对。确定长期用就该换</td></tr>
+<tr><td>5</td><td>中继换成稳定域名</td><td><span class="tag you">你加解析</span> <span class="tag todo">我做</span></td><td>现在用 IP，换服务器就要重新配对。确定长期用就该换</td></tr>
 <tr><td>6</td><td>iPhone 真机</td><td><span class="tag you">你给开发者账号</span> <span class="tag todo">我做</span></td><td>只在模拟器跑过，要签名</td></tr>
 <tr><td>7</td><td>其他 Agent 的工具详情（Cursor、Grok 等）</td><td><span class="tag todo">我</span></td><td>现在显示「还不支持」。看你用得多不多再做</td></tr>
 </table></div>
@@ -94,7 +94,7 @@ a { color: inherit; text-underline-offset: 3px; }
 <p class="note">「真机验过」指在 OPPO 上亲眼看到。「只测过」指自动测试或网页版通过，真手机上没走过。真机结果来自不同版本：信任、审批卡片和允许是在 <code>a4ac4fa</code> 上看的；拒绝、工具清单和终端面板在前一个版本；发消息和新任务更早。</p>
 <div class="tablewrap"><table>
 <tr><th>功能</th><th>状态</th><th>说明</th></tr>
-<tr><td>官方中继</td><td><span class="tag ok">真机验过</span></td><td>腾讯云上海（地址不写进公开仓库），内容端到端加密。证书自动续期已发生两次（11-11、11-14），续期失败没有告警</td></tr>
+<tr><td>官方中继</td><td><span class="tag ok">真机验过</span></td><td>经官方中继传输，内容端到端加密。证书自动续期已发生两次（11-11、11-14），续期失败没有告警</td></tr>
 <tr><td>配对</td><td><span class="tag ok">真机验过</span></td><td>用数据线发配对链接，不扫码。App 内扫码没验</td></tr>
 <tr><td>收件箱</td><td><span class="tag ok">真机验过</span></td><td>分支、在跑时长、正在做什么，审批和等你回答固定在最上面</td></tr>
 <tr><td>收件箱折叠和筛选</td><td><span class="tag ok">真机验过</span></td><td>真实数据下折叠、展开、横滑筛选、重开记住空间都正常；真机上把折叠行挪到在跑上面。选中的空间靠右时重开不会自动滚到它</td></tr>
@@ -147,14 +147,14 @@ a { color: inherit; text-underline-offset: 3px; }
 <pre>export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 export LIBGHOSTTY_VT_SYS_OPTIMIZE=ReleaseFast
 nice -n 10 cargo build --release -p fibo-app -p fibo-host
-python3 package-macos.py --output ~/Desktop/code/AI/tools/mooring/target/bundle-here/Mooring.app
+python3 package-macos.py --output target/bundle-here/Mooring.app
 osascript -e 'tell application id "local.mooring.workbench" to quit'
 env -i HOME=$HOME USER=$USER LOGNAME=$USER SHELL=/bin/zsh TMPDIR=$TMPDIR LANG=en_US.UTF-8 \
   PATH=/usr/bin:/bin:/usr/sbin:/sbin open &lt;bundle&gt; --args --runtime ~/.local/share/keepline-workbench</pre>
 <p><b>编手机包并安装</b></p>
 <pre>cd mobile &amp;&amp; bun install --frozen-lockfile
 CI=1 bunx expo prebuild -p android --no-install
-# android/local.properties 写 sdk.dir；gradle.properties 末尾加 Clash 7897 代理
+# 在 android/local.properties 里设置 sdk.dir
 cd android
 ./gradlew :app:createBundleReleaseJsAndAssets --rerun
 ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
@@ -170,7 +170,6 @@ cd android
   <li><a href="design.html">design.html</a>：设计稿</li>
   <li><a href="markdown.md">markdown.md</a>：Markdown 选型</li>
   <li><a href="../relay/self-host.md">relay/self-host.md</a>：自建中继</li>
-  <li>官方中继的部署配置在私有目录 <code>~/Desktop/code/AI/tools/mooring-deploy</code>，不在这个仓库</li>
 </ul>
 </main>
 </body>

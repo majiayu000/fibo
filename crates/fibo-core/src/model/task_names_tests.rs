@@ -144,14 +144,14 @@ fn conversations_of_one_task_are_called_by_their_own_names() {
         on_task("d", Agent::Codex, "u"),
     ]);
     said(&mut w, "a", "审视项目进展与当前目标", "你帮我看看这个库");
-    said(&mut w, "b", "SkyFable 计费剩余工作", "帮我继续");
-    said(&mut w, "c", "", "你帮我看看 我的 lark 聊天记录");
+    said(&mut w, "b", "示例服务计费剩余工作", "帮我继续");
+    said(&mut w, "c", "", "你帮我看看 我的团队聊天记录");
     assert_eq!(
         titles(&w),
         [
             "审视项目进展与当前目标",
-            "SkyFable 计费剩余工作",
-            "我的 lark 聊天记录",
+            "示例服务计费剩余工作",
+            "我的团队聊天记录",
             // Nothing said yet: the task's title, alone of its kind.
             "agent纵览"
         ]

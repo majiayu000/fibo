@@ -8,9 +8,9 @@ decision-makers: majiayu000
 
 ## Context
 
-官方中继准备对外开放，用户可能在国内，也可能在国外。用户：「我可能会找一个国内的节点，或者找一个国外的节点……就是双节点，然后可能会根据用户的实际的网速来选节点」。现有一台上海节点，11-25 新加一台香港节点。
+官方中继准备对外开放，用户可能在国内，也可能在国外。用户：「我可能会找一个国内的节点，或者找一个国外的节点……就是双节点，然后可能会根据用户的实际的网速来选节点」。部署包含主中继和备用中继。
 
-中继只在内存里把同一个路由码的电脑和手机接起来，中继之间互不知道。所以只让手机自己测速选节点是不行的：电脑在上海节点、手机选了香港节点，就碰不上。
+中继只在内存里把同一个路由码的电脑和手机接起来，中继之间互不知道。所以只让手机自己测速选节点是不行的：电脑在主中继、手机选了备用中继，就碰不上。
 
 ## Decision
 
@@ -29,7 +29,7 @@ decision-makers: majiayu000
   - 旧的 `remote-relay.json` 没有 `also`，读出来是空列表，和现在一样只挂一台。
   - 旧版本程序读到带 `also` 的文件时不认识这个字段（serde 不拒绝未知字段），也只挂主中继。
   - 主中继的地址一直不变，所以已经配对的手机在学到第二台之前照常能用。
-- 中继地址不进公开仓库（[2026-11-08](2026-11-08-scrub-relay-address.md)）：本文件和提交里只写 `<国内中继>`、`<香港中继>`。
+- 中继地址不进公开仓库（[2026-11-08](2026-11-08-scrub-relay-address.md)）：本文件和提交里只写 `<主中继>`、`<备用中继>`。
 
 ## Implementation Plan
 
@@ -38,7 +38,7 @@ decision-makers: majiayu000
 - `crates/fibo-host/src/relay.rs`、`relay/live.rs`：每台中继一条 `stay_connected`，`Live::scoped`。
 - `crates/fibo-host/src/remote.rs`：`hello` 带 `relays`，从 `remote_config` 读（只有一个来源）。
 - `mobile/src/remote/client.ts`：`Remote.connectAny`；`hub.ts` 的 `dial` 改用它，`hello.relays` 有新的就存下来。
-- 命令行：`fibo remote --enable --relay <国内中继> --relay-key <密钥> --also <香港中继> --also-key <密钥>`。设置页的「备用中继」「备用中继的密钥」做同样的事（11-28 补上；用户：「我们尽量都能用配置来调整……用户哪会用命令行呀？」）。
+- 命令行：`fibo remote --enable --relay <主中继> --relay-key <密钥> --also <备用中继> --also-key <密钥>`。设置页的「备用中继」「备用中继的密钥」做同样的事（11-28 补上；用户：「我们尽量都能用配置来调整……用户哪会用命令行呀？」）。
 
 ## Verification
 
@@ -48,7 +48,7 @@ cargo test -p fibo-host relay
 cd mobile && bun test src/remote
 ```
 
-实测：电脑挂两台，手机拨号时各种情况都要连得上——两台都通、关掉国内那台、关掉香港那台。看 `fibo remote --status` 里两台的状态，以及手机连上的是哪一台。
+实测：电脑挂两台，手机拨号时各种情况都要连得上——两台都通、关掉主中继、关掉备用中继。看 `fibo remote --status` 里两台的状态，以及手机连上的是哪一台。
 
 ## Alternatives
 

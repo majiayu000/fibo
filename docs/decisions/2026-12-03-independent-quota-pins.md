@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-03
-decision-makers: lifcc
+decision-makers: majiayu000
 ---
 
 # 额度状态栏按服务商独立固定

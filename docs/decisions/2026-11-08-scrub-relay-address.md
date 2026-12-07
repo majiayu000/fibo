@@ -8,32 +8,29 @@ decision-makers: majiayu000
 
 ## Context
 
-仓库是公开的。`d32157e`（11-06，docs(phone) 进度页）把官方中继的公网 IP 写进了 `docs/phone-app/progress.html`。用户：「中继服务器的地址，你帮我清洗掉吧，这个很难受啊，不能把这个遗漏了。」在「重写历史」和「给服务器换公网 IP」之间，用户选了重写历史。
+仓库是公开的。11-06 的手机进度页写入了官方中继的公网 IP。当时选择通过重写历史移除地址。
 
 ## Decision
 
 - 当前文件里的地址由 #226 换成说明和 `<中继地址>` 占位。
-- 2026-11-08 用 `git filter-repo --replace-text` 只重写 `d32157e` 及其后代（204 个提交、77 个分支），其他提交的 SHA 和 GitHub 签名不变；临时关掉规则集 `main requires CI`，带租约原子强推，推完恢复。
-- CI 的 `Workbench Rust checks` 第一步拒绝仍以 `d32157e` 为祖先的提交，防止旧分支把旧历史合回来。
+- 2026-11-08 用 `git filter-repo --replace-text` 重写了引入地址的提交及其后代。推送完成后恢复了 `main requires CI` 规则集。
+- CI 的 `Workbench Rust checks` 检查待合入提交的祖先，防止旧分支把旧历史合回来。
 
 不做：把地址换成 `relay.example.com`（读的人会当成真地址）；在仓库里写地址本身来做检查。
 
 ## Consequences
 
 - 11-08 之前开的本地分支和 worktree 都建在旧历史上。直接 `git rebase origin/main` 会把两百个旧提交重放一遍，要用 `git rebase --onto origin/main <旧 main 上的分叉点> <分支>`。
-- `refs/pull/*`（PR #142 起）和已有的 clone、fork 仍留着旧提交，要靠 GitHub Support 的「删除敏感数据」申请清理。清理后 compare 接口对 `d32157e` 返回 404，CI 检查自动放行。
-- 本机分支 `feat/ios-acceptance`（`969eb60`）也写了这个地址，从没推过；推之前要先改掉。
+- GitHub 的旧 PR 引用和缓存需要由 GitHub Support 处理。已有的 clone 和 fork 可能仍留有副本。
+- 推送基于旧历史的本机分支前，检查它的独立提交是否也包含地址。
 
 ## Verification
 
-```sh
-git log --remotes=origin -S'<地址>' --oneline   # 应为空
-gh api repos/majiayu000/mooring/compare/d32157efe3f5acda9f5ede4b3a6c8b0df1753201...main --jq .status   # diverged 或 404
-```
+检查公开分支和标签的可达历史。另以匿名方式确认 GitHub 是否仍能返回清理前的文件。
 
 ## Alternatives
 
-- 给腾讯云服务器换公网 IP：最治本，泄露的旧地址失效；要重签证书、手机重配对。用户这次没选，仍可补做。
+- 轮换公网地址可让旧入口失效，需要更新证书并迁移手机配对。当时未采用。
 
 ## More Information
 
@@ -46,4 +43,9 @@ gh api repos/majiayu000/mooring/compare/d32157efe3f5acda9f5ede4b3a6c8b0df1753201
 - 公开样例使用匿名用户名和演示路径。删除未再使用的官网抽屉截图及包含真实终端对话的设计参考截图，设计页保留合成示例。推广截图的运行目录移到不含个人用户名的临时路径；截图输出目录仍由调用者指定。
 - 不因测试 token、公开签名 key 或密码学测试向量而轮换生产凭证；本轮未确认真实凭证泄露。
 
-后续验收：清除申请获处理后，重新匿名读取旧文件及旧提交；只有确认不可再读取，才能把历史公开副本标为已清除。已传播的 clone 不在仓库维护者可撤回范围。
+后续验收：清除申请获处理后，重新匿名读取旧文件及旧提交；只有确认不可再读取，才能把 GitHub 上的旧副本标为已清除。已传播的 clone 不在仓库维护者可撤回范围。
+
+## 2026-12-07 公开材料复核
+
+- 测试夹具使用合成项目名、地址和本机路径，保留触发回归的输入结构。预编译 WASM 在编译时映射工作区和依赖路径。
+- 匿名核对时，清理前的原始文件和已删的真实截图仍可下载。旧对象的清除继续按上面的方式验收。

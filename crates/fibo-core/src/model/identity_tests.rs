@@ -109,7 +109,7 @@ fn an_exited_terminal_does_not_keep_its_conversation_from_a_resume() {
         cwd: "/tmp".into(),
         transcript: "/log".into(),
         binding: None,
-        name: "检查 Skyfable dev 聊天报错".into(),
+        name: "检查测试环境聊天报错".into(),
     };
     // As left behind: current, on a terminal that is no longer running.
     w.agent_sessions.push(session.clone());
@@ -127,7 +127,7 @@ fn an_exited_terminal_does_not_keep_its_conversation_from_a_resume() {
     assert!(s.current);
     // Still the same conversation: its id, todo and name come along.
     assert_eq!((s.id.as_str(), s.task.as_deref()), ("a", Some("todo")));
-    assert_eq!(s.name, "检查 Skyfable dev 聊天报错");
+    assert_eq!(s.name, "检查测试环境聊天报错");
 }
 #[test]
 fn a_session_is_listed_in_the_space_whose_tab_holds_it() {
