@@ -130,19 +130,19 @@ fn topic_drops_shared_lead_in() {
         "github.com/codex#425 讲了什么"
     );
     assert_eq!(
-        topic("这里为什么报错了啊https://ultrastudio.dev/app/jobs/42"),
-        "这里为什么报错了啊 ultrastudio.dev/jobs#42"
+        topic("这里为什么报错了啊https://dashboard.example/app/jobs/42"),
+        "这里为什么报错了啊 dashboard.example/jobs#42"
     );
     assert_eq!(
-        topic("跳至主要内容\n⌘J 京东AI数字员工\n这是什么"),
-        "⌘J 京东AI数字员工 这是什么"
+        topic("跳至主要内容\n⌘J 示例工作台\n这是什么"),
+        "⌘J 示例工作台 这是什么"
     );
     assert_eq!(
-        topic("0502c5f0b2a2480592451db00c9d4a86     480p\n帮我用dms排查一下"),
-        "用dms排查一下"
+        topic("0123456789abcdef0123456789abcdef     480p\n帮我用诊断工具排查一下"),
+        "用诊断工具排查一下"
     );
     assert_eq!(
-        topic("PR │ dsh-desk │ 106\n这些 PR 还开着吗"),
+        topic("PR │ demo-repo │ 106\n这些 PR 还开着吗"),
         "这些 PR 还开着吗"
     );
     assert_eq!(topic("🔥 线上 502 了快看看"), "🔥 线上 502 了快看看");

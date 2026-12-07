@@ -44,8 +44,8 @@ fn split(w: &mut Workspace, terminal: &str) {
     .unwrap();
 }
 
-/// The reported case of 11-18: conversations about a skyfable issue and a gateway error,
-/// split into the 「搜索工具」 tab, were counted as that to-do's and named by it.
+/// Conversations about a test-environment issue and a gateway error, split into the
+/// 「搜索工具」 tab, were counted as that to-do's and named by it.
 #[test]
 fn a_split_takes_the_tabs_todo_only_when_started_for_it() {
     let mut w = Workspace::default();

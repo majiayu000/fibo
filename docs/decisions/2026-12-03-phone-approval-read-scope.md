@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-03
-decision-makers: lifcc
+decision-makers: majiayu000
 ---
 
 # 手机按卡片所属对话和轮次读取审批详情
