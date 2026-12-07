@@ -123,7 +123,7 @@ impl Workbench {
         (base_branch != branch).then(|| {
             div()
                 .flex_shrink_0()
-                .max_w(px(108.))
+                .max_w(px(T::SIDEBAR_BRANCH_WIDTH))
                 .truncate()
                 .font_family(T::mono(cx).family)
                 .text_size(px(T::CHIP_SIZE))
