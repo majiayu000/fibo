@@ -6,7 +6,74 @@ use super::*;
 #[cfg(feature = "visual-test")]
 use fibo_core::turn_diff::{FileSummary, TurnChanges, TurnFile};
 
+pub(in crate::workbench) struct ReviewChanges {
+    session: String,
+    key: (u64, u64),
+    view: Entity<ChangesPanel>,
+}
+
 impl Workbench {
+    pub(in crate::workbench) fn open_review_changes(
+        &mut self,
+        session: &AgentSession,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.overview.cleanup_review
+            || self.overview.cleanup.get(self.overview.cleanup_index) != Some(&session.id)
+        {
+            return;
+        }
+        let key = self.changes_key(session);
+        let session = session.id.clone();
+        let workbench = cx.entity().downgrade();
+        let asked = self.store.send(Request::TurnChanges {
+            session: session.clone(),
+        });
+        let view = cx.new(|cx| {
+            let mut panel = ChangesPanel::new(workbench, String::new(), session.clone(), None, cx);
+            panel.read(asked, cx);
+            panel
+        });
+        window.focus(&view.read(cx).focus.clone(), cx);
+        self.overview.review_changes = Some(ReviewChanges { session, key, view });
+        cx.notify();
+    }
+
+    pub(in crate::workbench) fn review_changes_view(&self) -> Option<Entity<ChangesPanel>> {
+        let review = self.overview.review_changes.as_ref()?;
+        let current = self.overview.cleanup.get(self.overview.cleanup_index)?;
+        let key = self
+            .workspace
+            .content
+            .get(current)
+            .map_or((0, 0), |c| c.turn_key());
+        (self.overview.cleanup_review && *current == review.session && key == review.key)
+            .then(|| review.view.clone())
+    }
+
+    /// Keep the file filter's focus if a workspace update wants to focus the review page.
+    pub(in crate::workbench) fn focus_review_changes(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(view) = self.review_changes_view() else {
+            return false;
+        };
+        let focus = view.read(cx).focus.clone();
+        if !focus.contains_focused(window, cx) {
+            window.focus(&focus, cx);
+        }
+        true
+    }
+
+    pub(in crate::workbench) fn close_review_changes(&mut self, cx: &mut Context<Self>) {
+        self.overview.review_changes = None;
+        self.nav.pending_focus = true;
+        cx.notify();
+    }
+
     /// What identifies the turn on `session`: a new prompt or a further edit makes it another.
     fn changes_key(&self, session: &AgentSession) -> (u64, u64) {
         (self.workspace.content.get(&session.id)).map_or((0, 0), |c| c.turn_key())
@@ -71,7 +138,7 @@ impl Workbench {
                 session: session.clone(),
             });
             cx.new(|cx| {
-                let mut panel = ChangesPanel::new(workbench, terminal, session, pane, cx);
+                let mut panel = ChangesPanel::new(workbench, terminal, session, Some(pane), cx);
                 panel.read(asked, cx);
                 panel
             })
@@ -163,6 +230,26 @@ pub struct ChangesProbe {
 
 #[cfg(feature = "visual-test")]
 impl Workbench {
+    pub fn visual_review_change_focus(&self, window: &Window, cx: &gpui::App) -> (bool, bool) {
+        let Some(view) = self.review_changes_view() else {
+            return (false, false);
+        };
+        let panel = view.read(cx);
+        (
+            panel.focus.is_focused(window),
+            panel
+                .filter
+                .as_ref()
+                .is_some_and(|field| field.focus_handle(cx).is_focused(window)),
+        )
+    }
+
+    pub fn visual_review_change_files(&self, cx: &gpui::App) -> Option<Vec<String>> {
+        let view = self.review_changes_view()?;
+        let changes = view.read(cx).changes()?;
+        Some(changes.files.iter().map(|file| file.path.clone()).collect())
+    }
+
     pub fn visual_changes(&self, terminal: &str, window: &Window, cx: &gpui::App) -> ChangesProbe {
         let slot = self.layout.changes.get(terminal);
         let panel = slot.map(|s| s.view.read(cx));
@@ -205,7 +292,8 @@ impl Workbench {
         let workbench = cx.entity().downgrade();
         let terminal = terminal.to_owned();
         let view = cx.new(|cx| {
-            let mut panel = ChangesPanel::new(workbench, terminal.clone(), String::new(), pane, cx);
+            let mut panel =
+                ChangesPanel::new(workbench, terminal.clone(), String::new(), Some(pane), cx);
             // Already known, so choosing it asks the host for nothing.
             let rows = super::changes_rows::rows_of(&first);
             panel.details.insert(

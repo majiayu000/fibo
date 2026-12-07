@@ -529,6 +529,7 @@ impl Workbench {
                 cleanup_results: HashMap::new(),
                 cleanup_review: false,
                 review_output: None,
+                review_changes: None,
                 #[cfg(feature = "visual-test")]
                 review_output_points: [None; 5],
                 review_rest: Vec::new(),

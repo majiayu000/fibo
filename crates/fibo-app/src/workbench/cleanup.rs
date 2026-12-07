@@ -28,6 +28,7 @@ impl Step {
 enum QueueAction {
     Complete,
     Continue,
+    InspectChanges,
     Defer,
     Abandon,
 }
@@ -37,6 +38,7 @@ impl QueueAction {
         Some(match key {
             "enter" => Self::Complete,
             "c" => Self::Continue,
+            "d" => Self::InspectChanges,
             "l" => Self::Defer,
             "backspace" => Self::Abandon,
             _ => return None,
@@ -75,7 +77,12 @@ impl Workbench {
         let Some(action) = QueueAction::of_key(key) else {
             return false;
         };
-        if self.review_blocked(&s).is_some() && action != QueueAction::Continue {
+        if action == QueueAction::InspectChanges && !self.overview.cleanup_review {
+            return false;
+        }
+        if self.review_blocked(&s).is_some()
+            && !matches!(action, QueueAction::Continue | QueueAction::InspectChanges)
+        {
             return true;
         }
         self.queue_action(action, &s, window, cx);
@@ -103,6 +110,7 @@ impl Workbench {
                 self.leave_for_one();
                 self.open_session(s, window, cx);
             }
+            QueueAction::InspectChanges => self.open_review_changes(s, window, cx),
             QueueAction::Defer => {
                 self.overview.here = Some(s.id.clone());
                 self.show_form(FormKind::Defer, window, cx);
@@ -138,6 +146,9 @@ impl Workbench {
         }
     }
     pub(super) fn cleanup_view(&self, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
+        if let Some(changes) = self.review_changes_view() {
+            return div().id("review-changes").size_full().child(changes);
+        }
         if let Some(output) = self.review_output_view(cx) {
             return output;
         }
@@ -414,6 +425,16 @@ impl Workbench {
                     )));
             }
             if self.overview.cleanup_review {
+                actions = actions.child(super::review_output::review_target(
+                    "changes",
+                    0,
+                    cx,
+                    quiet(act(
+                        "review-changes-open",
+                        t!("看改动 D"),
+                        QueueAction::InspectChanges,
+                    )),
+                ));
                 let parent = s.id.clone();
                 actions = actions.child(super::review_output::review_target(
                     "branch",
@@ -509,6 +530,7 @@ mod tests {
     fn each_key_does_what_its_button_does() {
         // C goes through the same 继续 as the button, which keeps 逐个验收's place (#514).
         assert_eq!(QueueAction::of_key("c"), Some(QueueAction::Continue));
+        assert_eq!(QueueAction::of_key("d"), Some(QueueAction::InspectChanges));
         assert_eq!(QueueAction::of_key("enter"), Some(QueueAction::Complete));
         assert_eq!(QueueAction::of_key("l"), Some(QueueAction::Defer));
         assert_eq!(QueueAction::of_key("backspace"), Some(QueueAction::Abandon));

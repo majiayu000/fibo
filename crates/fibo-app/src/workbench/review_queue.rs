@@ -29,6 +29,7 @@ impl Workbench {
     pub(super) fn leave_for_one(&mut self) {
         let o = &mut self.overview;
         o.review_output = None;
+        o.review_changes = None;
         leave_queue(
             &mut o.cleanup,
             o.cleanup_index,
@@ -110,6 +111,11 @@ impl Workbench {
             "start" => self.start_review(now(), cx),
             "skip" => self.skip_cleanup(),
             "query" => self.set_query(title, cx),
+            "workspace-update" => {
+                let mut updated = self.workspace.clone();
+                updated.revision += 1;
+                self.apply_workspace(updated, cx);
+            }
             "defersave" => {
                 if let Some(form) = &self.tasks.form {
                     form.fields[0].update(cx, |f, _| f.set_text(not_ui!("等周一再看")));
@@ -151,7 +157,7 @@ impl Workbench {
         };
         let sessions: Vec<String> = (self.workspace.agent_sessions.iter()).map(row).collect();
         format!(
-            "overview={} queue={} index={} review={} rest={} current={:?} here={:?} blocked={:?} defer_form={} button={} sessions={sessions:?}",
+            "overview={} queue={} index={} review={} rest={} current={:?} here={:?} blocked={:?} defer_form={} review_changes={} button={} sessions={sessions:?}",
             self.nav.overview,
             self.overview.cleanup.len(),
             self.overview.cleanup_index,
@@ -163,6 +169,7 @@ impl Workbench {
                 .and_then(|s| self.review_blocked(s))
                 .map(Status::key),
             self.tasks.form.is_some(),
+            self.review_changes_view().is_some(),
             needs.iter().any(|s| self.session_reviewable(s)),
         )
     }

@@ -89,6 +89,7 @@
 "新文件" = "New file"
 "编辑 {edits} 次，这里是合并后的结果" = "Edited {edits} {edits|time|times}; this is the combined result"
 "看改动" = "Changes"
+"看改动 D" = "Changes D"
 "打开文件" = "Open file"
 "再试一次" = "Try again"
 "正在读取…" = "Reading…"
