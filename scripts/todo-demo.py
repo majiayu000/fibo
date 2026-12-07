@@ -81,7 +81,8 @@ if cmd == 'start':
         (tools / name).write_text(AGENT % (str(root), str(home))); (tools / name).chmod(0o755)
     (tools / 'fibo').symlink_to(bindir / 'fibo')
     now = int(time.time())
-    branch_walk = os.environ.get('MOORING_REVIEW_QUEUE_EVIDENCE') == 'branch'
+    walk = os.environ.get('MOORING_REVIEW_QUEUE_EVIDENCE')
+    branch_walk = walk == 'branch'
     if branch_walk:
         SESSIONS[7] = ('回归分支', 1, 120, 'done')
         SESSIONS[10] = ('回归分支', 1, 240, 'stop')
@@ -93,7 +94,15 @@ if cmd == 'start':
                (at - 600, 'event_msg', {'type': 'task_started', 'turn_id': cid + '-t'})]
         if state == 'ask': rec.append((at, 'event_msg', {'type': 'request_user_input', 'message': '要不要继续？', 'questions': [{'question': '要不要继续？', 'options': [{'label': '继续'}, {'label': '停'}]}]}))
         elif state == 'done':
-            if n == 9 and os.environ.get('MOORING_REVIEW_QUEUE_EVIDENCE') == 'output':
+            if n == 9 and walk == 'changes':
+                path = project / 'review-example.txt'
+                path.write_text('after review\n')
+                rec.append((at-4, 'event_msg', {'type': 'item_completed', 'item': {
+                    'type': 'FileChange', 'status': 'completed', 'changes': {
+                        str(path): {'type': 'update', 'unified_diff': '@@ -1,1 +1,1 @@\n-before review\n+after review\n'},
+                    },
+                }}))
+            if n == 9 and walk == 'output':
                 rec.extend([
                     (at-4, 'response_item', {'type':'function_call', 'call_id':'test', 'name':'functions.exec_command', 'arguments':'{"cmd":"cargo test --lib shortcuts"}'}),
                     (at-3, 'response_item', {'type':'function_call_output', 'call_id':'test', 'output':'review-source-marker: expected Escape focus\nProcess exited with code 101\ntest result: FAILED. 2 passed; 1 failed'}),

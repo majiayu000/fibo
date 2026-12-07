@@ -14,6 +14,7 @@ pub(in crate::workbench) enum CloseTarget {
     Menu,
     Peek,
     Form,
+    ReviewChanges,
     Overview,
     TaskDetail,
     Pane,
@@ -29,6 +30,7 @@ pub(in crate::workbench) struct Over {
     pub menu: bool,
     pub peek: bool,
     pub form: bool,
+    pub review_changes: bool,
     pub overview: bool,
     pub task_detail: bool,
 }
@@ -44,6 +46,7 @@ pub(in crate::workbench) fn close_target(over: &Over) -> CloseTarget {
         (over.menu, CloseTarget::Menu),
         (over.peek, CloseTarget::Peek),
         (over.form, CloseTarget::Form),
+        (over.review_changes, CloseTarget::ReviewChanges),
         (over.overview, CloseTarget::Overview),
         (over.task_detail, CloseTarget::TaskDetail),
     ]
@@ -62,6 +65,7 @@ impl Workbench {
             menu: self.menu_open(),
             peek: self.peek.is_some(),
             form: self.tasks.form.is_some(),
+            review_changes: self.review_changes_view().is_some(),
             overview: self.overview_active(),
             task_detail: self.open_task_detail().is_some(),
         }
@@ -79,6 +83,7 @@ impl Workbench {
                 self.close_form();
                 self.nav.pending_focus = true;
             }
+            CloseTarget::ReviewChanges => self.close_review_changes(cx),
             CloseTarget::Overview => self.leave_overview(cx),
             CloseTarget::TaskDetail => {
                 self.nav.task_detail = None;
@@ -105,6 +110,15 @@ mod tests {
         assert_eq!(only(|o| o.search = true), CloseTarget::Search);
         assert_eq!(only(|o| o.form = true), CloseTarget::Form);
         assert_eq!(only(|o| o.overview = true), CloseTarget::Overview);
+        let changes_over_review = Over {
+            review_changes: true,
+            overview: true,
+            ..Over::default()
+        };
+        assert_eq!(
+            close_target(&changes_over_review),
+            CloseTarget::ReviewChanges
+        );
         assert_eq!(only(|o| o.task_detail = true), CloseTarget::TaskDetail);
         assert_eq!(only(|o| o.settings = true), CloseTarget::Settings);
         assert_eq!(only(|o| o.diagnostics = true), CloseTarget::Diagnostics);
@@ -120,6 +134,7 @@ mod tests {
             menu: true,
             peek: true,
             form: true,
+            review_changes: true,
             overview: true,
             task_detail: true,
         };

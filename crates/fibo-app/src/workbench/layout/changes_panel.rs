@@ -61,7 +61,7 @@ pub(in crate::workbench) struct ChangesPanel {
     pub(super) workbench: gpui::WeakEntity<Workbench>,
     pub(super) terminal: String,
     pub(super) session: String,
-    pub(super) pane: Entity<Pane>,
+    pub(super) pane: Option<Entity<Pane>>,
     pub(super) focus: gpui::FocusHandle,
     pub(super) load: Load,
     /// An index into the files, whatever the filter hides.
@@ -83,7 +83,7 @@ impl ChangesPanel {
         workbench: gpui::WeakEntity<Workbench>,
         terminal: String,
         session: String,
-        pane: Entity<Pane>,
+        pane: Option<Entity<Pane>>,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
@@ -303,8 +303,15 @@ impl ChangesPanel {
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let terminal = self.terminal.clone();
+        let in_pane = self.pane.is_some();
         self.workbench
-            .update(cx, |w, cx| w.close_changes(&terminal, window, cx))
+            .update(cx, |w, cx| {
+                if in_pane {
+                    w.close_changes(&terminal, window, cx);
+                } else {
+                    w.close_review_changes(cx);
+                }
+            })
             .ok();
     }
 
@@ -325,8 +332,9 @@ impl ChangesPanel {
             whole: true,
             cwd: None,
         };
-        self.pane
-            .update(cx, |pane, cx| pane.open_target(&target, false, cx));
+        if let Some(pane) = &self.pane {
+            pane.update(cx, |pane, cx| pane.open_target(&target, false, cx));
+        }
     }
 
     /// While typing in the filter the arrows and Tab still choose among what it leaves, and
@@ -413,9 +421,10 @@ impl ChangesPanel {
             // Never sends: the terminal is what sends, and it does not have the keyboard.
             "enter" | "backspace" | "delete" | "left" | "right" | "home" | "end" => {}
             _ => {
-                let pane = self.pane.read(cx).focus_handle(cx);
-                window.focus(&pane, cx);
-                return;
+                if let Some(pane) = &self.pane {
+                    window.focus(&pane.read(cx).focus_handle(cx), cx);
+                    return;
+                }
             }
         }
         cx.stop_propagation();
@@ -459,7 +468,10 @@ impl ChangesPanel {
                         .truncate()
                         .font(T::mono(cx))
                         .text_color(T::color(T::muted()))
-                        .child(super::super::home_relative(&self.pane.read(cx).host(), dir)),
+                        .child(self.pane.as_ref().map_or_else(
+                            || dir.to_owned(),
+                            |pane| super::super::home_relative(&pane.read(cx).host(), dir),
+                        )),
                 )
                 .child(line_counts((file.added, file.removed)))
                 .children(note.map(|n| {
@@ -479,7 +491,11 @@ impl ChangesPanel {
         row.child(div().flex_1())
             // Files on an attached machine do not open here (`Pane::open_target`).
             .when(
-                summary.is_some() && !self.pane.read(cx).host().attached(),
+                summary.is_some()
+                    && self
+                        .pane
+                        .as_ref()
+                        .is_some_and(|p| !p.read(cx).host().attached()),
                 |d| {
                     d.child(
                         button("changes-open-file", t!("打开文件"))
@@ -681,7 +697,7 @@ impl Render for ChangesPanel {
             .border_y(px(T::BORDER_WIDTH))
             .border_color(T::color(T::control()))
             // Text typed while it has the keyboard is the terminal's.
-            .child(
+            .children(pane.map(|pane| {
                 gpui::canvas(
                     |_, _, _| (),
                     move |bounds, _, window, cx| {
@@ -693,8 +709,8 @@ impl Render for ChangesPanel {
                     },
                 )
                 .absolute()
-                .size_full(),
-            )
+                .size_full()
+            }))
             .child(self.title(summary, cx))
             .children(warn)
             .children(cut)

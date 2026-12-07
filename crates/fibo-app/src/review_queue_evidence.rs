@@ -128,6 +128,45 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
                 state!("")
             }}
         }
+        if walk == "changes" {
+            let files = |cx: &mut gpui::AsyncApp| {
+                handle.update(cx, |v, _, c| v.visual_review_change_files(c)).unwrap()
+            };
+            let same_card = |state: &str| {
+                state.contains("queue=6") && state.contains("index=0") && state.contains(&format!("current=Some({first:?})"))
+            };
+            let opened = review_click!(0);
+            let actual = files(cx).unwrap_or_default();
+            check!("the card button reads this turn's recorded file without leaving the queue",
+                same_card(&opened) && actual.len() == 1 && actual[0].ends_with("/review-example.txt"),
+                format!("{opened}; files={actual:?}"));
+            shot!("2a-changes");
+            let blocked = key!("enter");
+            check!("Enter in the diff cannot complete the current card",
+                same_card(&blocked) && blocked.contains("review_changes=true"), blocked);
+            let closed = key!("escape");
+            check!("escape returns to the same review card",
+                same_card(&closed) && closed.contains("review_changes=false"), closed);
+
+            let opened = key!("d");
+            check!("D opens the same diff", same_card(&opened) && opened.contains("review_changes=true"), opened);
+            let closed = key!("cmd-w");
+            check!("command-W closes the diff before the review queue",
+                same_card(&closed) && closed.contains("review_changes=false"), closed);
+
+            let next = state!("skip");
+            let empty = key!("d");
+            let actual = files(cx);
+            check!("a different card with no changes displays the empty diff",
+                next.contains("index=1") && empty.contains("review_changes=true") && actual == Some(Vec::new()),
+                format!("{empty}; files={actual:?}"));
+            shot!("2b-empty-changes");
+            let closed = key!("escape");
+            check!("empty diff also returns to its card", closed.contains("index=1") && closed.contains("review_changes=false"), closed);
+            eprintln!("review-changes evidence: {fails} failures");
+            cx.update(|a| a.quit());
+            return;
+        }
         if walk == "branch" {
             let branches = |cx: &mut gpui::AsyncApp| handle.update(cx, |v, _, _| v.visual_review_branches()).unwrap();
             review_click!(0);

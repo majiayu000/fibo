@@ -15,6 +15,7 @@ mod changes_rows;
 mod changes_slots;
 #[cfg(feature = "visual-test")]
 pub use changes_slots::ChangesProbe;
+pub(super) use changes_slots::ReviewChanges;
 mod confirm_close;
 mod menu;
 mod pane_view;
