@@ -13,6 +13,7 @@ mod command_marks;
 pub mod devices;
 mod diagnostics;
 pub mod folders;
+pub mod git_changes;
 mod host;
 pub mod log_index;
 mod official;

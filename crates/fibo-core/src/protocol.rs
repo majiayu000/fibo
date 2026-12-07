@@ -258,6 +258,8 @@ pub enum Reply {
     TurnChanges(crate::turn_diff::TurnChanges),
     /// `None`: no `gh`, not signed in, not on GitHub, offline or no pull request.
     PrStatus(Option<crate::pr_status::PrStatus>),
+    /// `None` when the terminal's folder is outside a Git worktree.
+    GitChanges(Option<fibo_remote::protocol::Diff>),
     TurnFile(crate::turn_diff::TurnFile),
     /// A terminal size in cells: what a split's new pane starts at (`SplitRoom`).
     Size {

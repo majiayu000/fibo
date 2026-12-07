@@ -291,6 +291,11 @@ pub enum Request {
     PrStatus {
         session: String,
     },
+    /// The net Git worktree changes in the given terminal's current folder:
+    /// [`Reply::GitChanges`].
+    GitChanges {
+        terminal: String,
+    },
     /// `fibo run`, just before it types its task in: `start`'s first message is the one the
     /// terminal's Agent gets now, kept as `Workspace::agent_starts` the way a `Launch`'s start
     /// is. Not at launch: a run that never hands its task over has started nothing. Ignored
