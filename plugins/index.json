@@ -636,8 +636,8 @@
         },
         {
           "path": "sidebar_status.wasm",
-          "sha256": "9a3037bf73eaab28b0de1da368cb8e6122b727912c7fcfb87db50329150b7645",
-          "size": 87744
+          "sha256": "b814311ac28be8112d60cfa961de6ccd1e16431fec20751c73309f52c438219a",
+          "size": 87688
         }
       ]
     },
