@@ -27,6 +27,8 @@ mod codex_fixture;
 mod codex_rebind;
 #[path = "managed_session/common.rs"]
 mod common;
+#[path = "managed_session/detached_hook.rs"]
+mod detached_hook;
 #[path = "managed_session/events.rs"]
 mod events;
 #[path = "managed_session/handoff.rs"]
