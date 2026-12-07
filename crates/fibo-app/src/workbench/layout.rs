@@ -13,6 +13,7 @@ mod changes_files;
 mod changes_panel;
 mod changes_rows;
 mod changes_slots;
+mod git_changes;
 #[cfg(feature = "visual-test")]
 pub use changes_slots::ChangesProbe;
 pub(super) use changes_slots::ReviewChanges;

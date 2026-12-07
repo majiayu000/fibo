@@ -267,6 +267,7 @@ impl Workbench {
             .when(terminal_style && unread.is_none(), |d| {
                 d.child(self.pane_meta(session, cx))
             })
+            .child(self.git_changes_button(id, cx))
             // Everything else the pane offers is one click away in its menu: 看进度,
             // 放入待办, 标记完成, 待办详情 and 关闭窗格 among the rest.
             .child(

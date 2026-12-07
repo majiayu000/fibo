@@ -232,7 +232,7 @@ impl Workbench {
         }
         let terminal = id.to_owned();
         let accept = s.id.clone();
-        let open = self.changes_shown(id);
+        let open = self.turn_changes_shown(id);
         let toggle = id.to_owned();
         let shown = s.id.clone();
         // 看改动: what this turn did to its files, over the top half of the terminal.
