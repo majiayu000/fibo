@@ -54,6 +54,18 @@ pub(super) fn fixture() -> Workspace {
 }
 
 #[test]
+fn completed_sidebar_card_is_only_for_a_session_without_its_live_terminal() {
+    let w = fixture();
+    let mut session = w.agent_sessions[0].clone();
+    session.current = true;
+    assert!(sidebar_flat::completed_card_needed(&w, &session));
+    session.terminal = Some("t0".into());
+    assert!(!sidebar_flat::completed_card_needed(&w, &session));
+    session.current = false;
+    assert!(sidebar_flat::completed_card_needed(&w, &session));
+}
+
+#[test]
 fn navigation_uses_live_identity_and_path_boundaries() {
     let mut w = fixture();
     let mut s = w.agent_sessions[0].clone();

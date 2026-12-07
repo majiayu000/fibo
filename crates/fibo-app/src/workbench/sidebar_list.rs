@@ -206,6 +206,7 @@ fn bucket_group(b: Bucket) -> Status {
 #[derive(Clone)]
 pub(super) enum SessionAction {
     Open,
+    Continue,
     /// Pins or unpins this terminal.
     Pin(String),
     Rename,

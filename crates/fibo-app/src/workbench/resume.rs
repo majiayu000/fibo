@@ -13,6 +13,21 @@ pub(super) fn reopen_candidate(
         .cloned()
 }
 impl Workbench {
+    /// An explicit 继续对话 also clears the session's ending.
+    pub(super) fn continue_session(
+        &mut self,
+        session: &AgentSession,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_peek(cx);
+        self.open_session(session, window, cx);
+        // Give an interrupted pane's resume launch its slot before queuing the edit.
+        if matches!(session.outcome, Outcome::Completed | Outcome::Abandoned) {
+            self.settle_session(session, Outcome::Open, false, cx);
+        }
+    }
+
     pub(super) fn open_session(
         &mut self,
         session: &AgentSession,

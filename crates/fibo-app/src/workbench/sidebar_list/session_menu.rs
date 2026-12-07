@@ -89,10 +89,14 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         match action {
-            SessionAction::Open => {
+            SessionAction::Open | SessionAction::Continue => {
                 if let Some(s) = self.workspace.agent_sessions.iter().find(|s| s.id == id) {
                     let s = s.clone();
-                    self.open_session(&s, window, cx);
+                    if matches!(action, SessionAction::Continue) {
+                        self.continue_session(&s, window, cx);
+                    } else {
+                        self.open_session(&s, window, cx);
+                    }
                 }
             }
             SessionAction::Pin(terminal) => self.toggle_pin(terminal, cx),
