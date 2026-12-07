@@ -423,10 +423,7 @@ impl Workbench {
             self.search.hide();
         }
         match hit {
-            Hit::NewSession => {
-                self.nav.overview = false;
-                self.launch(false, None, cx);
-            }
+            Hit::NewSession => self.launch(false, None, cx),
             Hit::NextWaiting => self.next_waiting(window, cx),
             Hit::View(id) => self.choose_sidebar_preset(&id, cx),
             Hit::Machine(index) => self.switch_machine_quiet(index, cx),
@@ -461,6 +458,7 @@ impl Workbench {
             Hit::Task(id) => {
                 if let Some(task) = self.workspace.tasks.iter().find(|t| t.id == id) {
                     self.nav.space = task.space.clone();
+                    self.leave_for_one();
                     self.nav.overview = false;
                     self.nav.task_detail = Some(id);
                     self.sync_panes(cx);
