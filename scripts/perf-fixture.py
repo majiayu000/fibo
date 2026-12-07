@@ -8,6 +8,7 @@ fibo-app/visual-test`; BIN_DIR is where those binaries are.
 
   python3 scripts/perf-fixture.py prepare RUN_DIR BIN_DIR [N] [T] [SPIN]  # SPIN terminals print a spinner
   python3 scripts/perf-fixture.py probe RUN_DIR BIN_DIR OUT frames-pane,frames-main,redraw-check
+  python3 scripts/perf-fixture.py coverage RUN_DIR BIN_DIR OUT  # history, log index and pane plugins
   python3 scripts/perf-fixture.py handoff RUN_DIR BIN_DIR OUT   # 7700 sessions, 24 live PTYs
   python3 scripts/perf-fixture.py live RUN_DIR BIN_DIR [SECS]   # the real window on screen, CPU over SECS
   python3 scripts/perf-fixture.py stop RUN_DIR
@@ -299,6 +300,86 @@ def live(root, bindir, secs, sample=None):
         app.wait(timeout=10)
 
 
+def probe(root, bindir, out, plan):
+    home = root / 'home'
+    out.mkdir(parents=True, exist_ok=True)
+    env = {**host_environment(home), 'GPUI_PAUSE_IDLE_DISPLAY_LINK': '1',
+           'MOORING_CPU_PROBE': plan, 'PERF_DROP': os.environ.get('PERF_DROP', '')}
+    for name in ('MOORING_PERF_NO_COUNTER', 'MOORING_NO_CATCH_UP'):
+        if os.environ.get(name):
+            env[name] = '1'
+    # A result from an older run must not stand in for this one.
+    result = out / 'cpu.txt'
+    result.unlink(missing_ok=True)
+    with (out / 'app.log').open('w') as log:
+        run = subprocess.run(
+            [str(bindir / 'fibo-app'), '--runtime', str(root / 'runtime'), '--visual-evidence', str(out)],
+            env=env, stdout=log, stderr=subprocess.STDOUT, timeout=600,
+        )
+    if run.returncode == 0 and result.is_file():
+        return result.read_text()
+    print(f'probe exited {run.returncode}; see {out / "app.log"}')
+    return ''
+
+
+def coverage(root, bindir, out):
+    """Exercise the workloads missing from the default window baseline (#528)."""
+    os.environ.update(OLD='5000', SUB='700', NORUN='1', MOORING_NO_CATCH_UP='1')
+    home = root / 'home'
+    plugin = home / '.config/fibo/plugins/perf-coverage'
+    plugin.mkdir(parents=True)
+    manifests = {
+        'plugin': {'id': 'perf-coverage', 'name': 'Performance coverage',
+                   'provides': ['hooks', 'decorations'], 'network': False},
+        'hooks': {'hooks': [{'id': 'record', 'on': ['command_done'],
+                             'command': '(cat; echo) >> "$HOME/perf-coverage-hooks.jsonl"'}]},
+        'decorations': {'decorations': [{'id': 'marker', 'place': 'title', 'when': 'shell',
+                                         'refresh_s': 3, 'command': 'cat "$HOME/perf-coverage-title"'}]},
+    }
+    for name, content in manifests.items():
+        (plugin / f'{name}.json').write_text(json.dumps({'api': 1, **content}))
+    (home / 'perf-coverage-title').write_text('Perf coverage ready\n')
+    out.mkdir(parents=True, exist_ok=True)
+    host = prepare(root, bindir, N=2000, T=24)
+    try:
+        sessions = rpc(root, 'Workspace')['Workspace']['agent_sessions']
+        ids = sorted(s['id'] for s in sessions
+                     if s.get('terminal') is None and s['outcome'] == 'Open')[:100]
+        assert len(ids) == 100, f'expected 100 open sessions, found {len(ids)}'
+        for outcome in ('Completed', 'Open', 'Completed'):
+            for sid in ids:
+                edit(root, {'SetOutcome': {'id': sid, 'outcome': outcome, 'seen': None}})
+        started = time.monotonic()
+        refreshed = rpc(root, 'RefreshAgents')['Workspace']
+        elapsed = (time.monotonic() - started) * 1000
+        with sqlite3.connect(root / 'runtime/workbench.sqlite') as db:
+            logs = db.execute('SELECT count(*) FROM log_files').fetchone()[0]
+            history = db.execute('SELECT count(*) FROM outcome_history').fetchone()[0]
+        assert logs == 7700, f'expected 7700 indexed logs, found {logs}'
+        assert history == len(refreshed['outcome_history']) == 300, (history, 'outcome history')
+        assert {s['id'] for s in refreshed['agent_sessions'] if s['outcome'] == 'Completed'} == set(ids)
+        host_evidence = (f'RefreshAgents: {logs} indexed logs, {len(refreshed["agent_sessions"])} sent sessions, '
+                         f'{history} outcome changes, {len(ids)} completed sessions, {elapsed:.1f} ms wall\n')
+        (out / 'host.txt').write_text(host_evidence)
+        print(host_evidence, end='', flush=True)
+
+        app_evidence = probe(root, bindir, out, 'coverage-decorations,frames-overview')
+        print(app_evidence, end='')
+        assert 'coverage-decorations:' in app_evidence, f'no decoration evidence, see {out / "app.log"}'
+        assert 'frames-overview:' in app_evidence, f'no board measurement, see {out / "app.log"}'
+        hook_log = home / 'perf-coverage-hooks.jsonl'
+        assert hook_log.is_file(), 'the command_done hook did not run'
+        events = [json.loads(line) for line in hook_log.read_text().splitlines()]
+        assert any(e['event'] == 'command_done' and e['exit_code'] == 0 and e['terminal']
+                   for e in events), events
+        (out / 'hooks.jsonl').write_bytes(hook_log.read_bytes())
+        print(f'command_done hook ran: {len(events)} events')
+    finally:
+        stop(root)
+        host.wait(timeout=10)
+        (out / 'host.log').write_bytes((root / 'host.log').read_bytes())
+
+
 def main():
     signal.signal(signal.SIGTERM, interrupted)
     cmd = sys.argv[1]
@@ -312,17 +393,10 @@ def main():
     if cmd == 'handoff':
         handoff(root, pathlib.Path(sys.argv[3]).resolve(), pathlib.Path(sys.argv[4]).resolve())
         return
-    s = json.loads((root / 'state.json').read_text()); home = pathlib.Path(s['home'])
-    if cmd == 'probe':
-        bindir = pathlib.Path(sys.argv[3]); out = pathlib.Path(sys.argv[4]).resolve(); out.mkdir(parents=True, exist_ok=True)
-        env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': str(home), 'CODEX_HOME': str(home / '.codex'), 'CLAUDE_CONFIG_DIR': str(home / '.claude'), 'LANG': 'en_US.UTF-8', 'GPUI_PAUSE_IDLE_DISPLAY_LINK': '1', 'MOORING_CPU_PROBE': sys.argv[5], 'PERF_DROP': os.environ.get('PERF_DROP', ''), **({'MOORING_PERF_NO_COUNTER': '1'} if os.environ.get('MOORING_PERF_NO_COUNTER') else {}), **({'MOORING_NO_CATCH_UP': '1'} if os.environ.get('MOORING_NO_CATCH_UP') else {})}
-        # CI caches target/, where the gate keeps its output: a result from an older run must
-        # not stand in for this one when the probe dies before writing its own.
-        (out / 'cpu.txt').unlink(missing_ok=True)
-        r = subprocess.run([str(bindir / 'fibo-app'), '--runtime', str(root / 'runtime'), '--visual-evidence', str(out)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
-        (out / 'app.log').write_bytes(r.stdout)
-        ok = r.returncode == 0 and (out / 'cpu.txt').exists()
-        print((out / 'cpu.txt').read_text() if ok else f'probe exited {r.returncode}:\n' + r.stdout.decode()[-3000:])
+    if cmd == 'coverage':
+        coverage(root, pathlib.Path(sys.argv[3]).resolve(), pathlib.Path(sys.argv[4]).resolve())
+    elif cmd == 'probe':
+        print(probe(root, pathlib.Path(sys.argv[3]), pathlib.Path(sys.argv[4]).resolve(), sys.argv[5]))
     elif cmd == 'live':
         secs = int(sys.argv[4]) if len(sys.argv) > 4 else 20
         cpu = live(root, pathlib.Path(sys.argv[3]), secs)

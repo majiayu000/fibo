@@ -38,6 +38,8 @@ use super::*;
 use gpui::WindowHandle;
 #[path = "cpu_probe_evidence/ack.rs"]
 mod ack;
+#[path = "cpu_probe_evidence/decorations.rs"]
+mod decorations;
 #[path = "cpu_probe_evidence/history.rs"]
 mod history;
 #[path = "cpu_probe_evidence/plugins.rs"]
@@ -327,6 +329,8 @@ pub(super) fn start(
                 typing::typing_check(handle, cx)
             } else if name == "history-check" {
                 history::run(handle, &directory, cx).await
+            } else if name == "coverage-decorations" {
+                decorations::run(handle, &pane, &directory, cx).await
             } else if name == "startup" {
                 let (wall, ins) = FIRST_FRAME.get().copied().expect("the first frame was marked");
                 format!(
