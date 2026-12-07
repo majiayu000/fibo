@@ -1,9 +1,11 @@
 //! `diff` runs git, for the full role only, in folders a phone names, whose contents someone
 //! else may have written: no repository's own config may make it run a command. A lesser
 //! role gets names and counts from the conversation's log and git never starts (#125).
+//! The native socket resolves a terminal to its own worktree.
 #[path = "remote_v2/common.rs"]
 mod common;
 use common::*;
+use fibo_core::protocol::{Reply, Request};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -240,4 +242,93 @@ fn a_repository_above_home_is_refused_and_one_inside_it_reads_whole() {
         let d = r.ok(asked);
         assert_eq!(d["files"][0]["path"], "note.txt", "{d}");
     }
+}
+
+#[test]
+fn native_git_changes_follow_the_selected_shell_and_leave_its_worktree_intact() {
+    let h = Host::start();
+    let first = scratch(&h, "first");
+    let second = scratch(&h, "second");
+    let outside = scratch(&h, "outside");
+    git(&first, &["init", "-q", "-b", "first"]);
+    git(&second, &["init", "-q", "-b", "second"]);
+    fs::write(first.join("staged.txt"), "original\n").unwrap();
+    fs::write(first.join("unstaged.txt"), "original\n").unwrap();
+    git(&first, &["add", "."]);
+    git(&first, &["commit", "-qm", "before"]);
+    fs::write(first.join("staged.txt"), "original\nstaged line\n").unwrap();
+    git(&first, &["add", "staged.txt"]);
+    fs::write(second.join("second.txt"), "original\n").unwrap();
+    git(&second, &["add", "."]);
+    git(&second, &["commit", "-qm", "before"]);
+
+    let nested = first.join("nested");
+    fs::create_dir(&nested).unwrap();
+    h.launch(
+        "one",
+        &nested,
+        "printf 'unstaged line\n' >> ../unstaged.txt; printf 'untracked line\n' > ../new.txt; printf 'ready\n'; sleep 60",
+    );
+    h.launch(
+        "two",
+        &second,
+        "printf 'second line\n' >> second.txt; printf 'ready\n'; sleep 60",
+    );
+    h.launch("outside", &outside, "sleep 60");
+    h.wait_screen("one", "ready");
+    h.wait_screen("two", "ready");
+
+    let paths = [
+        first.join(".git/index"),
+        first.join("staged.txt"),
+        first.join("unstaged.txt"),
+        first.join("new.txt"),
+        second.join(".git/index"),
+        second.join("second.txt"),
+    ];
+    let snapshot = || {
+        paths.each_ref().map(|path| {
+            (
+                fs::read(path).unwrap(),
+                fs::metadata(path).unwrap().modified().unwrap(),
+            )
+        })
+    };
+    let before = snapshot();
+    let ask = |terminal: &str| {
+        h.call(Request::GitChanges {
+            terminal: terminal.into(),
+        })
+    };
+    let Reply::GitChanges(Some(one)) = ask("one").unwrap() else {
+        panic!("the first terminal should resolve to its Git worktree");
+    };
+    let Reply::GitChanges(Some(two)) = ask("two").unwrap() else {
+        panic!("the second terminal should resolve to its Git worktree");
+    };
+    assert_eq!(one.cwd, first.canonicalize().unwrap().to_string_lossy());
+    assert_eq!(two.cwd, second.canonicalize().unwrap().to_string_lossy());
+    assert_eq!(
+        (one.branch.as_str(), two.branch.as_str()),
+        ("first", "second")
+    );
+    assert_eq!((one.added, one.removed, one.files.len()), (3, 0, 3));
+    for (path, status, added) in [
+        ("staged.txt", "M", "+staged line"),
+        ("unstaged.txt", "M", "+unstaged line"),
+        ("new.txt", "?", "+untracked line"),
+    ] {
+        let file = one.files.iter().find(|f| f.path == path).unwrap();
+        assert_eq!(file.status, status);
+        assert!(file.patch.lines().any(|line| line == added), "{file:?}");
+    }
+    assert_eq!((two.added, two.removed, two.files.len()), (1, 0, 1));
+    assert_eq!(two.files[0].path, "second.txt");
+    assert!(two.files[0]
+        .patch
+        .lines()
+        .any(|line| line == "+second line"));
+    assert!(matches!(ask("outside"), Ok(Reply::GitChanges(None))));
+    assert!(ask("unknown").is_err());
+    assert_eq!(snapshot(), before);
 }

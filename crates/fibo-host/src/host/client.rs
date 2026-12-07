@@ -450,6 +450,19 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         }
         Request::InputSuggestion { id } => suggestion::read(shared, &id),
         Request::PrStatus { session } => pr_status::read(shared, &session),
+        Request::GitChanges { terminal } => {
+            let cwd = {
+                let host = lock(shared)?;
+                let workspace = &host.workspace;
+                let term = workspace
+                    .terminals
+                    .iter()
+                    .find(|term| term.id == terminal)
+                    .ok_or_else(|| io::Error::other(t!("终端不存在")))?;
+                workspace.terminal_cwd(term)
+            };
+            crate::git_changes::read(Path::new(&cwd)).map(Reply::GitChanges)
+        }
         Request::Modes(ask) => modes::run(shared, ask, None),
         Request::ControlAgent { id, target, action } => {
             agent_control::run(shared, id, target, action)
