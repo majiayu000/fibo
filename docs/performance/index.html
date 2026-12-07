@@ -124,7 +124,7 @@
 
 <h2 id="gate">5. 性能门禁</h2>
 <p>CI 任务「Window performance gate」（<code>.github/workflows/ci.yml</code>），和 Rust 检查并行跑，单独编一份探针版 release，约 8 分钟。脚本 <code>scripts/perf-gate.py</code>，基线 <code>crates/fibo-app/perf-baseline.txt</code>。</p>
-<p><code>coverage</code> 单独运行。后台用正常的 <code>SetOutcome</code> 为 100 个会话写入 300 条结局变化，读回 SQLite 和 <code>RefreshAgents</code> 的快照，并检查日志索引有 7700 条。窗口在同一工作区运行真实的 shell 命令，让 <code>command_done</code> 插件留下事件。装饰插件刷新标题时，探针保存前后截图，并检查侧栏和标签栏的绘制计数。<code>host.txt</code> 记录 <code>RefreshAgents</code> 的墙钟时间，<code>cpu.txt</code> 记录鸟瞰的绘制成本。这些样本留在独立输出目录，CI 继续使用现有窗口基线。</p>
+<p>性能门禁在独立工作区运行 <code>coverage</code>，证据保存在 <code>target/perf-gate/coverage</code>。后台用正常的 <code>SetOutcome</code> 为 100 个会话写入 300 条结局变化，读回 SQLite 和 <code>RefreshAgents</code> 的快照，并检查日志索引有 7700 条。窗口在同一工作区运行真实的 shell 命令，让 <code>command_done</code> 插件留下事件。装饰插件刷新标题时，探针保存前后截图，并检查侧栏和标签栏的绘制计数。鸟瞰每帧指令数用独立的 <code>frames-overview-coverage</code> 基线，取真机两轮的较高值 44.16 M，沿用 15% 预算。读不到指令数时仍检查夹具、事件和绘制。<code>host.txt</code> 记录 <code>RefreshAgents</code> 的墙钟时间供排查。</p>
 <table>
   <tr><th>检查</th><th>失败条件</th><th>拦的是什么</th></tr>
   <tr><td>终端帧、整窗重画的指令数</td><td>超基线 15%</td><td>任何变慢（真机）</td></tr>

@@ -219,6 +219,27 @@ class CleanupTests(unittest.TestCase):
     def test_gate_cleans_up_when_probe_times_out(self):
         self.gate_failure('probe')
 
+    def test_gate_cleans_up_when_coverage_is_interrupted(self):
+        original_run = subprocess.run
+
+        def run(args, **kwargs):
+            if args[:len(gate.FIXTURE)] != gate.FIXTURE:
+                return original_run(args, **kwargs)
+            command, root = args[len(gate.FIXTURE):len(gate.FIXTURE) + 2]
+            root = Path(root)
+            if command == 'coverage':
+                self.roots.append(root)
+                self.prepare(root)
+                raise KeyboardInterrupt
+            self.assertEqual(command, 'stop')
+            fixture.stop(root)
+
+        with patch.object(gate.subprocess, 'run', run):
+            with self.assertRaises(KeyboardInterrupt):
+                gate.coverage_probe(BINDIR, self.base / 'out')
+        self.assertGreaterEqual(len(self.saved), 5)
+        self.assert_gone(self.saved)
+
     def test_stop_tree_tolerates_group_becoming_zombie_after_snapshot(self):
         dying = self.popen(['/bin/sh', '-c', 'sleep 0.15'], start_new_session=True)
         staying = self.popen(['/bin/sh', '-c', 'sleep 3600'], start_new_session=True)
