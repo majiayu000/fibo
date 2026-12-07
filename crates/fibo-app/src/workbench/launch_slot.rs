@@ -62,6 +62,7 @@ impl Workbench {
             if let Some(tab) = self.workspace.terminal_tab(&id) {
                 self.nav.space = tab.space.clone();
                 self.nav.tab = Some(tab.id.clone());
+                self.leave_for_one();
                 self.nav.focused = Some(id);
                 self.nav.pending_focus = true;
                 self.nav.overview = false;
@@ -333,8 +334,8 @@ impl Workbench {
                             .observe_receipt(sent.as_deref(), instance.as_deref()) =>
                     {
                         this.apply_host_workspace(instance.as_deref(), w, cx);
+                        this.leave_for_one();
                         if branch.is_some() {
-                            this.leave_for_one();
                             this.search.hide();
                             this.nav.task_detail = None;
                             this.overview.here = None;

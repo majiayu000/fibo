@@ -1,6 +1,7 @@
 //! MOORING_REVIEW_QUEUE_EVIDENCE=1, run by scripts/todo-demo.py: 逐个验收's table of states
 //! with real keys and a real click, each checked against the host's copy of the workspace.
-//! Use MOORING_REVIEW_QUEUE_EVIDENCE=output for the failed-test follow-up walk.
+//! Use MOORING_REVIEW_QUEUE_EVIDENCE=output for the failed-test follow-up walk,
+//! or =navigation for the exits that keep the remaining review items.
 //! Simulated agents, no model, its own host and HOME.
 use super::*;
 use gpui::WindowHandle;
@@ -221,6 +222,57 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
             let s = state!("start");
             check!("resuming review restores the original item", s.contains("index=0") && s.contains(&format!("current=Some(\"{first}\")")), s);
             eprintln!("review output evidence fails={fails}");
+            cx.update(|a| a.quit());
+            return;
+        }
+        if walk == "navigation" {
+            for (entry, shot) in [
+                ("cmd-t", "navigation-new-tab"),
+                ("palette-new", "navigation-palette-new"),
+                ("palette-task", "navigation-palette-task"),
+            ] {
+                state!("board");
+                state!("start");
+                let before = state!("skip");
+                let current = before.split("current=").nth(1).unwrap().split(" here=").next().unwrap();
+                let (previous_tab, _, _) = handle.update(cx, |v, _, _| v.visual_review_destination()).unwrap();
+                let opened = match entry {
+                    "cmd-t" => key!("cmd-t"),
+                    "palette-new" => {
+                        key!("cmd-p");
+                        // The two actions above the first session are New and Next Waiting.
+                        key!("up");
+                        key!("up");
+                        key!("enter")
+                    }
+                    _ => {
+                        key!("cmd-p");
+                        state!("query:周五前交报销单");
+                        key!("enter")
+                    }
+                };
+                shot!(shot);
+                let (tab, panes, task) = handle.update(cx, |v, _, _| v.visual_review_destination()).unwrap();
+                let destination = if entry == "palette-task" {
+                    task.as_deref() == Some("t2")
+                } else {
+                    tab != previous_tab && panes == 1
+                };
+                check!(
+                    format!("{entry} opens the destination instead of the review queue"),
+                    destination && opened.contains("overview=false")
+                        && opened.contains("queue=0") && opened.contains("rest=5"),
+                    format!("{opened} tab={tab:?} panes={panes} task={task:?}")
+                );
+                state!("board");
+                let resumed = state!("start");
+                check!(
+                    format!("{entry} can resume at the same review item"),
+                    resumed.contains("index=0") && resumed.contains(&format!("current={current} here=")),
+                    resumed
+                );
+            }
+            eprintln!("review navigation evidence fails={fails}");
             cx.update(|a| a.quit());
             return;
         }

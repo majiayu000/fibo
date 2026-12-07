@@ -166,6 +166,15 @@ impl Workbench {
             needs.iter().any(|s| self.session_reviewable(s)),
         )
     }
+    /// The selected destinations and attached pane count for the native navigation walk.
+    pub fn visual_review_destination(&self) -> (Option<String>, usize, Option<String>) {
+        (
+            self.nav.tab.clone(),
+            self.layout.panes.len(),
+            self.nav.task_detail.clone(),
+        )
+    }
+
     /// The transcript of the queue's current session, to start a turn in it from outside.
     pub fn visual_review_log(&self) -> Option<String> {
         let id = self.overview.cleanup.get(self.overview.cleanup_index)?;
