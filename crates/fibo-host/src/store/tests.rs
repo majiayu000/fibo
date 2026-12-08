@@ -31,20 +31,23 @@ fn launch_flags_survive_reopen_and_go_when_dropped() {
     std::fs::create_dir_all(&dir).unwrap();
     let (mut db, before) = Store::open(&dir).unwrap();
     let mut after = before.clone();
-    after.agent_sessions.push(AgentSession {
-        id: "a".into(),
-        runtime: Agent::Codex,
-        cli_session_id: "c".into(),
-        terminal: None,
-        current: false,
-        task: None,
-        outcome: Outcome::Open,
-        updated: 1,
-        cwd: "/tmp".into(),
-        transcript: String::new(),
-        binding: None,
-        name: String::new(),
-    });
+    after.agent_sessions.push(
+        AgentSession {
+            id: "a".into(),
+            runtime: Agent::Codex,
+            cli_session_id: "c".into(),
+            terminal: None,
+            current: false,
+            task: None,
+            outcome: Outcome::Open,
+            updated: 1,
+            cwd: "/tmp".into(),
+            transcript: String::new(),
+            binding: None,
+            name: String::new(),
+        }
+        .into(),
+    );
     let flags = vec![
         "-m".to_owned(),
         "gpt-5".into(),
@@ -296,11 +299,14 @@ fn a_restart_records_which_conversation_each_lost_terminal_was_running() {
         binding: None,
         name: String::new(),
     };
-    after.agent_sessions.extend([
-        session("running", "agent", true),
-        session("quit", "shell", false),
-        session("moved", "handed", true),
-    ]);
+    after.agent_sessions.extend(
+        [
+            session("running", "agent", true),
+            session("quit", "shell", false),
+            session("moved", "handed", true),
+        ]
+        .map(Into::into),
+    );
     db.save(&before, &after).unwrap();
     drop(db);
     let kept = ["handed".to_owned()].into_iter().collect();
@@ -538,20 +544,23 @@ fn task_outcome_and_pending_override_survive_reopen() {
         },
     })
     .unwrap();
-    w.agent_sessions.push(AgentSession {
-        id: "s1".into(),
-        runtime: Agent::Codex,
-        cli_session_id: "s1".into(),
-        terminal: None,
-        current: false,
-        task: None,
-        outcome: Outcome::Open,
-        updated: 1,
-        cwd: "/tmp".into(),
-        transcript: "/fixture".into(),
-        binding: None,
-        name: String::new(),
-    });
+    w.agent_sessions.push(
+        AgentSession {
+            id: "s1".into(),
+            runtime: Agent::Codex,
+            cli_session_id: "s1".into(),
+            terminal: None,
+            current: false,
+            task: None,
+            outcome: Outcome::Open,
+            updated: 1,
+            cwd: "/tmp".into(),
+            transcript: "/fixture".into(),
+            binding: None,
+            name: String::new(),
+        }
+        .into(),
+    );
     w.change_outcome("s1", Outcome::Completed, 2, "用户操作")
         .unwrap();
     w.edit(Edit::RenameSession {

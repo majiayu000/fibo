@@ -246,6 +246,7 @@ impl Host {
         };
         w.agent_sessions
             .iter()
+            .map(|s| &**s)
             .filter(|s| s.current)
             .filter(projected)
             .cloned()
@@ -680,15 +681,11 @@ impl Host {
         // the last output skipped them while unbound; a dialog drawn before binding (an
         // Agent that starts on an approval, or a slow identification under load) would
         // otherwise never be seen, since the screen stays still.
-        let bound: Vec<String> = next
-            .agent_sessions
-            .iter()
+        let (was, is) = (self.workspace.current_agents(), next.current_agents());
+        let bound: Vec<String> = (next.agent_sessions.iter())
             .filter(|s| s.current)
             .filter_map(|s| s.terminal.clone())
-            .filter(|t| {
-                self.workspace.current_agent(t).map(|s| &s.id)
-                    != next.current_agent(t).map(|s| &s.id)
-            })
+            .filter(|t| was.get(t.as_str()).map(|s| &s.id) != is.get(t.as_str()).map(|s| &s.id))
             .collect();
         let hooked = !fibo_core::hook::all().is_empty();
         if hooked && !self.hooks.seeded() {
@@ -787,6 +784,8 @@ mod commit_bench_tests;
 mod recognition_tests;
 #[cfg(test)]
 mod remote_tests;
+#[cfg(test)]
+mod shared_rows_tests;
 #[cfg(test)]
 mod slow_reader_tests;
 #[cfg(test)]

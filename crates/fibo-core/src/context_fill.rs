@@ -209,10 +209,10 @@ mod tests {
         }
         let mut w = Workspace {
             agent_sessions: vec![
-                session("logged", true),
-                session("saved", true),
-                session("gone", false),
-                session("none", true),
+                session("logged", true).into(),
+                session("saved", true).into(),
+                session("gone", false).into(),
+                session("none", true).into(),
             ],
             ..Default::default()
         };

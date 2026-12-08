@@ -121,38 +121,41 @@ pub fn every_state() -> Workspace {
             "fresh" => Turn::Unknown,
             _ => Turn::Completed,
         };
-        w.agent_sessions.push(AgentSession {
-            id: case.into(),
-            runtime: if case == "split-two" {
-                Agent::Codex
-            } else {
-                Agent::Claude
-            },
-            cli_session_id: format!("cli-{case}"),
-            terminal: Some(pty.clone()),
-            current: true,
-            task: (case == "tasked").then(|| "task".into()),
-            outcome: match case {
-                "deferred" => Outcome::Deferred {
-                    reason: String::new(),
-                    until: at + 3600,
+        w.agent_sessions.push(
+            AgentSession {
+                id: case.into(),
+                runtime: if case == "split-two" {
+                    Agent::Codex
+                } else {
+                    Agent::Claude
                 },
-                "closed" => Outcome::Completed,
-                _ => Outcome::Open,
-            },
-            updated: at.saturating_sub(600),
-            cwd: if case == "subdir" {
-                "/project/web".into()
-            } else {
-                "/project".into()
-            },
-            transcript: String::new(),
-            binding: None,
-            name: match case {
-                "renamed" => not_ui!("我起的名").into(),
-                _ => String::new(),
-            },
-        });
+                cli_session_id: format!("cli-{case}"),
+                terminal: Some(pty.clone()),
+                current: true,
+                task: (case == "tasked").then(|| "task".into()),
+                outcome: match case {
+                    "deferred" => Outcome::Deferred {
+                        reason: String::new(),
+                        until: at + 3600,
+                    },
+                    "closed" => Outcome::Completed,
+                    _ => Outcome::Open,
+                },
+                updated: at.saturating_sub(600),
+                cwd: if case == "subdir" {
+                    "/project/web".into()
+                } else {
+                    "/project".into()
+                },
+                transcript: String::new(),
+                binding: None,
+                name: match case {
+                    "renamed" => not_ui!("我起的名").into(),
+                    _ => String::new(),
+                },
+            }
+            .into(),
+        );
         if case != "fresh" {
             let mut c = content(turn, at);
             if case == "background" {

@@ -509,7 +509,7 @@ mod tests {
         fs::write(&log, rows.join("\n")).unwrap();
         let mut session = crate::host::tests::session("s", 1, Some("t"), true);
         session.transcript = log.to_string_lossy().into_owned();
-        host.workspace.agent_sessions = vec![session];
+        host.workspace.agent_sessions = vec![session.into()];
         host.workspace.content.insert(
             "s".into(),
             std::sync::Arc::new(Content {
@@ -580,7 +580,7 @@ mod tests {
         fs::write(subagents.join("agent-a1.jsonl"), rows.join("\n")).unwrap();
         let mut session = crate::host::tests::session("s", 1, Some("t"), true);
         session.transcript = log.to_string_lossy().into_owned();
-        host.workspace.agent_sessions = vec![session];
+        host.workspace.agent_sessions = vec![session.into()];
         host.workspace.content.insert(
             "s".into(),
             std::sync::Arc::new(Content {

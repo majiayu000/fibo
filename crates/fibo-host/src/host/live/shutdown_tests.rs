@@ -174,7 +174,7 @@ fn a_failed_final_exit_is_retried_without_another_notification() {
     });
     let mut agent = crate::host::tests::session("a", 0, Some(id), true);
     agent.transcript = "fixture.jsonl".into();
-    next.agent_sessions.push(agent);
+    next.agent_sessions.push(agent.into());
     host.commit(next).unwrap();
 
     let (tx, rx) = sync_channel(4);

@@ -315,6 +315,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 .workspace
                 .agent_sessions
                 .iter()
+                .map(|s| &**s)
                 .filter(|s| s.current)
                 .filter(|s| {
                     host.workspace

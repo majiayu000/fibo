@@ -196,6 +196,7 @@ impl Workbench {
             .workspace
             .agent_sessions
             .iter()
+            .map(|s| &**s)
             .enumerate()
             .filter(|(_, s)| {
                 !local_hidden

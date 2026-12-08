@@ -141,7 +141,7 @@ mod tests {
     fn a_scoped_answer_uses_the_owner_and_turn_of_its_terminal() {
         let (mut host, root) = crate::host::tests::fixture();
         host.workspace.agent_sessions =
-            vec![crate::host::tests::session("fixture", 1, Some("t"), true)];
+            vec![crate::host::tests::session("fixture", 1, Some("t"), true).into()];
         let target = ControlTarget {
             session: "fixture".into(),
             turn: String::new(),

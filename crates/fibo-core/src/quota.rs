@@ -599,11 +599,11 @@ mod tests {
         let now = 10 * 86_400;
         let mut w = Workspace {
             agent_sessions: vec![
-                session("a", Agent::Codex),
-                session("b", Agent::Codex),
-                session("c", Agent::Claude),
-                session("old", Agent::Grok),
-                session("none", Agent::Cursor),
+                session("a", Agent::Codex).into(),
+                session("b", Agent::Codex).into(),
+                session("c", Agent::Claude).into(),
+                session("old", Agent::Grok).into(),
+                session("none", Agent::Cursor).into(),
             ],
             ..Default::default()
         };
@@ -647,7 +647,7 @@ mod tests {
     fn a_plugin_reading_counts_when_newer_than_the_sessions() {
         let now = 10 * 86_400;
         let mut w = Workspace {
-            agent_sessions: vec![session("c", Agent::Claude)],
+            agent_sessions: vec![session("c", Agent::Claude).into()],
             ..Default::default()
         };
         w.content

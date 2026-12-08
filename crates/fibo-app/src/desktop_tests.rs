@@ -40,7 +40,7 @@ fn notifications_only_follow_new_attention_facts_and_opt_in() {
         binding: None,
         name: String::new(),
     };
-    w.agent_sessions.push(s);
+    w.agent_sessions.push(s.into());
     let before = w.clone();
     w.content.insert(
         "s".into(),
@@ -146,20 +146,23 @@ fn session(w: &mut Workspace, id: &str, turn: fibo_core::content::Turn, ago: u64
         title: String::new(),
         layout: Some(Layout::Leaf(format!("pty-{id}"))),
     });
-    w.agent_sessions.push(AgentSession {
-        id: id.into(),
-        runtime: Agent::Claude,
-        cli_session_id: format!("cli-{id}"),
-        terminal: Some(format!("pty-{id}")),
-        current: true,
-        task: None,
-        outcome: Outcome::Open,
-        updated: now() - ago,
-        cwd: "/project".into(),
-        transcript: "log".into(),
-        binding: None,
-        name: format!("会话 {id}"),
-    });
+    w.agent_sessions.push(
+        AgentSession {
+            id: id.into(),
+            runtime: Agent::Claude,
+            cli_session_id: format!("cli-{id}"),
+            terminal: Some(format!("pty-{id}")),
+            current: true,
+            task: None,
+            outcome: Outcome::Open,
+            updated: now() - ago,
+            cwd: "/project".into(),
+            transcript: "log".into(),
+            binding: None,
+            name: format!("会话 {id}"),
+        }
+        .into(),
+    );
     w.content.insert(
         id.into(),
         std::sync::Arc::new(Content {

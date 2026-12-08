@@ -423,11 +423,13 @@ fn large_log_batch_keeps_existing_identities_and_applies_duplicate_paths_in_orde
         let first_id = original.id.clone();
         workspace
             .agent_sessions
-            .extend([original, observation(&claude, None)]);
+            .extend([original.into(), observation(&claude, None).into()]);
         for n in 0..128 {
             let id = format!("stored-{n}");
             let old = transcript(Agent::Codex, &id, "old.jsonl", 0);
-            workspace.agent_sessions.push(observation(&old, None));
+            workspace
+                .agent_sessions
+                .push(observation(&old, None).into());
         }
         host.commit(workspace).unwrap();
         first_id

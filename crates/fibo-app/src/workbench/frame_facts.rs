@@ -178,7 +178,7 @@ impl FrameFacts {
         let (mut needs_asking, mut needs_failed) = (false, false);
         for s in needs_you
             .iter()
-            .filter_map(|index| w.agent_sessions.get(*index))
+            .filter_map(|index| w.agent_sessions.get(*index).map(|s| &**s))
         {
             match fibo_core::status::of(w, s, now) {
                 Status::Waiting => needs_asking = true,
@@ -215,16 +215,20 @@ impl FrameFacts {
             .get(id)
             .into_iter()
             .flatten()
-            .map(|&index| &w.agent_sessions[index])
+            .map(|&index| &*w.agent_sessions[index])
             .collect()
     }
 
     fn current_agent<'a>(&self, w: &'a Workspace, terminal: &str) -> Option<&'a AgentSession> {
-        w.agent_sessions.get(*self.current.get(terminal)?.first()?)
+        w.agent_sessions
+            .get(*self.current.get(terminal)?.first()?)
+            .map(|s| &**s)
     }
 
     fn latest<'a>(&self, w: &'a Workspace, terminal: &str) -> Option<&'a AgentSession> {
-        w.agent_sessions.get(*self.latest.get(terminal)?)
+        w.agent_sessions
+            .get(*self.latest.get(terminal)?)
+            .map(|s| &**s)
     }
 
     fn pane_agent(
@@ -249,14 +253,14 @@ impl FrameFacts {
         at.sort_unstable();
         at.dedup();
         at.into_iter()
-            .filter_map(|index| w.agent_sessions.get(index))
+            .filter_map(|index| w.agent_sessions.get(index).map(|s| &**s))
             .collect()
     }
 
     fn needs_you<'a>(&self, w: &'a Workspace) -> Vec<&'a AgentSession> {
         self.needs_you
             .iter()
-            .filter_map(|index| w.agent_sessions.get(*index))
+            .filter_map(|index| w.agent_sessions.get(*index).map(|s| &**s))
             .collect()
     }
 }

@@ -248,6 +248,7 @@ fn sidebar_cost_on_a_real_workspace() {
         let in_space: Vec<&AgentSession> = w
             .agent_sessions
             .iter()
+            .map(|s| &**s)
             .filter(|s| {
                 let hidden = match w.content.get(&s.id) {
                     Some(c) => c.hidden_for(s).is_some(),

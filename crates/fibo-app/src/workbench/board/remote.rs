@@ -502,16 +502,19 @@ mod tests {
             ("automation", None, false, Turn::Completed, false),
         ] {
             let updated = if id == "old" { 1 } else { now };
-            w.agent_sessions.push(AgentSession {
-                id: id.to_owned(),
-                cli_session_id: format!("cli-{id}"),
-                name: format!("Title for {id}"),
-                terminal: terminal.map(str::to_owned),
-                current,
-                outcome: Outcome::Open,
-                updated,
-                ..template.clone()
-            });
+            w.agent_sessions.push(
+                AgentSession {
+                    id: id.to_owned(),
+                    cli_session_id: format!("cli-{id}"),
+                    name: format!("Title for {id}"),
+                    terminal: terminal.map(str::to_owned),
+                    current,
+                    outcome: Outcome::Open,
+                    updated,
+                    ..template.clone().into_inner()
+                }
+                .into(),
+            );
             w.content.insert(
                 id.to_owned(),
                 Arc::new(Content {

@@ -17,19 +17,22 @@ impl Workbench {
             .agent_sessions
             .first()
             .cloned()
-            .unwrap_or_else(|| AgentSession {
-                id: String::new(),
-                runtime: Agent::Claude,
-                cli_session_id: String::new(),
-                terminal: None,
-                current: false,
-                task: None,
-                outcome: Outcome::Open,
-                updated: 0,
-                cwd: String::new(),
-                transcript: String::new(),
-                name: String::new(),
-                binding: None,
+            .unwrap_or_else(|| {
+                AgentSession {
+                    id: String::new(),
+                    runtime: Agent::Claude,
+                    cli_session_id: String::new(),
+                    terminal: None,
+                    current: false,
+                    task: None,
+                    outcome: Outcome::Open,
+                    updated: 0,
+                    cwd: String::new(),
+                    transcript: String::new(),
+                    name: String::new(),
+                    binding: None,
+                }
+                .into()
             });
         let Some(shell) = self.workspace.terminals.first().cloned() else {
             return;
@@ -175,23 +178,26 @@ impl Workbench {
                 cwd: dir(folder),
                 ..shell.clone()
             });
-            self.workspace.agent_sessions.push(AgentSession {
-                id: sid.clone(),
-                cli_session_id: sid.clone(),
-                terminal: Some(tid.clone()),
-                current: live,
-                task: None,
-                // One you marked complete: the column draws its ✓.
-                outcome: if i == 6 {
-                    Outcome::Completed
-                } else {
-                    Outcome::Open
-                },
-                updated: at,
-                cwd: dir(folder),
-                name: title.into(),
-                ..template.clone()
-            });
+            self.workspace.agent_sessions.push(
+                AgentSession {
+                    id: sid.clone(),
+                    cli_session_id: sid.clone(),
+                    terminal: Some(tid.clone()),
+                    current: live,
+                    task: None,
+                    // One you marked complete: the column draws its ✓.
+                    outcome: if i == 6 {
+                        Outcome::Completed
+                    } else {
+                        Outcome::Open
+                    },
+                    updated: at,
+                    cwd: dir(folder),
+                    name: title.into(),
+                    ..template.clone().into_inner()
+                }
+                .into(),
+            );
             if !live {
                 self.resuming.resumed.insert(sid.clone(), tid.clone());
             }
@@ -260,25 +266,28 @@ impl Workbench {
         // Two closed since: their terminals are gone, so they count under 已关闭.
         for i in 0..2 {
             let sid = format!("dense-closed-{i}");
-            self.workspace.agent_sessions.push(AgentSession {
-                id: sid.clone(),
-                cli_session_id: sid.clone(),
-                terminal: Some(format!("dense-gone-{i}")),
-                current: false,
-                task: None,
-                outcome: Outcome::Open,
-                updated: now - 3600,
-                // No terminal left to place it: the space is found by its folder.
-                cwd: self
-                    .workspace
-                    .spaces
-                    .iter()
-                    .find(|s| s.id == "s0")
-                    .map(|s| s.cwd.clone())
-                    .unwrap_or_default(),
-                name: format!("已关闭的会话 {i}"),
-                ..template.clone()
-            });
+            self.workspace.agent_sessions.push(
+                AgentSession {
+                    id: sid.clone(),
+                    cli_session_id: sid.clone(),
+                    terminal: Some(format!("dense-gone-{i}")),
+                    current: false,
+                    task: None,
+                    outcome: Outcome::Open,
+                    updated: now - 3600,
+                    // No terminal left to place it: the space is found by its folder.
+                    cwd: self
+                        .workspace
+                        .spaces
+                        .iter()
+                        .find(|s| s.id == "s0")
+                        .map(|s| s.cwd.clone())
+                        .unwrap_or_default(),
+                    name: format!("已关闭的会话 {i}"),
+                    ..template.clone().into_inner()
+                }
+                .into(),
+            );
             self.workspace.content.insert(
                 sid,
                 std::sync::Arc::new(Content {
@@ -349,20 +358,23 @@ impl Workbench {
         let now = now();
         for (tid, runtime) in [("pc", Agent::Claude), ("px", Agent::Codex)] {
             let sid = format!("pinned-{tid}");
-            self.workspace.agent_sessions.push(AgentSession {
-                id: sid.clone(),
-                runtime,
-                cli_session_id: sid.clone(),
-                terminal: Some(tid.into()),
-                current: true,
-                task: None,
-                outcome: Outcome::Open,
-                updated: now - 60,
-                cwd: "/tmp".into(),
-                transcript: String::new(),
-                name: "补齐遗漏并提交变更".into(),
-                binding: None,
-            });
+            self.workspace.agent_sessions.push(
+                AgentSession {
+                    id: sid.clone(),
+                    runtime,
+                    cli_session_id: sid.clone(),
+                    terminal: Some(tid.into()),
+                    current: true,
+                    task: None,
+                    outcome: Outcome::Open,
+                    updated: now - 60,
+                    cwd: "/tmp".into(),
+                    transcript: String::new(),
+                    name: "补齐遗漏并提交变更".into(),
+                    binding: None,
+                }
+                .into(),
+            );
             self.workspace.content.insert(
                 sid,
                 std::sync::Arc::new(Content {
@@ -433,20 +445,23 @@ impl Workbench {
         ];
         for (tid, title, turn, says) in rows {
             let sid = format!("reason-{tid}");
-            self.workspace.agent_sessions.push(AgentSession {
-                id: sid.clone(),
-                runtime: Agent::Claude,
-                cli_session_id: sid.clone(),
-                terminal: Some(tid.into()),
-                current: true,
-                task: None,
-                outcome: Outcome::Open,
-                updated: now - 60,
-                cwd: "/tmp".into(),
-                transcript: String::new(),
-                name: title.into(),
-                binding: None,
-            });
+            self.workspace.agent_sessions.push(
+                AgentSession {
+                    id: sid.clone(),
+                    runtime: Agent::Claude,
+                    cli_session_id: sid.clone(),
+                    terminal: Some(tid.into()),
+                    current: true,
+                    task: None,
+                    outcome: Outcome::Open,
+                    updated: now - 60,
+                    cwd: "/tmp".into(),
+                    transcript: String::new(),
+                    name: title.into(),
+                    binding: None,
+                }
+                .into(),
+            );
             self.workspace.content.insert(
                 sid,
                 std::sync::Arc::new(Content {

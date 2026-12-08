@@ -28,10 +28,13 @@ fn calling_session(w: &Workspace) -> Option<&AgentSession> {
     session_named(w, &fibo_host::calling_conversations())
 }
 fn session_named<'a>(w: &'a Workspace, ids: &[(Agent, String)]) -> Option<&'a AgentSession> {
-    w.agent_sessions.iter().find(|s| {
-        ids.iter()
-            .any(|(a, id)| *a == s.runtime && *id == s.cli_session_id)
-    })
+    w.agent_sessions
+        .iter()
+        .find(|s| {
+            ids.iter()
+                .any(|(a, id)| *a == s.runtime && *id == s.cli_session_id)
+        })
+        .map(|s| &**s)
 }
 pub(super) fn own_terminal(w: &Workspace) -> Option<String> {
     // A conversation not tied to a pane yet still runs in the one its variable names,

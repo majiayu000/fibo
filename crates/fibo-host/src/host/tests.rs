@@ -100,10 +100,10 @@ fn snapshot_keeps_only_retained_content_and_applies_screen_wait_without_mutating
     use fibo_core::content::{Content, Turn};
     let (mut host, root) = fixture();
     host.workspace.agent_sessions = vec![
-        session("recent-no-content", fibo_core::content::now(), None, false),
-        session("expired", 0, None, false),
-        session("live", 0, Some("t"), true),
-        session("historical", 0, Some("history"), false),
+        session("recent-no-content", fibo_core::content::now(), None, false).into(),
+        session("expired", 0, None, false).into(),
+        session("live", 0, Some("t"), true).into(),
+        session("historical", 0, Some("history"), false).into(),
     ];
     for id in ["expired", "live", "historical", "orphan"] {
         host.workspace
@@ -157,7 +157,7 @@ fn snapshot_keeps_only_retained_content_and_applies_screen_wait_without_mutating
 fn an_ended_turn_outlasts_its_old_busy_cues() {
     use fibo_core::content::{Content, Turn};
     let (mut host, root) = fixture();
-    host.workspace.agent_sessions = vec![session("live", 0, Some("t"), true)];
+    host.workspace.agent_sessions = vec![session("live", 0, Some("t"), true).into()];
     for turn in [Turn::Interrupted, Turn::Completed] {
         let ended = Content {
             turn,
@@ -195,7 +195,7 @@ fn an_ended_turn_outlasts_its_old_busy_cues() {
 fn an_approved_dialog_runs_again_once_the_screen_ticks() {
     use fibo_core::content::{Content, Turn};
     let (mut host, root) = fixture();
-    host.workspace.agent_sessions = vec![session("live", 0, Some("t"), true)];
+    host.workspace.agent_sessions = vec![session("live", 0, Some("t"), true).into()];
     let asked = Content {
         turn: Turn::Waiting,
         waiting: "CLI 请求工具审批（Hook）".into(),
@@ -232,7 +232,7 @@ fn a_program_report_outranks_screen_guesses_and_ends_with_its_program() {
     use crate::program_status::Said;
     use fibo_core::content::{Content, Turn};
     let (mut host, root) = fixture();
-    host.workspace.agent_sessions = vec![session("live", 0, Some("t"), true)];
+    host.workspace.agent_sessions = vec![session("live", 0, Some("t"), true).into()];
     host.workspace
         .content
         .insert("live".into(), std::sync::Arc::new(Content::default()));
@@ -289,7 +289,7 @@ fn a_terminal_that_moves_to_another_conversation_says_so_once() {
         exit_code: None,
         error: None,
     });
-    w.agent_sessions = vec![session("old", 0, Some("t"), true)];
+    w.agent_sessions = vec![session("old", 0, Some("t"), true).into()];
     let mut tracker = events::Tracker::default();
     tracker.seed(&w);
     let switched = |n: &Vec<fibo_core::hook::Notice>| {
@@ -300,7 +300,8 @@ fn a_terminal_that_moves_to_another_conversation_says_so_once() {
     };
     assert!(switched(&tracker.changes(&w)).is_empty());
     w.agent_sessions[0].current = false;
-    w.agent_sessions.push(session("new", 1, Some("t"), true));
+    w.agent_sessions
+        .push(session("new", 1, Some("t"), true).into());
     assert_eq!(
         switched(&tracker.changes(&w)),
         [("new".into(), "old".into(), Some("t".into()))]

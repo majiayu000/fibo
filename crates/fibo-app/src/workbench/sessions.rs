@@ -81,7 +81,7 @@ impl Workbench {
         };
         let automatic = self.session_title(&AgentSession {
             name: String::new(),
-            ..session.clone()
+            ..session.clone().into_inner()
         });
         let current = session.name.clone();
         let field = cx.new(|cx| {

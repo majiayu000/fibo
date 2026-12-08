@@ -316,6 +316,8 @@ use tasks::TaskUi;
 #[cfg(test)]
 mod folder_tests;
 #[cfg(test)]
+mod interrupted_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(feature = "visual-test")]
 mod visual;

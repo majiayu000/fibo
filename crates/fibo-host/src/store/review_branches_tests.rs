@@ -16,20 +16,23 @@ fn manual_branch_keeps_its_exact_parent_across_reopen() {
     assert!(before.review_branches.is_empty());
     let mut w = before.clone();
     for id in ["parent", "selected", "other"] {
-        w.agent_sessions.push(AgentSession {
-            id: id.into(),
-            runtime: Agent::Codex,
-            cli_session_id: format!("cli-{id}"),
-            terminal: None,
-            current: false,
-            task: None,
-            outcome: Outcome::Open,
-            updated: fibo_core::content::now(),
-            cwd: "/tmp".into(),
-            transcript: String::new(),
-            binding: None,
-            name: "Same title".into(),
-        });
+        w.agent_sessions.push(
+            AgentSession {
+                id: id.into(),
+                runtime: Agent::Codex,
+                cli_session_id: format!("cli-{id}"),
+                terminal: None,
+                current: false,
+                task: None,
+                outcome: Outcome::Open,
+                updated: fibo_core::content::now(),
+                cwd: "/tmp".into(),
+                transcript: String::new(),
+                binding: None,
+                name: "Same title".into(),
+            }
+            .into(),
+        );
     }
     let link = |parent: &str, child: &str, attach| Edit::ReviewBranch {
         parent: parent.into(),

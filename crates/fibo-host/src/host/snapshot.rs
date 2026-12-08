@@ -165,7 +165,7 @@ impl Host {
             agent_sessions,
             content,
         } = &self.workspace;
-        let agent_sessions: Vec<AgentSession> = (agent_sessions.iter())
+        let agent_sessions: Vec<_> = (agent_sessions.iter())
             .filter(|s| s.terminal.is_some() || self.index.recent(s.updated))
             .cloned()
             .collect();

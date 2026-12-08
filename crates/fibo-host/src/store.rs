@@ -563,10 +563,22 @@ impl Store {
 }
 
 fn changed<'a, T: PartialEq>(before: &[T], after: &'a [T], id: impl Fn(&T) -> &str) -> Vec<&'a T> {
-    let old: std::collections::HashMap<_, _> = before.iter().map(|item| (id(item), item)).collect();
-    after
-        .iter()
-        .filter(|item| old.get(id(item)).is_none_or(|previous| *previous != *item))
+    // Rows keep their places from one commit to the next, so each is compared with the
+    // row at its place; the lookup by id is built only once one has moved (#537: a
+    // map over 7000 sessions for every log line was a third of a refresh).
+    let mut old: Option<std::collections::HashMap<_, _>> = None;
+    (after.iter().enumerate())
+        .filter(|(at, item)| {
+            let previous = match before.get(*at).filter(|p| id(p) == id(item)) {
+                Some(previous) => Some(previous),
+                None => old
+                    .get_or_insert_with(|| before.iter().map(|b| (id(b), b)).collect())
+                    .get(id(item))
+                    .copied(),
+            };
+            previous.is_none_or(|previous| previous != *item)
+        })
+        .map(|(_, item)| item)
         .collect()
 }
 
