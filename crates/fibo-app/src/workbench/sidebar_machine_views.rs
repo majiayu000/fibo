@@ -29,12 +29,17 @@ fn need_badge(need: usize) -> gpui::Div {
         .child(need.to_string())
 }
 
-/// What the local heading says. Folded, the spaces put aside fold with it, so it names them.
-fn local_note(sessions: usize, open: bool, quiet: usize) -> String {
+/// What the local heading says: this machine's 没收尾, the foot's and the status bar's
+/// number (#520). Folded, the spaces put aside fold with it, so it names them.
+fn local_note(unfinished: usize, open: bool, quiet: usize) -> String {
     if open || quiet == 0 {
-        t!("{sessions} 个会话", sessions)
+        t!("{unfinished} 个没收尾", unfinished)
     } else {
-        t!("{sessions} 个会话 · {quiet} 个先不管", sessions, quiet)
+        t!(
+            "{unfinished} 个没收尾 · {quiet} 个先不管",
+            unfinished,
+            quiet
+        )
     }
 }
 
@@ -336,19 +341,14 @@ impl Workbench {
         }
     }
     fn local_section_heading(&self, open: bool, cx: &Context<Self>) -> gpui::AnyElement {
-        let sessions = self
-            .workspace
-            .agent_sessions
-            .iter()
-            .filter(|s| self.session_hidden(s).is_none() && self.session_open(s))
-            .count();
+        let unfinished = self.facts().unfinished;
         self.section_heading(
             Heading {
                 key: "machine:local".into(),
                 mark: None,
                 name: self.host.name(),
                 note: local_note(
-                    sessions,
+                    unfinished,
                     open,
                     self.workspace
                         .spaces
@@ -765,8 +765,8 @@ mod tests {
 
     #[test]
     fn a_folded_heading_names_the_spaces_put_aside_that_folded_with_it() {
-        assert_eq!(local_note(20, false, 1), "20 个会话 · 1 个先不管");
-        assert_eq!(local_note(20, true, 1), "20 个会话");
-        assert_eq!(local_note(20, false, 0), "20 个会话");
+        assert_eq!(local_note(20, false, 1), "20 个没收尾 · 1 个先不管");
+        assert_eq!(local_note(20, true, 1), "20 个没收尾");
+        assert_eq!(local_note(20, false, 0), "20 个没收尾");
     }
 }

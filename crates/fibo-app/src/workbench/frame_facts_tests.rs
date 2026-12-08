@@ -288,10 +288,13 @@ fn facts_answer_as_walking_every_session_does() {
 /// the status bar and the sidebar's foot say one number for this machine, core's
 /// `status_group::unfinished`. A turn stopped in a tab you closed (停下了) is in it; one
 /// gone quiet past the stale days (很久没动, counted beside the heading), a finished
-/// conversation and a just-opened one are not.
+/// conversation and a just-opened one are not. The board's list page and the ⌘P
+/// palette's counts say the same number too: the palette split by the board's columns.
 #[test]
 fn the_board_the_status_bar_and_the_sidebar_count_the_same_unfinished() {
-    use super::super::board::heading::{board_sessions_in, unfinished_on};
+    use super::super::board::heading::{
+        board_sessions_in, list_words, palette_counts, unfinished_on,
+    };
     use fibo_core::status_group::{self, Column};
     let at = fibo_core::content::now();
     let mut w = fibo_core::sample::every_state();
@@ -342,6 +345,27 @@ fn the_board_the_status_bar_and_the_sidebar_count_the_same_unfinished() {
     // The board's heading counts its own cards, with no filter on.
     let board = board_sessions_in(&w, at, |_| true);
     assert_eq!(unfinished_on(&board, &[]).here, core.len());
+    // The palette's counts are the board's columns, and add up to it.
+    let counts = palette_counts(&w, at);
+    assert_eq!(
+        counts.iter().map(|(c, ..)| *c).collect::<Vec<_>>(),
+        [Column::Running, Column::Needs, Column::Review]
+    );
+    for (c, _, n) in &counts {
+        assert_eq!(*n, board.iter().filter(|(b, _)| b == c).count(), "{c:?}");
+    }
+    assert_eq!(counts.iter().map(|(.., n)| n).sum::<usize>(), core.len());
+    // The list page lists 很久没动 and 刚开 too, but says the same number.
+    let listed: Vec<&AgentSession> = (w.agent_sessions.iter())
+        .filter(|s| s.outcome.needs_review(at) && sessions::session_hidden_in(&w, s).is_none())
+        .map(|s| &**s)
+        .collect();
+    assert!(listed.len() > core.len());
+    assert!(
+        list_words(&w, &listed, at).starts_with(&format!("{} 个没收尾 ·", core.len())),
+        "{}",
+        list_words(&w, &listed, at)
+    );
 
     // And each of them shows that number, not a count of its own.
     let source = |rel: &str| {
@@ -353,9 +377,17 @@ fn the_board_the_status_bar_and_the_sidebar_count_the_same_unfinished() {
     let foot = source("src/workbench/sidebar_machine_views.rs");
     assert!(foot.contains("let unfinished = self.facts().unfinished;"));
     assert!(foot.contains("\"{len} 个空间 · {unfinished} 个没收尾\""));
+    // 按机器's heading for this machine, in the same column as the foot.
+    assert!(
+        foot.contains("let unfinished = self.facts().unfinished;\n        self.section_heading(")
+    );
     let board = source("src/workbench/board.rs");
     assert!(board.contains("let open = heading::unfinished_on(&sessions, &remote);"));
     assert!(board.contains("heading::heading_words(open)"));
+    let palette = source("src/workbench/palette/search.rs");
+    assert!(palette.contains("heading::palette_counts(&self.workspace, now())"));
+    let list = source("src/workbench/overview.rs");
+    assert!(list.contains("heading::list_words(&self.workspace, &open, now())"));
 }
 
 #[test]

@@ -18,6 +18,7 @@ impl Workbench {
             name,
             "Overview"
                 | "OverviewEnd"
+                | "OverviewList"
                 | "Closed"
                 | "BoardDrawer"
                 | "BoardAccept"
@@ -28,6 +29,8 @@ impl Workbench {
         self.overview.drawer = None;
         self.overview.toast = None;
         self.overview.closed_only = name == "Closed";
+        // 鸟瞰's list page, as 「稍后再看与已结束」 opens it.
+        self.overview.show_closed = name == "OverviewList";
         self.nav.zoomed = None;
         self.nav.space = "s0".into();
         self.nav.tab = Some(
@@ -382,13 +385,14 @@ impl Workbench {
                     }
                 }
             }
-            // The palette empty, narrowed to 出错, with a query, and with one that finds
+            // The palette empty, narrowed to 要你处理, with a query, and with one that finds
             // nothing but whose halves do.
             "SearchEmpty" | "SearchGroup" | "Search" | "SearchNone" => {
                 self.nav.focused = Some("p0".into());
                 self.open_search(window, cx);
                 if name == "SearchGroup" {
-                    self.search.pick_group(Some(Status::Error));
+                    self.search
+                        .pick_group(Some(fibo_core::status_group::Column::Needs));
                 }
                 if name == "Search" || name == "SearchNone" {
                     let query = match name {
@@ -406,7 +410,7 @@ impl Workbench {
             "Closed" => self.visual_close_two_sessions(),
             // The overview's foot: the folded groups below the cards.
             "OverviewEnd" => self.overview.scroll.scroll_to_bottom(),
-            "Overview" | "Menubar" | "BoardDrag" | "BoardRefuseDrag" => (),
+            "Overview" | "OverviewList" | "Menubar" | "BoardDrag" | "BoardRefuseDrag" => (),
             // `Settings-{General|Look|Terminal|Keys|Notifications|Phones|Plugins|About}`: the
             // settings window open on that page (MOORING_LANG=en for its English).
             settings if settings.starts_with("Settings-") => {

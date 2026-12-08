@@ -93,12 +93,21 @@ pub fn shown(w: &Workspace, s: &AgentSession) -> bool {
     }
 }
 
-/// The one count of 没收尾 (#520): the board's heading, the status bar and the sidebar's
-/// foot all ask this, so they say the same number. A session on the board in a column
-/// that is not wrapped up (`Column::unfinished`), in a space not put aside and not
-/// hidden as automation; whether its tab is still open does not matter.
+/// The one count of 没收尾 (#520): the board's heading and its list page, the status
+/// bar, the sidebar's foot and the ⌘P palette's counts all ask this, so they say the same
+/// number. A session on the board in a column that is not wrapped up
+/// (`Column::unfinished`), in a space not put aside and not hidden as automation; whether
+/// its tab is still open does not matter.
 pub fn unfinished(w: &Workspace, s: &AgentSession, now: u64) -> bool {
-    s.outcome.needs_review(now) && shown(w, s) && column(w, s, now).is_some_and(Column::unfinished)
+    unfinished_column(w, s, now).is_some()
+}
+
+/// The board column an unfinished session is in (`unfinished`), for counts split by column.
+pub fn unfinished_column(w: &Workspace, s: &AgentSession, now: u64) -> Option<Column> {
+    if !s.outcome.needs_review(now) || !shown(w, s) {
+        return None;
+    }
+    column(w, s, now).filter(|c| c.unfinished())
 }
 
 fn completed_within(w: &Workspace, id: &str, now: u64, window: u64) -> bool {
