@@ -42,7 +42,7 @@
 
 ---
 
-> **Status:** latest release, [v0.1.5](https://github.com/majiayu000/fibo/releases/latest): Macs with Apple silicon or Intel, macOS 14 or later, signed and notarized; Windows x64 and Ubuntu 24.04 (x64, arm64) as previews; Windows was tried on a real Windows machine, Ubuntu so far on CI runners (the Windows installer is not code-signed). Fibo was called Mooring, and before that Keepline, and lived in the `next/` directory of [majiayu000/keepline](https://github.com/majiayu000/keepline), which keeps the previous generation (Bun CLI, web dashboard, Tauri menu bar).
+> **Status:** latest release, [v0.1.6](https://github.com/majiayu000/fibo/releases/latest): Macs with Apple silicon or Intel, macOS 14 or later, signed and notarized; Windows x64 and Ubuntu 24.04 (x64, arm64) as previews; Windows was tried on a real Windows machine, Ubuntu so far on CI runners (the Windows installer is not code-signed). Fibo was called Mooring, and before that Keepline, and lived in the `next/` directory of [majiayu000/keepline](https://github.com/majiayu000/keepline), which keeps the previous generation (Bun CLI, web dashboard, Tauri menu bar).
 
 ## Install
 
