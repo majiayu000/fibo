@@ -15,25 +15,13 @@ impl Workbench {
         visible.sort_by_key(|s| std::cmp::Reverse(self.workspace.session_updated(s)));
         visible
     }
-    /// The status its row shows, when that is one of the four the palette counts. Only
-    /// sessions still open count, as on 鸟瞰.
-    fn counted_group(&self, s: &AgentSession) -> Option<Status> {
-        let (group, _) = session_status(&self.workspace, &self.attention.unseen, s);
-        (s.outcome.needs_review(now())
-            && COUNTED.contains(&group)
-            && !self.workspace.session_quiet(s))
-        .then_some(group)
+    /// The board column a session not yet wrapped up is in (core's 没收尾, #520): the
+    /// palette counts what the board's heading and the status bar count.
+    fn counted_group(&self, s: &AgentSession) -> Option<Column> {
+        fibo_core::status_group::unfinished_column(&self.workspace, s, now())
     }
-    pub(super) fn status_counts(&self) -> Vec<(Status, &'static str, usize)> {
-        let groups: Vec<Status> = self
-            .searchable()
-            .into_iter()
-            .filter_map(|s| self.counted_group(s))
-            .collect();
-        COUNTED
-            .iter()
-            .map(|g| (*g, g.label(), groups.iter().filter(|x| *x == g).count()))
-            .collect()
+    pub(super) fn status_counts(&self) -> Vec<(Column, &'static str, usize)> {
+        super::super::board::heading::palette_counts(&self.workspace, now())
     }
     /// A group's first rows and a 「再显示」 row for the rest.
     fn section(&self, title: &'static str, note: String, mut hits: Vec<Hit>) -> Section {

@@ -38,8 +38,8 @@
 "未关联的终端" = "Unlinked terminals"
 
 [machine_views]
-"{sessions} 个会话" = "{sessions} {sessions|session|sessions}"
-"{sessions} 个会话 · {quiet} 个先不管" = "{sessions} {sessions|session|sessions} · {quiet} quiet"
+"{unfinished} 个没收尾" = "{unfinished} open"
+"{unfinished} 个没收尾 · {quiet} 个先不管" = "{unfinished} open · {quiet} quiet"
 "正在只看 {name}，点一下看全部" = "Showing only {name}, click to show all"
 "只看 {name}" = "Only {name}"
 "{name} · 断开" = "{name} · offline"

@@ -234,10 +234,7 @@ impl Workbench {
                             stale
                         )
                     } else {
-                        t!(
-                            "{len} 个会话还没收尾 · 按要你做什么分好了组 · Esc 回到工作区",
-                            len = open.len()
-                        )
+                        super::board::heading::list_words(&self.workspace, &open, now())
                     })),
             )
             .child(div().flex_1())

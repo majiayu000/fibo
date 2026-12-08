@@ -6,6 +6,7 @@ use super::*;
 use fibo_core::{
     protocol::{MessageMatch, MessagePosition},
     sidebar as presets,
+    status_group::Column,
     text_search::{SearchQuery, match_ranges},
 };
 
@@ -79,8 +80,8 @@ pub(super) struct Search {
     /// The selected row in the palette, counted across all groups.
     index: usize,
     scroll: gpui::ScrollHandle,
-    /// The status count picked above an empty query: only that group is listed.
-    group: Option<Status>,
+    /// The column count picked above an empty query: only that group is listed.
+    group: Option<Column>,
     /// Rows a group shows past its first few, by group title, after 「再显示」.
     shown: HashMap<&'static str, usize>,
     message_search: Option<gpui::Task<()>>,
@@ -158,7 +159,7 @@ impl Search {
     #[cfg(feature = "visual-test")]
     /// As a click on a status count: a picked group lists no actions, so its first
     /// session is the first row.
-    pub(super) fn pick_group(&mut self, group: Option<Status>) {
+    pub(super) fn pick_group(&mut self, group: Option<Column>) {
         self.group = group;
         self.index = 0;
     }
@@ -168,12 +169,6 @@ const COLLAPSED: usize = 6;
 const MORE_STEP: usize = 20;
 const EXCERPT: usize = 90;
 /// The status counts above an empty query, as the top bar and 鸟瞰 name them.
-const COUNTED: [Status; 4] = [
-    Status::Waiting,
-    Status::Error,
-    Status::Running,
-    Status::Review,
-];
 impl Workbench {
     pub(super) fn search_palette(&self, cx: &Context<Self>) -> gpui::AnyElement {
         let query = self.search_query(cx);
@@ -392,7 +387,8 @@ impl Workbench {
         .with_priority(1)
         .into_any_element()
     }
-    /// 等你 / 出错 / 在跑 / 等你验收 with their counts; one narrows the list to that group.
+    /// 在跑 / 要你处理 / 停下了, the board's columns, with their counts; together they are
+    /// the 没收尾 the board's heading and the status bar say (#520). One narrows the list.
     fn status_filters(&self, cx: &Context<Self>) -> gpui::Div {
         let mut row = div()
             .flex_none()
@@ -405,7 +401,9 @@ impl Workbench {
             .border_b(px(T::BORDER_WIDTH))
             .border_color(T::color(T::border()))
             .font_features(T::tabular());
-        for (group, name, count) in self.status_counts() {
+        let counts = self.status_counts();
+        let open: usize = counts.iter().map(|(_, _, n)| n).sum();
+        for (group, name, count) in counts {
             let picked = self.search.group == Some(group);
             row = row.child(
                 div()
@@ -426,7 +424,10 @@ impl Workbench {
                     .text_color(T::color(if count == 0 { T::muted() } else { T::body() }))
                     .cursor_pointer()
                     .hover(|d| d.bg(T::color(T::button_hover())))
-                    .child(dot(group).when(count == 0, |d| d.opacity(T::ZERO_OPACITY)))
+                    .child(
+                        dot(super::board::heading::column_tone(group))
+                            .when(count == 0, |d| d.opacity(T::ZERO_OPACITY)),
+                    )
                     .child(name)
                     .child(
                         div()
@@ -447,8 +448,8 @@ impl Workbench {
         }
         row.child(div().flex_1()).child(
             label(match self.search.group {
-                Some(_) => t!("再点一下看全部"),
-                None => t!("还没收尾的会话按状态计数，点一下只看这一组"),
+                Some(_) => t!("再点一下看全部").to_owned(),
+                None => t!("共 {open} 个没收尾，按鸟瞰的列计数，点一下只看这一组", open),
             })
             .text_color(T::color(T::muted())),
         )

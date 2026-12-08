@@ -385,13 +385,14 @@ impl Workbench {
                     }
                 }
             }
-            // The palette empty, narrowed to 出错, with a query, and with one that finds
+            // The palette empty, narrowed to 要你处理, with a query, and with one that finds
             // nothing but whose halves do.
             "SearchEmpty" | "SearchGroup" | "Search" | "SearchNone" => {
                 self.nav.focused = Some("p0".into());
                 self.open_search(window, cx);
                 if name == "SearchGroup" {
-                    self.search.pick_group(Some(Status::Error));
+                    self.search
+                        .pick_group(Some(fibo_core::status_group::Column::Needs));
                 }
                 if name == "Search" || name == "SearchNone" {
                     let query = match name {
