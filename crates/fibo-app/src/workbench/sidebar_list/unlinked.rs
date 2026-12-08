@@ -288,7 +288,7 @@ mod tests {
         let view = include_str!("../sidebar/view.rs");
         assert!(view.contains("let listed_count = sessions.len();"));
         assert!(view.contains("self.sessions_header(listed_count, cx)"));
-        assert!(view.contains("self.flat_column(sidebar, listed_count, cx)"));
+        assert!(view.contains("self.flat_column(sidebar, cx)"));
     }
 
     /// 「好像没对齐」: dot and text in the columns of 会话优先's own rows,

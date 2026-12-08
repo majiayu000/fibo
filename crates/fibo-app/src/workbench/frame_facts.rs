@@ -68,9 +68,10 @@ pub(super) struct FrameFacts {
     /// row draws every frame.
     pub(super) needs_asking: bool,
     pub(super) needs_failed: bool,
-    /// How many sessions the window lists, open in a tab and not hidden, in every space:
-    /// 「本机 · N 个会话」.
-    pub(super) listed: usize,
+    /// How many sessions are not wrapped up on this machine (`status_group::unfinished`),
+    /// open in a tab or not: 「本机 · N 个没收尾」 in the status bar, 「M 个空间 · N 个没收尾」
+    /// at the sidebar's foot, and the number the board's heading says too (#520).
+    pub(super) unfinished: usize,
     spaces: FxHashMap<String, SpaceCounts>,
     // Indexes into agent_sessions, in the order shown under 先不管.
     quiet_sessions: FxHashMap<String, Vec<usize>>,
@@ -96,7 +97,7 @@ impl FactsCache {
 impl FrameFacts {
     fn work_out(w: &Workspace, inputs: Inputs) -> Self {
         let now = inputs.second;
-        let mut listed = 0;
+        let mut unfinished = 0;
         let (mut working, mut review) = (0, 0);
         let mut current: FxHashMap<String, Vec<usize>> = FxHashMap::default();
         let mut latest: FxHashMap<String, usize> = FxHashMap::default();
@@ -129,6 +130,9 @@ impl FrameFacts {
             if w.needs_you(s, now) {
                 needs_you.push(index);
             }
+            if fibo_core::status_group::unfinished(w, s, now) {
+                unfinished += 1;
+            }
             if sessions::automation_hidden_in(w, s).is_some() {
                 continue;
             }
@@ -144,12 +148,7 @@ impl FrameFacts {
                 }
                 continue;
             }
-            let space = if open() {
-                listed += 1;
-                w.session_space(s)
-            } else {
-                None
-            };
+            let space = if open() { w.session_space(s) } else { None };
             let managed = s.managed() || w.background_job(s).is_some();
             let status = ((managed || space.is_some()) && s.outcome.needs_review(now))
                 .then(|| fibo_core::status::of(w, s, now));
@@ -194,7 +193,7 @@ impl FrameFacts {
             needs_you,
             needs_asking,
             needs_failed,
-            listed,
+            unfinished,
             spaces,
             quiet_sessions,
             working,

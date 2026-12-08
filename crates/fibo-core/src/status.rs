@@ -375,10 +375,6 @@ pub fn needs_you(w: &Workspace, s: &AgentSession, now: u64) -> bool {
 pub fn asks_for_you(w: &Workspace, s: &AgentSession, now: u64) -> bool {
     // The session's own fields first: the window asks this of every session on every
     // frame, and most fail here before the content lookup hashes their id.
-    let shown = || match w.content.get(&s.id) {
-        Some(c) => c.hidden_for(s).is_none(),
-        None => s.current && s.binding.is_some(),
-    };
     // The terminal's conversation, in a tab (one whose process failed still asks), or one
     // its CLI runs in the background, a click from a terminal.
     ((s.managed()
@@ -388,7 +384,7 @@ pub fn asks_for_you(w: &Workspace, s: &AgentSession, now: u64) -> bool {
             .is_some_and(|t| w.terminal_tab(t).is_some()))
         || w.background_job(s).is_some())
         && s.outcome.needs_review(now)
-        && shown()
+        && crate::status_group::shown(w, s)
         && !task_closed(w, s)
         && of(w, s, now).needs_you()
 }

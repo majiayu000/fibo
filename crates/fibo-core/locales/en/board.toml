@@ -9,6 +9,7 @@
 "鸟瞰全部" = "Board"
 "还没有会话：在终端里运行 claude 或 codex，它们会按进度出现在下面几列 · Esc 回到工作区" = "No sessions yet: run claude or codex in a terminal and they show up in the columns below as they progress · Esc back to workspace"
 "{open} 个没收尾 · Esc 回到工作区" = "{open} open · Esc back to workspace"
+"本机 {here} 个没收尾 · 其他电脑 {elsewhere} 个 · Esc 回到工作区" = "{here} open on this Mac · {elsewhere} on other computers · Esc back to workspace"
 "收起很久没动 {stale}" = "Hide idle {stale}"
 "很久没动 {stale}" = "Idle {stale}"
 "稍后再看与已结束" = "Snoozed and ended"

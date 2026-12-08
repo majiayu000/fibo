@@ -50,6 +50,13 @@ impl Column {
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|c| c.key() == key)
     }
+    /// Whether a card here is work not yet wrapped up, what every 「N 个没收尾」 counts
+    /// (#520): 在跑, 要你处理 and 停下了, a closed tab's too. 做完了 is wrapped up;
+    /// 很久没动 has its own count beside the board's heading and the sidebar stops
+    /// counting it.
+    pub fn unfinished(self) -> bool {
+        matches!(self, Self::Running | Self::Needs | Self::Review)
+    }
 }
 
 /// How long a conversation you marked done stays in 做完了.
@@ -77,6 +84,23 @@ pub fn column(w: &Workspace, s: &AgentSession, now: u64) -> Option<Column> {
         _ => Column::Review,
     })
 }
+/// Not hidden as automation: a conversation with an interactive record, or one a hook
+/// bound before its first prompt wrote anything.
+pub fn shown(w: &Workspace, s: &AgentSession) -> bool {
+    match w.content.get(&s.id) {
+        Some(c) => c.hidden_for(s).is_none(),
+        None => s.current && s.binding.is_some(),
+    }
+}
+
+/// The one count of 没收尾 (#520): the board's heading, the status bar and the sidebar's
+/// foot all ask this, so they say the same number. A session on the board in a column
+/// that is not wrapped up (`Column::unfinished`), in a space not put aside and not
+/// hidden as automation; whether its tab is still open does not matter.
+pub fn unfinished(w: &Workspace, s: &AgentSession, now: u64) -> bool {
+    s.outcome.needs_review(now) && shown(w, s) && column(w, s, now).is_some_and(Column::unfinished)
+}
+
 fn completed_within(w: &Workspace, id: &str, now: u64, window: u64) -> bool {
     w.outcome_history
         .last(id)

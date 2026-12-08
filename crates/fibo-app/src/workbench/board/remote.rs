@@ -144,7 +144,7 @@ impl Workbench {
     /// The board's header, then a line for each machine it leaves out (先不管这台).
     pub(in crate::workbench) fn board_top(
         &self,
-        open: usize,
+        open: super::heading::Unfinished,
         stale: usize,
         empty: bool,
         cx: &Context<Self>,

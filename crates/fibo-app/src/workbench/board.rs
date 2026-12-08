@@ -16,6 +16,7 @@ mod composer;
 pub(super) use composer::{BoardQuick, FreshTodo};
 mod card;
 mod column;
+pub(super) mod heading;
 mod pill;
 pub(super) mod remote;
 use pill::{name_pill, pill};
@@ -283,16 +284,9 @@ impl Workbench {
             .unwrap_or_else(|| mesh_index(space))
     }
     pub(super) fn board_sessions(&self, now: u64) -> Vec<(Column, &AgentSession)> {
-        self.workspace
-            .agent_sessions
-            .iter()
-            .filter(|s| {
-                self.session_hidden(s).is_none()
-                    && self.matches_filter(s)
-                    && self.overview.agent.is_none_or(|a| a == s.runtime)
-            })
-            .filter_map(|s| column_of(&self.workspace, s, now).map(|c| (c, s)))
-            .collect()
+        heading::board_sessions_in(&self.workspace, now, |s| {
+            self.matches_filter(s) && self.overview.agent.is_none_or(|a| a == s.runtime)
+        })
     }
     fn board_todos(&self) -> Vec<&Task> {
         // A todo belongs to no Agent, so filtering by one leaves it in place.
@@ -341,7 +335,7 @@ impl Workbench {
             .iter()
             .map(|(c, _)| *c)
             .chain(remote.iter().map(|r| r.column));
-        let open = columns_of.clone().filter(|c| *c != Column::Done).count();
+        let open = heading::unfinished_on(&sessions, &remote);
         let stale = columns_of.filter(|c| *c == Column::Stale).count();
         let empty = sessions.is_empty()
             && remote.is_empty()
@@ -453,7 +447,7 @@ impl Workbench {
     }
     fn board_header(
         &self,
-        open: usize,
+        open: heading::Unfinished,
         stale: usize,
         empty: bool,
         cx: &Context<Self>,
@@ -541,7 +535,7 @@ impl Workbench {
                 label(if empty {
                     t!("还没有会话：在终端里运行 claude 或 codex，它们会按进度出现在下面几列 · Esc 回到工作区").to_owned()
                 } else {
-                    t!("{open} 个没收尾 · Esc 回到工作区", open)
+                    heading::heading_words(open)
                 })
                 .text_color(T::color(T::muted())),
             )

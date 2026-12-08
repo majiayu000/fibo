@@ -669,7 +669,6 @@ impl Workbench {
     pub(super) fn flat_column(
         &self,
         list: gpui::Stateful<gpui::Div>,
-        listed: usize,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let column = div()
@@ -683,7 +682,7 @@ impl Workbench {
             .child(list)
             .children(self.quiet_lines(cx))
             .child(self.flat_keys(cx))
-            .child(self.flat_foot(listed, cx));
+            .child(self.flat_foot(cx));
         // The rail lies over the left of the column rather than beside it: in a row, taffy
         // measures the whole list's content to size it (117 M instructions a redraw).
         let body = match (self.machine_layout() == Machines::Rail).then(|| self.machine_rail(cx)) {
@@ -730,8 +729,12 @@ impl Workbench {
             })
             .unwrap_or_else(|| (self.host.name(), true))
     }
-    /// The foot's first words.
-    pub(super) fn column_foot(&self, sessions: usize) -> String {
+    /// The foot's first words. This machine's are its spaces and what is not wrapped up in
+    /// any of them, the status bar's and the board heading's number (#520), not the rows
+    /// the list above happens to show. The brand row above already says 本机, so the foot
+    /// leaves it out and 「32 个没收尾」 fits beside 待办 (as the English always did).
+    pub(super) fn column_foot(&self) -> String {
+        let unfinished = self.facts().unfinished;
         match self
             .machine_scope()
             .filter(|_| self.machine_layout() == Machines::Rail)
@@ -742,15 +745,15 @@ impl Workbench {
                 len = self.remote_rows_of(i).len()
             ),
             None if self.host.attached() => t!(
-                "{machine} · {len} 个空间 · {sessions} 个会话",
+                "{machine} · {len} 个空间 · {unfinished} 个没收尾",
                 machine = self.host.name(),
                 len = self.workspace.spaces.len(),
-                sessions
+                unfinished
             ),
             None => t!(
-                "本机 · {len} 个空间 · {sessions} 个会话",
+                "{len} 个空间 · {unfinished} 个没收尾",
                 len = self.workspace.spaces.len(),
-                sessions
+                unfinished
             ),
         }
     }
