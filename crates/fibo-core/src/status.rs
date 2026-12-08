@@ -322,6 +322,7 @@ pub fn task_state(w: &Workspace, task: &Task, now: u64) -> TaskState {
         return TaskState::Proven;
     }
     let sessions: Vec<&AgentSession> = (w.agent_sessions.iter())
+        .map(|s| &**s)
         .filter(|s| s.task.as_ref() == Some(&task.id))
         .collect();
     if sessions.iter().any(|s| of(w, s, now) != Status::Closed) {

@@ -31,7 +31,7 @@ fn with_tasks(sessions: Vec<AgentSession>) -> Workspace {
             agent: Agent::Codex,
         });
     }
-    w.agent_sessions = sessions;
+    w.agent_sessions = sessions.into_iter().map(Into::into).collect();
     w
 }
 
@@ -109,7 +109,7 @@ fn a_name_the_user_gave_stays_and_frees_the_title() {
     assert_eq!(titles(&w), ["dy pr回复", "fibo纵览"]);
     let unnamed = AgentSession {
         name: String::new(),
-        ..w.agent_sessions[0].clone()
+        ..w.agent_sessions[0].clone().into_inner()
     };
     assert_eq!(w.session_title(&unnamed), "fibo纵览 · Codex");
 }

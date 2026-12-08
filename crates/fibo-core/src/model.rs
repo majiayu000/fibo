@@ -60,7 +60,8 @@ pub struct Workspace {
     pub tasks: Vec<Task>,
     pub tabs: Vec<Tab>,
     pub terminals: Vec<Terminal>,
-    pub agent_sessions: Vec<AgentSession>,
+    /// Shared row by row between copies of the workspace; see `SharedRow`.
+    pub agent_sessions: Vec<SharedRow<AgentSession>>,
     pub content: rustc_hash::FxHashMap<String, std::sync::Arc<crate::content::Content>>,
 }
 
@@ -562,6 +563,17 @@ impl Workspace {
         self.agent_sessions
             .iter()
             .find(|s| s.current && s.terminal.as_deref() == Some(terminal))
+            .map(|s| &**s)
+    }
+    /// `current_agent` of every terminal at once, for one pass over the sessions.
+    pub fn current_agents(&self) -> std::collections::HashMap<&str, &AgentSession> {
+        let mut by_terminal = std::collections::HashMap::new();
+        for s in self.agent_sessions.iter().filter(|s| s.current) {
+            if let Some(terminal) = s.terminal.as_deref() {
+                by_terminal.entry(terminal).or_insert(&**s);
+            }
+        }
+        by_terminal
     }
     /// The command that resumes a conversation with the flags its Agent was started with.
     /// The id of the background job running `session` outside any terminal, if one is live.
@@ -596,6 +608,8 @@ pub use outcome_versions::OutcomeVersions;
 mod edit;
 pub use edit::{Edit, SeenSession};
 mod pins;
+mod shared_row;
+pub use shared_row::SharedRow;
 mod seen_turns;
 mod space;
 mod task_edit;

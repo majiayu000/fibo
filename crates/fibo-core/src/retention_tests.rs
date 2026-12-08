@@ -98,12 +98,12 @@ fn a_conversation_back_from_the_archive_keeps_what_you_gave_it() {
         name: String::new(),
         outcome: Outcome::Open,
         updated: now() + 31 * DAY,
-        ..archived.clone()
+        ..archived.clone().into_inner()
     };
     w.observe_agent(made).unwrap();
     w.content
         .insert("new-id".into(), w.content.values().next().unwrap().clone());
-    readopt(&mut w, "new-id", archived.clone(), terminal).unwrap();
+    readopt(&mut w, "new-id", archived.clone().into_inner(), terminal).unwrap();
     let back = w
         .agent_sessions
         .iter()
@@ -172,7 +172,7 @@ fn a_conversation_resumed_elsewhere_no_longer_belongs_to_the_lost_pane() {
     w.agent_sessions.retain(|s| s.id != "fresh");
     recovery.terminal = Some("pty-fresh".into());
     // The first sighting in a live replacement is what retires the old suggestions.
-    w.observe_agent(recovery).unwrap();
+    w.observe_agent(recovery.into_inner()).unwrap();
     assert_eq!(w.current_agent("pty-fresh").unwrap().id, "review");
     assert_eq!(w.lost_agents.get("pty-review"), Some(&None));
     assert!(!w.lost_agents.contains_key("pty-closed"));

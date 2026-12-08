@@ -181,6 +181,7 @@ impl Workbench {
             .workspace
             .agent_sessions
             .iter()
+            .map(|s| &**s)
             .filter(|s| {
                 s.outcome.needs_review(now())
                     && self.session_hidden(s).is_none()

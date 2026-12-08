@@ -98,20 +98,23 @@ mod tests {
         }
         w.agent_starts
             .insert("gone".into(), AgentStart::resuming(Agent::Claude, "c1"));
-        w.agent_sessions.push(AgentSession {
-            id: "a".into(),
-            runtime: Agent::Codex,
-            cli_session_id: "t".into(),
-            terminal: Some("bound".into()),
-            current: true,
-            task: None,
-            outcome: Outcome::Open,
-            updated: 1,
-            cwd: "/w".into(),
-            transcript: "/l.jsonl".into(),
-            name: String::new(),
-            binding: Some(Binding::Hook),
-        });
+        w.agent_sessions.push(
+            AgentSession {
+                id: "a".into(),
+                runtime: Agent::Codex,
+                cli_session_id: "t".into(),
+                terminal: Some("bound".into()),
+                current: true,
+                task: None,
+                outcome: Outcome::Open,
+                updated: 1,
+                cwd: "/w".into(),
+                transcript: "/l.jsonl".into(),
+                name: String::new(),
+                binding: Some(Binding::Hook),
+            }
+            .into(),
+        );
         w.settle_starts();
         let mut left: Vec<_> = w.agent_starts.keys().cloned().collect();
         left.sort();

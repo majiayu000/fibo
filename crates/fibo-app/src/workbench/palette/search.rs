@@ -8,6 +8,7 @@ impl Workbench {
             .workspace
             .agent_sessions
             .iter()
+            .map(|s| &**s)
             // A space put aside is still found: search is one way back to it.
             .filter(|s| sessions::automation_hidden_in(&self.workspace, s).is_none())
             .collect();

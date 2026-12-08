@@ -147,7 +147,7 @@ fn any_sequence_of_edits_keeps_one_name() {
                 .agent_sessions
                 .iter()
                 .filter(|s| s.current)
-                .cloned()
+                .map(|s| AgentSession::clone(s))
                 .collect();
             let s = &live[rng.pick(live.len())];
             let name = ["", "甲", "乙 丙", "部署"][rng.pick(4)].to_owned();
@@ -250,7 +250,7 @@ fn a_todo_and_its_sessions_move_together() {
     next.id = "review-next".into();
     next.cli_session_id = "cli-review-next".into();
     next.task = None;
-    w.observe_agent(next).unwrap();
+    w.observe_agent(next.into_inner()).unwrap();
     let next = w
         .agent_sessions
         .iter()

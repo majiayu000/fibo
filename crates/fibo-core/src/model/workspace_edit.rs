@@ -241,9 +241,9 @@ impl Workspace {
         }
         let id = observed.id.clone();
         if let Some(index) = prior {
-            self.agent_sessions[index] = observed;
+            self.agent_sessions[index] = observed.into();
         } else {
-            self.agent_sessions.push(observed);
+            self.agent_sessions.push(observed.into());
         }
         self.adopt_tab_name(&id);
         self.revision += 1;
@@ -254,7 +254,7 @@ impl Workspace {
     pub fn append_unbound_agent(&mut self, observed: AgentSession) -> usize {
         debug_assert!(observed.terminal.is_none());
         let position = self.agent_sessions.len();
-        self.agent_sessions.push(observed);
+        self.agent_sessions.push(observed.into());
         self.revision += 1;
         position
     }

@@ -155,7 +155,9 @@ impl Workbench {
                 tab.is_some_and(|t| self.nav.tab.as_ref() == Some(&t.id))
             )
         };
-        let sessions: Vec<String> = (self.workspace.agent_sessions.iter()).map(row).collect();
+        let sessions: Vec<String> = (self.workspace.agent_sessions.iter())
+            .map(|s| row(s))
+            .collect();
         format!(
             "overview={} queue={} index={} review={} rest={} current={:?} here={:?} blocked={:?} defer_form={} review_changes={} button={} sessions={sessions:?}",
             self.nav.overview,

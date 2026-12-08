@@ -27,7 +27,7 @@ pub(super) fn panes(host: &Host) -> Vec<Pane> {
                 *pid,
                 s.terminal.clone().unwrap(),
                 s.runtime,
-                Some(s.clone()),
+                Some(AgentSession::clone(s)),
             ));
         }
     }
@@ -42,6 +42,7 @@ pub(super) fn holder<'a>(workspace: &'a Workspace, t: &Transcript) -> Option<&'a
         .agent_sessions
         .iter()
         .find(|s| s.current && s.runtime == t.runtime && s.cli_session_id == t.cli_id)
+        .map(|s| &**s)
 }
 /// Whether a terminal has run `t`: some pane holds it, or held it before its Agent moved on or
 /// ended. Kept with the conversation, so a host that restarted still knows.

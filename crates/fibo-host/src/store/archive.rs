@@ -105,7 +105,7 @@ impl Store {
         // A recently reused path can admit an extra row; loading its card still checks ownership.
         let mut rows = stmt.query(params![cutoff, kept]).map_err(db_error)?;
         while let Some(row) = rows.next().map_err(db_error)? {
-            w.agent_sessions.push(session(row)?);
+            w.agent_sessions.push(session(row)?.into());
         }
 
         let referenced: HashSet<_> = w

@@ -61,7 +61,11 @@ fn assert_same_as_walking(w: &Workspace, resumed: &HashMap<String, String>, now:
             .iter()
             .filter(|s| s.terminal.as_deref() == Some(t))
             .max_by_key(|s| w.session_updated(s));
-        assert_eq!(id(facts.latest(w, t)), id(walked), "latest {t}");
+        assert_eq!(
+            id(facts.latest(w, t)),
+            id(walked.map(|s| &**s)),
+            "latest {t}"
+        );
     }
     for tab in &w.tabs {
         let ids = w.tab_terminals(&tab.id);
@@ -96,6 +100,7 @@ fn assert_same_as_walking(w: &Workspace, resumed: &HashMap<String, String>, now:
     let glyphs = |pick: &dyn Fn(Status) -> bool| {
         w.agent_sessions
             .iter()
+            .map(|s| &**s)
             .filter(shown)
             .filter(|s| s.managed() && s.outcome.needs_review(now))
             .filter(|s| pick(fibo_core::status::of(w, s, now)))
@@ -108,6 +113,7 @@ fn assert_same_as_walking(w: &Workspace, resumed: &HashMap<String, String>, now:
         let listed: Vec<_> = w
             .agent_sessions
             .iter()
+            .map(|s| &**s)
             .filter(|s| sessions::session_open_in(w, resumed, s))
             .filter(|s| w.session_space(s) == Some(&space.id) && shown(s))
             .collect();
@@ -140,6 +146,7 @@ fn assert_same_as_walking(w: &Workspace, resumed: &HashMap<String, String>, now:
             let mut rows: Vec<_> = w
                 .agent_sessions
                 .iter()
+                .map(|s| &**s)
                 .filter(|s| {
                     (sessions::session_open_in(w, resumed, s)
                         || w.lost_agents.values().flatten().any(|id| *id == s.id))
@@ -166,7 +173,7 @@ fn session(id: &str, terminal: Option<&str>, current: bool, updated: u64) -> Age
         current,
         updated,
         outcome: Outcome::Open,
-        ..fixture().agent_sessions[0].clone()
+        ..fixture().agent_sessions[0].clone().into_inner()
     }
 }
 
@@ -182,25 +189,28 @@ fn shown_as(w: &mut Workspace, id: &str, turn: Turn) {
 #[test]
 fn facts_answer_as_walking_every_session_does() {
     let mut w = fixture();
-    w.agent_sessions.extend([
-        // Current on the tab's last pane, yet first in workspace order; and asking.
-        session("asking", Some("t3"), true, 1),
-        // Two current on one terminal: the first in workspace order is the current one.
-        session("first", Some("t0"), true, 5),
-        session("second", Some("t0"), true, 9),
-        // Running, but hidden: no count may include it.
-        session("hidden", Some("t0"), true, 6),
-        // A later record loses to content that was updated later.
-        session("record-newer", Some("t1"), false, 7),
-        session("content-newer", Some("t1"), false, 3),
-        // Equal times: the last of them is the latest, as `max_by_key` picks.
-        session("tie-a", Some("t2"), false, 7),
-        session("tie-b", Some("t2"), false, 7),
-        // On a terminal outside any tab, on none, and being resumed in a free one.
-        session("outside", Some("gone"), true, 2),
-        session("scanned", None, false, 4),
-        session("resuming", None, false, 4),
-    ]);
+    w.agent_sessions.extend(
+        [
+            // Current on the tab's last pane, yet first in workspace order; and asking.
+            session("asking", Some("t3"), true, 1),
+            // Two current on one terminal: the first in workspace order is the current one.
+            session("first", Some("t0"), true, 5),
+            session("second", Some("t0"), true, 9),
+            // Running, but hidden: no count may include it.
+            session("hidden", Some("t0"), true, 6),
+            // A later record loses to content that was updated later.
+            session("record-newer", Some("t1"), false, 7),
+            session("content-newer", Some("t1"), false, 3),
+            // Equal times: the last of them is the latest, as `max_by_key` picks.
+            session("tie-a", Some("t2"), false, 7),
+            session("tie-b", Some("t2"), false, 7),
+            // On a terminal outside any tab, on none, and being resumed in a free one.
+            session("outside", Some("gone"), true, 2),
+            session("scanned", None, false, 4),
+            session("resuming", None, false, 4),
+        ]
+        .map(Into::into),
+    );
     shown_as(&mut w, "first", Turn::Running);
     shown_as(&mut w, "hidden", Turn::Running);
     w.content
@@ -250,7 +260,7 @@ fn facts_answer_as_walking_every_session_does() {
         cwd: "/tmp/nested".into(),
     });
     w.agent_sessions
-        .push(session("failed", Some("t3"), true, 11));
+        .push(session("failed", Some("t3"), true, 11).into());
     w.agent_sessions.last_mut().unwrap().cwd = "/tmp/nested".into();
     shown_as(&mut w, "failed", Turn::Error);
     assert_same_as_walking(&w, &resumed, 1000);
@@ -293,6 +303,7 @@ fn the_board_the_status_bar_and_the_sidebar_count_the_same_unfinished() {
             .find(|s| s.id == case)
             .unwrap()
             .clone()
+            .into_inner()
     };
     // Its tab closed after a finished turn: 停下了, not open anywhere.
     let mut closed = like(&w, "closed-tab", "review");
@@ -308,7 +319,7 @@ fn the_board_the_status_bar_and_the_sidebar_count_the_same_unfinished() {
         c.updated = started;
         w.content.insert(s.id.clone(), std::sync::Arc::new(c));
     }
-    w.agent_sessions.extend([closed, quiet]);
+    w.agent_sessions.extend([closed, quiet].map(Into::into));
 
     let column = |id: &str| {
         let s = w.agent_sessions.iter().find(|s| s.id == id).unwrap();

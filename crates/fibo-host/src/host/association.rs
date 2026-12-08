@@ -2,6 +2,7 @@
 //! missed log writes and following an associated session's log.
 use super::*;
 use crate::recognition::Transcript;
+use fibo_core::model::SharedRow;
 use fibo_platform::file_watch::flag;
 use std::collections::HashSet;
 
@@ -15,7 +16,7 @@ type SessionPositions<'a> = HashMap<Agent, HashMap<&'a str, Option<usize>>>;
 
 fn session_positions<'a>(
     transcripts: &'a [Transcript],
-    sessions: &[AgentSession],
+    sessions: &[SharedRow<AgentSession>],
 ) -> SessionPositions<'a> {
     // Borrow the keys from the batch, so observing a transcript can update the
     // workspace in place. Keep the first position, as the former .find() did.
@@ -39,7 +40,7 @@ fn session_positions<'a>(
 
 fn session_position(
     positions: Option<&SessionPositions<'_>>,
-    sessions: &[AgentSession],
+    sessions: &[SharedRow<AgentSession>],
     transcript: &Transcript,
 ) -> Option<usize> {
     match positions {

@@ -19,11 +19,14 @@ fn stored(host: &mut Host) {
         exit_code: Some(0),
         error: None,
     });
-    next.agent_sessions.push(AgentSession {
-        name: "我起的名".into(),
-        outcome: Outcome::Completed,
-        ..session("old", 1, Some("t"), false)
-    });
+    next.agent_sessions.push(
+        AgentSession {
+            name: "我起的名".into(),
+            outcome: Outcome::Completed,
+            ..session("old", 1, Some("t"), false)
+        }
+        .into(),
+    );
     host.commit(next).unwrap();
 }
 

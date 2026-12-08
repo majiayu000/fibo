@@ -7,7 +7,7 @@
 //! applies it to the workspace as the host sent it, not to the copy it edits itself (a
 //! divider drag's preview), so such an edit never outlives the next reply.
 use crate::content::Content;
-use crate::model::{AgentSession, Workspace};
+use crate::model::{AgentSession, SharedRow, Workspace};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -27,7 +27,7 @@ pub struct Delta {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fields: bool,
     /// With a base, the sessions that are new or changed; without, all of them in order.
-    pub sessions: Vec<AgentSession>,
+    pub sessions: Vec<SharedRow<AgentSession>>,
     /// The session ids in order, when they differ from the base's.
     pub order: Option<Vec<String>>,
     pub content: FxHashMap<String, Arc<Content>>,
@@ -61,7 +61,7 @@ pub struct Kept {
 #[derive(Debug, Default)]
 pub struct Hashes {
     content: FxHashMap<String, (Arc<Content>, u64)>,
-    sessions: FxHashMap<String, (AgentSession, u64)>,
+    sessions: FxHashMap<String, (SharedRow<AgentSession>, u64)>,
     rest: rest::Seen,
 }
 
@@ -76,7 +76,7 @@ impl Hashes {
         self.content.insert(id.to_owned(), (Arc::clone(c), h));
         h
     }
-    fn session(&mut self, s: &AgentSession) -> u64 {
+    fn session(&mut self, s: &SharedRow<AgentSession>) -> u64 {
         if let Some((seen, h)) = self.sessions.get(&s.id)
             && seen == s
         {
@@ -195,9 +195,9 @@ pub fn apply(delta: Delta, base: Option<&Kept>) -> Result<Kept, String> {
         w.content = content;
         return Ok(Kept { workspace: w });
     };
-    let mut changed: FxHashMap<String, AgentSession> =
+    let mut changed: FxHashMap<String, SharedRow<AgentSession>> =
         sessions.into_iter().map(|s| (s.id.clone(), s)).collect();
-    let old: FxHashMap<&str, &AgentSession> = base
+    let old: FxHashMap<&str, &SharedRow<AgentSession>> = base
         .agent_sessions
         .iter()
         .map(|s| (s.id.as_str(), s))

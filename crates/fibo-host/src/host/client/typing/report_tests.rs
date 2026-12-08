@@ -70,7 +70,7 @@ fn a_delayed_report_never_writes_into_the_next_conversation() {
     let now = fibo_core::content::now();
     host.workspace
         .agent_sessions
-        .push(session("old", now, Some(id), true));
+        .push(session("old", now, Some(id), true).into());
     let shared = Arc::new(Mutex::new(host));
     let (stalled, reached) = channel();
     let (release, continue_writing) = channel();
@@ -100,7 +100,7 @@ fn a_delayed_report_never_writes_into_the_next_conversation() {
         })
     };
     lock(&shared).unwrap().workspace.agent_sessions[0] =
-        session("replacement", now, Some(id), true);
+        session("replacement", now, Some(id), true).into();
     release.send(()).unwrap();
     blocker.join().unwrap().unwrap();
     let refused = stale.join().unwrap().unwrap_err();

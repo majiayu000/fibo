@@ -535,20 +535,23 @@ mod tests {
             ..Default::default()
         };
         let mut w = Workspace {
-            agent_sessions: vec![AgentSession {
-                id: "a".into(),
-                runtime: Agent::Codex,
-                cli_session_id: "a".into(),
-                terminal: None,
-                current: false,
-                task: None,
-                outcome: Outcome::Open,
-                updated: 0,
-                cwd: "/tmp".into(),
-                transcript: String::new(),
-                binding: None,
-                name: String::new(),
-            }],
+            agent_sessions: vec![
+                AgentSession {
+                    id: "a".into(),
+                    runtime: Agent::Codex,
+                    cli_session_id: "a".into(),
+                    terminal: None,
+                    current: false,
+                    task: None,
+                    outcome: Outcome::Open,
+                    updated: 0,
+                    cwd: "/tmp".into(),
+                    transcript: String::new(),
+                    binding: None,
+                    name: String::new(),
+                }
+                .into(),
+            ],
             ..Default::default()
         };
         w.content

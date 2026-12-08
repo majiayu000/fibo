@@ -613,7 +613,7 @@ mod session_tests {
     #[test]
     fn chat_identity_tracks_the_current_conversation_not_the_terminal() {
         let mut workspace = Workspace {
-            agent_sessions: vec![session("a", 1, Some("t"), true)],
+            agent_sessions: vec![session("a", 1, Some("t"), true).into()],
             ..Default::default()
         };
         assert!(check_session(&workspace, "t", Some("a")).is_ok());
@@ -621,7 +621,7 @@ mod session_tests {
         workspace.agent_sessions[0].current = false;
         workspace
             .agent_sessions
-            .push(session("b", 2, Some("t"), true));
+            .push(session("b", 2, Some("t"), true).into());
         assert!(check_session(&workspace, "t", Some("a")).is_err());
         assert!(check_session(&workspace, "t", Some("b")).is_ok());
         workspace.agent_sessions[1].current = false;

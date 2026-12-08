@@ -183,6 +183,7 @@ impl Workbench {
             .workspace
             .agent_sessions
             .iter()
+            .map(|s| &**s)
             .filter(|s| {
                 s.current
                     && self.session_hidden(s).is_none()

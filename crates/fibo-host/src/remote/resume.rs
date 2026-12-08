@@ -19,7 +19,8 @@ pub(super) fn last(w: &Workspace, cwd: &str, agent: Agent) -> Option<rp::LastSes
                 .get(&s.id)
                 .is_some_and(|c| c.hidden_for(s).is_none() && !c.asks.is_empty())
     };
-    let s = (w.agent_sessions.iter().filter(shown)).max_by_key(|s| w.session_updated(s))?;
+    let s = (w.agent_sessions.iter().map(|s| &**s).filter(shown))
+        .max_by_key(|s| w.session_updated(s))?;
     Some(rp::LastSession {
         id: s.id.clone(),
         title: w.session_title(s),

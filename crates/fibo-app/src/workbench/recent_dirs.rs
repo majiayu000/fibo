@@ -166,11 +166,11 @@ mod tests {
             name: String::new(),
         };
         w.agent_sessions = vec![
-            session("a", 1, &old),
-            session("b", 5, &format!("{new}/")),
-            session("c", 3, &old),
-            session("d", 9, &home),
-            session("e", 8, "/nonexistent/kl-gone"),
+            session("a", 1, &old).into(),
+            session("b", 5, &format!("{new}/")).into(),
+            session("c", 3, &old).into(),
+            session("d", 9, &home).into(),
+            session("e", 8, "/nonexistent/kl-gone").into(),
         ];
         w.spaces.push(Space {
             id: "p".into(),
