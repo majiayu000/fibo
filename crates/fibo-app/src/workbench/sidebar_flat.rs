@@ -692,7 +692,7 @@ impl Workbench {
     }
     /// The foot: this machine and what it lists; the space's todos, the view, pairing a
     /// phone and settings.
-    pub(super) fn flat_foot(&self, sessions: usize, cx: &Context<Self>) -> gpui::Div {
+    pub(super) fn flat_foot(&self, cx: &Context<Self>) -> gpui::Div {
         let todos = self.space_todos().0.len();
         let todos_open = self.tasks.todos_open;
         let view_open = self.sidebar.view_menu.is_some();
@@ -717,7 +717,7 @@ impl Workbench {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(self.column_foot(sessions)),
+                    .child(self.column_foot()),
             )
             .child(
                 div()

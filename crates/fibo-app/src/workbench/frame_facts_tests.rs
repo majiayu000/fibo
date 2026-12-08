@@ -87,13 +87,12 @@ fn assert_same_as_walking(w: &Workspace, resumed: &HashMap<String, String>, now:
     let got: Vec<_> = facts.needs_you(w).iter().map(|s| s.id.clone()).collect();
     assert_eq!(got, walked, "needs you");
     let shown = |s: &&AgentSession| sessions::session_hidden_in(w, s).is_none();
-    let listed = w
+    let unfinished = w
         .agent_sessions
         .iter()
-        .filter(shown)
-        .filter(|s| sessions::session_open_in(w, resumed, s))
+        .filter(|s| fibo_core::status_group::unfinished(w, s, now))
         .count();
-    assert_eq!(facts.listed, listed, "listed");
+    assert_eq!(facts.unfinished, unfinished, "unfinished");
     let glyphs = |pick: &dyn Fn(Status) -> bool| {
         w.agent_sessions
             .iter()
@@ -228,7 +227,11 @@ fn facts_answer_as_walking_every_session_does() {
     // The walk above is only worth something if these cases reach every count.
     let facts = FrameFacts::work_out(&w, inputs(&w, &resumed, 1000));
     let idle = FrameFacts::work_out(&w, inputs(&w, &HashMap::new(), 1000));
-    assert_eq!(facts.listed, idle.listed + 1, "a resume is listed");
+    assert_eq!(
+        facts.space_counts("space").count,
+        idle.space_counts("space").count + 1,
+        "a resume is listed"
+    );
     assert!(
         facts.working > 0 && facts.review > 0 && !facts.needs_you.is_empty(),
         "{facts:?}"
@@ -269,6 +272,79 @@ fn facts_answer_as_walking_every_session_does() {
         "quiet follows the tab"
     );
     assert_eq!(quiet.space_counts("nested").count, 0);
+}
+
+/// 「鸟瞰写 37 个没收尾，侧栏底部 3 个会话，状态栏 3 个会话」(#520): the board's heading,
+/// the status bar and the sidebar's foot say one number for this machine, core's
+/// `status_group::unfinished`. A turn stopped in a tab you closed (停下了) is in it; one
+/// gone quiet past the stale days (很久没动, counted beside the heading), a finished
+/// conversation and a just-opened one are not.
+#[test]
+fn the_board_the_status_bar_and_the_sidebar_count_the_same_unfinished() {
+    use super::super::board::heading::{board_sessions_in, unfinished_on};
+    use fibo_core::status_group::{self, Column};
+    let at = fibo_core::content::now();
+    let mut w = fibo_core::sample::every_state();
+    let like = |w: &Workspace, id: &str, case: &str| AgentSession {
+        id: id.into(),
+        cli_session_id: id.into(),
+        ..w.agent_sessions
+            .iter()
+            .find(|s| s.id == case)
+            .unwrap()
+            .clone()
+    };
+    // Its tab closed after a finished turn: 停下了, not open anywhere.
+    let mut closed = like(&w, "closed-tab", "review");
+    closed.terminal = Some("pty-closed-tab".into());
+    closed.current = false;
+    // Closed too, and untouched for longer than the stale days.
+    let mut quiet = like(&w, "long-quiet", "review");
+    quiet.terminal = Some("pty-long-quiet".into());
+    quiet.current = false;
+    for (s, started) in [(&closed, at - 60), (&quiet, at - 30 * 86_400)] {
+        let mut c = (**w.content.get("review").unwrap()).clone();
+        c.turn_started = started;
+        c.updated = started;
+        w.content.insert(s.id.clone(), std::sync::Arc::new(c));
+    }
+    w.agent_sessions.extend([closed, quiet]);
+
+    let column = |id: &str| {
+        let s = w.agent_sessions.iter().find(|s| s.id == id).unwrap();
+        status_group::column(&w, s, at)
+    };
+    assert_eq!(column("closed-tab"), Some(Column::Review));
+    assert_eq!(column("long-quiet"), Some(Column::Stale));
+    let core: Vec<_> = (w.agent_sessions.iter())
+        .filter(|s| status_group::unfinished(&w, s, at))
+        .map(|s| s.id.as_str())
+        .collect();
+    assert!(core.contains(&"closed-tab"), "{core:?}");
+    for left_out in ["long-quiet", "closed", "fresh", "hidden"] {
+        assert!(!core.contains(&left_out), "{left_out}: {core:?}");
+    }
+
+    // The status bar and the sidebar's foot read this.
+    let facts = FrameFacts::work_out(&w, inputs(&w, &HashMap::new(), at));
+    assert_eq!(facts.unfinished, core.len());
+    // The board's heading counts its own cards, with no filter on.
+    let board = board_sessions_in(&w, at, |_| true);
+    assert_eq!(unfinished_on(&board, &[]).here, core.len());
+
+    // And each of them shows that number, not a count of its own.
+    let source = |rel: &str| {
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap()
+    };
+    let statusbar = source("src/workbench/statusbar.rs");
+    assert!(statusbar.contains("let unfinished = self.facts().unfinished;"));
+    assert!(statusbar.contains("\"{name} · {unfinished} 个没收尾\""));
+    let foot = source("src/workbench/sidebar_machine_views.rs");
+    assert!(foot.contains("let unfinished = self.facts().unfinished;"));
+    assert!(foot.contains("\"{len} 个空间 · {unfinished} 个没收尾\""));
+    let board = source("src/workbench/board.rs");
+    assert!(board.contains("let open = heading::unfinished_on(&sessions, &remote);"));
+    assert!(board.contains("heading::heading_words(open)"));
 }
 
 #[test]

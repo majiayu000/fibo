@@ -34,14 +34,15 @@ impl Workbench {
         let detail = (self.store.cut_off_reason())
             .unwrap_or(&self.store.recognition().detail)
             .to_owned();
-        // 「本机 · 11 个会话」: this machine and how many sessions it lists. What needs you
-        // is the title row's 要你处理 alone; a click here still lists what works or waits.
-        let listed = self.facts().listed;
+        // 「本机 · 11 个没收尾」: this machine and what is not wrapped up there, the number
+        // the board's heading and the sidebar's foot say too (#520). What needs you is the
+        // title row's 要你处理 alone; a click here still lists what works or waits.
+        let unfinished = self.facts().unfinished;
         let host = item("status-host", open == Some(StatusPop::Sessions))
             .aria_label(t!(
-                "{name}，{listed} 个会话",
+                "{name}，{unfinished} 个没收尾",
                 name = self.host.name(),
-                listed
+                unfinished
             ))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_status(StatusPop::Sessions, cx)))
             .child(div().size(px(T::DOT)).rounded_full().bg(if cut {
@@ -63,7 +64,11 @@ impl Workbench {
                                 .1
                                 .to_owned()
                         } else if fit.working {
-                            t!("{name} · {listed} 个会话", name = self.host.name(), listed)
+                            t!(
+                                "{name} · {unfinished} 个没收尾",
+                                name = self.host.name(),
+                                unfinished
+                            )
                         } else {
                             self.host.name()
                         }),
