@@ -8,6 +8,7 @@ mod keys;
 mod launch;
 mod layer_keys;
 mod main_area;
+pub(super) mod session_keys;
 mod strip;
 mod tabs;
 pub(super) use bars::marked_button;
@@ -21,6 +22,9 @@ impl Render for Workbench {
         // Settings can change another connection while a hosted workbench is in front.
         if std::mem::take(&mut self.hosts.reach_again) {
             self.reach_hosts(window, cx);
+        }
+        if self.sidebar.collapsed && self.sidebar_focus.contains_focused(window, cx) {
+            self.restore_shown_focus(cx);
         }
         // Another machine's spaces picked: its own workbench beside this window's sidebar.
         if let Some(view) = self.hosted_view() {

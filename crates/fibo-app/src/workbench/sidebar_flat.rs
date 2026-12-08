@@ -432,6 +432,9 @@ impl Workbench {
             )
         });
         let row = flat_row_box(row, selected, two)
+            .map(|row| {
+                super::render::session_keys::session_control(row, &from.session_title(session), g)
+            })
             .when(!two && renaming.is_none(), |d| d.h(px(ONE_LINE_ROW)))
             .when(dropped, |d| d.opacity(0.55))
             .child(mark)
