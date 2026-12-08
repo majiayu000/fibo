@@ -18,6 +18,7 @@ impl Workbench {
             name,
             "Overview"
                 | "OverviewEnd"
+                | "OverviewList"
                 | "Closed"
                 | "BoardDrawer"
                 | "BoardAccept"
@@ -28,6 +29,8 @@ impl Workbench {
         self.overview.drawer = None;
         self.overview.toast = None;
         self.overview.closed_only = name == "Closed";
+        // 鸟瞰's list page, as 「稍后再看与已结束」 opens it.
+        self.overview.show_closed = name == "OverviewList";
         self.nav.zoomed = None;
         self.nav.space = "s0".into();
         self.nav.tab = Some(
@@ -406,7 +409,7 @@ impl Workbench {
             "Closed" => self.visual_close_two_sessions(),
             // The overview's foot: the folded groups below the cards.
             "OverviewEnd" => self.overview.scroll.scroll_to_bottom(),
-            "Overview" | "Menubar" | "BoardDrag" | "BoardRefuseDrag" => (),
+            "Overview" | "OverviewList" | "Menubar" | "BoardDrag" | "BoardRefuseDrag" => (),
             // `Settings-{General|Look|Terminal|Keys|Notifications|Phones|Plugins|About}`: the
             // settings window open on that page (MOORING_LANG=en for its English).
             settings if settings.starts_with("Settings-") => {
