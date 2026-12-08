@@ -674,6 +674,22 @@ mod tests {
             .replace("❯ No, exit", "  No, exit")
             .replace("  Yes, I trust", "❯ Yes, I trust");
         assert!(trust_screen(&moved).unwrap().on_yes);
+        // Claude Code 2.1.337 in a worktree of a repository not yet trusted (12-08 RC walk).
+        let repo = fixture("claude", "trust-repository-real");
+        let t = trust_screen(&repo).unwrap();
+        assert_eq!(t.folder, "~/t/repo-worktrees/echo-walk");
+        assert!(t.question.contains("this folder first. This folder is part of the repository at: ~/t/repo Saying yes trusts that whole repository"), "{}", t.question);
+        assert!(t.question.ends_with("can run commands."), "{}", t.question);
+        assert!(!t.on_yes);
+        let moved = repo
+            .replace("❯ No, exit", "  No, exit")
+            .replace("  Yes, I trust", "❯ Yes, I trust");
+        let t = trust_screen(&moved).unwrap();
+        assert!(
+            t.on_yes && t.question.ends_with("can run commands."),
+            "{}",
+            t.question
+        );
         let codex = screen("codex");
         let t = trust_screen(&codex).unwrap();
         assert_eq!(
