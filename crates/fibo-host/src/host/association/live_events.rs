@@ -119,7 +119,8 @@ mod tests {
         assert!(failed.unwrap().is_none());
         assert_eq!(cli_ids(&index), ["first", "new", "old"]);
         assert!(take(&mut read).is_some(), "read while it walked");
-        drop((watch, shared));
-        fs::remove_dir_all(root).unwrap();
+        // Every handle on the index first: Windows keeps an open file from being removed.
+        drop((watch, shared, index));
+        let _ = fs::remove_dir_all(root);
     }
 }
