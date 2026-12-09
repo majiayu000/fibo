@@ -34,6 +34,9 @@ use live::Live;
 
 /// Phones one machine serves at once.
 const MAX_SESSIONS: usize = 64;
+/// Unauthenticated handshakes allowed in flight at once, separate from open sessions so
+/// `Wopen` floods cannot starve authenticated devices.
+const MAX_PENDING_HANDSHAKES: usize = 16;
 /// Silence from the relay after which the socket counts as dead; it pings every 25 s.
 const SILENCE: Duration = Duration::from_secs(75);
 const PING: Duration = Duration::from_secs(30);
