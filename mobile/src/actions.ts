@@ -9,6 +9,8 @@ import { type Outcome, type SessionOutcome, SNOOZE, outcomeUndo, sessionOutcome 
 import { readSettings } from './store/settings';
 import { FULL_CONFIRM, type ModeKind, type ModeOption } from './ui/modes';
 import { type Ask, asksTwice } from './ui/parse';
+import { toBase64 } from './ui/adts';
+import { utf8 } from './remote/bytes';
 
 /** Yes or no from the person, as a system dialog. */
 export function confirm(title: string, detail: string, ok: string, destructive = false): Promise<boolean> {
@@ -133,6 +135,19 @@ export async function switchMode(machine: string, terminal: string, target: Cont
 /** Feedback belongs to the conversation shown when the action started, even after a reconnect. */
 export function sendToConversation(machine: string, card: Pick<Card, 'id' | 'session'>, text: string) {
   return write(machine, 'send', { terminal: card.id, session: card.session ?? '', text, enter: true });
+}
+
+/**
+ * Answers a question in words through its menu's 「Type something else」: its number opens the
+ * field, the words go in, Enter answers. Each step waits for the menu to redraw, as typing would.
+ */
+export async function answerOther(machine: string, terminal: string, key: string, words: string) {
+  const step = () => new Promise((r) => setTimeout(r, 300));
+  await write(machine, 'keys', { terminal, keys: [key] });
+  await step();
+  await write(machine, 'input', { terminal, data: toBase64(utf8(words.replace(/\s*\n\s*/g, ' ').trim())) });
+  await step();
+  await write(machine, 'keys', { terminal, keys: ['enter'] });
 }
 
 /** Writes against the card shown by the phone and returns the outcome that undo restores. */

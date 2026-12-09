@@ -7,6 +7,10 @@ export const chat: Record<string, Entry> = {
   // Waits and the strip above the composer
   '先点「看终端」看清楚，再用 ↑ ↓ 移到要的那项、按回车': 'Tap “View terminal” to see it, then use ↑ ↓ to move to the one you want and press Return',
   看终端: 'View terminal',
+  '自己写…': 'Something else…',
+  '不选上面的，自己写': 'None of these: write your own',
+  写你的回答: 'Your answer',
+  回答: 'Answer',
   // Dictation in the composer and the new task screen
   按住说话: 'Hold to talk',
   '按住 说话': 'Hold to talk',
