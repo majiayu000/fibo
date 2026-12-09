@@ -15,7 +15,10 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
     // A close must still be able to capture/stop the live child, including a pane
     // placed by the in-flight launch. Ordinary edits may proceed during spawn.
     let mut host = match &edit {
-        Edit::CloseTab { .. } | Edit::ClosePane { .. } | Edit::CompleteReview { .. } | Edit::RemoveSpace { .. } => launch_gate::ready(shared, None)?,
+        Edit::CloseTab { .. }
+        | Edit::ClosePane { .. }
+        | Edit::CompleteReview { .. }
+        | Edit::RemoveSpace { .. } => launch_gate::ready(shared, None)?,
         _ => lock(shared)?,
     };
     if let Some(r) = &request {

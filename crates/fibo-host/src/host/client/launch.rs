@@ -17,7 +17,14 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
 fn dispatch_with(
     shared: &Shared,
     request: Request,
-    spawn: impl FnOnce(&[String], &Path, u16, u16, &str, &str) -> io::Result<(term::Child, term::Master)>,
+    spawn: impl FnOnce(
+        &[String],
+        &Path,
+        u16,
+        u16,
+        &str,
+        &str,
+    ) -> io::Result<(term::Child, term::Master)>,
 ) -> io::Result<Reply> {
     let (request, open) = match request {
         Request::RemoteOpen {
@@ -177,8 +184,19 @@ fn dispatch_with(
                 exit_code: None,
                 error: None,
             };
-            let start = start.map(|s| AgentStart { at: fibo_core::content::now(), ..s });
-            let prepare = |w: &Workspace| prepare(w, &terminal, placement.as_ref(), task_to_start.as_deref(), start.as_ref());
+            let start = start.map(|s| AgentStart {
+                at: fibo_core::content::now(),
+                ..s
+            });
+            let prepare = |w: &Workspace| {
+                prepare(
+                    w,
+                    &terminal,
+                    placement.as_ref(),
+                    task_to_start.as_deref(),
+                    start.as_ref(),
+                )
+            };
             let next = prepare(&host.workspace)?;
             let staged = if placed {
                 Some((host.workspace.revision, next))
@@ -191,9 +209,18 @@ fn dispatch_with(
             // Neither spawn, duplicating the PTY nor cancelling/reaping a failed start
             // may hold the host mutex.
             let result = spawn(
-                &terminal.argv, Path::new(&terminal.cwd), cols, rows, &id, colors.colorfgbg(),
-            ).and_then(|(mut child, master)| {
-                match master.reader().and_then(|r| Ok((r, Input::start(&master, &id)?))) {
+                &terminal.argv,
+                Path::new(&terminal.cwd),
+                cols,
+                rows,
+                &id,
+                colors.colorfgbg(),
+            )
+            .and_then(|(mut child, master)| {
+                match master
+                    .reader()
+                    .and_then(|r| Ok((r, Input::start(&master, &id)?)))
+                {
                     Ok((reader, input)) => Ok((child, master, reader, input)),
                     Err(error) => {
                         cancel_start(&mut child, &master);
@@ -205,7 +232,9 @@ fn dispatch_with(
             let (mut child, master, reader, input) = match result {
                 Ok(result) => result,
                 Err(error) => {
-                    if !placed { failed(&mut host, &id, &error)?; }
+                    if !placed {
+                        failed(&mut host, &id, &error)?;
+                    }
                     return Err(error);
                 }
             };
@@ -216,7 +245,10 @@ fn dispatch_with(
                     Some(_) => prepare(&host.workspace)?,
                     None => host.workspace.clone(),
                 };
-                let session = next.terminals.iter_mut().find(|t| t.id == id && t.state == ProcessState::Starting)
+                let session = next
+                    .terminals
+                    .iter_mut()
+                    .find(|t| t.id == id && t.state == ProcessState::Starting)
                     .ok_or_else(|| io::Error::other("launch reservation no longer exists"))?;
                 session.pid = Some(pid);
                 session.state = ProcessState::Running;
@@ -290,8 +322,12 @@ fn prepare(
     if !workspace.spaces.iter().any(|s| s.id == terminal.space) {
         return Err(io::Error::other("space not found"));
     }
-    if let Some(task) = task { check_task_start(workspace, task)?; }
-    if let Some(start) = start { check_resume(workspace, start)?; }
+    if let Some(task) = task {
+        check_task_start(workspace, task)?;
+    }
+    if let Some(start) = start {
+        check_resume(workspace, start)?;
+    }
     let mut next = workspace.clone();
     next.terminals.push(terminal.clone());
     if let Some(start) = start {
@@ -300,14 +336,26 @@ fn prepare(
     match placement {
         Some(Placement::Tab(tab)) => place_tab(&mut next, tab.clone())?,
         Some(Placement::Split { tab, target, axis }) => {
-            if !next.terminal_tab(target).is_some_and(|current| current.id == *tab && current.space == terminal.space) {
+            if !next
+                .terminal_tab(target)
+                .is_some_and(|current| current.id == *tab && current.space == terminal.space)
+            {
                 return Err(io::Error::other(t!("画面不存在")));
             }
-            next.edit(Edit::SetPendingTask { terminal: terminal.id.clone(), task: task.map(str::to_owned) })
-                .map_err(io::Error::other)?;
+            next.edit(Edit::SetPendingTask {
+                terminal: terminal.id.clone(),
+                task: task.map(str::to_owned),
+            })
+            .map_err(io::Error::other)?;
             next.edit(Edit::SplitPane {
-                target: target.clone(), terminal: terminal.id.clone(), axis: *axis, before: false, share: 5000, forced: true,
-            }).map_err(io::Error::other)?;
+                target: target.clone(),
+                terminal: terminal.id.clone(),
+                axis: *axis,
+                before: false,
+                share: 5000,
+                forced: true,
+            })
+            .map_err(io::Error::other)?;
             wake_space(&mut next, &terminal.space)?;
         }
         None => {}

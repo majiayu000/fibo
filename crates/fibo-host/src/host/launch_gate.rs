@@ -18,16 +18,24 @@ impl Drop for Finish {
 
 pub(super) fn begin(host: &mut Host, terminal: &str) -> Finish {
     let ready = Arc::new(OnceLock::new());
-    host.launch = Some(Pending { terminal: terminal.into(), ready: ready.clone() });
+    host.launch = Some(Pending {
+        terminal: terminal.into(),
+        ready: ready.clone(),
+    });
     Finish(ready)
 }
 
-pub(super) fn ready<'a>(shared: &'a Shared, terminal: Option<&str>) -> io::Result<MutexGuard<'a, Host>> {
+pub(super) fn ready<'a>(
+    shared: &'a Shared,
+    terminal: Option<&str>,
+) -> io::Result<MutexGuard<'a, Host>> {
     loop {
         let host = lock(shared)?;
-        let Some(pending) = host.launch.as_ref().filter(|p|
-            terminal.is_none_or(|id| id == p.terminal) && p.ready.get().is_none()
-        ) else {
+        let Some(pending) = host
+            .launch
+            .as_ref()
+            .filter(|p| terminal.is_none_or(|id| id == p.terminal) && p.ready.get().is_none())
+        else {
             return Ok(host);
         };
         let ready = pending.ready.clone();
