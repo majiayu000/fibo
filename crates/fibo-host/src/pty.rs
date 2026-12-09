@@ -28,12 +28,16 @@ fn host_env(
     terminal: &str,
     host: Option<&(PathBuf, PathBuf)>,
     login_path: &std::ffi::OsStr,
+    hook_token: Option<&str>,
 ) -> Vec<(OsString, OsString)> {
-    use fibo_core::protocol::{HOOK_ENV, MARKER_ENV, RUNTIME_ENV, TERMINAL_ENV};
+    use fibo_core::protocol::{HOOK_ENV, HOOK_TOKEN_ENV, MARKER_ENV, RUNTIME_ENV, TERMINAL_ENV};
     let mut env: Vec<(OsString, OsString)> = vec![
         (MARKER_ENV.into(), "1".into()),
         (TERMINAL_ENV.into(), terminal.into()),
     ];
+    if let Some(token) = hook_token.filter(|t| !t.is_empty()) {
+        env.push((HOOK_TOKEN_ENV.into(), token.into()));
+    }
     if let Some((root, exe)) = host {
         env.push((RUNTIME_ENV.into(), root.as_os_str().to_owned()));
         env.push((HOOK_ENV.into(), exe.as_os_str().to_owned()));
@@ -186,6 +190,7 @@ fn powershell(argv: &[String], dir: &Path) -> Option<Vec<String>> {
     Some(argv)
 }
 
+#[cfg(test)]
 pub fn spawn(
     argv: &[String],
     cwd: &Path,
@@ -193,6 +198,18 @@ pub fn spawn(
     rows: u16,
     terminal: &str,
     colorfgbg: &str,
+) -> io::Result<(term::Child, term::Master)> {
+    spawn_with_token(argv, cwd, cols, rows, terminal, colorfgbg, None)
+}
+
+pub fn spawn_with_token(
+    argv: &[String],
+    cwd: &Path,
+    cols: u16,
+    rows: u16,
+    terminal: &str,
+    colorfgbg: &str,
+    hook_token: Option<&str>,
 ) -> io::Result<(term::Child, term::Master)> {
     let (argv, shell_env) = integration(argv, INTEGRATION.get().map(PathBuf::as_path));
     let mut env: BTreeMap<OsString, OsString> =
@@ -206,6 +223,7 @@ pub fn spawn(
         terminal,
         HOST.get(),
         &login_path.unwrap_or_default(),
+        hook_token,
     ));
     env.remove(std::ffi::OsStr::new("COLUMNS"));
     env.remove(std::ffi::OsStr::new("LINES"));
@@ -480,7 +498,7 @@ mod host_env_tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            names(super::host_env("t1", None, "/sys".as_ref())),
+            names(super::host_env("t1", None, "/sys".as_ref(), None)),
             [
                 "MOORING_ENV=1",
                 "MOORING_TERMINAL=t1",
@@ -495,15 +513,22 @@ mod host_env_tests {
             super::shell::on_path("/sys".as_ref(), "/app".as_ref()).to_string_lossy()
         );
         assert_eq!(
-            names(super::host_env("t2", Some(&host), "/sys".as_ref())),
+            names(super::host_env(
+                "t2",
+                Some(&host),
+                "/sys".as_ref(),
+                Some("tok-123")
+            )),
             [
                 "MOORING_ENV=1",
                 "MOORING_TERMINAL=t2",
+                "MOORING_HOOK_TOKEN=tok-123",
                 "MOORING_RUNTIME=/run/k",
                 "MOORING_HOOK=/app/mooring",
                 &path,
                 "FIBO_ENV=1",
                 "FIBO_TERMINAL=t2",
+                "FIBO_HOOK_TOKEN=tok-123",
                 "FIBO_RUNTIME=/run/k",
                 "FIBO_HOOK=/app/mooring"
             ]

@@ -254,6 +254,7 @@ fn persist_exit(host: &mut Host, terminal: &LiveTerminal, id: &str) -> io::Resul
     live.broadcast(STATUS, status);
     drop(live);
     if state == ProcessState::Exited {
+        host.terminal_tokens.remove(id);
         release_ended(host);
     }
     Ok(())
@@ -266,6 +267,7 @@ pub(super) fn release_ended(host: &mut Host) {
     let Host {
         closed,
         terminals,
+        terminal_tokens,
         workspace,
         ..
     } = host;
@@ -278,6 +280,7 @@ pub(super) fn release_ended(host: &mut Host) {
                 .any(|t| &t.id == id && t.state == ProcessState::Exited);
         if ended {
             terminals.remove(id);
+            terminal_tokens.remove(id);
         }
         !ended || closing.armed()
     });

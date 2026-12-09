@@ -332,6 +332,9 @@ pub struct Handed {
     pub rows: u16,
     pub title: String,
     pub cell: (u32, u32),
+    /// Per-terminal capability token authenticating `Request::Hook` after handoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_token: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -450,6 +453,9 @@ pub const TERMINAL_ENV: &str = "MOORING_TERMINAL";
 pub const RUNTIME_ENV: &str = "MOORING_RUNTIME";
 /// The host executable: hooks run `"$MOORING_HOOK" hook --agent <cli>`.
 pub const HOOK_ENV: &str = "MOORING_HOOK";
+/// Per-terminal capability token carried in every managed terminal's environment so hooks
+/// can prove terminal ownership even after the calling process exits or detaches.
+pub const HOOK_TOKEN_ENV: &str = "MOORING_HOOK_TOKEN";
 /// `1` in every managed terminal: what `fibo --skill` tells an Agent to check first.
 pub const MARKER_ENV: &str = "MOORING_ENV";
 /// Set by the user before a wrapper (a sandbox, a VM, `nono`) that hides the Agent's own

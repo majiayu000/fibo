@@ -290,12 +290,19 @@ fn hook(mut args: impl Iterator<Item = String>) -> std::io::Result<()> {
         event: value["hook_event_name"].as_str().map(str::to_owned),
         facts: fibo_host::content::hook_facts(&value),
         terminal: fibo_host::terminal_env(),
+        token: fibo_host::hook_token_env(),
         cwd: value["cwd"].as_str().unwrap_or("").to_owned(),
     };
-    match rpc(
-        &std::path::Path::new(&runtime).join("workbench.sock"),
-        &request,
-    )? {
+    let root = std::path::Path::new(&runtime);
+    let reply = match rpc(&root.join("hook.sock"), &request) {
+        Ok(reply) => reply,
+        // Fall back to workbench.sock when talking to an older host without hook.sock.
+        Err(err) if fibo_core::delivery::host_absent(&err) => {
+            rpc(&root.join("workbench.sock"), &request)?
+        }
+        Err(err) => return Err(err),
+    };
+    match reply {
         // A host from before 2026-11-24 still answers with the whole workspace.
         Reply::Ok | Reply::Workspace(_) => Ok(()),
         other => Err(std::io::Error::other(t!(

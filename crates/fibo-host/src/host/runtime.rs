@@ -88,6 +88,7 @@ struct Taken {
     reader: term::Reader,
     replies: Arc<Mutex<Vec<u8>>>,
     report: Option<ProgramReport>,
+    hook_token: Option<String>,
 }
 struct Takeover {
     stream: local::Stream,
@@ -174,6 +175,7 @@ fn take_over(root: &Path) -> io::Result<Takeover> {
                 reader,
                 replies,
                 report,
+                hook_token: handed.hook_token,
             })
         })
         .collect::<io::Result<Vec<_>>>()?;
@@ -189,7 +191,7 @@ fn take_over(root: &Path) -> io::Result<Takeover> {
 /// What starting would trip over that does not wait on the old host leaving: an entry
 /// where either listening socket goes that is not one.
 fn ready_to_take_over(root: &Path) -> io::Result<()> {
-    for name in ["workbench.sock", ".sock-start"] {
+    for name in ["workbench.sock", ".sock-start", "hook.sock", ".hook-start"] {
         if local::at_path(&root.join(name))? == local::AtPath::Other {
             return Err(io::Error::other(format!(
                 "not taking over: {name} in the runtime is not this user's socket"
@@ -271,13 +273,19 @@ pub(super) fn serve_runtime(
     }
     ready_to_take_over(root)?;
     let socket = root.join("workbench.sock");
-    // The public socket must still reach the old host throughout preparation.
+    let hook_socket = root.join("hook.sock");
+    // The public sockets must still reach the old host throughout preparation.
     let pending_socket = root.join(".sock-start");
-    if local::at_path(&pending_socket)? == local::AtPath::MySocket {
-        fs::remove_file(&pending_socket)?;
+    let pending_hook = root.join(".hook-start");
+    for pending in [&pending_socket, &pending_hook] {
+        if local::at_path(pending)? == local::AtPath::MySocket {
+            fs::remove_file(pending)?;
+        }
     }
     let listener = local::Listener::bind(&pending_socket)?;
     local::restrict(&pending_socket)?;
+    let hook_listener = local::Listener::bind(&pending_hook)?;
+    local::restrict(&pending_hook)?;
     let handoff_started = Instant::now();
     let instance = uuid::Uuid::new_v4().to_string();
     // Phase 1 (unfrozen): when taking over, validate persisted workspace, cards, index forks
@@ -333,6 +341,7 @@ pub(super) fn serve_runtime(
         reconciled: HashMap::new(),
         workspace,
         terminals: HashMap::new(),
+        terminal_tokens: HashMap::new(),
         closed: Default::default(),
         instance,
     }));
@@ -380,7 +389,9 @@ pub(super) fn serve_runtime(
     if let Some(mut stream) = handoff {
         // Recheck after transfer, before the old host can let the PTYs go.
         ready_to_take_over(root)?;
-        if local::at_path(&pending_socket)? != local::AtPath::MySocket {
+        if local::at_path(&pending_socket)? != local::AtPath::MySocket
+            || local::at_path(&pending_hook)? != local::AtPath::MySocket
+        {
             return Err(io::Error::other("the prepared socket is missing"));
         }
         eprintln!(
@@ -422,6 +433,9 @@ pub(super) fn serve_runtime(
                 .recognition
                 .terminal_reports
                 .insert(t.id.clone(), report);
+        }
+        if let Some(token) = t.hook_token {
+            guard.terminal_tokens.insert(t.id.clone(), token);
         }
         run_live(
             &mut guard,
@@ -492,19 +506,56 @@ pub(super) fn serve_runtime(
     // public name may delay reconnecting, but must not make this owner exit.
     if takeover {
         retry_runtime(
+            "publish hook socket",
+            || fs::rename(&pending_hook, &hook_socket),
+            Duration::from_millis(250),
+        );
+        retry_runtime(
             "publish workbench socket",
             || fs::rename(&pending_socket, &socket),
             Duration::from_millis(250),
         );
     } else {
+        fs::rename(&pending_hook, &hook_socket)?;
         fs::rename(&pending_socket, &socket)?;
     }
     drop(startup_lock);
     eprintln!("fibo listening on {}", socket.display());
+    let connections = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    spawn_accept_loop(
+        hook_listener,
+        Arc::clone(&host),
+        Arc::clone(&connections),
+        SocketRole::Hook,
+    );
     // Serves until the process ends: nothing a client does stops the host.
-    let mut index = 0u64;
+    accept_loop(listener, host, connections, SocketRole::Admin)
+}
+
+fn spawn_accept_loop(
+    listener: local::Listener,
+    host: Shared,
+    connections: Arc<std::sync::atomic::AtomicU64>,
+    role: SocketRole,
+) {
+    if let Err(e) = thread::Builder::new()
+        .name("fibo-hook-accept".into())
+        .spawn(move || {
+            let _ = accept_loop(listener, host, connections, role);
+        })
+    {
+        eprintln!("start hook socket listener: {e}");
+    }
+}
+
+fn accept_loop(
+    listener: local::Listener,
+    host: Shared,
+    connections: Arc<std::sync::atomic::AtomicU64>,
+    role: SocketRole,
+) -> io::Result<()> {
     loop {
-        index += 1;
+        let index = connections.fetch_add(1, Ordering::Relaxed) + 1;
         let stream = retry_runtime(
             "accept client",
             || listener.accept(),
@@ -512,7 +563,7 @@ pub(super) fn serve_runtime(
         );
         let host = Arc::clone(&host);
         let served = thread::Builder::new().spawn(move || {
-            if let Err(e) = serve_client(stream, host, index) {
+            if let Err(e) = serve_client_with_role(stream, host, index, role) {
                 if !matches!(
                     e.kind(),
                     io::ErrorKind::UnexpectedEof

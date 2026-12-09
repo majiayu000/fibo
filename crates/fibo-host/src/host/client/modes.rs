@@ -251,6 +251,7 @@ mod tests {
             store,
             workspace: w,
             terminals: HashMap::new(),
+            terminal_tokens: HashMap::new(),
             closed: Default::default(),
             instance: "test".into(),
             transcripts: Arc::new(Mutex::new(index.fork_current().unwrap())),
