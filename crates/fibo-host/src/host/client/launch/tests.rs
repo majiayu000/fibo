@@ -136,17 +136,30 @@ fn a_blocked_spawn_allows_reads_and_edits_without_replaying_the_child() {
         assert_eq!(guard.workspace.tabs.len(), 1);
         assert!(guard.workspace.spaces.iter().any(|s| s.id == "unrelated"));
     });
-    let weak = Arc::downgrade(&host);
-    drop(host);
+    // Keep the last strong reference here. A Weak can already report zero while
+    // a pump thread is still dropping the SQLite handles (Windows sharing violation).
     let until = std::time::Instant::now() + Duration::from_secs(10);
-    while weak.strong_count() != 0 {
+    while Arc::strong_count(&host) != 1 {
         assert!(
             std::time::Instant::now() < until,
             "child still holds its store"
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    fs::remove_dir_all(root).unwrap();
+    drop(Arc::into_inner(host).expect("fixture still shared"));
+    loop {
+        match fs::remove_dir_all(&root) {
+            Ok(()) => break,
+            Err(error)
+                if cfg!(windows)
+                    && error.raw_os_error() == Some(32)
+                    && std::time::Instant::now() < until =>
+            {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            Err(error) => panic!("removing closed host fixture: {error}"),
+        }
+    }
 }
 
 #[test]
