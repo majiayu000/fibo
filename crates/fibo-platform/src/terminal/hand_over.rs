@@ -6,14 +6,31 @@ use std::{
     os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
 };
 
-/// Most descriptors one message carries; a host never runs more terminals than this.
-pub const MAX_FDS: usize = 200;
+/// Most descriptors a single handoff can carry across all batches.
+pub const MAX_FDS: usize = 1024;
+/// Descriptors carried per `SCM_RIGHTS` control message: comfortably below Linux's
+/// `SCM_MAX_FD` (253) and macOS's mbuf control-buffer ceiling, while keeping <= 64
+/// terminals wire-identical to single-message builds.
+const BATCH_FDS: usize = 64;
+/// Largest single `SCM_RIGHTS` batch accepted from a peer (allows receiving a single
+/// 200-FD message from an older host build).
+const MAX_RECV_BATCH: usize = 253;
 
-/// Sends `fds` in one message with a one-byte payload.
+/// Sends `fds` in batches of at most [`BATCH_FDS`] descriptors per `SCM_RIGHTS` message.
 pub fn send_fds(stream: &local::Stream, fds: &[RawFd]) -> io::Result<()> {
     if fds.len() > MAX_FDS {
         return Err(io::Error::other("too many terminals to hand over"));
     }
+    if fds.is_empty() {
+        return send_batch(stream, &[]);
+    }
+    for chunk in fds.chunks(BATCH_FDS) {
+        send_batch(stream, chunk)?;
+    }
+    Ok(())
+}
+
+fn send_batch(stream: &local::Stream, fds: &[RawFd]) -> io::Result<()> {
     let byte = [fds.len() as u8];
     let mut iov = libc::iovec {
         iov_base: byte.as_ptr() as *mut _,
@@ -62,17 +79,39 @@ pub fn send_fds(stream: &local::Stream, fds: &[RawFd]) -> io::Result<()> {
 /// How long the descriptors wait for room behind unread snapshots.
 const SEND_PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Receives the message `send_fds` sent; exactly `count` descriptors or an error.
+/// Receives the descriptors `send_fds` sent (one or more batches); exactly `count`
+/// descriptors or an error.
 pub fn recv_fds(stream: &local::Stream, count: usize) -> io::Result<Vec<OwnedFd>> {
     if count > MAX_FDS {
         return Err(io::Error::other("too many terminals offered"));
     }
+    if count == 0 {
+        let got = recv_batch(stream, 0)?;
+        if !got.is_empty() {
+            return Err(io::Error::other("handed-over terminals arrived incomplete"));
+        }
+        return Ok(got);
+    }
+    let mut fds = Vec::with_capacity(count);
+    while fds.len() < count {
+        let remaining = count - fds.len();
+        let batch = recv_batch(stream, remaining.min(MAX_RECV_BATCH))?;
+        if batch.is_empty() || batch.len() > remaining {
+            return Err(io::Error::other("handed-over terminals arrived incomplete"));
+        }
+        fds.extend(batch);
+    }
+    Ok(fds)
+}
+
+fn recv_batch(stream: &local::Stream, max_fds: usize) -> io::Result<Vec<OwnedFd>> {
     let mut byte = [0u8; 1];
     let mut iov = libc::iovec {
         iov_base: byte.as_mut_ptr().cast(),
         iov_len: 1,
     };
-    let space = unsafe { libc::CMSG_SPACE((count * std::mem::size_of::<RawFd>()) as u32) } as usize;
+    let space =
+        unsafe { libc::CMSG_SPACE((max_fds * std::mem::size_of::<RawFd>()) as u32) } as usize;
     let mut control = vec![0u8; space.max(1)];
     let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
     msg.msg_iov = &mut iov;
@@ -107,8 +146,7 @@ pub fn recv_fds(stream: &local::Stream, count: usize) -> io::Result<Vec<OwnedFd>
             header = libc::CMSG_NXTHDR(&msg, header);
         }
     }
-    if msg.msg_flags & libc::MSG_CTRUNC != 0 || fds.len() != count || usize::from(byte[0]) != count
-    {
+    if msg.msg_flags & libc::MSG_CTRUNC != 0 || usize::from(byte[0]) != fds.len() {
         return Err(io::Error::other("handed-over terminals arrived incomplete"));
     }
     Ok(fds)
@@ -163,5 +201,26 @@ mod tests {
         let fds = recv_fds(&b, 1).unwrap();
         let flags = unsafe { libc::fcntl(fds[0].as_raw_fd(), libc::F_GETFD) };
         assert!(flags & libc::FD_CLOEXEC != 0, "received fd is inheritable");
+    }
+
+    #[test]
+    fn more_than_a_single_batch_of_descriptors_survive_the_trip() {
+        let (a, b) = local::Stream::pair().unwrap();
+        let total = BATCH_FDS * 2 + 5;
+        let files: Vec<std::fs::File> = (0..total)
+            .map(|_| std::fs::File::open("/dev/null").unwrap())
+            .collect();
+        let raw: Vec<RawFd> = files.iter().map(|f| f.as_raw_fd()).collect();
+        let sender = std::thread::spawn(move || {
+            send_fds(&a, &raw).unwrap();
+            drop(files);
+        });
+        let received = recv_fds(&b, total).unwrap();
+        sender.join().unwrap();
+        assert_eq!(received.len(), total);
+        for fd in &received {
+            let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
+            assert!(flags & libc::FD_CLOEXEC != 0, "batched fd lost FD_CLOEXEC");
+        }
     }
 }

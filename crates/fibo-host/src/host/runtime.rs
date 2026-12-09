@@ -279,24 +279,14 @@ pub(super) fn serve_runtime(
     let listener = local::Listener::bind(&pending_socket)?;
     local::restrict(&pending_socket)?;
     let handoff_started = Instant::now();
-    let (handoff, taken, closing, reports) = if takeover {
-        let Takeover {
-            stream,
-            terminals,
-            closing,
-            reports,
-        } = take_over(root)?;
-        (Some(stream), terminals, closing, reports)
-    } else {
-        (None, vec![], vec![], None)
-    };
-    let descriptors_received = Instant::now();
-    let kept = taken.iter().map(|t| t.id.clone()).collect();
     let instance = uuid::Uuid::new_v4().to_string();
+    // Phase 1 (unfrozen): when taking over, validate persisted workspace, cards, index forks
+    // and exit watcher BEFORE freezing the old host with `Request::Handoff`. That keeps the
+    // old host's frozen window bounded to snapshot + FD transfer alone, and rejects a damaged
+    // database without ever pausing live terminals.
     let (store, mut index, workspace, workspace_loaded) = if takeover {
-        // Validate the old owner's persisted state before it may release the PTYs.
-        // The startup transaction begins only once this host holds the runtime lock.
-        let (store, mut workspace) = Store::open_existing_for_handoff(root, &kept)?;
+        let empty = std::collections::HashSet::new();
+        let (store, mut workspace) = Store::open_existing_for_handoff(root, &empty)?;
         let workspace_loaded = Instant::now();
         let index = crate::log_index::Index::connect_existing(root, roots)?;
         load_startup_cards(&store, &index, &mut workspace)?;
@@ -304,7 +294,7 @@ pub(super) fn serve_runtime(
     } else {
         let store = Store::begin_startup(root)?;
         let index = crate::log_index::Index::connect(root, roots)?;
-        let workspace = prepare_startup(&store, &kept, &index, &instance)?;
+        let workspace = prepare_startup(&store, &Default::default(), &index, &instance)?;
         (store, index, workspace, Instant::now())
     };
     index.recent_days = recent_days;
@@ -338,7 +328,7 @@ pub(super) fn serve_runtime(
         title_busy: HashMap::new(),
         screen_busy: HashMap::new(),
         hooks: Default::default(),
-        report_back: report_back::ReportBack::from_handoff(reports),
+        report_back: report_back::ReportBack::default(),
         shell_watch: Default::default(),
         reconciled: HashMap::new(),
         workspace,
@@ -367,17 +357,37 @@ pub(super) fn serve_runtime(
             }
         }
     })?);
+    let prepared_at = Instant::now();
+    // Phase 2 (frozen transfer): freeze the old host only after preparation succeeded.
+    let (handoff, taken, closing) = if takeover {
+        ready_to_take_over(root)?;
+        if local::at_path(&pending_socket)? != local::AtPath::MySocket {
+            return Err(io::Error::other("the prepared socket is missing"));
+        }
+        let Takeover {
+            stream,
+            terminals,
+            closing,
+            reports,
+        } = take_over(root)?;
+        lock(&host)?.report_back = report_back::ReportBack::from_handoff(reports);
+        (Some(stream), terminals, closing)
+    } else {
+        (None, vec![], vec![])
+    };
+    let descriptors_received = Instant::now();
+    let kept: std::collections::HashSet<String> = taken.iter().map(|t| t.id.clone()).collect();
     if let Some(mut stream) = handoff {
-        // Recheck after preparation, before the old host can let the PTYs go.
+        // Recheck after transfer, before the old host can let the PTYs go.
         ready_to_take_over(root)?;
         if local::at_path(&pending_socket)? != local::AtPath::MySocket {
             return Err(io::Error::other("the prepared socket is missing"));
         }
         eprintln!(
             "handoff prepare: descriptors_ms={} workspace_ms={} index_and_watcher_ms={}",
-            (descriptors_received - handoff_started).as_millis(),
-            (workspace_loaded - descriptors_received).as_millis(),
-            workspace_loaded.elapsed().as_millis(),
+            (descriptors_received - prepared_at).as_millis(),
+            (workspace_loaded - handoff_started).as_millis(),
+            (prepared_at - workspace_loaded).as_millis(),
         );
         write_frame(&mut stream, ACK, HANDOFF_TAKEN)?;
         // The old owner can now exit. Keep its PTYs open while the runtime
