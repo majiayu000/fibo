@@ -45,6 +45,7 @@ use tokio::{
 
 mod agent;
 mod phone;
+mod routes;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -68,6 +69,8 @@ pub struct Config {
     /// Bytes per machine, printed as `usage` lines every `usage_every`.
     pub usage: Arc<Usage>,
     pub usage_every: Duration,
+    /// How long a machine's phone route ownership stays protected after disconnect.
+    pub route_lease_ttl: Duration,
 }
 
 impl Default for Config {
@@ -84,6 +87,7 @@ impl Default for Config {
             limits: Rules::default(),
             usage: Arc::default(),
             usage_every: Duration::from_secs(3600),
+            route_lease_ttl: routes::DEFAULT_ROUTE_LEASE_TTL,
         }
     }
 }
@@ -124,9 +128,7 @@ where
         limits: Limits::new(config.limits.clone()),
         config,
         agents: Mutex::default(),
-        retired: Mutex::default(),
         routes: Mutex::default(),
-        revoked: Mutex::default(),
         route_changes: watch::channel(()).0,
     });
     let app = Router::new()
@@ -155,42 +157,68 @@ pub(super) struct Relay {
     pub(super) config: Config,
     pub(super) limits: Limits,
     pub(super) agents: Mutex<HashMap<String, Arc<Agent>>>,
-    /// Token hashes a registered machine said it no longer uses, to the hash it uses now;
-    /// kept only while that machine is on.
-    pub(super) retired: Mutex<HashMap<String, String>>,
-    /// Protocol 3: each phone's route hash to the machine it reaches, as that machine
-    /// listed them; kept only while that machine is on.
-    pub(super) routes: Mutex<HashMap<String, String>>,
-    /// Route hashes of phones a machine unpaired, to that machine.
-    pub(super) revoked: Mutex<HashMap<String, String>>,
+    /// Protocol 3 routes, revocations, retired tokens, and bounded route-ownership leases.
+    routes: Mutex<routes::RouteTable>,
     pub(super) route_changes: watch::Sender<()>,
 }
 
 impl Relay {
     /// `owner`'s whole list of routes and revoked routes, replacing what it sent before.
-    /// A route another machine already listed stays with that one.
+    /// Routes currently owned or leased by another machine are ignored.
     pub(super) fn set_routes(&self, owner: &str, routes: Vec<String>, revoked: Vec<String>) {
-        for (map, list) in [(&self.routes, routes), (&self.revoked, revoked)] {
-            let mut map = map.lock().unwrap_or_else(|e| e.into_inner());
-            map.retain(|_, o| o != owner);
-            for h in (list.into_iter())
-                .filter(|h| wire::is_token_hash(h) && h != owner)
-                .take(wire::MAX_ROUTES)
-            {
-                map.entry(h).or_insert_with(|| owner.to_owned());
-            }
-        }
+        let mut table = self.routes.lock().unwrap_or_else(|e| e.into_inner());
+        table.set_routes(
+            owner,
+            routes,
+            revoked,
+            self.config.route_lease_ttl,
+            std::time::Instant::now(),
+        );
+        drop(table);
         self.route_changes.send_replace(());
     }
 
-    /// The machine a phone's token reaches: by its own route on protocol 3, by the
-    /// machine's token on older machines.
-    fn reach(&self, hash: &str) -> Option<Arc<Agent>> {
-        let agents = self.agents.lock().ok()?;
-        let routed = (self.routes.lock().ok()?.get(hash)).and_then(|owner| agents.get(owner));
-        match routed {
-            Some(a) => Some(a.clone()),
-            None => agents.get(hash).filter(|a| a.proto < 3).cloned(),
+    pub(super) fn set_retired(&self, owner: &str, retired: Vec<String>) {
+        let online: std::collections::HashSet<String> = self
+            .agents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        let mut table = self.routes.lock().unwrap_or_else(|e| e.into_inner());
+        table.set_retired(owner, retired, &online, std::time::Instant::now());
+    }
+
+    pub(super) fn clear_routes_only(&self, owner: &str) {
+        let mut table = self.routes.lock().unwrap_or_else(|e| e.into_inner());
+        table.clear_routes_only(owner);
+        drop(table);
+        self.route_changes.send_replace(());
+    }
+
+    pub(super) fn clear_agent(&self, owner: &str) {
+        let mut table = self.routes.lock().unwrap_or_else(|e| e.into_inner());
+        table.clear_agent(owner);
+        drop(table);
+        self.route_changes.send_replace(());
+    }
+
+    /// Resolves a phone's route hash to its online agent, or a refusal code when revoked/retired.
+    fn resolve(&self, hash: &str) -> Result<Option<Arc<Agent>>, (u16, &'static str)> {
+        let agents = self.agents.lock().unwrap_or_else(|e| e.into_inner());
+        let hit = self
+            .routes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .lookup(hash);
+        match hit {
+            routes::RouteHit::Active(owner) => Ok(agents.get(&owner).cloned()),
+            routes::RouteHit::Revoked => Err((close::UNPAIRED, "Unpaired by its machine")),
+            routes::RouteHit::Retired => {
+                Err((close::UNKNOWN_MACHINE, "Machine has a new code; pair again"))
+            }
+            routes::RouteHit::None => Ok(agents.get(hash).filter(|a| a.proto < 3).cloned()),
         }
     }
 
@@ -336,25 +364,17 @@ async fn phone_upgrade(
     let mut route_changes = relay.route_changes.subscribe();
     let deadline = tokio::time::Instant::now() + ROUTE_WAIT;
     let agent = loop {
-        if let Some(agent) = relay.reach(&hash) {
-            break agent;
-        }
-        // A token its machine replaced or unpaired: say so with a close code, which a
-        // phone's WebSocket reports where an HTTP status before the upgrade is lost.
-        let known =
-            |m: &Mutex<HashMap<String, String>>| m.lock().is_ok_and(|r| r.contains_key(&hash));
-        let refusal = if known(&relay.revoked) {
-            Some((close::UNPAIRED, "Unpaired by its machine"))
-        } else if known(&relay.retired) {
-            Some((close::UNKNOWN_MACHINE, "Machine has a new code; pair again"))
-        } else {
-            None
-        };
-        if let Some((code, why)) = refusal {
-            return ws.on_upgrade(move |mut socket| async move {
-                let _ = deliver(&mut socket, close(code, why), CONTROL_WRITE_TIMEOUT).await;
-                drop(slot);
-            });
+        match relay.resolve(&hash) {
+            Ok(Some(agent)) => break agent,
+            Err((code, why)) => {
+                // A token its machine replaced or unpaired: say so with a close code, which a
+                // phone's WebSocket reports where an HTTP status before the upgrade is lost.
+                return ws.on_upgrade(move |mut socket| async move {
+                    let _ = deliver(&mut socket, close(code, why), CONTROL_WRITE_TIMEOUT).await;
+                    drop(slot);
+                });
+            }
+            Ok(None) => (),
         }
         if !relay.agents.lock().is_ok_and(|agents| !agents.is_empty())
             || !matches!(

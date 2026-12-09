@@ -86,18 +86,12 @@ pub(super) async fn run_agent(relay: Arc<Relay>, socket: WebSocket) {
             .out
             .send(Out::Close(4000, "Replaced by a newer connection"));
     }
-    {
-        let mut r = relay.retired.lock().unwrap_or_else(|e| e.into_inner());
-        // What this machine listed last time goes; the list it sends now is the whole list.
-        r.retain(|_, owner| *owner != token_hash);
-        for old in retired {
-            r.insert(old, token_hash.clone());
-        }
-    }
+    relay.set_retired(&token_hash, retired);
     if proto >= 3 {
         relay.set_routes(&token_hash, routes.0, routes.1);
     } else {
-        relay.route_changes.send_replace(());
+        // Clear any stale v3 routes owned by this token if a protocol < 3 peer takes over.
+        relay.clear_routes_only(&token_hash);
     }
     agent.send(&Frame::Registered { proto: Some(proto) });
 
@@ -214,12 +208,8 @@ pub(super) async fn run_agent(relay: Arc<Relay>, socket: WebSocket) {
             .is_some_and(|a| Arc::ptr_eq(a, &agent))
         {
             agents.remove(&token_hash);
-            relay
-                .retired
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .retain(|_, owner| *owner != token_hash);
-            relay.set_routes(&token_hash, vec![], vec![]);
+            drop(agents);
+            relay.clear_agent(&token_hash);
         }
     }
     // Phones redial instead of talking into a dead tunnel.
