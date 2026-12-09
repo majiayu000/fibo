@@ -71,6 +71,8 @@ impl Drop for Slot {
 }
 
 const MINUTE: Duration = Duration::from_secs(60);
+/// Upper bound on distinct client IP entries kept in memory simultaneously.
+const MAX_TRACKED_IPS: usize = 65_536;
 
 impl Limits {
     pub fn new(rules: Rules) -> Self {
@@ -82,15 +84,30 @@ impl Limits {
     }
 
     /// The address a socket is counted under.
+    ///
+    /// Behind a trusted proxy, `X-Forwarded-For` takes precedence over `X-Real-IP` so a
+    /// client-spoofed `X-Real-IP` cannot bypass rate limits behind proxies that only
+    /// append `X-Forwarded-For`. All `X-Forwarded-For` header values are flattened and the
+    /// rightmost hop (added by the trusted proxy) is selected.
     pub fn address(&self, peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
         let peer = peer.ip();
         if !(self.rules.trust_proxy || peer.is_loopback()) {
             return peer;
         }
-        let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
-        let forwarded = header("x-forwarded-for").and_then(|v| v.rsplit(',').next());
-        header("x-real-ip")
-            .or(forwarded)
+        let forwarded = headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(','))
+            .map(str::trim)
+            .rfind(|s| !s.is_empty())
+            .and_then(|v| v.parse().ok());
+        if let Some(ip) = forwarded {
+            return ip;
+        }
+        headers
+            .get("x-real-ip")
+            .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(peer)
     }
@@ -101,13 +118,17 @@ impl Limits {
         let rules = &self.rules;
         let mut ips = self.ips.lock().unwrap_or_else(|e| e.into_inner());
         // A socket that ends within a minute of its address's first leaves the entry
-        // behind; once a minute those go, or every address ever seen stays in memory.
+        // behind; once a minute (or when hitting the table ceiling) those go, or every
+        // address ever seen stays in memory.
         let mut swept = self.swept.lock().unwrap_or_else(|e| e.into_inner());
-        if swept.elapsed() >= MINUTE {
+        if swept.elapsed() >= MINUTE || (ips.len() >= MAX_TRACKED_IPS && !ips.contains_key(&ip)) {
             ips.retain(|_, e| e.open > 0 || e.since.is_some_and(|s| s.elapsed() < MINUTE));
             *swept = Instant::now();
         }
         drop(swept);
+        if ips.len() >= MAX_TRACKED_IPS && !ips.contains_key(&ip) {
+            return None;
+        }
         let e = ips.entry(ip).or_default();
         if e.since.is_none_or(|s| s.elapsed() >= MINUTE) {
             e.since = Some(Instant::now());
@@ -239,5 +260,19 @@ mod tests {
         headers.remove("x-real-ip");
         headers.insert("x-forwarded-for", "6.6.6.6, 7.7.7.7".parse().unwrap());
         assert_eq!(trusted.address(bridge, &headers), ip("7.7.7.7"));
+    }
+
+    #[test]
+    fn x_forwarded_for_beats_spoofed_x_real_ip_and_uses_rightmost_header_value() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-real-ip", "1.1.1.1".parse().unwrap());
+        headers.append("x-forwarded-for", "2.2.2.2".parse().unwrap());
+        headers.append("x-forwarded-for", "3.3.3.3, 4.4.4.4".parse().unwrap());
+        let trusted = Limits::new(Rules {
+            trust_proxy: true,
+            ..Rules::default()
+        });
+        let bridge: SocketAddr = "172.17.0.1:5000".parse().unwrap();
+        assert_eq!(trusted.address(bridge, &headers), ip("4.4.4.4"));
     }
 }

@@ -52,7 +52,29 @@ async fn main() -> io::Result<()> {
         "fibo-relay {VERSION} (protocol {PROTOCOL}) listening on {} ({gate})",
         listener.local_addr()?
     );
-    fibo_relay::server::serve(listener, config).await
+    fibo_relay::server::serve_with_shutdown(listener, config, shutdown_signal()).await
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut term = signal(SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => (),
+            _ = async {
+                if let Some(ref mut s) = term {
+                    s.recv().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => (),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 /// `/healthz` on `listen` answers 200; a wildcard address is asked on loopback.
