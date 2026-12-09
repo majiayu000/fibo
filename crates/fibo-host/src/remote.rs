@@ -352,7 +352,7 @@ pub fn serve(
                 }
                 None => fail(t!("close 需要 stream").into()),
             },
-            _ if OPS.contains(&op.as_str()) => {
+            _ if rp::is_rpc_op(&op) => {
                 let _ = work.send((id, request, client.clone()));
             }
             _ => fail(t!("不认识的 op {op}", op = format!("{:?}", op))),

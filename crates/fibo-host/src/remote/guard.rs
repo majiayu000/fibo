@@ -64,6 +64,7 @@ fn checks_quiet_target(op: &str) -> bool {
             | "watch"
             | "chat"
             | "diff"
+            | "file"
             | "ask"
             | "suggestion"
             | "toolcalls"

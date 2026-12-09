@@ -405,6 +405,7 @@ fn a_remote_write_sent_again_after_a_reconnect_is_typed_once() {
         terminal: "far".into(),
         text: text.into(),
         enter: true,
+        how: None,
         request: request.map(str::to_owned),
         images: vec![],
     };
@@ -419,6 +420,7 @@ fn a_remote_write_sent_again_after_a_reconnect_is_typed_once() {
         session: Some("old-conversation".into()),
         text: "must-not-reach-shell".into(),
         enter: true,
+        how: None,
         request: Some("stale-chat".into()),
         images: vec![],
     };

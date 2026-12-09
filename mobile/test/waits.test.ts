@@ -96,3 +96,25 @@ test('a plan longer than the panel offers 看全文, a short question does not',
   expect(longWait('x'.repeat(300))).toBe(true);
   expect(longWait('Which color do you want?')).toBe(false);
 });
+
+describe('machine-readable wait_kind works across host locales', () => {
+  test('English host waits classify browser, form, and free input without Chinese regexes', () => {
+    const browser = waitView('Complete the MCP request in a browser (hook)', 'browser')!;
+    expect(browser.computer).toContain('浏览器');
+    expect(browser.keys).toBe(false);
+
+    const form = waitView('An MCP form needs an answer (hook)', 'form')!;
+    expect(form.computer).toContain('电脑');
+    expect(form.keys).toBe(false);
+
+    const free = waitView('The agent needs your input (hook)', 'free_input')!;
+    expect(free.computer).toBe('');
+    expect(sendBlocked(free, 'The agent needs your input (hook)', false, 'free_input')).toBe('');
+    expect(stillBlocks(false, free, 'The agent needs your input (hook)', 'free_input')).toBe(false);
+
+    const menu = waitView('CLI requested tool approval (hook)', 'menu')!;
+    expect(menu.keys).toBe(true);
+    expect(sendBlocked(menu, 'CLI requested tool approval (hook)', false, 'menu')).toContain('再点一次');
+    expect(sendBlocked(menu, 'CLI requested tool approval (hook)', true, 'menu')).toBe('');
+  });
+});
