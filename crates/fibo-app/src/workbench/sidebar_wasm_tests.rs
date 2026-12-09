@@ -354,3 +354,43 @@ fn modules_see_only_the_documented_group_words() {
         );
     }
 }
+
+#[test]
+fn repeated_instantiation_failures_trip_the_circuit_breaker() {
+    let mut loaded = Loaded {
+        module: Err("unused".into()),
+        plugin: None,
+        last: None,
+        in_flight: None,
+        queued: None,
+        failures: 0,
+        paused_until: None,
+    };
+    let now = std::time::Instant::now();
+    for i in 0..FAILURES {
+        loaded.record_outcome(vec![i as u8], None, Err("加载失败".into()), now);
+    }
+    assert!(
+        loaded.is_paused(now),
+        "FAILURES consecutive errors must trip paused_until"
+    );
+    assert!(loaded.plugin.is_none());
+}
+
+#[test]
+fn oversized_wasm_file_is_rejected_before_compiling() {
+    let d = std::env::temp_dir().join(format!("kl-wasm-big-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let f = std::fs::File::create(d.join("big.wasm")).unwrap();
+    f.set_len(host::MAX_WASM_BYTES as u64 + 1).unwrap();
+    drop(f);
+    std::fs::write(
+        d.join("sidebar.json"),
+        r#"{"api":1,"presets":[{"id":"big","name":"大","group":"wasm","wasm":"big.wasm"}]}"#,
+    )
+    .unwrap();
+    let (presets, _) = fibo_core::sidebar::load(vec![d.join("sidebar.json")]);
+    let err = compile(presets.last().unwrap()).err().unwrap();
+    assert!(err.contains("不是可用的 wasm"), "{err}");
+    let _ = std::fs::remove_dir_all(&d);
+}

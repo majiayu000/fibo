@@ -9,6 +9,7 @@ license = "MIT"
 # Runtime and Cranelift only: no WASI, no component model, no debugging. A plugin gets
 # nothing but the memory it is given.
 wasmtime = { version = "50", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }
+serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

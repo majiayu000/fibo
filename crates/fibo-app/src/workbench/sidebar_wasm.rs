@@ -118,15 +118,47 @@ enum Trailing {
 }
 
 /// One module, compiled off the UI thread on first use, and its last answer: an unchanged
-/// state is not asked again, so redraws cost a byte comparison.
+/// state is not asked again, and changed states render off the UI thread with
+/// stale-while-revalidate so a slow or trapping guest never stalls a frame.
 pub(super) struct Loaded {
     module: Result<host::Module, String>,
-    /// None between a failed call and the next: what it left in its memory is not reused.
+    /// None while a background render holds it or after a failure (fresh instance next time).
     plugin: Option<host::Plugin>,
     last: Option<(Vec<u8>, Result<Reply, String>)>,
+    /// State currently rendering on a background worker, if any.
+    in_flight: Option<Vec<u8>>,
+    /// Latest state queued while `in_flight` runs (single-slot coalescing).
+    queued: Option<Vec<u8>>,
     /// Calls that failed in a row, and when it may be asked again after too many.
     failures: u32,
     paused_until: Option<std::time::Instant>,
+}
+impl Loaded {
+    fn is_paused(&self, now: std::time::Instant) -> bool {
+        self.paused_until.is_some_and(|until| now < until)
+    }
+
+    fn record_outcome(
+        &mut self,
+        state: Vec<u8>,
+        plugin: Option<host::Plugin>,
+        reply: Result<Reply, String>,
+        now: std::time::Instant,
+    ) {
+        if reply.is_ok() {
+            self.failures = 0;
+            self.paused_until = None;
+            self.plugin = plugin;
+        } else {
+            self.plugin = None;
+            self.failures += 1;
+            if self.failures >= FAILURES {
+                self.failures = 0;
+                self.paused_until = Some(now + PAUSE);
+            }
+        }
+        self.last = Some((state, reply));
+    }
 }
 /// What is shown while a module compiles: the classic list, with no message.
 const COMPILING: &str = not_ui!("正在加载");
@@ -187,12 +219,47 @@ fn engine() -> Result<&'static host::Engine, String> {
 /// Reads and compiles it. Slow: never on the UI thread.
 fn compile(preset: &Preset) -> Result<host::Module, String> {
     let path = preset.wasm_path().ok_or(t!("没有 wasm 文件"))?;
+    let meta = std::fs::metadata(&path)
+        .map_err(|e| t!("读不了 {display}：{e}", display = path.display(), e))?;
+    if meta.len() > host::MAX_WASM_BYTES as u64 {
+        return Err(t!(
+            "不是可用的 wasm：{e}",
+            e = format!(
+                "file too large ({} bytes, limit {})",
+                meta.len(),
+                host::MAX_WASM_BYTES
+            )
+        ));
+    }
     let bytes = std::fs::read(&path)
         .map_err(|e| t!("读不了 {display}：{e}", display = path.display(), e))?;
     host::module(engine()?, &bytes).map_err(|e| t!("不是可用的 wasm：{e}", e))
 }
 fn instantiate(module: &host::Module) -> Result<host::Plugin, String> {
     host::Plugin::new(engine()?, module).map_err(|e| t!("加载失败：{e}", e))
+}
+
+fn run_plugin_render(
+    module: &host::Module,
+    plugin: Option<host::Plugin>,
+    state: &[u8],
+) -> (Option<host::Plugin>, Result<Reply, String>) {
+    let mut plugin = match plugin {
+        Some(p) if !p.is_poisoned() => p,
+        _ => match instantiate(module) {
+            Ok(p) => p,
+            Err(e) => return (None, Err(e)),
+        },
+    };
+    let reply = plugin
+        .render_json::<Reply>(state)
+        .map_err(|e| t!("调用出错：{e}", e))
+        .and_then(accept);
+    if reply.is_ok() {
+        (Some(plugin), reply)
+    } else {
+        (None, reply)
+    }
 }
 
 /// The state string a session's group goes by, the same coarse words as the spec.
@@ -283,7 +350,7 @@ impl Workbench {
         serde_json::to_vec(&state).unwrap_or_default()
     }
     /// The module's sections for this state, from its last answer when nothing changed.
-    /// The first ask starts its compile and shows the classic list until that lands.
+    /// First compile and subsequent renders run off the UI thread (stale-while-revalidate).
     fn wasm_reply(
         &self,
         preset: &Preset,
@@ -292,20 +359,19 @@ impl Workbench {
         current: Option<&str>,
         cx: &Context<Self>,
     ) -> Result<Reply, String> {
-        let state = self.wasm_state(open, closed, current);
-        let mut views = self.sidebar.wasm.modules.borrow_mut();
-        let Some(view) = views.get_mut(&preset.id) else {
-            self.start_compile(preset, cx);
-            return Err(COMPILING.to_owned());
-        };
-        if let Some((input, reply)) = &view.last
-            && *input == state
+        let now_instant = std::time::Instant::now();
+        // Fast exits before serializing State JSON on every frame.
         {
-            return reply.clone();
-        }
-        let module = view.module.as_ref().map_err(|e| e.clone())?;
-        if let Some(until) = view.paused_until {
-            if std::time::Instant::now() < until {
+            let mut views = self.sidebar.wasm.modules.borrow_mut();
+            let Some(view) = views.get_mut(&preset.id) else {
+                drop(views);
+                self.start_compile(preset, cx);
+                return Err(COMPILING.to_owned());
+            };
+            if let Err(e) = &view.module {
+                return Err(e.clone());
+            }
+            if view.is_paused(now_instant) {
                 return view
                     .last
                     .as_ref()
@@ -313,31 +379,88 @@ impl Workbench {
             }
             view.paused_until = None;
         }
-        let plugin = match view.plugin.take() {
-            Some(p) => p,
-            None => instantiate(module)?,
-        };
-        let mut plugin = plugin;
-        let reply = plugin
-            .render(&state)
-            .map_err(|e| t!("调用出错：{e}", e))
-            .and_then(|bytes| {
-                serde_json::from_slice::<Reply>(&bytes).map_err(|e| t!("回复格式不对：{e}", e))
-            })
-            .and_then(accept);
-        if reply.is_ok() {
-            view.failures = 0;
-            view.plugin = Some(plugin);
-        } else {
-            // Its instance is dropped: the next call starts clean.
-            view.failures += 1;
-            if view.failures >= FAILURES {
-                view.failures = 0;
-                view.paused_until = Some(std::time::Instant::now() + PAUSE);
+        let state = self.wasm_state(open, closed, current);
+        let mut launch: Option<(host::Module, Option<host::Plugin>, Vec<u8>)> = None;
+        let reply = {
+            let mut views = self.sidebar.wasm.modules.borrow_mut();
+            let Some(view) = views.get_mut(&preset.id) else {
+                return Err(COMPILING.to_owned());
+            };
+            if let Some((input, reply)) = &view.last
+                && *input == state
+            {
+                return reply.clone();
             }
+            let stale = view
+                .last
+                .as_ref()
+                .map_or_else(|| Err(COMPILING.to_owned()), |(_, r)| r.clone());
+            if view.in_flight.is_some() {
+                if view.in_flight.as_deref() != Some(state.as_slice()) {
+                    view.queued = Some(state);
+                }
+                return stale;
+            }
+            if let Ok(module) = &view.module {
+                view.in_flight = Some(state.clone());
+                launch = Some((module.clone(), view.plugin.take(), state));
+            }
+            stale
+        };
+        if let Some((module, plugin, state)) = launch {
+            self.start_render(preset.id.clone(), module, plugin, state, cx);
         }
-        view.last = Some((state, reply.clone()));
         reply
+    }
+    /// Runs one plugin call off the UI thread and redraws when its answer arrives.
+    fn start_render(
+        &self,
+        key: String,
+        module: host::Module,
+        plugin: Option<host::Plugin>,
+        state: Vec<u8>,
+        cx: &Context<Self>,
+    ) {
+        let id = self.sidebar.wasm.id;
+        cx.spawn(async move |this, cx| {
+            let (plugin, state, reply) = cx
+                .background_spawn(async move {
+                    let (plugin, reply) = run_plugin_render(&module, plugin, &state);
+                    (plugin, state, reply)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let views = &this.sidebar.wasm;
+                if views.id != id {
+                    return;
+                }
+                let next = {
+                    let mut map = views.modules.borrow_mut();
+                    let Some(view) = map.get_mut(&key) else {
+                        return;
+                    };
+                    view.in_flight = None;
+                    let now_instant = std::time::Instant::now();
+                    view.record_outcome(state, plugin, reply, now_instant);
+                    if view.is_paused(now_instant) {
+                        view.queued = None;
+                        None
+                    } else if let (Some(next_state), Ok(module)) =
+                        (view.queued.take(), view.module.as_ref())
+                    {
+                        view.in_flight = Some(next_state.clone());
+                        Some((module.clone(), view.plugin.take(), next_state))
+                    } else {
+                        None
+                    }
+                };
+                if let Some((module, plugin, next_state)) = next {
+                    this.start_render(key, module, plugin, next_state, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
     /// Compiles a preset's module on a background thread, once, and redraws when it lands.
     fn start_compile(&self, preset: &Preset, cx: &Context<Self>) {
@@ -361,6 +484,8 @@ impl Workbench {
                         module,
                         plugin: None,
                         last: None,
+                        in_flight: None,
+                        queued: None,
                         failures: 0,
                         paused_until: None,
                     },
