@@ -6,9 +6,9 @@ use fibo_core::{agent::Agent, model::SeenSession, status::Status, status_group::
 use fibo_remote::protocol::{Card, Machine, Space};
 use serde::{Deserialize, Serialize};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// Each connected machine's last round trip, by its host: what typing there waits for. One
 /// owner for it, read by every view that names the machine; gone while it is not connected.
@@ -161,11 +161,46 @@ use fibo_platform::shell::quote_posix as quote;
 /// `host` was paired here through the relay (`fibo remote join`): its link is kept as
 /// `fibo-host`'s `relay::computer::link_file` writes it.
 pub fn relay_paired(host: &str) -> bool {
+    fibo_core::agent::config_dir()
+        .and_then(|d| link_in(&d, host))
+        .is_some_and(|f| f.is_file())
+}
+
+fn link_in(config: &Path, host: &str) -> Option<PathBuf> {
     let plain =
         !host.is_empty() && (host.chars()).all(|c| c.is_alphanumeric() || "-_.@".contains(c));
-    plain
-        && fibo_core::agent::config_dir()
-            .is_some_and(|d| d.join("relay-links").join(format!("{host}.link")).is_file())
+    plain.then(|| config.join("relay-links").join(format!("{host}.link")))
+}
+
+/// Which relay pairing `host` has here, as a fingerprint of its link (not the key itself):
+/// `fibo remote join` again under the same name writes a new one, and a forward started
+/// from the old link has to start again to use it.
+fn pairing_in(config: &Path, host: &str) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let text = std::fs::read(link_in(config, host)?).ok()?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    Some(h.finish())
+}
+
+/// What says machines.json or a relay pairing changed under an open window (`fibo remote
+/// join` in a terminal): each file's name, time and size.
+pub fn signature() -> Vec<(PathBuf, Option<SystemTime>, u64)> {
+    fibo_core::agent::config_dir().map_or_else(Vec::new, |d| signature_in(&d))
+}
+
+fn signature_in(config: &Path) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
+    let links = std::fs::read_dir(config.join("relay-links")).into_iter();
+    let links = links.flatten().flatten().map(|e| e.path());
+    let mut out: Vec<_> = std::iter::once(config.join("machines.json"))
+        .chain(links)
+        .filter_map(|path| {
+            let meta = std::fs::metadata(&path).ok()?;
+            Some((path, meta.modified().ok(), meta.len()))
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 pub fn file() -> Option<PathBuf> {
@@ -284,11 +319,29 @@ pub struct View {
 pub struct Remote {
     pub forward_path: Arc<crate::attach::EmbeddedPath>,
     pub view: Arc<Mutex<View>>,
+    /// The relay pairing kept for it when it was read ([`pairing_in`]).
+    pairing: Option<u64>,
 }
 
 impl Remote {
     /// A machine not reached yet.
     pub fn new(spec: Spec) -> Self {
+        let pairing = fibo_core::agent::config_dir().and_then(|d| pairing_in(&d, &spec.host));
+        Self::paired(spec, pairing)
+    }
+
+    /// Reached the same way as `fresh`, read again from disk: same machine, same 路线 and
+    /// the same relay pairing. Otherwise its forward starts again, so a window left open
+    /// across `fibo remote join` or a change in settings takes the new way.
+    pub fn same_way(&self, fresh: &Remote) -> bool {
+        let way = |r: &Remote| {
+            let s = r.view.lock().unwrap().spec.clone();
+            (s.host, s.via, s.auto, s.path, r.pairing)
+        };
+        way(self) == way(fresh)
+    }
+
+    fn paired(spec: Spec, pairing: Option<u64>) -> Self {
         let view = View {
             spec,
             link: Link::Connecting,
@@ -303,6 +356,7 @@ impl Remote {
         Self {
             forward_path: Arc::default(),
             view: Arc::new(Mutex::new(view)),
+            pairing,
         }
     }
 
@@ -324,6 +378,7 @@ impl Remote {
         Self {
             forward_path: Arc::default(),
             view: Arc::new(Mutex::new(view)),
+            pairing: None,
         }
     }
 }
@@ -378,6 +433,44 @@ mod tests {
         let probe = unnamed.find_program();
         assert!(probe.contains("command -v fibo || command -v mooring"));
         assert!(probe.contains("for a in Fibo Mooring"));
+    }
+
+    /// `fibo remote join` under an open window: a machine joined again (a new link), or an
+    /// ssh machine that gained the relay, is reached again; one left alone keeps its forward.
+    #[test]
+    fn a_join_under_an_open_window_changes_the_way_it_reaches_the_machine() {
+        let root = std::env::temp_dir().join(format!("fibo-join-reroute-{}", std::process::id()));
+        let links = root.join("relay-links");
+        std::fs::create_dir_all(&links).unwrap();
+        let remote = |host: &str, via: Via, auto: bool| {
+            let spec = Spec {
+                via,
+                auto,
+                ..Spec::new(host.to_owned())
+            };
+            Remote::paired(spec, pairing_in(&root, host))
+        };
+        std::fs::write(links.join("mac2.link"), "fibo://pair?old").unwrap();
+        let open = remote("mac2", Via::Relay, false);
+        let ssh_only = remote("mac3", Via::Ssh, true);
+        let seen = signature_in(&root);
+        assert!(
+            open.same_way(&remote("mac2", Via::Relay, false)),
+            "nothing changed"
+        );
+
+        std::fs::write(links.join("mac2.link"), "fibo://pair?new").unwrap();
+        std::fs::write(links.join("mac3.link"), "fibo://pair?first").unwrap();
+        assert_ne!(signature_in(&root), seen, "the window sees the join");
+        assert!(
+            !open.same_way(&remote("mac2", Via::Relay, false)),
+            "joined again"
+        );
+        assert!(
+            !ssh_only.same_way(&remote("mac3", Via::Ssh, true)),
+            "gained the relay"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn spec(host: &str, quiet: bool) -> Spec {
