@@ -18,6 +18,8 @@ import type { Space } from '../ui/spaces';
 
 export type Phase = 'working' | 'waiting' | 'idle' | 'shell';
 
+export type WaitKind = 'browser' | 'form' | 'free_input' | 'choices' | 'menu';
+
 /** A terminal as `list` gives it. */
 export type AgentControls = { steer: boolean; send_now: boolean; effort: boolean; suggestion?: boolean; busy_input?: 'queue' | 'steer' | null };
 
@@ -34,6 +36,7 @@ export type Card = {
   title?: string | null;
   approval?: string | null;
   waiting?: string | null;
+  wait_kind?: WaitKind | null;
   /** The desktop's state (`Status::key`) and its word; absent from hosts before 11-03. */
   status?: string | null;
   status_label?: string | null;

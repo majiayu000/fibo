@@ -4,6 +4,7 @@
 // computer can do it (a browser page, a form), it says so. A wait the phone could not read
 // used to leave 「等你回答」 and Esc alone, and the conversation stuck (2026-11-08).
 import { type Choice, choices, questionText } from './parse';
+import type { WaitKind } from '../remote/hub';
 import { tk, tr } from '../i18n';
 
 export type WaitView = {
@@ -23,11 +24,18 @@ const COMPUTER: [RegExp, string][] = [
   [/^MCP 表单等待填写/, tk('这个表单要在电脑上填，手机上还填不了')],
 ];
 
-export function waitView(waiting: string | null | undefined): WaitView | null {
+export function waitView(waiting: string | null | undefined, waitKind?: WaitKind | null): WaitView | null {
   if (!waiting) return null;
   const options = choices(waiting);
   const text = (options.length ? questionText(waiting) : waiting.trim()) || tr('它在问你，点「看终端」看问的是什么');
-  const found = COMPUTER.find(([r]) => r.test(waiting))?.[1];
+  const found =
+    waitKind === 'browser'
+      ? tk('要在电脑的浏览器里完成，手机上做不了')
+      : waitKind === 'form'
+        ? tk('这个表单要在电脑上填，手机上还填不了')
+        : waitKind
+          ? undefined
+          : COMPUTER.find(([r]) => r.test(waiting))?.[1];
   const computer = found ? tr(found) : '';
   return { text, options, keys: !options.length && !computer, computer };
 }
@@ -47,8 +55,14 @@ const FREE = /^(?:Agent 等待你的输入|等待你的输入|等待你处理|�
  * highlighted. So the first send says so and keeps the text; the same text sent again goes,
  * since a question may well want words and the phone cannot always tell.
  */
-export function sendBlocked(view: WaitView | null, waiting: string | null | undefined, again: boolean): string {
-  if (!view || view.computer || (waiting && FREE.test(waiting))) return '';
+export function sendBlocked(
+  view: WaitView | null,
+  waiting: string | null | undefined,
+  again: boolean,
+  waitKind?: WaitKind | null,
+): string {
+  if (!view || view.computer) return '';
+  if (waitKind === 'free_input' || (!waitKind && waiting && FREE.test(waiting))) return '';
   if (again && !view.options.length) return '';
   return view.options.length
     ? tr('它在等你从上面的选项里选一个；想说别的，先按 Esc 关掉选择框')
@@ -59,8 +73,13 @@ export function sendBlocked(view: WaitView | null, waiting: string | null | unde
  * Whether what stopped a send still stands: an approval open, or a wait whose box would take
  * the words. Once it is gone, the line that said why goes with it.
  */
-export function stillBlocks(approval: boolean, view: WaitView | null, waiting: string | null | undefined): boolean {
-  return approval || !!sendBlocked(view, waiting, false);
+export function stillBlocks(
+  approval: boolean,
+  view: WaitView | null,
+  waiting: string | null | undefined,
+  waitKind?: WaitKind | null,
+): boolean {
+  return approval || !!sendBlocked(view, waiting, false, waitKind);
 }
 
 /**

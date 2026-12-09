@@ -282,6 +282,8 @@ fn another_desktop_opens_settles_and_ends() {
         space: None,
         agent: None,
         prompt: None,
+        task: None,
+        images: vec![],
         resume: None,
         request: Some("o1".into()),
     };

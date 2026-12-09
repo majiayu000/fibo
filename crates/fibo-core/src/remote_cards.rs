@@ -109,6 +109,7 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
         ),
         approval: content.and_then(|c| said(&c.approval)),
         waiting: content.and_then(|c| asked(c).or_else(|| said(crate::i18n::say(&c.waiting)))),
+        wait_kind: content.and_then(|c| wait_kind(c)),
         status: status.map(|s| s.key().to_owned()),
         status_label: status.map(|s| s.label().to_owned()),
         needs_you: asks_first || session.is_some_and(|s| w.needs_you(s, now)),
@@ -166,6 +167,31 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
     }
 }
 
+/// Classifies the canonical untranslated `c.waiting` + `c.choices` so clients on any
+/// locale know how to handle the wait without regex-matching localized strings.
+fn wait_kind(c: &crate::content::Content) -> Option<rp::WaitKind> {
+    if c.waiting.is_empty() {
+        return None;
+    }
+    if !c.choices.is_empty() {
+        return Some(rp::WaitKind::Choices);
+    }
+    let w = c.waiting.as_str();
+    if w.starts_with(not_ui!("MCP 请求在浏览器中完成")) {
+        Some(rp::WaitKind::Browser)
+    } else if w.starts_with(not_ui!("MCP 表单等待填写")) {
+        Some(rp::WaitKind::Form)
+    } else if w.starts_with(not_ui!("Agent 等待你的输入"))
+        || w.starts_with(not_ui!("等待你的输入"))
+        || w.starts_with(not_ui!("等待你处理"))
+        || w.starts_with(not_ui!("子 Agent"))
+    {
+        Some(rp::WaitKind::FreeInput)
+    } else {
+        Some(rp::WaitKind::Menu)
+    }
+}
+
 /// A question tool's question with its options as numbered lines (`1. 新对话继续`), the
 /// way a phone offers a screen's options as buttons and answers one with its number key.
 /// The card keeps them apart; as one text, a phone from before this reads them too.
@@ -217,6 +243,43 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(asked(&approval), None, "no options: the text as it is");
+    }
+
+    #[test]
+    fn wait_kind_classifies_canonical_waits_independently_of_locale() {
+        let check = |waiting: &str, choices: Vec<&str>, expected: Option<rp::WaitKind>| {
+            let c = crate::content::Content {
+                waiting: waiting.into(),
+                choices: choices.into_iter().map(str::to_owned).collect(),
+                ..Default::default()
+            };
+            assert_eq!(wait_kind(&c), expected, "waiting={waiting:?}");
+        };
+        check("", vec![], None);
+        check(
+            "【下一步】接下来怎么继续？（A / B）",
+            vec!["A", "B"],
+            Some(rp::WaitKind::Choices),
+        );
+        check(
+            "MCP 请求在浏览器中完成（Hook）",
+            vec![],
+            Some(rp::WaitKind::Browser),
+        );
+        check("MCP 表单等待填写（Hook）", vec![], Some(rp::WaitKind::Form));
+        check(
+            "Agent 等待你的输入（Hook）",
+            vec![],
+            Some(rp::WaitKind::FreeInput),
+        );
+        check("等待你的输入", vec![], Some(rp::WaitKind::FreeInput));
+        check("等待你处理", vec![], Some(rp::WaitKind::FreeInput));
+        check(
+            "子 Agent worker：等待你的输入",
+            vec![],
+            Some(rp::WaitKind::FreeInput),
+        );
+        check("CLI 请求工具审批（Hook）", vec![], Some(rp::WaitKind::Menu));
     }
 
     /// A shell whose program reports its own state reaches the phone with that state, as

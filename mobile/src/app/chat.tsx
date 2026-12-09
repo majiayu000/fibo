@@ -372,12 +372,13 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
 
   const approval = !!(online && card?.approval);
   const waiting = online && card?.phase === 'waiting' && !card.approval ? card.waiting : null;
+  const waitKind = waiting ? card?.wait_kind ?? null : null;
   const starting = online && card?.phase === 'shell' && !!card.agent && !card.trust && !card.update;
-  const view = waitView(waiting) ?? (starting ? startingView() : null);
+  const view = waitView(waiting, waitKind) ?? (starting ? startingView() : null);
   // Repeating the text confirms the menu that showed the warning.
   const waitScope = useMemo(
-    () => ({ chat: noticeScope, cardSession, turn: displayedTurn, approval, waiting, starting }),
-    [noticeScope, cardSession, displayedTurn, approval, waiting, starting],
+    () => ({ chat: noticeScope, cardSession, turn: displayedTurn, approval, waiting, waitKind, starting }),
+    [noticeScope, cardSession, displayedTurn, approval, waiting, waitKind, starting],
   );
   const guarded = useRef<{ scope: typeof waitScope; text: string | null; notice: string } | null>(null);
   useEffect(() => {
@@ -396,7 +397,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     const again = previous?.scope === waitScope && previous.text === text;
     const blocked = approval
       ? tr('它在等你批准，先允许或拒绝，再发送消息')
-      : sendBlocked(view, waiting, again);
+      : sendBlocked(view, waiting, again, waitKind);
     if (blocked) {
       guarded.current = { scope: waitScope, text, notice: blocked };
       showActionNotice(blocked);
