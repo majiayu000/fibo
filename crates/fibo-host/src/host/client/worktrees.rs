@@ -61,7 +61,7 @@ struct WorkspaceDirs {
 
 impl WorkspaceDirs {
     fn read(shared: &Shared) -> io::Result<Self> {
-        let host = lock(shared)?;
+        let host = launch_gate::ready(shared, None)?;
         let w = &host.workspace;
         let spaces: Vec<_> = w
             .spaces

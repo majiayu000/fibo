@@ -749,6 +749,7 @@ fn shared_host(root: &std::path::Path, index: &crate::log_index::Index) -> Share
         workspace,
         terminals: HashMap::new(),
         closed: Default::default(),
+        launch: None,
         instance: "test".into(),
         index: index.fork(root).unwrap(),
         transcripts: Arc::new(Mutex::new(index.fork(root).unwrap())),

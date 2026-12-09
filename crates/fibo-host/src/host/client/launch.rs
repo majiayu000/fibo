@@ -11,13 +11,21 @@ enum Placement {
 }
 
 pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
+    dispatch_with(shared, request, pty::spawn)
+}
+
+fn dispatch_with(
+    shared: &Shared,
+    request: Request,
+    spawn: impl FnOnce(&[String], &Path, u16, u16, &str, &str) -> io::Result<(term::Child, term::Master)>,
+) -> io::Result<Reply> {
     let (request, open) = match request {
         Request::RemoteOpen {
             request,
             fingerprint,
             launch: None,
         } => {
-            let host = lock(shared)?;
+            let host = launch_gate::ready(shared, None)?;
             return Ok(repeat_open(&host, &request, &fingerprint)?
                 .unwrap_or_else(|| Reply::Workspace(host.snapshot())));
         }
@@ -78,7 +86,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             let placed = placement.is_some();
             let colors = colors.unwrap_or(scheme.colors());
             geometry(cols, rows)?;
-            let mut host = lock(shared)?;
+            let mut host = launch_gate::ready(shared, None)?;
             if let Some((request, fingerprint)) = &open {
                 if let Some(reply) = repeat_open(&host, request, fingerprint)? {
                     return Ok(reply);
@@ -137,12 +145,6 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 }
                 return Ok(Reply::Workspace(host.snapshot()));
             }
-            if let Some(task) = task_to_start.as_deref() {
-                check_task_start(&host.workspace, task)?;
-            }
-            if let Some(start) = &start {
-                check_resume(&host.workspace, start)?;
-            }
             if id.is_empty()
                 || argv.is_empty()
                 || argv[0].is_empty()
@@ -152,9 +154,6 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 return Err(io::Error::other(
                     "launch needs an ID, argv and an absolute existing working directory",
                 ));
-            }
-            if !host.workspace.spaces.iter().any(|s| s.id == space) {
-                return Err(io::Error::other("space not found"));
             }
             super::worktrees::check_launch(Path::new(&cwd))?;
             let mut vt = Vt::new(cols, rows)?;
@@ -168,87 +167,69 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             })?;
             let cell = CellPixels::default();
             vt.answer_queries(cell.clone())?;
-            let mut next = host.workspace.clone();
-            next.terminals.push(Terminal {
+            let terminal = Terminal {
                 id: id.clone(),
-                space: space.clone(),
-                argv: argv.clone(),
-                cwd: cwd.clone(),
+                space,
+                argv,
+                cwd,
                 pid: None,
                 state: ProcessState::Starting,
                 exit_code: None,
                 error: None,
-            });
-            if let Some(start) = start {
-                let at = fibo_core::content::now();
-                next.agent_starts
-                    .insert(id.clone(), AgentStart { at, ..start });
-            }
-            match placement {
-                Some(Placement::Tab(tab)) => place_tab(&mut next, tab)?,
-                Some(Placement::Split { tab, target, axis }) => {
-                    if !next
-                        .terminal_tab(&target)
-                        .is_some_and(|current| current.id == tab && current.space == space)
-                    {
-                        return Err(io::Error::other(t!("画面不存在")));
-                    }
-                    next.edit(Edit::SetPendingTask {
-                        terminal: id.clone(),
-                        task: task_to_start,
-                    })
-                    .map_err(io::Error::other)?;
-                    next.edit(Edit::SplitPane {
-                        target,
-                        terminal: id.clone(),
-                        axis,
-                        before: false,
-                        share: 5000,
-                        forced: true,
-                    })
-                    .map_err(io::Error::other)?;
-                    wake_space(&mut next, &space)?;
-                }
-                None => {
-                    host.commit(next)?;
-                    next = host.workspace.clone();
-                }
-            }
-            let (mut child, master) =
-                match pty::spawn(&argv, Path::new(&cwd), cols, rows, &id, colors.colorfgbg()) {
-                    Ok(result) => result,
+            };
+            let start = start.map(|s| AgentStart { at: fibo_core::content::now(), ..s });
+            let prepare = |w: &Workspace| prepare(w, &terminal, placement.as_ref(), task_to_start.as_deref(), start.as_ref());
+            let next = prepare(&host.workspace)?;
+            let staged = if placed {
+                Some((host.workspace.revision, next))
+            } else {
+                host.commit(next)?;
+                None
+            };
+            let _launch = launch_gate::begin(&mut host, &id);
+            drop(host);
+            // Neither spawn, duplicating the PTY nor cancelling/reaping a failed start
+            // may hold the host mutex.
+            let result = spawn(
+                &terminal.argv, Path::new(&terminal.cwd), cols, rows, &id, colors.colorfgbg(),
+            ).and_then(|(mut child, master)| {
+                match master.reader().and_then(|r| Ok((r, Input::start(&master, &id)?))) {
+                    Ok((reader, input)) => Ok((child, master, reader, input)),
                     Err(error) => {
-                        if !placed {
-                            failed(&mut host, &id, &error)?;
-                        }
-                        return Err(error);
+                        cancel_start(&mut child, &master);
+                        Err(error)
                     }
-                };
-            let (reader, input) = match master
-                .reader()
-                .and_then(|r| Ok((r, Input::start(&master, &id)?)))
-            {
-                Ok(started) => started,
-                Err(e) => {
-                    cancel_start(&mut child, &master);
-                    if !placed {
-                        failed(&mut host, &id, &e)?;
-                    }
-                    return Err(e);
+                }
+            });
+            let mut host = lock(shared)?;
+            let (mut child, master, reader, input) = match result {
+                Ok(result) => result,
+                Err(error) => {
+                    if !placed { failed(&mut host, &id, &error)?; }
+                    return Err(error);
                 }
             };
             let pid = child.id();
-            let session = next.terminals.last_mut().unwrap();
-            session.pid = Some(pid);
-            session.state = ProcessState::Running;
-            if let Err(e) = host.commit_applying(next, applied) {
-                cancel_start(&mut child, &master);
-                // Standalone launch already wrote its Starting row.
+            let commit = (|| {
+                let mut next = match staged {
+                    Some((revision, next)) if revision == host.workspace.revision => next,
+                    Some(_) => prepare(&host.workspace)?,
+                    None => host.workspace.clone(),
+                };
+                let session = next.terminals.iter_mut().find(|t| t.id == id && t.state == ProcessState::Starting)
+                    .ok_or_else(|| io::Error::other("launch reservation no longer exists"))?;
+                session.pid = Some(pid);
+                session.state = ProcessState::Running;
+                host.commit_applying(next, applied)
+            })();
+            if let Err(e) = commit {
                 if !placed {
                     if let Err(also) = failed(&mut host, &id, &e) {
                         eprintln!("terminal {id}: could not record its failed start: {also}");
                     }
                 }
+                drop(host);
+                cancel_start(&mut child, &master);
                 return Err(e);
             }
             let started = host
@@ -296,6 +277,42 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         }
         _ => Err(io::Error::other("launch tab requires a launch request")),
     }
+}
+
+/// Build against the current workspace again if a concurrent edit landed during spawn.
+fn prepare(
+    workspace: &Workspace,
+    terminal: &Terminal,
+    placement: Option<&Placement>,
+    task: Option<&str>,
+    start: Option<&AgentStart>,
+) -> io::Result<Workspace> {
+    if !workspace.spaces.iter().any(|s| s.id == terminal.space) {
+        return Err(io::Error::other("space not found"));
+    }
+    if let Some(task) = task { check_task_start(workspace, task)?; }
+    if let Some(start) = start { check_resume(workspace, start)?; }
+    let mut next = workspace.clone();
+    next.terminals.push(terminal.clone());
+    if let Some(start) = start {
+        next.agent_starts.insert(terminal.id.clone(), start.clone());
+    }
+    match placement {
+        Some(Placement::Tab(tab)) => place_tab(&mut next, tab.clone())?,
+        Some(Placement::Split { tab, target, axis }) => {
+            if !next.terminal_tab(target).is_some_and(|current| current.id == *tab && current.space == terminal.space) {
+                return Err(io::Error::other(t!("画面不存在")));
+            }
+            next.edit(Edit::SetPendingTask { terminal: terminal.id.clone(), task: task.map(str::to_owned) })
+                .map_err(io::Error::other)?;
+            next.edit(Edit::SplitPane {
+                target: target.clone(), terminal: terminal.id.clone(), axis: *axis, before: false, share: 5000, forced: true,
+            }).map_err(io::Error::other)?;
+            wake_space(&mut next, &terminal.space)?;
+        }
+        None => {}
+    }
+    Ok(next)
 }
 
 fn repeat_open(host: &Host, request: &RequestId, fingerprint: &str) -> io::Result<Option<Reply>> {
@@ -423,3 +440,6 @@ fn failed(host: &mut Host, id: &str, error: &io::Error) -> io::Result<()> {
     }
     host.commit(next)
 }
+
+#[cfg(test)]
+mod tests;

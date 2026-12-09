@@ -11,6 +11,7 @@ pub(super) fn fixture() -> (Host, std::path::PathBuf) {
         workspace: Workspace::default(),
         terminals: HashMap::new(),
         closed: Default::default(),
+        launch: None,
         instance: "test".into(),
         index,
         recognition: RecognitionStatus::default(),

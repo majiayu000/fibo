@@ -29,6 +29,7 @@ mod exit_log;
 mod found_shells;
 mod http_ask;
 mod input;
+mod launch_gate;
 mod launch_probe;
 mod live;
 mod lock;
@@ -61,6 +62,7 @@ struct Host {
     /// Keeps phones on a relay; None until the host has started it.
     remote: Option<Arc<remote::Supervisor>>,
     store: Store,
+    launch: Option<launch_gate::Pending>,
     workspace: Workspace,
     terminals: HashMap<String, LiveTerminal>,
     /// Terminals whose tab or pane was closed, let go of once they have ended.

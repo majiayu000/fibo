@@ -15,7 +15,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             cwd,
         } => {
             let (workspace, index) = {
-                let host = lock(shared)?;
+                let host = launch_gate::ready(shared, terminal.as_deref())?;
                 (host.workspace.clone(), host.index.forker()?)
             };
             let mut index = index.open()?;
