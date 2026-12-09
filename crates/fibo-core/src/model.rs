@@ -410,21 +410,32 @@ impl Workspace {
                 times.push(until);
             }
             if let Some(c) = self.content.get(&session.id) {
-                if c.hidden_for(session).is_some() || !session.outcome.needs_review(now) {
+                if c.hidden_for(session).is_some()
+                    || !session.outcome.needs_review(now)
+                    || crate::status::task_closed(self, session)
+                {
                     continue;
                 }
-                if c.turn == crate::content::Turn::Running && !session.current {
-                    times.push(c.updated.saturating_add(901));
-                }
-                if c.turn != crate::content::Turn::Running || !session.current {
+                if c.turn == crate::content::Turn::Running && session.terminal.is_none() {
                     times.push(
-                        (if c.turn_started > 0 {
-                            c.turn_started
-                        } else {
-                            c.updated
-                        })
-                        .max(self.review_since(&session.id))
-                        .saturating_add(u64::from(self.settings.stale_days) * 86400 + 1),
+                        c.updated
+                            .saturating_add(crate::status::EXTERNAL_RUNNING_TTL_SECS),
+                    );
+                }
+                if c.turn != crate::content::Turn::Running
+                    || crate::status::live_terminal(self, session).is_none()
+                {
+                    let last_turn = if c.turn_started > 0 {
+                        c.turn_started
+                    } else {
+                        c.updated
+                    };
+                    let since = match session.outcome {
+                        Outcome::Deferred { until, .. } => last_turn.max(until),
+                        _ => last_turn.max(self.review_since(&session.id)),
+                    };
+                    times.push(
+                        since.saturating_add(u64::from(self.settings.stale_days) * 86400 + 1),
                     );
                 }
             }

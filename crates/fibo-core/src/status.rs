@@ -343,8 +343,11 @@ pub fn task_state(w: &Workspace, task: &Task, now: u64) -> TaskState {
         (true, true) => TaskState::NotStarted,
     }
 }
+/// How long an external log (no managed terminal) stays 在跑 without new output.
+pub const EXTERNAL_RUNNING_TTL_SECS: u64 = 900;
+
 /// The todo a session works for is one you closed.
-fn task_closed(w: &Workspace, s: &AgentSession) -> bool {
+pub(crate) fn task_closed(w: &Workspace, s: &AgentSession) -> bool {
     s.task.as_ref().is_some_and(|id| {
         matches!(
             w.task_outcomes.get(id),
@@ -481,7 +484,7 @@ fn live(w: &Workspace, s: &AgentSession, c: Option<&Content>, now: u64) -> Statu
     match turn {
         Turn::Error => Status::Error,
         // Only what will wake it. A server wakes nothing, so that turn is simply over.
-        _ if background.wakes() => Status::Background,
+        Turn::Completed if background.wakes() => Status::Background,
         Turn::Interrupted => Status::Paused,
         _ => Status::Review,
     }
@@ -502,7 +505,7 @@ fn recorded(w: &Workspace, s: &AgentSession, c: Option<&Content>, now: u64) -> S
     let left_its_terminal = s.terminal.is_some();
     let running = c.turn == Turn::Running
         && !left_its_terminal
-        && (s.current || now.saturating_sub(c.updated) < 900);
+        && now.saturating_sub(c.updated) < EXTERNAL_RUNNING_TTL_SECS;
     let last_turn = if c.turn_started > 0 {
         c.turn_started
     } else {
@@ -529,13 +532,8 @@ fn recorded(w: &Workspace, s: &AgentSession, c: Option<&Content>, now: u64) -> S
             matches!(t.state, ProcessState::Failed | ProcessState::Interrupted)
                 || t.exit_code.is_some_and(|c| c != 0)
         });
-    let background = c.background.unwrap_or_default();
     if c.turn == Turn::Error || failed {
         Status::Error
-    } else if c.turn == Turn::Completed && s.current && background.keeps_working() {
-        Status::Running
-    } else if c.turn == Turn::Completed && s.current && background.wakes() {
-        Status::Background
     } else if c.turn == Turn::Completed {
         Status::Review
     } else if running {

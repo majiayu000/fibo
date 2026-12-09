@@ -67,22 +67,27 @@ pub fn column(w: &Workspace, s: &AgentSession, now: u64) -> Option<Column> {
     if w.session_quiet(s) {
         return None;
     }
-    if !s.outcome.needs_review(now) {
-        return (s.outcome == Outcome::Completed && completed_within(w, &s.id, now, DONE_FOR))
-            .then_some(Column::Done);
-    }
-    Some(match status::of(w, s, now) {
-        // Just opened, no turn yet: nothing to put on a card.
-        Status::Fresh => return None,
+    match status::of(w, s, now) {
+        // Just opened, no turn yet, or put off until later: nothing to put on a card.
+        Status::Fresh | Status::Deferred => None,
+        Status::Closed => (s.outcome == Outcome::Completed
+            && completed_within(w, &s.id, now, DONE_FOR))
+        .then_some(Column::Done),
         // 等后台 too: a monitor or a wakeup brings it back (12-03).
-        g if g.moving() => Column::Running,
+        g if g.moving() => Some(Column::Running),
         // The one count of 要你处理 (status::needs_you): the chip, the sidebar and this
         // column agree. A finished or failed one whose tab you closed waits in 停下了.
-        _ if w.needs_you(s, now) => Column::Needs,
-        Status::Stale => Column::Stale,
+        _ if w.needs_you(s, now) => Some(Column::Needs),
+        // A live Waiting prompt whose session or todo you already closed/deferred does not
+        // ask for you and must not fall into 停下了.
+        Status::Waiting if !s.outcome.needs_review(now) || status::task_closed(w, s) => {
+            (s.outcome == Outcome::Completed && completed_within(w, &s.id, now, DONE_FOR))
+                .then_some(Column::Done)
+        }
+        Status::Stale => Some(Column::Stale),
         // A turn you stopped, or one put off whose time came: 停下了.
-        _ => Column::Review,
-    })
+        _ => Some(Column::Review),
+    }
 }
 /// Not hidden as automation: a conversation with an interactive record, or one a hook
 /// bound before its first prompt wrote anything.
@@ -104,7 +109,7 @@ pub fn unfinished(w: &Workspace, s: &AgentSession, now: u64) -> bool {
 
 /// The board column an unfinished session is in (`unfinished`), for counts split by column.
 pub fn unfinished_column(w: &Workspace, s: &AgentSession, now: u64) -> Option<Column> {
-    if !s.outcome.needs_review(now) || !shown(w, s) {
+    if !shown(w, s) {
         return None;
     }
     column(w, s, now).filter(|c| c.unfinished())
