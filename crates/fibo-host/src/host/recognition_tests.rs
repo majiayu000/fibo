@@ -126,7 +126,8 @@ fn must_scan_repairs_only_event_subtree_and_publishes_status_then_continues() {
         &mut index,
         &mut Association::default(),
         &scopes,
-        LogRecovery::EventGap
+        LogRecovery::EventGap,
+        None
     )
     .unwrap()
     .is_none());
@@ -308,7 +309,8 @@ fn a_deleted_log_folder_ends_its_repair_healthy() {
         &mut index,
         &mut Association::default(),
         &scopes,
-        LogRecovery::EventGap
+        LogRecovery::EventGap,
+        None
     )
     .unwrap()
     .is_none());
@@ -552,7 +554,7 @@ fn startup_checks_for_missed_logs_even_after_a_later_event_advances_the_cursor()
 
     let shared = shared_host(&root, &warm);
     let mut association = Association::default();
-    load_log_index_after_watch(&shared, &mut warm, &mut association, &[logs], true).unwrap();
+    load_log_index_after_watch(&shared, &mut warm, &mut association, &[logs], true, None).unwrap();
     assert_eq!(
         warm.initialize_subscription().unwrap(),
         (checkpoint + 2, true)
@@ -741,7 +743,7 @@ fn a_removed_log_clears_the_published_card_but_keeps_the_session_and_outcome() {
 }
 
 /// A host over `root`'s store with nothing running, for driving recognition by hand.
-fn shared_host(root: &std::path::Path, index: &crate::log_index::Index) -> Shared {
+pub(super) fn shared_host(root: &std::path::Path, index: &crate::log_index::Index) -> Shared {
     let (store, workspace) = Store::open(root).unwrap();
     Arc::new(Mutex::new(Host {
         remote: None,
