@@ -53,9 +53,10 @@ impl SettingsView {
             let result = cx.background_spawn(async move { prepared.commit() }).await;
             let _ = this.update(cx, |this, cx| {
                 this.market.working = None;
+                let attached = this.attached_name();
                 this.market.done = Some(
                     result
-                        .map(|_| t!("装好了「{name}」v{version}，已经生效", name, version))
+                        .map(|_| machine::installed(&name, &version, attached.as_deref()))
                         .map_err(|e| t!("没装上「{name}」：{e}", name, e)),
                 );
                 this.plugins_changed(cx);

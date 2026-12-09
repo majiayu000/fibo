@@ -20,7 +20,7 @@ mod paths;
 mod quota;
 mod routes;
 mod supervisor;
-pub use paths::{EmbeddedPath, root};
+pub use paths::{EmbeddedPath, root, this_machine};
 pub use routes::{Route, round_trip};
 use supervisor::supervise;
 

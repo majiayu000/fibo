@@ -218,3 +218,7 @@
 "卸载会删掉它的文件，并运行它的卸载步骤，撤销它装进别的程序的设置。确认吗？" = "Uninstalling deletes its files and runs its uninstall steps, which undo the settings it added to other programs. Continue?"
 
 "接上 Claude Code 的状态栏，把它给的 5 小时和每周额度显示在 Fibo 状态栏，同一个周期里取各会话报的最大值，旧会话的旧读数不会把数字拉回去；原来的状态栏照常显示，卸载时还原。默认只读本机；打开「联网读 /usage」后，让 Claude Code 自己查额度，不用等状态栏刷新，还能看到按模型的周额度，不花钱也不留会话" = "Show Claude Code five-hour and weekly limits in the Fibo status bar, keeping the highest any conversation reports within a window so an idle conversation's old reading never pulls it back. Keeps the existing status bar and restores it on uninstall. Local reads by default; optional online /usage refreshes limits and per-model weekly usage without paid requests or saved conversations."
+
+[machine]
+"这里装、卸、开关的是这台电脑上的插件，不会装到 {host}。这个窗口的额度和上下文读数来自 {host} 自己装的插件：要在 {host} 上用，在它的终端里运行 fibo plugins install <id>" = "Plugins installed, removed or switched here are this computer's; nothing is installed on {host}. The quota and context readings in this window come from {host}'s own plugins: to use one there, run fibo plugins install <id> in one of its terminals"
+"装好了「{name}」v{version}，装在这台电脑上；{host} 上没有装" = "Installed “{name}” v{version} on this computer; it isn't installed on {host}"
