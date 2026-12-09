@@ -533,6 +533,10 @@ pub struct RecognitionStatus {
     #[serde(default)]
     pub terminal_modes: crate::modes::Modes,
     pub workspace_revision: u64,
+    /// A handler panicked while holding the shared host state. Live until host restart;
+    /// a later successful write does not prove the interrupted operation finished.
+    #[serde(default)]
+    pub host_state_interrupted: bool,
     /// Why saving the workspace failed. Cleared after the next successful commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_write_error: Option<String>,
@@ -571,6 +575,7 @@ impl Default for RecognitionStatus {
             terminal_reports: Default::default(),
             terminal_modes: Default::default(),
             workspace_revision: 0,
+            host_state_interrupted: false,
             workspace_write_error: None,
             brief: false,
             brief_all: false,

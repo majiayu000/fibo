@@ -62,6 +62,14 @@ impl Workbench {
             let details = vec![detail.to_string()];
             main = main.child(self.notice_strip(text, details, false, cx));
         }
+        if !self.store.link_down() && self.store.recognition().host_state_interrupted {
+            main = main.child(self.notice_strip(
+                t!("后台处理意外中断"),
+                vec![t!("后台仍在运行。请核对刚才的操作是否完成。").to_owned()],
+                false,
+                cx,
+            ));
+        }
         if !self.store.link_down()
             && let Some(error) = &self.store.recognition().workspace_write_error
         {
