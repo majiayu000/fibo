@@ -104,7 +104,9 @@ impl Workbench {
                 let title = shown_title(card);
                 let word = card.status_label.clone();
                 let shown = self.peek.as_ref().is_some_and(|p| {
-                    p.remote.as_ref().is_some_and(|r| r.machine == index)
+                    p.remote
+                        .as_ref()
+                        .is_some_and(|r| r.machine == view.spec.host)
                         && p.terminal == remote_key(&view, &card.id)
                 });
                 let open = (index, card.clone(), name.clone());
@@ -186,10 +188,11 @@ impl Workbench {
         let Some(remote) = self.machines.get(index) else {
             return;
         };
+        let host = remote.view.lock().unwrap().spec.host.clone();
         // Its terminal over that machine's own link here, as its workbench reaches it.
-        let Some(socket) = (self.machine_view(index)).map(|v| v.read(cx).store.socket().to_owned())
+        let Some(socket) =
+            (self.machine_view_by_host(&host)).map(|v| v.read(cx).store.socket().to_owned())
         else {
-            let host = remote.view.lock().unwrap().spec.host.clone();
             self.error = Some(t!(
                 "没能打开 {host}：{e}",
                 host = &host,
@@ -200,17 +203,17 @@ impl Workbench {
         };
         let key = remote_key(&remote.view.lock().unwrap(), &card.id);
         if self.peek.as_ref().is_none_or(|p| {
-            p.terminal != key || p.remote.as_ref().is_none_or(|r| r.machine != index)
+            p.terminal != key || p.remote.as_ref().is_none_or(|r| r.machine != host)
         }) {
             let id = card.id.clone();
             let pane = cx.new(|cx| Pane::peek_at(&socket, &id, cx));
             cx.observe(&pane, |this, _, cx| this.pane_changed(cx))
                 .detach();
             // Typing here is typing: it brings a machine put aside back, as it does a space.
-            let host = remote.view.lock().unwrap().spec.host.clone();
+            let typed_host = host.clone();
             cx.subscribe(&pane, move |this, _, event, cx| {
                 if matches!(event, crate::terminal::pane::PaneEvent::Typed) {
-                    this.work_began_on_machine(&host, cx);
+                    this.work_began_on_machine(&typed_host, cx);
                 }
             })
             .detach();
@@ -226,7 +229,7 @@ impl Workbench {
                     title,
                     host: name.to_owned(),
                     status: card.status.as_deref().and_then(Status::from_key),
-                    machine: index,
+                    machine: host,
                     terminal: card.id.clone(),
                 }),
             });
@@ -268,7 +271,7 @@ impl Workbench {
             return;
         };
         let terminal = r.terminal.clone();
-        let Some(view) = self.machine_view(r.machine) else {
+        let Some(view) = self.machine_view_by_host(&r.machine) else {
             if let Some(p) = &mut self.peek {
                 p.confirm_end = false;
                 p.note = Some(t!("没关掉：{e}", e = t!("那台电脑没连上")));
@@ -307,7 +310,7 @@ impl Workbench {
         remote: &RemoteTitle,
         read: impl FnOnce(&Card) -> T,
     ) -> Option<T> {
-        let view = self.machines.get(remote.machine)?.view.lock().unwrap();
+        let view = self.machine_of(&remote.machine)?.view.lock().unwrap();
         view.terminals
             .iter()
             .find(|card| card.id == remote.terminal)
@@ -332,7 +335,7 @@ impl Workbench {
         cx: &gpui::App,
     ) -> impl std::future::Future<Output = std::io::Result<fibo_core::protocol::Reply>> + use<>
     {
-        let sent = (self.machine_view(r.machine)).map(|view| {
+        let sent = (self.machine_view_by_host(&r.machine)).map(|view| {
             view.read(cx).store.send(Request::AnswerApproval {
                 id: r.terminal.clone(),
                 question,
@@ -448,9 +451,31 @@ impl Workbench {
     pub fn visual_peek_pane(&self) -> Option<(Entity<Pane>, bool)> {
         let peek = self.peek.as_ref()?;
         let read_only =
-            (peek.remote.as_ref()).is_some_and(|r| self.machine_view(r.machine).is_none());
+            (peek.remote.as_ref()).is_some_and(|r| self.machine_view_by_host(&r.machine).is_none());
         Some((peek.pane.clone(), read_only))
     }
+}
+
+/// Looks up a configured remote machine by its stable `Spec::host` key rather than a
+/// position in `Workbench::machines`, so reloads and reorders never redirect lookups.
+pub(super) fn find_machine_by_host<'a>(machines: &'a [Remote], host: &str) -> Option<&'a Remote> {
+    machines
+        .iter()
+        .find(|m| m.view.lock().unwrap().spec.host == host)
+}
+
+/// Decides whether removing or re-routing `removed_host` during `reload_machines` should
+/// close an open remote peek or dismiss an open remote context menu. Local peeks and
+/// untouched sibling machines are preserved across list reloads and reorders.
+pub(super) fn retire_remote_targets(
+    peek_machine: Option<&str>,
+    menu_host: Option<&str>,
+    removed_host: &str,
+) -> (bool, bool) {
+    (
+        peek_machine == Some(removed_host),
+        menu_host == Some(removed_host),
+    )
 }
 
 /// A machine's rows in the Below layout and its plain terminals: the same rows the other
@@ -486,7 +511,7 @@ mod below_tests {
             title: "Before".into(),
             host: "Lab host".into(),
             status: Some(Status::Running),
-            machine: 0,
+            machine: "lab".into(),
             terminal: "pane".into(),
         };
         let mut live = card("pane", "idle", None, None);
@@ -519,5 +544,60 @@ mod below_tests {
         let ids: Vec<&str> = rows.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["open", "unbound"]);
         assert_eq!(shells, 1);
+    }
+
+    #[test]
+    fn machine_identity_survives_reorders_and_only_retires_removed_host() {
+        let spec = |host: &str| crate::machines::Spec {
+            host: host.into(),
+            path: None,
+            auto: false,
+            via: crate::machines::Via::Ssh,
+            quiet: false,
+        };
+        let mut machines = vec![Remote::new(spec("alpha")), Remote::new(spec("beta"))];
+        assert_eq!(
+            find_machine_by_host(&machines, "beta")
+                .unwrap()
+                .view
+                .lock()
+                .unwrap()
+                .spec
+                .host,
+            "beta"
+        );
+        // Prepend a new machine and reorder existing entries: stable host lookup still resolves.
+        machines.reverse();
+        machines.insert(0, Remote::new(spec("gamma")));
+        assert_eq!(
+            find_machine_by_host(&machines, "beta")
+                .unwrap()
+                .view
+                .lock()
+                .unwrap()
+                .spec
+                .host,
+            "beta"
+        );
+        assert!(find_machine_by_host(&machines, "gone").is_none());
+
+        // Reloading/removing a sibling leaves local peeks and other machines' peek/menu intact.
+        assert_eq!(
+            retire_remote_targets(None, Some("beta"), "alpha"),
+            (false, false)
+        );
+        assert_eq!(
+            retire_remote_targets(Some("beta"), Some("beta"), "alpha"),
+            (false, false)
+        );
+        // Removing the targeted host retires only its matching peek/menu.
+        assert_eq!(
+            retire_remote_targets(Some("beta"), Some("alpha"), "beta"),
+            (true, false)
+        );
+        assert_eq!(
+            retire_remote_targets(Some("beta"), Some("beta"), "beta"),
+            (true, true)
+        );
     }
 }

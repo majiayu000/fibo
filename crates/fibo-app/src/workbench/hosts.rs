@@ -162,10 +162,22 @@ impl Workbench {
                 }
             })
             .collect();
-        self.close_peek(cx); // Its machine index may have changed.
-        self.layout.remote_menu = None; // Its machine index may have changed too.
         for removed in old {
             let host = removed.view.lock().unwrap().spec.host.clone();
+            let (close_peek, close_menu) = super::machines::retire_remote_targets(
+                self.peek
+                    .as_ref()
+                    .and_then(|p| p.remote.as_ref())
+                    .map(|r| r.machine.as_str()),
+                self.layout.remote_menu.as_ref().map(|(h, _, _)| h.as_str()),
+                &host,
+            );
+            if close_peek {
+                self.close_peek(cx);
+            }
+            if close_menu {
+                self.layout.remote_menu = None;
+            }
             self.cancel_machine_space_for(&host, cx);
             self.nav.trail.retire_host(&host);
             if self.sidebar.machine_scope.as_deref() == Some(&host) {
@@ -391,8 +403,8 @@ impl Workbench {
             cx.notify();
         }
     }
-    fn machine_of(&self, host: &str) -> Option<&crate::machines::Remote> {
-        (self.machines.iter()).find(|m| m.view.lock().unwrap().spec.host == host)
+    pub(super) fn machine_of(&self, host: &str) -> Option<&crate::machines::Remote> {
+        super::machines::find_machine_by_host(&self.machines, host)
     }
     fn set_link(&mut self, host: &str, link: Link) {
         if let Some(machine) = self.machine_of(host) {
@@ -466,25 +478,24 @@ impl Workbench {
         })
         .detach();
     }
+    /// The workbench of machine `host` in machines.json, once reached; drawn or not.
+    pub(super) fn machine_view_by_host(&self, host: &str) -> Option<Entity<Workbench>> {
+        (self.hosts.views.iter())
+            .find(|(h, _)| h == host)
+            .map(|(_, v)| v.clone())
+    }
     /// The workbench of machine `index` in machines.json, once reached; drawn or not.
     pub(super) fn machine_view(&self, index: usize) -> Option<Entity<Workbench>> {
-        let host = self
-            .machines
-            .get(index)?
-            .view
-            .lock()
-            .unwrap()
-            .spec
-            .host
-            .clone();
-        (self.hosts.views.iter())
-            .find(|(h, _)| *h == host)
-            .map(|(_, v)| v.clone())
+        let host = self.machine_host(index)?;
+        self.machine_view_by_host(&host)
     }
     /// The actual route with focus. Two configured routes can show the same remote key.
     pub(in crate::workbench) fn front_remote_route(&self) -> Option<usize> {
         if let Some(peek) = &self.peek {
-            return peek.remote.as_ref().map(|r| r.machine);
+            return peek
+                .remote
+                .as_ref()
+                .and_then(|r| self.machine_index(&r.machine));
         }
         let host = self.hosts.showing.as_deref()?;
         self.machine_index(host)

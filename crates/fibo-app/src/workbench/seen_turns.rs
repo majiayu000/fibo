@@ -79,8 +79,8 @@ impl Workbench {
         let Some(r) = self.peek.as_ref().and_then(|p| p.remote.as_ref()) else {
             return;
         };
-        let (index, terminal) = (r.machine, r.terminal.clone());
-        let Some(view) = self.machine_view(index) else {
+        let (host, terminal) = (r.machine.clone(), r.terminal.clone());
+        let Some(view) = self.machine_view_by_host(&host) else {
             return;
         };
         if view.update(cx, |w, cx| w.see_peeked(&terminal, cx)) {
