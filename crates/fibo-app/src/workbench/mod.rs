@@ -606,6 +606,7 @@ impl Workbench {
             return this;
         }
         this.sync_panes(cx);
+        this.follow_machines_file(cx);
         this.read_hooks(cx);
         // Which Agent CLIs this machine has, once, in the background: the empty tab greys
         // out the missing ones instead of starting a shell that says 「command not found」.

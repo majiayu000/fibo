@@ -146,15 +146,12 @@ impl Workbench {
         self.machines = fresh
             .into_iter()
             .map(|remote| {
-                let spec = remote.view.lock().unwrap().spec.clone();
-                // A machine whose way changed (路线 in settings) is reached again from scratch.
-                let same = |m: &crate::machines::Spec| {
-                    m.host == spec.host
-                        && (m.via, m.auto, &m.path) == (spec.via, spec.auto, &spec.path)
-                };
-                match old.iter().position(|m| same(&m.view.lock().unwrap().spec)) {
+                // A machine whose way changed (路线 in settings, `fibo remote join`) is
+                // reached again from scratch.
+                match old.iter().position(|m| m.same_way(&remote)) {
                     Some(i) => {
                         let kept = old.remove(i);
+                        let spec = remote.view.lock().unwrap().spec.clone();
                         kept.view.lock().unwrap().spec = spec;
                         kept
                     }

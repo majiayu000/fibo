@@ -10,6 +10,9 @@ use crate::ui::widgets::{dot, label};
 use fibo_core::status::Status;
 use fibo_remote::protocol::{Card, Phase, Space};
 
+/// How often machines.json and the relay pairings are looked at for a change.
+const MACHINES_SCAN: std::time::Duration = std::time::Duration::from_secs(2);
+
 impl Workbench {
     /// Each machine in `<config>/machines.json`, not reached yet: `reach_hosts` reaches
     /// them once the window is drawn.
@@ -25,6 +28,40 @@ impl Workbench {
                 Vec::new()
             }
         }
+    }
+
+    /// machines.json and the relay pairings kept while the window is open: `fibo remote
+    /// join` in a terminal adds a machine or a way to one, and the window takes it without
+    /// a restart. A file that does not read (half edited by hand) leaves the machines as
+    /// they are.
+    pub(super) fn follow_machines_file(&mut self, cx: &mut Context<Self>) {
+        if self.host.attached() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let executor = cx.background_executor().clone();
+            let scan = || executor.spawn(async { crate::machines::signature() });
+            let mut seen = scan().await;
+            loop {
+                executor.timer(MACHINES_SCAN).await;
+                let now = scan().await;
+                if now == seen {
+                    continue;
+                }
+                seen = now;
+                let readable = executor.spawn(async { crate::machines::load().is_ok() });
+                if !readable.await {
+                    continue;
+                }
+                let Ok(()) = this.update(cx, |this, cx| {
+                    this.reload_machines(cx);
+                    cx.notify();
+                }) else {
+                    return;
+                };
+            }
+        })
+        .detach();
     }
 
     pub(super) fn machine_rows(&self, recent: bool, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
