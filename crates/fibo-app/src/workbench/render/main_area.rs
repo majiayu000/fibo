@@ -53,17 +53,18 @@ impl Workbench {
             details.extend(status);
             // Once starting a host failed, nothing reconnects until 「重新连接」 is clicked.
             let (text, _) = Self::cut_off_words(self.gave_up_reconnecting());
-            main = main.child(self.notice_strip(text, details, true, cx));
+            main = main.child(self.notice_strip("connection-notice", text, details, true, cx));
         } else if let Some(status) = status.filter(|_| {
             // A failed refresh while the link is down for a moment is the same blip.
             !self.store.link_down()
         }) {
             let (text, detail) = status.split_once('：').unwrap_or((&status, ""));
             let details = vec![detail.to_string()];
-            main = main.child(self.notice_strip(text, details, false, cx));
+            main = main.child(self.notice_strip("connection-notice", text, details, false, cx));
         }
         if !self.store.link_down() && self.store.recognition().host_state_interrupted {
             main = main.child(self.notice_strip(
+                "interrupted-host-notice",
                 t!("后台处理意外中断"),
                 vec![t!("后台仍在运行。请核对刚才的操作是否完成。").to_owned()],
                 false,
@@ -73,8 +74,13 @@ impl Workbench {
         if !self.store.link_down()
             && let Some(error) = &self.store.recognition().workspace_write_error
         {
-            main =
-                main.child(self.notice_strip(t!("工作区保存失败"), vec![error.clone()], false, cx));
+            main = main.child(self.notice_strip(
+                "workspace-write-notice",
+                t!("工作区保存失败"),
+                vec![error.clone()],
+                false,
+                cx,
+            ));
         }
         if let Some(strip) = self.error_strip(cx) {
             main = main.child(strip);
