@@ -67,11 +67,7 @@ pub(crate) fn claude_plan_args(record: &Value, input: &Value, source: &Source) -
     if !matches!(parts.next(), Some(Component::Normal(_))) || parts.next().is_some() {
         return input;
     }
-    if let Some(config) = Path::new(&source.path)
-        .ancestors()
-        .find(|p| p.file_name().is_some_and(|n| n == "projects"))
-        .and_then(Path::parent)
-    {
+    if let Some(config) = claude_config(&source.path) {
         args.insert(
             PLAN_PATH.into(),
             Value::String(
@@ -84,6 +80,23 @@ pub(crate) fn claude_plan_args(record: &Value, input: &Value, source: &Source) -
         );
     }
     input
+}
+
+/// The Claude config directory a transcript lives in: `<config>/projects/<dir>/<id>.jsonl`.
+fn claude_config(log: &str) -> Option<&std::path::Path> {
+    std::path::Path::new(log)
+        .ancestors()
+        .find(|p| p.file_name().is_some_and(|n| n == "projects"))
+        .and_then(std::path::Path::parent)
+}
+
+/// The plan Claude writes in plan mode, `<config>/plans/<slug>.md`: its own note, not a
+/// change to the work. A turn's 「改了 N 个文件」 counted it (2026-12-08 walk: 2 files,
+/// +10 −0, for a one-line edit to notes.txt).
+pub(crate) fn is_plan_file(log: &str, path: &str) -> bool {
+    let path = std::path::Path::new(path);
+    path.extension().is_some_and(|e| e == "md")
+        && claude_config(log).is_some_and(|c| path.parent() == Some(c.join("plans").as_path()))
 }
 
 impl Parser {

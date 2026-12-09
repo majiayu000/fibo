@@ -794,7 +794,7 @@ pub fn hook_facts(v: &Value) -> HookFacts {
     }
 }
 mod hook_question;
-pub(crate) use hook_question::claude_plan_args;
+pub(crate) use hook_question::{claude_plan_args, is_plan_file};
 use hook_question::{hook_question, plan_waiting, PLAN_PATH};
 #[cfg(test)]
 mod tests;
