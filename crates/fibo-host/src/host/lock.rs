@@ -10,8 +10,9 @@ pub(super) fn lock<T: Any>(m: &Mutex<T>) -> io::Result<MutexGuard<'_, T>> {
         let mut guard = poisoned.into_inner();
         // The same helper serves terminal and queue locks. Only a panic under this
         // host's workspace lock is evidence about this host's workspace state.
-        if let Some(host) = (&mut *guard as &mut dyn Any).downcast_mut::<super::Host>()
-            && !host.recognition.host_state_interrupted
+        if let Some(host) = (&mut *guard as &mut dyn Any)
+            .downcast_mut::<super::Host>()
+            .filter(|host| !host.recognition.host_state_interrupted)
         {
             host.recognition.host_state_interrupted = true;
             if let Err(error) = host.publish_status() {
