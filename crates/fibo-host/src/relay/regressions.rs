@@ -122,6 +122,24 @@ fn descriptor_exhaustion_closes_only_the_session_and_releases_partial_allocation
         .unwrap()
         .block_on(async {
             let (mut ws, connection, root, path, key) = fixture().await;
+            let mut original: libc::rlimit = unsafe { std::mem::zeroed() };
+            assert_eq!(
+                unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut original) },
+                0
+            );
+            let low = libc::rlimit {
+                rlim_cur: 128.min(original.rlim_cur),
+                ..original
+            };
+            assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &low) }, 0);
+            let free_fds = || {
+                let mut probe = Vec::new();
+                while let Ok(file) = std::fs::File::open("/dev/null") {
+                    probe.push(file);
+                }
+                probe.len()
+            };
+            let baseline_free = free_fds();
             // Confirm pairing once before exhausting descriptors so we exercise Bridge::start
             // descriptor allocation directly.
             open(&mut ws, "confirm", &path).await;
@@ -139,16 +157,29 @@ fn descriptor_exhaustion_closes_only_the_session_and_releases_partial_allocation
             ))
             .await
             .unwrap();
-            let mut original: libc::rlimit = unsafe { std::mem::zeroed() };
-            assert_eq!(
-                unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut original) },
-                0
-            );
-            let low = libc::rlimit {
-                rlim_cur: 128.min(original.rlim_cur),
-                ..original
-            };
-            assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &low) }, 0);
+            // Barrier: receiving Wopened proves connect processed both confirm's ack and Wclose.
+            open(&mut ws, "barrier", &path).await;
+            ws.send(Message::text(
+                Frame::Wclose {
+                    id: "barrier".into(),
+                    code: Some(close::NORMAL),
+                    reason: None,
+                }
+                .to_text(),
+            ))
+            .await
+            .unwrap();
+            // Wait for confirm's background bridge thread to observe EOF and release its FDs
+            // before we exhaust descriptors and count spare slots.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while free_fds() < baseline_free {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "confirm session did not release descriptors (baseline {baseline_free}, now {})",
+                    free_fds()
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
             for spare in 0..5 {
                 let id = format!("low-fd-{spare}");
                 open(&mut ws, &id, &path).await;
