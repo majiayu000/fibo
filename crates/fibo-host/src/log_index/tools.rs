@@ -1,7 +1,7 @@
 //! A conversation's tool calls for a phone (`Request::ToolCalls`): which rows a stretch of
 //! work holds and where their raw lines are. What the rows cut short is read from those
 //! lines by the caller, away from this connection and the host's lock.
-use super::chat::{place, summary, FAILED, LOG_INODE, SEQ};
+use super::chat::{place, work_summary, FAILED, LOG_INODE, SEQ};
 use super::{err, Index};
 use fibo_core::protocol::{ChatTools, ToolResultRow, ToolRow};
 use rusqlite::{params, OptionalExtension, Row};
@@ -239,6 +239,6 @@ impl Index {
             .map_err(err)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(err)?;
-        Ok(summary(&calls))
+        Ok(work_summary(path, &calls))
     }
 }
