@@ -86,6 +86,9 @@ pub enum Request {
         /// The terminal the hook's environment names (`TERMINAL_ENV`); absent outside one.
         #[serde(default)]
         terminal: Option<String>,
+        /// Per-terminal capability token (`HOOK_TOKEN_ENV`) proving ownership of `terminal`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
         /// The working directory the hook reports; stands in until the transcript exists.
         #[serde(default)]
         cwd: String,

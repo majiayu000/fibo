@@ -82,6 +82,7 @@ fn two_cli_conversations_in_one_real_pty_keep_separate_ownership_after_restart()
         event: None,
         facts: Default::default(),
         terminal: None,
+        token: None,
         cwd: String::new(),
     };
     h.call(hook()).unwrap();
@@ -107,6 +108,7 @@ fn two_cli_conversations_in_one_real_pty_keep_separate_ownership_after_restart()
         event: None,
         facts: Default::default(),
         terminal: None,
+        token: None,
         cwd: String::new(),
     })
     .unwrap_err();
@@ -119,6 +121,7 @@ fn two_cli_conversations_in_one_real_pty_keep_separate_ownership_after_restart()
         event: None,
         facts: Default::default(),
         terminal: None,
+        token: None,
         cwd: String::new(),
     })
     .unwrap();
@@ -252,6 +255,7 @@ fn stop_agent_clears_current_without_stopping_shell_or_changing_outcome() {
         event: None,
         facts: Default::default(),
         terminal: None,
+        token: None,
         cwd: String::new(),
     })
     .unwrap();
@@ -390,6 +394,7 @@ fn marking_done_while_the_workspace_moves_is_never_refused() {
         event: None,
         facts: Default::default(),
         terminal: None,
+        token: None,
         cwd: String::new(),
     })
     .unwrap();

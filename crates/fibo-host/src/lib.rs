@@ -33,6 +33,7 @@ mod shell_match;
 mod store;
 pub mod tool_text;
 pub use agents::calling_conversations;
+pub use agents::hook_token_env;
 pub use agents::hooks;
 pub use agents::launch::launch as agent_launch;
 pub use agents::mirror;

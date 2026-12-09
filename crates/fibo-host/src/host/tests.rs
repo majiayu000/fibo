@@ -10,6 +10,7 @@ pub(super) fn fixture() -> (Host, std::path::PathBuf) {
         store,
         workspace: Workspace::default(),
         terminals: HashMap::new(),
+        terminal_tokens: HashMap::new(),
         closed: Default::default(),
         instance: "test".into(),
         index,

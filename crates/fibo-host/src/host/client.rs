@@ -28,10 +28,25 @@ pub(super) use typing::*;
 /// own thread meanwhile; no lock is held while a reply is written.
 pub(super) const REPLY_STALL: Duration = Duration::from_secs(30);
 
-pub(super) fn serve_client(
+/// Privilege tier of the local socket a client connected on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SocketRole {
+    /// Full workbench control (`workbench.sock`).
+    Admin,
+    /// Dedicated hook-only endpoint (`hook.sock`): accepts `Request::Hook` alone.
+    Hook,
+}
+
+#[cfg(test)]
+pub(super) fn serve_client(stream: local::Stream, host: Shared, connection: u64) -> io::Result<()> {
+    serve_client_with_role(stream, host, connection, SocketRole::Admin)
+}
+
+pub(super) fn serve_client_with_role(
     mut stream: local::Stream,
     host: Shared,
     connection: u64,
+    role: SocketRole,
 ) -> io::Result<()> {
     if !stream.peer_is_this_account()? {
         return Err(io::Error::new(
@@ -65,6 +80,14 @@ pub(super) fn serve_client(
                 continue;
             }
         };
+        if role == SocketRole::Hook && !matches!(request, Request::Hook { .. }) {
+            send(
+                &mut stream,
+                CONTROL,
+                &Reply::Error("hook socket accepts hook requests only".into()),
+            )?;
+            continue;
+        }
         if matches!(request, Request::WatchRecognition) {
             return watch_recognition(stream, host, connection);
         }
@@ -229,6 +252,7 @@ fn hand_over_paused(
             rows: live.rows,
             title: live.title.clone(),
             cell: live.cell.get(),
+            hook_token: host.terminal_tokens.get(id).cloned(),
         })
         .collect();
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;

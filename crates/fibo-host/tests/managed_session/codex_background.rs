@@ -53,6 +53,7 @@ fn codex_left_running(h: &Host, pane: &str, command: &str, log_command: bool) {
         event: None,
         facts: Default::default(),
         terminal: Some(pane.into()),
+        token: None,
         cwd: "/tmp".into(),
     })
     .unwrap();

@@ -214,16 +214,24 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                     next = host.workspace.clone();
                 }
             }
-            let (mut child, master) =
-                match pty::spawn(&argv, Path::new(&cwd), cols, rows, &id, colors.colorfgbg()) {
-                    Ok(result) => result,
-                    Err(error) => {
-                        if !placed {
-                            failed(&mut host, &id, &error)?;
-                        }
-                        return Err(error);
+            let hook_token = uuid::Uuid::new_v4().simple().to_string();
+            let (mut child, master) = match pty::spawn_with_token(
+                &argv,
+                Path::new(&cwd),
+                cols,
+                rows,
+                &id,
+                colors.colorfgbg(),
+                Some(&hook_token),
+            ) {
+                Ok(result) => result,
+                Err(error) => {
+                    if !placed {
+                        failed(&mut host, &id, &error)?;
                     }
-                };
+                    return Err(error);
+                }
+            };
             let (reader, input) = match master
                 .reader()
                 .and_then(|r| Ok((r, Input::start(&master, &id)?)))
@@ -257,6 +265,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 .contains_key(&id)
                 .then(|| id.clone());
             let opened = open.is_some().then(|| id.clone());
+            host.terminal_tokens.insert(id.clone(), hook_token);
             run_live(
                 &mut host,
                 shared,

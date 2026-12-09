@@ -63,6 +63,8 @@ struct Host {
     store: Store,
     workspace: Workspace,
     terminals: HashMap<String, LiveTerminal>,
+    /// Per-terminal capability tokens authenticating `Request::Hook` when PID ancestry is gone.
+    terminal_tokens: HashMap<String, String>,
     /// Terminals whose tab or pane was closed, let go of once they have ended.
     closed: HashMap<String, Arc<Closing>>,
     instance: String,

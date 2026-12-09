@@ -748,6 +748,7 @@ fn shared_host(root: &std::path::Path, index: &crate::log_index::Index) -> Share
         store,
         workspace,
         terminals: HashMap::new(),
+        terminal_tokens: HashMap::new(),
         closed: Default::default(),
         instance: "test".into(),
         index: index.fork(root).unwrap(),
