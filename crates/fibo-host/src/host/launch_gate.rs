@@ -1,5 +1,5 @@
-//! Only launches, PTY handoff and requests that depend on this specific child
-//! wait. A workspace reader or a hook/attach for another terminal goes straight through.
+//! Order replays, handoff and operations that need a committed live child with launch.
+//! Workspace reads and hooks/attaches for other terminals do not take this gate.
 use super::*;
 use std::sync::{MutexGuard, OnceLock};
 

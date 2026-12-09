@@ -1,5 +1,4 @@
 use super::*;
-#[cfg(unix)]
 use std::sync::mpsc;
 
 fn fixture() -> (Shared, std::path::PathBuf) {
@@ -28,7 +27,15 @@ fn launch(root: &Path, tab: bool) -> Request {
     let request = Request::Launch {
         id: "one".into(),
         space: "s".into(),
-        argv: vec!["/bin/sh".into(), "-c".into(), "exit 0".into()],
+        // The current test executable, selecting no tests, exits on every host OS.
+        argv: vec![
+            std::env::current_exe()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            "--exact".into(),
+            "__empty_child".into(),
+        ],
         cwd: root.to_string_lossy().into_owned(),
         cols: 80,
         rows: 24,
@@ -88,7 +95,6 @@ fn a_failed_spawn_records_only_a_standalone_start_and_replays_its_error() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn a_blocked_spawn_allows_reads_and_edits_without_replaying_the_child() {
     let (host, root) = fixture();
@@ -143,7 +149,6 @@ fn a_blocked_spawn_allows_reads_and_edits_without_replaying_the_child() {
     fs::remove_dir_all(root).unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 fn a_rejected_final_commit_reaps_the_started_child() {
     for placed in [false, true] {
@@ -153,8 +158,14 @@ fn a_rejected_final_commit_reaps_the_started_child() {
             &host,
             launch(&root, placed),
             |_, cwd, cols, rows, id, colors| {
+                // Injection at the spawn boundary: the next write is Running, not Starting.
+                host.try_lock()
+                    .expect("spawn holds the host lock")
+                    .store
+                    .refuse_next_commit();
+                let shell = fibo_platform::shell::interactive();
                 let pair = pty::spawn(
-                    &["/bin/sh".into(), "-c".into(), "exec sleep 60".into()],
+                    &fibo_platform::shell::stay(&shell),
                     cwd,
                     cols,
                     rows,
@@ -162,11 +173,6 @@ fn a_rejected_final_commit_reaps_the_started_child() {
                     colors,
                 )?;
                 pid = Some(pair.0.id() as i32);
-                // Injection at the spawn boundary: the next write is Running, not Starting.
-                host.try_lock()
-                    .expect("spawn holds the host lock")
-                    .store
-                    .refuse_next_commit();
                 Ok(pair)
             },
         )
@@ -182,8 +188,7 @@ fn a_rejected_final_commit_reaps_the_started_child() {
             assert_eq!(row.state, ProcessState::Failed);
             assert_eq!(row.pid, None);
         }
-        assert_eq!(unsafe { libc::kill(pid.unwrap(), 0) }, -1);
-        assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+        assert!(!fibo_platform::process::exists(pid.unwrap()));
         drop(guard);
         drop(host);
         fs::remove_dir_all(root).unwrap();
