@@ -100,6 +100,18 @@ impl Live {
             .min()
             .copied()
     }
+    /// The pty, the host's copy of the screen and every viewer to `cols` × `rows`.
+    pub(super) fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
+        self.master.resize(cols, rows, self.cell.get())?;
+        self.vt.resize(cols, rows)?;
+        self.cols = cols;
+        self.rows = rows;
+        self.broadcast(
+            RESIZED,
+            serde_json::to_vec(&(cols, rows)).map_err(io::Error::other)?,
+        );
+        Ok(())
+    }
     pub(super) fn broadcast(&mut self, kind: u8, bytes: Vec<u8>) {
         let bytes = Arc::new(bytes);
         if kind == STATUS {
@@ -658,14 +670,7 @@ pub(super) fn attach(
                     } => {
                         geometry(cols, rows)?;
                         live.cell.set(cell_width, cell_height);
-                        live.master.resize(cols, rows, (cell_width, cell_height))?;
-                        live.vt.resize(cols, rows)?;
-                        live.cols = cols;
-                        live.rows = rows;
-                        live.broadcast(
-                            RESIZED,
-                            serde_json::to_vec(&(cols, rows)).map_err(io::Error::other)?,
-                        );
+                        live.resize(cols, rows)?;
                     }
                     _ => {
                         return Err(io::Error::other(

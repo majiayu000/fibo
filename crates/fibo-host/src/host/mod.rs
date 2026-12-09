@@ -27,6 +27,7 @@ mod client;
 mod events;
 mod exit_log;
 mod found_shells;
+mod headless_fit;
 mod http_ask;
 mod input;
 mod launch_probe;
@@ -704,7 +705,9 @@ impl Host {
             }
             unplaced
         });
+        let refit = headless_fit::changed(&self.workspace, &next);
         self.workspace = next;
+        headless_fit::fit_all(self, &refit);
         let reporting = !self.report_back.is_empty();
         if hooked || !self.event_subscribers.is_empty() || reporting {
             let after = self.snapshot();
