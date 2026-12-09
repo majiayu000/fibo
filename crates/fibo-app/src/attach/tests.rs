@@ -21,6 +21,19 @@ fn a_host_is_one_short_folder_of_its_own() {
         .join("client/client.sock");
     assert!(root.as_os_str().len() < 104, "{}", root.display());
 }
+/// An attached window's settings change this machine's plugins: their reload goes to
+/// this machine's host, not to the forward the window draws.
+#[test]
+fn this_machines_host_is_not_the_attached_ones() {
+    let attached = root("agentos").unwrap().join("workbench.sock");
+    let here = this_machine().unwrap();
+    assert_ne!(here, attached);
+    let runtime = attached
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent);
+    assert_eq!(here.parent(), runtime);
+}
 #[test]
 fn the_socket_is_asked_for_then_found_as_an_older_fibo_finds_it() {
     let spec = Spec {

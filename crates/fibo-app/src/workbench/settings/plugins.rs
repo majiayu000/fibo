@@ -12,6 +12,7 @@ mod catalog;
 mod detail;
 mod face_editor;
 mod gallery;
+mod machine;
 mod player;
 mod showcase;
 #[cfg(feature = "visual-test")]
@@ -776,7 +777,8 @@ impl SettingsView {
         if self.market.face.is_some() {
             return div().pt(px(T::S8)).child(card().child(self.face_card(cx)));
         }
-        let page = div().flex().flex_col().children(gallery::switch_notice());
+        let page = div().flex().flex_col().children(self.machine_notice());
+        let page = page.children(gallery::switch_notice());
         let items = catalog::items(&self.market.offers());
         if let Some(item) = self
             .market
