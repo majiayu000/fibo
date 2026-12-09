@@ -1,5 +1,5 @@
 use fibo_core::model::*;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, TransactionBehavior};
 use std::io;
 mod archive;
 mod outcome_turns;
@@ -298,7 +298,10 @@ impl Store {
         w: &Workspace,
         applied: Option<AppliedRequest<'_>>,
     ) -> io::Result<()> {
-        let tx = self.0.transaction().map_err(db_error)?;
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
         Self::write_workspace(&tx, before, w, applied)?;
         tx.commit().map_err(db_error)
     }

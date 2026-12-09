@@ -2,7 +2,7 @@
 use crate::recognition::Transcript;
 use fibo_core::model::Agent;
 use fibo_platform::file_watch::{normalized, Watch};
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
@@ -251,7 +251,7 @@ impl Index {
             return Ok((event, true));
         }
         let event = Watch::current_id();
-        let tx = self.db.transaction().map_err(err)?;
+        let tx = Self::immediate_tx(&mut self.db)?;
         tx.execute(
             "INSERT INTO log_index VALUES(1,?1,NULL)",
             [i64::try_from(event).map_err(err)?],
@@ -276,7 +276,7 @@ impl Index {
     /// Each runtime/root pair gets one directory walk. The runtime alone cannot say
     /// that a different directory's existing files have already been imported.
     fn seed_new_roots(&mut self) -> io::Result<()> {
-        let tx = self.db.transaction().map_err(err)?;
+        let tx = Self::immediate_tx(&mut self.db)?;
         // The worklist can outlive a root configuration. Retire its old owners before
         // seeding: a pending path otherwise blocks the first scan under a new runtime.
         let retired = {
@@ -389,7 +389,7 @@ impl Index {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => (),
                 Err(e) => return Err(e),
             }
-            let tx = self.db.transaction().map_err(err)?;
+            let tx = Self::immediate_tx(&mut self.db)?;
             for child in children {
                 tx.execute(
                     "INSERT OR IGNORE INTO log_scan_dirs VALUES(?1,?2)",
@@ -402,6 +402,10 @@ impl Index {
             tx.commit().map_err(err)?;
             self.counts.writes += 1;
         }
+    }
+    fn immediate_tx(db: &mut Connection) -> io::Result<rusqlite::Transaction<'_>> {
+        db.transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)
     }
     pub fn reset_checkpoint(&mut self, event: u64) -> io::Result<()> {
         // A checkpoint moved to now skips what came before it: nothing may be unflushed.
