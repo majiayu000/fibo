@@ -650,12 +650,20 @@ async fn graceful_shutdown_notifies_connected_peers_with_1012() {
     let Frame::Wopen { id, .. } = frame(&mut m).await else {
         panic!()
     };
-    m.send(Message::text(Frame::Wopened { id }.to_text()))
+    m.send(Message::text(Frame::Wopened { id: id.clone() }.to_text()))
         .await
         .unwrap();
+    // Confirm the bridge is active and `Wopened` has been drained from the relay's socket
+    // before triggering shutdown (prevents a Windows RST when unread bytes remain in recv).
+    p.send(Message::binary(b"hi".to_vec())).await.unwrap();
+    assert_eq!(
+        next(&mut m).await,
+        Message::binary(wire::encode(bin::WBIN, &id, b"hi"))
+    );
     let _ = stop_tx.send(());
-    assert_eq!(closed(&mut p).await, close::MACHINE_GONE);
-    assert_eq!(closed(&mut m).await, close::MACHINE_GONE);
+    let (phone_code, machine_code) = tokio::join!(closed(&mut p), closed(&mut m));
+    assert_eq!(phone_code, close::MACHINE_GONE);
+    assert_eq!(machine_code, close::MACHINE_GONE);
     tokio::time::timeout(Duration::from_secs(5), server_task)
         .await
         .expect("server did not shut down cleanly")

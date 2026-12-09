@@ -118,6 +118,7 @@ pub(super) async fn run_agent(relay: Arc<Relay>, socket: WebSocket) {
                         }
                         Some(Out::Close(code, reason)) => {
                             deliver(&mut sink, close(code, reason), ping * 2).await;
+                            let _ = tokio::time::timeout(CONTROL_WRITE_TIMEOUT, sink.close()).await;
                             break;
                         }
                         None => break,

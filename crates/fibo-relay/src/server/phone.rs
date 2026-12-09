@@ -65,6 +65,7 @@ pub(super) async fn run_phone(
                     (code, reason) = was_cut(&mut writer_cut) => {
                         let close = Message::Close(Some(CloseFrame { code, reason: reason.into() }));
                         let _ = tokio::time::timeout(Duration::from_millis(200), sink.send(close)).await;
+                        let _ = tokio::time::timeout(Duration::from_millis(200), sink.close()).await;
                         break;
                     }
                     m = inbox.recv() => {
