@@ -29,7 +29,10 @@ fn a_host_is_stale_only_when_the_code_differs() {
 fn recognition_from_an_older_host_does_not_report_a_panic() {
     use super::RecognitionStatus;
     let mut old = serde_json::to_value(RecognitionStatus::default()).unwrap();
-    let removed = old.as_object_mut().unwrap().remove("host_state_interrupted");
+    let removed = old
+        .as_object_mut()
+        .unwrap()
+        .remove("host_state_interrupted");
     assert!(removed.is_some());
     let status: RecognitionStatus = serde_json::from_value(old).unwrap();
     assert!(!status.host_state_interrupted);
