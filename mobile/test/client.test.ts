@@ -1,6 +1,6 @@
 import { afterEach, expect, jest, test } from 'bun:test';
-import { Remote, REQUEST_TIMEOUT_MS } from '../src/remote/client';
-import { Handshake, respond, type Channel } from '../src/remote/noise';
+import { MAX_LINE_BYTES, Remote, REQUEST_TIMEOUT_MS } from '../src/remote/client';
+import { CHUNK, Handshake, respond, type Channel } from '../src/remote/noise';
 import { utf8 } from '../src/remote/bytes';
 
 afterEach(() => { jest.useRealTimers(); });
@@ -10,10 +10,15 @@ function connected() {
   const key = new Uint8Array(32);
   const hs = new Handshake(key);
   const host = respond(key, hs.first);
-  const ws = { send: (_b: Uint8Array) => {}, close: () => {}, onmessage: (_e: { data: Uint8Array }) => {} };
+  const sent: Uint8Array[] = [];
+  const ws = {
+    send: (b: Uint8Array) => { sent.push(b); },
+    close: () => {},
+    onmessage: (_e: { data: unknown }) => {},
+  };
   // Exercise the established connection with real Noise frames; the vectors cover handshake bytes.
   const r = new (Remote as unknown as new (ws: unknown, channel: Channel) => Remote)(ws, hs.finish(host.answer));
-  return { r, send: (b: Uint8Array) => ws.onmessage({ data: b }), host: host.channel };
+  return { r, sent, send: (b: unknown) => ws.onmessage({ data: b }), host: host.channel };
 }
 
 test('a slow upload continues across the original deadline while authenticated ACKs arrive', async () => {
@@ -114,4 +119,49 @@ test('a long reply final frame gives the queued ping time to arrive in a separat
   expect(r.ended).toBeNull();
   send(host.data(utf8('{"id":2,"ok":{}}\n')));
   expect(await ping).toEqual({});
+});
+
+test('malformed JSON closes cleanly with 4400 instead of throwing out of onmessage', async () => {
+  const { r, send, host } = connected();
+  const pending = r.request('chat').catch((e) => e);
+  expect(() => send(host.data(utf8('{not-json\n')))).not.toThrow();
+  expect(r.ended?.code).toBe(4400);
+  expect(await pending).toBeInstanceOf(Error);
+});
+
+test('unexpected non-binary frame closes cleanly with 4400', async () => {
+  const { r, send } = connected();
+  const pending = r.request('chat').catch((e) => e);
+  expect(() => send('unexpected-text-frame')).not.toThrow();
+  expect(r.ended?.code).toBe(4400);
+  expect(await pending).toBeInstanceOf(Error);
+});
+
+test('multi-chunk reply assembles cleanly and coalesces ACKs across a burst', async () => {
+  const { r, sent, send, host } = connected();
+  const pending = r.request('chat');
+  const sentBefore = sent.length;
+  const payload = 'a'.repeat(20_000);
+  const full = utf8(`{"id":1,"ok":{"text":"${payload}"}}\n`);
+  // Deliver in 4 chunks within one tick: ACKs coalesce rather than sending one per chunk.
+  for (let i = 0; i < full.length; i += 6000) {
+    send(host.data(full.subarray(i, i + 6000)));
+  }
+  await Promise.resolve();
+  expect(await pending).toEqual({ text: payload });
+  const ackFrames = sent.length - sentBefore;
+  expect(ackFrames).toBeGreaterThanOrEqual(1);
+  expect(ackFrames).toBeLessThan(4);
+});
+
+test('an unterminated line past MAX_LINE_BYTES closes cleanly with 4400', async () => {
+  const { r, send, host } = connected();
+  const pending = r.request('chat').catch((e) => e);
+  const chunk = new Uint8Array(CHUNK).fill(97); // 'a' with no newline
+  const count = Math.ceil((MAX_LINE_BYTES + 1) / chunk.length);
+  for (let i = 0; i < count && !r.ended; i++) {
+    send(host.data(chunk));
+  }
+  expect(r.ended?.code).toBe(4400);
+  expect(await pending).toBeInstanceOf(Error);
 });

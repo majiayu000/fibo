@@ -1,11 +1,12 @@
 // Which files of a diff you ticked 看过, kept on this phone only. A tick holds for the
 // patch it was given to: change the file and it is unticked again.
 import { useSyncExternalStore } from 'react';
-import { persisted } from './kv';
+import { persistedFile } from './fileKv';
 import { oops } from '../actions';
 import { tr } from '../i18n';
 
-const ticks = persisted<{ seen: Record<string, string> }>('mooring.reviewed', { seen: {} });
+const MAX_REVIEWED = 500;
+const ticks = persistedFile<{ seen: Record<string, string> }>('mooring.reviewed', { seen: {} });
 
 /** A short fingerprint of a patch, enough to notice it changed. */
 export function fingerprint(text: string): string {
@@ -26,7 +27,14 @@ export function useReviewed(machine: string, cwd: string) {
       ticks.set((v) => {
         const next = { ...v.seen };
         if (on) delete next[k];
-        else next[k] = fingerprint(patch);
+        else {
+          delete next[k];
+          next[k] = fingerprint(patch);
+          const keys = Object.keys(next);
+          if (keys.length > MAX_REVIEWED) {
+            for (const oldest of keys.slice(0, keys.length - MAX_REVIEWED)) delete next[oldest];
+          }
+        }
         return { seen: next };
       }).catch(() => oops(tr('未能保存「看过」标记，请重试')));
     },

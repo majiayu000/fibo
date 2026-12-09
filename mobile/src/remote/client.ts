@@ -3,7 +3,7 @@
 // `next/crates/fibo-relay/examples/phone.rs` does, for the app. Protocol shapes:
 // the Keepline repo's `specs/extensions/remote-protocol.md` (not moved here).
 import { tk, tr } from '../i18n';
-import { concat, text, utf8 } from './bytes';
+import { text, utf8 } from './bytes';
 import { type Link, linkUrl, relaysOf } from './link';
 import { firstThrough } from './race';
 import { closeOutcome, unreachedText } from './close';
@@ -38,6 +38,18 @@ export const closeText = (code: number) => closeOutcome(code).text;
 /** WebSocket.send's types want bytes over a plain ArrayBuffer, which these always are. */
 const own = (b: Uint8Array) => b as Uint8Array<ArrayBuffer>;
 
+/** Maximum buffered bytes for a single newline-delimited JSON line before closing. */
+export const MAX_LINE_BYTES = 16 * 1024 * 1024;
+/** Flush coalesced ACKs immediately once this many bytes have arrived in one turn. */
+const ACK_COALESCE_BYTES = 32 * 1024;
+
+function toBytes(data: unknown): Uint8Array | null {
+  if (data instanceof Uint8Array) return data;
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  return null;
+}
+
 type Pending = { resolve: (ok: any) => void; reject: (e: Error) => void; progressedAt: number; uploadEnd: number };
 /** How long a request may go unanswered before the link counts as dead (plan stage 4). */
 export const REQUEST_TIMEOUT_MS = 10_000;
@@ -49,18 +61,29 @@ export class Remote {
   private nextId = 1;
   private pending = new Map<number, Pending>();
   private streams = new Map<number, StreamHandler>();
-  private buffer: Uint8Array = new Uint8Array(0);
+  private chunks: Uint8Array[] = [];
+  private buffered = 0;
   private endedHandlers: ((e: Ended) => void)[] = [];
   ended: Ended | null = null;
   private sentBytes = 0;
   private acknowledgedBytes = 0;
+  private unacked = 0;
+  private ackScheduled = false;
 
   private constructor(
     private ws: WebSocket,
     private channel: Channel,
     readonly relay: string,
   ) {
-    ws.onmessage = (ev) => this.receive(new Uint8Array(ev.data as ArrayBuffer));
+    ws.onmessage = (ev) => {
+      const bytes = toBytes(ev.data);
+      if (!bytes) {
+        this.end({ code: 4400, reason: 'unexpected frame' });
+        this.ws.close(4400, 'unexpected frame');
+        return;
+      }
+      this.receive(bytes);
+    };
     ws.onclose = (ev) => this.end({ code: ev.code, reason: ev.reason });
     ws.onerror = () => undefined;
   }
@@ -136,7 +159,9 @@ export class Remote {
       ws.onmessage = (ev) => {
         cleanup();
         try {
-          resolve(new Remote(ws, hs.finish(new Uint8Array(ev.data as ArrayBuffer)), link.relay));
+          const bytes = toBytes(ev.data);
+          if (!bytes) throw new Error('unexpected non-binary handshake frame');
+          resolve(new Remote(ws, hs.finish(bytes), link.relay));
         } catch (e) {
           ws.close();
           // The machine answered with a key this phone does not share: the pairing no longer matches.
@@ -223,12 +248,48 @@ export class Remote {
     }
   }
 
+  private queueAck(n: number) {
+    if (n <= 0 || this.ended) return;
+    this.unacked += n;
+    if (this.unacked >= ACK_COALESCE_BYTES) {
+      this.flushAck();
+    } else if (!this.ackScheduled) {
+      this.ackScheduled = true;
+      queueMicrotask(() => {
+        this.ackScheduled = false;
+        this.flushAck();
+      });
+    }
+  }
+
+  private flushAck() {
+    if (this.ended || this.unacked <= 0) return;
+    const n = this.unacked;
+    this.unacked = 0;
+    this.ws.send(own(this.channel.ack(n)));
+  }
+
+  private headPrefix(limit: number): string {
+    if (this.buffered === 0) return '';
+    const len = Math.min(limit, this.buffered);
+    const out = new Uint8Array(len);
+    let off = 0;
+    for (const part of this.chunks) {
+      const take = Math.min(part.length, len - off);
+      out.set(part.subarray(0, take), off);
+      off += take;
+      if (off >= len) break;
+    }
+    return text(out);
+  }
+
   private receive(sealed: Uint8Array) {
     let message;
     try {
       message = this.channel.open(sealed);
     } catch {
       // A message this channel cannot open means the stream is broken; start over.
+      this.end({ code: 4000, reason: 'undecryptable' });
       this.ws.close(4000, 'undecryptable');
       return;
     }
@@ -244,25 +305,65 @@ export class Remote {
       }
       return;
     }
-    this.ws.send(own(this.channel.ack(message.bytes.length)));
-    let continued = this.buffer.length > 0;
+    this.queueAck(message.bytes.length);
+    const chunk = message.bytes;
+    let continued = this.buffered > 0;
     let finishedReply = false;
-    this.buffer = concat(this.buffer, message.bytes);
-    let nl;
-    while ((nl = this.buffer.indexOf(10)) >= 0) {
-      const line = text(this.buffer.subarray(0, nl));
-      this.buffer = this.buffer.slice(nl + 1);
+    let start = 0;
+    while (start < chunk.length) {
+      const nl = chunk.indexOf(10, start);
+      if (nl < 0) {
+        const tail = start === 0 ? chunk : chunk.subarray(start);
+        if (this.buffered + tail.length > MAX_LINE_BYTES) {
+          this.end({ code: 4400, reason: 'line too large' });
+          this.ws.close(4400, 'line too large');
+          return;
+        }
+        this.chunks.push(tail);
+        this.buffered += tail.length;
+        break;
+      }
+      const seg = chunk.subarray(start, nl);
+      if (this.buffered + seg.length > MAX_LINE_BYTES) {
+        this.end({ code: 4400, reason: 'line too large' });
+        this.ws.close(4400, 'line too large');
+        return;
+      }
+      let raw: Uint8Array;
+      if (this.chunks.length === 0) {
+        raw = seg;
+      } else {
+        raw = new Uint8Array(this.buffered + seg.length);
+        let off = 0;
+        for (const part of this.chunks) {
+          raw.set(part, off);
+          off += part.length;
+        }
+        raw.set(seg, off);
+        this.chunks = [];
+        this.buffered = 0;
+      }
+      start = nl + 1;
+      const line = text(raw);
       if (line.trim()) {
-        const value = JSON.parse(line);
+        let value: any;
+        try {
+          value = JSON.parse(line);
+        } catch {
+          this.end({ code: 4400, reason: 'bad json' });
+          this.ws.close(4400, 'bad json');
+          return;
+        }
         if (continued && this.pending.has(value.id)) finishedReply = true;
         this.line(value);
+        if (this.ended) return;
       }
       continued = false;
     }
     // The host writes each reply as one whole JSON line. While a known reply is still
     // arriving, the other pending replies are blocked behind it too. Complete replies
     // and terminal stream events do not extend another request's deadline.
-    const id = /^\s*\{\s*"id"\s*:\s*(\d+)\s*,/.exec(text(this.buffer.subarray(0, 64)))?.[1];
+    const id = /^\s*\{\s*"id"\s*:\s*(\d+)\s*,/.exec(this.headPrefix(64))?.[1];
     const receiving = id === undefined ? undefined : this.pending.get(Number(id));
     // Its final frame also releases the queue; the next reply may be in a later frame.
     if (message.bytes.length && (receiving || finishedReply)) {
@@ -287,6 +388,9 @@ export class Remote {
   private end(e: Ended) {
     if (this.ended) return;
     this.ended = e;
+    this.unacked = 0;
+    this.chunks = [];
+    this.buffered = 0;
     for (const p of this.pending.values()) p.reject(new RemoteError(closeOutcome(e.code, e.reason).text));
     this.pending.clear();
     for (const h of this.streams.values()) h({ type: 'end', reason: e.reason || String(e.code) });

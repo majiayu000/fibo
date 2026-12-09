@@ -1,7 +1,7 @@
 // What you wrote while the computer was out of reach: kept on this phone, shown in the
 // inbox's 「未发送」 and under the conversation, and sent as soon as it is back.
 import { useSyncExternalStore } from 'react';
-import { persisted } from './kv';
+import { persistedFile } from './fileKv';
 
 export type Unsent = {
   id: string; machine: string; terminal: string; session: string; text: string; at: number; error?: string;
@@ -9,7 +9,7 @@ export type Unsent = {
   device?: string | null;
 };
 
-const box = persisted<{ items: Unsent[] }>('mooring.outbox', { items: [] });
+const box = persistedFile<{ items: Unsent[] }>('mooring.outbox', { items: [] });
 export const outboxReady = box.ready;
 export const reloadOutbox = () => box.reload();
 

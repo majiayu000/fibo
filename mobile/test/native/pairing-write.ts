@@ -1,8 +1,29 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { mock } from 'bun:test';
 import { rn } from '../rn';
 
+const documents = mkdtempSync(join(tmpdir(), 'fibo-pairing-write-'));
+class Directory {
+  readonly uri: string;
+  constructor(parent: string, name: string) { this.uri = join(parent, name); }
+  get exists() { return existsSync(this.uri); }
+  create() { mkdirSync(this.uri, { recursive: true }); }
+}
+class File {
+  uri: string;
+  constructor(parent: Directory, name: string) { this.uri = join(parent.uri, name); }
+  get exists() { return existsSync(this.uri); }
+  create() { writeFileSync(this.uri, ''); }
+  textSync() { return readFileSync(this.uri, 'utf8'); }
+  writeSync(text: string) { writeFileSync(this.uri, text); }
+  moveSync(dest: File) { renameSync(this.uri, dest.uri); this.uri = dest.uri; }
+  delete() { rmSync(this.uri, { force: true }); }
+}
 const store = new Map<string, string>();
 mock.module('react-native', () => rn({ Platform: { OS: 'ios' } }));
+mock.module('expo-file-system', () => ({ Directory, File, Paths: { document: documents } }));
 mock.module('expo-secure-store', () => ({
   getItemAsync: async (key: string) => store.get(key) ?? null,
   setItemAsync: async (key: string, value: string) => { store.set(key, value); },
@@ -71,6 +92,7 @@ async function run() {
     console.log(JSON.stringify({ first: queued.device, reloaded, refused, savedRefused, unsupported, deliveries }));
   } finally {
     hub.remote(first.machine)?.close();
+    rmSync(documents, { recursive: true, force: true });
   }
 }
 await run();
