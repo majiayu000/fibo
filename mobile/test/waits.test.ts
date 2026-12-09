@@ -4,7 +4,18 @@
 // phone could not read left 「等你回答」 and Esc, and the conversation stuck).
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { sendBlocked, stillBlocks, waitView, longWait } from '../src/ui/waits';
+import { otherKey, sendBlocked, stillBlocks, waitView, longWait } from '../src/ui/waits';
+
+// 2026-12-08 walk: Claude's menu had 4. Type something else under red/green/blue; the card
+// offered only the three, and no way to answer in words.
+test("Claude's question can be answered in words through its own last option", () => {
+  const asked = waitView('【Color】Pick one color?\n1. red\n2. green\n3. blue');
+  expect(otherKey(asked, 'claude')).toBe('4');
+  expect(otherKey(asked, 'codex')).toBeNull();
+  expect(otherKey(waitView('等你处理'), 'claude')).toBeNull();
+  // A menu read off the screen lists the option itself.
+  expect(otherKey(waitView('Pick?\n1. red\n2. Type something else'), 'claude')).toBeNull();
+});
 
 type Rule = { id: string; kind: string; match: string };
 const rules: Rule[] = JSON.parse(readFileSync(new URL('../../crates/fibo-core/assets/reasons.json', import.meta.url), 'utf8')).rules ?? [];

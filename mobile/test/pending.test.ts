@@ -55,6 +55,16 @@ test('a matching log row retires only one send and only in the matched history',
   expect(retireLogged(remaining, [row, { ...row, seq: 5 }], 'a')).toEqual([]);
 });
 
+test('each retirement names the send and the log line it became, once', () => {
+  const pic = { ...draft, id: 1, pictures: 1, copies: 'k' };
+  const row = { role: 'user', seq: 4, at: 101, text: `${draft.text}[Image #1]` };
+  const heard: [string | undefined, number][] = [];
+  const left = retireLogged([pic], [row], 'a', (p, m) => heard.push([p.copies, m.at]));
+  expect(left).toEqual([]);
+  retireLogged(left, [row], 'a', (p, m) => heard.push([p.copies, m.at]));
+  expect(heard).toEqual([['k', 101]]);
+});
+
 test('send now claims only the current turn and pairing until its own reply', () => {
   const chat = target('queue-pane', 'queue-chat');
   const replacement = target('queue-pane', 'queue-chat', 'replacement');

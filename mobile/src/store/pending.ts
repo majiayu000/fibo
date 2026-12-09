@@ -7,7 +7,8 @@ import { sameWords } from '@/ui/sent';
 import { type ChatDraftTarget, chatDraftKey } from './chatDraft';
 
 /** `queued`: sent while the Agent worked; what that means depends on the CLI (ui/busy.ts). */
-export type Pending = { id: number; after: number; generation: string | null; text: string; at: number; queued?: boolean; pictures?: number; how?: How; now?: boolean };
+/** `uris`: the pictures as picked, shown while it sends; `copies`: their kept copies' id (sentPictures). */
+export type Pending = { id: number; after: number; generation: string | null; text: string; at: number; queued?: boolean; pictures?: number; uris?: string[]; copies?: string; how?: How; now?: boolean };
 
 const NONE: Pending[] = [];
 let all = new Map<string, Pending[]>();
@@ -74,8 +75,11 @@ export function queuedNowReceipt(pending: Pending[]) {
 
 type Logged = { seq: number; at: number; text: string; role: string };
 
-/** One new logged message can retire only one pending bubble, even on subsequent renders. */
-export function retireLogged(pending: Pending[], messages: Logged[], generation: string | null): Pending[] {
+/**
+ * One new logged message can retire only one pending bubble, even on subsequent renders.
+ * `retired` hears each pairing: the one moment a log line is known to be this send.
+ */
+export function retireLogged(pending: Pending[], messages: Logged[], generation: string | null, retired?: (p: Pending, m: Logged) => void): Pending[] {
   if (!generation || !pending.length) return pending;
   let rest = pending;
   for (const m of messages) {
@@ -83,6 +87,7 @@ export function retireLogged(pending: Pending[], messages: Logged[], generation:
     const i = rest.findIndex((p) => p.generation === generation && m.seq > p.after
       && m.at >= p.at - 5 && sameWords(m.text, p.text, p.pictures));
     if (i < 0) continue;
+    retired?.(rest[i], m);
     rest = rest.filter((_, j) => j !== i)
       .map((p) => p.generation === generation && p.after < m.seq ? { ...p, after: m.seq } : p);
     if (!rest.length) break;

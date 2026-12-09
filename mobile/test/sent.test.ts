@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { keepNewest, picturesFor, sameWords, sendTarget, shownWords, wordsBeside, type SentPictures } from '../src/ui/sent';
+import { keepNewest, pairLogged, picturesFor, sameWords, sendTarget, shownWords, wordsBeside, type SentPictures } from '../src/ui/sent';
 
 test('a message with pictures is found wherever the CLI put their tags', () => {
   // Claude Code on the real phone, 11-08: the words first, the tag after.
@@ -49,6 +49,23 @@ test('a bubble uses exact uploaded paths, and keeps ambiguous image tags as labe
   expect(picturesFor(sent, 'm', 't', 'other', `看图 @${a}`)).toBeNull();
   expect(picturesFor(sent, 'other', 't', 's', `看图 @${a}`)).toBeNull();
   expect(wordsBeside('[Image #1] [Image #2] 看这两张')).toBe('看这两张');
+});
+
+test('a running conversation logs only [Image #1]; the line its bubble was retired by shows the copies', () => {
+  // 2026-12-08 walk: the bubble read 「[1 张图片]」 with the picture on the phone.
+  const line = 'phone-walk: what text is on it?[Image #1]';
+  let sent: SentPictures[] = [{ machine: 'm', terminal: 't', session: 's', paths: ['/u/a.png'], files: ['a.jpg'], id: 'k' }];
+  expect(picturesFor(sent, 'm', 't', 's', line, 100)).toBeNull();
+  sent = pairLogged(sent, 'k', 100, line);
+  // Read again later (the chat reopened, the history loaded from the computer): the same line.
+  expect(picturesFor(sent, 'm', 't', 's', line, 100)).toEqual(['a.jpg']);
+  // The same words sent again, or another conversation, keep their label.
+  expect(picturesFor(sent, 'm', 't', 's', line, 160)).toBeNull();
+  expect(picturesFor(sent, 'm', 't', 'other', line, 100)).toBeNull();
+  // Two tags never take one copy.
+  expect(picturesFor(sent, 'm', 't', 's', '[Image #1][Image #2]', 100)).toBeNull();
+  // The first pairing stands.
+  expect(pairLogged(sent, 'k', 160, line)).toBe(sent);
 });
 
 test('the oldest sends fall off, so their copies can be deleted', () => {

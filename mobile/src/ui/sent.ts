@@ -38,21 +38,44 @@ export function sendTarget(read: string | null, online: boolean, card: string | 
   return read ?? (online ? null : card ?? null);
 }
 
-/** Local copies indexed by exact attachment paths assigned by the sending host. */
-export type SentPictures = { machine: string; terminal: string; session?: string | null; files: string[]; paths?: string[] };
+/**
+ * Local copies of one send. `paths` are the uploads the host assigned (a new task's first
+ * message logs them). `logged` is the log line that retired the send's own 「发送中」 bubble:
+ * `[Image #N]` names no file, so in a running conversation that pairing, made once while the
+ * send was in sight, is what ties the line back to its pictures (2026-12-08 walk).
+ */
+export type SentPictures = {
+  machine: string;
+  terminal: string;
+  session?: string | null;
+  files: string[];
+  paths?: string[];
+  id?: string;
+  logged?: { at: number; text: string };
+};
 
-/** A CLI's [Image #N] placeholder gives no attachment identity. Only exact paths have a copy. */
-export function picturesFor(sent: SentPictures[], machine: string, terminal: string, session: string | null, logged: string): string[] | null {
+/** A log line's pictures kept on this phone: by exact upload path, or by the line its send was paired with. */
+export function picturesFor(sent: SentPictures[], machine: string, terminal: string, session: string | null, logged: string, at?: number): string[] | null {
   const tags = logged.match(new RegExp(PICTURE, 'g'));
-  if (!tags?.length || tags.some((tag) => !tag.startsWith('@'))) return null;
-  const files = tags.map((tag) => {
-    for (const s of sent) {
-      if (s.machine !== machine || s.terminal !== terminal || (s.session && s.session !== session)) continue;
-      const i = s.paths?.indexOf(tag.slice(1)) ?? -1;
-      if (i >= 0) return s.files[i];
-    }
-  });
-  return files.every((f): f is string => !!f) ? files : null;
+  if (!tags?.length) return null;
+  const mine = sent.filter((s) => s.machine === machine && s.terminal === terminal && (!s.session || s.session === session));
+  if (tags.every((tag) => tag.startsWith('@'))) {
+    const files = tags.map((tag) => {
+      for (const s of mine) {
+        const i = s.paths?.indexOf(tag.slice(1)) ?? -1;
+        if (i >= 0) return s.files[i];
+      }
+    });
+    if (files.every((f): f is string => !!f)) return files;
+  }
+  const paired = mine.find((s) => s.session && s.logged && s.logged.at === at && s.logged.text === logged);
+  return paired && paired.files.length === tags.length ? paired.files : null;
+}
+
+/** The send `id` was retired by the log line at `at` reading `text`; the first pairing stands. */
+export function pairLogged(sent: SentPictures[], id: string, at: number, text: string): SentPictures[] {
+  const i = sent.findIndex((s) => s.id === id && !s.logged);
+  return i < 0 ? sent : sent.map((s, j) => (j === i ? { ...s, logged: { at, text } } : s));
 }
 
 /** The words a bubble shows next to its own thumbnails: the tags, and the count, go. */

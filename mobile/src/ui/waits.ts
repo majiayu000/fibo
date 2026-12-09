@@ -40,6 +40,18 @@ export function waitView(waiting: string | null | undefined, waitKind?: WaitKind
   return { text, options, keys: !options.length && !computer, computer };
 }
 
+/**
+ * The number key of Claude's own last option under a question, 「Type something else」: it
+ * opens a text field in the menu, and what is typed there and Enter is the answer (tried on
+ * 2.1.340). The card carries only the tool's options, so the phone had no way to write one
+ * (2026-12-08 walk). Not for a menu read off the screen, which lists that option itself.
+ */
+export function otherKey(view: WaitView | null, agent: string | null | undefined): string | null {
+  if (agent !== 'claude' || !view || !view.options.length || view.options.length >= 9) return null;
+  if (view.options.some((o) => /^type something/i.test(o.label))) return null;
+  return String(view.options.length + 1);
+}
+
 /** Words that may run past the panel's six lines: more than six of them, or a long one that wraps
  *  (about 40 characters a line on a phone). A guess either way costs one extra button at most. */
 export function longWait(text: string): boolean {
