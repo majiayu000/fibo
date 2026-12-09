@@ -20,6 +20,7 @@ pub(super) fn fixture() -> (Host, std::path::PathBuf) {
         event_subscribers: HashMap::new(),
         events: Default::default(),
         exits: None,
+        terminal_pids: HashMap::new(),
         agent_pids: HashMap::new(),
         unbound_pids: HashMap::new(),
         released_logs: Default::default(),

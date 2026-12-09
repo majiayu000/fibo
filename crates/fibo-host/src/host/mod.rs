@@ -79,6 +79,7 @@ struct Host {
     event_subscribers: HashMap<u64, events::EventSubscriber>,
     events: events::Tracker,
     exits: Option<fibo_platform::exit_watch::ExitWatch>,
+    terminal_pids: HashMap<u32, (String, LiveTerminal)>,
     agent_pids: HashMap<u32, String>,
     /// Agent processes no evidence has tied to a conversation yet: their terminal and CLI.
     unbound_pids: HashMap<u32, (String, Agent)>,

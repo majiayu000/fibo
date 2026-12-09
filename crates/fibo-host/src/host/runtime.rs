@@ -320,6 +320,7 @@ pub(super) fn serve_runtime(
         event_subscribers: HashMap::new(),
         events: Default::default(),
         exits: None,
+        terminal_pids: HashMap::new(),
         agent_pids: HashMap::new(),
         unbound_pids: HashMap::new(),
         released_logs: Default::default(),
@@ -349,6 +350,18 @@ pub(super) fn serve_runtime(
     let weak = Arc::downgrade(&host);
     lock(&host)?.exits = Some(fibo_platform::exit_watch::ExitWatch::new(move |pid| {
         if let Some(host) = weak.upgrade() {
+            let handed = lock(&host)
+                .ok()
+                .and_then(|mut h| h.terminal_pids.remove(&pid));
+            if let Some((id, terminal)) = handed {
+                if let Ok(mut live) = lock(&terminal) {
+                    live.exited = true;
+                    live.exit_code = None;
+                }
+                if let Err(e) = record_exit(&host, &terminal, &id) {
+                    eprintln!("persist exit {id}: {e}");
+                }
+            }
             if let Err(e) = lock(&host).and_then(|mut h| h.agent_exited(pid)) {
                 eprintln!("persist Agent exit: {e}");
             }
