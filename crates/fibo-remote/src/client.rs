@@ -7,7 +7,7 @@
 //! channel instead.
 use crate::protocol::{Incoming, Op, Request, StreamBody};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,6 +22,10 @@ type OnStream = Box<dyn FnMut(StreamBody) + Send>;
 struct Shared {
     pending: HashMap<u64, Sender<Reply>>,
     streams: HashMap<u64, OnStream>,
+    /// Stream ids whose callback is currently running on the reader thread.
+    in_flight: HashSet<u64>,
+    /// In-flight streams that `close()` asked to drop before their callback returned.
+    closed_in_flight: HashSet<u64>,
     /// Why the pipe ended; set once, then every request fails with it.
     ended: Option<String>,
 }
@@ -87,12 +91,23 @@ impl Client {
                     Ok(Incoming::Failed { id, error }) => reply(&reader, id, Err(error)),
                     Ok(Incoming::Stream(m)) => {
                         let end = matches!(m.body, StreamBody::End { .. });
-                        // Taken out while it runs, so the callback may close streams.
-                        let callback = reader.lock().unwrap().streams.remove(&m.stream);
+                        // Taken out while it runs, so the callback may close streams without
+                        // deadlocking; track in_flight so concurrent close() is never lost.
+                        let callback = {
+                            let mut s = reader.lock().unwrap();
+                            let cb = s.streams.remove(&m.stream);
+                            if cb.is_some() {
+                                s.in_flight.insert(m.stream);
+                            }
+                            cb
+                        };
                         if let Some(mut callback) = callback {
                             callback(m.body);
-                            if !end {
-                                reader.lock().unwrap().streams.insert(m.stream, callback);
+                            let mut s = reader.lock().unwrap();
+                            s.in_flight.remove(&m.stream);
+                            let closed = s.closed_in_flight.remove(&m.stream);
+                            if !end && !closed && s.ended.is_none() {
+                                s.streams.insert(m.stream, callback);
                             }
                         }
                     }
@@ -153,7 +168,13 @@ impl Client {
 
     /// Ends a stream; its callback is dropped without an `End`.
     pub fn close(&self, stream: u64) {
-        self.shared.lock().unwrap().streams.remove(&stream);
+        {
+            let mut s = self.shared.lock().unwrap();
+            s.streams.remove(&stream);
+            if s.in_flight.contains(&stream) {
+                s.closed_in_flight.insert(stream);
+            }
+        }
         let _ = self.send(Request {
             id: self.next.fetch_add(1, Ordering::Relaxed),
             op: Op::Close { stream },
@@ -319,5 +340,54 @@ mod tests {
         let c = machine(|_| vec![]);
         let err = c.request(Op::List, Duration::from_millis(100)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn closing_a_stream_while_its_callback_runs_does_not_resurrect_it() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_cb = Arc::clone(&calls);
+
+        let c = machine(|r| {
+            let id = r["id"].clone();
+            if r["op"] == "watch" {
+                vec![
+                    json!({ "id": id, "ok": { "stream": id, "cols": 80, "rows": 24 } }),
+                    json!({ "stream": id, "type": "output", "vt": "MQ==" }),
+                    json!({ "stream": id, "type": "output", "vt": "Mg==" }),
+                ]
+            } else {
+                vec![]
+            }
+        });
+        let (stream, _) = c
+            .stream(
+                Op::Watch {
+                    terminal: "t".into(),
+                    take: false,
+                },
+                move |_| {
+                    let n = calls_cb.fetch_add(1, Ordering::SeqCst);
+                    if n == 0 {
+                        let _ = entered_tx.send(());
+                        let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                    }
+                },
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // Close while the first callback invocation is still in flight.
+        c.close(stream);
+        release_tx.send(()).unwrap();
+        // Send a subsequent request to act as a barrier on the reader thread.
+        let _ = c.request(Op::Ping, Duration::from_millis(50));
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "closed stream callback must not be re-inserted and receive later events"
+        );
     }
 }

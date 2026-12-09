@@ -63,7 +63,7 @@ impl Pane {
         self.send_input(bytes, Origin::Pointer, cx);
     }
     /// Ghostty's 600 ms phase. The timer runs only while this pane holds focus in the
-    /// active window, so idle panes keep no timer.
+    /// active window, so idle panes keep no timer and rapid typing cancels the prior task.
     pub(super) fn restart_blink(&mut self, cx: &mut Context<Self>) {
         self.blink_epoch += 1;
         if !self.blink_on {
@@ -71,10 +71,11 @@ impl Pane {
             cx.notify();
         }
         if !self.last_focus {
+            self.blink_task = None;
             return;
         }
         let epoch = self.blink_epoch;
-        cx.spawn(async move |this, cx| {
+        self.blink_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(600))
@@ -96,8 +97,7 @@ impl Pane {
                     break;
                 }
             }
-        })
-        .detach();
+        }));
     }
     /// A peek that is used, not just looked at, sizes the terminal to itself. A look at
     /// another machine's terminal also takes its input over, as typing in a pane does.
@@ -150,7 +150,9 @@ impl Pane {
     }
     fn deliver(&mut self, bytes: Vec<u8>, origin: Origin, cx: &mut Context<Self>) -> bool {
         let lossy = origin == Origin::Pointer;
-        self.take_size(cx);
+        if origin == Origin::Typed {
+            self.take_size(cx);
+        }
         self.typed = Some(Instant::now());
         self.restart_blink(cx);
         // Behind what is still waiting for the taken link, in order.

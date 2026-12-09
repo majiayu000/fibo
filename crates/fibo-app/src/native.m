@@ -435,6 +435,7 @@ void kl_set_dock_icon(const unsigned char *png, size_t length) {
     if(image) NSApp.applicationIconImage=image;
 }
 
+#ifdef MOORING_VISUAL_TEST
 // Called only by the visual-test feature: draw the actual AppKit panel, not an HTML copy.
 bool kl_desktop_snapshot(const char *path) {
     [desktop rebuild];
@@ -445,3 +446,4 @@ bool kl_desktop_snapshot(const char *path) {
     NSData *data=[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     return [data writeToFile:[NSString stringWithUTF8String:path] atomically:YES];
 }
+#endif

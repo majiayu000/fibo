@@ -114,10 +114,27 @@ impl Spec {
             .join("; "),
         }
     }
+    /// Rejects option-like or malformed hostnames (`-oProxyCommand=...`, whitespace, controls)
+    /// before passing them to `ssh`.
+    pub fn valid_host(host: &str) -> bool {
+        !host.is_empty()
+            && !host.starts_with('-')
+            && !host.chars().any(|c| c.is_whitespace() || c.is_control())
+    }
+    pub fn validate_host(&self) -> io::Result<()> {
+        if Self::valid_host(&self.host) {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid ssh host: {:?}", self.host),
+            ))
+        }
+    }
     /// `ssh` to this machine running `script` there, with the options every link uses.
     pub fn ssh(&self, script: &str) -> Vec<String> {
         let mut argv = self.ssh_options("-T");
-        argv.extend([self.host.clone(), script.to_owned()]);
+        argv.extend(["--".into(), self.host.clone(), script.to_owned()]);
         argv
     }
     /// `ssh <mode>` and the options every link to this machine uses, before the host.
@@ -338,8 +355,19 @@ mod tests {
         let argv = named.ssh(&named.find_program());
         assert_eq!(argv[0], "ssh");
         assert!(argv.contains(&"BatchMode=yes".to_owned()));
+        assert_eq!(argv[argv.len() - 3], "--");
         assert_eq!(argv[argv.len() - 2], "mac2");
         assert_eq!(argv.last().unwrap(), "p='/opt/My Apps/mooring'");
+        assert!(Spec::valid_host("mac2"));
+        assert!(Spec::valid_host("alice@mac2.local"));
+        assert!(!Spec::valid_host("-oProxyCommand=id"));
+        assert!(!Spec::valid_host("mac2 -oProxyCommand=id"));
+        assert!(!Spec::valid_host(""));
+        assert!(
+            Spec::new("-oProxyCommand=id".into())
+                .validate_host()
+                .is_err()
+        );
         let unnamed = Spec {
             host: "mac2".into(),
             path: None,
