@@ -2,6 +2,7 @@
 use fibo_host::screen_rules::{explain, Rules, Source};
 use rusqlite::Connection;
 use serde_json::Value;
+use std::sync::Arc;
 
 fn agent() -> Value {
     let path = concat!(
@@ -10,9 +11,9 @@ fn agent() -> Value {
     );
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
-fn rules() -> &'static Rules {
+fn rules() -> Arc<Rules> {
     let text = agent()["screen_rules"].to_string();
-    Box::leak(Box::new(Rules::parse(&text, Source::Bundled).unwrap()))
+    Arc::new(Rules::parse(&text, Source::Bundled).unwrap())
 }
 
 /// Undoing `Side::None` or this rule leaves a session 在跑 while it waits for an answer.

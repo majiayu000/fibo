@@ -156,7 +156,7 @@ pub(super) fn resync(
     Ok(frames)
 }
 
-fn record_exit(shared: &Shared, terminal: &LiveTerminal, id: &str) -> io::Result<()> {
+pub(super) fn record_exit(shared: &Shared, terminal: &LiveTerminal, id: &str) -> io::Result<()> {
     let mut host = lock(shared)?;
     if !host
         .terminals
@@ -315,40 +315,43 @@ pub(super) fn run_live(
             eprintln!("persist terminal {id_read}: {e}");
         }
     });
-    let shared_wait = Arc::clone(shared);
-    let ended = move |code: Option<i32>| {
-        if let Ok(mut live) = lock(&terminal) {
-            live.exited = true;
-            live.exit_code = code;
-        }
-        if let Err(e) = record_exit(&shared_wait, &terminal, &id) {
-            eprintln!("persist exit {id}: {e}");
-        }
-    };
     match reaper {
         Reaper::Child(mut child) => {
+            let shared_wait = Arc::clone(shared);
             thread::spawn(move || match child.wait() {
-                Ok(code) => ended(code),
+                Ok(code) => {
+                    if let Ok(mut live) = lock(&terminal) {
+                        live.exited = true;
+                        live.exit_code = code;
+                    }
+                    if let Err(e) = record_exit(&shared_wait, &terminal, &id) {
+                        eprintln!("persist exit {id}: {e}");
+                    }
+                }
                 Err(error) => eprintln!("wait terminal: {error}"),
             });
         }
         Reaper::Pid(pid) => {
-            let ended = Arc::new(Mutex::new(Some(ended)));
-            let fire = Arc::clone(&ended);
-            let watch = fibo_platform::exit_watch::ExitWatch::new(move |_| {
-                if let Some(ended) = fire.lock().ok().and_then(|mut e| e.take()) {
-                    ended(None);
-                }
-            });
-            match watch.and_then(|w| w.watch(pid)) {
-                Ok(true) => (),
+            let watched = host
+                .exits
+                .as_ref()
+                .and_then(|w| w.watch(pid).ok())
+                .unwrap_or(false);
+            if watched {
+                host.terminal_pids.insert(pid, (id, terminal));
+            } else {
                 // Gone before the watch began, or no watch at all. Registration holds
                 // the host lock, so settle it after returning instead of locking it twice.
-                _ => {
-                    if let Some(ended) = ended.lock().ok().and_then(|mut e| e.take()) {
-                        thread::spawn(move || ended(None));
+                let shared_wait = Arc::clone(shared);
+                thread::spawn(move || {
+                    if let Ok(mut live) = lock(&terminal) {
+                        live.exited = true;
+                        live.exit_code = None;
                     }
-                }
+                    if let Err(e) = record_exit(&shared_wait, &terminal, &id) {
+                        eprintln!("persist exit {id}: {e}");
+                    }
+                });
             }
         }
     }
@@ -611,8 +614,7 @@ pub(super) fn attach(
         let (mut typed_ok, mut submitted_ok) = (false, false);
         let mut replies = Vec::with_capacity(batch.len());
         for request in batch {
-            let submitted = matches!(&request, Request::Input {bytes, ..} if bytes.contains(&b'\r') || bytes.contains(&b'\n'));
-            let typed = matches!(&request, Request::Input { .. });
+            let (typed, submitted) = input_marks(&request);
             let result = (|| -> io::Result<()> {
                 let mut live = lock(&terminal)?;
                 if live.owner != Some(connection) || live.exited {
@@ -706,5 +708,43 @@ pub(super) fn attach(
     Err(reason.unwrap_or_else(|| io::ErrorKind::UnexpectedEof.into()))
 }
 
+/// Pointer / mouse tracking frames (`lossy: true`) are never keyboard answers and must
+/// not clear a pending screen wait or record a submission.
+fn input_marks(request: &Request) -> (bool, bool) {
+    match request {
+        Request::Input {
+            bytes,
+            lossy: false,
+        } => (true, bytes.contains(&b'\r') || bytes.contains(&b'\n')),
+        _ => (false, false),
+    }
+}
+
 #[cfg(test)]
 mod shutdown_tests;
+
+#[cfg(test)]
+mod input_mark_tests {
+    use super::*;
+
+    #[test]
+    fn lossy_pointer_input_never_marks_typed_or_submitted() {
+        let mouse_with_cr = Request::Input {
+            bytes: b"\x1b[<35;10;13M\r".to_vec(),
+            lossy: true,
+        };
+        assert_eq!(input_marks(&mouse_with_cr), (false, false));
+
+        let key = Request::Input {
+            bytes: b"y".to_vec(),
+            lossy: false,
+        };
+        assert_eq!(input_marks(&key), (true, false));
+
+        let enter = Request::Input {
+            bytes: b"\r".to_vec(),
+            lossy: false,
+        };
+        assert_eq!(input_marks(&enter), (true, true));
+    }
+}

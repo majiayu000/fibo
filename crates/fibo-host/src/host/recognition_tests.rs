@@ -759,6 +759,7 @@ fn shared_host(root: &std::path::Path, index: &crate::log_index::Index) -> Share
         event_subscribers: HashMap::new(),
         events: Default::default(),
         exits: None,
+        terminal_pids: HashMap::new(),
         agent_pids: HashMap::new(),
         unbound_pids: HashMap::new(),
         released_logs: Default::default(),
