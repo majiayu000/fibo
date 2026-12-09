@@ -22,8 +22,6 @@ impl Host {
     }
     /// Runtime observations over the log's word: only ever on a current session's content.
     fn overlay(&self, w: &mut Workspace) {
-        // A job left in the background keeps a stopped turn working; a server does not.
-        self.overlay_shells(w);
         // A spinning title is a turn running even where the log shows none, as when only
         // the tail of a long turn was read. Never the other way: a still title proves
         // nothing the log has not said.
@@ -131,6 +129,10 @@ impl Host {
             };
             fibo_core::program_state::apply(c, r);
         }
+        // A job left in the background keeps a stopped turn working; a server does not.
+        // After the program's report: Codex says `done` when its turn ends, which says
+        // nothing of the terminals it left running and would clear what they were seen do.
+        self.overlay_shells(w);
         self.keep_ended_turns(w);
     }
     /// The workspace with only the sessions clients see (in a terminal, or recent) and

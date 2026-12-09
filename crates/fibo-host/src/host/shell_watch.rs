@@ -475,6 +475,64 @@ mod tests {
         judged.judge(&targets, &HashMap::from([("b1".to_owned(), server)]));
         assert!(!judged.job("s", "b1"));
     }
+    /// v0.1.6 acceptance `st.bgshell`: Codex reports `done` (OSC 7501) as its turn ends,
+    /// with a job and a server left in its own background terminals. Applying that report
+    /// after the shells cleared what they were seen do: 等你验收 while the job ran, and no
+    /// line saying a server was left. Moving `overlay_shells` back before the report fails
+    /// the first assert.
+    #[test]
+    fn a_codex_done_report_keeps_the_jobs_its_terminals_still_run() {
+        use crate::program_status::Said;
+        use fibo_core::content::Turn;
+        let (mut host, root) = crate::host::tests::fixture();
+        host.workspace.agent_sessions =
+            vec![crate::host::tests::session("s", 1, Some("t"), true).into()];
+        host.workspace.content.insert(
+            "s".into(),
+            std::sync::Arc::new(Content {
+                turn: Turn::Completed,
+                ..Default::default()
+            }),
+        );
+        host.shell_watch.on_screen.insert("t".into());
+        let seen = |listening, port| shells::Seen {
+            listening,
+            own_client: false,
+            worker: false,
+            age: 5,
+            port,
+        };
+        let both = HashMap::from([
+            ("10".to_owned(), seen(false, None)),
+            ("11".to_owned(), seen(true, Some(18767))),
+        ]);
+        host.shell_watch
+            .found_now("s", vec!["10".into(), "11".into()], &both);
+        let said = Said {
+            state: "done".into(),
+            kind: None,
+            progress: None,
+            app: "codex".into(),
+            title: String::new(),
+            msg: String::new(),
+        };
+        host.program_said("t", Some(said)).unwrap();
+        let w = host.snapshot();
+        let b = w.content["s"]
+            .background
+            .expect("the report must not clear it");
+        assert_eq!((b.shells, b.jobs), (2, 1), "the job still runs: 在跑");
+        assert_eq!(w.content["s"].turn, Turn::Completed);
+        // The job ended: only the server is found, and the row says it was left.
+        let server = HashMap::from([("11".to_owned(), seen(true, Some(18767)))]);
+        host.shell_watch.found_now("s", vec!["11".into()], &server);
+        let w = host.snapshot();
+        let b = w.content["s"].background.unwrap();
+        assert_eq!((b.shells, b.jobs), (1, 0));
+        assert_eq!(w.content["s"].shells[0].port, Some(18767));
+        drop(host);
+        let _ = fs::remove_dir_all(root);
+    }
     #[test]
     fn the_end_of_settling_is_announced_once() {
         let mut watch = watch_started(Duration::from_secs(1));
