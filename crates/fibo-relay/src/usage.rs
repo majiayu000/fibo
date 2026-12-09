@@ -32,6 +32,9 @@ impl Meter {
     }
 }
 
+/// Hard ceiling on tracked machines in `Usage.meters` between periodic reports.
+const MAX_METERS: usize = 32_768;
+
 #[derive(Debug, Default)]
 pub struct Usage {
     meters: Mutex<HashMap<String, Arc<Meter>>>,
@@ -42,6 +45,19 @@ impl Usage {
     /// reconnect while it is still known.
     pub fn meter(&self, token_hash: &str) -> Arc<Meter> {
         let mut meters = self.meters.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = meters.get(token_hash) {
+            return existing.clone();
+        }
+        if meters.len() >= MAX_METERS {
+            meters.retain(|_, m| {
+                Arc::strong_count(m) > 1
+                    || m.from_machine.load(Ordering::Relaxed) + m.to_machine.load(Ordering::Relaxed)
+                        > 0
+            });
+            if meters.len() >= MAX_METERS {
+                return Arc::new(Meter::default());
+            }
+        }
         meters.entry(token_hash.to_owned()).or_default().clone()
     }
 
