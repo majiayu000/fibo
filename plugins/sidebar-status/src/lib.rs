@@ -231,6 +231,45 @@ fn build(state: &State) -> Sidebar {
     Sidebar { sections }
 }
 
+use std::cell::RefCell;
+
+thread_local! {
+    static INPUT_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static OUTPUT_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+fn render_bytes(input: &[u8]) -> Vec<u8> {
+    match serde_json::from_slice::<State>(input) {
+        Ok(state) => serde_json::to_vec(&build(&state)).unwrap_or_default(),
+        Err(e) => format!("{{\"error\":{:?}}}", e.to_string()).into_bytes(),
+    }
+}
+
+/// ABI v2: returns a guest-owned input buffer resized to `len` bytes (no host `dealloc`).
+#[unsafe(no_mangle)]
+pub extern "C" fn input_buf(len: usize) -> *mut u8 {
+    INPUT_BUF.with(|buf| {
+        let mut buf = buf.borrow_mut();
+        buf.resize(len, 0);
+        buf.as_mut_ptr()
+    })
+}
+
+/// ABI v2: renders the `len` bytes written into `input_buf`, returning `(ptr << 32) | len`.
+#[unsafe(no_mangle)]
+pub extern "C" fn render_v2(len: usize) -> u64 {
+    let out = INPUT_BUF.with(|buf| {
+        let buf = buf.borrow();
+        let n = len.min(buf.len());
+        render_bytes(&buf[..n])
+    });
+    OUTPUT_BUF.with(|buf| {
+        let mut buf = buf.borrow_mut();
+        *buf = out;
+        ((buf.as_ptr() as usize as u64) << 32) | (buf.len() as u64)
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn alloc(len: usize) -> *mut u8 {
     let mut buf = Vec::<u8>::with_capacity(len);
@@ -249,13 +288,11 @@ pub extern "C" fn dealloc(ptr: *mut u8, cap: usize) {
 pub extern "C" fn render(ptr: *const u8, len: usize) -> *const u8 {
     // SAFETY: the host wrote `len` bytes at `ptr`, which it obtained from `alloc`.
     let input = unsafe { std::slice::from_raw_parts(ptr, len) };
-    let out = match serde_json::from_slice::<State>(input) {
-        Ok(state) => serde_json::to_vec(&build(&state)).unwrap_or_default(),
-        Err(e) => format!("{{\"error\":{:?}}}", e.to_string()).into_bytes(),
-    };
+    let out = render_bytes(input);
     let mut framed = Vec::with_capacity(out.len() + 4);
     framed.extend_from_slice(&(out.len() as u32).to_le_bytes());
     framed.extend_from_slice(&out);
+    framed.shrink_to_fit();
     let p = framed.as_ptr();
     std::mem::forget(framed);
     p
