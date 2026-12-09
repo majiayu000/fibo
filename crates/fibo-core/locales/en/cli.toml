@@ -115,6 +115,7 @@
 "--size 需要 0 到 1 之间的小数" = "--size requires a fraction strictly between 0 and 1"
 "按 --tab" = "per --tab"
 "这个标签已经有 {panes} 块" = "tab already has {panes} panes"
+"切开后新的一块只有 {cols}×{rows}，Agent 至少要 {min_cols}×{min_rows}" = "splitting leaves the new pane {cols}×{rows}; an agent needs at least {min_cols}×{min_rows}"
 "{why}，不再往里加；去掉 --here 会开在旁屏标签" = "{why}, refusing to split further; omit --here to overflow into a side tab"
 "--cwd {dir}：{e}" = "--cwd {dir}: {e}"
 "这个终端没有摆在任何画面里" = "terminal is not placed in any tab layout"
