@@ -7,6 +7,7 @@ fn forward_argv(forward: &Forward, via: Via) -> io::Result<Vec<String>> {
     if via == Via::Relay {
         return relay_argv(forward, &crate::lifecycle::host_program()?);
     }
+    forward.spec.validate_host()?;
     let mut argv = forward.spec.ssh_options("-N");
     argv.extend([
         // A workspace is JSON and goes whole on each change: compressed, a slow link
@@ -23,6 +24,7 @@ fn forward_argv(forward: &Forward, via: Via) -> io::Result<Vec<String>> {
         "StreamLocalBindUnlink=yes".into(),
         "-L".into(),
         format!("{}:{}", listen.display(), forward.remote.lock().unwrap()),
+        "--".into(),
         forward.spec.host.clone(),
     ]);
     Ok(argv)
