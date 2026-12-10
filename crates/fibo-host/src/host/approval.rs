@@ -246,6 +246,7 @@ mod tests {
             subscribers: HashMap::new(),
             watchers: Default::default(),
             exited: false,
+            hung_up: false,
             drained: false,
             status: None,
             exit_code: None,
