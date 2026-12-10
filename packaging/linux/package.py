@@ -43,13 +43,15 @@ with tempfile.TemporaryDirectory(prefix='stage-', dir=out) as tmp:
         shutil.copy2(source, resources / source.name)
     catalog = ROOT / 'plugins'
     for plugin in json.loads((catalog / 'index.json').read_text())['plugins']:
-        for entry in plugin['files']:
-            source = catalog / plugin['id'] / entry['path']
-            if hashlib.sha256(source.read_bytes()).hexdigest() != entry['sha256']:
-                raise SystemExit(f'Plugin catalog does not match {source}')
-            dest = resources / 'plugins' / plugin['id'] / entry['path']
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, dest)
+        for version_entry in (plugin, *plugin.get('versions', [])):
+            directory = Path(plugin['id']) / version_entry.get('dir', '')
+            for entry in version_entry['files']:
+                source = catalog / directory / entry['path']
+                if hashlib.sha256(source.read_bytes()).hexdigest() != entry['sha256']:
+                    raise SystemExit(f'Plugin catalog does not match {source}')
+                dest = resources / 'plugins' / directory / entry['path']
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, dest)
     shutil.copy2(catalog / 'index.json', resources / 'plugins/index.json')
     icons = stage / 'usr/share/icons/hicolor/512x512/apps'
     icons.mkdir(parents=True)

@@ -73,13 +73,15 @@ if args.icon == root / 'assets/Fibo.icns':
 # The plugin catalog 设置 › 插件 installs from: index.json and exactly the files it lists.
 catalog = root / 'plugins'
 for plugin in json.loads((catalog / 'index.json').read_text())['plugins']:
-    for f in plugin['files']:
-        src = catalog / plugin['id'] / f['path']
-        if hashlib.sha256(src.read_bytes()).hexdigest() != f['sha256']:
-            raise SystemExit(f'{src} 和 plugins/index.json 不一致：运行 fibo plugins index plugins')
-        dst = resources / 'plugins' / plugin['id'] / f['path']
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
+    for version in (plugin, *plugin.get('versions', [])):
+        directory = pathlib.Path(plugin['id']) / version.get('dir', '')
+        for f in version['files']:
+            src = catalog / directory / f['path']
+            if hashlib.sha256(src.read_bytes()).hexdigest() != f['sha256']:
+                raise SystemExit(f'{src} 和 plugins/index.json 不一致：运行 fibo plugins index plugins')
+            dst = resources / 'plugins' / directory / f['path']
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
 shutil.copy2(catalog / 'index.json', resources / 'plugins/index.json')
 # Permission text follows the system language before any app code runs.
 privacy_zh = {
