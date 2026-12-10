@@ -10,12 +10,13 @@ import { type ChatDraftTarget, chatDraftKey } from './chatDraft';
 /** `uris`: the pictures as picked, shown while it sends; `copies`: their kept copies' id (sentPictures). */
 export type Pending = { id: number; after: number; generation: string | null; text: string; at: number; queued?: boolean; pictures?: number; uris?: string[]; copies?: string; how?: How; now?: boolean };
 
-/** Hard upper bound on how long a pending entry stays in memory after leaving its chat screen. */
+/** Age limit for pending entries that have no open chat. */
 export const PENDING_STALE_MS = 10 * 60_000;
 
 const NONE: Pending[] = [];
 let all = new Map<string, Pending[]>();
 const addedAt = new Map<number, number>();
+const openChats = new Map<string, number>();
 let sweepTimer: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<() => void>();
 let serial = 0;
@@ -44,11 +45,12 @@ function scheduleSweep() {
     clearTimeout(sweepTimer);
     sweepTimer = undefined;
   }
-  if (!addedAt.size) return;
   let earliest = Infinity;
-  for (const ts of addedAt.values()) {
-    if (ts < earliest) earliest = ts;
+  for (const [key, list] of all) {
+    if (openChats.has(key)) continue;
+    for (const item of list) earliest = Math.min(earliest, addedAt.get(item.id) ?? Infinity);
   }
+  if (earliest === Infinity) return;
   // Clamp against backward clock jumps so setTimeout never overflows 32-bit limits.
   const delay = Math.min(PENDING_STALE_MS, Math.max(0, earliest + PENDING_STALE_MS - Date.now()));
   sweepTimer = setTimeout(() => {
@@ -60,11 +62,12 @@ function scheduleSweep() {
   }
 }
 
-/** Removes pending bubbles that have stayed in memory past `maxAgeMs`, even off screen. */
+/** Removes off-screen pending bubbles that have stayed in memory past `maxAgeMs`. */
 export function pruneExpiredPending(nowMs = Date.now(), maxAgeMs = PENDING_STALE_MS): boolean {
   let changed = false;
   let nextAll: Map<string, Pending[]> | null = null;
   for (const [key, list] of all.entries()) {
+    if (openChats.has(key)) continue;
     const kept = list.filter((item) => {
       const ts = addedAt.get(item.id);
       if (ts !== undefined && nowMs - ts >= maxAgeMs) {
@@ -86,6 +89,20 @@ export function pruneExpiredPending(nowMs = Date.now(), maxAgeMs = PENDING_STALE
   }
   scheduleSweep();
   return changed;
+}
+
+/** An open chat owns expiry until it leaves or switches conversations. */
+export function retainOpenChatPending(target: ChatDraftTarget) {
+  if (!target.session || !target.device) return;
+  const key = chatDraftKey(target);
+  openChats.set(key, (openChats.get(key) ?? 0) + 1);
+  scheduleSweep();
+  return () => {
+    const count = openChats.get(key) ?? 0;
+    if (count > 1) openChats.set(key, count - 1);
+    else openChats.delete(key);
+    scheduleSweep();
+  };
 }
 
 /** Drops every pending bubble and in-flight send-now claim belonging to a forgotten computer. */

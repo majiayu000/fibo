@@ -8,6 +8,7 @@ import {
   pendingFor,
   pruneExpiredPending,
   queuedNowReceipt,
+  retainOpenChatPending,
   retireLogged,
   schedulePendingExpiry,
   updatePending,
@@ -196,6 +197,37 @@ test('pending bubbles expire in the background even after leaving the chat scree
   // Explicit prune with custom age cleans remaining items immediately.
   addPending(chat, draft);
   expect(pruneExpiredPending(Date.now() + 5000, 1000)).toBe(true);
+  expect(pendingFor(chat)).toEqual([]);
+});
+
+test('the sweep leaves an open working queue alone and resumes cleanup after leaving', () => {
+  const advance = idleClock();
+  const chat = target('working-pane', 'working-session', 'first', 'open-pending');
+  const away = target('away-pane', 'away-session', 'first', 'open-pending');
+  const release = retainOpenChatPending(chat);
+  try {
+    const queued = { ...draft, queued: true, how: 'queue' } as const;
+    const update = (change: (items: Pending[]) => Pending[]) => updatePending(chat, change);
+    const first = addPending(chat, queued);
+    addPending(away, draft);
+    expect(schedulePendingExpiry(pendingFor(chat), true, Date.now() / 1000, update)).toBeUndefined();
+    advance(PENDING_STALE_MS);
+    expect(pendingFor(away)).toEqual([]);
+    expect(pendingFor(chat)).toEqual([{ ...queued, id: first }]);
+
+    schedulePendingExpiry(pendingFor(chat), false, Date.now() / 1000, update);
+    advance(29_999);
+    expect(pendingFor(chat)).toHaveLength(1);
+    advance(1);
+    expect(pendingFor(chat)).toEqual([]);
+
+    const second = addPending(chat, queued);
+    advance(PENDING_STALE_MS);
+    expect(pendingFor(chat)).toEqual([{ ...queued, id: second }]);
+  } finally {
+    release?.();
+  }
+  advance(1);
   expect(pendingFor(chat)).toEqual([]);
 });
 

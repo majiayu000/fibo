@@ -15,7 +15,7 @@ import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
 import { chatDraftKey } from '@/store/chatDraft';
 import { type Unsent, enqueue, useOutbox } from '@/store/outbox';
-import { type Pending, addPending, beginQueuedNow, pendingDisplayMatches, queuedNowReceipt, retireLogged, schedulePendingExpiry, updatePending, usePending, useQueuedNowInFlight } from '@/store/pending';
+import { type Pending, addPending, beginQueuedNow, pendingDisplayMatches, queuedNowReceipt, retainOpenChatPending, retireLogged, schedulePendingExpiry, updatePending, usePending, useQueuedNowInFlight } from '@/store/pending';
 import { pairSent, rememberSent, useSentPictures } from '@/store/sentPictures';
 import { countUse } from '@/store/suggestionCounts';
 import { suggestionStats } from '@/store/suggestions';
@@ -122,6 +122,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     [unsentItems, machine, terminal, draftSession],
   );
   const pending = usePending(draftTarget);
+  useLayoutEffect(() => retainOpenChatPending(draftTarget), [draftTarget]);
   const setPending = useCallback(
     (change: (p: Pending[]) => Pending[]) => updatePending(draftTarget, change),
     [draftTarget],
