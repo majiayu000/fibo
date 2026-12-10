@@ -214,11 +214,13 @@ impl SettingsView {
                     state = Status::Running.label()
                 )
             };
-            let toggle = switch("running-spin", on).on_click(cx.listener(move |this, _, _, cx| {
-                this.text_error = running_spin::choose(!on, cx).err();
-                cx.refresh_windows();
-                cx.notify();
-            }));
+            let toggle =
+                self.switch("running-spin", on, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.text_error = running_spin::choose(!on, cx).err();
+                        cx.refresh_windows();
+                        cx.notify();
+                    }));
             motion.push(
                 self.row(motion.is_empty(), t!("状态圆圈转动"), &note, toggle)
                     .into_any_element(),

@@ -120,8 +120,9 @@ impl SettingsView {
         }
         if self.shows(Page::General, t!("没装 Hook 时提醒"), cx) {
             let on = crate::ui::hook_hint::reminded(cx);
-            let toggle =
-                switch("hook-hint-toggle", on).on_click(cx.listener(move |this, _, _, cx| {
+            let toggle = self
+                .switch("hook-hint-toggle", on, cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
                     this.text_error = crate::ui::hook_hint::choose(!on, cx).err();
                     cx.refresh_windows();
                     cx.notify();
