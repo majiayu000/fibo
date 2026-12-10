@@ -72,16 +72,17 @@ fn a_restarted_host_does_not_replay_an_interrupted_worktree_open() {
         host.store.started(&request).unwrap();
         host.store = Store::open(&root).unwrap().0;
     }
-    let error = dispatch(
+    let reply = dispatch(
         &host,
-        Request::RemoteOpen {
+        Request::RemoteOpenWorktree {
             request,
             fingerprint: "fixture fingerprint".into(),
             launch: None,
+            name: "fixture".into(),
         },
     )
-    .unwrap_err();
-    assert!(error.to_string().contains("不确定执行了没有"), "{error}");
+    .unwrap();
+    assert!(matches!(reply, Reply::RemoteOpenInterrupted), "{reply:?}");
     drop(host);
     fs::remove_dir_all(root).unwrap();
 }

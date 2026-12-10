@@ -262,6 +262,7 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resume: Option<String>,
         /// Starts a new conversation in its own worktree in the selected space.
+        /// A pending response is checked again with the same request id.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         worktree: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]

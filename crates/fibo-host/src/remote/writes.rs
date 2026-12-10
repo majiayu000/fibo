@@ -5,12 +5,14 @@
 //! once, like the window's own edits.
 use super::{named, named_id, ok_reply, text, Access};
 use crate::control;
+use fibo_core::delivery::{attempt_with_timeout, Settled};
 use fibo_core::{agent::Agent, model::*, protocol::*, status};
 use fibo_platform::shell;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 /// An Agent as cards name it (`claude`, `codex`): any CLI the registry knows.
 pub(super) fn agent_named(name: &str) -> io::Result<Agent> {
@@ -75,14 +77,14 @@ pub(super) fn open(
                     launch: None,
                 }
             };
-            match rpc(socket, &lookup) {
+            match open_rpc(socket, &lookup) {
                 Ok(Reply::Workspace(w)) => w,
                 Ok(reply) => return opened(reply),
-                Err(error) if worktree => return Err(worktree_host_error(error)),
                 Err(error)
-                    if error.to_string().starts_with(
-                        "unsupported or invalid request: unknown variant `RemoteOpen`,",
-                    ) =>
+                    if !worktree
+                        && error.to_string().starts_with(
+                            "unsupported or invalid request: unknown variant `RemoteOpen`,",
+                        ) =>
                 {
                     // A newer stdio CLI may contact an older host during an upgrade. Only
                     // fall back on explicit rejection of this read-only request.
@@ -291,7 +293,7 @@ pub(super) fn open(
                     launch: Some(launch),
                 }
             };
-            return opened(rpc(socket, &open).map_err(worktree_host_error)?);
+            return opened(open_rpc(socket, &open)?);
         }
         None => rpc(socket, &launch)?,
     };
@@ -304,14 +306,24 @@ pub(super) fn open(
     Ok(json!({ "terminal": terminal, "tab": placed.id, "space": placed.space }))
 }
 
-fn worktree_host_error(error: io::Error) -> io::Error {
-    if error
-        .to_string()
-        .starts_with("unsupported or invalid request: unknown variant `RemoteOpenWorktree`,")
-    {
-        io::Error::other(t!("电脑的 Fibo 后台太旧，更新后才能开新 worktree"))
-    } else {
-        error
+fn open_rpc(socket: &Path, request: &Request) -> io::Result<Reply> {
+    if !matches!(request, Request::RemoteOpenWorktree { .. }) {
+        return rpc(socket, request);
+    }
+    // Return a pending receipt while Git keeps running in the host. The phone
+    // can check again under the same device/request id without timing out its link.
+    match attempt_with_timeout(socket, request, Duration::from_secs(2)) {
+        Settled::Unknown { .. } => Ok(Reply::RemoteOpenPending),
+        Settled::Refused(error)
+            if error.starts_with(
+                "unsupported or invalid request: unknown variant `RemoteOpenWorktree`,",
+            ) =>
+        {
+            Err(io::Error::other(t!(
+                "电脑的 Fibo 后台太旧，更新后才能开新 worktree"
+            )))
+        }
+        result => result.into_result(),
     }
 }
 
@@ -347,6 +359,8 @@ fn opened(reply: Reply) -> io::Result<Value> {
             tab,
             space,
         } => Ok(json!({ "terminal": terminal, "tab": tab, "space": space })),
+        Reply::RemoteOpenPending => Ok(json!({ "pending": true })),
+        Reply::RemoteOpenInterrupted => Ok(json!({ "interrupted": true })),
         other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
     }
 }

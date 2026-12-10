@@ -172,6 +172,8 @@ pub enum Reply {
         tab: String,
         space: String,
     },
+    RemoteOpenPending,
+    RemoteOpenInterrupted,
     Space(crate::model::Space),
     OutcomeApplied {
         version: Option<String>,

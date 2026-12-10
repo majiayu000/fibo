@@ -1,7 +1,7 @@
 use super::common::{git, scratch, Host, Remote};
 use fibo_core::model::{Edit, Space};
 use fibo_core::protocol::{read_frame, write_frame, Reply, Request};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::fs;
 use std::os::unix::{
     fs::PermissionsExt,
@@ -9,7 +9,19 @@ use std::os::unix::{
 };
 use std::sync::{Condvar, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+fn await_worktree(remote: &mut Remote, request: &Value) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(25);
+    loop {
+        let reply = remote.ask(request.clone());
+        if reply["ok"]["pending"] != true {
+            return reply;
+        }
+        assert!(Instant::now() < deadline, "worktree receipt did not settle");
+        thread::sleep(Duration::from_millis(100));
+    }
+}
 
 #[test]
 fn concurrent_first_opens_share_one_space_and_replay_the_same_tab() {
@@ -189,15 +201,27 @@ fn phone_worktree_open_replays_once_and_stays_in_the_selected_space() {
     assert!(h.workspace().terminals.is_empty());
     eprintln!("worktree open refused lower role, removed space and checkout or Git metadata outside the selected space before any new branch was written");
 
-    let mut replay = Remote::open(&h, None, &env);
+    let hook = hooks.join("post-checkout");
+    fs::write(&hook, "#!/bin/sh\nsleep 11\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
     let request = open("repo", &repo, "once");
+    let began = Instant::now();
+    // The original command's IPC wait expires, then this bridge disconnects.
+    // A new bridge must recover the same receipt once Git and the PTY are ready.
+    let mut original = Remote::open(&h, None, &env);
+    assert_eq!(original.ok(request.clone()), json!({ "pending": true }));
+    assert!(began.elapsed() < Duration::from_secs(10));
+    drop(original);
+    let mut replay = Remote::open(&h, None, &env);
     let opened = thread::scope(|scope| {
-        let a = scope.spawn(|| full.ok(request.clone()));
-        let b = scope.spawn(|| replay.ok(request.clone()));
+        let a = scope.spawn(|| await_worktree(&mut full, &request)["ok"].clone());
+        let b = scope.spawn(|| await_worktree(&mut replay, &request)["ok"].clone());
         let a = a.join().unwrap();
         assert_eq!(a, b.join().unwrap());
         a
     });
+    assert!(began.elapsed() >= Duration::from_secs(10));
+    fs::remove_file(hook).unwrap();
     let terminal = opened["terminal"].as_str().unwrap();
     let cwd = siblings.join("isolated-task");
     let workspace = h.workspace();
@@ -215,7 +239,7 @@ fn phone_worktree_open_replays_once_and_stays_in_the_selected_space() {
         &["show-ref", "--verify", "refs/heads/fibo/isolated-task"],
     );
     assert_eq!(fs::read_dir(&siblings).unwrap().count(), 1);
-    eprintln!("two requests shared one new worktree (fibo/isolated-task), tab and real PTY in the original space");
+    eprintln!("a Git checkout beyond both former deadlines returned pending across bridge restart, then one Worktree and PTY receipt");
 
     let mut different = request;
     different["worktree"] = json!(false);
@@ -249,7 +273,6 @@ fn phone_worktree_open_replays_once_and_stays_in_the_selected_space() {
 fn a_slow_worktree_checkout_does_not_block_ordinary_launch_or_cleanup() {
     use fibo_core::model::shell_quote;
     use std::sync::mpsc;
-    use std::time::Instant;
 
     let h = Host::start_empty(|_| ());
     let fixture_repo = |id: &str| {
@@ -321,7 +344,13 @@ fn a_slow_worktree_checkout_does_not_block_ordinary_launch_or_cleanup() {
         "request": "slow-git", "worktree": true, "prompt": "Slow checkout"
     });
     let error = thread::scope(|scope| {
-        let opening = scope.spawn(|| Remote::open(&h, None, &env).error(request.clone()));
+        let opening = scope.spawn(|| {
+            let reply = await_worktree(&mut Remote::open(&h, None, &env), &request);
+            reply["error"]
+                .as_str()
+                .expect("stale space should refuse")
+                .to_owned()
+        });
         let deadline = Instant::now() + Duration::from_secs(8);
         while !ready.exists() {
             assert!(Instant::now() < deadline, "test Git hook did not start");

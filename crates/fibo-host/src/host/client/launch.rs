@@ -1,8 +1,8 @@
 //! Handles the launch request.
 use super::*;
 
-// Git already serializes worktree creation. Keep a phone's follow-up lookup
-// behind that launch's final receipt without involving the ordinary PTY gate.
+// Git already serializes worktree creation. A phone checks the receipt again
+// while this lock is held, without queuing on an unfinished Git checkout.
 static PHONE_WORKTREE: Mutex<()> = Mutex::new(());
 
 enum Placement {
@@ -32,7 +32,15 @@ fn dispatch_with(
     ) -> io::Result<(term::Child, term::Master)>,
 ) -> io::Result<Reply> {
     let worktree_open = matches!(&request, Request::RemoteOpenWorktree { .. });
-    let _phone_worktree = worktree_open.then(|| lock(&PHONE_WORKTREE)).transpose()?;
+    let _phone_worktree = if worktree_open {
+        match PHONE_WORKTREE.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(Reply::RemoteOpenPending),
+            Err(std::sync::TryLockError::Poisoned(error)) => Some(error.into_inner()),
+        }
+    } else {
+        None
+    };
     let (request, open, worktree_name) = match request {
         Request::RemoteOpen {
             request,
@@ -50,7 +58,7 @@ fn dispatch_with(
             } else {
                 launch_gate::ready(shared, None)?
             };
-            return Ok(repeat_open(&host, &request, &fingerprint)?
+            return Ok(repeat_open(&host, &request, &fingerprint, worktree_open)?
                 .unwrap_or_else(|| Reply::Workspace(host.snapshot())));
         }
         Request::RemoteOpen {
@@ -131,7 +139,7 @@ fn dispatch_with(
                 launch_gate::ready(shared, None)?
             };
             if let Some((request, fingerprint)) = &open {
-                if let Some(reply) = repeat_open(&host, request, fingerprint)? {
+                if let Some(reply) = repeat_open(&host, request, fingerprint, worktree_open)? {
                     return Ok(reply);
                 }
             }
@@ -496,9 +504,17 @@ fn prepare(
     Ok(next)
 }
 
-fn repeat_open(host: &Host, request: &RequestId, fingerprint: &str) -> io::Result<Option<Reply>> {
+fn repeat_open(
+    host: &Host,
+    request: &RequestId,
+    fingerprint: &str,
+    worktree: bool,
+) -> io::Result<Option<Reply>> {
     let Some((original, terminal)) = host.store.open_receipt(request)? else {
         if let Some(Err(error)) = host.store.settled(request)? {
+            if worktree && error == crate::store::REQUEST_UNSURE {
+                return Ok(Some(Reply::RemoteOpenInterrupted));
+            }
             return Err(io::Error::other(error));
         }
         return Ok(None);

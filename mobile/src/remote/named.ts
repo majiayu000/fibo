@@ -16,6 +16,9 @@ export type Link = {
 /** A key: the error's message is `tr(UNSURE)`, so compare a message with `tr(UNSURE)`. */
 export const UNSURE = tk('连接断了，不确定发出去没有；看一眼对话再决定要不要重发');
 
+/** This write may have arrived. Keep its request id until a confirmed reply. */
+export class UnknownWrite extends RemoteError {}
+
 export function requestId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
@@ -34,17 +37,24 @@ export async function named(
   stepMs = 500,
 ) {
   const request = fields.request ?? requestId();
+  const worktree = op === 'open' && fields.worktree === true;
   const until = Date.now() + patienceMs;
   for (;;) {
     const r = current();
     if (r && !r.ended) {
       try {
-        return await r.request(op, { ...fields, request });
+        const reply = await r.request(op, { ...fields, request });
+        if (worktree && reply?.interrupted === true) {
+          throw new UnknownWrite(tr('电脑后台在创建 worktree 时中断，请先检查工作区'));
+        }
+        if (!worktree || reply?.pending !== true) return reply;
       } catch (e) {
         if (!r.ended) throw e;
       }
     }
-    if (Date.now() > until) throw new RemoteError(tr(UNSURE));
+    if (Date.now() > until) {
+      throw new UnknownWrite(worktree ? tr('还没收到 worktree 的创建结果，再次发送同一任务会继续查询') : tr(UNSURE));
+    }
     await new Promise((done) => setTimeout(done, stepMs));
   }
 }
