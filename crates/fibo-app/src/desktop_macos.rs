@@ -1,6 +1,7 @@
 //! AppKit, through `native.m`. Every entry point runs on the GPUI/main thread.
 use std::ffi::{CString, c_char};
 
+pub const APPROVAL_ACTION: bool = true;
 pub(super) const HAS_STATUS_ITEM: bool = true;
 
 fn cstring(value: &str) -> CString {
@@ -13,7 +14,10 @@ unsafe extern "C" {
         terminal: *const c_char,
         tab: *const c_char,
     );
-    fn kl_desktop_install(callback: extern "C" fn(*const c_char));
+    fn kl_desktop_install(
+        route: extern "C" fn(*const c_char),
+        approval: extern "C" fn(*const c_char),
+    );
     fn kl_desktop_update(json: *const c_char);
     fn kl_notifications_enable();
     fn kl_desktop_show();
@@ -25,6 +29,7 @@ unsafe extern "C" {
         body: *const c_char,
         sound: i32,
         approval: i32,
+        approval_token: *const c_char,
     );
     fn kl_play_sound();
     fn kl_desktop_withdraw(session: *const c_char);
@@ -55,8 +60,8 @@ pub fn show() {
 pub fn request_attention() {
     unsafe { kl_request_attention() }
 }
-pub fn install(callback: extern "C" fn(*const c_char)) {
-    unsafe { kl_desktop_install(callback) }
+pub fn install(route: extern "C" fn(*const c_char), approval: extern "C" fn(*const c_char)) {
+    unsafe { kl_desktop_install(route, approval) }
 }
 pub fn update(json: &str) {
     unsafe { kl_desktop_update(cstring(json).as_ptr()) }
@@ -67,7 +72,15 @@ pub fn notifications_enable() {
 pub fn withdraw(session: &str) {
     unsafe { kl_desktop_withdraw(cstring(session).as_ptr()) }
 }
-pub fn notify(session: &str, title: &str, body: &str, sound: bool, approval: bool) {
+pub fn notify(
+    session: &str,
+    title: &str,
+    body: &str,
+    sound: bool,
+    approval: bool,
+    token: Option<&str>,
+) {
+    let token = token.map(cstring);
     unsafe {
         kl_desktop_notify(
             cstring(session).as_ptr(),
@@ -75,6 +88,9 @@ pub fn notify(session: &str, title: &str, body: &str, sound: bool, approval: boo
             cstring(body).as_ptr(),
             i32::from(sound),
             i32::from(approval),
+            token
+                .as_ref()
+                .map_or(std::ptr::null(), |token| token.as_ptr()),
         );
     }
 }

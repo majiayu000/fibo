@@ -409,6 +409,7 @@ pub(super) fn pump(
     // A running turn ticks its working line every second, so its screen is never quiet:
     // while output flows, the screen is also read for that line, at most this often.
     let mut busy_read: Option<Instant> = None;
+    let mut approval_read: Option<thread::JoinHandle<()>> = None;
     loop {
         let wait = quiet_at.map(|at| at.saturating_duration_since(Instant::now()));
         // Only reading the PTY ends this loop. Screen checks, query replies and titles are
@@ -510,7 +511,15 @@ pub(super) fn pump(
             }
         }
         if let Some(tail) = tail {
-            if let Err(e) = lock(shared).and_then(|mut host| host.screen_busy(id, &tail)) {
+            if let Err(e) = lock(shared).and_then(|mut host| {
+                if approval_read
+                    .as_ref()
+                    .is_none_or(thread::JoinHandle::is_finished)
+                {
+                    approval_read = host.follow_notification(shared, id, &tail);
+                }
+                host.screen_busy(id, &tail)
+            }) {
                 eprintln!("terminal {id}: working line: {e}");
             }
         }

@@ -49,6 +49,13 @@ pub enum Request {
     ClaimNotification {
         session: String,
         key: String,
+        /// The bundled desktop can display a scoped approval action if the host can issue one.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        approval: bool,
+    },
+    /// Consume a handle issued to a desktop notification. It can only allow that request once.
+    AllowNotification {
+        token: String,
     },
     RefreshAgents,
     /// Plugins were installed, removed or switched: read them again. The host swaps its

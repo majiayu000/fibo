@@ -17,22 +17,31 @@ pub struct Asked {
     pub session: String,
     pub question: String,
     pub kind: String,
+    /// A complete target short enough to show inline, when this provider gave one.
+    pub notice_path: Option<String>,
     /// What 「always」 grants, in words; empty when it has no such option.
     pub always: String,
 }
 
 /// Where a CLI's API is: the port its process listens on, and its credentials.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Endpoint {
     port: u16,
     /// The `Authorization` header's value. Never logged.
     auth: Option<String>,
 }
+#[cfg(test)]
+pub(crate) fn fixture_endpoint() -> Endpoint {
+    Endpoint {
+        port: 1,
+        auth: Some("fixture".into()),
+    }
+}
 /// `None` when the process opened no port.
 pub fn endpoint(api: &Answers, pid: u32) -> Option<Endpoint> {
     let port = listening_port(pid)?;
     let auth = api.password_env.as_deref().and_then(|name| {
-        let password = fibo_platform::inspect::env_var(pid, name)?;
+        let password = fibo_platform::inspect::env_var(pid, name).filter(|p| !p.is_empty())?;
         let user = api.username.as_deref().unwrap_or_default();
         Some(format!(
             "Basic {}",
@@ -40,6 +49,19 @@ pub fn endpoint(api: &Answers, pid: u32) -> Option<Endpoint> {
         ))
     });
     Some(Endpoint { port, auth })
+}
+/// The documented permission-reply API takes a single ID and a literal "once".
+/// A listening port without authenticated credentials is only a display fallback.
+pub fn notification_endpoint(api: &Answers, pid: u32) -> Option<Endpoint> {
+    if api.pending != "/permission"
+        || api.id != "/id"
+        || api.reply != "/permission/{id}/reply"
+        || api.allow != serde_json::json!({"reply": "once"})
+    {
+        return None;
+    }
+    let at = endpoint(api, pid)?;
+    at.auth.is_some().then_some(at)
 }
 /// The TCP port a process listens on on this machine, if any.
 fn listening_port(pid: u32) -> Option<u16> {
@@ -96,12 +118,55 @@ fn read(api: &Answers, entry: &Value) -> Option<Asked> {
             .and_then(text)
             .unwrap_or_default()
             .to_owned(),
+        notice_path: notice_path(entry).map(str::to_owned),
         always: if always.is_empty() {
             String::new()
         } else {
             format!("以后都允许 {}", always.join("、"))
         },
     })
+}
+// A generic permission name or the first of several targets would not show what is
+// being approved. Leave those requests to the full prompt in the workbench.
+fn notice_path(entry: &Value) -> Option<&str> {
+    if entry["permission"] != "read" {
+        return None;
+    }
+    let patterns = entry["patterns"].as_array()?;
+    let [pattern] = patterns.as_slice() else {
+        return None;
+    };
+    let path = pattern.as_str()?;
+    (path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+        && !path.contains(['*', '?', '[', ']', '\\'])
+        && safe_banner_path(path))
+    .then_some(path)
+}
+
+fn safe_banner_path(path: &str) -> bool {
+    path.chars().count() <= 96
+        && path.chars().all(|ch| {
+            !ch.is_control()
+                && !matches!(ch, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+        })
+}
+
+/// Resolve the exact worktree-relative target returned by the same CLI instance's
+/// permission API. Both calls use the instance's default route and credentials.
+pub fn notice_target(at: &Endpoint, asked: &Asked) -> Option<String> {
+    let path = asked.notice_path.as_deref()?;
+    let id = asked.id.strip_prefix("per_")?;
+    if id.is_empty() || !id.bytes().all(|ch| ch.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let instance = call(at, "GET", "/path", None).ok()?;
+    let worktree = std::path::Path::new(instance["worktree"].as_str()?);
+    if !worktree.is_absolute() {
+        return None;
+    }
+    let full = worktree.join(path);
+    let full = full.to_str()?;
+    safe_banner_path(full).then(|| full.to_owned())
 }
 /// Answers `id`: allow, allow always, or refuse.
 pub fn reply(api: &Answers, at: &Endpoint, id: &str, allow: bool, always: bool) -> io::Result<()> {
@@ -188,6 +253,58 @@ mod tests {
             "allow": {"reply": "once"}, "allow_always": {"reply": "always"}, "deny": {"reply": "reject"},
         }))
         .unwrap()
+    }
+    #[test]
+    fn a_notification_only_shows_the_full_read_target_from_its_provider() {
+        // OpenCode read requests use a worktree-relative pattern and empty metadata.
+        let value = json!({
+            "id": "per_example123", "sessionID": "ses_a", "permission": "read",
+            "patterns": ["src/main.rs"], "metadata": {}, "always": ["*"]
+        });
+        let asked = read(&api(), &value).unwrap();
+        assert_eq!(asked.notice_path.as_deref(), Some("src/main.rs"));
+        let worktree = if std::path::MAIN_SEPARATOR == '\\' {
+            std::path::Path::new(r"C:\repo")
+        } else {
+            std::path::Path::new("/repo")
+        };
+        let body = json!({"worktree": worktree, "directory": worktree.join("src")}).to_string();
+        let reply = Box::leak(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .into_boxed_str(),
+        );
+        let (port, received) = serve(reply);
+        let at = Endpoint {
+            port,
+            auth: Some("Basic fixture".into()),
+        };
+        assert_eq!(
+            notice_target(&at, &asked)
+                .as_deref()
+                .map(std::path::Path::new),
+            Some(worktree.join("src/main.rs").as_path())
+        );
+        let received = received.join().unwrap();
+        assert!(received.starts_with("GET /path HTTP/1.1"));
+        assert!(received.contains("Authorization: Basic fixture"));
+        for patterns in [
+            json!(["src/main.rs", "src/other.rs"]),
+            json!(["../secret"]),
+            json!(["/somewhere/else"]),
+            json!(["src/*"]),
+            json!(["./src/main.rs"]),
+            json!(["src\u{202e}main.rs"]),
+        ] {
+            let mut unsafe_to_show = value.clone();
+            unsafe_to_show["patterns"] = patterns;
+            assert!(read(&api(), &unsafe_to_show).unwrap().notice_path.is_none());
+        }
+        let mut unsafe_to_show = value;
+        unsafe_to_show["permission"] = json!("external_directory");
+        assert!(read(&api(), &unsafe_to_show).unwrap().notice_path.is_none());
     }
     /// A one-request server; what it was sent comes back through the handle.
     fn serve(reply: &'static str) -> (u16, std::thread::JoinHandle<String>) {
