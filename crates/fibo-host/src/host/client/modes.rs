@@ -176,35 +176,19 @@ fn idle(w: &Workspace, session: &AgentSession) -> Result<(), &'static str> {
 
 /// The command lines of a terminal's shell and what runs below it.
 fn descendants(shell: u32) -> io::Result<Vec<String>> {
-    let table = std::process::Command::new("/bin/ps")
-        .args(["-axo", "pid=,ppid=,command="])
-        .output()?;
-    let text = String::from_utf8_lossy(&table.stdout);
-    let rows: Vec<(u32, u32, &str)> = text
-        .lines()
-        .filter_map(|l| {
-            let mut parts = l.trim_start().splitn(2, char::is_whitespace);
-            let pid = parts.next()?.parse().ok()?;
-            let rest = parts.next()?.trim_start();
-            let (ppid, command) = rest.split_once(char::is_whitespace)?;
-            Some((pid, ppid.parse().ok()?, command.trim_start()))
-        })
-        .collect();
-    let mut seen = vec![shell];
+    let children = fibo_platform::inspect::descendants(&[shell])?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
     // The shell's own too: `exec claude` runs in its place.
-    let mut out: Vec<String> = (rows.iter())
-        .filter(|(pid, ..)| *pid == shell)
-        .map(|(.., command)| (*command).to_owned())
-        .collect();
-    let mut at = 0;
-    while at < seen.len() {
-        for (pid, ppid, command) in &rows {
-            if *ppid == seen[at] && !seen.contains(pid) {
-                seen.push(*pid);
-                out.push((*command).to_owned());
+    for pid in std::iter::once(shell).chain(children.into_iter().map(|(pid, _)| pid)) {
+        if !seen.insert(pid) {
+            continue;
+        }
+        if let Ok(argv) = fibo_platform::inspect::argv(pid) {
+            if !argv.is_empty() {
+                out.push(argv.join(" "));
             }
         }
-        at += 1;
     }
     Ok(out)
 }
@@ -316,5 +300,14 @@ mod tests {
         );
         drop(shared);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn descendants_reads_live_process_argv_via_platform_inspect() {
+        let cmds = descendants(std::process::id()).unwrap();
+        assert!(
+            !cmds.is_empty(),
+            "expected current test process command line from fibo_platform::inspect"
+        );
     }
 }

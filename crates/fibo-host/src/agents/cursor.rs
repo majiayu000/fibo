@@ -297,15 +297,7 @@ impl Adapter for Cursor {
         let at = match at {
             0 => stamped(&text(blocks))
                 .filter(|_| self.is_user(record))
-                .or_else(|| {
-                    let modified = std::fs::metadata(&source.path).ok()?.modified().ok()?;
-                    Some(
-                        modified
-                            .duration_since(SystemTime::UNIX_EPOCH)
-                            .ok()?
-                            .as_secs(),
-                    )
-                })
+                .or_else(|| parser.file_mtime(&source.path))
                 .unwrap_or(0)
                 .max(parser.card.updated),
             at => at,
@@ -578,5 +570,32 @@ mod tests {
         );
         assert!(Cursor.runs("cursor-agent", None));
         assert!(!Cursor.runs("agent", None));
+    }
+
+    #[test]
+    fn cursor_reuses_cached_file_mtime_without_statting_every_line() {
+        let mut p = Parser::default();
+        let path = "/nonexistent/cursor/session.jsonl";
+        p.file_mtime = Some((path.to_owned(), Some(1_900_000_123)));
+        for (i, line) in [
+            assistant(json!([{"type":"text","text":"step 1"}])),
+            assistant(json!([{"type":"text","text":"step 2"}])),
+            json!({"type":"turn_ended","status":"success"}),
+        ]
+        .iter()
+        .enumerate()
+        {
+            p.add(
+                Agent::Cursor,
+                &serde_json::to_vec(line).unwrap(),
+                Source {
+                    path: path.into(),
+                    inode: 1,
+                    offset: i as u64 * 100,
+                },
+            );
+        }
+        assert_eq!(p.card.updated, 1_900_000_123);
+        assert_eq!(p.card.turn, Turn::Completed);
     }
 }

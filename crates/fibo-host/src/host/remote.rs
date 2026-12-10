@@ -306,13 +306,13 @@ impl Supervisor {
     }
 
     pub(crate) fn status(&self) -> RemoteStatus {
-        let inner = self.lock();
-        let socket = self.root.join("workbench.sock");
+        let socket = self.socket();
         let seen = crate::devices::last_seen(&socket);
         let (devices, devices_error) = match crate::devices::load_for_update(&socket) {
             Ok(devices) => (devices, None),
             Err(error) => (Vec::new(), Some(error.to_string())),
         };
+        let inner = self.lock();
         RemoteStatus {
             enabled: inner.config.enabled,
             relay: inner.config.relay.clone(),

@@ -91,6 +91,103 @@ pub(super) fn trace(path: &str, parser: &Parser) {
         .open(file)
         .and_then(|mut f| std::io::Write::write_all(&mut f, lines.as_bytes()));
 }
+pub(super) fn current_rules<S: serde::Serializer>(_: &u32, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_u32(RULES)
+}
+
+/// Borrowed view of `Parser` without `card` so `save_state` serializes directly to JSON
+/// instead of building and mutating an intermediate `serde_json::Value` tree of `card`.
+#[derive(Serialize)]
+struct ParserState<'a> {
+    evicted_files: &'a std::collections::HashSet<u64>,
+    turn_id: &'a str,
+    last_user: &'a str,
+    last_user_turn: &'a str,
+    calls: &'a BTreeMap<String, Call>,
+    reply: &'a str,
+    executions: &'a BTreeMap<String, String>,
+    completed_while_waiting: bool,
+    child_wait_from: &'a Option<Turn>,
+    custom_name: bool,
+    #[serde(rename = "_rules", serialize_with = "current_rules")]
+    rules: &'a u32,
+}
+
+impl<'a> From<&'a Parser> for ParserState<'a> {
+    fn from(parser: &'a Parser) -> Self {
+        let Parser {
+            card: _,
+            evicted_files,
+            turn_id,
+            last_user,
+            last_user_turn,
+            calls,
+            reply,
+            executions,
+            completed_while_waiting,
+            child_wait_from,
+            custom_name,
+            inherited: _,
+            file_mtime: _,
+            records: _,
+            transitions: _,
+            rules,
+        } = parser;
+        Self {
+            evicted_files,
+            turn_id,
+            last_user,
+            last_user_turn,
+            calls,
+            reply,
+            executions,
+            completed_while_waiting: *completed_while_waiting,
+            child_wait_from,
+            custom_name: *custom_name,
+            rules,
+        }
+    }
+}
+
+impl Parser {
+    /// Marks throwaway-directory sessions hidden in one shared place across every adapter.
+    pub(crate) fn observe_cwd(&mut self, cwd: &str) {
+        if crate::agents::temporary(cwd) {
+            self.hide(fibo_core::content::TEMPORARY_DIRECTORY);
+        }
+    }
+
+    pub(super) fn observe_record_cwd(&mut self, v: &Value) {
+        for cwd in [
+            v["cwd"].as_str(),
+            v["lastCwd"].as_str(),
+            v["payload"]["cwd"].as_str(),
+            v["directories"][0].as_str(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            self.observe_cwd(cwd);
+        }
+    }
+
+    /// Cached modification time (seconds since epoch) for `path`, avoiding per-line `stat`.
+    pub(crate) fn file_mtime(&mut self, path: &str) -> Option<u64> {
+        if let Some((cached_path, mtime)) = &self.file_mtime {
+            if cached_path == path {
+                return *mtime;
+            }
+        }
+        let secs = std::fs::metadata(path)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs());
+        self.file_mtime = Some((path.to_owned(), secs));
+        secs
+    }
+}
+
 pub fn save(db: &Connection, path: &str, parser: &Parser) -> io::Result<()> {
     save_state(db, path, parser)?;
     save_records(db, path, parser)
@@ -100,11 +197,7 @@ pub fn save(db: &Connection, path: &str, parser: &Parser) -> io::Result<()> {
 /// `parser`, halving `session_content` row size while `load` stays compatible with older rows.
 pub fn save_state(db: &Connection, path: &str, parser: &Parser) -> io::Result<()> {
     let projection = serde_json::to_string(&parser.card).map_err(db_err)?;
-    let mut parser_json = serde_json::to_value(parser).map_err(db_err)?;
-    if let Some(obj) = parser_json.as_object_mut() {
-        obj.remove("card");
-    }
-    let parser_text = serde_json::to_string(&parser_json).map_err(db_err)?;
+    let parser_text = serde_json::to_string(&ParserState::from(parser)).map_err(db_err)?;
     db.prepare_cached("INSERT INTO session_content VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(path) DO UPDATE SET title=excluded.title,turn=excluded.turn,updated=excluded.updated,projection=excluded.projection,parser=excluded.parser").map_err(db_err)?.execute(params![path,parser.card.title,format!("{:?}",parser.card.turn),i64::try_from(parser.card.updated).map_err(db_err)?,projection,parser_text]).map_err(db_err)?;
     Ok(())
 }
@@ -152,4 +245,74 @@ pub(super) fn logged_args(name: &str, args: &Value) -> String {
         kept[PATCHED] = json!(crate::agents::codex::script_patches(script));
     }
     kept.to_string()
+}
+
+/// The log record that changed the turn: its type (with the payload type or subtype that
+/// refines it) and a snippet of what it said, from the newest record it produced.
+pub(super) fn log_detail(v: &Value, records: &[Record]) -> String {
+    let ty = v["type"].as_str().unwrap_or("?");
+    let kind = match v["payload"]["type"].as_str().or(v["subtype"].as_str()) {
+        Some(sub) => format!("{ty}·{sub}"),
+        None => ty.to_owned(),
+    };
+    let said = records
+        .iter()
+        .rev()
+        .find(|r| r.kind != "turn" && !r.text.trim().is_empty());
+    match said {
+        Some(r) => format!(
+            "记录：{kind}「{}」",
+            short(&fibo_core::content::plain_line(&r.text), 60)
+        ),
+        None => format!("记录：{kind}"),
+    }
+}
+
+#[cfg(test)]
+mod db_tests {
+    use super::*;
+
+    #[test]
+    fn save_state_omits_card_without_value_roundtrip_and_loads_every_field() {
+        let db = Connection::open_in_memory().unwrap();
+        schema(&db).unwrap();
+        let mut p = Parser::default();
+        p.card.title = "demo".into();
+        p.card.turn = Turn::Waiting;
+        p.card.updated = 42;
+        p.turn_id = "t1".into();
+        p.last_user = "hi".into();
+        p.last_user_turn = "t1".into();
+        p.reply = "partial".into();
+        p.custom_name = true;
+        p.completed_while_waiting = true;
+        p.child_wait_from = Some(Turn::Running);
+        p.evicted_files.insert(99);
+        p.executions.insert("e1".into(), "c1".into());
+        save_state(&db, "/p.jsonl", &p).unwrap();
+
+        let raw_parser: String = db
+            .query_row(
+                "SELECT parser FROM session_content WHERE path=?1",
+                ["/p.jsonl"],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let v: Value = serde_json::from_str(&raw_parser).unwrap();
+        assert!(v.get("card").is_none(), "parser column must omit card: {v}");
+        assert_eq!(v["_rules"], RULES);
+
+        let loaded = load(&db, "/p.jsonl").unwrap();
+        assert_eq!(loaded.card, p.card);
+        assert_eq!(loaded.turn_id, "t1");
+        assert_eq!(loaded.last_user, "hi");
+        assert_eq!(loaded.last_user_turn, "t1");
+        assert_eq!(loaded.reply, "partial");
+        assert!(loaded.custom_name);
+        assert!(loaded.completed_while_waiting);
+        assert_eq!(loaded.child_wait_from, Some(Turn::Running));
+        assert!(loaded.evicted_files.contains(&99));
+        assert_eq!(loaded.executions.get("e1").map(String::as_str), Some("c1"));
+        assert_eq!(loaded.rules, RULES);
+    }
 }

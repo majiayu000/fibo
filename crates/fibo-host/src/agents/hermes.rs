@@ -86,9 +86,25 @@ impl Adapter for Hermes {
                 if calls.is_none_or(Vec::is_empty) {
                     match v["finish_reason"].as_str() {
                         Some("stop") => p.phase(Turn::Completed, "", at, src),
-                        Some("error") => p.phase(Turn::Error, "", at, src),
+                        Some("error") => {
+                            let msg = text(
+                                v.get("error")
+                                    .or_else(|| v.get("content"))
+                                    .unwrap_or(&Value::Null),
+                            );
+                            if !msg.trim().is_empty() {
+                                p.card.error = fibo_core::content::short(&msg, 600);
+                            } else if p.card.error.is_empty() {
+                                p.card.error = "Hermes 回合出错".into();
+                            }
+                            p.card.waiting.clear();
+                            p.card.choices.clear();
+                            p.phase(Turn::Error, "", at, src);
+                        }
                         Some("cancelled" | "interrupted") => {
-                            p.phase(Turn::Interrupted, "", at, src)
+                            p.card.waiting.clear();
+                            p.card.choices.clear();
+                            p.phase(Turn::Interrupted, "", at, src);
                         }
                         _ if p.card.parent.is_empty() => p.phase(Turn::Unknown, "", at, src),
                         _ => (),
@@ -105,8 +121,10 @@ impl Adapter for Hermes {
             ),
             _ => {}
         }
-        if let Some(title) = v["title"].as_str().filter(|s| !s.trim().is_empty()) {
-            p.card.name = fibo_core::content::short(title, 70);
+        if !p.custom_name {
+            if let Some(title) = v["title"].as_str().filter(|s| !s.trim().is_empty()) {
+                p.card.name = fibo_core::content::short(title, 70);
+            }
         }
     }
 }

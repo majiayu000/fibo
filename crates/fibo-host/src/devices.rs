@@ -16,9 +16,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use fibo_remote::role::{acts, Role};
 
+mod last_seen;
 mod lock;
 mod relay_receipts;
 mod revocation;
+pub use last_seen::last_seen;
 use lock::lock;
 pub(crate) use relay_receipts::relay_learned;
 pub use revocation::revoked;
@@ -383,27 +385,6 @@ pub fn log(path: &Path, mut entry: Value) {
         .and_then(|mut f| f.write_all(line.as_bytes()));
 }
 
-/// When each device last connected, from the log.
-pub fn last_seen(socket: &Path) -> std::collections::HashMap<String, u64> {
-    let mut seen = std::collections::HashMap::new();
-    let path = log_file(socket);
-    let text: String = [previous(&path), path]
-        .iter()
-        .filter_map(|p| std::fs::read_to_string(p).ok())
-        .collect();
-    for v in text
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-    {
-        if let (Some("connected"), Some(d), Some(at)) =
-            (v["event"].as_str(), v["device"].as_str(), v["at"].as_u64())
-        {
-            seen.insert(d.to_owned(), at);
-        }
-    }
-    seen
-}
-
 /// This machine's id stays the same across restarts, so a client that knows several
 /// machines can tell their terminals apart. An id that cannot be kept is an error: a fresh
 /// one on every call would make one computer look like several.
@@ -463,7 +444,6 @@ pub fn set_machine_name(socket: &Path, name: &str) -> io::Result<Machine> {
             _ => {}
         }
     } else {
-        let _ = std::fs::remove_file(&file);
         write_private(&file, name.as_bytes())?;
     }
     machine(socket)
@@ -474,20 +454,47 @@ pub fn set_machine_name(socket: &Path, name: &str) -> io::Result<Machine> {
 /// phone still on it to pair again.
 pub fn machine_code(socket: &Path, new: bool) -> io::Result<Code> {
     let file = socket.with_file_name("remote-code");
-    let read = || {
-        std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|t| Code::parse(&t))
+    let read = || -> io::Result<Option<Code>> {
+        let text = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound
+                    && matches!(
+                        std::fs::symlink_metadata(&file),
+                        Err(m) if m.kind() == io::ErrorKind::NotFound
+                    ) =>
+            {
+                return Ok(None);
+            }
+            Err(e) => {
+                return Err(io::Error::new(
+                    e.kind(),
+                    t!("读不了 {path}，未改动：{e}", path = file.display(), e),
+                ))
+            }
+        };
+        Code::parse(&text).map(Some).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                t!(
+                    "{path} 格式不对，未改动：{e}",
+                    path = file.display(),
+                    e = "invalid machine code"
+                ),
+            )
+        })
     };
-    if let (Some(code), false) = (read(), new) {
-        return Ok(code);
+    if !new {
+        if let Some(code) = read()? {
+            return Ok(code);
+        }
     }
     // Made, replaced and retired under the lock: several first pairings at once used to
     // collide on one temporary name (`File exists`), and two `--new-code` could each retire
     // from a list the other was rewriting. Looked for again once held: whoever came first
     // made the code everyone else is to use.
     let _held = lock(socket)?;
-    match read() {
+    match read()? {
         Some(code) if !new => return Ok(code),
         Some(old) => retire(socket, &old)?,
         None => (),
@@ -572,6 +579,8 @@ fn pair_link_as(
 
 #[cfg(test)]
 mod race_tests;
+#[cfg(test)]
+mod safety_tests;
 
 #[cfg(test)]
 mod tests {

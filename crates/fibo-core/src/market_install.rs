@@ -144,12 +144,17 @@ impl Prepared {
     }
     /// Keeps where it came from, for the next time something offers to replace it.
     fn save_source(&self) {
-        let data = crate::setup::data_dir(&self.plugins, &self.id);
-        let _ = fibo_platform::fs::create_private_dir(&data);
-        if let Ok(bytes) = serde_json::to_vec_pretty(&self.source) {
-            let _ = std::fs::write(data.join(SOURCE_FILE), bytes);
+        if let Err(error) = write_source(&self.plugins, &self.id, &self.source) {
+            eprintln!("plugin {}: failed to save {SOURCE_FILE}: {error}", self.id);
         }
     }
+}
+
+fn write_source(plugins: &Path, id: &str, source: &InstalledFrom) -> io::Result<()> {
+    let data = crate::setup::data_dir(plugins, id);
+    fibo_platform::fs::create_private_dir(&data)?;
+    let bytes = serde_json::to_vec_pretty(source).map_err(io::Error::other)?;
+    fibo_platform::fs::write_private(&data.join(SOURCE_FILE), &bytes)
 }
 
 /// Where an installed plugin came from, kept in its data directory.
@@ -588,4 +593,38 @@ pub(super) fn added(old: &Plugin, new: &Plugin) -> Vec<String> {
         ));
     }
     out
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+
+    #[test]
+    fn write_source_is_atomic_private_and_surfaces_errors() {
+        let root = std::env::temp_dir().join(format!(
+            "kl-market-source-{}-{}",
+            std::process::id(),
+            crate::content::now()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let plugins = root.join("plugins");
+        let source = InstalledFrom {
+            from: "https://example.invalid/catalog.json".into(),
+            files: vec!["plugin.json".into()],
+            key: None,
+        };
+        write_source(&plugins, "demo", &source).unwrap();
+        let data = crate::setup::data_dir(&plugins, "demo");
+        let path = data.join(SOURCE_FILE);
+        let loaded: InstalledFrom = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(loaded, source);
+        assert_eq!(std::fs::read_dir(&data).unwrap().count(), 1);
+
+        // Obstruction surfaces as an error instead of being silently dropped.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(write_source(&plugins, "demo", &source).is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

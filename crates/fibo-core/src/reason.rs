@@ -288,6 +288,27 @@ pub fn phrase(kind: Kind, text: &str) -> Phrase {
 
 const MISSES_CAP: u64 = 1 << 20;
 const MISS_QUEUE_CAP: usize = 64;
+const SEEN_CAP: usize = 1024;
+
+struct MissSeen {
+    set: HashSet<(Kind, String)>,
+    cap: usize,
+}
+impl MissSeen {
+    fn new(cap: usize) -> Self {
+        Self {
+            set: HashSet::new(),
+            cap,
+        }
+    }
+    /// Records `(kind, text)` once up to `cap` distinct misses per process.
+    fn record(&mut self, kind: Kind, text: String) -> bool {
+        if self.set.len() >= self.cap {
+            return false;
+        }
+        self.set.insert((kind, text))
+    }
+}
 
 fn miss_writer() -> &'static std::sync::mpsc::SyncSender<(PathBuf, String)> {
     static TX: OnceLock<std::sync::mpsc::SyncSender<(PathBuf, String)>> = OnceLock::new();
@@ -322,12 +343,12 @@ fn write_miss_line(path: &Path, line: &str) {
 /// writer thread so render-path calls to [`phrase`] perform zero synchronous disk I/O.
 /// The file stops growing at 1 MB; a full queue or failed write is dropped best-effort.
 fn note_miss(kind: Kind, text: &str) {
-    static SEEN: OnceLock<Mutex<HashSet<(Kind, String)>>> = OnceLock::new();
+    static SEEN: OnceLock<Mutex<MissSeen>> = OnceLock::new();
     let text: String = text.trim().chars().take(600).collect();
     let fresh = SEEN
-        .get_or_init(Default::default)
+        .get_or_init(|| Mutex::new(MissSeen::new(SEEN_CAP)))
         .lock()
-        .map(|mut s| s.insert((kind, text.clone())))
+        .map(|mut s| s.record(kind, text.clone()))
         .unwrap_or(false);
     if !fresh {
         return;
@@ -498,5 +519,15 @@ mod tests {
             r#"{"api":1,"version":"x","rules":[{"id":"a","kind":"error","match":"x","say":"{nope}"}]}"#,
         );
         assert!(e.err().unwrap().contains("nope"));
+    }
+    #[test]
+    fn miss_dedup_set_stays_bounded() {
+        let mut seen = MissSeen::new(3);
+        assert!(seen.record(Kind::Error, "a".into()));
+        assert!(!seen.record(Kind::Error, "a".into()));
+        assert!(seen.record(Kind::Error, "b".into()));
+        assert!(seen.record(Kind::Waiting, "c".into()));
+        assert!(!seen.record(Kind::Error, "d".into()));
+        assert_eq!(seen.set.len(), 3);
     }
 }

@@ -13,9 +13,13 @@ use fibo_core::model::Agent;
 use fibo_remote::protocol::Ask;
 use std::io;
 
-/// Read the question and its subject from the same terminal snapshot.
-pub fn approval_details(tail: &str) -> io::Result<Ask> {
-    let seen = super::screen_rules::explain(super::screen_rules::default_rules(), tail);
+/// Read the question and its subject from the same terminal snapshot using `agent`'s rules.
+pub fn approval_details_for(agent: Option<Agent>, tail: &str) -> io::Result<Ask> {
+    let rules = agent.map_or_else(
+        super::screen_rules::default_rules,
+        super::screen_rules::rules,
+    );
+    let seen = super::screen_rules::explain(rules, tail);
     described_approval(&seen, tail)
 }
 
@@ -577,14 +581,6 @@ mod tests {
         );
     }
     #[test]
-    fn a_command_cut_off_at_the_top_says_so() {
-        let screen =
-            " the rest of it\n git push origin main\n╌╌╌╌╌╌\n Do you want to proceed?\n ❯ 1. Yes\n";
-        let a = approval_ask(screen).unwrap();
-        assert!(a.truncated);
-        assert!(a.subject.contains("git push origin main"));
-    }
-    #[test]
     fn the_old_layout_still_reads_with_and_without_a_box() {
         let boxed = "╭──────╮\n│ Bash command │\n│              │\n│   git push origin main │\n│              │\n│ Do you want to proceed? │\n│ ❯ 1. Yes │\n│   2. No │\n╰──────╯\n";
         let a = approval_ask(boxed).unwrap();
@@ -790,10 +786,8 @@ mod tests {
             assert_eq!(update_screen(&ordinary), None, "{ordinary}");
         }
     }
-    #[test]
-    fn no_known_layout_leaves_the_subject_empty() {
-        let a = approval_ask("Do you want to proceed?\n❯ 1. Yes\n  2. No\n").unwrap();
-        assert_eq!(a.subject, "");
-        assert!(approval_ask("$ ls\n").is_none());
-    }
 }
+
+#[cfg(test)]
+#[path = "screen_ask_tests.rs"]
+mod extra_tests;

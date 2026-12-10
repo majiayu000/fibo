@@ -260,6 +260,7 @@ impl Host {
     }
     fn reconcile(&mut self, shared: &Shared, sessions: Vec<AgentSession>) -> Option<Instant> {
         let now = Instant::now();
+        self.reconciled.retain(|_, at| now < *at + RECONCILE_EVERY);
         let mut later = None;
         let mut due = Vec::new();
         for s in sessions {
@@ -293,11 +294,7 @@ impl Host {
         later
     }
     /// Phones on a relay changed: show the app.
-    fn remote_changed(&mut self) -> io::Result<()> {
-        let Some(remote) = self.remote.clone() else {
-            return Ok(());
-        };
-        let status = remote.status();
+    fn apply_remote(&mut self, status: RemoteStatus) -> io::Result<()> {
         if status != self.recognition.remote {
             self.recognition.remote = status;
             self.publish_status()?;

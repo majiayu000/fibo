@@ -92,6 +92,13 @@ impl Adapter for Declared {
         ))
     }
     fn metadata(&self, parser: &mut Parser, record: &Value) {
+        if let Some(cwd) = self
+            .transcripts()
+            .and_then(|t| record.pointer(&t.cwd))
+            .and_then(Value::as_str)
+        {
+            parser.observe_cwd(cwd);
+        }
         let parent = self
             .transcripts()
             .and_then(|t| record.pointer(t.parent.as_deref()?))
@@ -100,7 +107,7 @@ impl Adapter for Declared {
         if let Some(parent) = parent {
             parser.card.parent = parent.to_owned();
             parser.hide("子代理");
-        } else if parser.card.parent.is_empty() {
+        } else if parser.card.parent.is_empty() && parser.card.hidden_reason.is_empty() {
             parser.card.interactive = true;
         }
         if self.is_user(record) {
@@ -364,15 +371,45 @@ pub(crate) fn apply_events(
                 TurnEvent::Interrupted => Turn::Interrupted,
                 TurnEvent::Error => Turn::Error,
             };
-            parser.phase(turn, &str_at(&rule.id), at, source);
-            if turn == Turn::Waiting {
-                let asked = str_at(&rule.waiting);
-                parser.card.waiting = if asked.is_empty() {
-                    "等你处理".into()
-                } else {
-                    asked
-                };
+            match turn {
+                Turn::Waiting => {
+                    parser.child_wait_from = None;
+                    let asked = str_at(&rule.waiting);
+                    parser.card.waiting = if asked.is_empty() {
+                        "等你处理".into()
+                    } else {
+                        asked
+                    };
+                    parser.card.choices.clear();
+                }
+                Turn::Interrupted => {
+                    parser.card.waiting.clear();
+                    parser.card.choices.clear();
+                }
+                Turn::Error => {
+                    parser.card.waiting.clear();
+                    parser.card.choices.clear();
+                    let msg = str_at(&rule.waiting);
+                    let fallback = text(
+                        record
+                            .get("error")
+                            .or_else(|| record.get("message"))
+                            .unwrap_or(&Value::Null),
+                    );
+                    let chosen = if !msg.trim().is_empty() {
+                        msg
+                    } else {
+                        fallback
+                    };
+                    if !chosen.trim().is_empty() {
+                        parser.card.error = fibo_core::content::short(&chosen, 600);
+                    } else if parser.card.error.is_empty() {
+                        parser.card.error = "回合出错".into();
+                    }
+                }
+                Turn::Running | Turn::Completed | Turn::Unknown => {}
             }
+            parser.phase(turn, &str_at(&rule.id), at, source);
         }
     }
 }

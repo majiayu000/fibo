@@ -6,8 +6,10 @@ use fibo_core::model::SharedRow;
 use fibo_platform::file_watch::flag;
 use std::collections::HashSet;
 
+mod bounded;
 mod live_events;
 mod rollout_recovery;
+use bounded::{BoundedMap, BoundedSet};
 use live_events::Live;
 
 // Building temporary lookups costs more than one or a few direct scans. The
@@ -59,11 +61,11 @@ fn session_position(
 
 #[derive(Default)]
 pub(super) struct Association {
-    pub(super) attempted: std::collections::HashSet<(String, String)>,
+    attempted: BoundedSet<(String, String)>,
     pub(super) inventory: Vec<u32>,
     /// (log, newest prompt) → screen comparisons so far. The TUI may paint the prompt a
     /// little after the log records it, so a few appends may retry; then it waits for a new prompt.
-    pub(super) screened: HashMap<(String, String), u8>,
+    screened: BoundedMap<(String, String), u8>,
 }
 impl Association {
     pub(super) fn apply_removals(
@@ -261,8 +263,7 @@ impl Association {
                 let key = crate::recognition::screen_key(&text);
                 let tries = self
                     .screened
-                    .entry((t.path.clone(), key.unwrap_or_else(|| at.to_string())))
-                    .or_default();
+                    .entry_or_default((t.path.clone(), key.unwrap_or_else(|| at.to_string())));
                 if *tries < 5 {
                     *tries += 1;
                     fresh = true;

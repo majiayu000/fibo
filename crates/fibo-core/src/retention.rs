@@ -94,6 +94,12 @@ pub fn leave_out(
     w.content.retain(|id, _| !sessions.contains(id));
     w.terminals.retain(|t| !terminals.contains(&t.id));
     w.lost_agents.retain(|id, _| !terminals.contains(id));
+    w.seen_turns.retain(|id, _| !sessions.contains(id));
+    w.agent_launch.retain(|id, _| !sessions.contains(id));
+    w.review_branches
+        .retain(|child, parent| !sessions.contains(child) && !sessions.contains(parent));
+    w.pending_tasks.retain(|id, _| !terminals.contains(id));
+    w.agent_starts.retain(|id, _| !terminals.contains(id));
     true
 }
 

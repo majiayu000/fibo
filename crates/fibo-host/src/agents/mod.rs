@@ -595,7 +595,7 @@ fn session_arg<'a>(args: &'a [String], names: &[&str], values: &[&str]) -> Optio
 }
 
 /// Cards hide sessions run in throwaway directories; a managed terminal still shows them.
-fn temporary(cwd: &str) -> bool {
+pub(crate) fn temporary(cwd: &str) -> bool {
     [
         "/tmp",
         "/private/tmp",
@@ -656,5 +656,7 @@ pub(crate) fn carried(
 
 #[cfg(test)]
 mod codex_header_tests;
+#[cfg(test)]
+mod consistency_tests;
 #[cfg(test)]
 mod program_tests;
