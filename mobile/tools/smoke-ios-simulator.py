@@ -34,7 +34,14 @@ device = sim("create", f"Fibo smoke {uuid.uuid4()}",
 result = {"runtime": runtime["version"], "bundle": bundle, "starts": []}
 try:
     sim("boot", device)
-    sim("bootstatus", device, "-b")
+    # First boot on a hosted runner can spend several minutes preparing iOS.
+    # Keep CoreSimulator's boot progress even if the wait expires before install.
+    print("simctl bootstatus", flush=True)
+    with (out / "boot-status.log").open("w") as boot_log:
+        subprocess.run(
+            ["xcrun", "simctl", "bootstatus", device, "-b"],
+            stdout=boot_log, stderr=subprocess.STDOUT, check=True, timeout=600,
+        )
     sim("install", device, str(app))
     for name in ["first-launch", "cold-restart"]:
         launched = sim("launch", device, bundle)
