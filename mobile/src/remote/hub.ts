@@ -10,7 +10,7 @@ import { forgetMachine, loadMachines, machineId, saveMachine, saveMachineRelays 
 import { forgetQuota } from '../store/quota';
 import { type CardsReply, patch, refreshWait } from './cards';
 import { HEARTBEAT_MS, Remote, RemoteError } from './client';
-import { named, UNSURE } from './named';
+import { named, UnknownWrite, UNSURE } from './named';
 import { Close, closeOutcome } from './close';
 import { type Link, relaysOf } from './link';
 import type { Outcome } from './outcome';
@@ -760,11 +760,12 @@ export function write(
     // The host's deduplication key includes this device. A new pairing cannot
     // safely replay an operation that could have taken under the previous one.
     const current = get(machine);
-    if (current?.link.device !== device) throw new RemoteError(tr(UNSURE));
+    if (current?.link.device !== device) throw new UnknownWrite(tr(UNSURE));
     const link = remotes.get(machine);
     if (current?.status !== 'online') return undefined;
     if (options.capability && link && !link.ended) {
       if (!supports(current, options.capability)) {
+        if (options.capability === 'openworktree') throw new UnknownWrite(tr(NOT_YET));
         throw new RemoteError(tr('这台电脑的 Fibo 还不支持，更新后可用'));
       }
     }

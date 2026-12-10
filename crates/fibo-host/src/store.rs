@@ -11,7 +11,7 @@ mod startup;
 #[cfg(test)]
 mod schema_tests;
 
-pub(crate) use requests::{AppliedRequest, PendingClose, StopTarget};
+pub(crate) use requests::{AppliedRequest, PendingClose, StopTarget, UNSURE as REQUEST_UNSURE};
 pub struct Store(Connection);
 const SCHEMA_VERSION: i32 = 1;
 fn db_error(error: impl std::error::Error + Send + Sync + 'static) -> io::Error {

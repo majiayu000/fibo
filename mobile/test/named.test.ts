@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { named, UNSURE } from '../src/remote/named';
+import { named, UnknownWrite, UNSURE } from '../src/remote/named';
 
 /** A connection that answers with `answer`, or ends before answering when `drops`. */
 function link(answer: (fields: any) => any, drops = false) {
@@ -81,4 +81,43 @@ test('independent writes without an outbox id still receive distinct ids', async
   await named(() => l, 'send', { text: 'one' });
   await named(() => l, 'send', { text: 'two' });
   expect(l.seen[0].request).not.toBe(l.seen[1].request);
+});
+
+test('a pending worktree open survives a phone deadline and checks the same receipt after reconnect', async () => {
+  const fields = { worktree: true, request: 'saved-worktree', space: 'fixture', images: ['/stored-picture'] };
+  const waiting = link(() => ({ pending: true }));
+  await expect(named(() => waiting, 'open', fields, 12, 2)).rejects.toBeInstanceOf(UnknownWrite);
+  expect(waiting.seen.length).toBeGreaterThan(1);
+  const first = link(() => 'unanswered', true);
+  const receipt = { terminal: 'same-worktree-terminal', tab: 'same-tab', space: 'fixture' };
+  const second = link(() => second.seen.length === 1 ? { pending: true } : receipt);
+  expect(await named(() => first.ended ? second : first, 'open', fields, 100, 2)).toEqual(receipt);
+  for (const sent of [...waiting.seen, ...first.seen, ...second.seen]) {
+    expect(sent).toEqual(fields);
+  }
+});
+
+test('an interrupted host remains uncertain, while a definitive refusal stops normally', async () => {
+  const fields = { worktree: true, request: 'recover-worktree' };
+  const crashed = link(() => ({ interrupted: true }));
+  await expect(named(() => crashed, 'open', fields, 100, 2)).rejects.toBeInstanceOf(UnknownWrite);
+  expect(crashed.seen).toHaveLength(1);
+  const denied = link(() => { throw new Error('repository is outside the selected space'); });
+  const refusal = await named(() => denied, 'open', fields, 100, 2).catch((error: Error) => error);
+  expect(refusal).not.toBeInstanceOf(UnknownWrite);
+  expect(refusal.message).toBe('repository is outside the selected space');
+  expect(denied.seen).toHaveLength(1);
+});
+
+test('an interrupted launch reports the retained worktree and preserves the supplied request', async () => {
+  const fields = { worktree: true, request: 'retained-worktree' };
+  const reason = 'Kept /repo-worktrees/fixture, but could not start the terminal';
+  const first = link(() => ({ interrupted: true, reason }));
+  const retry = link(() => ({ interrupted: true, reason }));
+  const failure = await named(() => first, 'open', fields, 100, 2).catch((error: Error) => error);
+  expect(failure).toBeInstanceOf(UnknownWrite);
+  expect(failure.message).toBe(reason);
+  await expect(named(() => retry, 'open', fields, 100, 2)).rejects.toBeInstanceOf(UnknownWrite);
+  expect(first.seen).toEqual([fields]);
+  expect(retry.seen).toEqual([fields]);
 });

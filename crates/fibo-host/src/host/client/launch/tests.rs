@@ -61,6 +61,33 @@ fn launch(root: &Path, tab: bool) -> Request {
 }
 
 #[test]
+fn a_restarted_host_does_not_replay_an_interrupted_worktree_open() {
+    let (host, root) = fixture();
+    let request = RequestId {
+        client: "open:device:fixture".into(),
+        id: "interrupted-worktree".into(),
+    };
+    {
+        let mut host = lock(&host).unwrap();
+        host.store.started(&request).unwrap();
+        host.store = Store::open(&root).unwrap().0;
+    }
+    let reply = dispatch(
+        &host,
+        Request::RemoteOpenWorktree {
+            request,
+            fingerprint: "fixture fingerprint".into(),
+            launch: None,
+            name: "fixture".into(),
+        },
+    )
+    .unwrap();
+    assert!(matches!(reply, Reply::RemoteOpenInterrupted), "{reply:?}");
+    drop(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_failed_spawn_records_only_a_standalone_start_and_replays_its_error() {
     for tab in [true, false] {
         let (host, root) = fixture();

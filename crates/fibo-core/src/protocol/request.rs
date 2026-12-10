@@ -159,6 +159,14 @@ pub enum Request {
         fingerprint: String,
         launch: Option<Box<Request>>,
     },
+    /// Starts a named phone open in a fresh worktree under an existing space's Git checkout.
+    /// A distinct request keeps older hosts from silently launching without the worktree.
+    RemoteOpenWorktree {
+        request: RequestId,
+        fingerprint: String,
+        launch: Option<Box<Request>>,
+        name: String,
+    },
     /// Starts ordinary work for a to-do beside an observed pane, in one host transaction.
     LaunchTaskSplit {
         launch: Box<Request>,

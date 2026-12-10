@@ -409,6 +409,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         request @ (Request::Launch { .. }
         | Request::LaunchTab { .. }
         | Request::RemoteOpen { .. }
+        | Request::RemoteOpenWorktree { .. }
         | Request::LaunchTaskSplit { .. }) => launch::dispatch(shared, request),
         request @ (Request::Chat { .. }
         | Request::ToolCalls { .. }

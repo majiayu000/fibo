@@ -11,17 +11,23 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { confirm, oops } from '@/actions';
 import { lang, tr } from '@/i18n';
 import { getMachine, refresh, remote, speaksV2, supports, useHub, write } from '@/remote/hub';
+import { requestId, UnknownWrite } from '@/remote/named';
 import { getDraft, resetDraft, setDraft, useDraft } from '@/store/draft';
 import { rememberSent } from '@/store/sentPictures';
 import { Composer } from '@/ui/composer';
 import { Icon } from '@/ui/icons';
-import { Label, Nav, Notice, mono } from '@/ui/kit';
+import { Label, Nav, Notice, Switch, mono } from '@/ui/kit';
 import type { Picture } from '@/ui/pictures';
 import { KeyboardSafe } from '@/ui/keyboard';
 import { SpaceField } from '@/ui/spacefield';
-import { addSpaceAsk, ignoredPick, landing, pickSpace } from '@/ui/spaces';
+import { addSpaceAsk, ignoredPick, landing, pickSpace, worktreeFolderInSpace } from '@/ui/spaces';
 import { tilde } from '@/ui/status';
 import { ago, useTheme } from '@/ui/theme';
+
+// A request whose receipt was lost can still be running on the computer.
+// Keep its exact draft and uploaded paths in memory while this app is open.
+const worktreeRequests = new Map<string, { request: string; images: string[]; at: number }>();
+const RECEIPT_LIFETIME_MS = 24 * 60 * 60 * 1000; // REQUEST_KEPT_SECS on the host.
 
 export default function NewTask() {
   const t = useTheme();
@@ -30,6 +36,7 @@ export default function NewTask() {
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const [worktreeScope, setWorktreeScope] = useState<string>();
   const lastLookup = useRef(0);
   const online = machines.filter((m) => m.status === 'online');
   const previous = machines.find((x) => x.id === draft.machine);
@@ -55,8 +62,13 @@ export default function NewTask() {
   // No directory picked: the space's own folder, as a new tab in that space opens there.
   const cwd = m ? draft.cwd || land.space?.cwd || undefined : undefined;
   const spaceId = land.space?.id;
-  const form = useMemo(() => ({ machine: selectedMachine, device, cwd: draft.cwd, space: draft.space, agent: draft.agent, resumeId }),
-    [selectedMachine, device, draft.cwd, draft.space, draft.agent, resumeId]);
+  const worktreeTarget = cwd && land.space && worktreeFolderInSpace(land.space.cwd, cwd)
+    ? JSON.stringify([selectedMachine, device, spaceId, cwd])
+    : undefined;
+  const worktree = !resumeId && worktreeScope !== undefined && worktreeScope === worktreeTarget;
+  const canWorktree = able && !resumeId && !!worktreeTarget && supports(m, 'openworktree');
+  const form = useMemo(() => ({ machine: selectedMachine, device, cwd: draft.cwd, space: draft.space, agent: draft.agent, resumeId, worktree }),
+    [selectedMachine, device, draft.cwd, draft.space, draft.agent, resumeId, worktree]);
   const voice = useMemo(() => ({ form, cwd, spaceId }), [form, cwd, spaceId]);
   const visit = useRef<{ form: typeof form } | null>(null);
   const canResume = able && !!cwd && supports(m, 'lastsession');
@@ -137,24 +149,38 @@ export default function NewTask() {
     const started = visit.current;
     if (!currentForm(started)) return false;
     const promptAtStart = getDraft().prompt;
+    const worktreeKey = worktree ? JSON.stringify([worktreeTarget, draft.agent, prompt, pictures.map((p) => p.uri)]) : undefined;
     lastLookup.current++;
     setBusy(true);
     try {
       const space = land.space?.id;
-      const images: string[] = [];
-      for (const p of canPicture ? pictures : []) {
-        images.push((await write(m.id, 'image', { data: p.base64 }, { device })).path);
+      let receipt = worktreeKey === undefined ? undefined : worktreeRequests.get(worktreeKey);
+      if (receipt && Date.now() - receipt.at >= RECEIPT_LIFETIME_MS) {
+        throw new UnknownWrite(tr('这次 worktree 的请求已超过查询期限，请先检查工作区'));
+      }
+      const images = receipt?.images ?? [];
+      if (!receipt) {
+        for (const p of canPicture ? pictures : []) {
+          images.push((await write(m.id, 'image', { data: p.base64 }, { device })).path);
+        }
+      }
+      if (worktree && !currentForm(started)) return true;
+      if (worktreeKey !== undefined && !receipt) {
+        receipt = { request: requestId(), images, at: Date.now() };
+        worktreeRequests.set(worktreeKey, receipt);
       }
       const where = { ...(space ? { space } : {}), ...(images.length ? { images } : {}) };
       const fields = draft.resume
         ? { resume: draft.resume.id, ...where, ...(prompt ? { prompt } : {}) }
-        : { cwd, agent: draft.agent, prompt, ...where };
-      const ok = await write(m.id, 'open', fields, { device });
+        : { cwd, agent: draft.agent, prompt, ...where, ...(receipt ? { worktree: true, request: receipt.request } : {}) };
+      const ok = await write(m.id, 'open', fields, { device, ...(worktree ? { capability: 'openworktree' } : {}) });
+      if (worktreeKey !== undefined) worktreeRequests.delete(worktreeKey);
       if (ok?.terminal && images.length) rememberSent(m.id, ok.terminal, draft.resume?.id ?? null, images, pictures);
       await refresh(m.id);
       if (!currentForm(started) || getDraft().prompt !== promptAtStart) return true;
       const ignored = ignoredPick(spaces, space, cwd, ok ?? {});
       resetDraft();
+      setWorktreeScope(undefined);
       if (ignored) oops(ignored);
       if (ok?.terminal) router.replace({
         pathname: '/chat',
@@ -163,6 +189,7 @@ export default function NewTask() {
       else router.back();
       return true;
     } catch (e) {
+      if (worktreeKey !== undefined && !(e instanceof UnknownWrite)) worktreeRequests.delete(worktreeKey);
       // The old composer must not restore this attempt into the newly selected form.
       if (!currentForm(started)) return true;
       oops((e as Error).message);
@@ -247,6 +274,17 @@ export default function NewTask() {
             <Icon name="right" size={14} width={2} color={t.dim} />
           </Pressable>
         </View>
+        {(canWorktree || worktree) && (
+          <View style={[s.sel, { backgroundColor: t.card, borderColor: t.line }]}>
+            <Text style={[s.selText, { color: t.text, flex: 1 }]}>{tr('在新 worktree 里打开')}</Text>
+            <Switch
+              on={worktree}
+              onChange={(on) => setWorktreeScope(on ? worktreeTarget : undefined)}
+              label={tr('在新 worktree 里打开')}
+              disabled={busy}
+            />
+          </View>
+        )}
         {!!resume && (
           <View style={[s.resume, { backgroundColor: t.card, borderColor: t.line }]}>
             <View style={{ flex: 1, gap: 2 }}>

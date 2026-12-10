@@ -12,6 +12,14 @@ export function holds(folder: string, path: string): boolean {
   return path === f || path.startsWith(`${f}/`);
 }
 
+/** Worktree eligibility also accepts native absolute Windows paths from the folder picker. */
+export function worktreeFolderInSpace(folder: string, path: string): boolean {
+  if (!/^(?:[a-z]:[\\/]|\\\\)/i.test(folder)) return holds(folder, path);
+  const normalize = (value: string) =>
+    value.replaceAll('\\', '/').replace(/^\/\/\?\/UNC\//i, '//').replace(/^\/\/\?\//, '').toLowerCase();
+  return holds(normalize(folder), normalize(path));
+}
+
 /** The space whose folder holds `cwd` most closely, as the computer picks one by itself. */
 export function spaceOf(spaces: Space[], cwd?: string): Space | undefined {
   if (!cwd) return undefined;
