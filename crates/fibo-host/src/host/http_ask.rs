@@ -18,6 +18,8 @@ pub(super) struct ScopedAsk {
     sessions: Vec<String>,
     ask: Asked,
     notification: Option<notification::Action>,
+    /// A display key after a distinct API request replaces one answered by a notification.
+    next_notification: Option<String>,
 }
 
 impl ScopedAsk {
@@ -27,7 +29,14 @@ impl ScopedAsk {
             sessions,
             ask,
             notification: None,
+            next_notification: None,
         }
+    }
+
+    fn same_instance(&self, other: &Self) -> bool {
+        self.target == other.target
+            && self.ask.id == other.ask.id
+            && self.ask.session == other.ask.session
     }
 
     fn same_request(&self, other: &Self) -> bool {
@@ -48,7 +57,7 @@ impl Host {
         })
     }
 
-    pub(super) fn http_ask(&self, terminal: &str) -> Option<&Asked> {
+    fn shown_http_ask(&self, terminal: &str) -> Option<&ScopedAsk> {
         self.screen_waits
             .get(terminal)
             .filter(|seen| seen.waiting())?;
@@ -57,8 +66,13 @@ impl Host {
         (self.approval_target(terminal).as_ref() == Some(&entry.target)
             && self
                 .approval_sessions(owner)
-                .eq(entry.sessions.iter().map(String::as_str)))
-        .then_some(&entry.ask)
+                .eq(entry.sessions.iter().map(String::as_str))
+            && !entry.answered_notification())
+        .then_some(entry)
+    }
+
+    pub(super) fn http_ask(&self, terminal: &str) -> Option<&Asked> {
+        self.shown_http_ask(terminal).map(|entry| &entry.ask)
     }
 
     pub(super) fn http_approval(&self, terminal: &str) -> Option<fibo_remote::protocol::Ask> {
@@ -99,19 +113,54 @@ impl Host {
         if self.answers_of(id).is_none() {
             return Ok(());
         }
-        if !waiting {
-            if self.http_asks.remove(id).is_some() {
-                let next = self.workspace.clone();
-                self.commit(next)?;
-            }
-            return Ok(());
+        if waiting {
+            Self::read_http_ask(shared, id, None);
+        } else if !self.http_asks.get(id).is_some_and(|entry| {
+            entry.used_notification() && self.approval_target(id).as_ref() == Some(&entry.target)
+        }) && self.http_asks.remove(id).is_some()
+        {
+            let next = self.workspace.clone();
+            self.commit(next)?;
         }
+        Ok(())
+    }
+
+    /// Some CLIs keep drawing a spinner behind successive approval dialogs. After
+    /// we answered one, reuse the already sampled busy screen to look for the next
+    /// one, but only publish it once that same CLI proves a different request ID.
+    pub(super) fn follow_notification(
+        &mut self,
+        shared: &Shared,
+        id: &str,
+        tail: &str,
+    ) -> Option<thread::JoinHandle<()>> {
+        let entry = self
+            .http_asks
+            .get(id)
+            .filter(|entry| entry.answered_notification())?;
+        if self.approval_target(id).as_ref() != Some(&entry.target) {
+            self.http_asks.remove(id);
+            return None;
+        }
+        let (_, pid, agent) = self.answers_of(id)?;
+        let pid = pid?;
+        let endpoint = entry.answered_endpoint(pid)?;
+        let seen = crate::screen_rules::explain(crate::screen_rules::rules(agent.runtime), tail);
+        seen.blocks_chat_input()
+            .then(|| Self::read_http_ask(shared, id, Some((seen, pid, endpoint))))
+    }
+
+    fn read_http_ask(
+        shared: &Shared,
+        id: &str,
+        followup: Option<(crate::screen_rules::Explained, u32, cli_http::Endpoint)>,
+    ) -> thread::JoinHandle<()> {
         let started = Instant::now();
         let (weak, id) = (Arc::downgrade(shared), id.to_owned());
         thread::spawn(move || {
             for _ in 0..PID_TRIES {
                 let Some(shared) = weak.upgrade() else { return };
-                let (target, api, pid, sessions) = {
+                let (target, api, pid, sessions, action) = {
                     let Ok(host) = lock(&shared) else { return };
                     let Some(target) = host.approval_target(&id) else {
                         return;
@@ -121,18 +170,36 @@ impl Host {
                     };
                     let sessions: Vec<_> =
                         host.approval_sessions(owner).map(str::to_owned).collect();
-                    (target, api, pid, sessions)
+                    let action = host
+                        .http_asks
+                        .get(&id)
+                        .filter(|entry| entry.notification.is_some())
+                        .cloned();
+                    (target, api, pid, sessions, action)
                 };
+                if followup
+                    .as_ref()
+                    .is_some_and(|(_, original, _)| Some(*original) != pid)
+                {
+                    return;
+                }
                 let Some(pid) = pid else {
                     drop(shared);
                     thread::sleep(Duration::from_secs(1));
                     continue;
                 };
-                let asked = cli_http::endpoint(api, pid).and_then(|at| {
-                    cli_http::pending_approval(api, &at, &sessions)
-                        .ok()
-                        .flatten()
-                });
+                let endpoint = match followup.as_ref() {
+                    Some((_, _, expected)) => cli_http::notification_endpoint(api, pid)
+                        .filter(|current| current == expected),
+                    None => cli_http::endpoint(api, pid),
+                };
+                let asked = match endpoint.map(|at| cli_http::pending_approval(api, &at, &sessions))
+                {
+                    Some(Ok(asked)) => asked,
+                    // An unreachable API has not said the offered request is gone.
+                    _ if action.is_some() => return,
+                    _ => None,
+                };
                 let Ok(mut host) = lock(&shared) else { return };
                 if host.approval_target(&id).as_ref() != Some(&target)
                     || !host.answers_of(&id).is_some_and(|(_, p, owner)| {
@@ -141,10 +208,11 @@ impl Host {
                                 .approval_sessions(owner)
                                 .eq(sessions.iter().map(String::as_str))
                     })
-                    || !host
-                        .screen_waits
-                        .get(&id)
-                        .is_some_and(|seen| seen.waiting())
+                    || (followup.is_none()
+                        && !host
+                            .screen_waits
+                            .get(&id)
+                            .is_some_and(|seen| seen.waiting()))
                     || host
                         .screen_answered
                         .get(&id)
@@ -152,39 +220,69 @@ impl Host {
                 {
                     return;
                 }
+                let previous = host.http_asks.get(&id);
+                // A read started before the notification changed cannot erase the
+                // newer pending request or the one-use handle already issued for it.
+                if previous.filter(|entry| entry.notification.is_some()) != action.as_ref() {
+                    return;
+                }
+                let previous = previous.filter(|entry| entry.target == target);
+                if followup.is_some() && !previous.is_some_and(ScopedAsk::answered_notification) {
+                    return;
+                }
                 let changed = match asked {
                     Some(ask) => {
-                        let entry = ScopedAsk::new(target, sessions, ask);
-                        if host
-                            .http_asks
-                            .get(&id)
-                            .is_some_and(|current| current.same_request(&entry))
-                        {
+                        let mut entry = ScopedAsk::new(target, sessions, ask);
+                        if previous.is_some_and(|current| {
+                            current.same_request(&entry)
+                                || (current.used_notification() && current.same_instance(&entry))
+                        }) {
                             false
                         } else {
+                            if let Some(current) = previous {
+                                entry.next_notification = if current.same_instance(&entry) {
+                                    current.next_notification.clone()
+                                } else if current.used_notification() {
+                                    Some(uuid::Uuid::new_v4().simple().to_string())
+                                } else {
+                                    None
+                                };
+                            }
                             host.http_asks.insert(id.clone(), entry);
                             true
                         }
                     }
+                    None if previous.is_some_and(ScopedAsk::used_notification) => false,
                     None => host.http_asks.remove(&id).is_some(),
                 };
                 if changed {
-                    let next = host.workspace.clone();
-                    if let Err(e) = host.commit(next) {
+                    let result = if let Some((seen, _, _)) = followup.filter(|_| {
+                        !host
+                            .screen_waits
+                            .get(&id)
+                            .is_some_and(|screen| screen.waiting())
+                    }) {
+                        host.set_screen_wait(&id, Some(seen))
+                    } else {
+                        let next = host.workspace.clone();
+                        host.commit(next)
+                    };
+                    if let Err(e) = result {
                         eprintln!("cli api: {e}");
                     }
                 }
                 return;
             }
-        });
-        Ok(())
+        })
     }
     /// What the API said, over the card's approval.
     pub(super) fn overlay_http_ask(&self, terminal: &str, c: &mut Content) {
-        if let Some(a) = self.http_ask(terminal) {
+        if let Some(entry) = self.shown_http_ask(terminal) {
+            let a = &entry.ask;
             c.approval = a.question.clone();
             c.approval_kind = a.kind.clone();
             c.approval_always = a.always.clone();
+            c.approval_notification = entry.next_notification.clone();
         }
     }
 }
@@ -302,6 +400,7 @@ mod tests {
                         always: String::new(),
                     },
                     notification: None,
+                    next_notification: None,
                 },
             );
         };

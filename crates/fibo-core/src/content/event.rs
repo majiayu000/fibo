@@ -6,22 +6,26 @@ impl Content {
     /// One start/finish per turn, one wait per dialog, one error per distinct text.
     /// Refining a waiting prompt or reading more of a final reply is not a new event.
     pub fn event_key(&self, event: Event) -> String {
-        match event {
-            Event::Waiting => format!(
+        match (event, self.approval_notification.as_deref()) {
+            (Event::Waiting, Some(occurrence)) => format!(
+                "provider-approval:{}:{}:{occurrence}",
+                self.turn_key, self.turn_started
+            ),
+            (Event::Waiting, None) => format!(
                 "{}:{}:{}:{}",
                 event.name(),
                 self.turn_key,
                 self.turn_started,
                 self.waiting_episode
             ),
-            Event::Error => format!(
+            (Event::Error, _) => format!(
                 "{}:{}:{}:{}",
                 event.name(),
                 self.turn_key,
                 self.turn_started,
                 self.error
             ),
-            Event::Started | Event::Done | Event::CommandDone | Event::CommandFailed => {
+            (Event::Started | Event::Done | Event::CommandDone | Event::CommandFailed, _) => {
                 format!("{}:{}:{}", event.name(), self.turn_key, self.turn_started)
             }
         }
@@ -47,6 +51,22 @@ mod tests {
         assert_eq!(content.event_key(Event::Waiting), key);
         content.waiting_episode += 1;
         assert_ne!(content.event_key(Event::Waiting), key);
+    }
+
+    #[test]
+    fn a_provider_approval_and_an_ordinary_question_cannot_share_a_notification() {
+        let mut content = Content {
+            turn_key: "turn-1".into(),
+            turn_started: 12,
+            waiting_episode: 1,
+            approval_notification: Some("fixture-approval".into()),
+            ..Default::default()
+        };
+        let provider = content.event_key(Event::Waiting);
+        assert_eq!(provider, "provider-approval:turn-1:12:fixture-approval");
+        content.approval_notification = None;
+        content.waiting_episode = 2;
+        assert_ne!(content.event_key(Event::Waiting), provider);
     }
 
     #[test]

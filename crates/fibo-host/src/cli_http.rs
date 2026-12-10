@@ -24,11 +24,18 @@ pub struct Asked {
 }
 
 /// Where a CLI's API is: the port its process listens on, and its credentials.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Endpoint {
     port: u16,
     /// The `Authorization` header's value. Never logged.
     auth: Option<String>,
+}
+#[cfg(test)]
+pub(crate) fn fixture_endpoint() -> Endpoint {
+    Endpoint {
+        port: 1,
+        auth: Some("fixture".into()),
+    }
 }
 /// `None` when the process opened no port.
 pub fn endpoint(api: &Answers, pid: u32) -> Option<Endpoint> {
