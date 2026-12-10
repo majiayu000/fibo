@@ -211,6 +211,49 @@ fn api_2_events_load_and_are_checked() {
 }
 
 #[test]
+fn source_schemas_require_tables_and_select_queries() {
+    let d = dir("schemas");
+    let make = |schemas: &str| {
+        format!(
+            r#"{{"api":2,"id":"sq","name":"Sq","executable":"sq","start":"sq","resume":"sq -r {{id}}",
+                "source":{{"sqlite":"~/.sq/a.db","sessions":"SELECT 1","records":"SELECT 1","schemas":{schemas}}},
+                "transcripts":{{"session":"/s","cwd":"/c"}}}}"#
+        )
+    };
+    let ok = r#"[{"tables":["session_v2"],"sessions":"SELECT 1","records":"SELECT 1"}]"#;
+    std::fs::write(d.join("sq.json"), make(ok)).unwrap();
+    let (specs, report) = load(&d, &home());
+    assert!(report[0].result.is_ok(), "{report:?}");
+    assert_eq!(
+        specs.last().unwrap().source.as_ref().unwrap().schemas.len(),
+        1
+    );
+    for (bad, why) in [
+        (
+            r#"[{"tables":[],"sessions":"SELECT 1","records":"SELECT 1"}]"#,
+            "tables 不能为空",
+        ),
+        (
+            r#"[{"tables":[" "],"sessions":"SELECT 1","records":"SELECT 1"}]"#,
+            "tables 不能为空",
+        ),
+        (
+            r#"[{"tables":["t"],"sessions":"DELETE FROM t","records":"SELECT 1"}]"#,
+            "SELECT 查询",
+        ),
+        (
+            r#"[{"tables":["t"],"sessions":"SELECT 1","records":"DROP TABLE t"}]"#,
+            "SELECT 查询",
+        ),
+    ] {
+        std::fs::write(d.join("sq.json"), make(bad)).unwrap();
+        let (_, report) = load(&d, &home());
+        let err = report[0].result.as_ref().unwrap_err();
+        assert!(err.contains(why), "{why}: {err}");
+    }
+}
+
+#[test]
 fn no_directory_means_built_ins_only() {
     let (specs, report) = load(Path::new("/nonexistent/mooring/agents"), &home());
     assert_eq!(specs.len(), builtin().len());

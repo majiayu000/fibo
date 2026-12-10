@@ -13,6 +13,8 @@
 "source 需要 api 2" = "source requires api 2"
 "source.sqlite 要写绝对路径或 ~/ 开头" = "source.sqlite must be an absolute path or start with ~/"
 "source.{name} 要写一条 SELECT 查询" = "source.{name} must be a SELECT query"
+"source.schemas 第 {n} 条的 tables 不能为空" = "source.schemas[{n}].tables cannot be empty"
+"source.schemas 第 {n} 条的 {name} 要写一条 SELECT 查询" = "source.schemas[{n}].{name} must be a SELECT query"
 "source.poll_ms 要在 200 到 60000 之间" = "source.poll_ms must be between 200 and 60000"
 "写了 source 也要写 transcripts，说明每行记录里的字段" = "When source is set, transcripts is also required to describe each row's fields"
 "用 source 时不写 transcripts.root，记录由 Fibo 自己存放" = "Omit transcripts.root when using source; Fibo stores those records itself"
