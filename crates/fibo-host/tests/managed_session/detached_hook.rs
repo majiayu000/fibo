@@ -45,6 +45,7 @@ fn a_listed_detached_claude_question_reaches_the_workspace_without_a_pane() {
         },
         terminal: None,
         cwd: "/work".into(),
+        token: None,
     };
     assert!(matches!(h.call(hook).unwrap(), Reply::Ok));
     let w = h.workspace();

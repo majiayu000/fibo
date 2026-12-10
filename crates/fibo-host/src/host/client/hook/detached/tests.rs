@@ -30,20 +30,23 @@ impl Fixture {
         let path = observed.path;
         assert_eq!(observed.cli_id, CLI_ID);
         let mut workspace = Workspace::default();
-        workspace.agent_sessions.push(AgentSession {
-            id: ROW_ID.into(),
-            runtime: Agent::Claude,
-            cli_session_id: CLI_ID.into(),
-            terminal: None,
-            current: false,
-            task: None,
-            outcome: Outcome::Open,
-            updated: now(),
-            cwd: "/work".into(),
-            transcript: path.clone(),
-            name: String::new(),
-            binding: None,
-        });
+        workspace.agent_sessions.push(
+            AgentSession {
+                id: ROW_ID.into(),
+                runtime: Agent::Claude,
+                cli_session_id: CLI_ID.into(),
+                terminal: None,
+                current: false,
+                task: None,
+                outcome: Outcome::Open,
+                updated: now(),
+                cwd: "/work".into(),
+                transcript: path.clone(),
+                name: String::new(),
+                binding: None,
+            }
+            .into(),
+        );
         workspace.background_jobs.push(BackgroundJob {
             runtime: Agent::Claude,
             cli_session_id: CLI_ID.into(),
