@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Close, closeOutcome, unreachedText, whatFailed } from '../src/remote/close';
+import { Close, LocalClose, closeOutcome, unreachedText, whatFailed } from '../src/remote/close';
 import { LinkError, parseLink } from '../src/remote/link';
 import { reachRelay } from '../src/remote/reach';
 import { CHUNK } from '../src/remote/noise';
@@ -46,6 +46,14 @@ describe('what each close means here', () => {
       expect(closeOutcome(code)).toMatchObject({ status: 'offline', retry: 'later' });
     }
     expect(closeOutcome(1006).text).toContain('1006');
+  });
+
+  test('local no-progress timeout close code stays separate from cross-platform Close table', () => {
+    expect(LocalClose.NO_PROGRESS).toBe(4408);
+    expect(Object.values(Close)).not.toContain(4408 as never);
+    const o = closeOutcome(LocalClose.NO_PROGRESS);
+    expect(o).toMatchObject({ status: 'offline', retry: 'later' });
+    expect(o.text).toContain('传输进展');
   });
 });
 

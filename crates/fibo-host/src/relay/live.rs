@@ -71,6 +71,11 @@ impl Live {
     pub(super) fn connected(&self) -> bool {
         snapshot(&self.inner).state == RemoteState::Connected
     }
+
+    #[cfg(test)]
+    pub(super) fn online_count(&self) -> usize {
+        snapshot(&self.inner).online.len()
+    }
     fn change(&self, f: impl FnOnce(&mut Now)) {
         if let Ok(mut i) = self.inner.lock() {
             f(&mut i);

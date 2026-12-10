@@ -1,5 +1,6 @@
 import { afterEach, expect, jest, test } from 'bun:test';
-import { MAX_LINE_BYTES, Remote, REQUEST_TIMEOUT_MS } from '../src/remote/client';
+import { MAX_LINE_BYTES, Remote, REQUEST_TIMEOUT_MS, TRANSCRIBE_TIMEOUT_MS } from '../src/remote/client';
+import { LocalClose } from '../src/remote/close';
 import { CHUNK, Handshake, respond, type Channel } from '../src/remote/noise';
 import { utf8 } from '../src/remote/bytes';
 
@@ -35,14 +36,14 @@ test('a slow upload continues across the original deadline while authenticated A
 
 test('a stalled upload ends only after a full interval without progress', async () => {
   const { r, send, host } = connected();
-  const pending = r.request('upload', { data: 'x'.repeat(8192) }).catch(e => e);
+  const pending = r.request('upload', { data: 'x'.repeat(8192) }).catch((e: Error) => e);
   jest.advanceTimersByTime(8_000);
   send(host.ack(1024));
   jest.advanceTimersByTime(REQUEST_TIMEOUT_MS - 1);
   expect(r.ended).toBeNull();
   jest.advanceTimersByTime(1);
   expect(r.ended?.code).toBe(4408);
-  expect((await pending).message).toContain('传输进展');
+  expect((await pending as Error).message).toContain('传输进展');
 });
 
 test('partial reply DATA keeps the request alive until its JSON line finishes', async () => {
@@ -164,4 +165,46 @@ test('an unterminated line past MAX_LINE_BYTES closes cleanly with 4400', async 
   }
   expect(r.ended?.code).toBe(4400);
   expect(await pending).toBeInstanceOf(Error);
+});
+
+test('a request with a custom timeout survives past REQUEST_TIMEOUT_MS and resolves', async () => {
+  const { r, send, host } = connected();
+  const pending = r.request<{ text: string }>('transcribe', { audio: 'AAAA' }, TRANSCRIBE_TIMEOUT_MS);
+  // Past the default 10 s timeout, well under the 60 s transcribe timeout.
+  jest.advanceTimersByTime(45_000);
+  expect(r.ended).toBeNull();
+  send(host.data(utf8('{"id":1,"ok":{"text":"你好"}}\n')));
+  expect(await pending).toEqual({ text: '你好' });
+});
+
+test('a request with a custom timeout closes with LocalClose.NO_PROGRESS once its own deadline passes', async () => {
+  const { r } = connected();
+  const pending = r.request('transcribe', { audio: 'AAAA' }, TRANSCRIBE_TIMEOUT_MS).catch((e: Error) => e);
+  jest.advanceTimersByTime(TRANSCRIBE_TIMEOUT_MS - 1);
+  expect(r.ended).toBeNull();
+  jest.advanceTimersByTime(1);
+  expect(r.ended?.code).toBe(LocalClose.NO_PROGRESS);
+  expect(await pending).toBeInstanceOf(Error);
+});
+
+test('a long-timeout transcribe request does not break concurrent normal-timeout pings', async () => {
+  const { r, send, host } = connected();
+  const speech = r.request<{ text: string }>('transcribe', { audio: 'AAAA' }, TRANSCRIBE_TIMEOUT_MS);
+  jest.advanceTimersByTime(15_000);
+  const ping = r.request('ping');
+  send(host.data(utf8('{"id":2,"ok":{}}\n')));
+  expect(await ping).toEqual({});
+  expect(r.ended).toBeNull();
+  jest.advanceTimersByTime(15_000);
+  send(host.data(utf8('{"id":1,"ok":{"text":"done"}}\n')));
+  expect(await speech).toEqual({ text: 'done' });
+});
+
+test('primitive JSON values on the wire do not crash onmessage', async () => {
+  const { r, send, host } = connected();
+  const pending = r.request('ping');
+  expect(() => send(host.data(utf8('null\n123\n"hi"\n')))).not.toThrow();
+  expect(r.ended).toBeNull();
+  send(host.data(utf8('{"id":1,"ok":{}}\n')));
+  expect(await pending).toEqual({});
 });

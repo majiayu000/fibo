@@ -33,8 +33,8 @@ function FileDetail({ machine, terminal, path }: { machine: string; terminal: st
     const r = online && can ? remote(machine) : null;
     if (!r) return;
     let live = true;
-    r.request('file', { terminal, path })
-      .then((f: Read) => live && (setRead(f), setError('')))
+    r.request<Read>('file', { terminal, path })
+      .then((f) => live && (setRead(f), setError('')))
       .catch((e) => live && setError((e as Error).message));
     return () => {
       live = false;

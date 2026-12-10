@@ -5,12 +5,14 @@
 //! once, like the window's own edits.
 use super::{named, named_id, ok_reply, text, Access};
 use crate::control;
+use fibo_core::delivery::{attempt_with_timeout, Settled};
 use fibo_core::{agent::Agent, model::*, protocol::*, status};
 use fibo_platform::shell;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 /// An Agent as cards name it (`claude`, `codex`): any CLI the registry knows.
 pub(super) fn agent_named(name: &str) -> io::Result<Agent> {
@@ -30,8 +32,25 @@ pub(super) fn open(
     client: Option<&str>,
     access: &Access,
 ) -> io::Result<Value> {
+    let worktree = match request.get("worktree") {
+        None => false,
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| io::Error::other(t!("worktree 必须是真或假")))?,
+    };
     let device = access.device.as_ref().map(|(id, _)| id.as_str());
     let legacy_id = named_id(device.or(client), request);
+    if worktree
+        && (legacy_id.is_none()
+            || request["space"].as_str().is_none_or(str::is_empty)
+            || request["agent"].as_str().is_none_or(str::is_empty)
+            || request["resume"].as_str().is_some_and(|id| !id.is_empty())
+            || request["task"].as_str().is_some_and(|id| !id.is_empty()))
+    {
+        return Err(io::Error::other(t!(
+            "请在已选空间里用 Agent 新开会话，再建 worktree"
+        )));
+    }
     let mut named = legacy_id.as_ref().map(|id| {
         // The relay knows this device's identity independently of its hello fields.
         let scope = if device.is_some() { "device" } else { "stdio" };
@@ -41,29 +60,40 @@ pub(super) fn open(
         };
         (request_id, open_fingerprint(request))
     });
+    let worktree_name = || request["prompt"].as_str().unwrap_or_default().to_owned();
     let w = match &named {
-        Some((request, fingerprint)) => match rpc(
-            socket,
-            &Request::RemoteOpen {
-                request: request.clone(),
-                fingerprint: fingerprint.clone(),
-                launch: None,
-            },
-        ) {
-            Ok(Reply::Workspace(w)) => w,
-            Ok(reply) => return opened(reply),
-            Err(error)
-                if error.to_string().starts_with(
-                    "unsupported or invalid request: unknown variant `RemoteOpen`,",
-                ) =>
-            {
-                // A newer stdio CLI may contact an older host during an upgrade. Only
-                // fall back on explicit rejection of this read-only request.
-                named = None;
-                super::todos::workspace(socket)?
+        Some((request, fingerprint)) => {
+            let lookup = if worktree {
+                Request::RemoteOpenWorktree {
+                    request: request.clone(),
+                    fingerprint: fingerprint.clone(),
+                    launch: None,
+                    name: worktree_name(),
+                }
+            } else {
+                Request::RemoteOpen {
+                    request: request.clone(),
+                    fingerprint: fingerprint.clone(),
+                    launch: None,
+                }
+            };
+            match open_rpc(socket, &lookup) {
+                Ok(Reply::Workspace(w)) => w,
+                Ok(reply) => return opened(reply),
+                Err(error)
+                    if !worktree
+                        && error.to_string().starts_with(
+                            "unsupported or invalid request: unknown variant `RemoteOpen`,",
+                        ) =>
+                {
+                    // A newer stdio CLI may contact an older host during an upgrade. Only
+                    // fall back on explicit rejection of this read-only request.
+                    named = None;
+                    super::todos::workspace(socket)?
+                }
+                Err(error) => return Err(error),
             }
-            Err(error) => return Err(error),
-        },
+        }
         None => super::todos::workspace(socket)?,
     };
     let agent = match request["agent"].as_str().filter(|a| !a.is_empty()) {
@@ -212,10 +242,16 @@ pub(super) fn open(
         own => own.to_owned(),
     };
     let cwd = asked.map_or_else(start, str::to_owned);
-    let cwd = Some(cwd)
-        .filter(|c| Path::new(c).is_dir())
-        .or_else(fibo_platform::dirs::home_str)
-        .ok_or_else(|| io::Error::other(t!("目录不存在")))?;
+    let cwd = if worktree {
+        // The host checks the requested location against the current space before changing
+        // Git. A missing directory must not turn into a worktree in the fallback folder.
+        cwd
+    } else {
+        Some(cwd)
+            .filter(|c| Path::new(c).is_dir())
+            .or_else(fibo_platform::dirs::home_str)
+            .ok_or_else(|| io::Error::other(t!("目录不存在")))?
+    };
     let colors = fibo_core::scheme::LaunchColors::for_socket(socket, &space.id);
     let launch = Request::Launch {
         id: terminal.clone(),
@@ -242,14 +278,22 @@ pub(super) fn open(
     };
     let reply = match named {
         Some((request, fingerprint)) => {
-            return opened(rpc(
-                socket,
-                &Request::RemoteOpen {
+            let launch = Box::new(launch);
+            let open = if worktree {
+                Request::RemoteOpenWorktree {
                     request,
                     fingerprint,
-                    launch: Some(Box::new(launch)),
-                },
-            )?);
+                    launch: Some(launch),
+                    name: worktree_name(),
+                }
+            } else {
+                Request::RemoteOpen {
+                    request,
+                    fingerprint,
+                    launch: Some(launch),
+                }
+            };
+            return opened(open_rpc(socket, &open)?);
         }
         None => rpc(socket, &launch)?,
     };
@@ -262,13 +306,34 @@ pub(super) fn open(
     Ok(json!({ "terminal": terminal, "tab": placed.id, "space": placed.space }))
 }
 
+fn open_rpc(socket: &Path, request: &Request) -> io::Result<Reply> {
+    if !matches!(request, Request::RemoteOpenWorktree { .. }) {
+        return rpc(socket, request);
+    }
+    // Return a pending receipt while Git keeps running in the host. The phone
+    // can check again under the same device/request id without timing out its link.
+    match attempt_with_timeout(socket, request, Duration::from_secs(2)) {
+        Settled::Unknown { .. } => Ok(Reply::RemoteOpenPending),
+        Settled::Refused(error)
+            if error.starts_with(
+                "unsupported or invalid request: unknown variant `RemoteOpenWorktree`,",
+            ) =>
+        {
+            Err(io::Error::other(t!(
+                "电脑的 Fibo 后台太旧，更新后才能开新 worktree"
+            )))
+        }
+        result => result.into_result(),
+    }
+}
+
 fn open_fingerprint(request: &Value) -> String {
     let arg = |key: &str| request[key].as_str().filter(|s| !s.is_empty());
     let prompt = request["prompt"].as_str().filter(|s| !s.trim().is_empty());
     let images = request.get("images").cloned().unwrap_or_else(|| json!([]));
     // Hash only the explicit inputs. The to-do's instructions, current working directory,
     // and stored images may have changed by the time a phone resends the request.
-    let input = json!([
+    let mut input = json!([
         arg("agent"),
         arg("task"),
         prompt,
@@ -277,6 +342,13 @@ fn open_fingerprint(request: &Value) -> String {
         arg("space"),
         images,
     ]);
+    // The ordinary open fingerprint is unchanged, including previously saved receipts.
+    if request["worktree"] == true {
+        input
+            .as_array_mut()
+            .expect("literal array")
+            .push(json!(true));
+    }
     format!("{:x}", Sha256::digest(input.to_string()))
 }
 
@@ -287,6 +359,11 @@ fn opened(reply: Reply) -> io::Result<Value> {
             tab,
             space,
         } => Ok(json!({ "terminal": terminal, "tab": tab, "space": space })),
+        Reply::RemoteOpenPending => Ok(json!({ "pending": true })),
+        Reply::RemoteOpenInterrupted => Ok(json!({ "interrupted": true })),
+        Reply::RemoteOpenRetained { reason } => {
+            Ok(json!({ "interrupted": true, "reason": reason }))
+        }
         other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
     }
 }

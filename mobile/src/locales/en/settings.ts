@@ -33,16 +33,10 @@ export const settings: Record<string, Entry> = {
     `Since ${a.month}/${a.day}: ${a.offered} of ${a.turns} ${plural(a.turns, 'turn', 'turns')} had a suggestion, used ${a.used} ${plural(a.used, 'time', 'times')}.`,
 
   // 我的
-  我的: 'Me',
-  电脑: 'Computer',
-  局域网: 'Local network',
-  中继: 'Relay',
   看全部额度: 'See all limits',
   配对新电脑: 'Pair a new computer',
-  还没有配对电脑: 'No computers paired yet',
   '{n} 台电脑离线': (a) => `${a.n} ${plural(a.n, 'computer', 'computers')} offline`,
   查看或移除: 'View or remove',
-  设置: 'Settings',
   额度明细: 'Limit details',
   通知: 'Notifications',
 
@@ -53,9 +47,6 @@ export const settings: Record<string, Entry> = {
   这台电脑: 'this computer',
   '经过中继 {relay}。只在你刚在自己电脑的 Fibo 里点了「配对新手机」时才确认；别人发来的链接不要配。':
     'Through relay {relay}. Only confirm if you just chose “Pair a new phone” in Fibo on your own computer. Never pair a link someone sent you.',
-  '正在连接…': 'Connecting…',
-  配对: 'Pair',
-  取消: 'Cancel',
   允许使用相机来扫码: 'Allow the camera to scan',
   '1. 在电脑的 Fibo 里点标题栏的手机图标': '1. In Fibo on your computer, click the phone icon in the title bar',
   '2. 选「配对新手机」，屏幕上会出现二维码': '2. Choose “Pair a new phone” and a QR code appears',
@@ -69,7 +60,6 @@ export const settings: Record<string, Entry> = {
   // Limits
   额度: 'Limits',
   '来自 {name}': 'From {name}',
-  '用了 {n}%': '{n}% used',
   '{plan} 计划': '{plan} plan',
   没有读数: 'No readings',
   断开前: 'Before disconnecting',
@@ -87,7 +77,6 @@ export const settings: Record<string, Entry> = {
   今天还没有用量: 'No usage today yet',
 
   // To-dos
-  待办: 'To-do',
   这个待办不在了: 'This to-do is gone',
   '记于 {when}': 'Noted {when}',
   你说的: 'Your words',
@@ -96,10 +85,7 @@ export const settings: Record<string, Entry> = {
   进展: 'Progress',
   '还没有 Agent 写回进展': 'No progress from an Agent yet',
   已标记完成: 'Marked done',
-  撤销: 'Undo',
   标记完成: 'Mark done',
-  接着做: 'Continue',
-  记一件待办: 'Add a to-do',
   '记在电脑的待办里，要做时点「接着做」': 'Saved to the computer’s to-dos. Tap “Continue” when it’s time.',
   '选中的电脑暂时不能记待办。等它恢复，或手动选另一台。': 'The selected computer cannot save this to-do right now. Wait for it or choose another computer.',
   '选中的空间已不可用，请重新选择。': 'The selected workspace is no longer available. Choose a workspace again.',
@@ -109,7 +95,6 @@ export const settings: Record<string, Entry> = {
   一句话写清要做什么: 'Say what needs doing in one line',
   '你说的（可不填）': 'Your words (optional)',
   '背景、要求，交给 Agent 时原样带上': 'Background and requirements, passed to the Agent as written',
-  空间: 'Space',
   '正在记…': 'Saving…',
   记下: 'Save',
 
@@ -118,10 +103,8 @@ export const settings: Record<string, Entry> = {
   返回: 'Back',
   '电脑没读出它要做什么，打开终端看一眼更稳妥。': "The computer couldn't tell what this will do. Check the terminal first to be safe.",
   '确定允许？': 'Allow this?',
-  允许: 'Allow',
   信任这个文件夹: 'Trust this folder',
   '这个终端里没有 Agent 对话': 'No Agent conversation in this terminal',
-  '稍后提醒：{why}': 'Remind later: {why}',
   刚刚: 'just now',
   '{n} 分钟前': '{n} min ago',
   '{n} 小时前': (a) => `${a.n} ${plural(a.n, 'hour', 'hours')} ago`,

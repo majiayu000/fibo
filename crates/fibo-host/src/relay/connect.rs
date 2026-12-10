@@ -11,12 +11,19 @@ use fibo_remote::{
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
+
+#[path = "route_state.rs"]
+mod route_state;
+pub(super) use route_state::taken_here;
+use route_state::{claim, dropped, query, Dropped, RouteCache};
+#[cfg(test)]
+use route_state::{Paired, Revoked};
 
 enum Ended {
     /// Another process on this machine took over; this one leaves.
@@ -39,28 +46,6 @@ pub(super) const REPLACED_WAIT: Duration = Duration::from_secs(5 * 60);
 /// How long a relay that turned this machine away waits before it is asked again: someone
 /// may fix the key or upgrade the relay without touching this computer.
 pub(super) const REJECTED_WAIT: Duration = Duration::from_secs(5 * 60);
-
-/// Which process on this machine last dialed the relay for this runtime. Written before each
-/// dial, so when the relay pushes one off (4000) it can tell a newer process here (a host
-/// restarted beside an old child, say) from a connection elsewhere: the first it leaves to,
-/// as it always did, the second it takes the code back from later.
-fn owner_file(socket: &Path) -> std::path::PathBuf {
-    socket.with_file_name("remote-relay.owner")
-}
-
-fn claim(socket: &Path) {
-    let _ = std::fs::write(owner_file(socket), std::process::id().to_string());
-}
-
-/// Whether another live process on this machine dialed after this one. A build before 11-09
-/// writes no owner: replaced by one, this process takes the code back in [`REPLACED_WAIT`]
-/// and that build, on its 4000, leaves for good.
-pub(super) fn taken_here(socket: &Path) -> bool {
-    std::fs::read_to_string(owner_file(socket))
-        .ok()
-        .and_then(|t| t.trim().parse::<u32>().ok())
-        .is_some_and(|pid| pid != std::process::id() && fibo_platform::process::exists(pid as i32))
-}
 
 /// What follows a connection that ended: give up, or how long to wait before the next one,
 /// what to say meanwhile and as what state. `wait` is the backoff after a lost connection;
@@ -113,8 +98,10 @@ pub(super) async fn stay_connected(
     live: &Live,
 ) -> io::Result<()> {
     let mut wait = Duration::from_secs(1);
+    let mut routes = RouteCache::default();
     loop {
-        let (ended, was_up) = connect(base, code, key.as_deref(), &name, socket, live).await;
+        let (ended, was_up) =
+            connect_with_cache(base, code, key.as_deref(), &name, socket, live, &mut routes).await;
         let (pause, again, state) = after(ended, was_up, &mut wait)?;
         eprintln!("fibo remote: 和中继断开：{again:?}");
         live.state(state, again);
@@ -122,7 +109,7 @@ pub(super) async fn stay_connected(
     }
 }
 
-/// One connection to the relay, until it ends; says whether it got registered.
+#[cfg(test)]
 async fn connect(
     base: &str,
     code: &Code,
@@ -131,6 +118,39 @@ async fn connect(
     socket: &Path,
     live: &Live,
 ) -> (Ended, bool) {
+    connect_with_cache(
+        base,
+        code,
+        key,
+        name,
+        socket,
+        live,
+        &mut RouteCache::default(),
+    )
+    .await
+}
+
+/// One connection to the relay, until it ends; says whether it got registered.
+async fn connect_with_cache(
+    base: &str,
+    code: &Code,
+    key: Option<&str>,
+    name: &str,
+    socket: &Path,
+    live: &Live,
+    routes_cache: &mut RouteCache,
+) -> (Ended, bool) {
+    // Load paired & revoked routes strictly before registering: on a read error reuse the last
+    // valid snapshot across reconnects instead of sending empty `routes: []` / `revoked: []`.
+    // On a cold start with no prior snapshot yet, keep relay connectivity up (commit 2a384787)
+    // with empty registration routes until both files become readable on a subsequent recheck.
+    let mut sent = match routes_cache.load_routes(socket) {
+        Ok(routes) => routes,
+        Err(e) => {
+            routes_cache.log_error(&e);
+            routes_cache.last_valid().unwrap_or_default()
+        }
+    };
     let hash = wire::token_hash(&code.token());
     // Nothing secret in the URL: proxies log it, and the hash is all it takes to register as
     // this machine (#69). The relay never read a query here; the hash goes in `Register`.
@@ -152,12 +172,6 @@ async fn connect(
         }
     };
     let (mut sink, mut stream) = ws.split();
-    let mut paired = Paired::default();
-    // Each phone reaches this machine by its own route; the list goes again on change.
-    let mut sent = paired
-        .load(socket)
-        .map(|current| relay_routes(socket, current))
-        .unwrap_or_default();
     let register = Frame::Register {
         routes: sent.0.clone(),
         revoked: sent.1.clone(),
@@ -168,8 +182,15 @@ async fn connect(
         proto: Some(wire::PROTOCOL),
         retired: devices::retired(socket),
     };
-    if let Err(e) = sink.send(Message::text(register.to_text())).await {
-        return (Ended::Lost(super::words::dial_failed(&e)), false);
+    match tokio::time::timeout(
+        Duration::from_secs(10),
+        sink.send(Message::text(register.to_text())),
+    )
+    .await
+    {
+        Ok(Ok(())) => (),
+        Ok(Err(e)) => return (Ended::Lost(super::words::dial_failed(&e)), false),
+        Err(_) => return (Ended::Lost(t!("中继没有回应注册").into()), false),
     }
     let mut refusal = None;
     let proto = loop {
@@ -251,15 +272,20 @@ async fn connect(
             // now is dropped within RECHECK, and one that never finishes its handshake
             // within HANDSHAKE_LIMIT, including proof of the channel key afterward.
             _ = recheck.tick() => {
-                let current = paired.load(socket).ok();
-                if let Some(devices) = current {
-                    let routes = relay_routes(socket, devices);
-                    if routes != sent {
-                        sent = routes;
-                        let (routes, revoked) = sent.clone();
-                        let _ = ctrl_tx.send(Message::text(Frame::Routes { routes, revoked }.to_text()));
+                let (paired_ok, next_routes) = routes_cache.refresh_status(socket);
+                match next_routes {
+                    Ok(routes) => {
+                        if routes != sent {
+                            sent = routes;
+                            let (routes, revoked) = sent.clone();
+                            let _ = ctrl_tx.send(Message::text(
+                                Frame::Routes { routes, revoked }.to_text(),
+                            ));
+                        }
                     }
+                    Err(e) => routes_cache.log_error(&e),
                 }
+                let current = paired_ok.then(|| routes_cache.paired_devices());
                 let gone: Vec<(String, Dropped)> = sessions
                     .iter()
                     .filter_map(|(id, s)| match s {
@@ -326,7 +352,7 @@ async fn connect(
             let payload = &payload[..];
             let next = match sessions.remove(&id) {
                 Some(Session::Pairing(device, _)) => {
-                    let Ok(current) = paired.load(socket) else {
+                    let Ok(current) = routes_cache.load_paired(socket) else {
                         close(&ctrl_tx, &id, close::NORMAL, "pairing state unavailable").await;
                         continue;
                     };
@@ -418,7 +444,7 @@ async fn connect(
                         None
                     }
                     Ok(opened) => {
-                        let Ok(current) = paired.load(socket) else {
+                        let Ok(current) = routes_cache.load_paired(socket) else {
                             close(&ctrl_tx, &id, close::NORMAL, "pairing state unavailable").await;
                             continue;
                         };
@@ -455,7 +481,7 @@ async fn connect(
                                     .await;
                                 continue;
                             }
-                            let _ = paired.load(socket);
+                            let _ = routes_cache.load_paired(socket);
                         }
                         let serve = match device.kind {
                             Kind::Phone => Serve::Phone(Access {
@@ -557,10 +583,12 @@ async fn connect(
                             message: "too many phones".into(),
                         }
                     } else {
-                        sessions.insert(
+                        if let Some(Session::Open { .. }) = sessions.insert(
                             id.clone(),
                             Session::Pairing(query(&path, "d"), tokio::time::Instant::now()),
-                        );
+                        ) {
+                            live.left(&id);
+                        }
                         Frame::Wopened { id }
                     };
                     let _ = ctrl_tx.send(Message::text(reply.to_text()));
@@ -673,101 +701,6 @@ enum Session {
         /// Unix milliseconds; a "disconnect now" after it drops the session.
         since: u64,
     },
-}
-
-/// Why an open session ends before the phone leaves; each has its own close code, since
-/// the phone does something different for each.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Dropped {
-    /// No longer paired: only a new pairing helps.
-    Unpaired,
-    /// "Disconnect" on the computer: still paired, may come back.
-    Kicked,
-    /// A new role: connecting again gives it.
-    RoleChanged,
-    /// Opened but never finished its handshake within HANDSHAKE_LIMIT.
-    Handshake,
-}
-
-impl Dropped {
-    fn close(self) -> (u16, &'static str) {
-        match self {
-            Dropped::Unpaired => (close::UNPAIRED, "unpaired"),
-            Dropped::Kicked => (close::KICKED, "disconnected"),
-            Dropped::RoleChanged => (close::ROLE_CHANGED, "role changed"),
-            // A plain close (the relay passes only 1000 and 3000–4999 on): a real phone
-            // that was merely slow retries later.
-            Dropped::Handshake => (1000, "handshake timeout"),
-        }
-    }
-    fn label(self) -> &'static str {
-        match self {
-            Dropped::Unpaired => t!("被取消配对"),
-            Dropped::Kicked => t!("被电脑断开"),
-            Dropped::RoleChanged => t!("改了权限，断开等它重连"),
-            Dropped::Handshake => t!("没在时限内完成握手，已断开"),
-        }
-    }
-}
-
-/// Whether a session the device opened at `since` (ms) with `role` must end now.
-fn dropped(now: &[Device], device: &str, role: Role, since: u64) -> Option<Dropped> {
-    let Some(d) = now.iter().find(|d| d.id == device) else {
-        return Some(Dropped::Unpaired);
-    };
-    if d.pairing_expired(devices::now()) {
-        Some(Dropped::Unpaired)
-    } else if d.kicked >= since {
-        Some(Dropped::Kicked)
-    } else if d.role != role {
-        Some(Dropped::RoleChanged)
-    } else {
-        None
-    }
-}
-
-/// A revocation is published only once the device table no longer contains its route.
-fn relay_routes(socket: &Path, paired: &[Device]) -> (Vec<String>, Vec<String>) {
-    let mut revoked = devices::revoked(socket);
-    if !revoked.is_empty() {
-        let paired_routes: HashSet<_> = paired.iter().filter_map(Device::route_hash).collect();
-        revoked.retain(|route| !paired_routes.contains(route));
-        let older = revoked.len().saturating_sub(wire::MAX_ROUTES);
-        revoked.drain(..older);
-    }
-    (devices::routes(paired), revoked)
-}
-
-/// The paired devices, read again only when their file changed.
-#[derive(Default)]
-struct Paired {
-    stamp: Option<(std::time::SystemTime, u64)>,
-    devices: Vec<Device>,
-}
-impl Paired {
-    fn load(&mut self, socket: &Path) -> io::Result<&[Device]> {
-        let stamp = std::fs::metadata(socket.with_file_name("remote-devices.json"))
-            .ok()
-            .and_then(|m| Some((m.modified().ok()?, m.len())));
-        if stamp.is_none() || stamp != self.stamp {
-            // A broken read cannot confirm a revocation. Keep the last successful
-            // snapshot and retry the read at the next check.
-            self.devices = devices::load_for_update(socket)?;
-            self.stamp = stamp;
-        }
-        Ok(&self.devices)
-    }
-}
-
-/// `name`'s value in a path's query, or empty.
-fn query(path: &str, name: &str) -> String {
-    path.split_once('?')
-        .map(|(_, q)| q)
-        .unwrap_or_default()
-        .split('&')
-        .find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='))
-        .unwrap_or_default()
-        .to_owned()
 }
 
 #[cfg(test)]

@@ -253,6 +253,7 @@ hooks、decorations、quota 的 command、setup/teardown 都会带上（actions 
 - `interrupt`：`{"key": "esc", "presses": 2}`，中断一轮按什么、按几次，`key` 是 `esc` 或 `ctrl-c`。不写就发 Ctrl-C；有的 CLI 收到 Ctrl-C 会直接退出，要先试。
 - `answers`：CLI 有本地 HTTP 接口时，审批从这里查和答，桌面和手机就有按钮：`pending`（GET，返回待答列表）、`id`、`subject`（按顺序取第一个有文字的指针）、`kind`、`always`、`reply`（POST，含 `{id}`）、`allow`、`allow_always`、`deny`（POST 的内容）。只连 127.0.0.1 上这个进程自己监听的端口。CLI 要带着开端口的参数启动，写进 `start` 和 `resume`；没开端口就退回只看屏幕。**本地端口没有密码时，你浏览器里的任意网页都可能请求它**，所以 CLI 支持密码就要用：`password_env` 写变量名、`username` 写用户名，并在 `start` 里给它一个每次不同的值。
 - `input_hint`：`["ask anything"]`，输入框为空时屏幕上的文字，大小写不敏感。输入框没有 `❯`、`›`、`>` 箭头的 CLI 要写，否则 `fibo run` 和待办「开始」等不到输入框、交不了任务。写了就只看它。需要插件级别 7。
+- `source.schemas`：当 CLI 升级换了 SQLite 表结构时，按顺序声明多个备选查询（每条写 `tables`、`sessions`、`records`）；轮询时命中第一条 `tables` 全部存在的，否则退回顶层 `sessions`、`records`。需要插件级别 10。
 
 ## 状态颜色
 

@@ -1,7 +1,7 @@
 // Where a new task lands: what the phone shows is what it sends, and a folder in no space
 // says where it is going instead of quietly going to the first space.
 import { describe, expect, test } from 'bun:test';
-import { addSpaceAsk, asideSpaces, chipSpace, folderName, holds, ignoredPick, landing, landingNote, pickDir, pickSpace, spaceOf, temporary } from '../src/ui/spaces';
+import { addSpaceAsk, asideSpaces, chipSpace, folderName, holds, ignoredPick, landing, landingNote, pickDir, pickSpace, spaceOf, temporary, worktreeFolderInSpace } from '../src/ui/spaces';
 
 const work = { id: 'w', name: '工作空间', cwd: '/Users/me' };
 const app = { id: 'a', name: 'mooring', cwd: '/Users/me/code/mooring' };
@@ -17,6 +17,14 @@ describe('which space holds a folder', () => {
     expect(spaceOf(spaces, '/Users/me/code/mooring/mobile/src')?.id).toBe('m');
     expect(spaceOf(spaces, '/Users/me/code/mooringx')?.id).toBe('w');
     expect(spaceOf([app], '/tmp')).toBeUndefined();
+  });
+
+  test('the worktree switch recognizes Windows child folders without changing POSIX names', () => {
+    expect(worktreeFolderInSpace('C:\\Code\\Fibo', 'c:/code/fibo/mobile')).toBe(true);
+    expect(worktreeFolderInSpace('C:\\Code\\Fibo', 'C:\\Code\\Fibo-other')).toBe(false);
+    expect(worktreeFolderInSpace('\\\\host\\share\\', '\\\\?\\UNC\\HOST\\SHARE\\repo')).toBe(true);
+    expect(worktreeFolderInSpace('/code/fibo\\archive', '/code/fibo/archive')).toBe(false);
+    expect(worktreeFolderInSpace('/code/fibo\\archive', '/code/fibo\\archive/mobile')).toBe(true);
   });
 });
 

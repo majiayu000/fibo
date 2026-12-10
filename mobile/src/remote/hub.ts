@@ -4,124 +4,23 @@
 // each close code means is in `close.ts`. Cards of a machine that is not online are what
 // it last said, not what is true now.
 import { useSyncExternalStore } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { tk, tr } from '../i18n';
+import { forgetChatDraft } from '../store/chatDraft';
 import { forgetMachine, loadMachines, machineId, saveMachine, saveMachineRelays } from '../store/machines';
+import { forgetPending } from '../store/pending';
 import { forgetQuota } from '../store/quota';
-import { type CardsReply, patch, refreshWait } from './cards';
-import { HEARTBEAT_MS, Remote, RemoteError } from './client';
-import { named, UNSURE } from './named';
+import { forgetReviewed } from '../store/reviewed';
+import { refreshWait } from './cards';
+import { HEARTBEAT_MS, Remote, RemoteError, TRANSCRIBE_TIMEOUT_MS } from './client';
 import { Close, closeOutcome } from './close';
+import { deepEqual } from './equal';
 import { type Link, relaysOf } from './link';
-import type { Outcome } from './outcome';
-import type { Space } from '../ui/spaces';
+import { named, UnknownWrite, UNSURE } from './named';
+import { type Snapshot, readSnapshot } from './snapshot';
+import type { CardShelf, HelloReply, Machine, SavedCards } from './types';
 
-export type Phase = 'working' | 'waiting' | 'idle' | 'shell';
-
-export type WaitKind = 'browser' | 'form' | 'free_input' | 'choices' | 'menu' | 'plan';
-
-/** A terminal as `list` gives it. */
-export type AgentControls = { steer: boolean; send_now: boolean; effort: boolean; suggestion?: boolean; busy_input?: 'queue' | 'steer' | null };
-
-export type Card = {
-  agent_name?: string;
-  controls?: AgentControls | null;
-  id: string;
-  space: string;
-  tab: string;
-  cwd: string;
-  phase: Phase;
-  agent?: string | null;
-  session?: string | null;
-  title?: string | null;
-  approval?: string | null;
-  waiting?: string | null;
-  wait_kind?: WaitKind | null;
-  /** The desktop's state (`Status::key`) and its word; absent from hosts before 11-03. */
-  status?: string | null;
-  status_label?: string | null;
-  /** Waiting on you or failed, counted as the desktop counts 要你处理. */
-  needs_you?: boolean;
-  /** It asks to be trusted with this folder before anything else; `status` says it waits. */
-  trust?: { question: string; folder: string } | null;
-  /** It asks whether to update itself before anything else (Codex); answer with `update`. */
-  update?: { question: string } | null;
-  /** The board column its host put it in (needs, running, review, done, stale); absent
-   *  for shells and conversations off the board. */
-  column?: string | null;
-  /** An Agent runs but no conversation is tied to it, in the user's words. */
-  note?: string | null;
-  /** The conversation's current turn, for `outcome`. */
-  turn?: string | null;
-  /** open, done, deferred or abandoned. */
-  outcome?: string | null;
-  outcome_seen?: Outcome;
-  reminder_due?: boolean;
-  /** When the conversation last changed, Unix seconds. */
-  updated?: number | null;
-  /** The branch checked out in its directory. */
-  branch?: string | null;
-  /** When the turn began, Unix seconds, while its state is running. */
-  running_since?: number | null;
-  /** While running, what its log says it does now: 「运行 cargo test」. */
-  doing?: string | null;
-  workflows?: string[];
-  /** The model that last answered, and its permission mode in words to show. */
-  model?: string | null;
-  permission?: string | null;
-  permission_full?: boolean | null;
-};
-
-/** A todo you have not closed. Hosts before 11-08 send the first four fields only, and only
- *  todos nobody started. */
-export type Todo = {
-  agent_name?: string;
-  id: string;
-  space: string;
-  title: string;
-  agent: string;
-  /** `TaskState::key` on the computer: not_started, working, settled, proven, deferred. */
-  state?: string | null;
-  /** Its words for that state, shown as they are. */
-  state_label?: string | null;
-  outcome_seen?: Outcome;
-  /** What you wrote when you noted it. */
-  said?: string;
-  acceptance?: string[];
-  /** Progress written back, oldest first. */
-  notes?: { at: number; text: string }[];
-  created?: number | null;
-  /** The open terminal of a conversation working on it. */
-  terminal?: string | null;
-};
-
-export type Machine = {
-  agentNames?: Record<string, string>;
-  id: string;
-  link: Link;
-  name: string;
-  status: 'connecting' | 'syncing' | 'online' | 'offline' | 'refused';
-  /** Why it is offline or refused, as people read it. */
-  error?: string;
-  role?: 'view' | 'answer' | 'full';
-  ops: string[];
-  cards: Card[];
-  /** Space id to name. */
-  spaces: Record<string, string>;
-  /** A space's directory to its name. */
-  spaceDirs?: Record<string, string>;
-  /** The spaces in the computer's order, the ones put aside left out: where a new task can go. */
-  spaceList?: Space[];
-  /** Spaces put aside on the computer (先不管): their conversations do not come here. */
-  quietSpaces?: Space[];
-  todos?: Todo[];
-  /** `macos` or `linux`; from hosts that speak the 11-04 contract (v2-plan.md). */
-  os?: string;
-  /** The host's app version, when it says. */
-  appVersion?: string;
-  /** Seconds since the epoch when it was last online. */
-  seen?: number;
-};
+export type * from './types';
 
 type State = { loaded: boolean; machines: Machine[] };
 
@@ -130,6 +29,12 @@ let state: State = { loaded: false, machines: [] };
 type Dial = (link: Link) => Promise<Remote>;
 let stagedDial: Dial | undefined;
 let staged: Link[] | null = null;
+let appStateSub: { remove?: () => void } | null = null;
+
+function clearAppStateListener() {
+  appStateSub?.remove?.();
+  appStateSub = null;
+}
 
 /**
  * Screenshots only (`EXPO_PUBLIC_FIXTURE=1`, see `src/fixture.ts`): these machines instead
@@ -139,6 +44,7 @@ export function stage(links: Link[], d?: Dial) {
   staged = links;
   stagedDial = d;
   // A clean hub for whoever stages it: test files share this module in one process.
+  clearAppStateListener();
   state = { ...state, loaded: false, machines: [] };
   remotes.clear();
   beats.clear();
@@ -184,11 +90,16 @@ function stopRetry(id: string) {
 function set(id: string, patch: Partial<Machine>) {
   const current = get(id);
   if (!current) return;
-  const changed = Object.fromEntries(Object.entries(patch).filter(([key, value]) => {
-    const before = current[key as keyof Machine];
-    return !Object.is(before, value) && JSON.stringify(before) !== JSON.stringify(value);
-  }));
-  if (!Object.keys(changed).length) return;
+  let changed: Partial<Machine> | null = null;
+  for (const key of Object.keys(patch) as (keyof Machine)[]) {
+    const value = patch[key];
+    const before = current[key];
+    if (!deepEqual(before, value)) {
+      changed ??= {};
+      (changed as Record<string, unknown>)[key] = value;
+    }
+  }
+  if (!changed) return;
   state = {
     ...state,
     machines: state.machines.map((m) => (m.id === id ? { ...m, ...changed } : m)),
@@ -198,10 +109,6 @@ function set(id: string, patch: Partial<Machine>) {
 
 const get = (id: string) => state.machines.find((m) => m.id === id);
 
-/** What a computer last listed, kept on this phone: at a cold start with the computer away
- *  its rows show as 「断开前：…」 instead of an empty home screen. */
-export type SavedCards = Pick<Machine, 'cards' | 'spaces' | 'spaceDirs' | 'seen'> & { device: string; snapshotAt?: number };
-export type CardShelf = { read: (id: string) => SavedCards | null; write: (id: string, saved: SavedCards) => void; drop: (id: string) => void };
 let shelf: CardShelf | null = null;
 /** The last confirmed snapshot per machine, outside the state that redraws the screens. */
 const shelved = new Map<string, SavedCards>();
@@ -231,49 +138,8 @@ export function lastSnapshotAt(id: string): number | undefined {
   return typeof at === 'number' && Number.isFinite(at) && at > 0 ? at : undefined;
 }
 
-/** What `spaces` says, as a machine keeps it; only when the reply says it. */
-function listed(list: { spaces?: any[]; quiet?: any[] | null; todos?: Todo[]; machine?: { name?: string; agent_names?: Record<string, string> } }, name: string): Partial<Machine> {
-  return {
-    ...(list.spaces && {
-      spaces: Object.fromEntries(list.spaces.map((s: any) => [s.id, s.name])),
-      spaceDirs: Object.fromEntries(list.spaces.filter((s: any) => s.cwd).map((s: any) => [s.cwd, s.name])),
-      spaceList: list.spaces.map((s: any) => ({ id: String(s.id), name: String(s.name ?? ''), cwd: String(s.cwd ?? '') })),
-    }),
-    ...(Array.isArray(list.quiet) && { quietSpaces: list.quiet.map((s: any) => ({ id: String(s.id), name: String(s.name ?? ''), cwd: String(s.cwd ?? '') })) }),
-    ...(list.todos && { todos: list.todos }),
-    name: list.machine?.name || name,
-    ...(list.machine && { agentNames: list.machine.agent_names ?? {} }),
-  };
-}
-
 /** The `rev` each connection last gave, what its next `cards` is relative to. */
 const revs = new WeakMap<Remote, number>();
-
-type Snapshot = { fields: Partial<Machine>; rev?: number };
-
-/** Reads and validates without publishing: every candidate may do this before it wins. */
-async function readSnapshot(
-  r: Remote,
-  ops: string[],
-  name: string,
-  previous?: { rev: number; cards: Card[] },
-): Promise<Snapshot | null> {
-  if (!ops.includes('cards')) {
-    const list = await r.request('list');
-    if (!Array.isArray(list.terminals)) throw new Error('invalid list response');
-    return { fields: { cards: list.terminals, ...listed({ ...list, spaces: list.spaces ?? [], todos: list.todos ?? [] }, name) } };
-  }
-  const reply: CardsReply<Card> & Parameters<typeof listed>[0] = await r.request('cards', previous ? { since: previous.rev } : {});
-  if (!Number.isSafeInteger(reply.rev) || reply.rev < 1 || (!previous && !Array.isArray(reply.order))) {
-    throw new Error('invalid cards response');
-  }
-  const cards = patch(previous?.cards ?? [], reply);
-  if (!cards) {
-    if (!previous) throw new Error('invalid full cards response');
-    return null;
-  }
-  return { rev: reply.rev, fields: { cards, ...listed(reply, name) } };
-}
 
 function publishSnapshot(id: string, r: Remote, read: Snapshot, hello?: Partial<Machine>) {
   if (read.rev !== undefined) revs.set(r, read.rev);
@@ -285,7 +151,7 @@ async function load(id: string, r: Remote) {
   const m = get(id);
   const rev = revs.get(r);
   const previous = m && rev !== undefined ? { rev, cards: m.cards } : undefined;
-  const read = await readSnapshot(r, m?.ops ?? [], m?.name ?? '', previous);
+  const read = await readSnapshot(r, m?.ops ?? [], m?.name ?? '', previous, m);
   if (remotes.get(id) !== r) return;
   if (!read) {
     // It named a card this phone does not have: out of step, so the whole list.
@@ -320,9 +186,9 @@ function refresh(id: string): Promise<void> {
   return flight.done;
 }
 
-async function greet(r: Remote, device: string) {
+async function greet(r: Remote, device: string): Promise<HelloReply> {
   // The device id names this phone for the request ids its writes carry.
-  const hello = await r.request('hello', { version: 2, client: device });
+  const hello = await r.request<HelloReply>('hello', { version: 2, client: device });
   if (hello.version !== 2) throw new Error(tr('手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本'));
   return hello;
 }
@@ -334,8 +200,8 @@ function refusalText(e: unknown): string {
 }
 
 async function prepareConnection(m: Pick<Machine, 'id' | 'link' | 'name'>, r: Remote) {
-  let hello;
-  let events;
+  let hello: HelloReply;
+  let events: ReturnType<typeof follow>;
   try {
     hello = await greet(r, m.link.device);
     events = follow(m.id, r);
@@ -354,7 +220,7 @@ async function prepareConnection(m: Pick<Machine, 'id' | 'link' | 'name'>, r: Re
 
 type Connection = {
   remote: Remote;
-  hello?: Awaited<ReturnType<typeof greet>>;
+  hello?: HelloReply;
   initial?: Awaited<ReturnType<typeof prepareConnection>>;
 };
 
@@ -475,7 +341,7 @@ function learnRelays(id: string, r: Remote, relays: unknown, migration: unknown)
   // The active old route may still be the only way to reconnect during this move.
   const dialable = typeof migration === 'string' && !routes.includes(r.relay) ? [...routes, r.relay] : routes;
   const alts = dialable.filter((route) => route !== m.link.relay);
-  const changed = JSON.stringify(alts) !== JSON.stringify(m.link.alts ?? []);
+  const changed = !deepEqual(alts, m.link.alts ?? []);
   // Even an equal list must repair a late save started by the previous connection.
   const link = { ...m.link, alts };
   const confirm = relayConfirmation(id, r, link, routes, migration);
@@ -562,6 +428,19 @@ function follow(id: string, r: Remote) {
   let last = 0;
   let changed = false;
   let stopped = false;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  r.onEnded(() => {
+    if (retryTimer !== undefined) {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+    }
+    if (refreshTimer !== undefined) {
+      clearTimeout(refreshTimer);
+      refreshTimer = undefined;
+    }
+    queued = false;
+  });
   const receive = (end: boolean) => {
     if (remotes.get(id) !== r) {
       if (end) stopped = true;
@@ -570,22 +449,26 @@ function follow(id: string, r: Remote) {
     }
     if (end) {
       if (r.ended) return;
-      setTimeout(() => {
-        if (!r.ended && remotes.get(id) === r) follow(id, r).opened.catch(() => r.close());
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined;
+        if (!r.ended && remotes.get(id) === r) subscribe().catch(() => r.close());
       }, 1000);
       return;
     }
     if (queued) return;
     queued = true;
-    setTimeout(() => {
+    refreshTimer = setTimeout(() => {
+      refreshTimer = undefined;
       queued = false;
       last = Date.now();
       if (remotes.get(id) === r) refresh(id);
     }, refreshWait(Date.now(), last));
   };
-  const opened = r.stream('events', {}, (m) => receive(m.type === 'end'));
+  // The socket outlives individual events streams, so they share its timers and cleanup.
+  const subscribe = () => r.stream('events', {}, (m) => receive(m.type === 'end'));
   return {
-    opened,
+    opened: subscribe(),
     flush() {
       if (stopped) receive(true);
       if (changed) receive(false);
@@ -635,7 +518,8 @@ export async function start() {
   };
   listeners.forEach((l) => l());
   state.machines.forEach((m) => connect(m.id));
-  AppState.addEventListener('change', (s) => {
+  clearAppStateListener();
+  appStateSub = AppState.addEventListener('change', (s) => {
     if (s !== 'active') return;
     // Back from the background: anything that dropped meanwhile tries again now.
     for (const m of state.machines) {
@@ -696,19 +580,35 @@ export async function forget(id: string) {
   cancelPairAttempt(id);
   // Keep the live machine usable until removing its saved identity succeeds.
   await forgetMachine(id);
+  const previous = get(id);
   const old = remotes.get(id);
   remotes.delete(id);
   old?.close();
   cancelDial(id);
   stopRetry(id);
   const quota = forgetQuota(id);
+  const reviewed = forgetReviewed(id);
+  const terminals = previous?.cards.map((c) => c.id);
+  const device = previous?.link.device;
+  const fileCaches = Platform.OS === 'web'
+    ? Promise.resolve()
+    : Promise.all([
+        import('../store/chatCache')
+          .then(({ forgetChatCache }) => forgetChatCache(id, device, terminals))
+          .catch(() => undefined),
+        import('../store/sentPictures')
+          .then(({ forgetSentPictures }) => forgetSentPictures(id))
+          .catch(() => undefined),
+      ]).then(() => undefined);
+  forgetChatDraft(id);
+  forgetPending(id);
   shelf?.drop(id);
   shelved.delete(id);
   beats.delete(id);
   beatListeners.forEach((l) => l());
   state = { ...state, machines: state.machines.filter((m) => m.id !== id) };
   listeners.forEach((l) => l());
-  await quota;
+  await Promise.all([quota, reviewed, fileCaches]);
 }
 
 export function reconnect(id: string) {
@@ -748,23 +648,49 @@ export function useHub(): State {
   );
 }
 
+/**
+ * Sends a voice recording directly to the computer for whisper transcription with an extended
+ * timeout (`TRANSCRIBE_TIMEOUT_MS`). Does not go through `write()`/`named()`, so slow local
+ * inference neither triggers a 10 s `4408` disconnect nor replays duplicate whisper runs on
+ * reconnect.
+ */
+export async function transcribe(
+  machine: string,
+  audio: string,
+  language: string,
+  device?: string,
+): Promise<string> {
+  const current = get(machine);
+  if (!current || (device !== undefined && current.link.device !== device) || current.status !== 'online') {
+    throw new RemoteError(tr('电脑没连上'));
+  }
+  if (!supports(current, 'transcribe')) {
+    throw new RemoteError(tr(NOT_YET));
+  }
+  const r = remotes.get(machine);
+  if (!r || r.ended) throw new RemoteError(tr('连接已断开'));
+  const reply = await r.request<{ text?: unknown }>('transcribe', { audio, lang: language }, TRANSCRIBE_TIMEOUT_MS);
+  return String(reply?.text ?? '');
+}
+
 /** A write named by a request id, sent again under it after a reconnect (`named.ts`). */
-export function write(
+export function write<T = unknown>(
   machine: string,
   op: string,
   fields: Record<string, unknown>,
   options: { device?: string; capability?: string } = {},
-) {
+): Promise<T> {
   const device = options.device ?? get(machine)?.link.device;
-  return named(() => {
+  return named<T>(() => {
     // The host's deduplication key includes this device. A new pairing cannot
     // safely replay an operation that could have taken under the previous one.
     const current = get(machine);
-    if (current?.link.device !== device) throw new RemoteError(tr(UNSURE));
+    if (current?.link.device !== device) throw new UnknownWrite(tr(UNSURE));
     const link = remotes.get(machine);
     if (current?.status !== 'online') return undefined;
     if (options.capability && link && !link.ended) {
       if (!supports(current, options.capability)) {
+        if (options.capability === 'openworktree') throw new UnknownWrite(tr(NOT_YET));
         throw new RemoteError(tr('这台电脑的 Fibo 还不支持，更新后可用'));
       }
     }

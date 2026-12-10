@@ -444,7 +444,7 @@ fn pty_fds(pid: u32) -> usize {
         .filter(|f| f.contains("ptmx") || f.contains("/dev/ttys") || f.contains("/dev/pts/"))
         .count()
 }
-fn close_in_tab(h: &Host, terminal: &str) {
+pub(super) fn close_in_tab(h: &Host, terminal: &str) {
     let tab = format!("tab-{terminal}");
     h.call(Request::Edit {
         request: None,

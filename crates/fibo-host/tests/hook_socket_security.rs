@@ -139,6 +139,7 @@ fn hook_socket_refuses_non_hook_requests_and_enforces_terminal_tokens_across_tak
             id: "t1".into(),
             takeover: true,
             watch: false,
+            clipboard: false,
         },
         Request::SendText {
             session: None,

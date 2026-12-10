@@ -197,7 +197,11 @@ pub fn serve(
                     _ => guard::check_quiet(&socket, op, &request, &access)
                         .and_then(|()| unary(&socket, &request, client.as_deref(), &access)),
                 };
-                if devices::acts(op) {
+                let reading_open = op == "open"
+                    && result.as_ref().is_ok_and(|reply| {
+                        reply["pending"] == true || reply["interrupted"] == true
+                    });
+                if devices::acts(op) && !reading_open {
                     access.record(op, &request, &result);
                     if result.is_ok() {
                         access.tell(Activity::Acted {
@@ -690,6 +694,7 @@ fn watch(st: &mut Stream, terminal: &str, socket: &Path, take: bool) -> io::Resu
             id: terminal.to_owned(),
             takeover: take,
             watch: !take,
+            clipboard: false,
         },
     )?;
     let (mut cols, mut rows) = match receive::<Reply>(&mut s)? {

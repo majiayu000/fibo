@@ -1,0 +1,193 @@
+// Shared types for the remote protocol (`crates/fibo-remote/src/{protocol,cards,subagent}.rs`)
+// and the hub's view of each paired computer.
+import type { Link } from './link';
+import type { Outcome } from './outcome';
+import type { Space } from '../ui/spaces';
+
+export type Phase = 'working' | 'waiting' | 'idle' | 'shell';
+
+export type WaitKind = 'browser' | 'form' | 'free_input' | 'choices' | 'menu' | 'plan';
+
+/** A terminal as `list` gives it. */
+export type AgentControls = {
+  steer: boolean;
+  send_now: boolean;
+  effort: boolean;
+  suggestion?: boolean;
+  busy_input?: 'queue' | 'steer' | null;
+};
+
+export type WorkflowStep = {
+  key: string;
+  phase: string;
+  agent: Subagent;
+};
+
+export type Workflow = {
+  run?: string;
+  phase: string;
+  phases: string[];
+  steps: WorkflowStep[];
+  detailed: boolean;
+  journal: boolean;
+  total: number;
+};
+
+/** A subagent a session started, carried on a card from hosts since 11-18. */
+export type Subagent = {
+  id?: string;
+  name: string;
+  started: number;
+  ended?: number | null;
+  foreground?: boolean;
+  stopped?: boolean;
+  workflow?: Workflow | null;
+};
+
+export type Card = {
+  agent_name?: string;
+  controls?: AgentControls | null;
+  id: string;
+  space: string;
+  tab: string;
+  cwd: string;
+  phase: Phase;
+  agent?: string | null;
+  session?: string | null;
+  title?: string | null;
+  approval?: string | null;
+  waiting?: string | null;
+  wait_kind?: WaitKind | null;
+  /** The desktop's state (`Status::key`) and its word; absent from hosts before 11-03. */
+  status?: string | null;
+  status_label?: string | null;
+  /** Waiting on you or failed, counted as the desktop counts 要你处理. */
+  needs_you?: boolean;
+  /** It asks to be trusted with this folder before anything else; `status` says it waits. */
+  trust?: { question: string; folder: string } | null;
+  /** It asks whether to update itself before anything else (Codex); answer with `update`. */
+  update?: { question: string } | null;
+  /** The board column its host put it in (needs, running, review, done, stale); absent
+   *  for shells and conversations off the board. */
+  column?: string | null;
+  /** An Agent runs but no conversation is tied to it, in the user's words. */
+  note?: string | null;
+  /** The conversation's current turn, for `outcome`. */
+  turn?: string | null;
+  /** open, done, deferred or abandoned. */
+  outcome?: string | null;
+  outcome_seen?: Outcome;
+  /** The host's version of that particular decision, echoed back on `outcome`. */
+  outcome_version?: string | null;
+  reminder_due?: boolean;
+  /** When the conversation last changed, Unix seconds. */
+  updated?: number | null;
+  /** The branch checked out in its directory. */
+  branch?: string | null;
+  /** When the turn began, Unix seconds, while its state is running. */
+  running_since?: number | null;
+  /** While running, what its log says it does now: 「运行 cargo test」. */
+  doing?: string | null;
+  workflows?: string[];
+  /** The model that last answered, and its permission mode in words to show. */
+  model?: string | null;
+  permission?: string | null;
+  permission_full?: boolean | null;
+  /** The subagents this conversation started; absent from hosts before 11-18. */
+  subagents?: Subagent[];
+};
+
+/** A todo you have not closed. Hosts before 11-08 send the first four fields only, and only
+ *  todos nobody started. */
+export type Todo = {
+  agent_name?: string;
+  id: string;
+  space: string;
+  title: string;
+  agent: string;
+  /** `TaskState::key` on the computer: not_started, working, settled, proven, deferred. */
+  state?: string | null;
+  /** Its words for that state, shown as they are. */
+  state_label?: string | null;
+  outcome_seen?: Outcome;
+  /** The host's version of that particular decision, echoed back on `todooutcome`. */
+  outcome_version?: string | null;
+  /** What you wrote when you noted it. */
+  said?: string;
+  acceptance?: string[];
+  /** Progress written back, oldest first. */
+  notes?: { at: number; text: string }[];
+  created?: number | null;
+  /** The open terminal of a conversation working on it. */
+  terminal?: string | null;
+};
+
+/** A space entry as `list` / `cards` sends it over the wire. */
+export type ListedSpace = {
+  id: string;
+  name?: string | null;
+  cwd?: string | null;
+};
+
+export type ListPayload = {
+  spaces?: ListedSpace[];
+  quiet?: ListedSpace[] | null;
+  todos?: Todo[];
+  machine?: { name?: string; agent_names?: Record<string, string> };
+};
+
+export type ListReply = ListPayload & {
+  terminals: Card[];
+};
+
+export type HelloReply = {
+  version: number;
+  role?: 'view' | 'answer' | 'full';
+  ops?: string[];
+  machine?: { id?: string; name?: string; agent_names?: Record<string, string> };
+  os?: string | null;
+  app_version?: string | null;
+  relays?: string[];
+  relay_migration?: string | null;
+};
+
+export type Machine = {
+  agentNames?: Record<string, string>;
+  id: string;
+  link: Link;
+  name: string;
+  status: 'connecting' | 'syncing' | 'online' | 'offline' | 'refused';
+  /** Why it is offline or refused, as people read it. */
+  error?: string;
+  role?: 'view' | 'answer' | 'full';
+  ops: string[];
+  cards: Card[];
+  /** Space id to name. */
+  spaces: Record<string, string>;
+  /** A space's directory to its name. */
+  spaceDirs?: Record<string, string>;
+  /** The spaces in the computer's order, the ones put aside left out: where a new task can go. */
+  spaceList?: Space[];
+  /** Spaces put aside on the computer (先不管): their conversations do not come here. */
+  quietSpaces?: Space[];
+  todos?: Todo[];
+  /** `macos` or `linux`; from hosts that speak the 11-04 contract (v2-plan.md). */
+  os?: string;
+  /** The host's app version, when it says. */
+  appVersion?: string;
+  /** Seconds since the epoch when it was last online. */
+  seen?: number;
+};
+
+/** What a computer last listed, kept on this phone: at a cold start with the computer away
+ *  its rows show as 「断开前：…」 instead of an empty home screen. */
+export type SavedCards = Pick<Machine, 'cards' | 'spaces' | 'spaceDirs' | 'seen'> & {
+  device: string;
+  snapshotAt?: number;
+};
+
+export type CardShelf = {
+  read: (id: string) => SavedCards | null;
+  write: (id: string, saved: SavedCards) => void;
+  drop: (id: string) => void;
+};

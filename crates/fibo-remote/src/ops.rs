@@ -7,7 +7,8 @@
 //! at hand; `toolslast` says `toolcalls` takes `last`; `agentcontrol` says stop, sendnow and
 //! mode requests carry the displayed session and turn. `approvalscope` says `answer` checks
 //! the displayed session and turn. `openimages` says `open` takes `images`, pictures for the
-//! new Agent's first message. `file` reads a Markdown or plain-text file in a terminal's
+//! new Agent's first message. `openworktree` says a named `open` can start in a new Git
+//! worktree. `file` reads a Markdown or plain-text file in a terminal's
 //! folder, for a chat's file link. `transcribe` turns a phone's recording into text on the
 //! computer; listed only where it can.
 use serde::{Deserialize, Serialize};
@@ -61,6 +62,7 @@ pub const OPS: &[&str] = &[
     "agentcontrol",
     "toolslast",
     "openimages",
+    "openworktree",
     "file",
     "transcribe",
 ];
@@ -74,6 +76,7 @@ pub const CAPABILITIES: &[&str] = &[
     "agentcontrol",
     "toolslast",
     "openimages",
+    "openworktree",
 ];
 
 /// Returns true when `name` is a feature-detection capability flag rather than an RPC op.
@@ -258,6 +261,10 @@ pub enum Op {
         /// the reply names that terminal with `existing` and nothing opens.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resume: Option<String>,
+        /// Starts a new conversation in its own worktree in the selected space.
+        /// A pending response is checked again with the same request id.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        worktree: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },

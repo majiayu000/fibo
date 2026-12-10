@@ -196,3 +196,85 @@ async fn protocol_downgrade_clears_stale_v3_routes() {
         "stale v3 route must not reach a downgraded proto-2 connection"
     );
 }
+
+#[tokio::test]
+async fn replaced_agent_trailing_routes_cannot_overwrite_replacement() {
+    let base = relay(Config::default()).await;
+    let host = "host-race-token-0123456789abcd";
+    let old_route = "old-route-race-0123456789abcde";
+    let new_route = "new-route-race-0123456789abcde";
+
+    let mut old = register_v3(&base, host, &[old_route], &[], &[]).await;
+    let mut replacement = register_v3(&base, host, &[new_route], &[], &[]).await;
+
+    // Even if the superseded agent had a `Frame::Routes` already in flight attempting to
+    // re-install `old_route` and revoke `new_route`, it must be ignored.
+    let _ = old
+        .send(Message::text(
+            Frame::Routes {
+                routes: vec![wire::token_hash(old_route)],
+                revoked: vec![wire::token_hash(new_route)],
+            }
+            .to_text(),
+        ))
+        .await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let _p = phone_status(&base, new_route).await.unwrap();
+    assert!(matches!(
+        next_frame(&mut replacement).await,
+        Frame::Wopen { .. }
+    ));
+    assert_eq!(
+        phone_status(&base, old_route).await.unwrap_err(),
+        502,
+        "replaced agent's stale Frame::Routes must not restore old routes"
+    );
+}
+
+#[tokio::test]
+async fn single_agent_route_spam_cannot_evict_sleeping_machines_lease() {
+    let base = relay(Config::default()).await;
+    let victim = "victim-host-token-0123456789ab";
+    let attacker = "attack-host-token-0123456789ab";
+    let victim_route = "victim-phone-route-0123456789a";
+
+    let v = register_v3(&base, victim, &[victim_route], &[], &[]).await;
+    drop(v);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut a = register_v3(&base, attacker, &[], &[], &[]).await;
+    for batch in 0..8 {
+        let routes: Vec<String> = (0..wire::MAX_ROUTES)
+            .map(|i| format!("{:064x}", 0x1000 + batch * wire::MAX_ROUTES + i))
+            .collect();
+        a.send(Message::text(
+            Frame::Routes {
+                routes,
+                revoked: vec![],
+            }
+            .to_text(),
+        ))
+        .await
+        .unwrap();
+    }
+    a.send(Message::text(
+        Frame::Routes {
+            routes: vec![],
+            revoked: vec![wire::token_hash(victim_route)],
+        }
+        .to_text(),
+    ))
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        phone_status(&base, victim_route).await.unwrap_err(),
+        502,
+        "attacker spamming routes must not evict sleeping victim's lease or revoke it"
+    );
+
+    let mut v2 = register_v3(&base, victim, &[victim_route], &[], &[]).await;
+    let _p = phone_status(&base, victim_route).await.unwrap();
+    assert!(matches!(next_frame(&mut v2).await, Frame::Wopen { .. }));
+}

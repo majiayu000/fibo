@@ -1,7 +1,7 @@
 // Finding a conversation: words in its title, space or directory, and the spaces to narrow to,
 // the same filter the home screen has. 稍后提醒 and 已处理 are found too.
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { tr } from '@/i18n';
 import { type Card, type Machine, useHub } from '@/remote/hub';
@@ -21,9 +21,9 @@ export default function Search() {
   const { machines } = useHub();
   const [query, setQuery] = useState('');
   const [space, setSpace] = useState<string | null>(null);
-  const a = arrange(machines, []);
-  const { chips, filter } = shelve(a, space);
-  const found = searchCards(a, query, filter);
+  const a = useMemo(() => arrange(machines, []), [machines]);
+  const { chips, filter } = useMemo(() => shelve(a, space), [a, space]);
+  const found = useMemo(() => searchCards(a, query, filter), [a, query, filter]);
   const asked = query.trim().length > 0 || filter !== null;
   const named = namesComputer(machines);
   return (
