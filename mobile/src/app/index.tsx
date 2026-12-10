@@ -4,7 +4,7 @@
 // wrote while a computer was away waits under 「未发送」. Chips under the title show one space
 // alone; spaces put aside on the computer are named at the foot, each can be taken back.
 import { router } from 'expo-router';
-import { type ComponentRef, type ReactElement, useEffect, useRef, useState } from 'react';
+import { type ComponentRef, type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { BlurTargetView } from 'expo-blur';
 import { approve, deny, oops, settle } from '@/actions';
@@ -57,13 +57,29 @@ function ApprovalRow({ m, c, t, place, named }: Item & { t: Theme; place: string
   const settled = useSettled(JSON.stringify([...approvalScope(c), ask.subject, ask.note, ask.detail, place, buttons]));
   // Until the list shows the answer, the row is what it was: no second answer for what comes next.
   const [busy, setBusy] = useState(false);
+  const mounted = useRef(true);
+  const busyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+      clearTimeout(busyTimer.current);
+    },
+    [],
+  );
   const off = busy || !settled.ready;
   const answer = (f: () => Promise<unknown>) => {
     if (busy || !settled.passes()) return;
     setBusy(true);
     f().then(
-      (sent) => setTimeout(() => setBusy(false), sent === false ? 0 : ANSWER_SHOWS_MS),
+      (sent) => {
+        if (!mounted.current) return;
+        clearTimeout(busyTimer.current);
+        busyTimer.current = setTimeout(() => {
+          if (mounted.current) setBusy(false);
+        }, sent === false ? 0 : ANSWER_SHOWS_MS);
+      },
       (e) => {
+        if (!mounted.current) return;
         setBusy(false);
         oops((e as Error).message);
       },
@@ -167,10 +183,21 @@ export default function Inbox() {
   const [showDone, setShowDone] = useState(false);
   // Nothing moves under a finger or a scroll: what changed shows when it lifts or settles.
   const hold = useHold();
-  const shown = useRef<Arranged | null>(null);
-  if (!shown.current || !hold.held()) shown.current = arrange(machines, shown.current?.pins ?? []);
+  const held = hold.held();
+  const [shownState, setShownState] = useState<{ machines: Machine[]; arranged: Arranged }>(() => ({
+    machines,
+    arranged: arrange(machines, []),
+  }));
+  useEffect(() => {
+    if (!held && shownState.machines !== machines) {
+      setShownState((prev) =>
+        prev.machines === machines ? prev : { machines, arranged: arrange(machines, prev.arranged.pins) },
+      );
+    }
+  }, [held, machines, shownState.machines]);
+  const shown = shownState.arranged;
   const view = useInboxView();
-  const shelf = shelve(shown.current, view.space);
+  const shelf = useMemo(() => shelve(shown, view.space), [shown, view.space]);
   const { pinned, ahead, review, running, behind, cached, later, done } = shelf;
   const named = namesComputer(machines);
   const line = connectionLine(machines);
@@ -184,15 +211,26 @@ export default function Inbox() {
   const blurTarget = useRef<ComponentRef<typeof View> | null>(null);
   const [undo, setUndo] = useState<{ text: string; back: () => void } | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(undoTimer.current), []);
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+      clearTimeout(undoTimer.current);
+    },
+    [],
+  );
   const onSettle: Settler = (m, c, outcome) => {
     const next = outcome === 'done' ? 'Completed' : SNOOZE;
     settle(m.id, c, next).then((receipt) => {
-      if (!receipt) return;
+      if (!receipt || !mounted.current) return;
       clearTimeout(undoTimer.current);
       setUndo({ text: tr(UNDO_WORDS[outcome]), back: () => run(settle(m.id, { ...c, outcome_seen: receipt.after, outcome_version: receipt.version }, receipt.before)) });
-      undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
-    }, (e) => oops((e as Error).message));
+      undoTimer.current = setTimeout(() => {
+        if (mounted.current) setUndo(null);
+      }, UNDO_MS);
+    }, (e) => {
+      if (mounted.current) oops((e as Error).message);
+    });
   };
   const where = (id: string, terminal: string) => {
     const m = machines.find((x) => x.id === id);

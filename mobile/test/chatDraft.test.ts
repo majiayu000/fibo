@@ -1,5 +1,16 @@
 import { expect, test } from 'bun:test';
-import { type ChatDraftTarget, adoptChatDraft, chatDraft, keepChatDraft, sendDraft, takeSavedDraft } from '../src/store/chatDraft';
+import {
+  type ChatDraftTarget,
+  MAX_CHAT_DRAFTS,
+  MAX_DRAFT_PICTURE_BYTES,
+  MAX_SAVED_DRAFTS,
+  adoptChatDraft,
+  chatDraft,
+  forgetChatDraft,
+  keepChatDraft,
+  sendDraft,
+  takeSavedDraft,
+} from '../src/store/chatDraft';
 
 const target = (terminal: string, session: string | null, device = 'pair-a', machine = 'mac'): ChatDraftTarget =>
   ({ machine, device, terminal, session });
@@ -164,4 +175,67 @@ test('first recognition adopts a loose draft only for the same device', () => {
   expect(chatDraft(loose)).toBe(original);
   adoptChatDraft(known);
   expect(chatDraft(known)).toBe(original);
+});
+
+test('draft store evicts least-recently-updated entries past MAX_CHAT_DRAFTS', () => {
+  const machine = 'lru-count-mac';
+  for (let i = 0; i < MAX_CHAT_DRAFTS + 5; i++) {
+    keepChatDraft(target(`t-${i}`, `s-${i}`, 'pair-a', machine), () => ({ text: `msg-${i}`, pictures: [] }));
+  }
+  // Earliest 5 drafts were evicted; the newest MAX_CHAT_DRAFTS stay.
+  expect(chatDraft(target('t-0', 's-0', 'pair-a', machine)).text).toBe('');
+  expect(chatDraft(target('t-4', 's-4', 'pair-a', machine)).text).toBe('');
+  expect(chatDraft(target('t-5', 's-5', 'pair-a', machine)).text).toBe('msg-5');
+  expect(chatDraft(target(`t-${MAX_CHAT_DRAFTS + 4}`, `s-${MAX_CHAT_DRAFTS + 4}`, 'pair-a', machine)).text).toBe(`msg-${MAX_CHAT_DRAFTS + 4}`);
+  forgetChatDraft(machine);
+});
+
+test('draft store evicts oldest image-heavy drafts when base64 budget is exceeded', () => {
+  const machine = 'lru-img-mac';
+  const big = 'A'.repeat(Math.floor(MAX_DRAFT_PICTURE_BYTES * 0.45));
+  const t1 = target('img-1', 's1', 'pair-a', machine);
+  const t2 = target('img-2', 's2', 'pair-a', machine);
+  const t3 = target('img-3', 's3', 'pair-a', machine);
+  keepChatDraft(t1, () => ({ text: 'first', pictures: [{ uri: 'file:///1.jpg', base64: big }] }));
+  keepChatDraft(t2, () => ({ text: 'second', pictures: [{ uri: 'file:///2.jpg', base64: big }] }));
+  keepChatDraft(t3, () => ({ text: 'third', pictures: [{ uri: 'file:///3.jpg', base64: big }] }));
+  // t1 + t2 + t3 > budget, so oldest t1 is evicted while t2 and t3 fit.
+  expect(chatDraft(t1).text).toBe('');
+  expect(chatDraft(t2).text).toBe('second');
+  expect(chatDraft(t3).text).toBe('third');
+  forgetChatDraft(machine);
+});
+
+test('saved failed-send queue is bounded to MAX_SAVED_DRAFTS per conversation', async () => {
+  const machine = 'saved-cap-mac';
+  const chat = target('cap-term', 'cap-sess', 'pair-a', machine);
+  const update = (edit: Parameters<typeof keepChatDraft>[1]) => keepChatDraft(chat, edit);
+  for (let i = 0; i < MAX_SAVED_DRAFTS + 3; i++) {
+    const attempt = { text: `fail-${i}`, pictures: [] };
+    const reply = Promise.withResolvers<boolean>();
+    const p = sendDraft(update, attempt, () => reply.promise);
+    update((c) => ({ ...c, text: 'typing next' }));
+    reply.resolve(false);
+    await p;
+  }
+  const saved = chatDraft(chat).saved ?? [];
+  expect(saved).toHaveLength(MAX_SAVED_DRAFTS);
+  expect(saved.map((d) => d.text)).toEqual(
+    Array.from({ length: MAX_SAVED_DRAFTS }, (_, i) => `fail-${i + 3}`),
+  );
+  forgetChatDraft(machine);
+});
+
+test('forgetChatDraft clears only the targeted machine', () => {
+  const a1 = target('t1', 's1', 'pair-a', 'forget-a');
+  const a2 = target('t2', null, 'pair-a', 'forget-a');
+  const b1 = target('t1', 's1', 'pair-a', 'forget-b');
+  keepChatDraft(a1, () => ({ text: 'gone 1', pictures: [] }));
+  keepChatDraft(a2, () => ({ text: 'gone 2', pictures: [] }));
+  keepChatDraft(b1, () => ({ text: 'stay', pictures: [] }));
+  forgetChatDraft('forget-a');
+  expect(chatDraft(a1).text).toBe('');
+  expect(chatDraft(a2).text).toBe('');
+  expect(chatDraft(b1).text).toBe('stay');
+  forgetChatDraft('forget-b');
 });

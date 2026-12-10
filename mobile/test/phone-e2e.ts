@@ -13,13 +13,18 @@ const link = parseLink(linkText);
 const remote = await Remote.connect(link);
 out.connect_ms = Math.round(performance.now() - t0);
 // The device id names this phone for its writes' request ids, as the hub does.
-const hello = await remote.request('hello', { version: 2, client: link.device });
+const hello = await remote.request<{ role?: string; ops?: string[] }>('hello', { version: 2, client: link.device });
 out.role = hello.role;
 out.ops = hello.ops;
 const events: string[] = [];
-await remote.stream('events', {}, (m) => m.type === 'event' && events.push(m.event?.event));
-const list = await remote.request('list');
-out.card = list.terminals.find((t: any) => t.id === terminal);
+await remote.stream('events', {}, (m) => {
+  if (m.type === 'event') {
+    const ev = (m.event as { event?: string } | undefined)?.event;
+    if (ev) events.push(ev);
+  }
+});
+const list = await remote.request<{ terminals: { id: string }[] }>('list');
+out.card = list.terminals.find((t) => t.id === terminal);
 let page: any;
 for (let i = 0; i < 100; i++) {
   page = await remote.request('chat', { terminal, limit: 50 });

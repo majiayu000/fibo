@@ -4,7 +4,7 @@ import { expect, test } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
-import { EN } from '../src/locales/en';
+import { EN, EN_TABLES } from '../src/locales/en';
 
 const ROOT = join(import.meta.dir, '../src');
 const CJK = /[㐀-鿿　-〿＀-￯]/;
@@ -52,6 +52,10 @@ for (const file of files(ROOT)) {
 
 const show = (xs: Found[]) => xs.map((x) => `${x.file}:${x.line}  ${x.text}`).join('\n');
 
+const coreStatus = readFileSync(join(import.meta.dir, '../../crates/fibo-core/src/status.rs'), 'utf8');
+const hostLabels = [...coreStatus.matchAll(/pub fn label\(self\)[^{]*\{([\s\S]*?)\n {4}\}/g)]
+  .flatMap((m) => [...m[1].matchAll(/t!\("([^"#]+)"\)/g)].map((x) => x[1]));
+
 test('Chinese the phone shows goes through tr()', () => {
   expect(show(bare)).toBe('');
 });
@@ -60,6 +64,23 @@ test('tr() keys are plain literals, with {name} for what varies', () => {
 });
 test('every key has English', () => {
   expect(show(keys.filter((k) => !(k.text in EN)))).toBe('');
+});
+test('no unused English keys', () => {
+  const used = new Set([...keys.map((k) => k.text), ...hostLabels]);
+  const unused = Object.keys(EN).filter((k) => !used.has(k));
+  expect(unused).toEqual([]);
+});
+test('no duplicate keys across locale tables', () => {
+  const seen = new Map<string, string>();
+  const duplicates: string[] = [];
+  for (const [table, entries] of Object.entries(EN_TABLES)) {
+    for (const key of Object.keys(entries)) {
+      const prev = seen.get(key);
+      if (prev) duplicates.push(`"${key}" in both ${prev} and ${table}`);
+      else seen.set(key, table);
+    }
+  }
+  expect(duplicates).toEqual([]);
 });
 
 test('the setting switches the words, and a missing key falls back to the Chinese', async () => {
@@ -86,14 +107,11 @@ test('a quota window named mid-line starts lower-case in English, unchanged in C
 
 test('every state word the computer can send has English on the phone', async () => {
   // Core spells them (`Status::label`, the todo states' `label`); the phone only says them.
-  const core = readFileSync(join(import.meta.dir, '../../crates/fibo-core/src/status.rs'), 'utf8');
-  const labels = [...core.matchAll(/pub fn label\(self\)[^{]*\{([\s\S]*?)\n {4}\}/g)]
-    .flatMap((m) => [...m[1].matchAll(/t!\("([^"#]+)"\)/g)].map((x) => x[1]));
-  expect(labels).toContain('在跑');
-  expect(labels).toContain('已完成');
+  expect(hostLabels).toContain('在跑');
+  expect(hostLabels).toContain('已完成');
   const { hostWords, setLanguage } = await import('../src/i18n');
   setLanguage('en');
-  const missing = labels.filter((w) => hostWords(w) === w);
+  const missing = hostLabels.filter((w) => hostWords(w) === w);
   setLanguage('auto');
   expect(missing).toEqual([]);
 });
