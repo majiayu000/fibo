@@ -311,8 +311,13 @@ impl SettingsView {
                     d.child(self.route_picker(index, spec, cx))
                 })
                 .child(remove);
+            // Both ways and their round trips, where the way is chosen; the dot as beside
+            // the name in the sidebar.
+            let (tone, ways) = super::super::latency::both_ways(spec);
+            let dot = tone.map_or_else(|| T::color(T::secondary()), Tone::dot);
+            let under = [status_dot(dot, ways), label(note)];
             rows.push(
-                self.row(rows.is_empty(), &spec.host, &note, control)
+                self.row_under(rows.is_empty(), &spec.host, under, control)
                     .into_any_element(),
             );
         }

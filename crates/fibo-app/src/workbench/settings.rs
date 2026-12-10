@@ -609,6 +609,17 @@ impl SettingsView {
     }
     /// A titled row inside a card; every row after the first gets a hairline above.
     fn row(&self, first: bool, title: &str, note: &str, control: impl IntoElement) -> gpui::Div {
+        let under = (!note.is_empty()).then(|| label(note.to_owned()));
+        self.row_under(first, title, under, control)
+    }
+    /// [`Self::row`] with what goes under the title given as elements (a colored dot).
+    fn row_under(
+        &self,
+        first: bool,
+        title: &str,
+        under: impl IntoIterator<Item = impl IntoElement>,
+        control: impl IntoElement,
+    ) -> gpui::Div {
         div()
             .min_h(px(T::TASK_ROW + T::S6))
             .px(px(T::S16))
@@ -633,7 +644,7 @@ impl SettingsView {
                             .text_color(T::color(T::primary()))
                             .child(title.to_owned()),
                     )
-                    .when(!note.is_empty(), |d| d.child(label(note.to_owned()))),
+                    .children(under),
             )
             .child(div().flex_shrink_0().child(control))
     }

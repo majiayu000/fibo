@@ -22,6 +22,8 @@ MOORING_FIXTURE_QUOTA_PIN at prepare pins the given Agent key for StatusQuota.
 MOORING_FIXTURE_CONTEXT=1 at prepare states how full each session's context window is.
 MOORING_LANG=en (or zh) at capture renders the window in that language; Settings-<Page> pages
 (Settings-General, Settings-Look, …) open the settings window.
+MOORING_FIXTURE_MACHINES=1 at prepare lists two other computers that never connect, for
+Settings-Phones.
 MOORING_SETTINGS_QUERY at capture types into the settings search, for a card below the fold.
 MOORING_FIXTURE_EMPTY=1 at prepare makes one space with no sessions, for Main or EmptyTab.
 MOORING_FIXTURE_EXITED_TERMINAL=1 at prepare keeps an exited shell's tab across a host
@@ -122,6 +124,9 @@ if sys.argv[1] == 'prepare':
         config = home / '.config/fibo'
         config.mkdir(parents=True)
         (config / 'quota-pin').write_text(pin + '\n')
+    if os.environ.get('MOORING_FIXTURE_MACHINES'):  # 其他电脑 that never connect, for Settings-Phones
+        config = home / '.config/fibo'; config.mkdir(parents=True, exist_ok=True)
+        (config / 'machines.json').write_text('[{"host": "agentos.invalid", "auto": true}, {"host": "mini.invalid"}]')
     exited_terminal = os.environ.get('MOORING_FIXTURE_EXITED_TERMINAL')
     if os.environ.get('MOORING_FIXTURE_EMPTY') or exited_terminal:
         project = root / 'projects/Resize regression'; project.mkdir(parents=True)
