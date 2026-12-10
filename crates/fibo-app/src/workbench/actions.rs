@@ -21,7 +21,7 @@ impl Workbench {
                     .terminals
                     .iter()
                     .find(|t| t.id == terminal)
-                    .map(|t| t.cwd.clone())
+                    .map(|t| self.workspace.terminal_cwd(t))
             })
             .unwrap_or_default();
         let task = session

@@ -39,8 +39,6 @@ pub(super) struct Hosts {
 
 /// How long a machine that could not be reached waits before it is tried again.
 const RETRY: std::time::Duration = std::time::Duration::from_secs(15);
-/// How often a machine's round trip is timed.
-const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn socket_of(root: &std::path::Path) -> std::path::PathBuf {
     root.join("workbench.sock")
@@ -161,6 +159,7 @@ impl Workbench {
             .collect();
         for removed in old {
             let host = removed.view.lock().unwrap().spec.host.clone();
+            drop(removed);
             let (close_peek, close_menu) = super::machines::retire_remote_targets(
                 self.peek
                     .as_ref()
@@ -279,7 +278,7 @@ impl Workbench {
                         .detach();
                         this.name_machine(&host, &root);
                         this.feed_machine(&host, &view, cx);
-                        this.time_machine(host.clone(), socket_of(&root), cx);
+                        this.time_machine(host.clone(), socket_of(&root), window, cx);
                         this.hosts.views.push((host.clone(), view.clone()));
                         if let Some((_, go)) = wanted {
                             view.update(cx, |w, _| w.hosts.go = go);
@@ -334,15 +333,33 @@ impl Workbench {
                 cx.notify();
             }
         });
-        // A peek floats over the main area here too, as over this machine's.
+        let strips = self.hosted_strips(&view, cx);
+        // A peek and outer toasts/strips float over the main area here too, as over this machine's.
         let peek = (self.peek.as_ref()).map(|peek| self.peek_view(peek, cx));
+        let toast = self.toast_view(cx);
         let main = div()
             .flex_1()
             .min_w_0()
             .h_full()
             .relative()
             .child(view)
-            .children(peek);
+            .when(!strips.is_empty(), |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(T::TOP))
+                        .left_0()
+                        .right_0()
+                        .bg(T::color(T::popover()))
+                        .border_b(px(T::BORDER_WIDTH))
+                        .border_color(T::color(T::border()))
+                        .flex()
+                        .flex_col()
+                        .children(strips),
+                )
+            })
+            .children(peek)
+            .children(toast);
         let row = div()
             .flex_1()
             .min_h_0()
@@ -429,51 +446,6 @@ impl Workbench {
             },
             agent_names,
         });
-    }
-    /// The round trip shown beside its name, timed every `PING_EVERY` on its own link while
-    /// this window lasts; gone while that link is down.
-    fn time_machine(&mut self, host: String, socket: std::path::PathBuf, cx: &mut Context<Self>) {
-        let owner = self.machine_of(&host).unwrap().view.clone();
-        cx.spawn(async move |this, cx| {
-            let current = |workbench: &Workbench| {
-                workbench
-                    .machine_of(&host)
-                    .is_some_and(|m| Arc::ptr_eq(&m.view, &owner))
-            };
-            let mut kept = None;
-            let mut last_route = None;
-            loop {
-                if !this.update(cx, |this, _| current(this)).unwrap_or(false) {
-                    return;
-                }
-                let socket = socket.clone();
-                let (rtt, link) = cx
-                    .background_spawn(async move {
-                        crate::attach::round_trip(&socket, kept, std::time::Duration::from_secs(10))
-                    })
-                    .await;
-                kept = link;
-                if !this
-                    .update(cx, |this, cx| {
-                        // The blocking probe may have finished after settings retired its route.
-                        if !current(this) {
-                            return false;
-                        }
-                        let route = crate::attach::route(&host);
-                        if crate::machines::set_latency(&host, rtt) || route != last_route {
-                            cx.notify();
-                        }
-                        last_route = route;
-                        true
-                    })
-                    .unwrap_or(false)
-                {
-                    return;
-                }
-                cx.background_executor().timer(PING_EVERY).await;
-            }
-        })
-        .detach();
     }
     /// The workbench of machine `host` in machines.json, once reached; drawn or not.
     pub(super) fn machine_view_by_host(&self, host: &str) -> Option<Entity<Workbench>> {
@@ -773,10 +745,6 @@ impl Workbench {
     pub fn visual_beside(&self) -> Option<f32> {
         self.hosts.beside
     }
-}
-
-#[cfg(feature = "visual-test")]
-impl Workbench {
     /// Puts `view` in as machine `host`'s workbench, or takes it out with None.
     pub(super) fn visual_set_host_view(&mut self, host: &str, view: Option<Entity<Workbench>>) {
         self.hosts.views.retain(|(h, _)| h != host);

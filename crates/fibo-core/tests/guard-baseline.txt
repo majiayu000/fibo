@@ -1,10 +1,4 @@
 field background	crates/fibo-app/src/model/session_state.rs	1
-field background	crates/fibo-app/src/terminal/pane_overlays.rs	3
-field background	crates/fibo-app/src/terminal/pane_render.rs	3
-field background	crates/fibo-app/src/terminal/screen_capture.rs	1
-field background	crates/fibo-app/src/terminal/screen_extras.rs	1
-field background	crates/fibo-app/src/terminal/screen_paint.rs	2
-field background	crates/fibo-app/src/ui/theme.rs	1
 field background	crates/fibo-app/src/workbench/sidebar_list/session_row.rs	1
 field background	crates/fibo-host/src/host/report_back.rs	1
 field background	crates/fibo-host/src/host/shell_watch.rs	4
@@ -36,7 +30,6 @@ field solid-surface	crates/fibo-app/src/workbench/task_detail/evidence.rs	1
 field tab-title	crates/fibo-app/src/workbench/diagnostics.rs	1
 field tab-title	crates/fibo-app/src/workbench/tabs.rs	2
 field turn	crates/fibo-app/src/workbench/board/remote.rs	1
-field turn	crates/fibo-host/examples/claim_scan.rs	1
 field turn	crates/fibo-host/src/control/explain.rs	2
 field turn	crates/fibo-host/src/host/client.rs	1
 field turn	crates/fibo-host/src/host/found_shells.rs	3
@@ -49,13 +42,7 @@ field turn	mobile/src/app/chat.tsx	1
 field turn	mobile/src/remote/outcome.ts	1
 field turn	mobile/src/remote/useAsk.ts	2
 field turn	mobile/src/ui/busy.ts	1
-field turn_started	crates/fibo-app/src/workbench/board/card.rs	1
 field turn_started	crates/fibo-app/src/workbench/sessions/here_card.rs	1
-field turn_started	crates/fibo-app/src/workbench/sidebar_flat.rs	1
-field turn_started	crates/fibo-app/src/workbench/sidebar_list/dense_row.rs	1
-field turn_started	crates/fibo-app/src/workbench/sidebar_machines/shared_row.rs	1
-field turn_started	crates/fibo-app/src/workbench/sidebar_recent.rs	1
-field turn_started	crates/fibo-app/src/workbench/sidebar_wasm.rs	2
 field turn_started	crates/fibo-host/src/host/snapshot.rs	1
 in-front	crates/fibo-app/src/workbench/sidebar_list/list_scroll.rs	1
 in-front	crates/fibo-app/src/workbench/sidebar_machines.rs	2
@@ -74,7 +61,6 @@ keycap	crates/fibo-app/src/workbench/settings/terminal_page.rs	2
 keycap	crates/fibo-core/src/market.rs	1
 keycap	crates/fibo-core/src/plugin.rs	1
 word 做完了	crates/fibo-app/src/model/session_state.rs	1
-word 做完了	crates/fibo-app/src/remote_board_evidence.rs	2
 word 做完了	crates/fibo-app/src/workbench/board_drawer.rs	1
 word 做完了	crates/fibo-app/src/workbench/layout/turn_bar.rs	1
 word 做完了	crates/fibo-app/src/workbench/task_detail.rs	1
@@ -122,7 +108,6 @@ word 等你验收	crates/fibo-app/src/workbench/task_detail.rs	1
 word 等你验收	mobile/src/app/settings.tsx	2
 word 等后台	crates/fibo-app/src/model/session_state.rs	1
 word 等后台	crates/fibo-core/src/content.rs	5
-word 要你处理	crates/fibo-app/src/remote_board_evidence.rs	2
 word 要你处理	crates/fibo-host/src/agents/codex_items.rs	1
 word 需要你	crates/fibo-app/src/workbench/settings.rs	1
 word 需要你	crates/fibo-host/src/agents/codex_items.rs	1

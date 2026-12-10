@@ -62,14 +62,42 @@ fn owner(path: &str) -> bool {
 fn module(path: &str, m: &str) -> bool {
     path.ends_with(&format!("{m}.rs")) || path.contains(&format!("{m}/"))
 }
-/// Tests and screenshot fixtures build raw states on purpose.
+/// Tests, examples and screenshot fixtures build raw states on purpose.
 fn fixture(path: &str) -> bool {
     path.contains("/tests/")
         || path.ends_with("tests.rs")
+        || path.contains("_evidence")
+        || path.contains("/examples/")
         || module(path, "crates/fibo-app/src/harness")
         || module(path, "crates/fibo-app/src/workbench/visual")
         || path.contains("/test/")
         || path.ends_with("mobile/src/fixture.ts")
+}
+
+/// Counts matches of raw field rule `key` in `rel`, filtering known non-session syntax:
+/// - `turn_started`: excludes method calls `self.turn_started(s)` (only raw field reads match).
+/// - `background`: excludes terminal screen and UI theme background colors (`terminal/`, `ui/`,
+///   and `screen.background` / `theme.background`).
+fn field_hits(key: &str, r: &Regex, rel: &str, body: &str) -> usize {
+    if key == "background"
+        && (rel.starts_with("crates/fibo-app/src/terminal/")
+            || rel.starts_with("crates/fibo-app/src/ui/"))
+    {
+        return 0;
+    }
+    r.find_iter(body)
+        .filter(|m| match key {
+            "turn_started" => !body[m.end()..].trim_start().starts_with('('),
+            "background" => {
+                let before = body[..m.start()].trim_end();
+                let ident_start = before
+                    .rfind(|c: char| !c.is_alphanumeric() && c != '_')
+                    .map_or(0, |i| i + 1);
+                !matches!(&before[ident_start..], "screen" | "theme")
+            }
+            _ => true,
+        })
+        .count()
 }
 
 fn files(root: &Path, dir: &str, out: &mut Vec<PathBuf>) {
@@ -129,6 +157,69 @@ fn out_of_line_test_modules_do_not_hide_product_code() {
     assert_eq!(code(helper), helper);
 }
 
+#[test]
+fn field_filters_skip_false_positives_without_missing_real_reads() {
+    let ts = Regex::new(r"\.turn_started\b").unwrap();
+    let rel = "crates/fibo-app/src/workbench/sidebar_flat.rs";
+    assert_eq!(
+        field_hits("turn_started", &ts, rel, "self.turn_started(s)"),
+        0
+    );
+    assert_eq!(
+        field_hits("turn_started", &ts, rel, "w.turn_started (s)"),
+        0
+    );
+    assert_eq!(
+        field_hits("turn_started", &ts, rel, "card.turn_started > 0"),
+        1
+    );
+    assert_eq!(
+        field_hits("turn_started", &ts, rel, "foo(c.turn_started)"),
+        1
+    );
+
+    let bg = Regex::new(r"\.background\b").unwrap();
+    assert_eq!(
+        field_hits(
+            "background",
+            &bg,
+            "crates/fibo-app/src/terminal/pane_render.rs",
+            "sc.background"
+        ),
+        0
+    );
+    assert_eq!(
+        field_hits(
+            "background",
+            &bg,
+            "crates/fibo-app/src/ui/theme.rs",
+            "base.background"
+        ),
+        0
+    );
+    assert_eq!(
+        field_hits(
+            "background",
+            &bg,
+            "crates/fibo-app/src/workbench/sidebar_list/session_row.rs",
+            "c.background?.describe()"
+        ),
+        1
+    );
+    assert_eq!(
+        field_hits(
+            "background",
+            &bg,
+            "crates/fibo-app/src/workbench/sidebar_list/session_row.rs",
+            "pane.screen.background"
+        ),
+        0
+    );
+    assert!(fixture("crates/fibo-app/src/remote_board_evidence.rs"));
+    assert!(fixture("crates/fibo-host/examples/claim_scan.rs"));
+    assert!(!fixture("crates/fibo-app/src/workbench/machines.rs"));
+}
+
 fn count(root: &Path) -> BTreeMap<String, usize> {
     let mut paths = vec![];
     for dir in ["crates", "mobile/src"] {
@@ -176,7 +267,7 @@ fn count(root: &Path) -> BTreeMap<String, usize> {
         let body = lines.join("\n");
         if !owner(&rel) {
             for (k, r) in &fields {
-                let n = r.find_iter(&body).count();
+                let n = field_hits(k, r, &rel, &body);
                 if n > 0 {
                     out.insert(format!("field {k}\t{rel}"), n);
                 }
