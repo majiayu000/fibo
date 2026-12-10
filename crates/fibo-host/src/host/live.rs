@@ -3,6 +3,8 @@
 use super::*;
 use fibo_platform::local;
 
+mod clipboard;
+pub(super) use clipboard::asked as clipboard_asked;
 mod stop;
 pub(super) use stop::{
     dispatch_close, mark_ended_close, prepare_close, resume_closed_terminal, stop_terminal, Closing,
@@ -505,6 +507,7 @@ impl Drop for Attachment {
             live.subscribers.remove(&self.connection);
             live.reconcile_owner();
         }
+        clipboard::ended(self.connection);
     }
 }
 pub(super) fn attach(
@@ -646,6 +649,8 @@ pub(super) fn attach(
                         // The program may wait for us to read its output before reading this.
                         let input = live.input.clone();
                         drop(live);
+                        // A pointer report too: a drag is how a program's selection is copied.
+                        clipboard::touched(&terminal, connection);
                         if lossy {
                             input.write_pointer(bytes)?;
                         } else {

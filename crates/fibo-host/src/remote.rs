@@ -694,6 +694,7 @@ fn watch(st: &mut Stream, terminal: &str, socket: &Path, take: bool) -> io::Resu
             id: terminal.to_owned(),
             takeover: take,
             watch: !take,
+            clipboard: false,
         },
     )?;
     let (mut cols, mut rows) = match receive::<Reply>(&mut s)? {
