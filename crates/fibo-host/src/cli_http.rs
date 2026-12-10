@@ -256,7 +256,12 @@ mod tests {
         });
         let asked = read(&api(), &value).unwrap();
         assert_eq!(asked.notice_path.as_deref(), Some("src/main.rs"));
-        let body = r#"{"worktree":"/repo","directory":"/repo/src"}"#;
+        let worktree = if std::path::MAIN_SEPARATOR == '\\' {
+            std::path::Path::new(r"C:\repo")
+        } else {
+            std::path::Path::new("/repo")
+        };
+        let body = json!({"worktree": worktree, "directory": worktree.join("src")}).to_string();
         let reply = Box::leak(
             format!(
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
@@ -270,8 +275,10 @@ mod tests {
             auth: Some("Basic fixture".into()),
         };
         assert_eq!(
-            notice_target(&at, &asked).as_deref(),
-            Some("/repo/src/main.rs")
+            notice_target(&at, &asked)
+                .as_deref()
+                .map(std::path::Path::new),
+            Some(worktree.join("src/main.rs").as_path())
         );
         let received = received.join().unwrap();
         assert!(received.starts_with("GET /path HTTP/1.1"));
