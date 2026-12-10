@@ -6,6 +6,10 @@ impl SettingsView {
     /// Every way to install or update starts here: fetch it, read what it does, and ask
     /// when that runs commands (or an update adds to what runs). Nothing changes until then.
     pub(super) fn install_offer(&mut self, offer: Offer, cx: &mut Context<Self>) {
+        // A window attached to another machine installs there.
+        if self.install_there(offer.clone(), false, cx) {
+            return;
+        }
         let id = offer.entry.id.clone();
         self.market.confirm = None;
         self.market.working = Some(id);
@@ -25,7 +29,7 @@ impl SettingsView {
                     this.market.working = None;
                     // The question is asked where its answer can be read in full.
                     let id = p.id.clone();
-                    this.market.confirm = Some(p);
+                    this.market.confirm = Some(machine::Confirm::Here(p));
                     this.open_item(id, cx);
                 }
                 Ok(p) => this.commit_install(p, name, version, cx),
@@ -71,16 +75,11 @@ impl SettingsView {
         cx: &Context<Self>,
     ) -> Option<(String, gpui::Div)> {
         let waiting = self.market.confirm.as_ref()?;
-        if waiting.id != offer.entry.id {
+        if waiting.id() != offer.entry.id {
             return None;
         }
         let e = &offer.entry;
-        let lines = waiting.lines().join(t!("；"));
-        let note = if waiting.added.is_empty() {
-            t!("装上后它会：{lines}。确认吗？", lines)
-        } else {
-            t!("{lines}。确认吗？", lines)
-        };
+        let note = waiting.note();
         let (name, version) = (e.name.clone(), e.version.clone());
         let controls = div()
             .flex()
@@ -98,10 +97,16 @@ impl SettingsView {
             .child(
                 secondary(format!("plugin-confirm-{}", e.id), t!("确认安装")).on_click(
                     cx.listener(move |this, _, _, cx| {
-                        if this.market.working.is_none()
-                            && let Some(p) = this.market.confirm.take()
-                        {
-                            this.commit_install(p, name.clone(), version.clone(), cx);
+                        if this.market.working.is_none() {
+                            match this.market.confirm.take() {
+                                Some(machine::Confirm::Here(p)) => {
+                                    this.commit_install(p, name.clone(), version.clone(), cx)
+                                }
+                                Some(machine::Confirm::There { offer, .. }) => {
+                                    this.install_there(offer, true, cx);
+                                }
+                                None => {}
+                            }
                         }
                     }),
                 ),

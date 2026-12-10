@@ -179,7 +179,7 @@ impl Index {
                 }
                 continue;
             }
-            let mut tools = summary(&before);
+            let mut tools = work_summary(path, &before);
             tools.took = took(began, m.at);
             m.tools = Some(tools);
             before.clear();
@@ -217,6 +217,14 @@ fn took(began: i64, at: u64) -> u64 {
         Ok(began) if began > 0 => at.saturating_sub(began),
         _ => 0,
     }
+}
+
+/// `summary` of the log at `log`, without the plan file Claude writes for itself in plan mode.
+pub(super) fn work_summary(log: &str, calls: &[(String, bool)]) -> ChatTools {
+    let mut out = summary(calls);
+    out.files
+        .retain(|(path, _, _)| !crate::content::is_plan_file(log, path));
+    out
 }
 
 /// Commands run and files changed by `tool_call` records (`Name {arguments}`), each with
@@ -351,6 +359,39 @@ mod tests {
                 ("src/b.rs".to_owned(), 2, 1),
                 ("/r/big.txt".to_owned(), 300, 0),
             ]
+        );
+    }
+
+    /// Plan mode writes `<config>/plans/<slug>.md` beside the transcripts; the turn's files
+    /// are the work's (2026-12-08 walk: notes.txt +1 showed as 2 files +10).
+    #[test]
+    fn the_plan_file_is_not_a_changed_file() {
+        let call = |name: &str, args: Value| (format!("{name} {args}"), false);
+        let log = "/u/.claude/projects/-r/abc.jsonl";
+        let calls = [
+            call(
+                "Write",
+                json!({"file_path": "/u/.claude/plans/giggly-hammock.md", LINES: [9, 0]}),
+            ),
+            call("Edit", json!({"file_path": "/r/notes.txt", LINES: [1, 0]})),
+            call(
+                "Write",
+                json!({"file_path": "/u/notes/plans/x.md", LINES: [2, 0]}),
+            ),
+        ];
+        assert_eq!(
+            work_summary(log, &calls).files,
+            [
+                ("/r/notes.txt".to_owned(), 1, 0),
+                ("/u/notes/plans/x.md".to_owned(), 2, 0)
+            ]
+        );
+        // A Codex log has no plans of Claude's.
+        assert_eq!(
+            work_summary("/u/.codex/sessions/a.jsonl", &calls)
+                .files
+                .len(),
+            3
         );
     }
 

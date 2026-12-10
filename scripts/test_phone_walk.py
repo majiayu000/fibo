@@ -3,6 +3,8 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -28,7 +30,7 @@ class StoppedRun(unittest.TestCase):
         self.lock = self.pages / ".phone-walk-lock"
         self.lock.write_text(f"someone-else\n{self.run}\n")
         self.closed = []
-        home = Path(tempfile.mkdtemp())
+        self.home = home = Path(tempfile.mkdtemp())
         patches = [patch.object(walk.Path, "home", classmethod(lambda cls: home)),patch.object(walk, "LOCK", self.lock), patch.object(walk, "PAGES", self.pages),
                    patch.object(walk, "fibo", lambda: "fibo"),
                    patch.object(walk, "forget_codex_trust", lambda dirs: None),
@@ -51,6 +53,22 @@ class StoppedRun(unittest.TestCase):
         self.assertEqual(walk.unfinished(), str(self.run))
         self.lock.unlink()
         self.assertIsNone(walk.unfinished())
+
+    def test_teardown_removes_the_randomly_named_plan_its_session_wrote_and_no_other(self):
+        # 2026-12-08: plan mode named the walk's plan at random and teardown left it behind.
+        plans = self.home / ".claude/plans"
+        plans.mkdir(parents=True)
+        walk_plan, own_plan = plans / "vivid-hugging-lovelace.md", plans / "glimmering-user-plan.md"
+        walk_plan.write_text("# Plan: add plan-ok to notes.txt\nPhone-walk test: append a line\n")
+        own_plan.write_text("# Plan: fix phone-walk teardown\n")
+        log = self.home / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(self.test_dir))
+        log.mkdir(parents=True)
+        (log / "a9f42f30.jsonl").write_text(json.dumps(
+            {"attachment": {"type": "plan_mode", "planFilePath": str(walk_plan)}}) + "\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            walk.teardown(str(self.run))
+        self.assertFalse(walk_plan.exists(), "the test session's log names it")
+        self.assertTrue(own_plan.exists(), "a plan no walk session named is the user's")
 
     def test_tearing_down_a_stopped_run_closes_only_its_terminals_once(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -94,6 +112,8 @@ class PhoneTarget(unittest.TestCase):
         self.package_barrier = None
         self.ui_label = "目标"
         self.screen_marker = ""
+        self.ui_xml = None
+        self.listed = []
         for key, value in {
             "PAGES": self.pages, "CURRENT": self.current, "LOCK": self.lock,
             "WHO": "test", "ADB": "adb", "SERIAL": "",
@@ -107,7 +127,7 @@ class PhoneTarget(unittest.TestCase):
 
     def fake_run(self, cmd, **kwargs):
         if cmd == ["fibo", "list", "--json"]:
-            return subprocess.CompletedProcess(cmd, 0, "[]", "")
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(self.listed), "")
         if cmd == ["adb", "devices"]:
             rows = "".join(f"{serial}\t{status}\n" for serial, status in self.connected.items())
             return subprocess.CompletedProcess(cmd, 0, "List of devices attached\n" + rows, "")
@@ -126,7 +146,7 @@ class PhoneTarget(unittest.TestCase):
                 if self.replace_on_focus:
                     self.connected = {"phone-b": "device"}
             elif args[:2] == ["exec-out", "uiautomator"]:
-                output = (f'<hierarchy marker="{self.screen_marker}">'
+                output = self.ui_xml or (f'<hierarchy marker="{self.screen_marker}">'
                           f'<node text="{self.ui_label}" content-desc="" bounds="[0,0][20,20]"/></hierarchy>')
             else:
                 output = ""
@@ -326,6 +346,96 @@ class PhoneTarget(unittest.TestCase):
         self.screen_marker = walk.MARKER
         walk.main(["tap", "发送"])
         self.assertEqual(self.calls[-1], ("phone-a", ["shell", "input", "tap", "10", "10"]))
+
+    def walk_sessions(self):
+        self.active_run(device_serial="phone-a", started="2026-12-08 21:00:00", tests=[
+            {"dir": "/tmp/phone-walk-3ohf", "terminal": "t-claude"},
+            {"dir": "/tmp/phone-walk-3ohf", "terminal": "t-codex", "codex": True}])
+        self.listed = [{"id": "t-claude", "cwd": "/tmp/phone-walk-3ohf", "title": "append-plan-ok-notes"},
+                       {"id": "t-codex", "cwd": "/tmp/phone-walk-3ohf", "title": "Run phone-walk codex test"},
+                       {"id": "mine", "cwd": "/Users/me/code", "title": "my own work"}]
+
+    def taps(self):
+        return [args[3:] for _, args in self.calls if args[:3] == ["shell", "input", "tap"]]
+
+    def test_tap_knows_the_test_session_by_identity_not_the_lowercase_marker(self):
+        # 2026-12-08: Claude renamed the test session, and the plan's full text said Phone-walk.
+        self.walk_sessions()
+        for name, xml in (("plan full text, title scrolled away", PLAN_FULL_TEXT),
+                          ("renamed chat, no marker", RENAMED_CHAT)):
+            with self.subTest(name):
+                self.calls.clear()
+                self.ui_xml = xml
+                walk.main(["tap", "允许"])
+                self.assertEqual(self.taps(), [["800", "2060"]])
+
+    def test_tap_refuses_a_guarded_button_where_another_session_shows(self):
+        self.walk_sessions()
+        for name, xml in (("another session's name beside the marker", OTHER_CHAT),
+                          ("neither name nor marker", OTHER_CHAT.replace("phone-walk", "walk"))):
+            with self.subTest(name):
+                self.calls.clear()
+                self.ui_xml = xml
+                with self.assertRaises(SystemExit):
+                    walk.main(["tap", "允许"])
+                self.assertEqual(self.taps(), [])
+
+    def test_open_chat_without_a_name_opens_the_claude_session_not_codex(self):
+        # 2026-12-08 chat.draft: setup-codex's session came last and open-chat went there.
+        self.walk_sessions()
+        (self.home / ".local/share").mkdir(parents=True)
+        with patch.object(walk, "RUNTIME", self.pages):
+            (self.pages / "machine-id").write_text("m1\n")
+            for argv, terminal in ((["open-chat"], "t-claude"), (["open-chat", "t-codex"], "t-codex")):
+                walk.main(argv)
+                self.assertIn(f"'mooring:///chat?machine=m1&terminal={terminal}'", self.calls[-1][1])
+
+    def test_pick_image_reads_the_dated_picker_label_within_two_minutes(self):
+        self.walk_sessions()
+        cases = (
+            # The 2026-12-08 picker, its minute one before pushed_at; a video and an own photo beside.
+            ("2026-12-08 21:53", PICKER.format(a="未选中,,图片1,,2026年12月8日 21:52",
+                                               b="未选中,,图片2,,2026年12月8日 20:10"), [["180", "480"]]),
+            # A run from before 12-09 kept only the minute; the older label had no date.
+            ("21:53", PICKER.format(a="照片拍摄于 21:53", b="照片拍摄于 20:10"), [["180", "480"]]),
+            # Two within the window: no guess, the first cell is often someone's own photo.
+            ("2026-12-08 21:53", PICKER.format(a="未选中,,图片1,,2026年12月8日 21:52",
+                                               b="未选中,,图片2,,2026年12月8日 21:54"), []),
+            ("2026-12-08 21:53", PICKER.format(a="未选中,,图片1,,2026年12月8日 21:49",
+                                               b="未选中,,图片2,,2026年12月7日 21:53"), []),
+        )
+        for at, xml, taps in cases:
+            with self.subTest(at=at, xml=xml):
+                state = json.loads(self.results.read_text())
+                self.results.write_text(json.dumps({**state, "pushed_at": at}))
+                self.calls.clear()
+                self.ui_xml = xml
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.suppress(SystemExit) if not taps else contextlib.nullcontext():
+                    walk.main(["pick-image"])
+                self.assertEqual(self.taps(), taps)
+
+
+def node(text="", desc="", bounds="[0,0][20,20]"):
+    return (f'<node index="0" text="{text}" resource-id="" class="android.view.View" '
+            f'package="dev.mooring.mobile" content-desc="{desc}" bounds="{bounds}" />')
+
+
+# uiautomator dumps from the 2026-12-08 walk, cut to the nodes that matter.
+BUTTONS = node("拒绝", "拒绝", "[40,2000][520,2120]") + node("允许", "允许", "[560,2000][1040,2120]")
+PLAN_FULL_TEXT = ('<hierarchy rotation="0">' + node(desc="返回") + node(
+    "Plan: add plan-ok to notes.txt&#10;&#10;Context&#10;&#10;Phone-walk test: append a line "
+    "plan-ok to notes.txt in the working dir.", bounds="[40,300][1040,900]")
+    + node("它刚才说：「green」", bounds="[40,1800][1040,1900]") + BUTTONS + "</hierarchy>")
+RENAMED_CHAT = ('<hierarchy rotation="0">' + node(desc="返回") + node("append-plan-ok-notes", bounds="[140,100][900,160]")
+                + node("等你批准", bounds="[140,170][400,220]") + node("touch notes.txt", bounds="[40,1700][1040,1760]")
+                + BUTTONS + "</hierarchy>")
+OTHER_CHAT = ('<hierarchy rotation="0">' + node(desc="返回") + node("my own work", bounds="[140,100][900,160]")
+              + node("update the phone-walk docs", "update the phone-walk docs", "[40,1500][1040,1600]")
+              + BUTTONS + "</hierarchy>")
+PICKER = ('<hierarchy rotation="0">' + node(desc="{a}", bounds="[0,300][360,660]")
+          + node(desc="{b}", bounds="[360,300][720,660]")
+          + node(desc="未选中,,视频3,,2026年12月8日 21:53", bounds="[720,300][1080,660]") + "</hierarchy>")
 
 
 class ReportProvenance(unittest.TestCase):

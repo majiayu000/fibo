@@ -3,10 +3,10 @@
 // `next/crates/fibo-relay/examples/phone.rs` does, for the app. Protocol shapes:
 // the Keepline repo's `specs/extensions/remote-protocol.md` (not moved here).
 import { tk, tr } from '../i18n';
-import { concat, text, utf8 } from './bytes';
+import { text, utf8 } from './bytes';
 import { type Link, linkUrl, relaysOf } from './link';
 import { firstThrough } from './race';
-import { closeOutcome, unreachedText } from './close';
+import { Close, LocalClose, closeOutcome, unreachedText } from './close';
 import { reachRelay } from './reach';
 import { CHUNK, type Channel, Handshake } from './noise';
 
@@ -38,29 +38,60 @@ export const closeText = (code: number) => closeOutcome(code).text;
 /** WebSocket.send's types want bytes over a plain ArrayBuffer, which these always are. */
 const own = (b: Uint8Array) => b as Uint8Array<ArrayBuffer>;
 
-type Pending = { resolve: (ok: any) => void; reject: (e: Error) => void; progressedAt: number; uploadEnd: number };
+/**
+ * Maximum buffered bytes for a single newline-delimited JSON line before closing.
+ * Requests sent to the host are capped at `protocol::MAX_LINE` (1 MiB), while host replies
+ * such as a 50-message `chat` page with long code blocks or a large terminal snapshot can
+ * exceed 1 MiB; 16 MiB accommodates long histories while bounding unbounded memory growth.
+ */
+export const MAX_LINE_BYTES = 16 * 1024 * 1024;
+/** Flush coalesced ACKs immediately once this many bytes have arrived in one turn. */
+const ACK_COALESCE_BYTES = 32 * 1024;
+
+function toBytes(data: unknown): Uint8Array | null {
+  if (data instanceof Uint8Array) return data;
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  return null;
+}
+
+type Pending = { resolve: (ok: unknown) => void; reject: (e: Error) => void; progressedAt: number; uploadEnd: number };
 /** How long a request may go unanswered before the link counts as dead (plan stage 4). */
 export const REQUEST_TIMEOUT_MS = 10_000;
+/** Timeout for long-running local inference RPCs such as whisper `transcribe`. */
+export const TRANSCRIBE_TIMEOUT_MS = 60_000;
 /** How often a quiet connection asks `ping`, so a dead link shows within a heartbeat. */
 export const HEARTBEAT_MS = 15_000;
-type StreamHandler = (message: any) => void;
+export type StreamMessage = { stream?: number; type?: string; reason?: string; [key: string]: unknown };
+type StreamHandler = (message: StreamMessage) => void;
 
 export class Remote {
   private nextId = 1;
   private pending = new Map<number, Pending>();
   private streams = new Map<number, StreamHandler>();
-  private buffer: Uint8Array = new Uint8Array(0);
+  private chunks: Uint8Array[] = [];
+  private buffered = 0;
   private endedHandlers: ((e: Ended) => void)[] = [];
   ended: Ended | null = null;
   private sentBytes = 0;
   private acknowledgedBytes = 0;
+  private unacked = 0;
+  private ackScheduled = false;
 
   private constructor(
     private ws: WebSocket,
     private channel: Channel,
     readonly relay: string,
   ) {
-    ws.onmessage = (ev) => this.receive(new Uint8Array(ev.data as ArrayBuffer));
+    ws.onmessage = (ev) => {
+      const bytes = toBytes(ev.data);
+      if (!bytes) {
+        this.end({ code: Close.BAD_MESSAGE, reason: 'unexpected frame' });
+        this.ws.close(Close.BAD_MESSAGE, 'unexpected frame');
+        return;
+      }
+      this.receive(bytes);
+    };
     ws.onclose = (ev) => this.end({ code: ev.code, reason: ev.reason });
     ws.onerror = () => undefined;
   }
@@ -136,7 +167,9 @@ export class Remote {
       ws.onmessage = (ev) => {
         cleanup();
         try {
-          resolve(new Remote(ws, hs.finish(new Uint8Array(ev.data as ArrayBuffer)), link.relay));
+          const bytes = toBytes(ev.data);
+          if (!bytes) throw new Error('unexpected non-binary handshake frame');
+          resolve(new Remote(ws, hs.finish(bytes), link.relay));
         } catch (e) {
           ws.close();
           // The machine answered with a key this phone does not share: the pairing no longer matches.
@@ -162,10 +195,15 @@ export class Remote {
 
   /**
    * One request; resolves with `ok`, rejects with the machine's `error`. No answer within
-   * REQUEST_TIMEOUT_MS without progress on its upload or reply ends the link, so the hub
-   * reconnects instead of showing answers that never come. Other streams cannot renew it.
+   * `timeoutMs` (default REQUEST_TIMEOUT_MS) without progress on its upload or reply ends
+   * the link, so the hub reconnects instead of showing answers that never come. Other
+   * streams cannot renew it.
    */
-  request<T = any>(op: string, fields: Record<string, unknown> = {}): Promise<T> {
+  request<T = unknown>(
+    op: string,
+    fields: Record<string, unknown> = {},
+    timeoutMs = REQUEST_TIMEOUT_MS,
+  ): Promise<T> {
     if (this.ended) return Promise.reject(new RemoteError(tr('连接已断开')));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
@@ -173,17 +211,17 @@ export class Remote {
       this.sentBytes += line.length;
       const check = () => {
         if (!this.pending.has(id)) return;
-        const left = REQUEST_TIMEOUT_MS - (Date.now() - pending.progressedAt);
+        const left = timeoutMs - (Date.now() - pending.progressedAt);
         if (left > 0) { timer = setTimeout(check, left); return; }
-        this.end({ code: 4408, reason: 'no progress' });
+        this.end({ code: LocalClose.NO_PROGRESS, reason: 'no progress' });
         this.ws.close();
       };
-      let timer = setTimeout(check, REQUEST_TIMEOUT_MS);
+      let timer = setTimeout(check, timeoutMs);
       const done = () => clearTimeout(timer);
       const pending: Pending = {
         progressedAt: Date.now(),
         uploadEnd: this.sentBytes,
-        resolve: (ok) => (done(), resolve(ok)),
+        resolve: (ok) => (done(), resolve(ok as T)),
         reject: (e) => (done(), reject(e)),
       };
       this.pending.set(id, pending);
@@ -200,8 +238,8 @@ export class Remote {
     const id = this.nextId;
     this.streams.set(id, onMessage);
     try {
-      const ok = await this.request(op, fields);
-      return { stream: ok.stream, close: () => this.request('close', { stream: ok.stream }) };
+      const ok = await this.request<{ stream: number }>(op, fields);
+      return { stream: ok.stream, close: () => this.request<void>('close', { stream: ok.stream }) };
     } catch (e) {
       this.streams.delete(id);
       throw e;
@@ -223,12 +261,48 @@ export class Remote {
     }
   }
 
+  private queueAck(n: number) {
+    if (n <= 0 || this.ended) return;
+    this.unacked += n;
+    if (this.unacked >= ACK_COALESCE_BYTES) {
+      this.flushAck();
+    } else if (!this.ackScheduled) {
+      this.ackScheduled = true;
+      queueMicrotask(() => {
+        this.ackScheduled = false;
+        this.flushAck();
+      });
+    }
+  }
+
+  private flushAck() {
+    if (this.ended || this.unacked <= 0) return;
+    const n = this.unacked;
+    this.unacked = 0;
+    this.ws.send(own(this.channel.ack(n)));
+  }
+
+  private headPrefix(limit: number): string {
+    if (this.buffered === 0) return '';
+    const len = Math.min(limit, this.buffered);
+    const out = new Uint8Array(len);
+    let off = 0;
+    for (const part of this.chunks) {
+      const take = Math.min(part.length, len - off);
+      out.set(part.subarray(0, take), off);
+      off += take;
+      if (off >= len) break;
+    }
+    return text(out);
+  }
+
   private receive(sealed: Uint8Array) {
     let message;
     try {
       message = this.channel.open(sealed);
     } catch {
       // A message this channel cannot open means the stream is broken; start over.
+      this.end({ code: 4000, reason: 'undecryptable' });
       this.ws.close(4000, 'undecryptable');
       return;
     }
@@ -244,25 +318,66 @@ export class Remote {
       }
       return;
     }
-    this.ws.send(own(this.channel.ack(message.bytes.length)));
-    let continued = this.buffer.length > 0;
+    this.queueAck(message.bytes.length);
+    const chunk = message.bytes;
+    let continued = this.buffered > 0;
     let finishedReply = false;
-    this.buffer = concat(this.buffer, message.bytes);
-    let nl;
-    while ((nl = this.buffer.indexOf(10)) >= 0) {
-      const line = text(this.buffer.subarray(0, nl));
-      this.buffer = this.buffer.slice(nl + 1);
+    let start = 0;
+    while (start < chunk.length) {
+      const nl = chunk.indexOf(10, start);
+      if (nl < 0) {
+        const tail = start === 0 ? chunk : chunk.subarray(start);
+        if (this.buffered + tail.length > MAX_LINE_BYTES) {
+          this.end({ code: Close.BAD_MESSAGE, reason: 'line too large' });
+          this.ws.close(Close.BAD_MESSAGE, 'line too large');
+          return;
+        }
+        this.chunks.push(tail);
+        this.buffered += tail.length;
+        break;
+      }
+      const seg = chunk.subarray(start, nl);
+      if (this.buffered + seg.length > MAX_LINE_BYTES) {
+        this.end({ code: Close.BAD_MESSAGE, reason: 'line too large' });
+        this.ws.close(Close.BAD_MESSAGE, 'line too large');
+        return;
+      }
+      let raw: Uint8Array;
+      if (this.chunks.length === 0) {
+        raw = seg;
+      } else {
+        raw = new Uint8Array(this.buffered + seg.length);
+        let off = 0;
+        for (const part of this.chunks) {
+          raw.set(part, off);
+          off += part.length;
+        }
+        raw.set(seg, off);
+        this.chunks = [];
+        this.buffered = 0;
+      }
+      start = nl + 1;
+      const line = text(raw);
       if (line.trim()) {
-        const value = JSON.parse(line);
-        if (continued && this.pending.has(value.id)) finishedReply = true;
+        let value: unknown;
+        try {
+          value = JSON.parse(line);
+        } catch {
+          this.end({ code: Close.BAD_MESSAGE, reason: 'bad json' });
+          this.ws.close(Close.BAD_MESSAGE, 'bad json');
+          return;
+        }
+        const replyId = value !== null && typeof value === 'object' ? (value as Record<string, unknown>).id : undefined;
+        if (continued && typeof replyId === 'number' && this.pending.has(replyId)) finishedReply = true;
         this.line(value);
+        if (this.ended) return;
       }
       continued = false;
     }
     // The host writes each reply as one whole JSON line. While a known reply is still
     // arriving, the other pending replies are blocked behind it too. Complete replies
     // and terminal stream events do not extend another request's deadline.
-    const id = /^\s*\{\s*"id"\s*:\s*(\d+)\s*,/.exec(text(this.buffer.subarray(0, 64)))?.[1];
+    const id = /^\s*\{\s*"id"\s*:\s*(\d+)\s*,/.exec(this.headPrefix(64))?.[1];
     const receiving = id === undefined ? undefined : this.pending.get(Number(id));
     // Its final frame also releases the queue; the next reply may be in a later frame.
     if (message.bytes.length && (receiving || finishedReply)) {
@@ -270,23 +385,28 @@ export class Remote {
     }
   }
 
-  private line(m: any) {
-    if (typeof m.stream === 'number') {
-      const handler = this.streams.get(m.stream);
-      if (m.type === 'end') this.streams.delete(m.stream);
-      handler?.(m);
+  private line(m: unknown) {
+    if (!m || typeof m !== 'object') return;
+    const msg = m as Record<string, unknown>;
+    if (typeof msg.stream === 'number') {
+      const handler = this.streams.get(msg.stream);
+      if (msg.type === 'end') this.streams.delete(msg.stream);
+      handler?.(msg as StreamMessage);
       return;
     }
-    const p = typeof m.id === 'number' ? this.pending.get(m.id) : undefined;
+    const p = typeof msg.id === 'number' ? this.pending.get(msg.id) : undefined;
     if (!p) return;
-    this.pending.delete(m.id);
-    if ('ok' in m) p.resolve(m.ok);
-    else p.reject(new RemoteError(m.error));
+    this.pending.delete(msg.id as number);
+    if ('ok' in msg) p.resolve(msg.ok);
+    else p.reject(new RemoteError(typeof msg.error === 'string' ? msg.error : String(msg.error ?? '')));
   }
 
   private end(e: Ended) {
     if (this.ended) return;
     this.ended = e;
+    this.unacked = 0;
+    this.chunks = [];
+    this.buffered = 0;
     for (const p of this.pending.values()) p.reject(new RemoteError(closeOutcome(e.code, e.reason).text));
     this.pending.clear();
     for (const h of this.streams.values()) h({ type: 'end', reason: e.reason || String(e.code) });

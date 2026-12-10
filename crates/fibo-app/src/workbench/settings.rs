@@ -2,6 +2,7 @@
 //! or ⌘,. Grouped cards in the manner of macOS System Settings: the left column holds the
 //! search and the pages, the right one the page's cards. Every change applies and saves
 //! at once; the shortcuts page records a new chord in place.
+use super::render::session_keys::focus_ring;
 use super::*;
 use crate::keymap::{self, Action, Chord, Keymap, Section};
 use crate::ui::{
@@ -29,7 +30,7 @@ mod theme_material;
 mod updates;
 mod widgets;
 pub(in crate::workbench) use widgets::switch as on_off;
-use widgets::{card, heading, keycap, secondary, segment, segments, switch};
+use widgets::{card, heading, keycap, secondary, segment, segments};
 
 /// The chord button keeps one width, recording or not.
 const KEY_WIDTH: f32 = T::HERE_LABEL + T::S20;
@@ -358,6 +359,9 @@ pub(super) enum SettingsAction {
 }
 pub(super) struct SettingsView {
     pub(super) focus: gpui::FocusHandle,
+    close_focus: gpui::FocusHandle,
+    switch_focus: std::cell::RefCell<std::collections::HashMap<gpui::ElementId, gpui::FocusHandle>>,
+    reveal_switch: std::rc::Rc<std::cell::RefCell<Option<gpui::FocusHandle>>>,
     pub(super) page: Page,
     pub(super) values: Settings,
     pub(super) busy: bool,
@@ -472,6 +476,9 @@ impl SettingsView {
         };
         Self {
             focus: cx.focus_handle(),
+            close_focus: cx.focus_handle().tab_index(1).tab_stop(true),
+            switch_focus: Default::default(),
+            reveal_switch: Default::default(),
             page: Page::General,
             values,
             busy,
@@ -515,6 +522,8 @@ impl SettingsView {
             .id(page.label())
             .role(gpui::accesskit::Role::Tab)
             .aria_label(page.label())
+            .tab_index(0)
+            .focus_visible(focus_ring)
             .h(px(T::ROW + T::S2))
             .px(px(T::S8))
             .flex()
@@ -600,6 +609,17 @@ impl SettingsView {
     }
     /// A titled row inside a card; every row after the first gets a hairline above.
     fn row(&self, first: bool, title: &str, note: &str, control: impl IntoElement) -> gpui::Div {
+        let under = (!note.is_empty()).then(|| label(note.to_owned()));
+        self.row_under(first, title, under, control)
+    }
+    /// [`Self::row`] with what goes under the title given as elements (a colored dot).
+    fn row_under(
+        &self,
+        first: bool,
+        title: &str,
+        under: impl IntoIterator<Item = impl IntoElement>,
+        control: impl IntoElement,
+    ) -> gpui::Div {
         div()
             .min_h(px(T::TASK_ROW + T::S6))
             .px(px(T::S16))
@@ -624,7 +644,7 @@ impl SettingsView {
                             .text_color(T::color(T::primary()))
                             .child(title.to_owned()),
                     )
-                    .when(!note.is_empty(), |d| d.child(label(note.to_owned()))),
+                    .children(under),
             )
             .child(div().flex_shrink_0().child(control))
     }

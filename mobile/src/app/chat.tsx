@@ -4,19 +4,19 @@
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, Pressable, Text, View } from 'react-native';
-import { approve, deny, oops } from '@/actions';
+import { answerOther, approve, deny, oops } from '@/actions';
 import { type ControlTarget, writeAgentControl } from '@/remote/agentControl';
 import { catchUp } from '@/remote/gap';
-import { mergeChat as merge, readChatPage } from '@/remote/chatHistory';
-import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, useHub, write } from '@/remote/hub';
+import { type HistoryPage, mergeChat as merge, readChatPage } from '@/remote/chatHistory';
+import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, transcribe, useHub, write } from '@/remote/hub';
 import { UNSURE } from '@/remote/named';
 import { approvalScope, useAsk } from '@/remote/useAsk';
 import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
 import { chatDraftKey } from '@/store/chatDraft';
 import { type Unsent, enqueue, useOutbox } from '@/store/outbox';
-import { type Pending, addPending, beginQueuedNow, pendingDisplayMatches, queuedNowReceipt, retireLogged, schedulePendingExpiry, updatePending, usePending, useQueuedNowInFlight } from '@/store/pending';
-import { rememberSent, useSentPictures } from '@/store/sentPictures';
+import { type Pending, addPending, beginQueuedNow, pendingDisplayMatches, queuedNowReceipt, retainOpenChatPending, retireLogged, schedulePendingExpiry, updatePending, usePending, useQueuedNowInFlight } from '@/store/pending';
+import { pairSent, rememberSent, useSentPictures } from '@/store/sentPictures';
 import { countUse } from '@/store/suggestionCounts';
 import { suggestionStats } from '@/store/suggestions';
 import { rowAnswers } from '@/ui/answers';
@@ -29,13 +29,12 @@ import { cutShort } from '@/ui/toolview';
 import { QueuedSheet } from '@/ui/queuedsheet';
 import type { Picture } from '@/ui/pictures';
 import { cardTitle } from '@/ui/format';
-import { Icon } from '@/ui/icons';
 import { asksElsewhere, asksElsewhereLine } from '@/ui/inbox';
 import { Btn, Nav, Notice, Pill, mono } from '@/ui/kit';
 import { type Message, Mine, Theirs } from '@/ui/message';
 import { partialWords, readBackWords } from '@/ui/parse';
 import { WaitPanel } from '@/ui/waitpanel';
-import { sendBlocked, starting as startingView, waitView } from '@/ui/waits';
+import { otherKey, sendBlocked, starting as startingView, waitView } from '@/ui/waits';
 import { RunningWord, spaceName } from '@/ui/row';
 import { TerminalSheet } from '@/ui/sheets';
 import { hasEffort, type ModeKind } from '@/ui/modes';
@@ -44,7 +43,8 @@ import { agentName, statusColor } from '@/ui/status';
 import { TrustAsk } from '@/ui/trust';
 import { UnsentLine } from '@/ui/unsentLine';
 import { UpdateAsk } from '@/ui/update';
-import { picturesFor, sendTarget, shownWords, wordsBeside } from '@/ui/sent';
+import { sendTarget } from '@/ui/sent';
+import { UserLine } from '@/ui/userLine';
 import { useTheme } from '@/ui/theme';
 import { useSettled } from '@/ui/useHold';
 import { lang, tr } from '@/i18n';
@@ -122,6 +122,10 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     [unsentItems, machine, terminal, draftSession],
   );
   const pending = usePending(draftTarget);
+  const focused = useIsFocused();
+  useLayoutEffect(() => {
+    if (focused) return retainOpenChatPending(draftTarget);
+  }, [draftTarget, focused]);
   const setPending = useCallback(
     (change: (p: Pending[]) => Pending[]) => updatePending(draftTarget, change),
     [draftTarget],
@@ -142,7 +146,6 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   }
 
   const scopedControls = supports(m, 'agentcontrol');
-  const focused = useIsFocused();
   const running = online && card?.phase === 'working';
   const sendingQueue = useQueuedNowInFlight(draftTarget, displayedTurn);
   const canSendNow = !!running && !!displayedSession && !!displayedTurn && scopedControls
@@ -224,7 +227,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     let scope = { session: shown.current, generation: requestedGeneration };
     const stillCurrent = () => live && shown.current === scope.session && generation.current === scope.generation;
     readChatPage<Message>(
-      fields => r.request('chat', fields), { terminal, session: cardSession, limit: 50, ...extra }, requestedGeneration,
+      fields => r.request<HistoryPage<Message>>('chat', fields), { terminal, session: cardSession, limit: 50, ...extra }, requestedGeneration,
     )
       .then(async (page) => {
         if (!live || page.session !== cardSession || (shown.current === page.session && generation.current !== requestedGeneration)) return;
@@ -252,7 +255,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         const gap = await catchUp<Message>(
           async (after, limit) => {
             if (!stillCurrent()) return [];
-            const p = await r.request('chat', { session: page.session, after, limit, ...extra });
+            const p = await r.request<HistoryPage<Message>>('chat', { session: page.session, after, limit, ...extra });
             return p.generation === page.generation ? p.messages : [];
           },
           had,
@@ -289,7 +292,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       polling = true;
       const requestedGeneration = generation.current;
       try {
-        const page = await readChatPage<Message>(fields => r.request('chat', fields),
+        const page = await readChatPage<Message>(fields => r.request<HistoryPage<Message>>('chat', fields),
           { session, after: last.current, ...(tools ? { tools: true } : {}) }, requestedGeneration);
         // Drop a late answer after another request reset the history or left this screen.
         if (!live || shown.current !== session || generation.current !== requestedGeneration) return;
@@ -317,7 +320,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   if (running) ranAt.current.at = Date.now() / 1000;
   const history = generation.current;
   useEffect(() => {
-    setPending((p) => retireLogged(p, messages, history));
+    setPending((p) => retireLogged(p, messages, history, (x, m) => x.copies && pairSent(x.copies, m.at, m.text)));
   }, [messages, history, setPending]);
   useEffect(() => schedulePendingExpiry(pending, running, ranAt.current.at, setPending),
     [pending, running, setPending]);
@@ -339,9 +342,9 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         setReadingBack(true);
         setReadFailed('');
         // Each call reads for at most about a second; a stretch of the log may hold no message.
-        let reply = await r.request('backfill', { session });
+        let reply = await r.request<{ added?: number; done?: boolean }>('backfill', { session });
         while (!reply.added && !reply.done && stillCurrent()) {
-          reply = await r.request('backfill', { session });
+          reply = await r.request<{ added?: number; done?: boolean }>('backfill', { session });
         }
         if (!stillCurrent()) return;
         if (reply.done) setReadAll(true);
@@ -350,7 +353,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       const page = await readChatPage<Message>(fields => {
         // A history reset can make readChatPage fetch again after the first response.
         if (!stillCurrent()) throw stalePage;
-        return r.request('chat', fields);
+        return r.request<HistoryPage<Message>>('chat', fields);
       }, { session, ...before, ...extra }, requestedGeneration);
       if (!stillCurrent()) return;
       generation.current = page.generation;
@@ -372,12 +375,13 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
 
   const approval = !!(online && card?.approval);
   const waiting = online && card?.phase === 'waiting' && !card.approval ? card.waiting : null;
+  const waitKind = waiting ? card?.wait_kind ?? null : null;
   const starting = online && card?.phase === 'shell' && !!card.agent && !card.trust && !card.update;
-  const view = waitView(waiting) ?? (starting ? startingView() : null);
+  const view = waitView(waiting, waitKind) ?? (starting ? startingView() : null);
   // Repeating the text confirms the menu that showed the warning.
   const waitScope = useMemo(
-    () => ({ chat: noticeScope, cardSession, turn: displayedTurn, approval, waiting, starting }),
-    [noticeScope, cardSession, displayedTurn, approval, waiting, starting],
+    () => ({ chat: noticeScope, cardSession, turn: displayedTurn, approval, waiting, waitKind, starting }),
+    [noticeScope, cardSession, displayedTurn, approval, waiting, waitKind, starting],
   );
   const guarded = useRef<{ scope: typeof waitScope; text: string | null; notice: string } | null>(null);
   useEffect(() => {
@@ -396,7 +400,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     const again = previous?.scope === waitScope && previous.text === text;
     const blocked = approval
       ? tr('它在等你批准，先允许或拒绝，再发送消息')
-      : sendBlocked(view, waiting, again);
+      : sendBlocked(view, waiting, again, waitKind);
     if (blocked) {
       guarded.current = { scope: waitScope, text, notice: blocked };
       showActionNotice(blocked);
@@ -424,16 +428,18 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       }
     }
     const sending = addPending(draftTarget, {
-      text, at: Date.now() / 1000, queued: running, pictures: pictures.length, how,
+      text, at: Date.now() / 1000, queued: running, pictures: pictures.length, uris: pictures.map((p) => p.uri), how,
       after: last.current, generation: generation.current,
     });
     try {
       const images: string[] = [];
-      for (const p of pictures) images.push((await write(machine, 'image', { terminal, data: p.base64 }, { device })).path);
+      for (const p of pictures) images.push((await write<{ path: string }>(machine, 'image', { terminal, data: p.base64 }, { device })).path);
       // A line separate from the pictures: each CLI shows them as [Image #1] right before it.
       const words = images.length && text ? ` ${text}` : text;
+      // Kept before the send, so the log line that retires its bubble finds whose pictures it has.
+      const copies = rememberSent(machine, terminal, to, images, pictures);
+      if (copies) setPending((p) => p.map((x) => (x.id === sending ? { ...x, copies } : x)));
       await write(machine, 'send', { terminal, session: to, text: words, enter: true, ...(images.length ? { images } : {}), ...(how ? { how } : {}) }, { device });
-      rememberSent(machine, terminal, to, images, pictures);
       showActionNotice('');
       return true;
     } catch (e) {
@@ -483,7 +489,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       return;
     }
     try {
-      const done = await writeAgentControl(machine, 'stop', { terminal, session: displayedSession, turn: displayedTurn });
+      const done = await writeAgentControl<{ closed_background?: boolean }>(machine, 'stop', { terminal, session: displayedSession, turn: displayedTurn });
       showActionNotice(done?.closed_background ? tr('这一轮中断了。它后台没结束的命令也一起关了。') : '', displayedTurn);
       setTimeout(() => refresh(machine), 300);
     } catch (e) {
@@ -539,18 +545,23 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     [session, workflowLines, running, stopped, card?.doing, card?.running_since, lastAgentAt, machine, focused, toTools, canList, canLast],
   );
 
-  // Inverted list: index 0 sits at the bottom.
-  const rows: Line[] = useMemo(
-    () => {
-      const matched = pendingDisplayMatches(pending, messages, history);
-      return [
-        ...outbox.map((item) => ({ kind: 'unsent' as const, item })).reverse(),
-        ...pending.map((p) => ({ kind: 'pending' as const, p, awaitingLog: matched.has(p.id) })).reverse(),
-        ...(live ? [{ kind: 'live' as const, p: live }] : []),
-        ...[...messages].reverse().map((m) => ({ kind: 'msg' as const, m })),
-      ];
-    },
-    [messages, pending, outbox, live, history],
+  // Inverted list: index 0 sits at the bottom. Keep history rows independent of `live`, so
+  // `card?.doing` churn does not rebuild the reversed messages array.
+  const messageRows = useMemo<Line[]>(
+    () => [...messages].reverse().map((m) => ({ kind: 'msg' as const, m })),
+    [messages],
+  );
+  const outboxRows = useMemo<Line[]>(
+    () => [...outbox].reverse().map((item) => ({ kind: 'unsent' as const, item })),
+    [outbox],
+  );
+  const pendingRows = useMemo<Line[]>(() => {
+    const matched = pendingDisplayMatches(pending, messages, history);
+    return [...pending].reverse().map((p) => ({ kind: 'pending' as const, p, awaitingLog: matched.has(p.id) }));
+  }, [pending, messages, history]);
+  const rows = useMemo<Line[]>(
+    () => [...outboxRows, ...pendingRows, ...(live ? [{ kind: 'live' as const, p: live }] : []), ...messageRows],
+    [outboxRows, pendingRows, live, messageRows],
   );
 
   // The hub's heartbeat redraws this screen; a row redraws only when its own message changes.
@@ -558,17 +569,19 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     ({ item: l }: { item: Line }) => {
       if (l.kind === 'pending') {
         const text = l.awaitingLog ? tr('等待会话记录确认…') : pendingText(l.p);
+        // The pictures as picked show while it sends, in place of 「[N 张图片]」.
+        const uris = !l.awaitingLog && l.p.uris?.length ? l.p.uris : undefined;
         return l.p.how === 'queue' && !l.p.now && canSendNow ? (
           <Mine text={text} note={tr(QUEUED_TAP)} tone="queued" onPress={openQueued} />
         ) : (
-          <Mine text={text} note={l.p.now ? tr(SENT_NOW) : l.p.how ? tr(HOW_NOTE[l.p.how]) : l.p.queued ? tr(whileBusy(card?.controls).note) : tr('发送中…')} tone="pending" />
+          <Mine text={uris ? l.p.text : text} pictures={uris} note={l.p.now ? tr(SENT_NOW) : l.p.how ? tr(HOW_NOTE[l.p.how]) : l.p.queued ? tr(whileBusy(card?.controls).note) : tr('发送中…')} tone="pending" />
         );
       }
       return l.kind === 'live' ? (
         <LiveWork {...l.p} />
       ) : l.kind === 'msg' ? (
         l.m.role === 'user' ? (
-          <UserLine m={l.m} files={picturesFor(sentPictures, machine, terminal, session, l.m.text)} />
+          <UserLine m={l.m} sentPictures={sentPictures} machine={machine} terminal={terminal} session={session} />
         ) : (
           <Theirs m={l.m} agent={agent} onTools={toTools} onFile={toFile} />
         )
@@ -693,7 +706,11 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         </View>
       )}
       {!!view && (
-        <WaitPanel view={view} canKey={supports(m, 'keys')} onKeys={(keys) => void sendKeys(keys)} onTerminal={() => setTerm(true)} />
+        <WaitPanel
+          view={view} canKey={supports(m, 'keys')} onKeys={(keys) => void sendKeys(keys)} onTerminal={() => setTerm(true)}
+          other={supports(m, 'input') ? otherKey(view, card?.agent) : null}
+          onOther={(key, words) => void answerOther(machine, terminal, key, words).then(() => showActionNotice(''), (e) => showActionNotice((e as Error).message))}
+        />
       )}
       {!!error && <Notice tone="danger" text={error} />}
       {online && !card ? (
@@ -722,7 +739,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
             const liveCard = current.cards.find((c) => c.id === terminal);
             return conversation(liveCard, current) === cardSession ? noticeScope : null;
           }}
-          onTranscribe={online && supports(m, 'transcribe') ? (audio) => write(machine, 'transcribe', { audio, lang: lang() }, { device }).then((r) => String(r?.text ?? '')) : undefined}
+          onTranscribe={online && supports(m, 'transcribe') ? (audio) => transcribe(machine, audio, lang(), device) : undefined}
           canSteer={supports(m, 'steer') && steerable(card?.controls)}
           onError={showActionNotice}
           onStop={() => stop()}
@@ -750,9 +767,4 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         />}
     </KeyboardSafe>
   );
-}
-
-/** Your message: with the pictures this phone kept, they show instead of 「[N 张图片]」. */
-function UserLine({ m, files }: { m: Message; files: string[] | null }) {
-  return files ? <Mine text={wordsBeside(m.text)} pictures={files} at={m.at} copyable /> : <Mine text={shownWords(m.text)} at={m.at} copyable />;
 }

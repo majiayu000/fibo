@@ -74,6 +74,7 @@ fn pane(h: &Host, id: &str) {
         event: None,
         facts: Default::default(),
         terminal: Some(id.into()),
+        token: None,
         cwd: "/tmp".into(),
     })
     .unwrap();

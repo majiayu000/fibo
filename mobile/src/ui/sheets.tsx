@@ -6,7 +6,7 @@ import { remote } from '../remote/hub';
 import { CodeView, LINE } from './codeview';
 import { copyWithNote } from './copy';
 import { KeyboardSafe, useBottomOverKeyboard } from './keyboard';
-import { Btn, Notice, Wide, noOutline, useBottom } from './kit';
+import { Btn, Notice, Wide, noOutline } from './kit';
 import { opensAtEnd, screenText, textRows } from './toolview';
 import { useTheme } from './theme';
 import { tr } from '../i18n';
@@ -62,12 +62,22 @@ export function SayDialog({
   const t = useTheme();
   const [text, setText] = useState('');
   const box = useRef<ComponentRef<typeof TextInput>>(null);
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     if (visible) setText('');
+    else clearTimeout(focusTimer.current);
   }, [visible]);
+  useEffect(() => () => clearTimeout(focusTimer.current), []);
   return (
     // Inside a Modal, Android ignores autoFocus while the sheet slides in: ask once it is up.
-    <Frame visible={visible} onClose={onClose} onShow={() => setTimeout(() => (box.current?.blur(), box.current?.focus()), 350)}>
+    <Frame
+      visible={visible}
+      onClose={onClose}
+      onShow={() => {
+        clearTimeout(focusTimer.current);
+        focusTimer.current = setTimeout(() => (box.current?.blur(), box.current?.focus()), 350);
+      }}
+    >
       <Text style={[s.title, { color: t.text }]}>{title}</Text>
       <TextInput
         ref={box}
@@ -102,17 +112,30 @@ export function TerminalSheet({ visible, machine, terminal, onClose }: { visible
   useEffect(() => {
     closed.current = !visible;
     if (!visible) return;
+    let live = true;
     setLoaded(false);
     setNote('');
     const r = remote(machine);
-    if (!r) return setError(tr('电脑没连上'));
+    if (!r) {
+      setError(tr('电脑没连上'));
+      return () => {
+        closed.current = true;
+      };
+    }
     setError('');
-    r.request('read', { terminal, lines: 40 })
+    r.request<{ text?: string }>('read', { terminal, lines: 40 })
       .then((x) => {
-        setText(screenText(String(x.text ?? '')).replace(/\s+$/, ''));
+        if (!live) return;
+        setText(screenText(String(x?.text ?? '')).replace(/\s+$/, ''));
         setLoaded(true);
       })
-      .catch((e) => setError((e as Error).message));
+      .catch((e) => {
+        if (live) setError((e as Error).message);
+      });
+    return () => {
+      live = false;
+      closed.current = true;
+    };
   }, [visible, machine, terminal]);
   return (
     <Frame visible={visible} onClose={onClose}>

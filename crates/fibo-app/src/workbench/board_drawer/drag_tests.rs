@@ -15,20 +15,23 @@ fn card() -> (Workspace, SessionTarget) {
             exit_code: None,
             error: None,
         }],
-        agent_sessions: vec![AgentSession {
-            id: "session".into(),
-            runtime: Agent::Codex,
-            cli_session_id: "cli-session".into(),
-            terminal: Some("terminal".into()),
-            current: true,
-            task: None,
-            outcome: Outcome::Open,
-            updated: now,
-            cwd: "/".into(),
-            transcript: String::new(),
-            name: String::new(),
-            binding: None,
-        }],
+        agent_sessions: vec![
+            AgentSession {
+                id: "session".into(),
+                runtime: Agent::Codex,
+                cli_session_id: "cli-session".into(),
+                terminal: Some("terminal".into()),
+                current: true,
+                task: None,
+                outcome: Outcome::Open,
+                updated: now,
+                cwd: "/".into(),
+                transcript: String::new(),
+                name: String::new(),
+                binding: None,
+            }
+            .into(),
+        ],
         content: [(
             "session".into(),
             Arc::new(Content {
@@ -78,12 +81,15 @@ fn local_drop_rejects_a_rebound_terminal_or_a_changed_outcome() {
     let (mut workspace, target) = card();
     let from = column(&workspace);
     workspace.agent_sessions[0].current = false;
-    workspace.agent_sessions.push(AgentSession {
-        id: "replacement".into(),
-        cli_session_id: "replacement".into(),
-        current: true,
-        ..workspace.agent_sessions[0].clone()
-    });
+    workspace.agent_sessions.push(
+        AgentSession {
+            id: "replacement".into(),
+            cli_session_id: "replacement".into(),
+            current: true,
+            ..workspace.agent_sessions[0].clone().into_inner()
+        }
+        .into(),
+    );
     assert!(!target.current(&workspace, Some("original"), from));
     assert!(
         workspace

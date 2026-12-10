@@ -147,7 +147,7 @@ fn any_sequence_of_edits_keeps_one_name() {
                 .agent_sessions
                 .iter()
                 .filter(|s| s.current)
-                .cloned()
+                .map(|s| AgentSession::clone(s))
                 .collect();
             let s = &live[rng.pick(live.len())];
             let name = ["", "甲", "乙 丙", "部署"][rng.pick(4)].to_owned();
@@ -250,7 +250,7 @@ fn a_todo_and_its_sessions_move_together() {
     next.id = "review-next".into();
     next.cli_session_id = "cli-review-next".into();
     next.task = None;
-    w.observe_agent(next).unwrap();
+    w.observe_agent(next.into_inner()).unwrap();
     let next = w
         .agent_sessions
         .iter()
@@ -303,4 +303,238 @@ fn the_newest_todo_comes_first() {
         .map(|t| t.id.as_str())
         .collect();
     assert_eq!(order, ["new", "mid", "old", "legacy"]);
+}
+
+#[test]
+fn move_tab_missing_target_leaves_tabs_unchanged() {
+    let mut w = every_state();
+    let before = w.tabs.clone();
+    let id = w.tabs[0].id.clone();
+    let err = w.edit(Edit::MoveTab {
+        id,
+        before: Some("missing-tab".into()),
+    });
+    assert!(err.is_err());
+    assert_eq!(w.tabs, before);
+}
+
+#[test]
+fn save_session_task_and_add_task_from_bump_revision_once() {
+    let mut w = every_state();
+    let space = w.spaces[0].id.clone();
+    let session = w.agent_sessions[0].id.clone();
+    let task = |id: &str| Task {
+        id: id.into(),
+        space: space.clone(),
+        title: id.into(),
+        description: String::new(),
+        acceptance: vec![],
+        agent: Agent::default(),
+    };
+    let rev0 = w.revision;
+    w.edit(Edit::SaveSessionTask {
+        session: session.clone(),
+        task: task("tk-save"),
+    })
+    .unwrap();
+    assert_eq!(w.revision, rev0 + 1);
+    w.edit(Edit::AddTaskFrom {
+        session: Some(session),
+        task: task("tk-from"),
+    })
+    .unwrap();
+    assert_eq!(w.revision, rev0 + 2);
+}
+
+#[test]
+fn exhaustive_state_machine_invariants() {
+    use fibo_core::content::{Background, Content, Quote, Turn};
+    use fibo_core::layout::Layout;
+    use fibo_core::sidebar::Bucket;
+    use fibo_core::status::EXTERNAL_RUNNING_TTL_SECS;
+    use fibo_core::status_group::{self, Column};
+    const NOW: u64 = 30 * 86_400;
+    let term_states = [
+        None,
+        Some((None, false)),
+        Some((Some(ProcessState::Running), true)),
+        Some((Some(ProcessState::Running), false)),
+        Some((Some(ProcessState::Starting), true)),
+        Some((Some(ProcessState::Exited), true)),
+        Some((Some(ProcessState::Failed), true)),
+    ];
+    let outcomes = [
+        Outcome::Open,
+        Outcome::Completed,
+        Outcome::Abandoned,
+        Outcome::Deferred {
+            until: NOW + 3600,
+            reason: String::new(),
+        },
+        Outcome::Deferred {
+            until: NOW - 3600,
+            reason: String::new(),
+        },
+    ];
+    let turns = [
+        Turn::Unknown,
+        Turn::Running,
+        Turn::Waiting,
+        Turn::Completed,
+        Turn::Interrupted,
+        Turn::Error,
+    ];
+    let bgs = [
+        Background::default(),
+        Background {
+            jobs: 1,
+            ..Default::default()
+        },
+        Background {
+            monitors: 1,
+            ..Default::default()
+        },
+    ];
+    let ages = [10u64, EXTERNAL_RUNNING_TTL_SECS, 10 * 86_400];
+
+    for &tstate in &term_states {
+        for &current in &[false, true] {
+            for s_out in &outcomes {
+                for &task_closed in &[false, true] {
+                    for &turn in &turns {
+                        for &bg in &bgs {
+                            for &age in &ages {
+                                let mut w = Workspace::default();
+                                w.spaces.push(Space {
+                                    id: "sp".into(),
+                                    name: "sp".into(),
+                                    cwd: "/tmp".into(),
+                                });
+                                let mut tid = None;
+                                if let Some((ps, in_tab)) = tstate {
+                                    tid = Some("t1".to_owned());
+                                    if let Some(state) = ps {
+                                        w.terminals.push(Terminal {
+                                            id: "t1".into(),
+                                            space: "sp".into(),
+                                            argv: vec!["zsh".into()],
+                                            cwd: "/tmp".into(),
+                                            pid: Some(1),
+                                            state,
+                                            exit_code: (state == ProcessState::Failed).then_some(1),
+                                            error: None,
+                                        });
+                                        if in_tab {
+                                            w.tabs.push(Tab {
+                                                id: "tab1".into(),
+                                                space: "sp".into(),
+                                                default_task: None,
+                                                title: String::new(),
+                                                layout: Some(Layout::Leaf("t1".into())),
+                                            });
+                                        }
+                                    }
+                                }
+                                let task_id = if task_closed {
+                                    w.tasks.push(Task {
+                                        id: "tk".into(),
+                                        space: "sp".into(),
+                                        title: "tk".into(),
+                                        description: String::new(),
+                                        acceptance: vec![],
+                                        agent: Agent::default(),
+                                    });
+                                    w.task_outcomes.insert("tk".into(), Outcome::Completed);
+                                    Some("tk".into())
+                                } else {
+                                    None
+                                };
+                                let updated = NOW - age;
+                                let s = AgentSession {
+                                    id: "s1".into(),
+                                    runtime: Agent::Claude,
+                                    cli_session_id: "c1".into(),
+                                    transcript: "/tmp/c1.jsonl".into(),
+                                    cwd: "/tmp".into(),
+                                    terminal: tid,
+                                    binding: Some(Binding::Hook),
+                                    current,
+                                    updated,
+                                    outcome: s_out.clone(),
+                                    task: task_id,
+                                    name: String::new(),
+                                };
+                                if *s_out == Outcome::Completed {
+                                    w.outcome_history.push(OutcomeChange {
+                                        session: "s1".into(),
+                                        at: NOW - 60,
+                                        before: Outcome::Open,
+                                        after: Outcome::Completed,
+                                        reason: String::new(),
+                                    });
+                                }
+                                w.content.insert(
+                                    "s1".into(),
+                                    std::sync::Arc::new(Content {
+                                        interactive: true,
+                                        turn,
+                                        updated,
+                                        turn_started: updated,
+                                        asks: vec![Quote::default()],
+                                        background: Some(bg),
+                                        ..Default::default()
+                                    }),
+                                );
+                                w.agent_sessions.push(s.clone().into());
+
+                                let st = status::of(&w, &s, NOW);
+                                let ny = status::needs_you(&w, &s, NOW);
+                                let col = status_group::column(&w, &s, NOW);
+                                let bkt = status_group::bucket(st);
+                                let live = matches!(tstate, Some((Some(ProcessState::Running), _)))
+                                    && current;
+
+                                if st == Status::Closed {
+                                    assert!(
+                                        matches!(col, None | Some(Column::Done)),
+                                        "Closed must never land in {col:?}"
+                                    );
+                                    assert!(status_group::unfinished_column(&w, &s, NOW).is_none());
+                                }
+                                if st == Status::Deferred {
+                                    assert_eq!(col, None, "Deferred must never appear on board");
+                                }
+                                if st.moving() {
+                                    assert_eq!(
+                                        col,
+                                        Some(Column::Running),
+                                        "moving {st:?} landed in {col:?}"
+                                    );
+                                    assert_eq!(bkt, Bucket::Running);
+                                }
+                                assert_eq!(
+                                    ny,
+                                    col == Some(Column::Needs),
+                                    "needs_you={ny} col={col:?} st={st:?}"
+                                );
+                                if !live && age >= EXTERNAL_RUNNING_TTL_SECS {
+                                    assert_ne!(st, Status::Running, "dead terminal stuck Running");
+                                }
+                                if st == Status::Background {
+                                    assert!(live && turn == Turn::Completed && bg.wakes());
+                                }
+                                if !live && w.next_deadline(NOW).is_none() {
+                                    assert_eq!(
+                                        status::of(&w, &s, NOW + 365 * 86_400),
+                                        st,
+                                        "missed deadline for {st:?}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

@@ -111,7 +111,7 @@ pub fn readopt(
     let Some(i) = w.agent_sessions.iter().position(|s| s.id == made) else {
         return Ok(());
     };
-    let mut seen = w.agent_sessions.remove(i);
+    let mut seen = w.agent_sessions.remove(i).into_inner();
     let content = w.content.remove(made);
     let launch = w.agent_launch.remove(made);
     if let Some(t) = terminal.filter(|t| !w.terminals.iter().any(|o| o.id == t.id)) {
@@ -119,10 +119,13 @@ pub fn readopt(
     }
     let id = archived.id.clone();
     // Archived means its terminal ended: it is no longer current anywhere.
-    w.agent_sessions.push(crate::model::AgentSession {
-        current: false,
-        ..archived
-    });
+    w.agent_sessions.push(
+        crate::model::AgentSession {
+            current: false,
+            ..archived
+        }
+        .into(),
+    );
     seen.id = id.clone();
     w.observe_agent(seen)?;
     if let Some(c) = content {

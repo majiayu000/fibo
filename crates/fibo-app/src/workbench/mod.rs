@@ -48,6 +48,7 @@ pub struct Workbench {
     diagnostics_away: Option<Entity<diagnostics::DiagnosticView>>,
     settings: Option<Entity<settings::SettingsView>>,
     sidebar: sidebar_list::SidebarPrefs,
+    sidebar_focus: gpui::FocusHandle,
     /// A session's live screen floated over the current tab from the sidebar.
     peek: Option<peek::Peek>,
     /// The machine this window's host runs on: this one, or another through its forward.
@@ -315,6 +316,8 @@ use tasks::TaskUi;
 #[cfg(test)]
 mod folder_tests;
 #[cfg(test)]
+mod interrupted_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(feature = "visual-test")]
 mod visual;
@@ -465,6 +468,7 @@ impl Workbench {
             diagnostics_away: None,
             settings: None,
             sidebar: sidebar_list::SidebarPrefs::load(),
+            sidebar_focus: cx.focus_handle(),
             peek: None,
             host: host.clone(),
             hosts: Default::default(),
@@ -537,6 +541,9 @@ impl Workbench {
                 columns: Default::default(),
                 welcome: overview,
                 focus: cx.focus_handle(),
+                card_focus: cx.focus_handle(),
+                keyboard_card: None,
+                column_scroll: gpui::ScrollHandle::new(),
                 #[cfg(feature = "visual-test")]
                 toggle_at: None,
             },
@@ -599,6 +606,7 @@ impl Workbench {
             return this;
         }
         this.sync_panes(cx);
+        this.follow_machines_file(cx);
         this.read_hooks(cx);
         // Which Agent CLIs this machine has, once, in the background: the empty tab greys
         // out the missing ones instead of starting a shell that says 「command not found」.
@@ -697,6 +705,7 @@ impl Workbench {
             || remote_cards_changed
             || previous.phase != status.phase
             || previous.detail != status.detail
+            || previous.host_state_interrupted != status.host_state_interrupted
             || previous.workspace_write_error != status.workspace_write_error
             || previous.terminal_hints != status.terminal_hints
             || previous.terminal_notes != status.terminal_notes

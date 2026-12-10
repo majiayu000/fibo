@@ -25,6 +25,7 @@ impl Workbench {
             .find(|s| s.cli_session_id == cli_id)
             .cloned()
             .unwrap_or_else(|| panic!("no session {cli_id}"))
+            .into_inner()
     }
     /// A click on the sidebar row of the conversation with this CLI id.
     pub fn visual_click_row(&mut self, cli_id: &str, window: &mut Window, cx: &mut Context<Self>) {

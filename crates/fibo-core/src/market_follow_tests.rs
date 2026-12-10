@@ -43,7 +43,9 @@ fn version(plugins: &Path) -> String {
 }
 /// `h` 1.0.0 installed from the catalog, with 2.0.0 (or what `next` makes) now shipped.
 fn installed_then(name: &str) -> (PathBuf, PathBuf) {
-    let (catalog, plugins) = (tmp(name), tmp(&format!("{name}-into")));
+    // Plugin provenance lives beside plugins, so both paths need a per-case parent.
+    let root = tmp(name);
+    let (catalog, plugins) = (root.join("catalog"), root.join("plugins"));
     offer(&catalog, "1.0.0", false)
         .install_into(&plugins)
         .unwrap();
@@ -83,6 +85,8 @@ fn what_would_be_asked_about_or_was_edited_waits_for_settings() {
     // Copied in by hand: no record of where it came from.
     let (catalog, plugins) = installed_then("copied");
     std::fs::remove_dir_all(crate::setup::data_dir(&plugins, "h")).unwrap();
+    // A separate installation of the same plugin must not supply that record.
+    let _other_installation = installed_then("another-installation");
     assert!(follow(&plugins, vec![offer(&catalog, "2.0.0", false)]).is_empty());
     assert_eq!(version(&plugins), "1.0.0");
 }

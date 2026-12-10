@@ -63,6 +63,10 @@ pub(super) struct OverviewState {
     pub(super) welcome: bool,
     /// Holds keyboard focus while the overview shows, so Esc returns to the panes.
     pub(super) focus: gpui::FocusHandle,
+    /// One focus handle follows the keyboard selection across the virtualized board cards.
+    pub(super) card_focus: gpui::FocusHandle,
+    pub(super) keyboard_card: Option<String>,
+    pub(super) column_scroll: gpui::ScrollHandle,
     /// Where the top bar's toggle was drawn, for native click evidence.
     #[cfg(feature = "visual-test")]
     pub(super) toggle_at: Option<gpui::Bounds<gpui::Pixels>>,
@@ -177,6 +181,7 @@ impl Workbench {
             .workspace
             .agent_sessions
             .iter()
+            .map(|s| &**s)
             .filter(|s| {
                 s.outcome.needs_review(now())
                     && self.session_hidden(s).is_none()
@@ -229,10 +234,7 @@ impl Workbench {
                             stale
                         )
                     } else {
-                        t!(
-                            "{len} 个会话还没收尾 · 按要你做什么分好了组 · Esc 回到工作区",
-                            len = open.len()
-                        )
+                        super::board::heading::list_words(&self.workspace, &open, now())
                     })),
             )
             .child(div().flex_1())

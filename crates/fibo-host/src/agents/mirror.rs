@@ -16,7 +16,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 /// Where a sourced CLI's sessions are written: the root its adapter reports.
 pub fn dir(home: &Path, agent: Agent) -> PathBuf {
@@ -49,13 +50,22 @@ pub(super) fn publish_snapshot(path: &Path, bytes: &[u8]) -> io::Result<bool> {
     Ok(true)
 }
 
-/// One running mirror: its source, and the flag that ends its thread.
+/// One running mirror: its source, the flag that ends its thread, and the thread.
 struct Running {
     key: &'static str,
     source: RecordSource,
     stop: Arc<AtomicBool>,
+    thread: JoinHandle<()>,
 }
-static RUNNING: Mutex<Vec<Running>> = Mutex::new(Vec::new());
+/// Mirrors running, and stopped ones that may still be inside a poll.
+struct Mirrors {
+    running: Vec<Running>,
+    ending: Vec<(&'static str, JoinHandle<()>)>,
+}
+static MIRRORS: Mutex<Mirrors> = Mutex::new(Mirrors {
+    running: Vec::new(),
+    ending: Vec::new(),
+});
 
 /// One thread per registered CLI with a SQLite source; none when there is none. Called at
 /// start and whenever plugins change: a mirror whose CLI went away or changed its source ends,
@@ -63,40 +73,67 @@ static RUNNING: Mutex<Vec<Running>> = Mutex::new(Vec::new());
 pub fn sync(home: &Path) {
     super::hermes_store::start(home);
     super::dsh_store::start(home);
-    let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = MIRRORS.lock().unwrap_or_else(|e| e.into_inner());
+    let Mirrors { running, ending } = &mut *guard;
     let wanted: Vec<(Agent, RecordSource)> = Agent::all()
         .into_iter()
         .filter_map(|a| Some((a, a.spec()?.source.clone()?)))
         .collect();
-    running.retain(|r| {
-        let keep = wanted
+    for r in std::mem::take(running) {
+        if wanted
             .iter()
-            .any(|(a, s)| a.key() == r.key && *s == r.source);
-        if !keep {
+            .any(|(a, s)| a.key() == r.key && *s == r.source)
+        {
+            running.push(r);
+        } else {
             r.stop.store(true, Ordering::SeqCst);
+            r.thread.thread().unpark();
+            ending.push((r.key, r.thread));
         }
-        keep
-    });
+    }
+    ending.retain(|(_, t)| !t.is_finished());
     for (agent, source) in wanted {
         if running.iter().any(|r| r.key == agent.key()) {
             continue;
         }
-        let dir = dir(home, agent);
+        // A stopped mirror of the same CLI writes the same files and cursors: the new one
+        // starts once it is gone, or both would append the batch it is in the middle of.
+        let before = ending
+            .iter()
+            .position(|(k, _)| *k == agent.key())
+            .map(|i| ending.swap_remove(i).1);
         let stop = Arc::new(AtomicBool::new(false));
-        let (thread_source, thread_stop) = (source.clone(), stop.clone());
-        let started = std::thread::Builder::new()
-            .name(format!("mirror-{}", agent.key()))
-            .spawn(move || run(&thread_source, &dir, &thread_stop));
-        if started.is_ok() {
+        let name = format!("mirror-{}", agent.key());
+        if let Ok(thread) = start(name, &source, dir(home, agent), stop.clone(), before) {
             running.push(Running {
                 key: agent.key(),
                 source,
                 stop,
+                thread,
             });
         }
     }
 }
 
+/// A mirror thread that first waits for `before`, the stopped one it replaces.
+fn start(
+    name: String,
+    source: &RecordSource,
+    dir: PathBuf,
+    stop: Arc<AtomicBool>,
+    before: Option<JoinHandle<()>>,
+) -> io::Result<JoinHandle<()>> {
+    let source = source.clone();
+    std::thread::Builder::new().name(name).spawn(move || {
+        if let Some(before) = before {
+            let _ = before.join();
+        }
+        run(&source, &dir, &stop)
+    })
+}
+
+/// The first poll comes at once: a mirror started by a plugin install is otherwise a whole
+/// interval behind the conversation it was installed for.
 fn run(source: &RecordSource, dir: &Path, stop: &AtomicBool) {
     let mut mirror: Option<Mirror> = None;
     let mut db: Option<Connection> = None;
@@ -104,7 +141,7 @@ fn run(source: &RecordSource, dir: &Path, stop: &AtomicBool) {
     while !stop.load(Ordering::SeqCst) {
         let polled = match &mut mirror {
             Some(m) => m.poll(source, &mut db),
-            None => Mirror::open(dir).map(|m| mirror = Some(m)),
+            None => Mirror::open(dir).and_then(|m| mirror.insert(m).poll(source, &mut db)),
         };
         match polled {
             Ok(()) => last_error.clear(),
@@ -117,7 +154,18 @@ fn run(source: &RecordSource, dir: &Path, stop: &AtomicBool) {
                 }
             }
         }
-        std::thread::sleep(Duration::from_millis(source.poll_ms));
+        rest(stop, Duration::from_millis(source.poll_ms));
+    }
+}
+
+/// One interval, cut short when stopped (`sync` unparks): a successor is waiting on this thread.
+fn rest(stop: &AtomicBool, interval: Duration) {
+    let end = Instant::now() + interval;
+    while !stop.load(Ordering::SeqCst) {
+        let Some(left) = end.checked_duration_since(Instant::now()) else {
+            return;
+        };
+        std::thread::park_timeout(left);
     }
 }
 
@@ -171,7 +219,8 @@ impl Mirror {
             *db = Some(conn);
         }
         let conn = db.as_ref().expect("opened above");
-        let changed = self.changed(conn, source).map_err(io::Error::other)?;
+        let (sessions_sql, records_sql) = select_queries(conn, source).map_err(io::Error::other)?;
+        let changed = self.changed(conn, sessions_sql).map_err(io::Error::other)?;
         if changed.is_empty() {
             return Ok(());
         }
@@ -187,7 +236,7 @@ impl Mirror {
                 self.cursors.headers.insert(session.clone(), header);
                 moved = true;
             }
-            moved |= self.write_session(conn, source, &session, &cwd)?;
+            moved |= self.write_session(conn, records_sql, &session, &cwd)?;
             moved |= t > self.cursors.sessions;
             self.cursors.sessions = self.cursors.sessions.max(t);
         }
@@ -199,8 +248,8 @@ impl Mirror {
         }
     }
 
-    fn changed(&self, conn: &Connection, source: &RecordSource) -> rusqlite::Result<Vec<Changed>> {
-        let mut stmt = conn.prepare_cached(&source.sessions)?;
+    fn changed(&self, conn: &Connection, sessions_sql: &str) -> rusqlite::Result<Vec<Changed>> {
+        let mut stmt = conn.prepare_cached(sessions_sql)?;
         let names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
         // Sessions are asked for by `updated > cursor`, in the CLI's own clock: another write in
         // the very moment the cursor stands on would never come up again. So that moment is
@@ -227,7 +276,7 @@ impl Mirror {
     fn write_session(
         &mut self,
         conn: &Connection,
-        source: &RecordSource,
+        records_sql: &str,
         session: &str,
         cwd: &str,
     ) -> io::Result<bool> {
@@ -239,9 +288,7 @@ impl Mirror {
             .unwrap_or((i64::MIN, String::new()));
         let mut lines = Vec::new();
         {
-            let mut stmt = conn
-                .prepare_cached(&source.records)
-                .map_err(io::Error::other)?;
+            let mut stmt = conn.prepare_cached(records_sql).map_err(io::Error::other)?;
             let names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
             let mut rows = stmt
                 .query(rusqlite::params![session, t, id])
@@ -288,6 +335,29 @@ impl Mirror {
         )?;
         std::fs::rename(tmp, self.dir.join(".cursors.json"))
     }
+}
+
+/// First declared schema whose required tables all exist in `sqlite_master`, else the default.
+fn select_queries<'a>(
+    conn: &Connection,
+    source: &'a RecordSource,
+) -> rusqlite::Result<(&'a str, &'a str)> {
+    for schema in &source.schemas {
+        let mut stmt = conn.prepare_cached(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1 LIMIT 1",
+        )?;
+        let mut all_present = true;
+        for table in &schema.tables {
+            if !stmt.exists([table])? {
+                all_present = false;
+                break;
+            }
+        }
+        if all_present {
+            return Ok((&schema.sessions, &schema.records));
+        }
+    }
+    Ok((&source.sessions, &source.records))
 }
 
 /// A column as JSON; text that is a JSON object or array is read as one.
@@ -339,6 +409,7 @@ mod tests {
             sqlite: db,
             sessions: "SELECT id AS _session, dir AS _cwd, updated AS _t FROM session WHERE updated > ?1".into(),
             records: "SELECT t AS _t, id AS _id, role, data FROM part WHERE session_id = ?1 AND (t, id) > (?2, ?3) ORDER BY t, id".into(),
+            schemas: vec![],
             poll_ms: 200,
         };
         (source, conn)
@@ -521,17 +592,148 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    fn one_session(name: &str) -> (PathBuf, RecordSource, Connection) {
+        let root = std::env::temp_dir().join(format!("kl-mirror-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (mut source, writer) = fixture(&root);
+        source.poll_ms = 60_000;
+        writer
+            .execute_batch(
+                "INSERT INTO session VALUES('s','/w',1);
+                 INSERT INTO part VALUES('a','s',1,'user','{}');",
+            )
+            .unwrap();
+        (root, source, writer)
+    }
+
+    fn end(stop: &AtomicBool, thread: JoinHandle<()>) {
+        stop.store(true, Ordering::SeqCst);
+        thread.thread().unpark();
+        thread.join().unwrap();
+    }
+
+    /// v0.1.6 验收：OpenCode 插件重装后，新的抄写线程先睡一整个间隔才读库，短任务的状态晚几秒。
+    #[test]
+    fn a_new_mirror_reads_at_once() {
+        let (root, source, writer) = one_session("first");
+        let out = root.join("out");
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = start("t".into(), &source, out.clone(), stop.clone(), None).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while lines(&out.join("s.jsonl")).len() < 2 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            lines(&out.join("s.jsonl")).len(),
+            2,
+            "read before the first interval"
+        );
+        end(&stop, thread);
+        drop(writer);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A mirror replaced while its predecessor is still inside a poll (uninstall then install)
+    /// waits for it: two would each append the same rows from their own cursors.
+    #[test]
+    fn a_replacing_mirror_waits_for_the_one_it_replaces() {
+        let (root, source, writer) = one_session("replace");
+        let out = root.join("out");
+        // The old mirror holds the cursors it read before the new one started.
+        let mut old = Mirror::open(&out).unwrap();
+        let old_source = source.clone();
+        let before = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            old.poll(&old_source, &mut None).unwrap();
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = start("t".into(), &source, out.clone(), stop.clone(), Some(before)).unwrap();
+        std::thread::sleep(Duration::from_millis(800));
+        end(&stop, thread);
+        let ids: Vec<Value> = lines(&out.join("s.jsonl"))
+            .iter()
+            .map(|l| l["_id"].clone())
+            .collect();
+        assert_eq!(ids, [Value::Null, "a".into()], "header and row, once each");
+        drop(writer);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_missing_database_is_an_error_not_a_panic() {
         let source = RecordSource {
             sqlite: PathBuf::from("/nonexistent/mooring/cli.db"),
             sessions: "SELECT 1".into(),
             records: "SELECT 1".into(),
+            schemas: vec![],
             poll_ms: 200,
         };
         let mut mirror = Mirror::open(Path::new("/nonexistent/mooring/out")).unwrap();
         let mut db = None;
         assert!(mirror.poll(&source, &mut db).is_err());
         assert!(db.is_none());
+    }
+
+    #[test]
+    fn schema_variant_activates_live_once_its_tables_appear() {
+        let root = std::env::temp_dir().join(format!("kl-mirror-schema-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (mut source, writer) = fixture(&root);
+        source.schemas.push(fibo_core::agent::SourceSchema {
+            tables: vec!["session_v2".into(), "part_v2".into()],
+            sessions:
+                "SELECT id AS _session, dir AS _cwd, updated AS _t FROM session_v2 WHERE updated > ?1"
+                    .into(),
+            records:
+                "SELECT t AS _t, id AS _id, role, data FROM part_v2 WHERE session_id = ?1 AND (t, id) > (?2, ?3) ORDER BY t, id"
+                    .into(),
+        });
+        writer
+            .execute_batch(
+                "INSERT INTO session VALUES('s1','/w',10);
+                 INSERT INTO part VALUES('a','s1',10,'user','{\"text\":\"v1\"}');",
+            )
+            .unwrap();
+        let out = root.join("out");
+        let mut mirror = Mirror::open(&out).unwrap();
+        let mut db = None;
+        mirror.poll(&source, &mut db).unwrap();
+        assert_eq!(lines(&out.join("s1.jsonl")).len(), 2);
+
+        // Partial schema (only session_v2, not part_v2) still uses the default v1 query.
+        writer
+            .execute_batch(
+                "CREATE TABLE session_v2(id TEXT, dir TEXT, updated INTEGER);
+                 INSERT INTO session VALUES('s1b','/w',15);
+                 INSERT INTO part VALUES('b','s1b',15,'user','{\"text\":\"still-v1\"}');",
+            )
+            .unwrap();
+        mirror.poll(&source, &mut db).unwrap();
+        assert_eq!(lines(&out.join("s1b.jsonl")).len(), 2);
+
+        // Once all required v2 tables appear on the live connection, polling switches to v2.
+        writer
+            .execute_batch(
+                "CREATE TABLE part_v2(id TEXT, session_id TEXT, t INTEGER, role TEXT, data TEXT);
+                 INSERT INTO session_v2 VALUES('s1','/w',10),('s2','/w',20);
+                 INSERT INTO part_v2 VALUES('c','s2',20,'user','{\"text\":\"v2\"}');",
+            )
+            .unwrap();
+        mirror.poll(&source, &mut db).unwrap();
+        assert_eq!(
+            lines(&out.join("s1.jsonl")).len(),
+            2,
+            "old session not replayed"
+        );
+        assert_eq!(
+            lines(&out.join("s2.jsonl")).len(),
+            2,
+            "new v2 session mirrored"
+        );
+        assert_eq!(lines(&out.join("s2.jsonl"))[1]["data"]["text"], "v2");
+        drop((mirror, db, writer));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

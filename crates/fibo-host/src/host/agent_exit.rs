@@ -229,12 +229,8 @@ mod tests {
             exit_code: None,
             error: None,
         });
-        next.agent_sessions.push(super::super::tests::session(
-            "assistant",
-            10,
-            Some("shell"),
-            true,
-        ));
+        next.agent_sessions
+            .push(super::super::tests::session("assistant", 10, Some("shell"), true).into());
         host.commit(next).unwrap();
         host.agent_pids.insert(11, "assistant".into());
         host.agent_pids.insert(12, "assistant".into());

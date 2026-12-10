@@ -322,6 +322,7 @@ pub fn task_state(w: &Workspace, task: &Task, now: u64) -> TaskState {
         return TaskState::Proven;
     }
     let sessions: Vec<&AgentSession> = (w.agent_sessions.iter())
+        .map(|s| &**s)
         .filter(|s| s.task.as_ref() == Some(&task.id))
         .collect();
     if sessions.iter().any(|s| of(w, s, now) != Status::Closed) {
@@ -342,8 +343,11 @@ pub fn task_state(w: &Workspace, task: &Task, now: u64) -> TaskState {
         (true, true) => TaskState::NotStarted,
     }
 }
+/// How long an external log (no managed terminal) stays 在跑 without new output.
+pub const EXTERNAL_RUNNING_TTL_SECS: u64 = 900;
+
 /// The todo a session works for is one you closed.
-fn task_closed(w: &Workspace, s: &AgentSession) -> bool {
+pub(crate) fn task_closed(w: &Workspace, s: &AgentSession) -> bool {
     s.task.as_ref().is_some_and(|id| {
         matches!(
             w.task_outcomes.get(id),
@@ -375,10 +379,6 @@ pub fn needs_you(w: &Workspace, s: &AgentSession, now: u64) -> bool {
 pub fn asks_for_you(w: &Workspace, s: &AgentSession, now: u64) -> bool {
     // The session's own fields first: the window asks this of every session on every
     // frame, and most fail here before the content lookup hashes their id.
-    let shown = || match w.content.get(&s.id) {
-        Some(c) => c.hidden_for(s).is_none(),
-        None => s.current && s.binding.is_some(),
-    };
     // The terminal's conversation, in a tab (one whose process failed still asks), or one
     // its CLI runs in the background, a click from a terminal.
     ((s.managed()
@@ -388,7 +388,7 @@ pub fn asks_for_you(w: &Workspace, s: &AgentSession, now: u64) -> bool {
             .is_some_and(|t| w.terminal_tab(t).is_some()))
         || w.background_job(s).is_some())
         && s.outcome.needs_review(now)
-        && shown()
+        && crate::status_group::shown(w, s)
         && !task_closed(w, s)
         && of(w, s, now).needs_you()
 }
@@ -484,7 +484,7 @@ fn live(w: &Workspace, s: &AgentSession, c: Option<&Content>, now: u64) -> Statu
     match turn {
         Turn::Error => Status::Error,
         // Only what will wake it. A server wakes nothing, so that turn is simply over.
-        _ if background.wakes() => Status::Background,
+        Turn::Completed if background.wakes() => Status::Background,
         Turn::Interrupted => Status::Paused,
         _ => Status::Review,
     }
@@ -505,7 +505,7 @@ fn recorded(w: &Workspace, s: &AgentSession, c: Option<&Content>, now: u64) -> S
     let left_its_terminal = s.terminal.is_some();
     let running = c.turn == Turn::Running
         && !left_its_terminal
-        && (s.current || now.saturating_sub(c.updated) < 900);
+        && now.saturating_sub(c.updated) < EXTERNAL_RUNNING_TTL_SECS;
     let last_turn = if c.turn_started > 0 {
         c.turn_started
     } else {
@@ -524,6 +524,8 @@ fn recorded(w: &Workspace, s: &AgentSession, c: Option<&Content>, now: u64) -> S
     if c.turn == Turn::Waiting && !left_its_terminal {
         return Status::Waiting;
     }
+    // An exit with no code is 停下了: the host hung it up (its pane closed, `fibo close`)
+    // or saw the end only by pid. Rows from before 12-10 kept a close's code: still 出错了.
     let failed = w
         .terminals
         .iter()
@@ -532,13 +534,8 @@ fn recorded(w: &Workspace, s: &AgentSession, c: Option<&Content>, now: u64) -> S
             matches!(t.state, ProcessState::Failed | ProcessState::Interrupted)
                 || t.exit_code.is_some_and(|c| c != 0)
         });
-    let background = c.background.unwrap_or_default();
     if c.turn == Turn::Error || failed {
         Status::Error
-    } else if c.turn == Turn::Completed && s.current && background.keeps_working() {
-        Status::Running
-    } else if c.turn == Turn::Completed && s.current && background.wakes() {
-        Status::Background
     } else if c.turn == Turn::Completed {
         Status::Review
     } else if running {

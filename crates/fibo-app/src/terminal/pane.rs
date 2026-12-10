@@ -123,6 +123,8 @@ pub struct Pane {
     blink_on: bool,
     /// Bumped to retire the running blink timer.
     blink_epoch: u64,
+    /// Cancellable blink timer so rapid typing never piles up detached tasks.
+    blink_task: Option<gpui::Task<()>>,
     /// When the user last sent input; its echo is drawn without waiting for the shared tick.
     typed: Option<Instant>,
     search: Search,
@@ -298,6 +300,7 @@ impl Pane {
             last_focus: false,
             blink_on: true,
             blink_epoch: 0,
+            blink_task: None,
             typed: None,
             search: Search::default(),
             reading_bookmark: None,

@@ -3,12 +3,17 @@
 // itself. No fingerprint or face check: docs/decisions/2026-11-28-phone-no-lock.md.
 import { Alert, Platform } from 'react-native';
 import { tr } from './i18n';
-import { type Card, getMachine, NOT_YET, refresh, write } from './remote/hub';
+import { type Card, getMachine, refresh, write } from './remote/hub';
 import { type ControlTarget, controlRemote, writeAgentControl } from './remote/agentControl';
 import { type Outcome, type SessionOutcome, SNOOZE, outcomeUndo, sessionOutcome } from './remote/outcome';
 import { readSettings } from './store/settings';
 import { FULL_CONFIRM, type ModeKind, type ModeOption } from './ui/modes';
+import { oops } from './ui/oops';
 import { type Ask, asksTwice } from './ui/parse';
+import { toBase64 } from './ui/adts';
+import { utf8 } from './remote/bytes';
+
+export { oops };
 
 /** Yes or no from the person, as a system dialog. */
 export function confirm(title: string, detail: string, ok: string, destructive = false): Promise<boolean> {
@@ -135,23 +140,30 @@ export function sendToConversation(machine: string, card: Pick<Card, 'id' | 'ses
   return write(machine, 'send', { terminal: card.id, session: card.session ?? '', text, enter: true });
 }
 
+/**
+ * Answers a question in words through its menu's 「Type something else」: its number opens the
+ * field, the words go in, Enter answers. Each step waits for the menu to redraw, as typing would.
+ */
+export async function answerOther(machine: string, terminal: string, key: string, words: string) {
+  const step = () => new Promise((r) => setTimeout(r, 300));
+  await write(machine, 'keys', { terminal, keys: [key] });
+  await step();
+  await write(machine, 'input', { terminal, data: toBase64(utf8(words.replace(/\s*\n\s*/g, ' ').trim())) });
+  await step();
+  await write(machine, 'keys', { terminal, keys: ['enter'] });
+}
+
 /** Writes against the card shown by the phone and returns the outcome that undo restores. */
-export async function settle(machine: string, card: Card & { outcome_version?: string }, outcome: SessionOutcome) {
+export async function settle(machine: string, card: Card, outcome: SessionOutcome) {
   const fields = sessionOutcome(card, outcome);
   try {
-    const receipt = await write(machine, 'outcome', fields);
+    const receipt = await write<{ version?: unknown; current?: Outcome }>(machine, 'outcome', fields);
     const undo = outcomeUndo(fields.seen, receipt);
     const after: Outcome | undefined = outcome === SNOOZE ? receipt.current : outcome;
     return undo && after ? { ...undo, after } : null;
   } finally {
     setTimeout(() => refresh(machine), 200);
   }
-}
-
-/** Shows an error the way the platform does. */
-export function oops(text: string) {
-  if (Platform.OS === 'web') globalThis.alert?.(text);
-  else Alert.alert('', text);
 }
 
 /** 先不管 a space on the computer, or take it back (`spacequiet`); the list then says so. */

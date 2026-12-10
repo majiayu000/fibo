@@ -1,5 +1,5 @@
 use fibo_core::model::*;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, TransactionBehavior};
 use std::io;
 mod archive;
 mod outcome_turns;
@@ -11,7 +11,7 @@ mod startup;
 #[cfg(test)]
 mod schema_tests;
 
-pub(crate) use requests::{AppliedRequest, PendingClose, StopTarget};
+pub(crate) use requests::{AppliedRequest, PendingClose, StopTarget, UNSURE as REQUEST_UNSURE};
 pub struct Store(Connection);
 const SCHEMA_VERSION: i32 = 1;
 fn db_error(error: impl std::error::Error + Send + Sync + 'static) -> io::Error {
@@ -298,7 +298,10 @@ impl Store {
         w: &Workspace,
         applied: Option<AppliedRequest<'_>>,
     ) -> io::Result<()> {
-        let tx = self.0.transaction().map_err(db_error)?;
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
         Self::write_workspace(&tx, before, w, applied)?;
         tx.commit().map_err(db_error)
     }
@@ -563,10 +566,22 @@ impl Store {
 }
 
 fn changed<'a, T: PartialEq>(before: &[T], after: &'a [T], id: impl Fn(&T) -> &str) -> Vec<&'a T> {
-    let old: std::collections::HashMap<_, _> = before.iter().map(|item| (id(item), item)).collect();
-    after
-        .iter()
-        .filter(|item| old.get(id(item)).is_none_or(|previous| *previous != *item))
+    // Rows keep their places from one commit to the next, so each is compared with the
+    // row at its place; the lookup by id is built only once one has moved (#537: a
+    // map over 7000 sessions for every log line was a third of a refresh).
+    let mut old: Option<std::collections::HashMap<_, _>> = None;
+    (after.iter().enumerate())
+        .filter(|(at, item)| {
+            let previous = match before.get(*at).filter(|p| id(p) == id(item)) {
+                Some(previous) => Some(previous),
+                None => old
+                    .get_or_insert_with(|| before.iter().map(|b| (id(b), b)).collect())
+                    .get(id(item))
+                    .copied(),
+            };
+            previous.is_none_or(|previous| previous != *item)
+        })
+        .map(|(_, item)| item)
         .collect()
 }
 

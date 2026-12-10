@@ -44,4 +44,12 @@ impl Host {
         }
         seen.readings.clone()
     }
+    /// Asks again at the next draw: that machine's plugins just changed.
+    pub fn ask_quotas_again(&self) {
+        let Some(f) = &self.0 else { return };
+        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(seen) = asked.as_mut().and_then(|a| a.get_mut(&f.local)) {
+            seen.at = None;
+        }
+    }
 }

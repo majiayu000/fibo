@@ -1,6 +1,10 @@
 //! Handles the launch request.
 use super::*;
 
+// Git already serializes worktree creation. A phone checks the receipt again
+// while this lock is held, without queuing on an unfinished Git checkout.
+static PHONE_WORKTREE: Mutex<()> = Mutex::new(());
+
 enum Placement {
     Tab(fibo_core::model::Tab),
     Split {
@@ -11,14 +15,50 @@ enum Placement {
 }
 
 pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
-    let (request, open) = match request {
+    dispatch_with(shared, request, pty::spawn_with_token)
+}
+
+fn dispatch_with(
+    shared: &Shared,
+    request: Request,
+    spawn: impl FnOnce(
+        &[String],
+        &Path,
+        u16,
+        u16,
+        &str,
+        &str,
+        Option<&str>,
+    ) -> io::Result<(term::Child, term::Master)>,
+) -> io::Result<Reply> {
+    let worktree_open = matches!(&request, Request::RemoteOpenWorktree { .. });
+    let _phone_worktree = if worktree_open {
+        match PHONE_WORKTREE.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(Reply::RemoteOpenPending),
+            Err(std::sync::TryLockError::Poisoned(error)) => Some(error.into_inner()),
+        }
+    } else {
+        None
+    };
+    let (request, open, worktree_name) = match request {
         Request::RemoteOpen {
             request,
             fingerprint,
             launch: None,
+        }
+        | Request::RemoteOpenWorktree {
+            request,
+            fingerprint,
+            launch: None,
+            ..
         } => {
-            let host = lock(shared)?;
-            return Ok(repeat_open(&host, &request, &fingerprint)?
+            let host = if worktree_open {
+                lock(shared)?
+            } else {
+                launch_gate::ready(shared, None)?
+            };
+            return Ok(repeat_open(&host, &request, &fingerprint, worktree_open)?
                 .unwrap_or_else(|| Reply::Workspace(host.snapshot())));
         }
         Request::RemoteOpen {
@@ -26,14 +66,29 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             fingerprint,
             launch: Some(launch),
         } if matches!(*launch, Request::LaunchTab { .. }) => {
-            (*launch, Some((request, fingerprint)))
+            (*launch, Some((request, fingerprint)), None)
         }
-        Request::RemoteOpen { .. } => {
+        Request::RemoteOpenWorktree {
+            request,
+            fingerprint,
+            launch: Some(launch),
+            name,
+        } if matches!(
+            *launch,
+            Request::LaunchTab {
+                task_to_start: None,
+                ..
+            }
+        ) =>
+        {
+            (*launch, Some((request, fingerprint)), Some(name))
+        }
+        Request::RemoteOpen { .. } | Request::RemoteOpenWorktree { .. } => {
             return Err(io::Error::other(
                 "remote open requires a launch tab request",
             ));
         }
-        request => (request, None),
+        request => (request, None, None),
     };
     let (launch, placement, task_to_start) = match request {
         Request::LaunchTab {
@@ -78,12 +133,33 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             let placed = placement.is_some();
             let colors = colors.unwrap_or(scheme.colors());
             geometry(cols, rows)?;
-            let mut host = lock(shared)?;
+            let mut host = if worktree_open {
+                lock(shared)?
+            } else {
+                launch_gate::ready(shared, None)?
+            };
             if let Some((request, fingerprint)) = &open {
-                if let Some(reply) = repeat_open(&host, request, fingerprint)? {
+                if let Some(reply) = repeat_open(&host, request, fingerprint, worktree_open)? {
                     return Ok(reply);
                 }
             }
+            let worktree = if let (Some(name), Some((request, _))) = (&worktree_name, &open) {
+                if start.as_ref().is_none_or(|start| start.resume.is_some()) {
+                    return Err(io::Error::other(t!(
+                        "请在已选空间里用 Agent 新开会话，再建 worktree"
+                    )));
+                }
+                let dir = host
+                    .workspace
+                    .spaces
+                    .iter()
+                    .find(|entry| entry.id == space)
+                    .map(|entry| entry.cwd.clone())
+                    .ok_or_else(|| io::Error::other(t!("这个空间已经不在了")))?;
+                Some((name, request, dir))
+            } else {
+                None
+            };
             let applied =
                 open.as_ref()
                     .map(|(request, fingerprint)| crate::store::AppliedRequest {
@@ -98,10 +174,18 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             // does for its own host.
             // A resend is matched by what was asked, which the folder fallback never changes.
             let asked = cwd.clone();
-            let cwd = super::start_dir::start_dir(&host.workspace, &space, cwd);
+            let cwd = if worktree.is_some() {
+                cwd
+            } else {
+                super::start_dir::start_dir(&host.workspace, &space, cwd)
+            };
             if let Some(existing) = host.workspace.terminals.iter().find(|s| s.id == id) {
                 let same_dir = existing.cwd == asked || existing.cwd == cwd;
-                if existing.argv != argv || !same_dir || existing.space != space {
+                if worktree.is_some()
+                    || existing.argv != argv
+                    || !same_dir
+                    || existing.space != space
+                {
                     return Err(io::Error::other(
                         "launch ID was already used with different arguments",
                     ));
@@ -137,12 +221,6 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 }
                 return Ok(Reply::Workspace(host.snapshot()));
             }
-            if let Some(task) = task_to_start.as_deref() {
-                check_task_start(&host.workspace, task)?;
-            }
-            if let Some(start) = &start {
-                check_resume(&host.workspace, start)?;
-            }
             if id.is_empty()
                 || argv.is_empty()
                 || argv[0].is_empty()
@@ -152,9 +230,6 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 return Err(io::Error::other(
                     "launch needs an ID, argv and an absolute existing working directory",
                 ));
-            }
-            if !host.workspace.spaces.iter().any(|s| s.id == space) {
-                return Err(io::Error::other("space not found"));
             }
             super::worktrees::check_launch(Path::new(&cwd))?;
             let mut vt = Vt::new(cols, rows)?;
@@ -168,88 +243,174 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             })?;
             let cell = CellPixels::default();
             vt.answer_queries(cell.clone())?;
-            let mut next = host.workspace.clone();
-            next.terminals.push(Terminal {
+            let mut terminal = Terminal {
                 id: id.clone(),
-                space: space.clone(),
-                argv: argv.clone(),
-                cwd: cwd.clone(),
+                space,
+                argv,
+                cwd,
                 pid: None,
                 state: ProcessState::Starting,
                 exit_code: None,
                 error: None,
+            };
+            let start = start.map(|s| AgentStart {
+                at: fibo_core::content::now(),
+                ..s
             });
-            if let Some(start) = start {
-                let at = fibo_core::content::now();
-                next.agent_starts
-                    .insert(id.clone(), AgentStart { at, ..start });
-            }
-            match placement {
-                Some(Placement::Tab(tab)) => place_tab(&mut next, tab)?,
-                Some(Placement::Split { tab, target, axis }) => {
-                    if !next
-                        .terminal_tab(&target)
-                        .is_some_and(|current| current.id == tab && current.space == space)
-                    {
-                        return Err(io::Error::other(t!("画面不存在")));
-                    }
-                    next.edit(Edit::SetPendingTask {
-                        terminal: id.clone(),
-                        task: task_to_start,
-                    })
-                    .map_err(io::Error::other)?;
-                    next.edit(Edit::SplitPane {
-                        target,
-                        terminal: id.clone(),
-                        axis,
-                        before: false,
-                        share: 5000,
-                        forced: true,
-                    })
-                    .map_err(io::Error::other)?;
-                    wake_space(&mut next, &space)?;
-                }
-                None => {
-                    host.commit(next)?;
-                    next = host.workspace.clone();
-                }
-            }
-            let (mut child, master) =
-                match pty::spawn(&argv, Path::new(&cwd), cols, rows, &id, colors.colorfgbg()) {
-                    Ok(result) => result,
-                    Err(error) => {
-                        if !placed {
-                            failed(&mut host, &id, &error)?;
+            let prepare = |w: &Workspace, terminal: &Terminal| {
+                prepare(
+                    w,
+                    terminal,
+                    placement.as_ref(),
+                    task_to_start.as_deref(),
+                    start.as_ref(),
+                )
+            };
+            let next = if let Some((name, request, dir)) = &worktree {
+                // Validate placement before Git, then recheck the space immediately
+                // before it writes and again before reserving the PTY launch.
+                prepare(&host.workspace, &terminal)?;
+                host.store.started(request)?;
+                drop(host);
+                let mut git_started = false;
+                terminal.cwd =
+                    match super::new_worktree::make_in_space(&terminal.cwd, name, dir, || {
+                        worktree_space_is(&lock(shared)?.workspace, &terminal.space, dir)?;
+                        git_started = true;
+                        Ok(())
+                    }) {
+                        Ok(path) => path,
+                        Err(error) if git_started => {
+                            // The cleanup of a failed checkout is best effort. Keep
+                            // the started receipt until the user checks for leftovers.
+                            eprintln!("worktree checkout did not finish: {error}");
+                            return Ok(Reply::RemoteOpenInterrupted);
                         }
-                        return Err(error);
-                    }
+                        Err(error) => {
+                            lock(shared)?.store.refused(request, &error.to_string())?;
+                            return Err(error);
+                        }
+                    };
+                host = match launch_gate::ready(shared, None) {
+                    Ok(host) => host,
+                    Err(error) => return Ok(retained_worktree(None, &terminal.cwd, error)),
                 };
-            let (reader, input) = match master
-                .reader()
-                .and_then(|r| Ok((r, Input::start(&master, &id)?)))
-            {
-                Ok(started) => started,
-                Err(e) => {
-                    cancel_start(&mut child, &master);
-                    if !placed {
-                        failed(&mut host, &id, &e)?;
+                let ready = (|| {
+                    worktree_space_is(&host.workspace, &terminal.space, dir)?;
+                    if host.workspace.terminals.iter().any(|t| t.id == id) {
+                        return Err(io::Error::other("launch ID was already used"));
                     }
-                    return Err(e);
+                    if !Path::new(&terminal.cwd).is_dir() {
+                        return Err(io::Error::other(t!("目录不存在")));
+                    }
+                    super::worktrees::check_launch(Path::new(&terminal.cwd))?;
+                    prepare(&host.workspace, &terminal)
+                })();
+                match ready {
+                    Ok(next) => next,
+                    Err(error) => {
+                        return Ok(retained_worktree(
+                            Some((&mut host.store, request)),
+                            &terminal.cwd,
+                            error,
+                        ));
+                    }
+                }
+            } else {
+                prepare(&host.workspace, &terminal)?
+            };
+            let staged = if placed {
+                Some((host.workspace.revision, next))
+            } else {
+                host.commit(next)?;
+                None
+            };
+            let _launch = launch_gate::begin(&mut host, &id);
+            drop(host);
+            // Neither spawn, duplicating the PTY nor cancelling/reaping a failed start
+            // may hold the host mutex.
+            let hook_token = uuid::Uuid::new_v4().simple().to_string();
+            let result = spawn(
+                &terminal.argv,
+                Path::new(&terminal.cwd),
+                cols,
+                rows,
+                &id,
+                colors.colorfgbg(),
+                Some(&hook_token),
+            )
+            .and_then(|(mut child, master)| {
+                match master
+                    .reader()
+                    .and_then(|r| Ok((r, Input::start(&master, &id)?)))
+                {
+                    Ok((reader, input)) => Ok((child, master, reader, input)),
+                    Err(error) => {
+                        cancel_start(&mut child, &master);
+                        Err(error)
+                    }
+                }
+            });
+            let mut host = match lock(shared) {
+                Ok(host) => host,
+                Err(error) if worktree_open => {
+                    if let Ok((mut child, master, _, _)) = result {
+                        cancel_start(&mut child, &master);
+                    }
+                    return Ok(retained_worktree(None, &terminal.cwd, error));
+                }
+                Err(error) => return Err(error),
+            };
+            let (mut child, master, reader, input) = match result {
+                Ok(result) => result,
+                Err(error) => {
+                    if let Some((_, request, _)) = &worktree {
+                        return Ok(retained_worktree(
+                            Some((&mut host.store, request)),
+                            &terminal.cwd,
+                            error,
+                        ));
+                    }
+                    if !placed {
+                        failed(&mut host, &id, &error)?;
+                    }
+                    return Err(error);
                 }
             };
             let pid = child.id();
-            let session = next.terminals.last_mut().unwrap();
-            session.pid = Some(pid);
-            session.state = ProcessState::Running;
-            if let Err(e) = host.commit_applying(next, applied) {
-                cancel_start(&mut child, &master);
-                // Standalone launch already wrote its Starting row.
-                if !placed {
-                    if let Err(also) = failed(&mut host, &id, &e) {
-                        eprintln!("terminal {id}: could not record its failed start: {also}");
+            let commit = (|| {
+                let mut next = match staged {
+                    Some((revision, next)) if revision == host.workspace.revision => next,
+                    Some(_) => prepare(&host.workspace, &terminal)?,
+                    None => host.workspace.clone(),
+                };
+                let session = next
+                    .terminals
+                    .iter_mut()
+                    .find(|t| t.id == id && t.state == ProcessState::Starting)
+                    .ok_or_else(|| io::Error::other("launch reservation no longer exists"))?;
+                session.pid = Some(pid);
+                session.state = ProcessState::Running;
+                host.commit_applying(next, applied)
+            })();
+            if let Err(e) = commit {
+                let reply = if let Some((_, request, _)) = &worktree {
+                    Ok(retained_worktree(
+                        Some((&mut host.store, request)),
+                        &terminal.cwd,
+                        e,
+                    ))
+                } else {
+                    if !placed {
+                        if let Err(also) = failed(&mut host, &id, &e) {
+                            eprintln!("terminal {id}: could not record its failed start: {also}");
+                        }
                     }
-                }
-                return Err(e);
+                    Err(e)
+                };
+                drop(host);
+                cancel_start(&mut child, &master);
+                return reply;
             }
             let started = host
                 .workspace
@@ -257,6 +418,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 .contains_key(&id)
                 .then(|| id.clone());
             let opened = open.is_some().then(|| id.clone());
+            host.terminal_tokens.insert(id.clone(), hook_token);
             run_live(
                 &mut host,
                 shared,
@@ -275,6 +437,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                     drained: false,
                     status: None,
                     exit_code: None,
+                    hung_up: false,
                     title: String::new(),
                     cell,
                     input_at: None,
@@ -298,8 +461,108 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
     }
 }
 
-fn repeat_open(host: &Host, request: &RequestId, fingerprint: &str) -> io::Result<Option<Reply>> {
+fn worktree_space_is(workspace: &Workspace, id: &str, cwd: &str) -> io::Result<()> {
+    if workspace
+        .spaces
+        .iter()
+        .any(|space| space.id == id && space.cwd == cwd)
+    {
+        Ok(())
+    } else {
+        Err(io::Error::other(t!("这个空间已经不在了")))
+    }
+}
+
+fn retained_worktree(
+    receipt: Option<(&mut Store, &RequestId)>,
+    cwd: &str,
+    error: io::Error,
+) -> Reply {
+    let why = error.to_string();
+    let reason = t!("新 worktree 已建在 {cwd}，但终端没有启动：{why}", cwd, why);
+    if let Some((store, request)) = receipt {
+        if let Err(error) = store.retain_worktree(request, &reason) {
+            // The existing started receipt still prevents a replay.
+            eprintln!("could not record the retained worktree: {error}");
+        }
+    }
+    Reply::RemoteOpenRetained { reason }
+}
+
+/// Build against the current workspace again if a concurrent edit landed during spawn.
+fn prepare(
+    workspace: &Workspace,
+    terminal: &Terminal,
+    placement: Option<&Placement>,
+    task: Option<&str>,
+    start: Option<&AgentStart>,
+) -> io::Result<Workspace> {
+    if !workspace.spaces.iter().any(|s| s.id == terminal.space) {
+        return Err(io::Error::other("space not found"));
+    }
+    if let Some(task) = task {
+        check_task_start(workspace, task)?;
+    }
+    if let Some(start) = start {
+        check_resume(workspace, start)?;
+    }
+    let mut next = workspace.clone();
+    next.terminals.push(terminal.clone());
+    if let Some(start) = start {
+        next.agent_starts.insert(terminal.id.clone(), start.clone());
+    }
+    match placement {
+        Some(Placement::Tab(tab)) => place_tab(&mut next, tab.clone())?,
+        Some(Placement::Split { tab, target, axis }) => {
+            if !next
+                .terminal_tab(target)
+                .is_some_and(|current| current.id == *tab && current.space == terminal.space)
+            {
+                return Err(io::Error::other(t!("画面不存在")));
+            }
+            next.edit(Edit::SetPendingTask {
+                terminal: terminal.id.clone(),
+                task: task.map(str::to_owned),
+            })
+            .map_err(io::Error::other)?;
+            next.edit(Edit::SplitPane {
+                target: target.clone(),
+                terminal: terminal.id.clone(),
+                axis: *axis,
+                before: false,
+                share: 5000,
+                forced: true,
+            })
+            .map_err(io::Error::other)?;
+            wake_space(&mut next, &terminal.space)?;
+        }
+        None => {}
+    }
+    Ok(next)
+}
+
+fn repeat_open(
+    host: &Host,
+    request: &RequestId,
+    fingerprint: &str,
+    worktree: bool,
+) -> io::Result<Option<Reply>> {
     let Some((original, terminal)) = host.store.open_receipt(request)? else {
+        if let Some(Err(error)) = host.store.settled(request)? {
+            if let Some(reason) = Store::retained_worktree_reason(&error) {
+                return if worktree {
+                    Ok(Some(Reply::RemoteOpenRetained {
+                        reason: reason.to_owned(),
+                    }))
+                } else {
+                    Err(io::Error::other(reason.to_owned()))
+                };
+            }
+            if worktree && error == crate::store::REQUEST_UNSURE {
+                return Ok(Some(Reply::RemoteOpenInterrupted));
+            }
+            return Err(io::Error::other(error));
+        }
         return Ok(None);
     };
     if original != fingerprint {
@@ -423,3 +686,6 @@ fn failed(host: &mut Host, id: &str, error: &io::Error) -> io::Result<()> {
     }
     host.commit(next)
 }
+
+#[cfg(test)]
+mod tests;

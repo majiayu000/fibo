@@ -64,8 +64,8 @@ function ToolCallDetail({ machine, session, call }: { machine: string; session: 
     const r = online && can ? remote(machine) : null;
     if (!r) return;
     let live = true;
-    r.request('toolcall', { session, call })
-      .then((d: ToolDetail) => {
+    r.request<ToolDetail>('toolcall', { session, call })
+      .then((d) => {
         if (!live) return;
         setDetail(d);
         setTexts({ input: loaded(d.input), output: d.output && loaded(d.output) });
@@ -92,9 +92,10 @@ function ToolCallDetail({ machine, session, call }: { machine: string; session: 
         let at = end;
         let now = text;
         while (now && missing(now, at) > 0 && !left.current) {
-          const piece = await r.request('toolcall', { session, call, part, offset: at });
+          const piece = await r.request<{ text: string; next: number }>('toolcall', { session, call, part, offset: at });
+          if (left.current) break;
           const next: Loaded = extend(now, piece.text);
-          at = piece.next as number;
+          at = piece.next;
           now = next;
           const reached = at;
           setTexts((old) => old && { ...old, [part]: next });
@@ -102,9 +103,9 @@ function ToolCallDetail({ machine, session, call }: { machine: string; session: 
           if (!all) break;
         }
       } catch (e) {
-        setError((e as Error).message);
+        if (!left.current) setError((e as Error).message);
       } finally {
-        setFetching(false);
+        if (!left.current) setFetching(false);
       }
     },
     [machine, session, call, part, end, text, fetching],

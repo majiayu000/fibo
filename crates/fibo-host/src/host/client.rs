@@ -11,6 +11,7 @@ mod modes;
 mod new_worktree;
 mod once;
 mod pictures;
+mod plugins;
 mod pr_status;
 mod recover_terminal;
 mod stop;
@@ -28,10 +29,25 @@ pub(super) use typing::*;
 /// own thread meanwhile; no lock is held while a reply is written.
 pub(super) const REPLY_STALL: Duration = Duration::from_secs(30);
 
-pub(super) fn serve_client(
+/// Privilege tier of the local socket a client connected on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SocketRole {
+    /// Full workbench control (`workbench.sock`).
+    Admin,
+    /// Dedicated hook-only endpoint (`hook.sock`): accepts `Request::Hook` alone.
+    Hook,
+}
+
+#[cfg(test)]
+pub(super) fn serve_client(stream: local::Stream, host: Shared, connection: u64) -> io::Result<()> {
+    serve_client_with_role(stream, host, connection, SocketRole::Admin)
+}
+
+pub(super) fn serve_client_with_role(
     mut stream: local::Stream,
     host: Shared,
     connection: u64,
+    role: SocketRole,
 ) -> io::Result<()> {
     if !stream.peer_is_this_account()? {
         return Err(io::Error::new(
@@ -65,6 +81,14 @@ pub(super) fn serve_client(
                 continue;
             }
         };
+        if role == SocketRole::Hook && !matches!(request, Request::Hook { .. }) {
+            send(
+                &mut stream,
+                CONTROL,
+                &Reply::Error("hook socket accepts hook requests only".into()),
+            )?;
+            continue;
+        }
         if matches!(request, Request::WatchRecognition) {
             return watch_recognition(stream, host, connection);
         }
@@ -106,11 +130,15 @@ pub(super) fn serve_client(
             id,
             takeover,
             watch,
+            clipboard,
         } = request
         {
-            let host_state = lock(&host)?;
+            let host_state = launch_gate::ready(&host, Some(&id))?;
             if let Some(terminal) = host_state.terminals.get(&id).cloned() {
                 drop(host_state);
+                if clipboard && !watch {
+                    clipboard_asked(connection);
+                }
                 return attach(
                     stream,
                     terminal,
@@ -165,7 +193,7 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
     }
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        let mut host = lock(shared)?;
+        let mut host = launch_gate::ready(shared, None)?;
         let frozen = Instant::now();
         // Settle known failed exit writes before handing off the remaining PTYs.
         // These commits can also start a child report.
@@ -229,6 +257,7 @@ fn hand_over_paused(
             rows: live.rows,
             title: live.title.clone(),
             cell: live.cell.get(),
+            hook_token: host.terminal_tokens.get(id).cloned(),
         })
         .collect();
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
@@ -315,6 +344,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 .workspace
                 .agent_sessions
                 .iter()
+                .map(|s| &**s)
                 .filter(|s| s.current)
                 .filter(|s| {
                     host.workspace
@@ -346,24 +376,15 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             ))
         }
         Request::ReloadPlugins => {
-            fibo_core::plugin::reload();
-            let home = fibo_platform::dirs::home().unwrap_or_default();
-            crate::agents::mirror::sync(&home);
-            let mut host = lock(shared)?;
-            // A CLI that arrived or left changes which directories are read. The subscription
-            // restarts from its checkpoint with the new roots, and walks the new one once.
-            let roots = crate::agents::roots_after_reload(&host.index.roots, &home);
-            if roots != host.index.roots {
-                host.index.roots = roots.clone();
-                host.new_roots = Some(roots);
-                if let Some(events) = &host.log_events {
-                    events.file(std::path::PathBuf::new());
-                }
-            }
-            host.recognition.plugins_revision += 1;
-            host.publish_status()?;
+            plugins::reload(shared)?;
             Ok(Reply::Ok)
         }
+        Request::Plugins => plugins::installed(),
+        Request::InstallPlugin {
+            id,
+            version,
+            confirmed,
+        } => plugins::install(shared, &id, &version, confirmed),
         Request::ClientLeft { at } => {
             let mut host = lock(shared)?;
             let mut next = host.workspace.clone();
@@ -392,6 +413,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         request @ (Request::Launch { .. }
         | Request::LaunchTab { .. }
         | Request::RemoteOpen { .. }
+        | Request::RemoteOpenWorktree { .. }
         | Request::LaunchTaskSplit { .. }) => launch::dispatch(shared, request),
         request @ (Request::Chat { .. }
         | Request::ToolCalls { .. }
@@ -674,7 +696,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         }
         Request::RecoverTerminal { id, place } => recover_terminal::run(shared, &id, place),
         Request::Stop { id } => {
-            let terminal = lock(shared)?
+            let terminal = launch_gate::ready(shared, Some(&id))?
                 .terminals
                 .get(&id)
                 .cloned()

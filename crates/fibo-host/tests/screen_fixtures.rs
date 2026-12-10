@@ -71,7 +71,7 @@ fn every_saved_screen_reads_as_its_expected_state() {
             ("own", screen_rules::bundled(agent(cli))),
             ("default", screen_rules::default_rules()),
         ] {
-            let e = screen_rules::explain(rules, screen);
+            let e = screen_rules::explain(std::sync::Arc::clone(&rules), screen);
             let got = (e.state(), e.rule().map(|r| r.id.as_str()), e.question());
             let expected = (
                 want["state"].as_str().unwrap(),

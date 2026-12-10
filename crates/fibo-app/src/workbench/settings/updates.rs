@@ -13,10 +13,12 @@ impl SettingsView {
         }
         if u.bundle.is_some() && self.shows(Page::About, t!("自动检查更新"), cx) {
             let on = u.auto;
-            let toggle = switch("update-auto", on).on_click(cx.listener(move |this, _, _, cx| {
-                this.text_error = update::set_auto(!on, cx).err();
-                cx.notify();
-            }));
+            let toggle =
+                self.switch("update-auto", on, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.text_error = update::set_auto(!on, cx).err();
+                        cx.notify();
+                    }));
             rows.push(
                 self.row(
                     rows.is_empty(),

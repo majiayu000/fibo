@@ -25,7 +25,7 @@ fn main() {
     for s in &screens {
         assert_eq!(
             legacy(s),
-            screen_rules::explain(rules, s).into_question(),
+            screen_rules::explain(std::sync::Arc::clone(&rules), s).into_question(),
             "{s}"
         );
     }
@@ -43,7 +43,10 @@ fn main() {
         let at = Instant::now();
         for _ in 0..iterations / 5 {
             for s in &screens {
-                black_box(screen_rules::explain(rules, black_box(s)));
+                black_box(screen_rules::explain(
+                    std::sync::Arc::clone(&rules),
+                    black_box(s),
+                ));
             }
         }
         new += at.elapsed().as_nanos();

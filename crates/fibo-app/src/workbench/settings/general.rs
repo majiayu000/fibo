@@ -74,10 +74,12 @@ impl SettingsView {
         let mut sidebar = Vec::new();
         if self.shows(Page::General, t!("偷看浮层"), cx) {
             let on = crate::ui::peek::enabled(cx);
-            let toggle = switch("peek-toggle", on).on_click(cx.listener(move |this, _, _, cx| {
-                this.text_error = crate::ui::peek::choose(!on, cx).err();
-                cx.notify();
-            }));
+            let toggle =
+                self.switch("peek-toggle", on, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.text_error = crate::ui::peek::choose(!on, cx).err();
+                        cx.notify();
+                    }));
             sidebar.push(
                 self.row(
                     true,
@@ -91,8 +93,9 @@ impl SettingsView {
         let mut github = Vec::new();
         if self.shows(Page::General, t!("查 PR 和 CI 状态"), cx) {
             let on = crate::ui::pr_checks::enabled(cx);
-            let toggle =
-                switch("pr-status-toggle", on).on_click(cx.listener(move |this, _, _, cx| {
+            let toggle = self
+                .switch("pr-status-toggle", on, cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
                     this.text_error = crate::ui::pr_checks::choose(!on, cx).err();
                     cx.notify();
                 }));

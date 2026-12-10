@@ -3,6 +3,8 @@
 use super::*;
 use fibo_platform::local;
 
+mod clipboard;
+pub(super) use clipboard::asked as clipboard_asked;
 mod stop;
 pub(super) use stop::{
     dispatch_close, mark_ended_close, prepare_close, resume_closed_terminal, stop_terminal, Closing,
@@ -54,6 +56,9 @@ pub(super) struct Live {
     /// The last STATUS sent, replayed to a viewer that missed it while lagging.
     pub(super) status: Option<Arc<Vec<u8>>>,
     pub(super) exit_code: Option<i32>,
+    /// This host hung it up (its pane or tab closed, `fibo close`, `Stop`): the code it
+    /// ends with comes from our signal, not from the Agent, and is not kept.
+    pub(super) hung_up: bool,
     pub(super) title: String,
     pub(super) cell: CellPixels,
     /// Last keystrokes sent here; a menu the user just opened is not the agent asking.
@@ -99,6 +104,18 @@ impl Live {
             .filter(|id| !self.watchers.contains(id))
             .min()
             .copied()
+    }
+    /// The pty, the host's copy of the screen and every viewer to `cols` × `rows`.
+    pub(super) fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
+        self.master.resize(cols, rows, self.cell.get())?;
+        self.vt.resize(cols, rows)?;
+        self.cols = cols;
+        self.rows = rows;
+        self.broadcast(
+            RESIZED,
+            serde_json::to_vec(&(cols, rows)).map_err(io::Error::other)?,
+        );
+        Ok(())
     }
     pub(super) fn broadcast(&mut self, kind: u8, bytes: Vec<u8>) {
         let bytes = Arc::new(bytes);
@@ -156,7 +173,7 @@ pub(super) fn resync(
     Ok(frames)
 }
 
-fn record_exit(shared: &Shared, terminal: &LiveTerminal, id: &str) -> io::Result<()> {
+pub(super) fn record_exit(shared: &Shared, terminal: &LiveTerminal, id: &str) -> io::Result<()> {
     let mut host = lock(shared)?;
     if !host
         .terminals
@@ -216,14 +233,17 @@ fn persist_exit(host: &mut Host, terminal: &LiveTerminal, id: &str) -> io::Resul
     let Some(position) = host.workspace.terminals.iter().position(|s| s.id == id) else {
         return Ok(());
     };
+    // Closing a running Claude ends it with 1, which read 出错了 (D4, 12-10): only an
+    // Agent that ended by itself failed. Kept without a code, like an exit seen by pid.
+    let exit_code = live.exit_code.filter(|_| !live.hung_up);
     let current = &host.workspace.terminals[position];
-    if current.state == state && current.exit_code == live.exit_code {
+    if current.state == state && current.exit_code == exit_code {
         return Ok(());
     }
     let mut next = host.workspace.clone();
     let session = &mut next.terminals[position];
     session.state = state;
-    session.exit_code = live.exit_code;
+    session.exit_code = exit_code;
     let status = serde_json::to_vec(session).map_err(io::Error::other)?;
     let mut released = vec![];
     for agent in &mut next.agent_sessions {
@@ -254,6 +274,7 @@ fn persist_exit(host: &mut Host, terminal: &LiveTerminal, id: &str) -> io::Resul
     live.broadcast(STATUS, status);
     drop(live);
     if state == ProcessState::Exited {
+        host.terminal_tokens.remove(id);
         release_ended(host);
     }
     Ok(())
@@ -266,6 +287,7 @@ pub(super) fn release_ended(host: &mut Host) {
     let Host {
         closed,
         terminals,
+        terminal_tokens,
         workspace,
         ..
     } = host;
@@ -278,6 +300,7 @@ pub(super) fn release_ended(host: &mut Host) {
                 .any(|t| &t.id == id && t.state == ProcessState::Exited);
         if ended {
             terminals.remove(id);
+            terminal_tokens.remove(id);
         }
         !ended || closing.armed()
     });
@@ -315,40 +338,43 @@ pub(super) fn run_live(
             eprintln!("persist terminal {id_read}: {e}");
         }
     });
-    let shared_wait = Arc::clone(shared);
-    let ended = move |code: Option<i32>| {
-        if let Ok(mut live) = lock(&terminal) {
-            live.exited = true;
-            live.exit_code = code;
-        }
-        if let Err(e) = record_exit(&shared_wait, &terminal, &id) {
-            eprintln!("persist exit {id}: {e}");
-        }
-    };
     match reaper {
         Reaper::Child(mut child) => {
+            let shared_wait = Arc::clone(shared);
             thread::spawn(move || match child.wait() {
-                Ok(code) => ended(code),
+                Ok(code) => {
+                    if let Ok(mut live) = lock(&terminal) {
+                        live.exited = true;
+                        live.exit_code = code;
+                    }
+                    if let Err(e) = record_exit(&shared_wait, &terminal, &id) {
+                        eprintln!("persist exit {id}: {e}");
+                    }
+                }
                 Err(error) => eprintln!("wait terminal: {error}"),
             });
         }
         Reaper::Pid(pid) => {
-            let ended = Arc::new(Mutex::new(Some(ended)));
-            let fire = Arc::clone(&ended);
-            let watch = fibo_platform::exit_watch::ExitWatch::new(move |_| {
-                if let Some(ended) = fire.lock().ok().and_then(|mut e| e.take()) {
-                    ended(None);
-                }
-            });
-            match watch.and_then(|w| w.watch(pid)) {
-                Ok(true) => (),
+            let watched = host
+                .exits
+                .as_ref()
+                .and_then(|w| w.watch(pid).ok())
+                .unwrap_or(false);
+            if watched {
+                host.terminal_pids.insert(pid, (id, terminal));
+            } else {
                 // Gone before the watch began, or no watch at all. Registration holds
                 // the host lock, so settle it after returning instead of locking it twice.
-                _ => {
-                    if let Some(ended) = ended.lock().ok().and_then(|mut e| e.take()) {
-                        thread::spawn(move || ended(None));
+                let shared_wait = Arc::clone(shared);
+                thread::spawn(move || {
+                    if let Ok(mut live) = lock(&terminal) {
+                        live.exited = true;
+                        live.exit_code = None;
                     }
-                }
+                    if let Err(e) = record_exit(&shared_wait, &terminal, &id) {
+                        eprintln!("persist exit {id}: {e}");
+                    }
+                });
             }
         }
     }
@@ -487,6 +513,7 @@ impl Drop for Attachment {
             live.subscribers.remove(&self.connection);
             live.reconcile_owner();
         }
+        clipboard::ended(self.connection);
     }
 }
 pub(super) fn attach(
@@ -611,8 +638,7 @@ pub(super) fn attach(
         let (mut typed_ok, mut submitted_ok) = (false, false);
         let mut replies = Vec::with_capacity(batch.len());
         for request in batch {
-            let submitted = matches!(&request, Request::Input {bytes, ..} if bytes.contains(&b'\r') || bytes.contains(&b'\n'));
-            let typed = matches!(&request, Request::Input { .. });
+            let (typed, submitted) = input_marks(&request);
             let result = (|| -> io::Result<()> {
                 let mut live = lock(&terminal)?;
                 if live.owner != Some(connection) || live.exited {
@@ -629,6 +655,8 @@ pub(super) fn attach(
                         // The program may wait for us to read its output before reading this.
                         let input = live.input.clone();
                         drop(live);
+                        // A pointer report too: a drag is how a program's selection is copied.
+                        clipboard::touched(&terminal, connection);
                         if lossy {
                             input.write_pointer(bytes)?;
                         } else {
@@ -653,14 +681,7 @@ pub(super) fn attach(
                     } => {
                         geometry(cols, rows)?;
                         live.cell.set(cell_width, cell_height);
-                        live.master.resize(cols, rows, (cell_width, cell_height))?;
-                        live.vt.resize(cols, rows)?;
-                        live.cols = cols;
-                        live.rows = rows;
-                        live.broadcast(
-                            RESIZED,
-                            serde_json::to_vec(&(cols, rows)).map_err(io::Error::other)?,
-                        );
+                        live.resize(cols, rows)?;
                     }
                     _ => {
                         return Err(io::Error::other(
@@ -706,5 +727,43 @@ pub(super) fn attach(
     Err(reason.unwrap_or_else(|| io::ErrorKind::UnexpectedEof.into()))
 }
 
+/// Pointer / mouse tracking frames (`lossy: true`) are never keyboard answers and must
+/// not clear a pending screen wait or record a submission.
+fn input_marks(request: &Request) -> (bool, bool) {
+    match request {
+        Request::Input {
+            bytes,
+            lossy: false,
+        } => (true, bytes.contains(&b'\r') || bytes.contains(&b'\n')),
+        _ => (false, false),
+    }
+}
+
 #[cfg(test)]
 mod shutdown_tests;
+
+#[cfg(test)]
+mod input_mark_tests {
+    use super::*;
+
+    #[test]
+    fn lossy_pointer_input_never_marks_typed_or_submitted() {
+        let mouse_with_cr = Request::Input {
+            bytes: b"\x1b[<35;10;13M\r".to_vec(),
+            lossy: true,
+        };
+        assert_eq!(input_marks(&mouse_with_cr), (false, false));
+
+        let key = Request::Input {
+            bytes: b"y".to_vec(),
+            lossy: false,
+        };
+        assert_eq!(input_marks(&key), (true, false));
+
+        let enter = Request::Input {
+            bytes: b"\r".to_vec(),
+            lossy: false,
+        };
+        assert_eq!(input_marks(&enter), (true, true));
+    }
+}

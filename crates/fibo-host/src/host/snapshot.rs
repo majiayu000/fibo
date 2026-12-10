@@ -22,8 +22,6 @@ impl Host {
     }
     /// Runtime observations over the log's word: only ever on a current session's content.
     fn overlay(&self, w: &mut Workspace) {
-        // A job left in the background keeps a stopped turn working; a server does not.
-        self.overlay_shells(w);
         // A spinning title is a turn running even where the log shows none, as when only
         // the tail of a long turn was read. Never the other way: a still title proves
         // nothing the log has not said.
@@ -100,6 +98,7 @@ impl Host {
                 continue;
             };
             c.approval = seen.approval().unwrap_or_default().to_owned();
+            c.plan_menu = crate::screen_plan::auto_or_manual(seen);
             if let Some(t) = &s.terminal {
                 self.overlay_http_ask(t, c);
             }
@@ -131,6 +130,10 @@ impl Host {
             };
             fibo_core::program_state::apply(c, r);
         }
+        // A job left in the background keeps a stopped turn working; a server does not.
+        // After the program's report: Codex says `done` when its turn ends, which says
+        // nothing of the terminals it left running and would clear what they were seen do.
+        self.overlay_shells(w);
         self.keep_ended_turns(w);
     }
     /// The workspace with only the sessions clients see (in a terminal, or recent) and
@@ -165,14 +168,13 @@ impl Host {
             agent_sessions,
             content,
         } = &self.workspace;
-        let agent_sessions: Vec<AgentSession> = (agent_sessions.iter())
+        let agent_sessions: Vec<_> = (agent_sessions.iter())
             .filter(|s| s.terminal.is_some() || self.index.recent(s.updated))
             .cloned()
             .collect();
-        let ids: std::collections::HashSet<&str> =
-            agent_sessions.iter().map(|s| s.id.as_str()).collect();
-        let content = (content.iter())
-            .filter(|(id, _)| ids.contains(id.as_str()))
+        let content = agent_sessions
+            .iter()
+            .filter_map(|session| content.get_key_value(&session.id))
             .map(|(id, c)| (id.clone(), std::sync::Arc::clone(c)))
             .collect();
         Workspace {

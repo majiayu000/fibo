@@ -40,7 +40,7 @@ fn notifications_only_follow_new_attention_facts_and_opt_in() {
         binding: None,
         name: String::new(),
     };
-    w.agent_sessions.push(s);
+    w.agent_sessions.push(s.into());
     let before = w.clone();
     w.content.insert(
         "s".into(),
@@ -107,6 +107,12 @@ fn notifications_only_follow_new_attention_facts_and_opt_in() {
     assert_eq!(banner.title, "Codex 有话问你");
     assert_eq!(banner.body, "工作空间 · 要继续吗？");
     assert!(banner.urgent);
+    assert!(
+        !banner.approval,
+        "a question offers no explicit approval action"
+    );
+    std::sync::Arc::make_mut(asked.content.get_mut("s").unwrap()).approval = "Run tests?".into();
+    assert!(entered(&renamed, &asked, None)[0].approval);
     let mut scanned = previous.clone();
     scanned.agent_sessions[0].terminal = None;
     assert!(
@@ -146,20 +152,23 @@ fn session(w: &mut Workspace, id: &str, turn: fibo_core::content::Turn, ago: u64
         title: String::new(),
         layout: Some(Layout::Leaf(format!("pty-{id}"))),
     });
-    w.agent_sessions.push(AgentSession {
-        id: id.into(),
-        runtime: Agent::Claude,
-        cli_session_id: format!("cli-{id}"),
-        terminal: Some(format!("pty-{id}")),
-        current: true,
-        task: None,
-        outcome: Outcome::Open,
-        updated: now() - ago,
-        cwd: "/project".into(),
-        transcript: "log".into(),
-        binding: None,
-        name: format!("会话 {id}"),
-    });
+    w.agent_sessions.push(
+        AgentSession {
+            id: id.into(),
+            runtime: Agent::Claude,
+            cli_session_id: format!("cli-{id}"),
+            terminal: Some(format!("pty-{id}")),
+            current: true,
+            task: None,
+            outcome: Outcome::Open,
+            updated: now() - ago,
+            cwd: "/project".into(),
+            transcript: "log".into(),
+            binding: None,
+            name: format!("会话 {id}"),
+        }
+        .into(),
+    );
     w.content.insert(
         id.into(),
         std::sync::Arc::new(Content {

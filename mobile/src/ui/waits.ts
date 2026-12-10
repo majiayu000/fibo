@@ -4,6 +4,7 @@
 // computer can do it (a browser page, a form), it says so. A wait the phone could not read
 // used to leave 「等你回答」 and Esc alone, and the conversation stuck (2026-11-08).
 import { type Choice, choices, questionText } from './parse';
+import type { WaitKind } from '../remote/hub';
 import { tk, tr } from '../i18n';
 
 export type WaitView = {
@@ -15,7 +16,19 @@ export type WaitView = {
   keys: boolean;
   /** Only the computer can answer it: why, said where the buttons would be. */
   computer: string;
+  /** Claude's menu to start on a plan: its two starts as buttons, its 3 for what to change. */
+  plan?: boolean;
 };
+
+/**
+ * The plan menu's starts, safest first: 2 asks before each edit, 1 switches the session to
+ * auto mode. As an approval, 允许 pressed 1 and handed the session over (v0.1.6 walk). Only
+ * a host that read option 1 as auto mode says `plan`; an older one says `menu` and gets keys.
+ */
+const PLAN: [string, string][] = [
+  ['2', tk('开始（改动逐个问我）')],
+  ['1', tk('开始并切 auto')],
+];
 
 /** Waits only the computer can finish, by the words the host gives them (reasons.json). */
 const COMPUTER: [RegExp, string][] = [
@@ -23,13 +36,38 @@ const COMPUTER: [RegExp, string][] = [
   [/^MCP 表单等待填写/, tk('这个表单要在电脑上填，手机上还填不了')],
 ];
 
-export function waitView(waiting: string | null | undefined): WaitView | null {
+export function waitView(waiting: string | null | undefined, waitKind?: WaitKind | null): WaitView | null {
   if (!waiting) return null;
+  if (waitKind === 'plan') {
+    const options = PLAN.map(([key, label]) => ({ key, label: tr(label) }));
+    return { text: waiting.trim(), options, keys: false, computer: '', plan: true };
+  }
   const options = choices(waiting);
   const text = (options.length ? questionText(waiting) : waiting.trim()) || tr('它在问你，点「看终端」看问的是什么');
-  const found = COMPUTER.find(([r]) => r.test(waiting))?.[1];
+  const found =
+    waitKind === 'browser'
+      ? tk('要在电脑的浏览器里完成，手机上做不了')
+      : waitKind === 'form'
+        ? tk('这个表单要在电脑上填，手机上还填不了')
+        : waitKind
+          ? undefined
+          : COMPUTER.find(([r]) => r.test(waiting))?.[1];
   const computer = found ? tr(found) : '';
   return { text, options, keys: !options.length && !computer, computer };
+}
+
+/**
+ * The number key of Claude's own last option under a question, 「Type something else」: it
+ * opens a text field in the menu, and what is typed there and Enter is the answer (tried on
+ * 2.1.340). The card carries only the tool's options, so the phone had no way to write one
+ * (2026-12-08 walk). Not for a menu read off the screen, which lists that option itself.
+ */
+export function otherKey(view: WaitView | null, agent: string | null | undefined): string | null {
+  // The plan menu's 3, 「Tell Claude what to change」, takes words the same way.
+  if (view?.plan) return '3';
+  if (agent !== 'claude' || !view || !view.options.length || view.options.length >= 9) return null;
+  if (view.options.some((o) => /^type something/i.test(o.label))) return null;
+  return String(view.options.length + 1);
 }
 
 /** Words that may run past the panel's six lines: more than six of them, or a long one that wraps
@@ -47,8 +85,14 @@ const FREE = /^(?:Agent 等待你的输入|等待你的输入|等待你处理|�
  * highlighted. So the first send says so and keeps the text; the same text sent again goes,
  * since a question may well want words and the phone cannot always tell.
  */
-export function sendBlocked(view: WaitView | null, waiting: string | null | undefined, again: boolean): string {
-  if (!view || view.computer || (waiting && FREE.test(waiting))) return '';
+export function sendBlocked(
+  view: WaitView | null,
+  waiting: string | null | undefined,
+  again: boolean,
+  waitKind?: WaitKind | null,
+): string {
+  if (!view || view.computer) return '';
+  if (waitKind === 'free_input' || (!waitKind && waiting && FREE.test(waiting))) return '';
   if (again && !view.options.length) return '';
   return view.options.length
     ? tr('它在等你从上面的选项里选一个；想说别的，先按 Esc 关掉选择框')
@@ -59,8 +103,13 @@ export function sendBlocked(view: WaitView | null, waiting: string | null | unde
  * Whether what stopped a send still stands: an approval open, or a wait whose box would take
  * the words. Once it is gone, the line that said why goes with it.
  */
-export function stillBlocks(approval: boolean, view: WaitView | null, waiting: string | null | undefined): boolean {
-  return approval || !!sendBlocked(view, waiting, false);
+export function stillBlocks(
+  approval: boolean,
+  view: WaitView | null,
+  waiting: string | null | undefined,
+  waitKind?: WaitKind | null,
+): boolean {
+  return approval || !!sendBlocked(view, waiting, false, waitKind);
 }
 
 /**

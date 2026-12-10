@@ -126,7 +126,8 @@ fn must_scan_repairs_only_event_subtree_and_publishes_status_then_continues() {
         &mut index,
         &mut Association::default(),
         &scopes,
-        LogRecovery::EventGap
+        LogRecovery::EventGap,
+        None
     )
     .unwrap()
     .is_none());
@@ -308,7 +309,8 @@ fn a_deleted_log_folder_ends_its_repair_healthy() {
         &mut index,
         &mut Association::default(),
         &scopes,
-        LogRecovery::EventGap
+        LogRecovery::EventGap,
+        None
     )
     .unwrap()
     .is_none());
@@ -423,11 +425,13 @@ fn large_log_batch_keeps_existing_identities_and_applies_duplicate_paths_in_orde
         let first_id = original.id.clone();
         workspace
             .agent_sessions
-            .extend([original, observation(&claude, None)]);
+            .extend([original.into(), observation(&claude, None).into()]);
         for n in 0..128 {
             let id = format!("stored-{n}");
             let old = transcript(Agent::Codex, &id, "old.jsonl", 0);
-            workspace.agent_sessions.push(observation(&old, None));
+            workspace
+                .agent_sessions
+                .push(observation(&old, None).into());
         }
         host.commit(workspace).unwrap();
         first_id
@@ -550,7 +554,7 @@ fn startup_checks_for_missed_logs_even_after_a_later_event_advances_the_cursor()
 
     let shared = shared_host(&root, &warm);
     let mut association = Association::default();
-    load_log_index_after_watch(&shared, &mut warm, &mut association, &[logs], true).unwrap();
+    load_log_index_after_watch(&shared, &mut warm, &mut association, &[logs], true, None).unwrap();
     assert_eq!(
         warm.initialize_subscription().unwrap(),
         (checkpoint + 2, true)
@@ -739,14 +743,16 @@ fn a_removed_log_clears_the_published_card_but_keeps_the_session_and_outcome() {
 }
 
 /// A host over `root`'s store with nothing running, for driving recognition by hand.
-fn shared_host(root: &std::path::Path, index: &crate::log_index::Index) -> Shared {
+pub(super) fn shared_host(root: &std::path::Path, index: &crate::log_index::Index) -> Shared {
     let (store, workspace) = Store::open(root).unwrap();
     Arc::new(Mutex::new(Host {
         remote: None,
         store,
         workspace,
         terminals: HashMap::new(),
+        terminal_tokens: HashMap::new(),
         closed: Default::default(),
+        launch: None,
         instance: "test".into(),
         index: index.fork(root).unwrap(),
         transcripts: Arc::new(Mutex::new(index.fork(root).unwrap())),
@@ -757,6 +763,7 @@ fn shared_host(root: &std::path::Path, index: &crate::log_index::Index) -> Share
         event_subscribers: HashMap::new(),
         events: Default::default(),
         exits: None,
+        terminal_pids: HashMap::new(),
         agent_pids: HashMap::new(),
         unbound_pids: HashMap::new(),
         released_logs: Default::default(),

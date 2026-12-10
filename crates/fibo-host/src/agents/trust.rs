@@ -1,6 +1,6 @@
 //! How each CLI asks to be trusted with a folder, or to update itself, before any
 //! conversation. Every part must be there. Claude Code numbers nothing and starts on 「No, exit」, so Enter alone would quit.
-//! Real screens: Claude Code 2.1.318, Codex 0.166 and 0.169 (macOS); Codex's first-run and
+//! Real screens: Claude Code 2.1.318 (2.1.337 inside a repository not yet trusted), Codex 0.166 and 0.169 (macOS); Codex's first-run and
 //! Windows footers are from its 0.167 source (`tui/src/onboarding/trust_directory.rs`).
 use crate::screen_ask::{TrustScreen, UpdateScreen};
 use fibo_core::model::Agent;
@@ -33,14 +33,24 @@ pub(super) fn claude(lines: &[&str]) -> Option<TrustScreen> {
         return None;
     }
     option(lines, "No, exit")?;
-    let yes = option(lines, "Yes, I trust this folder")?;
+    // Inside a repository not yet trusted, yes trusts the whole repository and says so.
+    let yes = option(lines, "Yes, I trust this folder")
+        .or_else(|| option(lines, "Yes, I trust this folder and its repository"))?;
+    let mut question = words(
+        lines,
+        "Quick safety check:",
+        &["Claude Code'll", "Security guide"],
+    )?;
+    if let Some(repo) = words(
+        lines,
+        "This folder is part of the repository at:",
+        &["No, exit"],
+    ) {
+        question = format!("{question} {repo}");
+    }
     Some(TrustScreen {
         agent: Agent::Claude,
-        question: words(
-            lines,
-            "Quick safety check:",
-            &["Claude Code'll", "Security guide"],
-        )?,
+        question,
         folder: after(lines, "Accessing workspace:")?,
         on_yes: cursor(yes),
         toward_yes: "down",

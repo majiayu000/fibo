@@ -153,7 +153,7 @@ impl SettingsView {
                     true,
                     t!("让手机连过来"),
                     t!("这台电脑一直挂在中继上，配对过的手机在哪都能连过来；关掉后手机暂时连不上，配对还在。"),
-                    switch("remote-on", r.enabled).on_click(cx.listener(|this, _, _, cx| {
+                    self.switch("remote-on", r.enabled, cx).on_click(cx.listener(|this, _, _, cx| {
                         let on = !this.remote.enabled;
                         this.send_remote(on, cx)
                     })),
@@ -311,8 +311,13 @@ impl SettingsView {
                     d.child(self.route_picker(index, spec, cx))
                 })
                 .child(remove);
+            // Both ways and their round trips, where the way is chosen; the dot as beside
+            // the name in the sidebar.
+            let (tone, ways) = super::super::latency::both_ways(spec);
+            let dot = tone.map_or_else(|| T::color(T::secondary()), Tone::dot);
+            let under = [status_dot(dot, ways), label(note)];
             rows.push(
-                self.row(rows.is_empty(), &spec.host, &note, control)
+                self.row_under(rows.is_empty(), &spec.host, under, control)
                     .into_any_element(),
             );
         }
@@ -358,6 +363,17 @@ impl SettingsView {
                                 }
                             })),
                     ),
+            )
+            .into_any_element(),
+        );
+        // Pairing over the relay is one way, and join writes only the relay
+        // (docs/decisions/2026-11-27-computers-over-relay.md, docs/multi-machine/routes.md).
+        rows.push(
+            self.row(
+                false,
+                t!("经中继配对的电脑"),
+                t!("在那台上运行 fibo remote pair --computer，再在这台上 join：只是这台能看那台。要那台也看这台，反过来再做一次。两台也能互相 ssh 时，把路线改成「自动」走更快的那条"),
+                div(),
             )
             .into_any_element(),
         );

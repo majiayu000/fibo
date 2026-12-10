@@ -12,6 +12,7 @@ mod catalog;
 mod detail;
 mod face_editor;
 mod gallery;
+mod machine;
 mod player;
 mod showcase;
 #[cfg(feature = "visual-test")]
@@ -28,9 +29,10 @@ pub(in crate::workbench) struct Market {
     /// The remote index once fetched: its offers or why it failed.
     remote: Option<Result<Vec<Offer>, String>>,
     fetching: bool,
-    /// A package fetched and checked, waiting for「确认安装」: what it would add to what
-    /// runs on this computer comes from the package itself.
-    confirm: Option<market::Prepared>,
+    /// A package checked here or by the attached machine's host, waiting for「确认安装」.
+    confirm: Option<machine::Confirm>,
+    /// In a window attached to another machine: what its host says is installed there.
+    there: Option<Result<Vec<fibo_core::protocol::InstalledPlugin>, String>>,
     /// The plugin being installed, updated or removed.
     working: Option<String>,
     /// What the last install, update or removal did.
@@ -225,7 +227,7 @@ impl SettingsView {
         let control = match o.kind {
             OptKind::Boolean => {
                 let on = v.as_bool().unwrap_or(false);
-                div().child(switch(key_id, on).on_click(
+                div().child(self.switch(key_id, on, cx).on_click(
                     cx.listener(move |this, _, _, cx| save(this, serde_json::Value::Bool(!on), cx)),
                 ))
             }
@@ -331,12 +333,11 @@ impl SettingsView {
                     false,
                     &t!("　└ {title}", title = a.title),
                     &a.command,
-                    switch(format!("action-switch-{}", a.id), on).on_click(cx.listener(
-                        move |this, _, _, cx| {
+                    self.switch(format!("action-switch-{}", a.id), on, cx)
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             this.text_error = fibo_core::action::set_enabled(&aid, !on).err();
                             cx.notify();
-                        },
-                    )),
+                        })),
                 )
                 .into_any_element()
             })
@@ -454,14 +455,15 @@ impl SettingsView {
         }
         if let Some(p) = item.plugin.as_ref().filter(|_| item.complete.is_none()) {
             let on = p.enabled;
-            controls = controls.child(switch(format!("plugin-switch-{}", p.id), on).on_click(
-                cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    if this.market.working.is_none() {
-                        this.switch_plugin(id.clone(), !on, false, cx);
-                    }
-                }),
-            ));
+            controls = controls.child(
+                self.switch(format!("plugin-switch-{}", p.id), on, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if this.market.working.is_none() {
+                            this.switch_plugin(id.clone(), !on, false, cx);
+                        }
+                    })),
+            );
         }
         let hover_id = item.id.clone();
         div()
@@ -776,7 +778,8 @@ impl SettingsView {
         if self.market.face.is_some() {
             return div().pt(px(T::S8)).child(card().child(self.face_card(cx)));
         }
-        let page = div().flex().flex_col().children(gallery::switch_notice());
+        let page = div().flex().flex_col().children(self.machine_notice());
+        let page = page.children(gallery::switch_notice());
         let items = catalog::items(&self.market.offers());
         if let Some(item) = self
             .market

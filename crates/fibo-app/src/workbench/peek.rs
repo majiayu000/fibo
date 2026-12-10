@@ -22,11 +22,11 @@ pub(super) struct Peek {
 #[derive(Clone)]
 pub(super) struct RemoteTitle {
     pub(super) title: String,
-    /// That machine's name, for the band above the title bar.
+    /// That machine's display name, for the band above the title bar.
     pub(super) host: String,
     pub(super) status: Option<Status>,
-    /// Which of `Workbench::machines`, and the terminal's id there.
-    pub(super) machine: usize,
+    /// Stable machine key (`Spec::host` in `machines.json`), and the terminal's id there.
+    pub(super) machine: String,
     pub(super) terminal: String,
 }
 
@@ -172,9 +172,7 @@ impl Workbench {
         peek.note = None;
         let terminal = peek.terminal.clone();
         let remote = peek.remote.clone();
-        let machine = (remote.as_ref())
-            .and_then(|r| self.machines.get(r.machine))
-            .map(|m| m.view.lock().unwrap().spec.host.clone());
+        let machine = remote.as_ref().map(|r| r.machine.clone());
         let task = match &remote {
             Some(r) => cx.background_spawn(self.answer_remote(r, question, allow, cx)),
             None => cx.background_spawn(self.store.send(Request::AnswerApproval {
@@ -224,7 +222,7 @@ impl Workbench {
         let remote = peek.remote.is_some();
         // Another machine's terminal is typed into and ended here while it is reached.
         let reached =
-            (peek.remote.as_ref()).is_some_and(|r| self.machine_view(r.machine).is_some());
+            (peek.remote.as_ref()).is_some_and(|r| self.machine_view_by_host(&r.machine).is_some());
         let read_only = remote && !reached;
         let ends = remote && reached;
         let state = match (&approval, group) {

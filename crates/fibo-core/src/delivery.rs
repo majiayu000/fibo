@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 /// How long the window and the CLI keep resending before saying the outcome is unknown:
 /// longer than a host takes to restart and hand its terminals over.
 pub const PATIENCE: Duration = Duration::from_secs(10);
+const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 
 // One per request and gone once read: the size of a workspace reply costs nothing.
 #[allow(clippy::large_enum_variant)]
@@ -79,6 +80,7 @@ pub fn resendable(request: &Request) -> bool {
         | Request::Workspace
         | Request::RecognitionStatus
         | Request::Quotas
+        | Request::Plugins
         | Request::ReloadPlugins => true,
         _ => false,
     }
@@ -98,10 +100,19 @@ pub fn host_absent(error: &io::Error) -> bool {
 
 /// One try. The error keeps its kind and says at which step it failed.
 pub fn attempt(socket: &Path, request: &Request) -> Settled {
-    attempt_with_hello(socket, |_| request)
+    attempt_with_timeout(socket, request, ATTEMPT_TIMEOUT)
 }
 
-fn attempt_with_hello<'a>(socket: &Path, request: impl FnOnce(String) -> &'a Request) -> Settled {
+/// A single attempt whose caller manages the wait between named receipt checks.
+pub fn attempt_with_timeout(socket: &Path, request: &Request, timeout: Duration) -> Settled {
+    attempt_with_hello(socket, timeout, |_| request)
+}
+
+fn attempt_with_hello<'a>(
+    socket: &Path,
+    timeout: Duration,
+    request: impl FnOnce(String) -> &'a Request,
+) -> Settled {
     let stage = |name, e: io::Error| io::Error::new(e.kind(), format!("RPC {name}: {e}"));
     let unsent = |name, e| Settled::Unknown {
         sent: false,
@@ -112,8 +123,8 @@ fn attempt_with_hello<'a>(socket: &Path, request: impl FnOnce(String) -> &'a Req
         Err(e) => return unsent(CONNECT, e),
     };
     let timeouts = stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .and_then(|()| stream.set_write_timeout(Some(Duration::from_secs(10))));
+        .set_read_timeout(Some(timeout))
+        .and_then(|()| stream.set_write_timeout(Some(timeout)));
     if let Err(e) = timeouts {
         return unsent(CONNECT, e);
     }
@@ -162,7 +173,7 @@ pub fn deliver_with_hello<'a>(
     let mut wait = Duration::from_millis(100);
     let mut ever_sent = false;
     loop {
-        let mut settled = attempt_with_hello(socket, &mut envelope);
+        let mut settled = attempt_with_hello(socket, ATTEMPT_TIMEOUT, &mut envelope);
         if let Settled::Unknown { sent, .. } = &mut settled {
             ever_sent |= *sent;
             *sent = ever_sent;

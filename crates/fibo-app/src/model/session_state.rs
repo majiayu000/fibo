@@ -154,10 +154,12 @@ pub fn interrupted_session<'a>(w: &'a Workspace, terminal: &str) -> Option<&'a A
     match w.lost_agents.get(terminal) {
         Some(id) => id
             .as_ref()
-            .and_then(|id| w.agent_sessions.iter().find(|s| &s.id == id)),
+            .and_then(|id| w.agent_sessions.iter().find(|s| &s.id == id))
+            .map(|s| &**s),
         None => w
             .agent_sessions
             .iter()
+            .map(|s| &**s)
             .filter(|s| s.terminal.as_deref() == Some(terminal) && s.outcome == Outcome::Open)
             .max_by_key(|s| w.session_updated(s)),
     }

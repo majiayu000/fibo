@@ -2,13 +2,14 @@
 use crate::recognition::Transcript;
 use fibo_core::model::Agent;
 use fibo_platform::file_watch::{normalized, Watch};
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
 };
+mod bootstrap;
 mod chat;
 mod deletion;
 mod elide;
@@ -251,7 +252,7 @@ impl Index {
             return Ok((event, true));
         }
         let event = Watch::current_id();
-        let tx = self.db.transaction().map_err(err)?;
+        let tx = Self::immediate_tx(&mut self.db)?;
         tx.execute(
             "INSERT INTO log_index VALUES(1,?1,NULL)",
             [i64::try_from(event).map_err(err)?],
@@ -276,7 +277,7 @@ impl Index {
     /// Each runtime/root pair gets one directory walk. The runtime alone cannot say
     /// that a different directory's existing files have already been imported.
     fn seed_new_roots(&mut self) -> io::Result<()> {
-        let tx = self.db.transaction().map_err(err)?;
+        let tx = Self::immediate_tx(&mut self.db)?;
         // The worklist can outlive a root configuration. Retire its old owners before
         // seeding: a pending path otherwise blocks the first scan under a new runtime.
         let retired = {
@@ -333,75 +334,9 @@ impl Index {
         }
         Ok(())
     }
-    pub fn bootstrap(&mut self) -> io::Result<()> {
-        loop {
-            let dir: Option<(String, String)> = self
-                .db
-                .query_row("SELECT path,runtime FROM log_scan_dirs LIMIT 1", [], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })
-                .optional()
-                .map_err(err)?;
-            let Some((path, runtime)) = dir else {
-                // Each start: what an older index kept of the logs it saw removed (#607).
-                self.forget_left_behind()?;
-                // Content is a newly introduced object. Seed only cached recent identities that
-                // have no projection, once, without another directory walk or replacing cursors.
-                let missing = {
-                    let mut q=self.db.prepare("SELECT runtime,path FROM log_files WHERE updated>=?1 AND NOT EXISTS(SELECT 1 FROM session_content WHERE session_content.path=log_files.path AND json_extract(parser,'$._rules')=?2)").map_err(err)?;
-                    let rows = q
-                        .query_map(
-                            [
-                                fibo_core::content::now()
-                                    .saturating_sub(self.recent_days.saturating_mul(86400))
-                                    as i64,
-                                i64::from(crate::content::RULES),
-                            ],
-                            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-                        )
-                        .map_err(err)?;
-                    rows.collect::<Result<Vec<_>, _>>().map_err(err)?
-                };
-                for (runtime, path) in missing {
-                    self.update(agent(&runtime)?, Path::new(&path), true)?;
-                }
-                return Ok(());
-            };
-            let agent = agent(&runtime)?;
-            self.counts.directories += 1;
-            let mut children = vec![];
-            match fs::read_dir(&path) {
-                Ok(entries) => {
-                    for entry in entries {
-                        let entry = entry?;
-                        let kind = entry.file_type()?;
-                        if kind.is_dir() {
-                            if crate::agents::adapter(agent).descend(&entry.path()) {
-                                children.push(entry.path());
-                            }
-                        } else if kind.is_file()
-                            && crate::agents::adapter(agent).is_transcript(&entry.path())
-                        {
-                            self.update(agent, &entry.path(), true)?;
-                        }
-                    }
-                }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-                Err(e) => return Err(e),
-            }
-            let tx = self.db.transaction().map_err(err)?;
-            for child in children {
-                tx.execute(
-                    "INSERT OR IGNORE INTO log_scan_dirs VALUES(?1,?2)",
-                    params![child.to_string_lossy(), runtime],
-                )
-                .map_err(err)?;
-            }
-            tx.execute("DELETE FROM log_scan_dirs WHERE path=?1", [path])
-                .map_err(err)?;
-            tx.commit().map_err(err)?;
-            self.counts.writes += 1;
-        }
+    fn immediate_tx(db: &mut Connection) -> io::Result<rusqlite::Transaction<'_>> {
+        db.transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)
     }
     pub fn reset_checkpoint(&mut self, event: u64) -> io::Result<()> {
         // A checkpoint moved to now skips what came before it: nothing may be unflushed.

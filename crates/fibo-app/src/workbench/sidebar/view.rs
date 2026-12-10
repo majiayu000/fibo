@@ -196,6 +196,7 @@ impl Workbench {
             .workspace
             .agent_sessions
             .iter()
+            .map(|s| &**s)
             .enumerate()
             .filter(|(_, s)| {
                 !local_hidden
@@ -349,7 +350,7 @@ impl Workbench {
         sidebar = sidebar.children(self.unlinked_rows(unread, recent, cx));
         sidebar = sidebar.children(self.after_local_list(recent, cx));
         if recent {
-            return Some(self.flat_column(sidebar, listed_count, cx));
+            return Some(self.flat_column(sidebar, cx));
         }
         Some(
             div()

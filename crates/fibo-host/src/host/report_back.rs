@@ -347,8 +347,8 @@ mod tests {
         let mut w = Workspace {
             terminals: vec![terminal("parent"), terminal("child")],
             agent_sessions: vec![
-                session("p", "parent", Agent::Claude),
-                session("c", "child", Agent::Codex),
+                session("p", "parent", Agent::Claude).into(),
+                session("c", "child", Agent::Codex).into(),
             ],
             ..Default::default()
         };
@@ -449,7 +449,7 @@ mod tests {
         );
         assert!(r.plan(&w).is_empty(), "the original parent is working");
         assert_eq!(r.outbox.values().next().unwrap().reports.len(), 1);
-        w.agent_sessions[0] = session("replacement", "parent", Agent::Claude);
+        w.agent_sessions[0] = session("replacement", "parent", Agent::Claude).into();
         assert!(r.plan(&w).is_empty(), "the replacement parent is idle");
         assert!(r.is_empty());
     }

@@ -78,20 +78,23 @@ impl Workbench {
     /// Opens the name field of a session made up for this window, on the first terminal.
     pub fn visual_rename_probe_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let terminal = self.workspace.terminals.first().map(|t| t.id.clone());
-        self.workspace.agent_sessions.push(AgentSession {
-            id: "rename-probe".into(),
-            runtime: Agent::Claude,
-            cli_session_id: "rename-probe".into(),
-            terminal,
-            current: true,
-            task: None,
-            outcome: Outcome::Open,
-            updated: now(),
-            cwd: String::new(),
-            transcript: String::new(),
-            name: "探针会话".into(),
-            binding: None,
-        });
+        self.workspace.agent_sessions.push(
+            AgentSession {
+                id: "rename-probe".into(),
+                runtime: Agent::Claude,
+                cli_session_id: "rename-probe".into(),
+                terminal,
+                current: true,
+                task: None,
+                outcome: Outcome::Open,
+                updated: now(),
+                cwd: String::new(),
+                transcript: String::new(),
+                name: "探针会话".into(),
+                binding: None,
+            }
+            .into(),
+        );
         // With no content of its own the row stays out of the list.
         self.workspace.content.insert(
             "rename-probe".into(),

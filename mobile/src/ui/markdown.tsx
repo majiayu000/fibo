@@ -3,7 +3,7 @@
 // from the text so nothing is measured twice. Why this and not a library: docs/phone-app/markdown.md.
 import * as Clipboard from 'expo-clipboard';
 import type { Code, List, Nodes, Parents, PhrasingContent, Root, RootContent, Table as TableNode } from 'mdast';
-import { type ReactNode, memo, useMemo, useState } from 'react';
+import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { mono } from './mono';
 import { tapOf } from './md/filelink';
@@ -133,6 +133,8 @@ function CodeBlock({ node, ctx }: { node: Code; ctx: Ctx }) {
   const { t, color, width } = ctx;
   const [copied, setCopied] = useState(false);
   const [open, setOpen] = useState(!ctx.fold);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
   const lines = useMemo(() => node.value.split('\n'), [node.value]);
   const folded = !open && lines.length > FOLD_LINES + 6;
   const shown = folded ? lines.slice(0, FOLD_LINES).join('\n') : node.value;
@@ -153,7 +155,8 @@ function CodeBlock({ node, ctx }: { node: Code; ctx: Ctx }) {
           onPress={() => {
             Clipboard.setStringAsync(node.value).catch(() => undefined);
             setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
+            clearTimeout(copyTimer.current);
+            copyTimer.current = setTimeout(() => setCopied(false), 1500);
           }}
         >
           <Text testID={CHROME} style={[s.lang, { color: copied ? t.ok : t.dim }]}>

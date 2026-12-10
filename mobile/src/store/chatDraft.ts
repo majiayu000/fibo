@@ -1,4 +1,5 @@
-// A conversation's drafts stay here when its composer unmounts. They live in memory.
+// A conversation's drafts stay here when its composer unmounts. They live in memory,
+// bounded by LRU entry count, per-chat saved-draft cap and total base64 image footprint.
 import { useLayoutEffect, useSyncExternalStore } from 'react';
 import type { Picture } from '@/ui/pictures';
 
@@ -7,6 +8,13 @@ export type ChatDraft = DraftBody & { saved?: DraftBody[] };
 export type ChatDraftTarget = { machine: string; device: string | undefined; terminal: string; session: string | null };
 type Edit = (draft: ChatDraft) => ChatDraft;
 export type UpdateChatDraft = (edit: Edit) => void;
+
+/** Maximum distinct conversation drafts kept in memory. */
+export const MAX_CHAT_DRAFTS = 50;
+/** Maximum recovered failed-send drafts kept per conversation. */
+export const MAX_SAVED_DRAFTS = 5;
+/** Maximum total base64 characters held across all in-memory drafts (~16 MiB). */
+export const MAX_DRAFT_PICTURE_BYTES = 16 * 1024 * 1024;
 
 export const EMPTY_DRAFT: ChatDraft = { text: '', pictures: [] };
 const all = new Map<string, ChatDraft>();
@@ -27,6 +35,67 @@ function hasContent(draft: DraftBody) {
   return draft.text.length > 0 || draft.pictures.length > 0;
 }
 
+function bodyPictureBytes(body: DraftBody): number {
+  let bytes = 0;
+  for (const p of body.pictures) bytes += p.base64.length;
+  return bytes;
+}
+
+function draftPictureBytes(draft: ChatDraft): number {
+  let bytes = bodyPictureBytes(draft);
+  if (draft.saved) {
+    for (const s of draft.saved) bytes += bodyPictureBytes(s);
+  }
+  return bytes;
+}
+
+function capSaved(draft: ChatDraft): ChatDraft {
+  if (!draft.saved || draft.saved.length <= MAX_SAVED_DRAFTS) return draft;
+  return { ...draft, saved: draft.saved.slice(-MAX_SAVED_DRAFTS) };
+}
+
+function evict(keepKey?: string) {
+  // Evict least-recently-updated entries over the conversation cap.
+  if (all.size > MAX_CHAT_DRAFTS) {
+    for (const key of all.keys()) {
+      if (all.size <= MAX_CHAT_DRAFTS) break;
+      if (key === keepKey) continue;
+      all.delete(key);
+    }
+  }
+  // Evict least-recently-updated picture-bearing drafts if base64 memory exceeds budget.
+  let total = 0;
+  for (const draft of all.values()) total += draftPictureBytes(draft);
+  if (total <= MAX_DRAFT_PICTURE_BYTES) return;
+  for (const [key, draft] of all.entries()) {
+    if (total <= MAX_DRAFT_PICTURE_BYTES) break;
+    if (key === keepKey) continue;
+    const bytes = draftPictureBytes(draft);
+    if (bytes > 0) {
+      all.delete(key);
+      total -= bytes;
+    }
+  }
+  // If the current draft alone still exceeds the budget via recovered saved drafts, drop the oldest saved entries.
+  if (total > MAX_DRAFT_PICTURE_BYTES && keepKey) {
+    const current = all.get(keepKey);
+    if (current?.saved?.length) {
+      const rest = [...current.saved];
+      while (rest.length > 0 && total > MAX_DRAFT_PICTURE_BYTES) {
+        const dropped = rest.shift()!;
+        total -= bodyPictureBytes(dropped);
+      }
+      all.set(keepKey, rest.length ? { ...current, saved: rest } : { text: current.text, pictures: current.pictures });
+    }
+  }
+}
+
+function setRecent(key: string, draft: ChatDraft) {
+  all.delete(key);
+  all.set(key, capSaved(draft));
+  evict(key);
+}
+
 /** Apply an edit to the current draft for the exact conversation, even after a remount. */
 export function keepChatDraft(target: ChatDraftTarget, edit: Edit) {
   if (!target.device) return;
@@ -34,7 +103,7 @@ export function keepChatDraft(target: ChatDraftTarget, edit: Edit) {
   const before = all.get(key) ?? EMPTY_DRAFT;
   const draft = edit(before);
   if (draft === before) return;
-  if (hasContent(draft) || draft.saved?.length) all.set(key, draft);
+  if (hasContent(draft) || draft.saved?.length) setRecent(key, draft);
   else if (!all.delete(key)) return;
   changed();
 }
@@ -47,8 +116,25 @@ export function adoptChatDraft(target: ChatDraftTarget) {
   const draft = all.get(loose);
   if (!draft || all.has(key)) return;
   all.delete(loose);
-  all.set(key, draft);
+  setRecent(key, draft);
   changed();
+}
+
+/** Drops every in-memory draft belonging to a forgotten computer. */
+export function forgetChatDraft(machine: string) {
+  let removed = false;
+  for (const key of [...all.keys()]) {
+    try {
+      const parsed: unknown = JSON.parse(key);
+      if (Array.isArray(parsed) && parsed[0] === machine) {
+        all.delete(key);
+        removed = true;
+      }
+    } catch {
+      // Ignore malformed keys.
+    }
+  }
+  if (removed) changed();
 }
 
 export function useChatDraft(target?: ChatDraftTarget) {
@@ -72,7 +158,7 @@ export async function sendDraft(update: UpdateChatDraft, attempt: DraftBody, sen
   } finally {
     if (!sent && hasContent(attempt)) {
       update((current) => hasContent(current)
-        ? { ...current, saved: [...(current.saved ?? []), attempt] }
+        ? { ...current, saved: [...(current.saved ?? []), attempt].slice(-MAX_SAVED_DRAFTS) }
         : { ...current, ...attempt });
     }
   }
@@ -83,5 +169,5 @@ export function takeSavedDraft(draft: ChatDraft): ChatDraft {
   const [next, ...rest] = draft.saved ?? [];
   if (!next) return draft;
   if (hasContent(draft)) rest.push({ text: draft.text, pictures: draft.pictures });
-  return rest.length ? { ...next, saved: rest } : next;
+  return rest.length ? { ...next, saved: rest.slice(-MAX_SAVED_DRAFTS) } : next;
 }

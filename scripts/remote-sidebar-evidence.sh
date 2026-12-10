@@ -45,7 +45,8 @@ printf '#!/bin/sh\nexec %s/target/debug/fibo "$@" --runtime %s/far\n' "$REPO" "$
 printf '[{"host":"me@far","path":"%s/far-fibo"},{"host":"gone","path":"/nonexistent/fibo"}]' "$R" > $R/home/.config/fibo/machines.json
 # These look at the other machine in the peek: since 11-14 a click opens that machine itself
 # unless peek is turned on in settings.
-echo on > $R/home/.config/fibo/peek
+# MOORING_EVIDENCE_PEEK=off looks at the window's own default instead.
+echo "${MOORING_EVIDENCE_PEEK:-on}" > $R/home/.config/fibo/peek
 ln -s /bin/sh $R/codex
 env -i PATH=/usr/bin:/bin HOME=$R/farhome CODEX_HOME=$R/farhome/.codex CLAUDE_CONFIG_DIR=$R/farhome/.claude LANG=en_US.UTF-8 \
   $REPO/target/debug/fibo serve --runtime $R/far > $R/far.log 2>&1 &
@@ -54,7 +55,7 @@ env -i PATH=/usr/bin:/bin HOME=$R/home CODEX_HOME=$R/home/.codex CLAUDE_CONFIG_D
   $REPO/target/debug/fibo serve --runtime $R/rt > $R/here.log 2>&1 &
 HERE=$!
 python3 -I - "$R" <<'PY'
-import json, socket, struct, sys, time
+import json, os, socket, struct, sys, time
 R = sys.argv[1]
 def read(s, n):
     b = b''
@@ -89,6 +90,13 @@ def setup(sock, home, name, term, say):
     rpc({'Hook': {'runtime': 'Codex', 'pid': pid, 'cli_session_id': name, 'transcript': log, 'ended': False, 'event': None}})
 setup(R + '/far/workbench.sock', R + '/farhome', 'far-codex', 'far', '整理远程的验收清单')
 setup(R + '/rt/workbench.sock', R + '/home', 'here-codex', 'here', '整理本机的验收清单')
+if os.environ.get('MOORING_UNLINKED_CLICK_EVIDENCE') == '1':
+    # A program on the other machine that reports itself and no conversation: 未关联的终端.
+    def far(o):
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(10); s.connect(R + '/far/workbench.sock'); send(s, {'Hello': {'major': 3}}); recv(s); send(s, o); return recv(s)
+    far({'Launch': {'id': 'loose', 'space': 's', 'argv': ['/bin/sh', '-c', 'printf "\\033]7501;state=idle\\033\\\\"; while :; do sleep 60; done'], 'cwd': '/tmp', 'cols': 100, 'rows': 30}})
+    far({'Edit': {'edit': {'CreateTab': {'tab': {'id': 't2', 'space': 's', 'title': '', 'default_task': None, 'layout': {'Leaf': 'loose'}}}}}})
 PY
 if [ "${MOORING_QUIET_RESUME_EVIDENCE:-}" = 1 ]; then
   python3 -I - "$R/home/.config/fibo/machines.json" <<'PYTHON'
@@ -107,7 +115,7 @@ PYTHON
   pkill -f "fake-forward-$R" 2>/dev/null
   exit "$status"
 fi
-if [ "${MOORING_SEEN_VISIBILITY_EVIDENCE:-}" = 1 ] || [ "${MOORING_DELAYED_NAV_EVIDENCE:-}" = 1 ]; then
+if [ "${MOORING_SEEN_VISIBILITY_EVIDENCE:-}" = 1 ] || [ "${MOORING_DELAYED_NAV_EVIDENCE:-}" = 1 ] || [ "${MOORING_UNLINKED_CLICK_EVIDENCE:-}" = 1 ]; then
   PATH=$R/bin:$PATH HOME=$R/home CLAUDE_CONFIG_DIR=$R/claude CODEX_HOME=$R/home/.codex MOORING_REMOTE_SIDEBAR_EVIDENCE=1 \
     perl -e 'alarm 55; exec @ARGV' "$REPO/target/debug/fibo-app" --runtime "$R/rt" --visual-evidence "$R/shots" > "$R/seen.log" 2>&1
   status=$?

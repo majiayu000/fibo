@@ -1,5 +1,8 @@
 # English UI strings for workbench forms, machines, peek, sessions, and to-dos.
 
+"后台处理意外中断" = "A host operation was interrupted"
+"后台仍在运行。请核对刚才的操作是否完成。" = "The host is still running. Check whether your last operation completed."
+
 # Forms & to-do editor
 "为什么稍后再看（必填）" = "Why snooze it (required)"
 "多少小时后再看（必填）" = "Snooze for how many hours (required)"
@@ -175,6 +178,11 @@
 "没配对" = "not paired"
 "另一条：{way} {ms} ms" = "Other way: {way} {ms} ms"
 "另一条：{way}：{why}" = "Other way: {way}: {why}"
+"还没连上" = "not reached yet"
+"{way}：{why}" = "{way}: {why}"
+"没配中继" = "relay not paired"
+"{way}（没在用）" = "{way} (not in use)"
+"{taken}（正在走） · {other}" = "{taken} (in use) · {other}"
 "配对的不是这台（重新 fibo remote join）" = "the relay pairing is of another machine (run fibo remote join again)"
 "中继没有返回机器 ID" = "the relay did not return a machine ID"
 "转发套接字路径已被占用：{path}" = "The forward socket path is already in use: {path}"

@@ -61,7 +61,11 @@ fn assert_same_as_walking(w: &Workspace, resumed: &HashMap<String, String>, now:
             .iter()
             .filter(|s| s.terminal.as_deref() == Some(t))
             .max_by_key(|s| w.session_updated(s));
-        assert_eq!(id(facts.latest(w, t)), id(walked), "latest {t}");
+        assert_eq!(
+            id(facts.latest(w, t)),
+            id(walked.map(|s| &**s)),
+            "latest {t}"
+        );
     }
     for tab in &w.tabs {
         let ids = w.tab_terminals(&tab.id);
@@ -87,16 +91,16 @@ fn assert_same_as_walking(w: &Workspace, resumed: &HashMap<String, String>, now:
     let got: Vec<_> = facts.needs_you(w).iter().map(|s| s.id.clone()).collect();
     assert_eq!(got, walked, "needs you");
     let shown = |s: &&AgentSession| sessions::session_hidden_in(w, s).is_none();
-    let listed = w
+    let unfinished = w
         .agent_sessions
         .iter()
-        .filter(shown)
-        .filter(|s| sessions::session_open_in(w, resumed, s))
+        .filter(|s| fibo_core::status_group::unfinished(w, s, now))
         .count();
-    assert_eq!(facts.listed, listed, "listed");
+    assert_eq!(facts.unfinished, unfinished, "unfinished");
     let glyphs = |pick: &dyn Fn(Status) -> bool| {
         w.agent_sessions
             .iter()
+            .map(|s| &**s)
             .filter(shown)
             .filter(|s| s.managed() && s.outcome.needs_review(now))
             .filter(|s| pick(fibo_core::status::of(w, s, now)))
@@ -109,6 +113,7 @@ fn assert_same_as_walking(w: &Workspace, resumed: &HashMap<String, String>, now:
         let listed: Vec<_> = w
             .agent_sessions
             .iter()
+            .map(|s| &**s)
             .filter(|s| sessions::session_open_in(w, resumed, s))
             .filter(|s| w.session_space(s) == Some(&space.id) && shown(s))
             .collect();
@@ -141,6 +146,7 @@ fn assert_same_as_walking(w: &Workspace, resumed: &HashMap<String, String>, now:
             let mut rows: Vec<_> = w
                 .agent_sessions
                 .iter()
+                .map(|s| &**s)
                 .filter(|s| {
                     (sessions::session_open_in(w, resumed, s)
                         || w.lost_agents.values().flatten().any(|id| *id == s.id))
@@ -167,7 +173,7 @@ fn session(id: &str, terminal: Option<&str>, current: bool, updated: u64) -> Age
         current,
         updated,
         outcome: Outcome::Open,
-        ..fixture().agent_sessions[0].clone()
+        ..fixture().agent_sessions[0].clone().into_inner()
     }
 }
 
@@ -183,25 +189,28 @@ fn shown_as(w: &mut Workspace, id: &str, turn: Turn) {
 #[test]
 fn facts_answer_as_walking_every_session_does() {
     let mut w = fixture();
-    w.agent_sessions.extend([
-        // Current on the tab's last pane, yet first in workspace order; and asking.
-        session("asking", Some("t3"), true, 1),
-        // Two current on one terminal: the first in workspace order is the current one.
-        session("first", Some("t0"), true, 5),
-        session("second", Some("t0"), true, 9),
-        // Running, but hidden: no count may include it.
-        session("hidden", Some("t0"), true, 6),
-        // A later record loses to content that was updated later.
-        session("record-newer", Some("t1"), false, 7),
-        session("content-newer", Some("t1"), false, 3),
-        // Equal times: the last of them is the latest, as `max_by_key` picks.
-        session("tie-a", Some("t2"), false, 7),
-        session("tie-b", Some("t2"), false, 7),
-        // On a terminal outside any tab, on none, and being resumed in a free one.
-        session("outside", Some("gone"), true, 2),
-        session("scanned", None, false, 4),
-        session("resuming", None, false, 4),
-    ]);
+    w.agent_sessions.extend(
+        [
+            // Current on the tab's last pane, yet first in workspace order; and asking.
+            session("asking", Some("t3"), true, 1),
+            // Two current on one terminal: the first in workspace order is the current one.
+            session("first", Some("t0"), true, 5),
+            session("second", Some("t0"), true, 9),
+            // Running, but hidden: no count may include it.
+            session("hidden", Some("t0"), true, 6),
+            // A later record loses to content that was updated later.
+            session("record-newer", Some("t1"), false, 7),
+            session("content-newer", Some("t1"), false, 3),
+            // Equal times: the last of them is the latest, as `max_by_key` picks.
+            session("tie-a", Some("t2"), false, 7),
+            session("tie-b", Some("t2"), false, 7),
+            // On a terminal outside any tab, on none, and being resumed in a free one.
+            session("outside", Some("gone"), true, 2),
+            session("scanned", None, false, 4),
+            session("resuming", None, false, 4),
+        ]
+        .map(Into::into),
+    );
     shown_as(&mut w, "first", Turn::Running);
     shown_as(&mut w, "hidden", Turn::Running);
     w.content
@@ -228,7 +237,11 @@ fn facts_answer_as_walking_every_session_does() {
     // The walk above is only worth something if these cases reach every count.
     let facts = FrameFacts::work_out(&w, inputs(&w, &resumed, 1000));
     let idle = FrameFacts::work_out(&w, inputs(&w, &HashMap::new(), 1000));
-    assert_eq!(facts.listed, idle.listed + 1, "a resume is listed");
+    assert_eq!(
+        facts.space_counts("space").count,
+        idle.space_counts("space").count + 1,
+        "a resume is listed"
+    );
     assert!(
         facts.working > 0 && facts.review > 0 && !facts.needs_you.is_empty(),
         "{facts:?}"
@@ -247,7 +260,7 @@ fn facts_answer_as_walking_every_session_does() {
         cwd: "/tmp/nested".into(),
     });
     w.agent_sessions
-        .push(session("failed", Some("t3"), true, 11));
+        .push(session("failed", Some("t3"), true, 11).into());
     w.agent_sessions.last_mut().unwrap().cwd = "/tmp/nested".into();
     shown_as(&mut w, "failed", Turn::Error);
     assert_same_as_walking(&w, &resumed, 1000);
@@ -269,6 +282,112 @@ fn facts_answer_as_walking_every_session_does() {
         "quiet follows the tab"
     );
     assert_eq!(quiet.space_counts("nested").count, 0);
+}
+
+/// 「鸟瞰写 37 个没收尾，侧栏底部 3 个会话，状态栏 3 个会话」(#520): the board's heading,
+/// the status bar and the sidebar's foot say one number for this machine, core's
+/// `status_group::unfinished`. A turn stopped in a tab you closed (停下了) is in it; one
+/// gone quiet past the stale days (很久没动, counted beside the heading), a finished
+/// conversation and a just-opened one are not. The board's list page and the ⌘P
+/// palette's counts say the same number too: the palette split by the board's columns.
+#[test]
+fn the_board_the_status_bar_and_the_sidebar_count_the_same_unfinished() {
+    use super::super::board::heading::{
+        board_sessions_in, list_words, palette_counts, unfinished_on,
+    };
+    use fibo_core::status_group::{self, Column};
+    let at = fibo_core::content::now();
+    let mut w = fibo_core::sample::every_state();
+    let like = |w: &Workspace, id: &str, case: &str| AgentSession {
+        id: id.into(),
+        cli_session_id: id.into(),
+        ..w.agent_sessions
+            .iter()
+            .find(|s| s.id == case)
+            .unwrap()
+            .clone()
+            .into_inner()
+    };
+    // Its tab closed after a finished turn: 停下了, not open anywhere.
+    let mut closed = like(&w, "closed-tab", "review");
+    closed.terminal = Some("pty-closed-tab".into());
+    closed.current = false;
+    // Closed too, and untouched for longer than the stale days.
+    let mut quiet = like(&w, "long-quiet", "review");
+    quiet.terminal = Some("pty-long-quiet".into());
+    quiet.current = false;
+    for (s, started) in [(&closed, at - 60), (&quiet, at - 30 * 86_400)] {
+        let mut c = (**w.content.get("review").unwrap()).clone();
+        c.turn_started = started;
+        c.updated = started;
+        w.content.insert(s.id.clone(), std::sync::Arc::new(c));
+    }
+    w.agent_sessions.extend([closed, quiet].map(Into::into));
+
+    let column = |id: &str| {
+        let s = w.agent_sessions.iter().find(|s| s.id == id).unwrap();
+        status_group::column(&w, s, at)
+    };
+    assert_eq!(column("closed-tab"), Some(Column::Review));
+    assert_eq!(column("long-quiet"), Some(Column::Stale));
+    let core: Vec<_> = (w.agent_sessions.iter())
+        .filter(|s| status_group::unfinished(&w, s, at))
+        .map(|s| s.id.as_str())
+        .collect();
+    assert!(core.contains(&"closed-tab"), "{core:?}");
+    for left_out in ["long-quiet", "closed", "fresh", "hidden"] {
+        assert!(!core.contains(&left_out), "{left_out}: {core:?}");
+    }
+
+    // The status bar and the sidebar's foot read this.
+    let facts = FrameFacts::work_out(&w, inputs(&w, &HashMap::new(), at));
+    assert_eq!(facts.unfinished, core.len());
+    // The board's heading counts its own cards, with no filter on.
+    let board = board_sessions_in(&w, at, |_| true);
+    assert_eq!(unfinished_on(&board, &[]).here, core.len());
+    // The palette's counts are the board's columns, and add up to it.
+    let counts = palette_counts(&w, at);
+    assert_eq!(
+        counts.iter().map(|(c, ..)| *c).collect::<Vec<_>>(),
+        [Column::Running, Column::Needs, Column::Review]
+    );
+    for (c, _, n) in &counts {
+        assert_eq!(*n, board.iter().filter(|(b, _)| b == c).count(), "{c:?}");
+    }
+    assert_eq!(counts.iter().map(|(.., n)| n).sum::<usize>(), core.len());
+    // The list page lists 很久没动 and 刚开 too, but says the same number.
+    let listed: Vec<&AgentSession> = (w.agent_sessions.iter())
+        .filter(|s| s.outcome.needs_review(at) && sessions::session_hidden_in(&w, s).is_none())
+        .map(|s| &**s)
+        .collect();
+    assert!(listed.len() > core.len());
+    assert!(
+        list_words(&w, &listed, at).starts_with(&format!("{} 个没收尾 ·", core.len())),
+        "{}",
+        list_words(&w, &listed, at)
+    );
+
+    // And each of them shows that number, not a count of its own.
+    let source = |rel: &str| {
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap()
+    };
+    let statusbar = source("src/workbench/statusbar.rs");
+    assert!(statusbar.contains("let unfinished = self.facts().unfinished;"));
+    assert!(statusbar.contains("\"{name} · {unfinished} 个没收尾\""));
+    let foot = source("src/workbench/sidebar_machine_views.rs");
+    assert!(foot.contains("let unfinished = self.facts().unfinished;"));
+    assert!(foot.contains("\"{len} 个空间 · {unfinished} 个没收尾\""));
+    // 按机器's heading for this machine, in the same column as the foot.
+    assert!(
+        foot.contains("let unfinished = self.facts().unfinished;\n        self.section_heading(")
+    );
+    let board = source("src/workbench/board.rs");
+    assert!(board.contains("let open = heading::unfinished_on(&sessions, &remote);"));
+    assert!(board.contains("heading::heading_words(open)"));
+    let palette = source("src/workbench/palette/search.rs");
+    assert!(palette.contains("heading::palette_counts(&self.workspace, now())"));
+    let list = source("src/workbench/overview.rs");
+    assert!(list.contains("heading::list_words(&self.workspace, &open, now())"));
 }
 
 #[test]

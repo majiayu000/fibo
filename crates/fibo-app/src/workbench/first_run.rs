@@ -14,7 +14,7 @@ fn marker() -> Option<PathBuf> {
 }
 /// A session has run in a Fibo terminal: this install is in use.
 pub(super) fn ran_here(w: &Workspace) -> bool {
-    w.agent_sessions.iter().any(AgentSession::managed)
+    w.agent_sessions.iter().any(|s| s.managed())
 }
 /// Whether to show it for `w`: not over, and nothing ran here. A marker that cannot be
 /// checked counts as written: a returning user must never be greeted as a stranger.
@@ -458,7 +458,7 @@ mod tests {
         assert!(!wanted(&fresh, None));
         // A session that ran in a Fibo terminal: in use.
         let mut used = super::super::tests::fixture();
-        assert!(used.agent_sessions.iter().any(AgentSession::managed));
+        assert!(used.agent_sessions.iter().any(|s| s.managed()));
         assert!(!wanted(&used, Some(Ok(false))));
         // Conversations from outside Fibo only (sessions the host read from the CLIs'
         // own files): still a stranger to Fibo.

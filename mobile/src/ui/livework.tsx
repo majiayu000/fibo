@@ -63,7 +63,7 @@ export const LiveWork = memo(function LiveWork({ machine, session, running, stop
       asking = true;
       try {
         // Stopped, the stretch after the stop is empty: ask for the one that ended there.
-        const page = await r.request('toolcalls', once ? { session, last: STEPS, stopped: true } : { session, last: STEPS });
+        const page = await r.request<{ calls?: ToolCall[]; tools?: Tools }>('toolcalls', once ? { session, last: STEPS, stopped: true } : { session, last: STEPS });
         if (!live) return;
         setCalls(page.calls ?? []);
         setSum(page.tools ?? {});

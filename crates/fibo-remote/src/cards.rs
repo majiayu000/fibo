@@ -35,6 +35,8 @@ pub struct Cards {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spaces: Option<Vec<Space>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet: Option<Vec<Space>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub todos: Option<Vec<Todo>>,
     /// Every running terminal in order, when the set or its order changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -42,6 +44,26 @@ pub struct Cards {
     /// The cards that differ, whole.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<Card>,
+}
+
+/// Machine-readable category of a `Card::waiting` prompt so clients never have to
+/// regex-match localized host text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitKind {
+    /// Only the computer's browser can finish this (e.g. MCP browser handoff).
+    Browser,
+    /// Only the computer can fill this form (e.g. MCP form elicitation).
+    Form,
+    /// Free-form text prompt: whatever the user types is the reply.
+    FreeInput,
+    /// Numbered choices presented on screen (`1. …`, `2. …`).
+    Choices,
+    /// Interactive terminal menu / dialog whose options aren't parsed into buttons.
+    Menu,
+    /// Claude's menu to start on a plan: `2` starts and asks before each edit, `1` starts in
+    /// auto mode, `3` takes words on what to change. Phones from before it read it as `Menu`.
+    Plan,
 }
 
 /// Capabilities of the actual host adapter; old hosts leave them absent.

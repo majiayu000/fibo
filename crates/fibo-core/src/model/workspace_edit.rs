@@ -241,9 +241,9 @@ impl Workspace {
         }
         let id = observed.id.clone();
         if let Some(index) = prior {
-            self.agent_sessions[index] = observed;
+            self.agent_sessions[index] = observed.into();
         } else {
-            self.agent_sessions.push(observed);
+            self.agent_sessions.push(observed.into());
         }
         self.adopt_tab_name(&id);
         self.revision += 1;
@@ -254,7 +254,7 @@ impl Workspace {
     pub fn append_unbound_agent(&mut self, observed: AgentSession) -> usize {
         debug_assert!(observed.terminal.is_none());
         let position = self.agent_sessions.len();
-        self.agent_sessions.push(observed);
+        self.agent_sessions.push(observed.into());
         self.revision += 1;
         position
     }
@@ -356,7 +356,7 @@ impl Workspace {
                     return Err(t!("会话不存在").into());
                 }
                 let task_id = task.id.clone();
-                self.edit(Edit::AddTask(task))?;
+                self.push_task(task)?;
                 self.agent_sessions
                     .iter_mut()
                     .find(|s| s.id == session)
@@ -381,14 +381,7 @@ impl Workspace {
                 };
                 *existing = space;
             }
-            Edit::AddTask(task) => {
-                self.check_task(&task)?;
-                if self.tasks.iter().any(|s| s.id == task.id) {
-                    return Err(t!("待办 ID 已存在").into());
-                }
-                self.stamp_task_created(&task.id);
-                self.tasks.push(task);
-            }
+            Edit::AddTask(task) => self.push_task(task)?,
             Edit::AddTaskFrom { task, session } => self.add_task_from(task, session)?,
             Edit::AddTaskNote {
                 task,

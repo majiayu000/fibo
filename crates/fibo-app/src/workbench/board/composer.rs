@@ -505,7 +505,7 @@ impl Workbench {
         );
     }
     pub(super) fn task_sessions(&self, task: &str) -> Vec<&AgentSession> {
-        (self.workspace.agent_sessions.iter())
+        (self.workspace.agent_sessions.iter().map(|s| &**s))
             .filter(|s| s.task.as_deref() == Some(task))
             .collect()
     }

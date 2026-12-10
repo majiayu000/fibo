@@ -60,7 +60,8 @@ pub struct Workspace {
     pub tasks: Vec<Task>,
     pub tabs: Vec<Tab>,
     pub terminals: Vec<Terminal>,
-    pub agent_sessions: Vec<AgentSession>,
+    /// Shared row by row between copies of the workspace; see `SharedRow`.
+    pub agent_sessions: Vec<SharedRow<AgentSession>>,
     pub content: rustc_hash::FxHashMap<String, std::sync::Arc<crate::content::Content>>,
 }
 
@@ -409,21 +410,32 @@ impl Workspace {
                 times.push(until);
             }
             if let Some(c) = self.content.get(&session.id) {
-                if c.hidden_for(session).is_some() || !session.outcome.needs_review(now) {
+                if c.hidden_for(session).is_some()
+                    || !session.outcome.needs_review(now)
+                    || crate::status::task_closed(self, session)
+                {
                     continue;
                 }
-                if c.turn == crate::content::Turn::Running && !session.current {
-                    times.push(c.updated.saturating_add(901));
-                }
-                if c.turn != crate::content::Turn::Running || !session.current {
+                if c.turn == crate::content::Turn::Running && session.terminal.is_none() {
                     times.push(
-                        (if c.turn_started > 0 {
-                            c.turn_started
-                        } else {
-                            c.updated
-                        })
-                        .max(self.review_since(&session.id))
-                        .saturating_add(u64::from(self.settings.stale_days) * 86400 + 1),
+                        c.updated
+                            .saturating_add(crate::status::EXTERNAL_RUNNING_TTL_SECS),
+                    );
+                }
+                if c.turn != crate::content::Turn::Running
+                    || crate::status::live_terminal(self, session).is_none()
+                {
+                    let last_turn = if c.turn_started > 0 {
+                        c.turn_started
+                    } else {
+                        c.updated
+                    };
+                    let since = match session.outcome {
+                        Outcome::Deferred { until, .. } => last_turn.max(until),
+                        _ => last_turn.max(self.review_since(&session.id)),
+                    };
+                    times.push(
+                        since.saturating_add(u64::from(self.settings.stale_days) * 86400 + 1),
                     );
                 }
             }
@@ -562,6 +574,17 @@ impl Workspace {
         self.agent_sessions
             .iter()
             .find(|s| s.current && s.terminal.as_deref() == Some(terminal))
+            .map(|s| &**s)
+    }
+    /// `current_agent` of every terminal at once, for one pass over the sessions.
+    pub fn current_agents(&self) -> std::collections::HashMap<&str, &AgentSession> {
+        let mut by_terminal = std::collections::HashMap::new();
+        for s in self.agent_sessions.iter().filter(|s| s.current) {
+            if let Some(terminal) = s.terminal.as_deref() {
+                by_terminal.entry(terminal).or_insert(&**s);
+            }
+        }
+        by_terminal
     }
     /// The command that resumes a conversation with the flags its Agent was started with.
     /// The id of the background job running `session` outside any terminal, if one is live.
@@ -596,6 +619,8 @@ pub use outcome_versions::OutcomeVersions;
 mod edit;
 pub use edit::{Edit, SeenSession};
 mod pins;
+mod shared_row;
+pub use shared_row::SharedRow;
 mod seen_turns;
 mod space;
 mod task_edit;

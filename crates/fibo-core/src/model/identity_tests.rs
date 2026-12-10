@@ -112,7 +112,7 @@ fn an_exited_terminal_does_not_keep_its_conversation_from_a_resume() {
         name: "检查测试环境聊天报错".into(),
     };
     // As left behind: current, on a terminal that is no longer running.
-    w.agent_sessions.push(session.clone());
+    w.agent_sessions.push(session.clone().into());
     w.observe_agent(AgentSession {
         terminal: Some("resumed".into()),
         binding: Some(Binding::Process),

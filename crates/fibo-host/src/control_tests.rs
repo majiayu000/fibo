@@ -27,20 +27,23 @@ fn fixture() -> Workspace {
         layout: Some(Layout::Leaf("aaaa2222".into())),
         default_task: None,
     });
-    w.agent_sessions.push(AgentSession {
-        id: "s1".into(),
-        runtime: Agent::all()[0],
-        cli_session_id: "c1".into(),
-        terminal: Some("aaaa1111".into()),
-        current: true,
-        task: None,
-        outcome: Outcome::Open,
-        updated: 1,
-        cwd: "/tmp".into(),
-        transcript: "".into(),
-        name: String::new(),
-        binding: None,
-    });
+    w.agent_sessions.push(
+        AgentSession {
+            id: "s1".into(),
+            runtime: Agent::all()[0],
+            cli_session_id: "c1".into(),
+            terminal: Some("aaaa1111".into()),
+            current: true,
+            task: None,
+            outcome: Outcome::Open,
+            updated: 1,
+            cwd: "/tmp".into(),
+            transcript: "".into(),
+            name: String::new(),
+            binding: None,
+        }
+        .into(),
+    );
     w
 }
 #[test]

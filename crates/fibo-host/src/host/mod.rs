@@ -27,8 +27,10 @@ mod client;
 mod events;
 mod exit_log;
 mod found_shells;
+mod headless_fit;
 mod http_ask;
 mod input;
+mod launch_gate;
 mod launch_probe;
 mod live;
 mod lock;
@@ -61,8 +63,11 @@ struct Host {
     /// Keeps phones on a relay; None until the host has started it.
     remote: Option<Arc<remote::Supervisor>>,
     store: Store,
+    launch: Option<launch_gate::Pending>,
     workspace: Workspace,
     terminals: HashMap<String, LiveTerminal>,
+    /// Per-terminal capability tokens authenticating `Request::Hook` when PID ancestry is gone.
+    terminal_tokens: HashMap<String, String>,
     /// Terminals whose tab or pane was closed, let go of once they have ended.
     closed: HashMap<String, Arc<Closing>>,
     instance: String,
@@ -79,6 +84,7 @@ struct Host {
     event_subscribers: HashMap<u64, events::EventSubscriber>,
     events: events::Tracker,
     exits: Option<fibo_platform::exit_watch::ExitWatch>,
+    terminal_pids: HashMap<u32, (String, LiveTerminal)>,
     agent_pids: HashMap<u32, String>,
     /// Agent processes no evidence has tied to a conversation yet: their terminal and CLI.
     unbound_pids: HashMap<u32, (String, Agent)>,
@@ -246,6 +252,7 @@ impl Host {
         };
         w.agent_sessions
             .iter()
+            .map(|s| &**s)
             .filter(|s| s.current)
             .filter(projected)
             .cloned()
@@ -680,15 +687,11 @@ impl Host {
         // the last output skipped them while unbound; a dialog drawn before binding (an
         // Agent that starts on an approval, or a slow identification under load) would
         // otherwise never be seen, since the screen stays still.
-        let bound: Vec<String> = next
-            .agent_sessions
-            .iter()
+        let (was, is) = (self.workspace.current_agents(), next.current_agents());
+        let bound: Vec<String> = (next.agent_sessions.iter())
             .filter(|s| s.current)
             .filter_map(|s| s.terminal.clone())
-            .filter(|t| {
-                self.workspace.current_agent(t).map(|s| &s.id)
-                    != next.current_agent(t).map(|s| &s.id)
-            })
+            .filter(|t| was.get(t.as_str()).map(|s| &s.id) != is.get(t.as_str()).map(|s| &s.id))
             .collect();
         let hooked = !fibo_core::hook::all().is_empty();
         if hooked && !self.hooks.seeded() {
@@ -704,7 +707,9 @@ impl Host {
             }
             unplaced
         });
+        let refit = headless_fit::changed(&self.workspace, &next);
         self.workspace = next;
+        headless_fit::fit_all(self, &refit);
         let reporting = !self.report_back.is_empty();
         if hooked || !self.event_subscribers.is_empty() || reporting {
             let after = self.snapshot();
@@ -787,6 +792,8 @@ mod commit_bench_tests;
 mod recognition_tests;
 #[cfg(test)]
 mod remote_tests;
+#[cfg(test)]
+mod shared_rows_tests;
 #[cfg(test)]
 mod slow_reader_tests;
 #[cfg(test)]

@@ -12,8 +12,15 @@ export function Pump() {
   const storageFailed = useRef(new Set<string>());
   useEffect(() => {
     if (!loaded) return;
+    // Drain strictly FIFO per (machine, terminal): a flying, failed, or waiting item blocks
+    // later items for the same terminal so messages cannot overtake each other.
+    const blockedLanes = new Set<string>();
     for (const u of items) {
-      if (flying.current.has(u.id) || storageFailed.current.has(u.id)) continue;
+      const lane = `${u.machine}\0${u.terminal}`;
+      if (flying.current.has(u.id) || storageFailed.current.has(u.id)) {
+        blockedLanes.add(lane);
+        continue;
+      }
       const failed = () => {
         storageFailed.current.add(u.id);
         oops(tr('未能保存待发送消息的状态，已暂停自动重试。请重启 Fibo 后再试；原消息编号会保留，避免重复执行。'));
@@ -25,23 +32,38 @@ export function Pump() {
         drop(u.id).catch(failed).finally(() => flying.current.delete(u.id));
         continue;
       }
-      if (u.error) continue;
+      if (u.error) {
+        blockedLanes.add(lane);
+        continue;
+      }
       const device = u.device;
       if (!device || device !== m.link.device) {
+        blockedLanes.add(lane);
         flying.current.add(u.id);
         mark(u.id, tr('这条消息的配对已更换或无法确认。请先检查原对话，再手动发送。'))
           .catch(failed).finally(() => flying.current.delete(u.id));
         continue;
       }
-      if (m.status !== 'online' || !m.ops.includes('send')) continue;
+      if (blockedLanes.has(lane)) continue;
+      if (m.status !== 'online' || !m.ops.includes('send')) {
+        blockedLanes.add(lane);
+        continue;
+      }
       const card = m.cards.find((c) => c.id === u.terminal);
-      if (card?.approval || card?.trust || card?.update) continue;
+      if (card?.approval || card?.trust || card?.update) {
+        blockedLanes.add(lane);
+        continue;
+      }
+      blockedLanes.add(lane);
       flying.current.add(u.id);
       void stillQueued(u.id).then((queued) => {
         if (!queued) return;
-        return write(u.machine, 'send', {
-          terminal: u.terminal, session: u.session ?? '', text: u.text, enter: true, request: u.id,
-        }, { device }).then(() => drop(u.id), (e) => mark(u.id, (e as Error).message));
+        const fields: Record<string, unknown> = {
+          terminal: u.terminal, text: u.text, enter: true, request: u.id,
+          ...(u.session ? { session: u.session } : {}),
+        };
+        return write(u.machine, 'send', fields, { device })
+          .then(() => drop(u.id), (e) => mark(u.id, (e as Error).message));
       })
         .catch(failed)
         .finally(() => flying.current.delete(u.id));

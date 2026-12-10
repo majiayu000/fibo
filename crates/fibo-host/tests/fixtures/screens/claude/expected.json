@@ -184,6 +184,10 @@
     "always": "2",
     "always_label": "允许，/Users/x/t 里的 touch a.txt, rm -f a.txt, and touch b.txt 命令以后不再询问"
   },
+  "trust-repository-real.txt": {
+    "state": "idle",
+    "note": "真实 Claude Code 2.1.337：没信任过的仓库里的 worktree，选项是「Yes, I trust this folder and its repository」，screen_ask::trust_screen 认它（12-08 RC1 桌面验收）"
+  },
   "trust-real.txt": {
     "state": "idle",
     "note": "真实画面：新文件夹的信任提示，不是审批也不是选择题，screen_ask::trust_screen 认它"
@@ -212,5 +216,17 @@
     "rule": "plan",
     "question": "Claude has written up a plan and is ready to execute. Would you like to proceed?",
     "note": "真实 Claude Code 2.1.326 计划菜单，65 列，11-26 真机走查 card.plan：问句和第 1 项、计划文件路径都折行"
+  },
+  "plan-ready-to-code-real.txt": {
+    "state": "waiting",
+    "rule": "plan",
+    "question": "Would you like to proceed?",
+    "note": "真实 Claude Code 2.1.340 计划菜单（12-10 v0.1.6 验收）：标题换成 Ready to code?，问句和审批一样是 Would you like to proceed?，1 号是 Yes, and use auto mode；曾被审批规则拿走，手机按「允许」就切到 auto mode"
+  },
+  "plan-keep-planning-2.0.txt": {
+    "state": "waiting",
+    "rule": "plan-keep-planning",
+    "question": "Would you like to proceed?",
+    "note": "Claude Code 2.0.30 的计划菜单，不是录屏：从 2.1.340 真屏改出，菜单文字取自 2.0.30 的 cli.js（1 Yes, and auto-accept edits，3 No, keep planning，没开放行模式时）。问句和审批一样，没有这条规则就被审批拿走"
   }
 }

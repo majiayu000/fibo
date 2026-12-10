@@ -27,7 +27,7 @@ export function EffortRow({ machine, terminal, target, start, onError }: {
     let live = true;
     const r = controlRemote(machine);
     if (!r) return;
-    r.request('modes', { terminal, ...target, kind: 'effort' })
+    r.request<ModeOptions>('modes', { terminal, ...target, kind: 'effort' })
       .then((x) => live && setGot(x))
       .catch((e) => live && setError((e as Error).message));
     return () => {

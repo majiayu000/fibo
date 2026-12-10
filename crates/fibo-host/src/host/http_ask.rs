@@ -236,8 +236,8 @@ mod tests {
         let terminal = "t";
         let session = super::super::tests::session;
         host.workspace.agent_sessions = vec![
-            session("B", 0, Some(terminal), true),
-            session("C", 0, None, false),
+            session("B", 0, Some(terminal), true).into(),
+            session("C", 0, None, false).into(),
         ];
         let before_turn = host.approval_target(terminal).unwrap();
         assert!(before_turn.turn.is_empty());
@@ -305,7 +305,7 @@ mod tests {
         let c = {
             let mut host = lock(&shared).unwrap();
             host.workspace.agent_sessions[0].current = false;
-            host.workspace.agent_sessions[1] = session("C", 0, Some(terminal), true);
+            host.workspace.agent_sessions[1] = session("C", 0, Some(terminal), true).into();
             cache(&mut host, "Only C");
             host.approval_target(terminal).unwrap()
         };

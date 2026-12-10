@@ -27,7 +27,7 @@ pub(super) fn big_workspace(n: usize) -> Workspace {
         s.terminal = live.then(|| format!("terminal-{i}"));
         s.cwd = format!("/Users/someone/code/project-{}", i % 40);
         s.transcript = source(i).path;
-        w.agent_sessions.push(s);
+        w.agent_sessions.push(s.into());
         let words = |k: usize| "change the sidebar row so it reads well ".repeat(k);
         w.content.insert(
             id,

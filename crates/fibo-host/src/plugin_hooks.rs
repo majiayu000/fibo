@@ -574,20 +574,23 @@ mod tests {
             exit_code: None,
             error: None,
         });
-        w.agent_sessions.push(AgentSession {
-            id: "s".into(),
-            runtime: fibo_core::model::Agent::Codex,
-            cli_session_id: "cli".into(),
-            terminal: Some("pty".into()),
-            current: true,
-            task: None,
-            outcome: Outcome::Open,
-            updated: now(),
-            cwd: "/project".into(),
-            transcript: "log".into(),
-            binding: None,
-            name: String::new(),
-        });
+        w.agent_sessions.push(
+            AgentSession {
+                id: "s".into(),
+                runtime: fibo_core::model::Agent::Codex,
+                cli_session_id: "cli".into(),
+                terminal: Some("pty".into()),
+                current: true,
+                task: None,
+                outcome: Outcome::Open,
+                updated: now(),
+                cwd: "/project".into(),
+                transcript: "log".into(),
+                binding: None,
+                name: String::new(),
+            }
+            .into(),
+        );
         let content = |turn, key: &str, waiting: &str, episode| Content {
             interactive: true,
             title: "修复登录".into(),

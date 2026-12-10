@@ -50,6 +50,13 @@ impl Column {
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|c| c.key() == key)
     }
+    /// Whether a card here is work not yet wrapped up, what every 「N 个没收尾」 counts
+    /// (#520): 在跑, 要你处理 and 停下了, a closed tab's too. 做完了 is wrapped up;
+    /// 很久没动 has its own count beside the board's heading and the sidebar stops
+    /// counting it.
+    pub fn unfinished(self) -> bool {
+        matches!(self, Self::Running | Self::Needs | Self::Review)
+    }
 }
 
 /// How long a conversation you marked done stays in 做完了.
@@ -60,23 +67,54 @@ pub fn column(w: &Workspace, s: &AgentSession, now: u64) -> Option<Column> {
     if w.session_quiet(s) {
         return None;
     }
-    if !s.outcome.needs_review(now) {
-        return (s.outcome == Outcome::Completed && completed_within(w, &s.id, now, DONE_FOR))
-            .then_some(Column::Done);
-    }
-    Some(match status::of(w, s, now) {
-        // Just opened, no turn yet: nothing to put on a card.
-        Status::Fresh => return None,
+    match status::of(w, s, now) {
+        // Just opened, no turn yet, or put off until later: nothing to put on a card.
+        Status::Fresh | Status::Deferred => None,
+        Status::Closed => (s.outcome == Outcome::Completed
+            && completed_within(w, &s.id, now, DONE_FOR))
+        .then_some(Column::Done),
         // 等后台 too: a monitor or a wakeup brings it back (12-03).
-        g if g.moving() => Column::Running,
+        g if g.moving() => Some(Column::Running),
         // The one count of 要你处理 (status::needs_you): the chip, the sidebar and this
         // column agree. A finished or failed one whose tab you closed waits in 停下了.
-        _ if w.needs_you(s, now) => Column::Needs,
-        Status::Stale => Column::Stale,
+        _ if w.needs_you(s, now) => Some(Column::Needs),
+        // A live Waiting prompt whose session or todo you already closed/deferred does not
+        // ask for you and must not fall into 停下了.
+        Status::Waiting if !s.outcome.needs_review(now) || status::task_closed(w, s) => {
+            (s.outcome == Outcome::Completed && completed_within(w, &s.id, now, DONE_FOR))
+                .then_some(Column::Done)
+        }
+        Status::Stale => Some(Column::Stale),
         // A turn you stopped, or one put off whose time came: 停下了.
-        _ => Column::Review,
-    })
+        _ => Some(Column::Review),
+    }
 }
+/// Not hidden as automation: a conversation with an interactive record, or one a hook
+/// bound before its first prompt wrote anything.
+pub fn shown(w: &Workspace, s: &AgentSession) -> bool {
+    match w.content.get(&s.id) {
+        Some(c) => c.hidden_for(s).is_none(),
+        None => s.current && s.binding.is_some(),
+    }
+}
+
+/// The one count of 没收尾 (#520): the board's heading and its list page, the status
+/// bar, the sidebar's foot and the ⌘P palette's counts all ask this, so they say the same
+/// number. A session on the board in a column that is not wrapped up
+/// (`Column::unfinished`), in a space not put aside and not hidden as automation; whether
+/// its tab is still open does not matter.
+pub fn unfinished(w: &Workspace, s: &AgentSession, now: u64) -> bool {
+    unfinished_column(w, s, now).is_some()
+}
+
+/// The board column an unfinished session is in (`unfinished`), for counts split by column.
+pub fn unfinished_column(w: &Workspace, s: &AgentSession, now: u64) -> Option<Column> {
+    if !shown(w, s) {
+        return None;
+    }
+    column(w, s, now).filter(|c| c.unfinished())
+}
+
 fn completed_within(w: &Workspace, id: &str, now: u64, window: u64) -> bool {
     w.outcome_history
         .last(id)

@@ -2,10 +2,13 @@
 //! missed log writes and following an associated session's log.
 use super::*;
 use crate::recognition::Transcript;
+use fibo_core::model::SharedRow;
 use fibo_platform::file_watch::flag;
 use std::collections::HashSet;
 
+mod live_events;
 mod rollout_recovery;
+use live_events::Live;
 
 // Building temporary lookups costs more than one or a few direct scans. The
 // full log cache at startup and large repairs are the batches that amortize it.
@@ -15,7 +18,7 @@ type SessionPositions<'a> = HashMap<Agent, HashMap<&'a str, Option<usize>>>;
 
 fn session_positions<'a>(
     transcripts: &'a [Transcript],
-    sessions: &[AgentSession],
+    sessions: &[SharedRow<AgentSession>],
 ) -> SessionPositions<'a> {
     // Borrow the keys from the batch, so observing a transcript can update the
     // workspace in place. Keep the first position, as the former .find() did.
@@ -39,7 +42,7 @@ fn session_positions<'a>(
 
 fn session_position(
     positions: Option<&SessionPositions<'_>>,
-    sessions: &[AgentSession],
+    sessions: &[SharedRow<AgentSession>],
     transcript: &Transcript,
 ) -> Option<usize> {
     match positions {
@@ -311,6 +314,7 @@ pub(super) fn recover_logs(
     association: &mut Association,
     scopes: &[std::path::PathBuf],
     reason: LogRecovery,
+    mut live: Option<Live>,
 ) -> io::Result<Option<io::Error>> {
     if scopes.is_empty() {
         return Ok(None);
@@ -339,6 +343,9 @@ pub(super) fn recover_logs(
         if !reconcile {
             let error = association.apply(shared, index, &transcripts).err();
             projection_error = projection_error.or(error);
+        }
+        if let Some(live) = &mut live {
+            live.read(shared, index, association)?;
         }
         if done {
             break;
@@ -496,8 +503,12 @@ pub(super) fn load_log_index_after_watch(
     association: &mut Association,
     roots: &[std::path::PathBuf],
     reconcile: bool,
+    mut live: Option<Live>,
 ) -> io::Result<()> {
-    index.bootstrap()?;
+    index.bootstrap_with(|index| match &mut live {
+        Some(live) => live.read(shared, index, association),
+        None => Ok(()),
+    })?;
     Association::apply_removals(shared, index)?;
     if reconcile && !roots.is_empty() {
         // FSEvents can finish replay without reporting writes made between subscriptions.
@@ -511,6 +522,7 @@ pub(super) fn load_log_index_after_watch(
             association,
             &scopes,
             LogRecovery::Subscription,
+            live,
         )? {
             return Err(error);
         }
@@ -542,6 +554,8 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                 let mut watch = fibo_platform::file_watch::Watch::start(&roots, checkpoint)?;
                 lock(&shared)?.log_events = Some(watch.notifier());
                 let mut association = Association::default();
+                // Batches read while a walk ran, for the loop below.
+                let mut early = Vec::new();
                 load_log_index_after_watch(
                     &shared,
                     &mut index,
@@ -549,6 +563,7 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                     &roots,
                     existing_index
                         && fibo_platform::file_watch::Watch::needs_startup_reconciliation(),
+                    Some(Live::new(&watch, &mut early, checkpoint)),
                 )?;
                 // A probe only follows new logs and panes. A host that just took over has
                 // to find the processes of the conversations it inherited, too: a quiet
@@ -571,15 +586,19 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                     }
                     // Held cards wait at most a second for the database. With nothing held the
                     // subscriber blocks on events alone, so an idle host still never wakes.
-                    let mut batch = loop {
-                        let Some(due) = index.flush_due() else {
-                            break watch.rx.recv().map_err(io::Error::other)?;
-                        };
-                        match watch.rx.recv_timeout(due) {
-                            Ok(batch) => break batch,
-                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => index.flush()?,
-                            Err(e) => return Err(io::Error::other(e)),
-                        }
+                    // What a walk read comes first, as if it had just come.
+                    let mut batch = match live_events::take(&mut early) {
+                        Some(batch) => batch,
+                        None => loop {
+                            let Some(due) = index.flush_due() else {
+                                break watch.rx.recv().map_err(io::Error::other)?;
+                            };
+                            match watch.rx.recv_timeout(due) {
+                                Ok(batch) => break batch,
+                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => index.flush()?,
+                                Err(e) => return Err(io::Error::other(e)),
+                            }
+                        },
                     };
                     // Plugins changed which CLIs exist: start over with their directories. The
                     // checkpoint replays whatever this batch held.
@@ -639,6 +658,7 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                             &mut association,
                             &scopes,
                             LogRecovery::EventGap,
+                            Some(Live::new(&watch, &mut early, checkpoint)),
                         );
                         Association::apply_removals(&shared, &index)?;
                         if let Err(error) = repaired {
@@ -687,6 +707,7 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                             &mut association,
                             &pending,
                             LogRecovery::EventGap,
+                            Some(Live::new(&watch, &mut early, checkpoint)),
                         );
                         Association::apply_removals(&shared, &index)?;
                         if let Err(error) = repaired {

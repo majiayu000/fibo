@@ -29,12 +29,17 @@ fn need_badge(need: usize) -> gpui::Div {
         .child(need.to_string())
 }
 
-/// What the local heading says. Folded, the spaces put aside fold with it, so it names them.
-fn local_note(sessions: usize, open: bool, quiet: usize) -> String {
+/// What the local heading says: this machine's 没收尾, the foot's and the status bar's
+/// number (#520). Folded, the spaces put aside fold with it, so it names them.
+fn local_note(unfinished: usize, open: bool, quiet: usize) -> String {
     if open || quiet == 0 {
-        t!("{sessions} 个会话", sessions)
+        t!("{unfinished} 个没收尾", unfinished)
     } else {
-        t!("{sessions} 个会话 · {quiet} 个先不管", sessions, quiet)
+        t!(
+            "{unfinished} 个没收尾 · {quiet} 个先不管",
+            unfinished,
+            quiet
+        )
     }
 }
 
@@ -336,19 +341,14 @@ impl Workbench {
         }
     }
     fn local_section_heading(&self, open: bool, cx: &Context<Self>) -> gpui::AnyElement {
-        let sessions = self
-            .workspace
-            .agent_sessions
-            .iter()
-            .filter(|s| self.session_hidden(s).is_none() && self.session_open(s))
-            .count();
+        let unfinished = self.facts().unfinished;
         self.section_heading(
             Heading {
                 key: "machine:local".into(),
                 mark: None,
                 name: self.host.name(),
                 note: local_note(
-                    sessions,
+                    unfinished,
                     open,
                     self.workspace
                         .spaces
@@ -669,7 +669,6 @@ impl Workbench {
     pub(super) fn flat_column(
         &self,
         list: gpui::Stateful<gpui::Div>,
-        listed: usize,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let column = div()
@@ -683,7 +682,7 @@ impl Workbench {
             .child(list)
             .children(self.quiet_lines(cx))
             .child(self.flat_keys(cx))
-            .child(self.flat_foot(listed, cx));
+            .child(self.flat_foot(cx));
         // The rail lies over the left of the column rather than beside it: in a row, taffy
         // measures the whole list's content to size it (117 M instructions a redraw).
         let body = match (self.machine_layout() == Machines::Rail).then(|| self.machine_rail(cx)) {
@@ -730,8 +729,12 @@ impl Workbench {
             })
             .unwrap_or_else(|| (self.host.name(), true))
     }
-    /// The foot's first words.
-    pub(super) fn column_foot(&self, sessions: usize) -> String {
+    /// The foot's first words. This machine's are its spaces and what is not wrapped up in
+    /// any of them, the status bar's and the board heading's number (#520), not the rows
+    /// the list above happens to show. The brand row above already says 本机, so the foot
+    /// leaves it out and 「32 个没收尾」 fits beside 待办 (as the English always did).
+    pub(super) fn column_foot(&self) -> String {
+        let unfinished = self.facts().unfinished;
         match self
             .machine_scope()
             .filter(|_| self.machine_layout() == Machines::Rail)
@@ -742,15 +745,15 @@ impl Workbench {
                 len = self.remote_rows_of(i).len()
             ),
             None if self.host.attached() => t!(
-                "{machine} · {len} 个空间 · {sessions} 个会话",
+                "{machine} · {len} 个空间 · {unfinished} 个没收尾",
                 machine = self.host.name(),
                 len = self.workspace.spaces.len(),
-                sessions
+                unfinished
             ),
             None => t!(
-                "本机 · {len} 个空间 · {sessions} 个会话",
+                "{len} 个空间 · {unfinished} 个没收尾",
                 len = self.workspace.spaces.len(),
-                sessions
+                unfinished
             ),
         }
     }
@@ -762,8 +765,8 @@ mod tests {
 
     #[test]
     fn a_folded_heading_names_the_spaces_put_aside_that_folded_with_it() {
-        assert_eq!(local_note(20, false, 1), "20 个会话 · 1 个先不管");
-        assert_eq!(local_note(20, true, 1), "20 个会话");
-        assert_eq!(local_note(20, false, 0), "20 个会话");
+        assert_eq!(local_note(20, false, 1), "20 个没收尾 · 1 个先不管");
+        assert_eq!(local_note(20, true, 1), "20 个没收尾");
+        assert_eq!(local_note(20, false, 0), "20 个没收尾");
     }
 }

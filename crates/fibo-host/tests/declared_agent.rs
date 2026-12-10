@@ -1,6 +1,8 @@
 //! A CLI Fibo was never compiled to know, added by a declaration file alone: the
 //! daemon recognises it, binds its transcript to the terminal and can stop it, or, with no
 //! transcript declared, says so on the terminal. See docs/architecture/PLUGIN_SYSTEM.md.
+#[path = "declared_agent/install_here.rs"]
+mod install_here;
 #[path = "declared_agent/reload.rs"]
 mod reload;
 #[path = "support/tied.rs"]
@@ -62,6 +64,7 @@ impl Host {
         command
             .args(["--ignored", "--exact", "daemon_fixture", "--nocapture"])
             .env("MOORING_FIXTURE_RUNTIME", root)
+            .env("MOORING_PLUGIN_CATALOG", install_here::catalog())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit());
         command
@@ -152,6 +155,7 @@ impl Host {
                 id: id.into(),
                 takeover: false,
                 watch: false,
+                clipboard: false,
             },
         )
         .unwrap();

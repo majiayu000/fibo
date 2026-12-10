@@ -102,20 +102,23 @@ mod tests {
             exit_code: None,
             error: None,
         });
-        w.agent_sessions.push(AgentSession {
-            id: id.into(),
-            runtime: Agent::Claude,
-            cli_session_id: id.into(),
-            terminal: Some(terminal),
-            current: true,
-            task: None,
-            outcome: Outcome::Open,
-            updated: NOW,
-            cwd: cwd.into(),
-            transcript: String::new(),
-            name: String::new(),
-            binding: None,
-        });
+        w.agent_sessions.push(
+            AgentSession {
+                id: id.into(),
+                runtime: Agent::Claude,
+                cli_session_id: id.into(),
+                terminal: Some(terminal),
+                current: true,
+                task: None,
+                outcome: Outcome::Open,
+                updated: NOW,
+                cwd: cwd.into(),
+                transcript: String::new(),
+                name: String::new(),
+                binding: None,
+            }
+            .into(),
+        );
         let mut c = Content::default();
         for (path, at) in files {
             c.touch(path, *at, 0, 0);

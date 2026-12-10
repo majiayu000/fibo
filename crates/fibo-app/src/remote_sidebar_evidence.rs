@@ -7,6 +7,8 @@
 use super::*;
 #[path = "remote_sidebar_selection.rs"]
 mod selection;
+#[path = "remote_unlinked_evidence.rs"]
+mod unlinked;
 
 /// Whether the pixels right of the column are as they were: a label that ticks meanwhile
 /// (a pane's age going from 2分 to 3分 on a slow run) is a few hundred pixels; anything
@@ -56,6 +58,11 @@ pub(super) fn start(
         let column = |cx: &mut gpui::AsyncApp| {
             handle.update(cx, |v, _, cx| v.visual_column(cx)).unwrap()
         };
+        if std::env::var_os("MOORING_UNLINKED_CLICK_EVIDENCE").is_some() {
+            unlinked::opens(handle, cx).await;
+            cx.update(|cx| cx.quit());
+            return;
+        }
         if std::env::var_os("MOORING_DELAYED_NAV_EVIDENCE").is_some() {
             handle.update(cx, |v, window, cx| {
                 assert!(!v.visual_reached("me@far"), "fixture did not delay the SSH route");

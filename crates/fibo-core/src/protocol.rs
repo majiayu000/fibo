@@ -5,12 +5,14 @@ use std::collections::HashMap;
 mod frame;
 mod input;
 mod large_reply;
+mod plugins;
 mod request;
 pub use frame::*;
 pub use input::{
     AgentControl, ApprovalAnswer, ControlTarget, PictureInput, TrustPrompt, TurnInput, UpdatePrompt,
 };
 pub use large_reply::{receive_client_hello, receive_reply, send_client_hello, send_reply};
+pub use plugins::{InstalledPlugin, PluginInstall};
 pub use request::{HookFacts, HookShell, Request};
 
 /// Launch-private identity of the relay worker reporting to the host.
@@ -170,6 +172,11 @@ pub enum Reply {
         tab: String,
         space: String,
     },
+    RemoteOpenPending,
+    RemoteOpenInterrupted,
+    RemoteOpenRetained {
+        reason: String,
+    },
     Space(crate::model::Space),
     OutcomeApplied {
         version: Option<String>,
@@ -183,6 +190,10 @@ pub enum Reply {
     Recognition(RecognitionStatus),
     /// [`Request::Quotas`].
     Quotas(Vec<(crate::agent::Agent, crate::quota::Quota)>),
+    /// [`Request::InstallPlugin`].
+    PluginInstall(PluginInstall),
+    /// [`Request::Plugins`].
+    Plugins(Vec<InstalledPlugin>),
     Diagnostics(crate::diagnostics::Diagnostics),
     ReclaimableWorktrees(Vec<crate::diagnostics::ReclaimableWorktree>),
     Attached {
@@ -332,6 +343,9 @@ pub struct Handed {
     pub rows: u16,
     pub title: String,
     pub cell: (u32, u32),
+    /// Per-terminal capability token authenticating `Request::Hook` after handoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_token: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -450,6 +464,9 @@ pub const TERMINAL_ENV: &str = "MOORING_TERMINAL";
 pub const RUNTIME_ENV: &str = "MOORING_RUNTIME";
 /// The host executable: hooks run `"$MOORING_HOOK" hook --agent <cli>`.
 pub const HOOK_ENV: &str = "MOORING_HOOK";
+/// Per-terminal capability token carried in every managed terminal's environment so hooks
+/// can prove terminal ownership even after the calling process exits or detaches.
+pub const HOOK_TOKEN_ENV: &str = "MOORING_HOOK_TOKEN";
 /// `1` in every managed terminal: what `fibo --skill` tells an Agent to check first.
 pub const MARKER_ENV: &str = "MOORING_ENV";
 /// Set by the user before a wrapper (a sandbox, a VM, `nono`) that hides the Agent's own
@@ -533,6 +550,10 @@ pub struct RecognitionStatus {
     #[serde(default)]
     pub terminal_modes: crate::modes::Modes,
     pub workspace_revision: u64,
+    /// A handler panicked while holding the shared host state. Live until host restart;
+    /// a later successful write does not prove the interrupted operation finished.
+    #[serde(default)]
+    pub host_state_interrupted: bool,
     /// Why saving the workspace failed. Cleared after the next successful commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_write_error: Option<String>,
@@ -571,6 +592,7 @@ impl Default for RecognitionStatus {
             terminal_reports: Default::default(),
             terminal_modes: Default::default(),
             workspace_revision: 0,
+            host_state_interrupted: false,
             workspace_write_error: None,
             brief: false,
             brief_all: false,

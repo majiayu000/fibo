@@ -66,15 +66,18 @@ impl Workbench {
                 layout: Some(fibo_core::layout::Layout::Leaf(tid.clone())),
                 ..tab.clone()
             });
-            self.workspace.agent_sessions.push(AgentSession {
-                id: sid.clone(),
-                cli_session_id: sid.clone(),
-                terminal: Some(tid),
-                current: true,
-                updated: at,
-                name: title.clone(),
-                ..session.clone()
-            });
+            self.workspace.agent_sessions.push(
+                AgentSession {
+                    id: sid.clone(),
+                    cli_session_id: sid.clone(),
+                    terminal: Some(tid),
+                    current: true,
+                    updated: at,
+                    name: title.clone(),
+                    ..session.clone().into_inner()
+                }
+                .into(),
+            );
             self.workspace.content.insert(
                 sid,
                 std::sync::Arc::new(fibo_core::content::Content {

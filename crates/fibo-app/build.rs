@@ -1,6 +1,7 @@
 use std::{env, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=src/native.m");
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_VISUAL_TEST");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
@@ -12,17 +13,13 @@ fn main() {
         Ok("x86_64") => "x86_64",
         _ => "arm64",
     };
-    let status = Command::new("xcrun")
-        .args([
-            "clang",
-            "-arch",
-            arch,
-            "-fobjc-arc",
-            "-fblocks",
-            "-c",
-            "src/native.m",
-            "-o",
-        ])
+    let mut clang = Command::new("xcrun");
+    clang.args(["clang", "-arch", arch, "-fobjc-arc", "-fblocks"]);
+    if env::var_os("CARGO_FEATURE_VISUAL_TEST").is_some() {
+        clang.arg("-DMOORING_VISUAL_TEST");
+    }
+    let status = clang
+        .args(["-c", "src/native.m", "-o"])
         .arg(&object)
         .status()
         .expect("compile native bridge");

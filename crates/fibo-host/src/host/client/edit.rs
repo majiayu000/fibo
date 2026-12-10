@@ -12,7 +12,15 @@ use fibo_core::{
 /// line an Agent writes and is never a precondition. A named edit takes effect once: a
 /// resend gets the first outcome back, the workspace now if it was applied.
 pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> io::Result<Reply> {
-    let mut host = lock(shared)?;
+    // A close must still be able to capture/stop the live child, including a pane
+    // placed by the in-flight launch. Ordinary edits may proceed during spawn.
+    let mut host = match &edit {
+        Edit::CloseTab { .. }
+        | Edit::ClosePane { .. }
+        | Edit::CompleteReview { .. }
+        | Edit::RemoveSpace { .. } => launch_gate::ready(shared, None)?,
+        _ => lock(shared)?,
+    };
     if let Some(r) = &request {
         if let Some(first) = host.store.settled(r)? {
             if first.is_err() {

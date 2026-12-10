@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn run(shared: &Shared, id: &str, place: bool) -> io::Result<Reply> {
-    let mut host = lock(shared)?;
+    let mut host = launch_gate::ready(shared, Some(id))?;
     let w = &host.workspace;
     let Some(t) = w
         .terminals

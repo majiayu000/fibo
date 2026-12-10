@@ -153,6 +153,7 @@ impl Workbench {
     /// the raw errors on hover, and 「重新连接」 when the host itself is unreachable.
     pub(super) fn notice_strip(
         &self,
+        id: &'static str,
         text: &str,
         details: Vec<String>,
         reconnect: bool,
@@ -161,7 +162,7 @@ impl Workbench {
         let (_, ink, bg) = Tone::Warn.colors();
         let details: Vec<String> = details.into_iter().filter(|d| !d.is_empty()).collect();
         let message = div()
-            .id("connection-notice")
+            .id(id)
             .min_w_0()
             .flex()
             .items_center()
@@ -496,8 +497,8 @@ impl Workbench {
         if let Some((id, position)) = &self.layout.session_menu {
             root = root.child(self.session_menu_view(id, *position, cx));
         }
-        if let Some((index, terminal, position)) = &self.layout.remote_menu {
-            root = root.children(self.remote_menu_view(*index, terminal, *position, cx));
+        if let Some((host, terminal, position)) = &self.layout.remote_menu {
+            root = root.children(self.remote_menu_view(host, terminal, *position, cx));
         }
         root = root.children(self.sidebar_menus(cx));
         if let Some(closing) = &self.layout.confirm_close {

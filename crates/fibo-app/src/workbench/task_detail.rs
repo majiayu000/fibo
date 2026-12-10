@@ -138,6 +138,7 @@ impl Workbench {
             .workspace
             .agent_sessions
             .iter()
+            .map(|s| &**s)
             .filter(|s| s.task.as_ref() == Some(&task.id))
             .cloned()
             .collect();

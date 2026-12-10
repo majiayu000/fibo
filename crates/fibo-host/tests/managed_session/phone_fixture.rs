@@ -64,6 +64,16 @@ impl Phone {
             received: 0,
         })
     }
+    /// Sends an empty encrypted transport ACK to prove possession of the session key without
+    /// sending any application request (`hello`, `ping`, etc.).
+    pub(crate) fn prove(&mut self) {
+        use futures_util::SinkExt;
+        use tokio_tungstenite::tungstenite::Message;
+        let frame = self.channel.ack(0).unwrap();
+        self.rt
+            .block_on(self.ws.send(Message::binary(frame)))
+            .unwrap();
+    }
     /// Reads until the machine closes the socket; its close code.
     pub(crate) fn closed(&mut self, wait: Duration) -> Option<u16> {
         use futures_util::StreamExt;

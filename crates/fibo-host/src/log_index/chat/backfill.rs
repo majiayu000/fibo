@@ -181,7 +181,11 @@ impl Index {
         {
             let from = start.saturating_sub(SEGMENT);
             let (parser, first) = read_segment(&mut file, runtime, path, inode, from, start)?;
-            let tx = self.db.unchecked_transaction().map_err(err)?;
+            let tx = rusqlite::Transaction::new_unchecked(
+                &self.db,
+                rusqlite::TransactionBehavior::Immediate,
+            )
+            .map_err(err)?;
             // A rebuilt log can keep its inode; its previous history still expired.
             if !self.matches_backfill_source(runtime, cli_id, path, inode, &generation)? {
                 return Err(io::Error::other("这份日志已经变了，读不回更早的部分"));

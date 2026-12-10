@@ -9,7 +9,8 @@ content: they stay out of the repo.
   phone-walk.py start                  new run; records the App and APK versions
   phone-walk.py setup                  test git dir + test Claude session (marker: phone-walk)
   phone-walk.py setup-codex            a Codex session beside it, stopped at a command approval
-  phone-walk.py open-chat [终端]        deep link straight into the test chat, never via home cards
+  phone-walk.py open-chat [终端]        deep link straight into the test chat (the Claude one unless
+                                        a terminal is named), never via home cards
   phone-walk.py shot <编号> [说明]       screenshot + UI dump for a checklist item
   phone-walk.py tap <文字> [--contains]  tap the one element with this text
   phone-walk.py type <文字>              type ASCII into the focused field
@@ -59,8 +60,8 @@ RUNTIME = next((d for d in (_share / "fibo-workbench", _share / "mooring-workben
                             _share / "keepline-workbench") if d.is_dir()), _share / "fibo-workbench")
 MARKER = "phone-walk"
 PACKAGE = "dev.mooring.mobile"
-# Buttons that change something. They are only pressed while the screen shows the marker,
-# i.e. inside the test session or on its card.
+# Buttons that change something. They are only pressed on the test session: the screen shows its
+# name or the marker, and no other session's name (`on_test_session`).
 GUARDED = ("允许", "拒绝", "停下", "发送", "发给它", "标为看过", "标记完成", "接着做", "开始",
            "排队", "先停下", "记下", "接着管", "已处理", "稍后提醒")
 NEVER = ("以后都允许", "换机器码", "重新扫码")
@@ -267,7 +268,10 @@ def send_keys(terminal, keys):
 
 def open_chat(terminal=None):
     s = state()
-    terminal = terminal or (s["tests"][-1]["terminal"] if s.get("tests") else die("先 setup"))
+    # setup-codex appends its session after the Claude one: without a name, the walk means the
+    # Claude one (2026-12-08 chat.draft landed in Codex).
+    main = next((t["terminal"] for t in s.get("tests", []) if not t.get("codex")), None)
+    terminal = terminal or main or die("先 setup")
     if terminal not in [t["terminal"] for t in s.get("tests", [])]:
         die(f"{terminal} 不是这次开的测试终端")
     machine = (RUNTIME / "machine-id").read_text().strip()
@@ -338,10 +342,44 @@ def tap(text, contains=False):
     # The remove button has its own label. The offline-computer row only opens the list.
     if label.strip().casefold() in ("移除", "remove") or any(w in label for w in NEVER):
         die(f"「{label}」在永远不按的名单里")
-    if any(w in label for w in GUARDED) and MARKER not in xml:
-        die(f"屏幕上没有 {MARKER}，不按「{label}」：这里可能不是测试会话")
+    if any(w in label for w in GUARDED) and (why := on_test_session(xml, found)):
+        die(f"{why}，不按「{label}」：这里可能不是测试会话")
     adb("shell", "input", "tap", str(x), str(y))
     time.sleep(1.5)
+
+
+def walk_titles(s):
+    """The names the phone shows for the walk's sessions and for everyone else's, told apart by
+    what setup recorded (terminal ids, test dirs) rather than by the words on screen: Claude
+    renames its session (append-plan-ok-notes on 2026-12-08), and the name goes with it."""
+    r = subprocess.run([fibo(), "list", "--json"], capture_output=True, text=True)
+    try:
+        listed = json.loads(r.stdout)
+    except ValueError:
+        die(f"读不到电脑上的会话列表（fibo list --json）：{r.stderr[-200:]}")
+    listed = listed if isinstance(listed, list) else listed.get("terminals", [])
+    ids = {t["terminal"] for t in s.get("tests", [])}
+    dirs = {os.path.realpath(t["dir"]) for t in s.get("tests", [])}
+    ours, theirs = set(), set()
+    for t in listed:
+        cwd = os.path.realpath(t.get("cwd") or "/")
+        mine = t["id"] in ids or any(cwd == d or cwd.startswith(d + "/") for d in dirs)
+        if t.get("title"):
+            (ours if mine else theirs).add(t["title"])
+    return ours, theirs - ours
+
+
+def on_test_session(xml, found):
+    """None on the test session, else why not. Another session's name on screen refuses; the
+    test session's name, or the marker in any case (a plan's full text says Phone-walk and
+    has scrolled the name away, 2026-12-08), admits."""
+    ours, theirs = walk_titles(state())
+    shown = {n[0] for n in found}
+    if other := sorted(shown & theirs):
+        return f"屏幕上有别的会话「{other[0]}」"
+    if shown & ours or MARKER in xml.casefold():
+        return None
+    return f"屏幕上既没有测试会话的名字，也没有 {MARKER}"
 
 
 def shot(item, note=""):
@@ -382,6 +420,8 @@ def push_image():
     except OSError:
         font = ImageFont.load_default()
     ImageDraw.Draw(img).text((60, 140), "WALK 4217", fill="white", font=font)
+    # The picker shows the file's own time, from before the push and its scan.
+    pushed_at = time.strftime("%F %H:%M")
     p = run_dir() / "test-image.png"
     img.save(p)
     target = f"/sdcard/Pictures/phone-walk-{int(time.time())}.png"
@@ -401,26 +441,55 @@ def push_image():
         print(f"phone-walk: 15 秒后相册里还没有 {name}，选图时可能要退出重开", file=sys.stderr)
     s = state()
     s.setdefault("pushed", []).append(target)
-    s["pushed_at"] = time.strftime("%H:%M")
+    s["pushed_at"] = pushed_at
     save(s)
     print(f"{target}（图上写着 WALK 4217）")
 
 
+# A picker cell's label ends with the picture's time: 「照片拍摄于 21:52」, or on the 2026-12-08
+# phone 「未选中,,图片1,,2026年12月8日 21:52」. That minute can read one earlier than pushed_at.
+CELL_TIME = re.compile(r"(?:(\d{4})年(\d{1,2})月(\d{1,2})日\s*)?(\d{1,2}):(\d{2})$")
+CELL_SLACK = datetime.timedelta(minutes=2)
+
+
+def picker_cells(found, pushed):
+    """The picture cells whose time is within CELL_SLACK of `pushed`: (label, x, y)."""
+    hits = []
+    for label, x, y in found:
+        photo = label.startswith("照片拍摄于") or "图片" in label
+        if not photo or "动态" in label or "视频" in label or not (m := CELL_TIME.search(label)):
+            continue
+        year, month, day, hour, minute = (int(g) if g else None for g in m.groups())
+        when = (datetime.datetime(year, month, day, hour, minute) if year
+                else pushed.replace(hour=hour, minute=minute))
+        # A cell and its image report the same label at the same place: one cell.
+        if abs(when - pushed) <= CELL_SLACK and not any(
+                h[0] == label and abs(h[2] - y) < 90 for h in hits):
+            hits.append((label, x, y))
+    return hits
+
+
 def pick_image():
-    """In the system picker, select the test picture by the minute it was pushed: the first cell
-    is not always it, and a wrong one is someone's own photo (2026-11-09)."""
-    at = state().get("pushed_at")
+    """In the system picker, select the test picture by the time it was pushed: the first cell
+    is not always it, and a wrong one is someone's own photo (2026-11-09). Only one match is
+    tapped, never a guess."""
+    s = state()
+    at = s.get("pushed_at")
     if not at:
         die("先 push-image")
-    h, m = at.split(":")
-    stamp = f"{int(h)}:{m}"
+    # Runs pushed before 12-09 kept only the minute.
+    pushed = datetime.datetime.strptime(at if " " in at else f"{s['started'][:10]} {at}",
+                                        "%Y-%m-%d %H:%M")
     _, found = nodes()
-    hits = [n for n in found if n[0].startswith("照片拍摄于") and n[0].endswith(stamp) and "动态" not in n[0]]
+    hits = picker_cells(found, pushed)
     if len(hits) != 1:
-        die(f"相册里拍摄于 {stamp} 的照片有 {len(hits)} 张，不点：可能测试图还没进相册，退出选图再开一次")
-    adb("shell", "input", "tap", str(hits[0][1]), str(hits[0][2]))
+        die(f"相册里 {at} 前后两分钟的图片有 {len(hits)} 张，不点：可能测试图还没进相册，退出选图再开一次")
+    label, x, y = hits[0]
+    if label.startswith("已选中"):
+        return print(f"「{label}」已经选上了，没再点")
+    adb("shell", "input", "tap", str(x), str(y))
     time.sleep(1.5)
-    print(f"选了拍摄于 {stamp} 的那张")
+    print(f"选了「{label}」")
 
 
 def report():
@@ -451,84 +520,17 @@ def report():
             f' · 手机包版本 {html.escape(apk_version)} · 安装于 {html.escape(s["apk_installed"])}</p>'
             f'<p><b>{summary}</b> <button id="all">从第一张开始看 {len(shots)} 张图</button></p>')
     data = json.dumps(shots, ensure_ascii=False).replace("</", "<\\/")
-    (d / "index.html").write_text(REPORT_HEAD + head + f'<table>{"".join(rows)}</table>'
-                                  + REPORT_TAIL.replace("__SHOTS__", data))
+    # The page: a table per item, and a viewer that steps through every screenshot in checklist
+    # order (← → keys, buttons or swipe; Esc closes) instead of opening each one.
+    top, tail = Path(__file__).with_name("phone-walk-report.html").read_text().split("__BODY__")
+    (d / "index.html").write_text(top + head + f'<table>{"".join(rows)}</table>'
+                                  + tail.replace("__SHOTS__", data))
     print(d / "index.html")
     print(summary)
     if missing:
         print("没验：" + "、".join(missing))
 
 
-# The report page: a table per item, and a viewer that steps through every screenshot in
-# checklist order (← → keys, buttons or swipe; Esc closes) instead of opening each one.
-REPORT_HEAD = """<!doctype html><html lang="zh"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>手机走查</title>
-<style>
-:root{--bg:#fff;--fg:#1a1a1a;--muted:#666;--line:#ddd;--ok:#e6f4ea;--bad:#fde8e8;--skip:#f3f3f3;--miss:#fff4d6}
-@media (prefers-color-scheme:dark){:root{--bg:#181a1f;--fg:#e6e6e6;--muted:#999;--line:#333;--ok:#1d3326;--bad:#3a1f1f;--skip:#26282d;--miss:#3a321b}}
-body{background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,sans-serif;margin:0;padding:16px}
-table{border-collapse:collapse;width:100%}td{border-bottom:1px solid var(--line);padding:8px;vertical-align:top}
-.v-过{background:var(--ok)}.v-不过{background:var(--bad)}.v-跳过{background:var(--skip)}.v-没验{background:var(--miss)}
-button{font:inherit;color:inherit;cursor:pointer}
-#all{margin-left:12px;padding:4px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
-.shot{display:inline-block;vertical-align:top;width:124px;margin:0 6px 6px 0;padding:0;border:0;background:none;text-align:left}
-.shot img{height:220px;max-width:124px;object-fit:cover;border:1px solid var(--line);display:block}
-.shot small{display:block;color:var(--muted)}
-#lb{position:fixed;inset:0;background:#0e0f12;display:none;flex-direction:column;align-items:center;z-index:9;color:#eee}
-#lb.on{display:flex}
-#lb figure{flex:1;min-height:0;margin:0;display:flex;align-items:center;justify-content:center;width:100%}
-#lb img{max-height:100%;max-width:calc(100% - 140px);object-fit:contain}
-#lb .cap{padding:10px 16px 16px;text-align:center;max-width:900px}
-#lb .cap b{font-size:16px}#lb .cap span{color:#aaa}
-#lb .nav{position:absolute;top:50%;transform:translateY(-50%);width:56px;height:96px;border:0;border-radius:10px;background:rgba(255,255,255,.12);font-size:32px;color:#fff}
-#lb .nav:disabled{opacity:.2;cursor:default}#prev{left:12px}#next{right:12px}
-#close{position:absolute;top:10px;right:14px;border:0;background:none;color:#fff;font-size:28px}
-#count{padding-top:10px;color:#aaa}
-@media (max-width:600px){#lb img{max-width:100%}#lb .nav{width:40px;height:72px;font-size:24px}}
-</style>
-"""
-REPORT_TAIL = """<div id="lb" role="dialog" aria-label="截图">
-<div id="count"></div><button id="close" aria-label="关闭">×</button>
-<figure><img id="lbimg" alt=""></figure>
-<button class="nav" id="prev" aria-label="上一张">‹</button><button class="nav" id="next" aria-label="下一张">›</button>
-<div class="cap"><b id="t1"></b><br><span id="t2"></span></div></div>
-<script>
-const shots = __SHOTS__;
-const lb = document.getElementById('lb'), img = document.getElementById('lbimg');
-let at = 0;
-function show(i) {
-  at = Math.max(0, Math.min(shots.length - 1, i));
-  const s = shots[at];
-  img.src = s.file;
-  document.getElementById('count').textContent = (at + 1) + ' / ' + shots.length;
-  document.getElementById('t1').textContent = s.id + ' · ' + s.page + ' · ' + s.verdict + ' — ' + s.shot;
-  document.getElementById('t2').textContent = s.note;
-  document.getElementById('prev').disabled = at === 0;
-  document.getElementById('next').disabled = at === shots.length - 1;
-  lb.classList.add('on');
-}
-const close = () => lb.classList.remove('on');
-document.querySelectorAll('.shot').forEach(b => b.onclick = () => show(+b.dataset.i));
-document.getElementById('all').onclick = () => show(0);
-document.getElementById('prev').onclick = e => { e.stopPropagation(); show(at - 1); };
-document.getElementById('next').onclick = e => { e.stopPropagation(); show(at + 1); };
-document.getElementById('close').onclick = close;
-lb.onclick = e => { if (e.target === lb || e.target.tagName === 'FIGURE') close(); };
-document.addEventListener('keydown', e => {
-  if (!lb.classList.contains('on')) return;
-  if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); show(at + 1); }
-  else if (e.key === 'ArrowLeft') show(at - 1);
-  else if (e.key === 'Escape') close();
-});
-let x0 = null;
-lb.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, { passive: true });
-lb.addEventListener('touchend', e => {
-  if (x0 === null) return;
-  const dx = e.changedTouches[0].clientX - x0; x0 = null;
-  if (Math.abs(dx) > 50) show(at + (dx < 0 ? 1 : -1));
-});
-</script></html>
-"""
 
 
 def screen(terminal, lines=40):
@@ -594,6 +596,19 @@ def walk_terminal(t):
     screen = subprocess.run([fibo(), "read", t["id"], "--lines", "400"],
                             capture_output=True, text=True).stdout
     return MARKER in screen
+
+
+def walk_plans(logs):
+    """The plan files the walk's own Claude sessions wrote: plan mode names them at random
+    (2026-12-08 one was left behind), but each session's log names its file (planFilePath).
+    Plans of anyone else's sessions are never in these logs."""
+    plans = Path.home() / ".claude/plans"
+    named = re.compile(re.escape(str(plans)) + r'/[^"\\/\s]+\.md')
+    found = set()
+    for log in logs:
+        for f in log.rglob("*.jsonl") if log.is_dir() else ():
+            found |= {Path(p) for p in named.findall(f.read_text(errors="replace"))}
+    return found
 
 
 def teardown(run=None):
@@ -663,6 +678,7 @@ def teardown(run=None):
     # the log dirs again once that has had time to happen.
     logs = [Path.home() / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", d)
             for d in dirs if d not in keep_dirs]
+    plans = walk_plans(logs)
     for attempt in range(2):
         if attempt:
             time.sleep(3)
@@ -670,9 +686,9 @@ def teardown(run=None):
             shutil.rmtree(log, ignore_errors=True)
     if any(t.get("codex") for t in s.get("tests", [])):
         forget_codex_trust(dirs)
-    # Plan mode writes the plan under ~/.claude/plans, named after the first words of the task.
-    for plan in (Path.home() / ".claude/plans").glob(f"{MARKER}-*.md"):
-        plan.unlink()
+    # Plan mode writes the plan under ~/.claude/plans, once named after the task's first words.
+    for plan in plans | set((Path.home() / ".claude/plans").glob(f"{MARKER}-*.md")):
+        plan.unlink(missing_ok=True)
     s["torn_down"] = f"{time.strftime('%F %T')} by {WHO}"
     save(s, results.parent)
     lock = LOCK.read_text().split("\n")[:2] if LOCK.exists() else []

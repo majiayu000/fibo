@@ -190,6 +190,56 @@ impl Workbench {
                     .child(cards),
             )
     }
+    pub(in crate::workbench) fn step_board_keyboard(
+        &mut self,
+        previous: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let columns = self.overview.columns.borrow();
+        let cards: Vec<_> = Column::ALL
+            .into_iter()
+            .enumerate()
+            .filter(|(_, column)| {
+                *column != Column::Todo && (*column != Column::Stale || self.overview.show_stale)
+            })
+            .flat_map(|(column_index, column)| {
+                columns.get(&column).into_iter().flat_map(move |list| {
+                    list.ids.iter().enumerate().filter_map(move |(index, id)| {
+                        (!id.starts_with("todo:") && !remote::is_remote(id)).then_some((
+                            column_index,
+                            &list.state,
+                            index,
+                            id,
+                        ))
+                    })
+                })
+            })
+            .collect();
+        let Some((column_index, state, index, id)) = keyboard_card(
+            &cards,
+            self.overview
+                .card_focus
+                .is_focused(window)
+                .then_some(self.overview.keyboard_card.as_deref())
+                .flatten(),
+            previous,
+        ) else {
+            return;
+        };
+        self.overview.column_scroll.scroll_to_item(*column_index);
+        if state.bounds_for_item(*index).is_some() {
+            state.scroll_to_reveal_item(*index);
+        } else {
+            state.scroll_to(gpui::ListOffset {
+                item_ix: *index,
+                offset_in_item: px(0.),
+            });
+        }
+        self.overview.keyboard_card = Some((*id).clone());
+        window.focus(&self.overview.card_focus, cx);
+    }
+
     pub(super) fn card_list(
         &self,
         column: Column,
@@ -294,5 +344,24 @@ impl Workbench {
         })
         .size_full()
         .pb(px(T::S20 * 2.))
+    }
+}
+
+type KeyboardCard<'a> = (usize, &'a gpui::ListState, usize, &'a String);
+
+fn keyboard_card<'a, 'b>(
+    cards: &'b [KeyboardCard<'a>],
+    selected: Option<&str>,
+    previous: bool,
+) -> Option<&'b KeyboardCard<'a>> {
+    let current = selected.and_then(|id| cards.iter().position(|(_, _, _, card)| *card == id));
+    match (current, previous) {
+        (Some(index), false) => cards.get(index + 1).or_else(|| cards.first()),
+        (Some(index), true) => index
+            .checked_sub(1)
+            .and_then(|i| cards.get(i))
+            .or_else(|| cards.last()),
+        (None, false) => cards.first(),
+        (None, true) => cards.last(),
     }
 }

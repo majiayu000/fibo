@@ -12,12 +12,19 @@ impl Workbench {
         r: &MachineRow,
         cx: &Context<Self>,
     ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
-        let (index, terminal) = (r.index, r.target().to_owned());
+        let host = self.machine_host(r.index);
+        let terminal = r.target().to_owned();
         cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+            let Some(host) = host.clone() else {
+                return;
+            };
+            let Some(index) = this.machine_index(&host) else {
+                return;
+            };
             if this.remote_menu_entries(index, &terminal, cx).is_empty() {
                 return;
             }
-            this.layout.remote_menu = Some((index, terminal.clone(), event.position));
+            this.layout.remote_menu = Some((host, terminal.clone(), event.position));
             cx.stop_propagation();
             cx.notify();
         })
@@ -71,12 +78,13 @@ impl Workbench {
     }
     pub(in crate::workbench) fn remote_menu_view(
         &self,
-        index: usize,
+        host: &str,
         terminal: &str,
         position: gpui::Point<gpui::Pixels>,
         cx: &Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let opened = (index, terminal.to_owned(), position);
+        let index = self.machine_index(host)?;
+        let opened = (host.to_owned(), terminal.to_owned(), position);
         let entries: Vec<_> = (self.remote_menu_entries(index, terminal, cx).into_iter())
             .map(|(name, action)| {
                 let opened = opened.clone();
@@ -93,7 +101,9 @@ impl Workbench {
                         return;
                     }
                     this.layout.remote_menu = None;
-                    this.remote_action(index, &opened.1, &action, window, cx);
+                    if let Some(index) = this.machine_index(&opened.0) {
+                        this.remote_action(index, &opened.1, &action, window, cx);
+                    }
                     cx.notify();
                 }))
                 .into_any_element()
@@ -113,14 +123,16 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let card = self.remote_card(index, terminal);
+        // A live terminal opens whether or not a conversation is tied to it: that
+        // machine's 未关联的终端 have none, and their click did nothing.
+        if let (SessionAction::Open, Some(r)) = (action, &card) {
+            self.open_remote_peek(index, r.card.clone(), &r.host_name, window, cx);
+            return;
+        }
         let Some(session) = self.target_session(index, terminal, cx) else {
             return;
         };
         match (action, card) {
-            (SessionAction::Open, Some(r)) => {
-                self.open_remote_peek(index, r.card, &r.host_name, window, cx);
-                return;
-            }
             // Continuing needs that machine's workbench even if peek is enabled.
             (SessionAction::Continue, _) => {
                 let Some(host) = self.machine_host(index) else {

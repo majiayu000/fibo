@@ -7,7 +7,7 @@
 //! channel instead.
 use crate::protocol::{Incoming, Op, Request, StreamBody};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,10 +18,55 @@ use std::time::Duration;
 type Reply = Result<Value, String>;
 type OnStream = Box<dyn FnMut(StreamBody) + Send>;
 
+/// Maximum bytes read for a single newline-delimited protocol reply line (16 MiB, aligned
+/// with the mobile client's `MAX_LINE_BYTES` so large snapshots fit while preventing OOM).
+const MAX_INCOMING_LINE: usize = 16 * crate::protocol::MAX_LINE;
+/// Maximum bytes buffered per child stderr line.
+const MAX_STDERR_LINE: usize = 64 * 1024;
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+enum BoundedLine {
+    Eof,
+    Line,
+    TooLong,
+}
+
+fn read_bounded_line(
+    reader: &mut impl BufRead,
+    buf: &mut Vec<u8>,
+    max: usize,
+) -> io::Result<BoundedLine> {
+    buf.clear();
+    let n = reader
+        .by_ref()
+        .take(max.saturating_add(1) as u64)
+        .read_until(b'\n', buf)?;
+    if n == 0 {
+        return Ok(BoundedLine::Eof);
+    }
+    if buf.len() > max {
+        return Ok(BoundedLine::TooLong);
+    }
+    if buf.ends_with(b"\n") {
+        buf.pop();
+        if buf.ends_with(b"\r") {
+            buf.pop();
+        }
+    }
+    Ok(BoundedLine::Line)
+}
+
 #[derive(Default)]
 struct Shared {
     pending: HashMap<u64, Sender<Reply>>,
     streams: HashMap<u64, OnStream>,
+    /// Stream ids whose callback is currently running on the reader thread.
+    in_flight: HashSet<u64>,
+    /// In-flight streams that `close()` asked to drop before their callback returned.
+    closed_in_flight: HashSet<u64>,
     /// Why the pipe ended; set once, then every request fails with it.
     ended: Option<String>,
 }
@@ -50,16 +95,44 @@ impl Client {
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
         let errors = std::thread::spawn(move || {
+            let mut reader = BufReader::new(stderr);
+            let mut buf = Vec::new();
             let mut last = None;
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                if !line.trim().is_empty() {
-                    last = Some(line.trim().to_owned());
+            loop {
+                match read_bounded_line(&mut reader, &mut buf, MAX_STDERR_LINE) {
+                    Ok(BoundedLine::Eof) | Err(_) => break,
+                    Ok(BoundedLine::Line) => {
+                        let text = String::from_utf8_lossy(&buf);
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            last = Some(trimmed.to_owned());
+                        }
+                    }
+                    Ok(BoundedLine::TooLong) => {
+                        let text = String::from_utf8_lossy(&buf);
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            last = Some(trimmed.to_owned());
+                        }
+                        loop {
+                            let avail = match reader.fill_buf() {
+                                Ok([]) | Err(_) => break,
+                                Ok(bytes) => bytes,
+                            };
+                            if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
+                                reader.consume(pos + 1);
+                                break;
+                            }
+                            let len = avail.len();
+                            reader.consume(len);
+                        }
+                    }
                 }
             }
             last
         });
         let client = Self::start(stdout, stdin, Some(errors));
-        *client.child.lock().unwrap() = Some(child);
+        *lock(&client.child) = Some(child);
         Ok(client)
     }
 
@@ -77,22 +150,42 @@ impl Client {
         let reader = Arc::clone(&shared);
         std::thread::spawn(move || {
             let mut reason = "连接断开".to_owned();
-            for line in BufReader::new(read).lines() {
-                let Ok(line) = line else { break };
-                if line.trim().is_empty() {
+            let mut input = BufReader::new(read);
+            let mut line = Vec::new();
+            loop {
+                match read_bounded_line(&mut input, &mut line, MAX_INCOMING_LINE) {
+                    Ok(BoundedLine::Eof) | Err(_) => break,
+                    Ok(BoundedLine::TooLong) => {
+                        reason = "对方返回的单行超过上限，连接结束".to_owned();
+                        break;
+                    }
+                    Ok(BoundedLine::Line) => {}
+                }
+                if line.iter().all(u8::is_ascii_whitespace) {
                     continue;
                 }
-                match serde_json::from_str::<Incoming>(&line) {
+                match serde_json::from_slice::<Incoming>(&line) {
                     Ok(Incoming::Reply { id, ok }) => reply(&reader, id, Ok(ok)),
                     Ok(Incoming::Failed { id, error }) => reply(&reader, id, Err(error)),
                     Ok(Incoming::Stream(m)) => {
                         let end = matches!(m.body, StreamBody::End { .. });
-                        // Taken out while it runs, so the callback may close streams.
-                        let callback = reader.lock().unwrap().streams.remove(&m.stream);
+                        // Taken out while it runs, so the callback may close streams without
+                        // deadlocking; track in_flight so concurrent close() is never lost.
+                        let callback = {
+                            let mut s = lock(&reader);
+                            let cb = s.streams.remove(&m.stream);
+                            if cb.is_some() {
+                                s.in_flight.insert(m.stream);
+                            }
+                            cb
+                        };
                         if let Some(mut callback) = callback {
                             callback(m.body);
-                            if !end {
-                                reader.lock().unwrap().streams.insert(m.stream, callback);
+                            let mut s = lock(&reader);
+                            s.in_flight.remove(&m.stream);
+                            let closed = s.closed_in_flight.remove(&m.stream);
+                            if !end && !closed && s.ended.is_none() {
+                                s.streams.insert(m.stream, callback);
                             }
                         }
                     }
@@ -111,7 +204,7 @@ impl Client {
                 reason = why;
             }
             let (pending, streams) = {
-                let mut s = reader.lock().unwrap();
+                let mut s = lock(&reader);
                 s.ended.get_or_insert(reason.clone());
                 (
                     std::mem::take(&mut s.pending),
@@ -153,7 +246,13 @@ impl Client {
 
     /// Ends a stream; its callback is dropped without an `End`.
     pub fn close(&self, stream: u64) {
-        self.shared.lock().unwrap().streams.remove(&stream);
+        {
+            let mut s = lock(&self.shared);
+            s.streams.remove(&stream);
+            if s.in_flight.contains(&stream) {
+                s.closed_in_flight.insert(stream);
+            }
+        }
         let _ = self.send(Request {
             id: self.next.fetch_add(1, Ordering::Relaxed),
             op: Op::Close { stream },
@@ -162,14 +261,14 @@ impl Client {
 
     /// Why the pipe ended, once it has.
     pub fn ended(&self) -> Option<String> {
-        self.shared.lock().unwrap().ended.clone()
+        lock(&self.shared).ended.clone()
     }
 
     fn call(&self, op: Op, on: Option<OnStream>, timeout: Duration) -> io::Result<(u64, Value)> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = channel();
         {
-            let mut s = self.shared.lock().unwrap();
+            let mut s = lock(&self.shared);
             if let Some(why) = &s.ended {
                 return Err(io::Error::other(why.clone()));
             }
@@ -179,7 +278,7 @@ impl Client {
             }
         }
         let forget = |s: &Mutex<Shared>| {
-            let mut s = s.lock().unwrap();
+            let mut s = lock(s);
             s.pending.remove(&id);
             s.streams.remove(&id);
         };
@@ -203,21 +302,21 @@ impl Client {
     fn send(&self, request: Request) -> io::Result<()> {
         let mut line = serde_json::to_vec(&request).map_err(io::Error::other)?;
         line.push(b'\n');
-        let mut w = self.writer.lock().unwrap();
+        let mut w = lock(&self.writer);
         w.write_all(&line)?;
         w.flush()
     }
 }
 
 fn reply(shared: &Mutex<Shared>, id: u64, result: Reply) {
-    if let Some(tx) = shared.lock().unwrap().pending.remove(&id) {
+    if let Some(tx) = lock(shared).pending.remove(&id) {
         let _ = tx.send(result);
     }
 }
 
 impl Drop for Client {
     fn drop(&mut self) {
-        if let Some(mut child) = self.child.lock().unwrap().take() {
+        if let Some(mut child) = lock(&self.child).take() {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -319,5 +418,114 @@ mod tests {
         let c = machine(|_| vec![]);
         let err = c.request(Op::List, Duration::from_millis(100)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn closing_a_stream_while_its_callback_runs_does_not_resurrect_it() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_cb = Arc::clone(&calls);
+
+        let c = machine(|r| {
+            let id = r["id"].clone();
+            if r["op"] == "watch" {
+                vec![
+                    json!({ "id": id, "ok": { "stream": id, "cols": 80, "rows": 24 } }),
+                    json!({ "stream": id, "type": "output", "vt": "MQ==" }),
+                    json!({ "stream": id, "type": "output", "vt": "Mg==" }),
+                ]
+            } else {
+                vec![]
+            }
+        });
+        let (stream, _) = c
+            .stream(
+                Op::Watch {
+                    terminal: "t".into(),
+                    take: false,
+                },
+                move |_| {
+                    let n = calls_cb.fetch_add(1, Ordering::SeqCst);
+                    if n == 0 {
+                        let _ = entered_tx.send(());
+                        let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                    }
+                },
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // Close while the first callback invocation is still in flight.
+        c.close(stream);
+        release_tx.send(()).unwrap();
+        // Send a subsequent request to act as a barrier on the reader thread.
+        let _ = c.request(Op::Ping, Duration::from_millis(50));
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "closed stream callback must not be re-inserted and receive later events"
+        );
+    }
+
+    #[test]
+    fn read_bounded_line_enforces_exact_cap_and_handles_crlf() {
+        let mut r = BufReader::new(&b"abcd\r\n123456\n"[..]);
+        let mut buf = Vec::new();
+        assert!(matches!(
+            read_bounded_line(&mut r, &mut buf, 6).unwrap(),
+            BoundedLine::Line
+        ));
+        assert_eq!(buf, b"abcd");
+        assert!(matches!(
+            read_bounded_line(&mut r, &mut buf, 6).unwrap(),
+            BoundedLine::TooLong
+        ));
+    }
+
+    #[test]
+    fn oversized_incoming_line_without_newline_ends_client_without_oom() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let ours = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut theirs, _) = listener.accept().unwrap();
+        let (done_tx, done_rx) = channel();
+        let writer_thread = std::thread::spawn(move || {
+            let chunk = vec![b'x'; 64 * 1024];
+            let mut sent = 0;
+            while sent <= MAX_INCOMING_LINE + chunk.len() {
+                if theirs.write_all(&chunk).is_err() {
+                    break;
+                }
+                sent += chunk.len();
+            }
+            // Keep the peer socket open until the client observes the line limit so unread
+            // request bytes on `theirs` do not trigger a premature TCP RST.
+            let _ = done_rx.recv_timeout(Duration::from_secs(5));
+        });
+        let c = Client::new(ours.try_clone().unwrap(), ours);
+        let err = c.request(Op::List, Duration::from_secs(5)).unwrap_err();
+        let _ = done_tx.send(());
+        assert!(
+            err.to_string().contains("超过上限"),
+            "unexpected error: {err}"
+        );
+        assert!(c.ended().unwrap().contains("超过上限"));
+        let _ = writer_thread.join();
+    }
+
+    #[test]
+    fn poisoned_locks_do_not_panic_on_drop_or_subsequent_calls() {
+        let c = machine(|r| vec![json!({ "id": r["id"], "ok": {} })]);
+        let shared = Arc::clone(&c.shared);
+        let _ = std::thread::spawn(move || {
+            let _g = shared.lock().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+        assert!(c.shared.is_poisoned());
+        assert!(c.ended().is_none());
+        c.close(999);
+        drop(c);
     }
 }

@@ -74,7 +74,7 @@ fn a_session_gone_new_or_moved_is_followed() {
     let first = every_state();
     let (held, index) = whole(&first);
     let mut next = first.clone();
-    let gone = next.agent_sessions.remove(0);
+    let gone = next.agent_sessions.remove(0).into_inner();
     next.content.remove(&gone.id);
     next.agent_sessions.swap(0, 1);
     let mut new = next.agent_sessions[0].clone();
@@ -166,7 +166,7 @@ fn remembered_session_hashes_give_the_same_delta_as_fresh_ones() {
     let mut next = first.clone();
     next.agent_sessions[1].updated += 1;
     let changed = next.agent_sessions[1].id.clone();
-    let gone = next.agent_sessions.remove(0).id;
+    let gone = next.agent_sessions.remove(0).into_inner().id;
     let (kept, kept_index) = diff_with(next.clone(), Some(&index), true, &mut hashes).unwrap();
     let (fresh, fresh_index) = diff(next.clone(), Some(&index), true).unwrap();
     assert_eq!(kept_index.stamp, fresh_index.stamp);

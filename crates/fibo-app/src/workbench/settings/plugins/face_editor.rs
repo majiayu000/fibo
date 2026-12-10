@@ -462,13 +462,14 @@ impl SettingsView {
             .child(box_of(HOLD_FIELD, &e.hold))
             .child(label(t!("乱码进场").to_owned()))
             .child(
-                switch("face-scramble", on_scramble).on_click(cx.listener(|this, _, _, cx| {
-                    this.face_change(cx, |e| {
-                        if let Some(f) = e.sheet.frames.get_mut(e.selected) {
-                            f.scramble = !f.scramble;
-                        }
-                    });
-                })),
+                self.switch("face-scramble", on_scramble, cx)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.face_change(cx, |e| {
+                            if let Some(f) = e.sheet.frames.get_mut(e.selected) {
+                                f.scramble = !f.scramble;
+                            }
+                        });
+                    })),
             );
         let shell = div()
             .flex()

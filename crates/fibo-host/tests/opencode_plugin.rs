@@ -2,6 +2,7 @@
 use fibo_host::screen_rules::{explain, Rules, Source};
 use rusqlite::Connection;
 use serde_json::Value;
+use std::sync::Arc;
 
 fn agent() -> Value {
     let path = concat!(
@@ -10,9 +11,9 @@ fn agent() -> Value {
     );
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
-fn rules() -> &'static Rules {
+fn rules() -> Arc<Rules> {
     let text = agent()["screen_rules"].to_string();
-    Box::leak(Box::new(Rules::parse(&text, Source::Bundled).unwrap()))
+    Arc::new(Rules::parse(&text, Source::Bundled).unwrap())
 }
 
 /// Undoing `Side::None` or this rule leaves a session 在跑 while it waits for an answer.
@@ -32,6 +33,18 @@ fn a_permission_prompt_is_a_wait_and_says_what_it_asks() {
     let edit = "  ┃  △ Permission required\n  ┃    → Edit /tmp/a.txt\n  ┃\n  ┃  1 + hi\n  ┃\n\
                 ┃   Allow once   Allow always   Reject   ctrl+f fullscreen\n";
     assert_eq!(explain(rules(), edit).question(), Some("→ Edit /tmp/a.txt"));
+    // OpenCode 2.x renamed "Allow always" to "Always allow".
+    let asking_v2 = "  ┃  △ Permission required\n  ┃  $ cargo test\n  ┃\n\
+                     ┃   Allow once   Always allow   Reject          enter confirm\n";
+    assert_eq!(explain(rules(), asking_v2).question(), Some("$ cargo test"));
+    assert!(explain(rules(), asking_v2).blocks_chat_input());
+    let other_v2 = "  ┃  △ Permission required\n  ┃  Read outside workspace\n  ┃\n\
+                    ┃   Allow once   Always allow   Reject          enter confirm\n";
+    assert_eq!(
+        explain(rules(), other_v2).question(),
+        Some("△ Permission required")
+    );
+    assert!(explain(rules(), other_v2).blocks_chat_input());
     let working = "  ┃  Build · DeepSeek V4.1 Flash OpenCode Go · max\n   ⬝⬝⬝⬝⬝⬝⬝⬝  esc interrupt   tab agents  ctrl+p commands\n";
     assert_eq!(explain(rules(), working).question(), None);
     assert!(!explain(rules(), working).blocks_chat_input());

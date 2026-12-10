@@ -90,7 +90,7 @@ function ToolCalls({ machine, terminal, session, seq, stopped }: ToolsRoute) {
       try {
         const ask: Record<string, unknown> = seq ? { session, seq: Number(seq) } : stopped ? { session, stopped: true } : { session };
         if (after !== undefined) ask.after = after;
-        const p: Page = await r.request('toolcalls', ask);
+        const p = await r.request<Page>('toolcalls', ask);
         if (!mounted.current) return;
         next.current = p.next;
         if (after === undefined) {

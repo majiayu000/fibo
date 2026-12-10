@@ -59,6 +59,18 @@ pub enum Request {
     /// for a window attached from another machine, which cannot read those files. Hosts
     /// before it answer with an error.
     Quotas,
+    /// Installs a catalog plugin on this host's machine, as `fibo plugins install
+    /// <id>@<version>` run there would, then reloads plugins: for a window attached from
+    /// another machine, whose plugin page installs on the machine it shows. Unconfirmed,
+    /// one that must be asked about answers `PluginInstall::Ask` and changes nothing.
+    /// Hosts before it answer with an error.
+    InstallPlugin {
+        id: String,
+        version: String,
+        confirmed: bool,
+    },
+    /// The plugins installed on this host's machine. Hosts before it answer with an error.
+    Plugins,
     WatchRecognition,
     /// A fifteen-second measurement stream, cancelled by disconnecting this socket.
     Diagnose,
@@ -86,6 +98,9 @@ pub enum Request {
         /// The terminal the hook's environment names (`TERMINAL_ENV`); absent outside one.
         #[serde(default)]
         terminal: Option<String>,
+        /// Per-terminal capability token (`HOOK_TOKEN_ENV`) proving ownership of `terminal`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
         /// The working directory the hook reports; stands in until the transcript exists.
         #[serde(default)]
         cwd: String,
@@ -144,6 +159,14 @@ pub enum Request {
         fingerprint: String,
         launch: Option<Box<Request>>,
     },
+    /// Starts a named phone open in a fresh worktree under an existing space's Git checkout.
+    /// A distinct request keeps older hosts from silently launching without the worktree.
+    RemoteOpenWorktree {
+        request: RequestId,
+        fingerprint: String,
+        launch: Option<Box<Request>>,
+        name: String,
+    },
     /// Starts ordinary work for a to-do beside an observed pane, in one host transaction.
     LaunchTaskSplit {
         launch: Box<Request>,
@@ -159,6 +182,11 @@ pub enum Request {
         /// many writers come and go (`fibo remote`'s watch). Hosts before it ignore it.
         #[serde(default)]
         watch: bool,
+        /// A window on another machine: while it is the writer and working here, what
+        /// programs copy to this machine's clipboard is sent to it (CLIPBOARD frames).
+        /// Hosts before it ignore it; one without it never gets that frame.
+        #[serde(default)]
+        clipboard: bool,
     },
     Input {
         bytes: Vec<u8>,
