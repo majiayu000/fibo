@@ -1,6 +1,8 @@
 //! Handles the hook request.
 use super::*;
 
+mod detached;
+
 pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
     match request {
         Request::Hook {
@@ -57,9 +59,22 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 && crate::recognition::outside_terminal(&workspace, runtime, &cli_session_id)
                     .is_none()
             {
-                return Err(io::Error::other(
-                    "Hook process is not a descendant of a managed terminal",
-                ));
+                let Some(event) = event.as_deref() else {
+                    return Err(io::Error::other(detached::UNMANAGED));
+                };
+                let mut host = lock(shared)?;
+                let mut next = host.workspace.clone();
+                detached::apply(
+                    &mut next,
+                    &index,
+                    runtime,
+                    &cli_session_id,
+                    &transcript,
+                    event,
+                    &facts,
+                )?;
+                host.commit(next)?;
+                return Ok(Reply::Ok);
             }
             let path = if transcript.is_empty() {
                 let matches = index.paths_for(runtime, &cli_session_id)?;
