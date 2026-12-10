@@ -22,6 +22,7 @@ unsafe extern "C" {
         title: *const c_char,
         body: *const c_char,
         sound: i32,
+        approval: i32,
     );
     fn kl_play_sound();
     fn kl_desktop_withdraw(session: *const c_char);
@@ -64,13 +65,14 @@ pub fn notifications_enable() {
 pub fn withdraw(session: &str) {
     unsafe { kl_desktop_withdraw(cstring(session).as_ptr()) }
 }
-pub fn notify(session: &str, title: &str, body: &str, sound: bool) {
+pub fn notify(session: &str, title: &str, body: &str, sound: bool, approval: bool) {
     unsafe {
         kl_desktop_notify(
             cstring(session).as_ptr(),
             cstring(title).as_ptr(),
             cstring(body).as_ptr(),
             i32::from(sound),
+            i32::from(approval),
         );
     }
 }

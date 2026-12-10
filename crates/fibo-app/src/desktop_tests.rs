@@ -107,6 +107,12 @@ fn notifications_only_follow_new_attention_facts_and_opt_in() {
     assert_eq!(banner.title, "Codex 有话问你");
     assert_eq!(banner.body, "工作空间 · 要继续吗？");
     assert!(banner.urgent);
+    assert!(
+        !banner.approval,
+        "a question offers no explicit approval action"
+    );
+    std::sync::Arc::make_mut(asked.content.get_mut("s").unwrap()).approval = "Run tests?".into();
+    assert!(entered(&renamed, &asked, None)[0].approval);
     let mut scanned = previous.clone();
     scanned.agent_sessions[0].terminal = None;
     assert!(
