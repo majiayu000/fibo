@@ -173,6 +173,9 @@ fn wait_kind(c: &crate::content::Content) -> Option<rp::WaitKind> {
     if c.waiting.is_empty() {
         return None;
     }
+    if c.plan_menu {
+        return Some(rp::WaitKind::Plan);
+    }
     if !c.choices.is_empty() {
         return Some(rp::WaitKind::Choices);
     }
@@ -280,6 +283,18 @@ mod tests {
             Some(rp::WaitKind::FreeInput),
         );
         check("CLI 请求工具审批（Hook）", vec![], Some(rp::WaitKind::Menu));
+        // The plan text alone is no plan menu: 2.1.332's option 1 handed over everything.
+        check(
+            "【计划】按这个计划开始做吗？\n1、写",
+            vec![],
+            Some(rp::WaitKind::Menu),
+        );
+        let plan = crate::content::Content {
+            waiting: "【计划】按这个计划开始做吗？\n1、写".into(),
+            plan_menu: true,
+            ..Default::default()
+        };
+        assert_eq!(wait_kind(&plan), Some(rp::WaitKind::Plan));
     }
 
     /// A shell whose program reports its own state reaches the phone with that state, as

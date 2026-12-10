@@ -170,7 +170,7 @@ impl Rules {
         }
         Ok(rules)
     }
-    /// "claude 内置 2026.11.26.1", or the override file it came from.
+    /// "claude 内置 2026.12.10.1", or the override file it came from.
     pub fn origin(&self) -> String {
         match &self.source {
             Source::Bundled => t!("{id} 内置 {version}", id = self.id, version = self.version),
@@ -552,7 +552,7 @@ pub fn explain(rules: Arc<Rules>, tail: &str) -> Explained {
     }
 }
 /// A numbered menu entry: whether a cursor marks it, its number, its text.
-fn option(line: &str) -> Option<(bool, u32, &str)> {
+pub(crate) fn option(line: &str) -> Option<(bool, u32, &str)> {
     let rest = line.trim_start_matches(['❯', '›', '>', '▶', ' ']);
     let cursor = rest.len() != line.len();
     let (n, text) = rest.split_once(". ")?;
@@ -674,7 +674,7 @@ mod tests {
         // A valid override that also refuses screens showing a transcript viewer.
         let text = crate::agents::DEFAULT_SCREEN_RULES
             .replace("\"id\": \"claude\"", &format!("\"id\": \"{stem}\""))
-            .replace("\"version\": \"2026.11.26.1\"", "\"version\": \"test.1\"")
+            .replace("\"version\": \"2026.12.10.1\"", "\"version\": \"test.1\"")
             .replace(
                 "\"ask\": \"anchor\"",
                 "\"ask\": \"anchor\", \"not\": [{ \"contains\": [\"Showing detailed transcript\"] }]",
@@ -688,7 +688,7 @@ mod tests {
         let viewer = format!("{approval}showing detailed transcript · ctrl+o to toggle\n");
         let e = explain(Arc::clone(&rules), &viewer);
         assert!(!e.waiting());
-        assert!(matches!(&e.found, Err(m) if matches!(m[0], Miss::Excluded(_))));
+        assert!(matches!(&e.found, Err(m) if matches!(m[1], Miss::Excluded(_))));
         assert!(e.fallback().contains("排除行"), "{}", e.fallback());
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -706,12 +706,12 @@ mod tests {
         );
         assert_eq!(
             e.detail(),
-            "规则：approval 审批（claude 内置 2026.11.26.1）\n看到：Do you want to proceed? / ❯ 1. Yes / 2. No"
+            "规则：approval 审批（claude 内置 2026.12.10.1）\n看到：Do you want to proceed? / ❯ 1. Yes / 2. No"
         );
         let idle = explain(Arc::clone(&rules), "$ ls\nsrc\n$ ");
         assert_eq!(
             idle.fallback(),
-            "没认出提问框（底部没有审批或选择题或计划的提示；规则 claude 内置 2026.11.26.1）"
+            "没认出提问框（底部没有计划或审批或选择题的提示；规则 claude 内置 2026.12.10.1）"
         );
         let answered = explain(
             Arc::clone(&rules),
@@ -723,7 +723,7 @@ mod tests {
             answered.fallback()
         );
         assert_eq!(
-            answered.to_json()["misses"][0]["reason"],
+            answered.to_json()["misses"][1]["reason"],
             "output_after_menu"
         );
     }

@@ -18,7 +18,7 @@ import type { Space } from '../ui/spaces';
 
 export type Phase = 'working' | 'waiting' | 'idle' | 'shell';
 
-export type WaitKind = 'browser' | 'form' | 'free_input' | 'choices' | 'menu';
+export type WaitKind = 'browser' | 'form' | 'free_input' | 'choices' | 'menu' | 'plan';
 
 /** A terminal as `list` gives it. */
 export type AgentControls = { steer: boolean; send_now: boolean; effort: boolean; suggestion?: boolean; busy_input?: 'queue' | 'steer' | null };

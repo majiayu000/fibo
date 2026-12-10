@@ -61,6 +61,9 @@ pub enum WaitKind {
     Choices,
     /// Interactive terminal menu / dialog whose options aren't parsed into buttons.
     Menu,
+    /// Claude's menu to start on a plan: `2` starts and asks before each edit, `1` starts in
+    /// auto mode, `3` takes words on what to change. Phones from before it read it as `Menu`.
+    Plan,
 }
 
 /// Capabilities of the actual host adapter; old hosts leave them absent.

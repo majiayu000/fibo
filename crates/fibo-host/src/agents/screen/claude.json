@@ -1,8 +1,18 @@
 {
   "id": "claude",
-  "version": "2026.11.26.1",
+  "version": "2026.12.10.1",
   "bottom_lines": 16,
   "rules": [
+    {
+      "id": "plan",
+      "name": "计划",
+      "state": "waiting",
+      "note": "计划模式的「按这个计划开始吗」，挂在 3 号选项「Tell Claude what to change」上，排在审批前面：2.1.340 起问句换成和审批一样的「Would you like to proceed?」（上面是 Ready to code? 和计划正文），之前是「Claude has written up a plan … Would you like to proceed?」，两种的菜单都以 Yes 开头，下面还有「shift+tab …」「↑ N more lines」和折行的「ctrl+g to edit · 计划文件」。不当审批：1 号会切到 auto mode（2.1.332 是全部放行）。",
+      "anchor": { "contains": ["tell claude what to change"] },
+      "anchor_within": 6,
+      "menu": { "side": "above", "first_within": 6, "first_starts_with": "Yes" },
+      "ask": "above_menu"
+    },
     {
       "id": "approval",
       "name": "审批",
@@ -21,15 +31,6 @@
       "anchor_within": 3,
       "menu": { "side": "above", "cursor": true },
       "ask": "above_menu"
-    },
-    {
-      "id": "plan",
-      "name": "计划",
-      "state": "waiting",
-      "note": "计划模式的「按这个计划开始吗」：问句前面先说 Claude has written up a plan，下面是以 Yes 开头的 1 号选项；菜单只露出前几项，下面还有「↑ N more lines」和折行的「ctrl+g to edit · 计划文件」。不当审批：1 号会切到全部放行，手机只给看终端加 ↑ ↓ 回车。",
-      "anchor": { "starts_with": ["Claude has written up a plan"], "ends_with": "?" },
-      "menu": { "side": "below", "first_starts_with": "Yes", "last_within": 4 },
-      "ask": "anchor"
     }
   ]
 }
