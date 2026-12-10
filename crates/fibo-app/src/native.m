@@ -18,6 +18,8 @@ typedef void (*KLCallback)(const char *);
 @property (weak) KLDesktop *owner;
 @end
 static KLDesktop *desktop;
+static NSString * const ApprovalCategory = @"fibo.approval";
+static NSString * const OpenApproval = @"fibo.approval.open";
 // Audit only routing identifiers, never notification text or conversation content.
 static os_log_t notification_log(void) {
     static os_log_t log; static dispatch_once_t once;
@@ -326,9 +328,13 @@ static NSImage *tray_mark(BOOL offline) {
     completion(UNNotificationPresentationOptionBanner|UNNotificationPresentationOptionSound);
 }
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center didReceiveNotificationResponse:(UNNotificationResponse *)response withCompletionHandler:(void (^)(void))completion {
-    NSString *sid=response.notification.request.content.userInfo[@"session"];
+    UNNotificationContent *content=response.notification.request.content;
+    NSString *sid=text(content.userInfo[@"session"]);
+    BOOL open=[response.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier]
+        || ([response.actionIdentifier isEqualToString:OpenApproval]
+            && [content.categoryIdentifier isEqualToString:ApprovalCategory]);
     os_log(notification_log(), "did_receive bundle=%{public}@ request=%{public}@ action=%{public}@", NSBundle.mainBundle.bundleIdentifier,response.notification.request.identifier,response.actionIdentifier);
-    if(sid) dispatch_async(dispatch_get_main_queue(), ^{[self route:sid];});
+    if(open && sid.length) dispatch_async(dispatch_get_main_queue(), ^{[self route:sid];});
     completion();
 }
 @end
@@ -380,6 +386,12 @@ void kl_desktop_update(const char *json) {
     NSData *bytes=[[NSString stringWithUTF8String:json]dataUsingEncoding:NSUTF8StringEncoding];
     NSError *error=nil;NSDictionary *data=[NSJSONSerialization JSONObjectWithData:bytes options:0 error:&error];
     if(!data) {[desktop route:[@"error:" stringByAppendingString:error.localizedDescription]];return;}
+    NSString *openTitle=word(data,@"open_approval",@"打开");
+    if(NSBundle.mainBundle.bundleIdentifier && ![openTitle isEqualToString:desktop.data[@"words"][@"open_approval"]]) {
+        UNNotificationAction *open=[UNNotificationAction actionWithIdentifier:OpenApproval title:openTitle options:UNNotificationActionOptionForeground];
+        UNNotificationCategory *approval=[UNNotificationCategory categoryWithIdentifier:ApprovalCategory actions:@[open] intentIdentifiers:@[] options:0];
+        [[UNUserNotificationCenter currentNotificationCenter]setNotificationCategories:[NSSet setWithObject:approval]];
+    }
     desktop.data=data;NSString *badge=data[@"badge"]?:@"";desktop.item.button.title=badge;
     BOOL offline=[data[@"connection"][@"error"] isKindOfClass:NSString.class];
     desktop.item.button.image=tray_mark(offline);desktop.item.button.imagePosition=badge.length?NSImageLeft:NSImageOnly;
@@ -397,10 +409,11 @@ void kl_notifications_enable(void) {
 void kl_play_sound(void) {
     [[NSSound soundNamed:@"Glass"] play];
 }
-void kl_desktop_notify(const char *session,const char *title,const char *body,int sound) {
+void kl_desktop_notify(const char *session,const char *title,const char *body,int sound,int approval) {
     if(!NSBundle.mainBundle.bundleIdentifier) {[desktop route:@"error:系统通知需要从 Fibo.app 启动"];return;}
     NSString *sid=[NSString stringWithUTF8String:session];
     UNMutableNotificationContent *content=[UNMutableNotificationContent new];content.title=[NSString stringWithUTF8String:title];content.body=[NSString stringWithUTF8String:body];content.userInfo=@{@"session":sid};
+    if(approval) content.categoryIdentifier=ApprovalCategory;
     if(sound) content.sound=[UNNotificationSound defaultSound];
     UNNotificationRequest *request=[UNNotificationRequest requestWithIdentifier:sid content:content trigger:nil];
     [[UNUserNotificationCenter currentNotificationCenter]addNotificationRequest:request withCompletionHandler:^(NSError *error){
