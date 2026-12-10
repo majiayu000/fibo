@@ -237,25 +237,32 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn child_timeout_and_output_limit_are_enforced() {
+        let mut slow = if cfg!(windows) {
+            let mut cmd = Command::new("cmd");
+            cmd.args(["/C", "ping -n 10 127.0.0.1 >nul"]);
+            cmd
+        } else {
+            let mut cmd = Command::new(fibo_platform::shell::sh());
+            cmd.args(["-c", "sleep 10"]);
+            cmd
+        };
         let started = Instant::now();
-        let err = run_with_limits(
-            Command::new(fibo_platform::shell::sh()).args(["-c", "sleep 10"]),
-            Duration::from_millis(150),
-            1024,
-        )
-        .unwrap_err();
+        let err = run_with_limits(&mut slow, Duration::from_millis(150), 1024).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(2));
 
-        let out = run_with_limits(
-            Command::new(fibo_platform::shell::sh()).args(["-c", "yes a | head -c 4096"]),
-            Duration::from_secs(5),
-            256,
-        )
-        .unwrap();
+        let mut noisy = if cfg!(windows) {
+            let mut cmd = Command::new("cmd");
+            cmd.args(["/C", "for /L %i in (1,1,100) do @echo aaaaaaaaaaaaaaaa"]);
+            cmd
+        } else {
+            let mut cmd = Command::new(fibo_platform::shell::sh());
+            cmd.args(["-c", "yes a | head -c 4096"]);
+            cmd
+        };
+        let out = run_with_limits(&mut noisy, Duration::from_secs(5), 256).unwrap();
         assert_eq!(out.len(), 256);
     }
 }

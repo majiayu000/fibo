@@ -19,10 +19,10 @@ fn a_corrupt_or_unreadable_machine_code_is_never_overwritten() {
         );
         assert_eq!(std::fs::read_to_string(&code_file).unwrap(), bad);
     }
+    std::fs::remove_file(&code_file).unwrap();
 
     #[cfg(unix)]
     {
-        let _ = std::fs::remove_file(&code_file);
         std::os::unix::fs::symlink("missing-code", &code_file).unwrap();
         assert!(machine_code(&socket, false).is_err());
         assert!(machine_code(&socket, true).is_err());

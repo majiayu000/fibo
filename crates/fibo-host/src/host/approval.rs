@@ -217,13 +217,13 @@ mod tests {
     /// hardcoding Claude's default rules. Claude treats a menu containing
     /// "Tell Claude what to change" as a `plan` rule (not `approval`), whereas Codex
     /// has no such rule and reads the same prompt as `approval`.
-    #[cfg(unix)]
     #[test]
     fn read_approval_uses_the_sessions_own_screen_rules() {
         let (mut host, root) = crate::host::tests::fixture();
+        let shell = fibo_platform::shell::interactive();
         let (mut child, master) = crate::pty::spawn(
-            &["/bin/sh".into(), "-c".into(), "sleep 5".into()],
-            Path::new("/"),
+            &fibo_platform::shell::stay(&shell),
+            &root,
             80,
             24,
             "t",
