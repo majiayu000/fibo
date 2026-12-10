@@ -87,10 +87,19 @@ pub(in crate::workbench) fn switch(
     id: impl Into<gpui::ElementId>,
     on: bool,
 ) -> gpui::Stateful<gpui::Div> {
+    switch_label(switch_body(on).id(id), on)
+}
+
+fn switch_label(view: gpui::Stateful<gpui::Div>, on: bool) -> gpui::Stateful<gpui::Div> {
+    view.role(gpui::accesskit::Role::Switch).aria_label(if on {
+        t!("已开启")
+    } else {
+        t!("已关闭")
+    })
+}
+
+fn switch_body(on: bool) -> gpui::Div {
     div()
-        .id(id)
-        .role(gpui::accesskit::Role::Switch)
-        .aria_label(if on { t!("已开启") } else { t!("已关闭") })
         .w(px(SWITCH_WIDTH))
         .h(px(SWITCH_HEIGHT))
         .flex_shrink_0()
@@ -109,6 +118,61 @@ pub(in crate::workbench) fn switch(
                 .shadow_sm(),
         )
 }
+impl SettingsView {
+    pub(super) fn switch(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        on: bool,
+        cx: &gpui::App,
+    ) -> gpui::Stateful<gpui::Div> {
+        let id = id.into();
+        let focus = self
+            .switch_focus
+            .borrow_mut()
+            .entry(id.clone())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone();
+        let focused_switch = focus.clone();
+        let reveal = self.reveal_switch.clone();
+        let scroll = self.market.scroll.clone();
+        let view = switch_body(on)
+            .on_children_prepainted(move |children, window, _| {
+                if reveal.borrow().as_ref() != Some(&focused_switch) {
+                    return;
+                }
+                *reveal.borrow_mut() = None;
+                // This switch's knob is inset inside its keyboard-focus outline.
+                let knob = children[0];
+                let viewport = scroll.bounds();
+                let inset = px(T::S4);
+                let delta = if knob.top() - inset < viewport.top() {
+                    viewport.top() - knob.top() + inset
+                } else if knob.bottom() + inset > viewport.bottom() {
+                    viewport.bottom() - knob.bottom() - inset
+                } else {
+                    return;
+                };
+                let mut offset = scroll.offset();
+                offset.y += delta;
+                scroll.set_offset(offset);
+                window.on_next_frame(|window, _| window.refresh());
+            })
+            .id(id);
+        switch_label(view, on)
+            .track_focus(&focus)
+            .focus_visible(|style| {
+                // The active track has the same tone as the ring. Draw on the card instead.
+                style.shadow(vec![gpui::BoxShadow {
+                    color: T::color(T::link()),
+                    offset: gpui::point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(T::BORDER_WIDTH * 2.),
+                    inset: false,
+                }])
+            })
+    }
+}
+
 /// A chord drawn as a key cap.
 pub(super) fn keycap(text: impl Into<gpui::SharedString>, muted: bool) -> gpui::Div {
     div()

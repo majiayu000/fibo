@@ -41,6 +41,8 @@ impl Render for SettingsView {
             .border_color(T::color(T::control()))
             .text_color(T::color(T::body()))
             .shadow_lg()
+            .tab_index(1)
+            .tab_group()
             .track_focus(&self.focus)
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .capture_key_down(
@@ -60,6 +62,15 @@ impl Render for SettingsView {
                         )
                     {
                         cx.emit(SettingsAction::Close);
+                        cx.stop_propagation();
+                        window.prevent_default();
+                    } else if event.keystroke.key == "tab"
+                        && !event.keystroke.modifiers.control
+                        && !event.keystroke.modifiers.alt
+                        && !event.keystroke.modifiers.platform
+                        && !event.keystroke.modifiers.function
+                    {
+                        this.step_settings_focus(event.keystroke.modifiers.shift, window, cx);
                         cx.stop_propagation();
                         window.prevent_default();
                     } else if this.focus.is_focused(window) {
@@ -155,6 +166,8 @@ impl Render for SettingsView {
                             .child(
                                 button("settings-close", "✕")
                                     .aria_label(t!("关闭设置"))
+                                    .track_focus(&self.close_focus)
+                                    .focus_visible(focus_ring)
                                     .w(px(T::ROW))
                                     .text_color(T::color(T::secondary()))
                                     .on_click(
@@ -174,6 +187,25 @@ impl Render for SettingsView {
                             .child(body),
                     ),
             )
+    }
+}
+
+impl SettingsView {
+    fn step_settings_focus(&self, previous: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // GPUI orders the group with other window controls. Wrap inside the panel.
+        if previous {
+            window.focus_prev(cx);
+            if !self.focus.contains_focused(window, cx) {
+                window.focus(&self.close_focus, cx);
+            }
+        } else {
+            window.focus_next(cx);
+            if !self.focus.contains_focused(window, cx) {
+                window.focus(&self.focus, cx);
+                window.focus_next(cx);
+            }
+        }
+        *self.reveal_switch.borrow_mut() = window.focused(cx);
     }
 }
 
@@ -343,4 +375,115 @@ fn reload_this_machine(cx: &mut Context<Workbench>) {
         let _ = fibo_core::protocol::rpc(&socket, &Request::ReloadPlugins);
     })
     .detach();
+}
+
+#[cfg(all(test, debug_assertions, feature = "visual-test"))]
+mod keyboard_tests {
+    use super::*;
+    use gpui::{KeyUpEvent, Keystroke, PlatformInput, TestAppContext, VisualTestContext};
+    use std::{cell::RefCell, rc::Rc};
+
+    struct Fixture {
+        settings: Entity<SettingsView>,
+        outside_focus: gpui::FocusHandle,
+    }
+
+    impl Render for Fixture {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .id("outside-settings")
+                        .track_focus(&self.outside_focus),
+                )
+                .child(self.settings.clone())
+        }
+    }
+
+    fn press_space(fixture: &Entity<Fixture>, cx: &mut VisualTestContext) {
+        cx.simulate_keystrokes("space");
+        fixture.update_in(cx, |_, window, cx| {
+            window.dispatch_event(
+                PlatformInput::KeyUp(KeyUpEvent {
+                    keystroke: Keystroke::parse("space").unwrap(),
+                }),
+                cx,
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn settings_tab_wraps_and_space_activates_the_focused_switch(cx: &mut TestAppContext) {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let (fixture, cx) = cx.add_window_view(|window, cx| {
+            let outside_focus = cx.focus_handle().tab_stop(true);
+            let settings = cx.new(|cx| {
+                let mut settings =
+                    SettingsView::new(Settings::default(), false, None, Default::default(), cx);
+                settings.page = Page::Notifications;
+                settings
+            });
+            window.focus(&settings.read(cx).focus.clone(), cx);
+            let emitted = events.clone();
+            cx.subscribe(&settings, move |_, _, event, _| match event {
+                SettingsAction::Change(values) => {
+                    emitted.borrow_mut().push(Some(values.clone()));
+                }
+                SettingsAction::Close => emitted.borrow_mut().push(None),
+                _ => {}
+            })
+            .detach();
+            Fixture {
+                settings,
+                outside_focus,
+            }
+        });
+
+        // A short test window leaves the sound switch below the viewport.
+        let (fixture_width, fixture_height) = (900., 170.);
+        cx.simulate_resize(gpui::size(px(fixture_width), px(fixture_height)));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("shift-tab");
+        fixture.update_in(cx, |fixture, window, cx| {
+            assert!(fixture.settings.read(cx).close_focus.is_focused(window));
+        });
+        cx.simulate_keystrokes("tab");
+        for _ in 0..Page::ALL.len() {
+            cx.simulate_keystrokes("tab");
+        }
+        fixture.update_in(cx, |fixture, window, cx| {
+            let settings = fixture.settings.read(cx);
+            assert!(
+                settings.switch_focus.borrow()[&"notifications-toggle".into()].is_focused(window)
+            );
+        });
+
+        press_space(&fixture, cx);
+        cx.simulate_keystrokes("tab");
+        fixture.update_in(cx, |fixture, window, cx| {
+            let settings = fixture.settings.read(cx);
+            assert!(settings.switch_focus.borrow()[&"sound-toggle".into()].is_focused(window));
+            assert!(
+                settings.market.scroll.offset().y < px(0.),
+                "keyboard focus reveals the sound switch in a short settings viewport"
+            );
+        });
+        press_space(&fixture, cx);
+        assert_eq!(
+            events.borrow().as_slice(),
+            [
+                Some(Settings {
+                    notifications: true,
+                    ..Settings::default()
+                }),
+                Some(Settings {
+                    sound: true,
+                    ..Settings::default()
+                }),
+            ]
+        );
+        cx.simulate_keystrokes("escape");
+        assert_eq!(events.borrow().last(), Some(&None));
+    }
 }

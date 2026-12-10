@@ -227,7 +227,7 @@ impl SettingsView {
         let control = match o.kind {
             OptKind::Boolean => {
                 let on = v.as_bool().unwrap_or(false);
-                div().child(switch(key_id, on).on_click(
+                div().child(self.switch(key_id, on, cx).on_click(
                     cx.listener(move |this, _, _, cx| save(this, serde_json::Value::Bool(!on), cx)),
                 ))
             }
@@ -333,12 +333,11 @@ impl SettingsView {
                     false,
                     &t!("　└ {title}", title = a.title),
                     &a.command,
-                    switch(format!("action-switch-{}", a.id), on).on_click(cx.listener(
-                        move |this, _, _, cx| {
+                    self.switch(format!("action-switch-{}", a.id), on, cx)
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             this.text_error = fibo_core::action::set_enabled(&aid, !on).err();
                             cx.notify();
-                        },
-                    )),
+                        })),
                 )
                 .into_any_element()
             })
@@ -456,14 +455,15 @@ impl SettingsView {
         }
         if let Some(p) = item.plugin.as_ref().filter(|_| item.complete.is_none()) {
             let on = p.enabled;
-            controls = controls.child(switch(format!("plugin-switch-{}", p.id), on).on_click(
-                cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    if this.market.working.is_none() {
-                        this.switch_plugin(id.clone(), !on, false, cx);
-                    }
-                }),
-            ));
+            controls = controls.child(
+                self.switch(format!("plugin-switch-{}", p.id), on, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if this.market.working.is_none() {
+                            this.switch_plugin(id.clone(), !on, false, cx);
+                        }
+                    })),
+            );
         }
         let hover_id = item.id.clone();
         div()
