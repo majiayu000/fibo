@@ -192,7 +192,7 @@
 "左栏只摊开需要你的会话，其余都收成一行，每行带第二行说明" = "Expand conversations needing you; fold the rest into rows with a second line of detail."
 "系统通知" = "System notifications"
 "会话等你回答、出错或做完时弹一条 macOS 通知；App 没开也会发。可以设成只在出错时通知" = "Send macOS notifications for questions, errors, or completed conversations, even with the app closed. Can be limited to errors."
-"从 OpenCode 的 SQLite 库读会话和子 Agent：父子归属、回合状态、权限提示和回答、中断、报错与改动证据" = "Read OpenCode SQLite sessions and subagents: parent links, turn state, permissions, answers, interruptions, errors, and change evidence."
+"从 OpenCode 的 SQLite 库读会话和子 Agent：兼容 v1/v2 表结构，含父子归属、回合状态、权限提示、中断、报错与改动证据" = "Read OpenCode SQLite sessions and subagents (v1 and v2 schemas): parent links, turn state, permission prompts, interruptions, errors, and change evidence."
 "窗格信息" = "Pane details"
 "窗格标题栏显示上一条命令失败的退出码和 git 已暂存文件数，悬停标题看上一条命令用时和最近一次提交" = "Show failed exit codes and staged Git file counts in the title. Hover for command duration and the latest commit."
 "项目自带的检查脚本" = "Project checks"
