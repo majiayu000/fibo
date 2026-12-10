@@ -90,6 +90,7 @@ export const home: Record<string, Entry> = {
   先选一个目录: 'Pick a folder first',
   '这个目录里没有 {agent} 的旧对话': 'No earlier {agent} conversation in this folder',
   '在电脑上开一个新终端，运行 Agent': 'Opens a new terminal on the computer running the Agent',
+  '在新 worktree 里打开': 'Open in a new worktree',
   在线: 'Online',
   不在线: 'Offline',
   目录: 'Folder',

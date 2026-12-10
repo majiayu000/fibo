@@ -412,6 +412,30 @@ for (const supported of [true, false]) {
     }
   });
 }
+test('an older host can open an ordinary session but never receives a worktree open', async () => {
+  try {
+    helloOps = ['open'];
+    hub.remote('m1')?.close();
+    hub.reconnect('m1');
+    await answerAll();
+    const link = hub.remote('m1') as unknown as Fake;
+    expect(link).toBeInstanceOf(Fake);
+    const sent: Record<string, unknown>[] = [];
+    const request = link.request.bind(link);
+    link.request = (op, fields) => {
+      if (op === 'open' && fields) sent.push(fields);
+      return request(op, fields);
+    };
+    const session = { space: 'fixture', cwd: '/code/fixture', agent: 'claude' };
+    await expect(hub.write('m1', 'open', { ...session, worktree: true }, { capability: 'openworktree' }))
+      .rejects.toThrow(/更新|Update/i);
+    expect(sent).toEqual([]);
+    await hub.write('m1', 'open', session);
+    expect(sent).toEqual([{ ...session, request: expect.any(String) }]);
+  } finally {
+    helloOps = ['send'];
+  }
+});
 test('an identical refresh preserves the machine reference for subscribers', async () => {
   const before = hub.getMachine('m1');
   await hub.refresh('m1');

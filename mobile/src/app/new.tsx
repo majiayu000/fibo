@@ -15,11 +15,11 @@ import { getDraft, resetDraft, setDraft, useDraft } from '@/store/draft';
 import { rememberSent } from '@/store/sentPictures';
 import { Composer } from '@/ui/composer';
 import { Icon } from '@/ui/icons';
-import { Label, Nav, Notice, mono } from '@/ui/kit';
+import { Label, Nav, Notice, Switch, mono } from '@/ui/kit';
 import type { Picture } from '@/ui/pictures';
 import { KeyboardSafe } from '@/ui/keyboard';
 import { SpaceField } from '@/ui/spacefield';
-import { addSpaceAsk, ignoredPick, landing, pickSpace } from '@/ui/spaces';
+import { addSpaceAsk, ignoredPick, landing, pickSpace, worktreeFolderInSpace } from '@/ui/spaces';
 import { tilde } from '@/ui/status';
 import { ago, useTheme } from '@/ui/theme';
 
@@ -30,6 +30,7 @@ export default function NewTask() {
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const [worktreeScope, setWorktreeScope] = useState<string>();
   const lastLookup = useRef(0);
   const online = machines.filter((m) => m.status === 'online');
   const previous = machines.find((x) => x.id === draft.machine);
@@ -55,8 +56,13 @@ export default function NewTask() {
   // No directory picked: the space's own folder, as a new tab in that space opens there.
   const cwd = m ? draft.cwd || land.space?.cwd || undefined : undefined;
   const spaceId = land.space?.id;
-  const form = useMemo(() => ({ machine: selectedMachine, device, cwd: draft.cwd, space: draft.space, agent: draft.agent, resumeId }),
-    [selectedMachine, device, draft.cwd, draft.space, draft.agent, resumeId]);
+  const worktreeTarget = cwd && land.space && worktreeFolderInSpace(land.space.cwd, cwd)
+    ? JSON.stringify([selectedMachine, device, spaceId, cwd])
+    : undefined;
+  const worktree = !resumeId && worktreeScope !== undefined && worktreeScope === worktreeTarget;
+  const canWorktree = able && !resumeId && !!worktreeTarget && supports(m, 'openworktree');
+  const form = useMemo(() => ({ machine: selectedMachine, device, cwd: draft.cwd, space: draft.space, agent: draft.agent, resumeId, worktree }),
+    [selectedMachine, device, draft.cwd, draft.space, draft.agent, resumeId, worktree]);
   const voice = useMemo(() => ({ form, cwd, spaceId }), [form, cwd, spaceId]);
   const visit = useRef<{ form: typeof form } | null>(null);
   const canResume = able && !!cwd && supports(m, 'lastsession');
@@ -145,16 +151,18 @@ export default function NewTask() {
       for (const p of canPicture ? pictures : []) {
         images.push((await write(m.id, 'image', { data: p.base64 }, { device })).path);
       }
+      if (worktree && !currentForm(started)) return true;
       const where = { ...(space ? { space } : {}), ...(images.length ? { images } : {}) };
       const fields = draft.resume
         ? { resume: draft.resume.id, ...where, ...(prompt ? { prompt } : {}) }
-        : { cwd, agent: draft.agent, prompt, ...where };
-      const ok = await write(m.id, 'open', fields, { device });
+        : { cwd, agent: draft.agent, prompt, ...where, ...(worktree ? { worktree: true } : {}) };
+      const ok = await write(m.id, 'open', fields, { device, ...(worktree ? { capability: 'openworktree' } : {}) });
       if (ok?.terminal && images.length) rememberSent(m.id, ok.terminal, draft.resume?.id ?? null, images, pictures);
       await refresh(m.id);
       if (!currentForm(started) || getDraft().prompt !== promptAtStart) return true;
       const ignored = ignoredPick(spaces, space, cwd, ok ?? {});
       resetDraft();
+      setWorktreeScope(undefined);
       if (ignored) oops(ignored);
       if (ok?.terminal) router.replace({
         pathname: '/chat',
@@ -247,6 +255,17 @@ export default function NewTask() {
             <Icon name="right" size={14} width={2} color={t.dim} />
           </Pressable>
         </View>
+        {(canWorktree || worktree) && (
+          <View style={[s.sel, { backgroundColor: t.card, borderColor: t.line }]}>
+            <Text style={[s.selText, { color: t.text, flex: 1 }]}>{tr('在新 worktree 里打开')}</Text>
+            <Switch
+              on={worktree}
+              onChange={(on) => setWorktreeScope(on ? worktreeTarget : undefined)}
+              label={tr('在新 worktree 里打开')}
+              disabled={busy}
+            />
+          </View>
+        )}
         {!!resume && (
           <View style={[s.resume, { backgroundColor: t.card, borderColor: t.line }]}>
             <View style={{ flex: 1, gap: 2 }}>

@@ -1,4 +1,5 @@
-use super::common::{scratch, Host, Remote};
+use super::common::{git, scratch, Host, Remote};
+use fibo_core::model::{Edit, Space};
 use fibo_core::protocol::{read_frame, write_frame, Reply, Request};
 use serde_json::json;
 use std::fs;
@@ -81,6 +82,293 @@ fn concurrent_first_opens_share_one_space_and_replay_the_same_tab() {
     }
 }
 
+#[test]
+fn phone_worktree_open_replays_once_and_stays_in_the_selected_space() {
+    let h = Host::start_empty(|_| ());
+    let repo = scratch(&h, "repository");
+    git(&repo, &["init", "-q"]);
+    let hooks = scratch(&h, "empty-hooks");
+    git(
+        &repo,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    fs::write(repo.join("source.txt"), "initial checkout\n").unwrap();
+    git(&repo, &["add", "source.txt"]);
+    git(&repo, &["commit", "-q", "-m", "initial"]);
+    let subdir = repo.join("subdir");
+    fs::create_dir(&subdir).unwrap();
+    let outside = scratch(&h, "outside");
+    let linked = repo.join("linked");
+    std::os::unix::fs::symlink(&outside, &linked).unwrap();
+    let linked_space = scratch(&h, "linked-space");
+    let linked_checkout = linked_space.join("checkout");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "review",
+            linked_checkout.to_str().unwrap(),
+        ],
+    );
+    let separate_checkout = scratch(&h, "separate-checkout");
+    let separate_metadata = h.root.join("separate-metadata");
+    git(
+        &separate_checkout,
+        &[
+            "init",
+            "-q",
+            "--separate-git-dir",
+            separate_metadata.to_str().unwrap(),
+        ],
+    );
+    fs::write(separate_checkout.join("source.txt"), "separate metadata\n").unwrap();
+    git(&separate_checkout, &["add", "source.txt"]);
+    git(&separate_checkout, &["commit", "-q", "-m", "initial"]);
+    for (id, dir) in [
+        ("repo", &repo),
+        ("too-narrow", &subdir),
+        ("linked-space", &linked_space),
+        ("separate-git", &separate_checkout),
+    ] {
+        h.call(Request::Edit {
+            request: None,
+            edit: Edit::AddSpace(Space {
+                id: id.to_owned(),
+                name: id.to_owned(),
+                cwd: dir.to_string_lossy().into_owned(),
+            }),
+        })
+        .unwrap();
+    }
+    let shell = h.root.join("fixture-shell");
+    fs::write(
+        &shell,
+        "#!/bin/sh\nhere=$(pwd -P)\nprintf 'CWD %s\\n' \"${here##*/}\"\nexec sleep 60\n",
+    )
+    .unwrap();
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o700)).unwrap();
+    let env = [("SHELL", shell.as_path())];
+    let mut full = Remote::open(&h, None, &env);
+    let mut view = Remote::open(&h, Some("view"), &env);
+    assert!(full.ops().iter().any(|op| op == "openworktree"));
+    assert!(!view.ops().iter().any(|op| op == "openworktree"));
+    let open = |space: &str, cwd: &std::path::Path, request: &str| {
+        json!({
+            "op": "open", "space": space, "cwd": cwd, "agent": "claude",
+            "prompt": "Isolated task", "request": request, "worktree": true
+        })
+    };
+    assert!(view
+        .error(open("repo", &repo, "role"))
+        .contains("不能 open"));
+    assert!(full
+        .error(open("deleted", &repo, "stale"))
+        .contains("空间已经不在"));
+    for (id, space, cwd) in [
+        ("outside", "repo", &outside),
+        ("symlink", "repo", &linked),
+        ("ancestor", "too-narrow", &subdir),
+        ("linked-checkout", "linked-space", &linked_checkout),
+        ("separate-metadata", "separate-git", &separate_checkout),
+    ] {
+        assert!(full
+            .error(open(space, cwd, id))
+            .contains("必须在所选空间内"));
+    }
+    let siblings = fs::canonicalize(&h.root)
+        .unwrap()
+        .join("repository-worktrees");
+    assert!(!siblings.exists());
+    assert!(!repo.join(".git/refs/heads/fibo").exists());
+    assert!(!h.root.join("separate-checkout-worktrees").exists());
+    assert!(!separate_metadata.join("worktrees").exists());
+    assert!(!separate_metadata.join("refs/heads/fibo").exists());
+    assert!(h.workspace().terminals.is_empty());
+    eprintln!("worktree open refused lower role, removed space and checkout or Git metadata outside the selected space before any new branch was written");
+
+    let mut replay = Remote::open(&h, None, &env);
+    let request = open("repo", &repo, "once");
+    let opened = thread::scope(|scope| {
+        let a = scope.spawn(|| full.ok(request.clone()));
+        let b = scope.spawn(|| replay.ok(request.clone()));
+        let a = a.join().unwrap();
+        assert_eq!(a, b.join().unwrap());
+        a
+    });
+    let terminal = opened["terminal"].as_str().unwrap();
+    let cwd = siblings.join("isolated-task");
+    let workspace = h.workspace();
+    let started = workspace
+        .terminals
+        .iter()
+        .find(|t| t.id == terminal)
+        .unwrap();
+    assert_eq!(opened["space"], "repo");
+    assert_eq!(started.cwd, cwd.to_string_lossy());
+    assert_eq!(workspace.terminal_tab(terminal).unwrap().space, "repo");
+    h.wait_screen(terminal, "CWD isolated-task");
+    git(
+        &cwd,
+        &["show-ref", "--verify", "refs/heads/fibo/isolated-task"],
+    );
+    assert_eq!(fs::read_dir(&siblings).unwrap().count(), 1);
+    eprintln!("two requests shared one new worktree (fibo/isolated-task), tab and real PTY in the original space");
+
+    let mut different = request;
+    different["worktree"] = json!(false);
+    assert!(full.error(different).contains("different arguments"));
+    let ordinary = full.ok(json!({
+        "op": "open", "space": "repo", "cwd": repo, "agent": "claude", "request": "ordinary"
+    }));
+    let ordinary_id = ordinary["terminal"].as_str().unwrap();
+    assert!(h
+        .workspace()
+        .terminals
+        .iter()
+        .any(|t| t.id == ordinary_id && t.cwd == repo.to_string_lossy()));
+    assert_eq!(fs::read_dir(&siblings).unwrap().count(), 1);
+    let local = h
+        .call(Request::NewWorktree {
+            from: linked_checkout.to_string_lossy().into_owned(),
+            name: "local continuation".into(),
+        })
+        .unwrap();
+    let Reply::Text(path) = local else {
+        panic!("{local:?}")
+    };
+    assert_eq!(
+        fs::canonicalize(path).unwrap(),
+        siblings.join("local-continuation")
+    );
+}
+
+#[test]
+fn a_slow_worktree_checkout_does_not_block_ordinary_launch_or_cleanup() {
+    use fibo_core::model::shell_quote;
+    use std::sync::mpsc;
+    use std::time::Instant;
+
+    let h = Host::start_empty(|_| ());
+    let fixture_repo = |id: &str| {
+        let repo = fs::canonicalize(scratch(&h, id)).unwrap();
+        git(&repo, &["init", "-q"]);
+        fs::write(repo.join("source.txt"), "fixture\n").unwrap();
+        git(&repo, &["add", "source.txt"]);
+        git(&repo, &["commit", "-q", "-m", "initial"]);
+        h.call(Request::Edit {
+            request: None,
+            edit: Edit::AddSpace(Space {
+                id: id.into(),
+                name: id.into(),
+                cwd: repo.to_string_lossy().into_owned(),
+            }),
+        })
+        .unwrap();
+        repo
+    };
+    let repo = fixture_repo("slow");
+    let clean_repo = fixture_repo("cleanup");
+    git(
+        &clean_repo,
+        &["update-ref", "refs/remotes/origin/HEAD", "HEAD"],
+    );
+    let head = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&clean_repo)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    assert!(head.status.success());
+    let head = String::from_utf8(head.stdout).unwrap().trim().to_owned();
+    let disposable = clean_repo.with_file_name("disposable");
+    git(
+        &clean_repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "disposable",
+            disposable.to_str().unwrap(),
+        ],
+    );
+
+    let hooks = scratch(&h, "slow-hooks");
+    let (ready, release) = (
+        h.root.join("git-hook-ready"),
+        h.root.join("git-hook-release"),
+    );
+    let hook = hooks.join("post-checkout");
+    fs::write(&hook, format!(
+        "#!/bin/sh\n: > {ready}\ni=0\nwhile [ ! -f {release} ] && [ \"$i\" -lt 400 ]; do sleep 0.05; i=$((i + 1)); done\ntest -f {release}\n",
+        ready = shell_quote(ready.to_str().unwrap()),
+        release = shell_quote(release.to_str().unwrap()),
+    )).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+    git(
+        &repo,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    let shell = h.root.join("fixture-shell");
+    fs::write(&shell, "#!/bin/sh\necho ORDINARY-PTY\nexec sleep 60\n").unwrap();
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o700)).unwrap();
+    let env = [("SHELL", shell.as_path())];
+    let request = json!({
+        "op": "open", "space": "slow", "cwd": repo, "agent": "claude",
+        "request": "slow-git", "worktree": true, "prompt": "Slow checkout"
+    });
+    let error = thread::scope(|scope| {
+        let opening = scope.spawn(|| Remote::open(&h, None, &env).error(request.clone()));
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !ready.exists() {
+            assert!(Instant::now() < deadline, "test Git hook did not start");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let (send, completed) = mpsc::channel();
+        let disposable = &disposable;
+        let h = &h;
+        scope.spawn(move || {
+            let tab = Remote::open(h, None, &env).ok(json!({
+                "op": "open", "space": "cleanup", "cwd": clean_repo, "request": "plain-open"
+            }));
+            h.wait_screen(tab["terminal"].as_str().unwrap(), "ORDINARY-PTY");
+            assert!(matches!(
+                h.call(Request::ReclaimWorktree {
+                    path: disposable.to_string_lossy().into_owned(),
+                    head,
+                    entire: true,
+                }),
+                Ok(Reply::Ok)
+            ));
+            h.call(Request::Edit {
+                request: None,
+                edit: Edit::RemoveSpace { id: "slow".into() },
+            })
+            .unwrap();
+            send.send(()).unwrap();
+        });
+        let before_release = completed.recv_timeout(Duration::from_secs(8));
+        fs::write(&release, "").unwrap();
+        let error = opening.join().unwrap();
+        before_release.expect("ordinary launch or cleanup waited for the Git hook");
+        error
+    });
+    assert!(!disposable.exists());
+    let retained = repo.with_file_name("slow-worktrees").join("slow-checkout");
+    assert!(retained.is_dir());
+    assert!(
+        error.contains(retained.to_str().unwrap()) && error.contains("这个空间已经不在了"),
+        "{error}"
+    );
+    assert_eq!(h.workspace().terminals.len(), 1);
+    let mut resumed = Remote::open(&h, None, &env);
+    assert_eq!(resumed.error(request), error);
+    eprintln!("ordinary PTY and separate worktree cleanup finished while Git waited; removed space blocked the new PTY and returned its retained path");
+}
+
 /// Hold both empty Workspace replies until the real Host has taken both snapshots.
 fn forward(mut client: UnixStream, host: &std::path::Path, arrived: &(Mutex<usize>, Condvar)) {
     client.set_nonblocking(false).unwrap();
@@ -122,7 +410,6 @@ fn forward(mut client: UnixStream, host: &std::path::Path, arrived: &(Mutex<usiz
 
 #[test]
 fn remote_open_initializes_the_pty_with_the_destination_spaces_colors() {
-    use fibo_core::model::{Edit, Space};
     use fibo_core::scheme::{LaunchColors, Scheme, TermColors};
 
     let h = Host::start();
