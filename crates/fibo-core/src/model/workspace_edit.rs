@@ -356,7 +356,7 @@ impl Workspace {
                     return Err(t!("会话不存在").into());
                 }
                 let task_id = task.id.clone();
-                self.edit(Edit::AddTask(task))?;
+                self.push_task(task)?;
                 self.agent_sessions
                     .iter_mut()
                     .find(|s| s.id == session)
@@ -381,14 +381,7 @@ impl Workspace {
                 };
                 *existing = space;
             }
-            Edit::AddTask(task) => {
-                self.check_task(&task)?;
-                if self.tasks.iter().any(|s| s.id == task.id) {
-                    return Err(t!("待办 ID 已存在").into());
-                }
-                self.stamp_task_created(&task.id);
-                self.tasks.push(task);
-            }
+            Edit::AddTask(task) => self.push_task(task)?,
             Edit::AddTaskFrom { task, session } => self.add_task_from(task, session)?,
             Edit::AddTaskNote {
                 task,

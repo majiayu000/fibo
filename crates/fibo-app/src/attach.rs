@@ -20,7 +20,7 @@ mod paths;
 mod quota;
 mod routes;
 mod supervisor;
-pub use paths::{EmbeddedPath, root};
+pub use paths::{EmbeddedPath, root, this_machine};
 pub use routes::{Route, round_trip};
 use supervisor::supervise;
 
@@ -248,6 +248,9 @@ impl Host {
             Ok(script) => script,
             Err(error) => return Some(Err(error)),
         };
+        if let Err(error) = f.spec.validate_host() {
+            return Some(Err(error));
+        }
         let argv = f.spec.ssh(&script);
         let mut command = Command::new(&argv[0]);
         command.args(&argv[1..]).stdin(Stdio::null());
@@ -561,6 +564,7 @@ pub fn stop() {
 }
 
 fn remote_socket(spec: &Spec) -> io::Result<Answer> {
+    spec.validate_host()?;
     let script = format!(
         "{}; s=$({{ \"$p\" socket 2>/dev/null || for d in fibo-workbench mooring-workbench keepline-workbench; \
          do [ -d \"$HOME/.local/share/$d\" ] && {{ echo \"$HOME/.local/share/$d/workbench.sock\"; break; }}; done; }}); \

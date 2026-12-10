@@ -11,12 +11,14 @@ import { forgetQuota } from '../store/quota';
 import { type CardsReply, patch, refreshWait } from './cards';
 import { HEARTBEAT_MS, Remote, RemoteError } from './client';
 import { named, UNSURE } from './named';
-import { closeOutcome } from './close';
+import { Close, closeOutcome } from './close';
 import { type Link, relaysOf } from './link';
 import type { Outcome } from './outcome';
 import type { Space } from '../ui/spaces';
 
 export type Phase = 'working' | 'waiting' | 'idle' | 'shell';
+
+export type WaitKind = 'browser' | 'form' | 'free_input' | 'choices' | 'menu' | 'plan';
 
 /** A terminal as `list` gives it. */
 export type AgentControls = { steer: boolean; send_now: boolean; effort: boolean; suggestion?: boolean; busy_input?: 'queue' | 'steer' | null };
@@ -34,6 +36,7 @@ export type Card = {
   title?: string | null;
   approval?: string | null;
   waiting?: string | null;
+  wait_kind?: WaitKind | null;
   /** The desktop's state (`Status::key`) and its word; absent from hosts before 11-03. */
   status?: string | null;
   status_label?: string | null;
@@ -550,7 +553,7 @@ function ended(id: string, code: number | undefined, fallback?: string, reason?:
   if (o.retry === 'now') {
     stopRetry(id);
     connect(id);
-  } else if (o.retry === 'later') later(id);
+  } else if (o.retry === 'later') later(id, code === Close.KICKED ? 60_000 : 1000);
 }
 
 /** Follows changes before the first read, including those arriving before a dial wins. */
@@ -590,11 +593,14 @@ function follow(id: string, r: Remote) {
   };
 }
 
-function later(id: string) {
-  const r = retry.get(id) ?? { delay: 1000 };
+function later(id: string, initialMs = 1000) {
+  const existing = retry.get(id);
+  const r = existing ?? { delay: initialMs };
+  if (r.delay < initialMs) r.delay = initialMs;
   if (r.timer) clearTimeout(r.timer);
   r.timer = setTimeout(() => connect(id), r.delay);
-  r.delay = Math.min(r.delay * 2, 30_000);
+  const ceiling = Math.max(30_000, initialMs * 5);
+  r.delay = Math.min(r.delay * 2, ceiling);
   retry.set(id, r);
 }
 

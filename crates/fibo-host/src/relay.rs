@@ -34,6 +34,9 @@ use live::Live;
 
 /// Phones one machine serves at once.
 const MAX_SESSIONS: usize = 64;
+/// Unauthenticated handshakes allowed in flight at once, separate from open sessions so
+/// `Wopen` floods cannot starve authenticated devices.
+const MAX_PENDING_HANDSHAKES: usize = 16;
 /// Silence from the relay after which the socket counts as dead; it pings every 25 s.
 const SILENCE: Duration = Duration::from_secs(75);
 const PING: Duration = Duration::from_secs(30);
@@ -61,9 +64,17 @@ pub fn run(a: &Args) -> io::Result<()> {
                     host
                 )
             } else {
-                t!(
-                    "已加上「{host}」：经中继连过去，不用 ssh。打开 Fibo 窗口就能在侧栏看到它",
-                    host
+                format!(
+                    "{}\n{}",
+                    t!(
+                        "已加上「{host}」：经中继连过去，不用 ssh。打开 Fibo 窗口就能在侧栏看到它",
+                        host
+                    ),
+                    // join writes only the relay (docs/multi-machine/routes.md).
+                    t!(
+                        "这台经中继连到「{host}」。如果这台也能 ssh 到「{host}」，在设置 › 手机与远程 › 其他电脑里把它的路线改成「自动」，会走更快的那条",
+                        host
+                    )
                 )
             }
         );
@@ -224,6 +235,14 @@ pub fn run(a: &Args) -> io::Result<()> {
         println!(
             "{}",
             t!("链接要在 10 分钟内用上；它就是这台电脑的钥匙，不要发给别人。随时可以 fibo remote revoke {id} 取消", id = device.id)
+        );
+        // Pairing is one way on purpose (docs/decisions/2026-11-27-computers-over-relay.md).
+        println!(
+            "{}",
+            t!(
+                "这只让「{name}」看、操作这台电脑。要让这台也看「{name}」：在「{name}」上运行同样的命令，再在这台上 join",
+                name
+            )
         );
         return Ok(());
     }

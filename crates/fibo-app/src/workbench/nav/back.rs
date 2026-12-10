@@ -7,7 +7,7 @@ impl Workbench {
     /// Where the user is now, to come back to.
     fn spot(&self, cx: &gpui::App) -> Spot {
         let peek = self.peek.as_ref().and_then(|peek| {
-            let route = self.machine_host(peek.remote.as_ref()?.machine)?;
+            let route = peek.remote.as_ref()?.machine.clone();
             Some((route, peek.terminal.clone()))
         });
         Spot {

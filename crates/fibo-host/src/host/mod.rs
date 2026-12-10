@@ -27,6 +27,7 @@ mod client;
 mod events;
 mod exit_log;
 mod found_shells;
+mod headless_fit;
 mod http_ask;
 mod input;
 mod launch_probe;
@@ -63,6 +64,8 @@ struct Host {
     store: Store,
     workspace: Workspace,
     terminals: HashMap<String, LiveTerminal>,
+    /// Per-terminal capability tokens authenticating `Request::Hook` when PID ancestry is gone.
+    terminal_tokens: HashMap<String, String>,
     /// Terminals whose tab or pane was closed, let go of once they have ended.
     closed: HashMap<String, Arc<Closing>>,
     instance: String,
@@ -79,6 +82,7 @@ struct Host {
     event_subscribers: HashMap<u64, events::EventSubscriber>,
     events: events::Tracker,
     exits: Option<fibo_platform::exit_watch::ExitWatch>,
+    terminal_pids: HashMap<u32, (String, LiveTerminal)>,
     agent_pids: HashMap<u32, String>,
     /// Agent processes no evidence has tied to a conversation yet: their terminal and CLI.
     unbound_pids: HashMap<u32, (String, Agent)>,
@@ -701,7 +705,9 @@ impl Host {
             }
             unplaced
         });
+        let refit = headless_fit::changed(&self.workspace, &next);
         self.workspace = next;
+        headless_fit::fit_all(self, &refit);
         let reporting = !self.report_back.is_empty();
         if hooked || !self.event_subscribers.is_empty() || reporting {
             let after = self.snapshot();

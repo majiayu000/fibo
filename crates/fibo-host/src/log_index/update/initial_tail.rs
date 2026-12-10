@@ -17,8 +17,13 @@ impl Index {
             .records
             .iter()
             .any(|r| matches!(r.kind.as_str(), "assistant" | "tool_result"));
-        let mut need_turn = parser.card.turn == Turn::Unknown && mid_turn;
-        let mut need_ask = (mid_turn || parser.card.turn != Turn::Unknown)
+        // The prefix found a prompt but the tail says nothing of a turn: a new Claude
+        // writes over 128 KiB of request blobs within a second of its first prompt, so a
+        // first read then has the prompt only in the prefix. Left Unknown with a prompt,
+        // the card reads 等你验收 until a later record moves it (v0.1.6 `st.new`).
+        let prompted = !parser.card.asks.is_empty();
+        let mut need_turn = parser.card.turn == Turn::Unknown && (mid_turn || prompted);
+        let mut need_ask = (mid_turn || prompted || parser.card.turn != Turn::Unknown)
             && parser
                 .card
                 .asks

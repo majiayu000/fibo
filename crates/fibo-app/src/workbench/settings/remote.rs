@@ -361,6 +361,17 @@ impl SettingsView {
             )
             .into_any_element(),
         );
+        // Pairing over the relay is one way, and join writes only the relay
+        // (docs/decisions/2026-11-27-computers-over-relay.md, docs/multi-machine/routes.md).
+        rows.push(
+            self.row(
+                false,
+                t!("经中继配对的电脑"),
+                t!("在那台上运行 fibo remote pair --computer，再在这台上 join：只是这台能看那台。要那台也看这台，反过来再做一次。两台也能互相 ssh 时，把路线改成「自动」走更快的那条"),
+                div(),
+            )
+            .into_any_element(),
+        );
         rows
     }
     /// 路线 of a machine paired through the relay (docs/multi-machine/routes.md): both ways,

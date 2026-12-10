@@ -237,6 +237,61 @@ impl Layout {
         }
         best.map(|(id, ..)| id.to_owned())
     }
+    /// The whole tab's size in cells from its panes' sizes: side by side the widths add
+    /// up, stacked the heights do. None when a pane's size is unknown.
+    pub fn measure(&self, size: &impl Fn(&str) -> Option<(u16, u16)>) -> Option<(u16, u16)> {
+        match self {
+            Self::Leaf(id) => size(id),
+            Self::Split {
+                axis,
+                first,
+                second,
+                ..
+            } => {
+                let (a, b) = (first.measure(size)?, second.measure(size)?);
+                Some(match axis {
+                    Axis::Right => (a.0.saturating_add(b.0), a.1.max(b.1)),
+                    Axis::Down => (a.0.max(b.0), a.1.saturating_add(b.1)),
+                })
+            }
+        }
+    }
+    /// Each pane's size in cells when the tab is `cols` × `rows`, cut at each divider's
+    /// ratio the way `split_room` sizes the new half, so a split starts at its final size.
+    pub fn cells(&self, cols: u16, rows: u16) -> Vec<(String, u16, u16)> {
+        let mut out = Vec::new();
+        self.cells_into(cols, rows, &mut out);
+        out
+    }
+    fn cells_into(&self, cols: u16, rows: u16, out: &mut Vec<(String, u16, u16)>) {
+        match self {
+            Self::Leaf(id) => out.push((id.clone(), cols, rows)),
+            Self::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
+                let total = match axis {
+                    Axis::Right => cols,
+                    Axis::Down => rows,
+                };
+                let later =
+                    (u32::from(total) * u32::from(10000u16.saturating_sub(*ratio)) / 10000) as u16;
+                let earlier = total - later;
+                match axis {
+                    Axis::Right => {
+                        first.cells_into(earlier, rows, out);
+                        second.cells_into(later, rows, out);
+                    }
+                    Axis::Down => {
+                        first.cells_into(cols, earlier, out);
+                        second.cells_into(cols, later, out);
+                    }
+                }
+            }
+        }
+    }
     /// Each pane's share of the tab as left, top, right, bottom in 0..1.
     fn rects(&self, r: [f64; 4], out: &mut Vec<(String, [f64; 4])>) {
         match self {
@@ -289,6 +344,36 @@ mod tests {
             Layout::split_room(30, 10, Axis::Down, 5000).is_ok(),
             "narrow but tall enough"
         );
+    }
+    #[test]
+    fn a_closed_pane_gives_its_cells_back_to_the_rest() {
+        // The v0.1.6 side tab: a 100×30 pane split right twice, then down.
+        let mut tree = Layout::Leaf("a".into());
+        assert!(tree.split("a", "b".into(), Axis::Right));
+        assert!(tree.split("b", "c".into(), Axis::Right));
+        assert!(tree.split("c", "d".into(), Axis::Down));
+        let cells = tree.cells(100, 30);
+        let size = |id: &str| {
+            (cells.iter())
+                .find(|(c, ..)| c == id)
+                .map(|(_, cols, rows)| (*cols, *rows))
+        };
+        assert_eq!(size("a"), Some((50, 30)));
+        assert_eq!(size("b"), Some((25, 30)));
+        assert_eq!(size("c"), Some((25, 15)));
+        assert_eq!(size("d"), Some((25, 15)));
+        assert_eq!(tree.measure(&size), Some((100, 30)));
+        // Closing a and c: b and d share the whole tab again.
+        let rest = tree.without("a").unwrap().without("c").unwrap();
+        assert_eq!(
+            rest.cells(100, 30),
+            [("b".to_owned(), 50, 30), ("d".to_owned(), 50, 30)]
+        );
+        // Odd totals: the new half gets what `split_room` promised it.
+        let mut odd = Layout::Leaf("x".into());
+        assert!(odd.split("x", "y".into(), Axis::Down));
+        let (_, new_rows) = Layout::split_room(25, 15, Axis::Down, 5000).unwrap();
+        assert_eq!(odd.cells(25, 15)[1], ("y".to_owned(), 25, new_rows));
     }
     #[test]
     fn neighbour_follows_geometry_not_layout_order() {

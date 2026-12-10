@@ -12,12 +12,19 @@ impl Workbench {
         r: &MachineRow,
         cx: &Context<Self>,
     ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
-        let (index, terminal) = (r.index, r.target().to_owned());
+        let host = self.machine_host(r.index);
+        let terminal = r.target().to_owned();
         cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+            let Some(host) = host.clone() else {
+                return;
+            };
+            let Some(index) = this.machine_index(&host) else {
+                return;
+            };
             if this.remote_menu_entries(index, &terminal, cx).is_empty() {
                 return;
             }
-            this.layout.remote_menu = Some((index, terminal.clone(), event.position));
+            this.layout.remote_menu = Some((host, terminal.clone(), event.position));
             cx.stop_propagation();
             cx.notify();
         })
@@ -71,12 +78,13 @@ impl Workbench {
     }
     pub(in crate::workbench) fn remote_menu_view(
         &self,
-        index: usize,
+        host: &str,
         terminal: &str,
         position: gpui::Point<gpui::Pixels>,
         cx: &Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let opened = (index, terminal.to_owned(), position);
+        let index = self.machine_index(host)?;
+        let opened = (host.to_owned(), terminal.to_owned(), position);
         let entries: Vec<_> = (self.remote_menu_entries(index, terminal, cx).into_iter())
             .map(|(name, action)| {
                 let opened = opened.clone();
@@ -93,7 +101,9 @@ impl Workbench {
                         return;
                     }
                     this.layout.remote_menu = None;
-                    this.remote_action(index, &opened.1, &action, window, cx);
+                    if let Some(index) = this.machine_index(&opened.0) {
+                        this.remote_action(index, &opened.1, &action, window, cx);
+                    }
                     cx.notify();
                 }))
                 .into_any_element()

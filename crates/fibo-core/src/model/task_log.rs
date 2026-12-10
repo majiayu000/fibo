@@ -135,6 +135,15 @@ impl Workspace {
             });
         Ok(())
     }
+    pub(super) fn push_task(&mut self, task: Task) -> Result<(), String> {
+        self.check_task(&task)?;
+        if self.tasks.iter().any(|s| s.id == task.id) {
+            return Err(t!("待办 ID 已存在").into());
+        }
+        self.stamp_task_created(&task.id);
+        self.tasks.push(task);
+        Ok(())
+    }
     /// Adds a todo noted in a conversation, which is remembered as where it came from.
     pub(super) fn add_task_from(
         &mut self,
@@ -148,7 +157,7 @@ impl Workspace {
             return Err(t!("会话不存在").into());
         }
         let id = task.id.clone();
-        self.edit(Edit::AddTask(task))?;
+        self.push_task(task)?;
         self.task_logs.entry(id).or_default().source = session;
         Ok(())
     }

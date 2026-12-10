@@ -148,6 +148,7 @@ impl<'a> Steps<'a> {
             at.permission = Some((p, log_permission));
             at.permission_full = permission_full;
         }
+        host.publish_status()?;
         Ok(Reply::Modes(ModeReply::Now {
             model: model.unwrap_or_default(),
             permission: permission.unwrap_or_default(),
@@ -206,4 +207,113 @@ fn descendants(shell: u32) -> io::Result<Vec<String>> {
         at += 1;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::sync_channel;
+
+    #[test]
+    fn recording_a_mode_change_publishes_status_to_subscribers() {
+        let root = std::env::temp_dir().join(format!(
+            "fibo-modes-publish-{}-{}",
+            std::process::id(),
+            fibo_core::content::now()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let (store, _) = Store::open(&root).unwrap();
+        let index = crate::log_index::Index::open(&root, vec![]).unwrap();
+        let (tx, rx) = sync_channel(4);
+        let (socket, _peer) = fibo_platform::local::Stream::pair().unwrap();
+        let mut subscribers = HashMap::new();
+        subscribers.insert(
+            1,
+            Subscriber {
+                tx,
+                socket,
+                lagged: Arc::new(AtomicBool::new(false)),
+            },
+        );
+        let mut w = Workspace::default();
+        w.terminals.push(fibo_core::model::Terminal {
+            id: "t".into(),
+            space: "s".into(),
+            argv: vec![],
+            cwd: "/tmp".into(),
+            pid: Some(1),
+            state: ProcessState::Running,
+            exit_code: None,
+            error: None,
+        });
+        let host = Host {
+            remote: None,
+            store,
+            workspace: w,
+            terminals: HashMap::new(),
+            terminal_tokens: HashMap::new(),
+            closed: Default::default(),
+            instance: "test".into(),
+            transcripts: Arc::new(Mutex::new(index.fork_current().unwrap())),
+            index,
+            recognition: RecognitionStatus::default(),
+            log_events: None,
+            new_roots: None,
+            recognition_subscribers: subscribers,
+            event_subscribers: HashMap::new(),
+            events: Default::default(),
+            exits: None,
+            terminal_pids: HashMap::new(),
+            agent_pids: HashMap::new(),
+            unbound_pids: HashMap::new(),
+            released_logs: Default::default(),
+            unrecorded_pids: HashMap::new(),
+            submits: HashMap::new(),
+            input_probes: Default::default(),
+            started_clis: HashMap::new(),
+            deadlines: None,
+            pending_terminal_exits: Default::default(),
+            pending_agent_exits: Default::default(),
+            myself: std::sync::Weak::new(),
+            http_asks: HashMap::new(),
+            screen_waits: HashMap::new(),
+            screen_answered: HashMap::new(),
+            title_busy: HashMap::new(),
+            screen_busy: HashMap::new(),
+            hooks: Default::default(),
+            report_back: Default::default(),
+            shell_watch: Default::default(),
+            reconciled: HashMap::new(),
+        };
+        let shared = Arc::new(Mutex::new(host));
+        let steps = Steps {
+            shared: &shared,
+            id: "t",
+            target: None,
+            agent: fibo_core::model::Agent::Claude,
+        };
+        steps
+            .record(Changed {
+                model: Some("opus".into()),
+                permission: Some("plan".into()),
+                permission_full: Some(false),
+                effort: None,
+            })
+            .unwrap();
+        let (kind, payload) = rx
+            .try_recv()
+            .expect("mode update must publish status immediately");
+        assert_eq!(kind, CONTROL);
+        let Reply::Recognition(pushed) = serde_json::from_slice::<Reply>(&payload).unwrap() else {
+            panic!("expected Reply::Recognition");
+        };
+        let modes = pushed.terminal_modes.get("t").expect("terminal mode entry");
+        assert_eq!(modes.model.as_ref().map(|(m, _)| m.as_str()), Some("opus"));
+        assert_eq!(
+            modes.permission.as_ref().map(|(p, _)| p.as_str()),
+            Some("plan")
+        );
+        drop(shared);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

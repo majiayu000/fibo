@@ -79,6 +79,7 @@ pub fn resendable(request: &Request) -> bool {
         | Request::Workspace
         | Request::RecognitionStatus
         | Request::Quotas
+        | Request::Plugins
         | Request::ReloadPlugins => true,
         _ => false,
     }

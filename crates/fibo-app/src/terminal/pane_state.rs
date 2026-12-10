@@ -61,6 +61,10 @@ pub(super) struct Links {
     /// The path word under the pointer, and where it points when that exists on disk.
     pub(super) hover_word: Option<screen::Link>,
     pub(super) hover_path: Option<super::Hovered>,
+    /// Precomputed `(click_hint, reveal_hint)` for `hover_path` computed off the UI thread.
+    pub(super) hover_hints: Option<(String, String)>,
+    /// Cancellable background check for the hovered path word.
+    pub(super) hover_check: Option<gpui::Task<()>>,
     /// The modifiers last seen, so links are underlined only while ⌘ is held, and where
     /// the pointer is, for the note saying what a click would do.
     pub(super) modifiers: gpui::Modifiers,

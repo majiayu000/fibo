@@ -13,7 +13,10 @@ use fibo_core::{content::short, model::Agent};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, OnceLock, RwLock,
+};
 
 /// One CLI's rules, tried in order; the first that matches decides.
 #[derive(Debug, Deserialize)]
@@ -167,7 +170,7 @@ impl Rules {
         }
         Ok(rules)
     }
-    /// "claude 内置 2026.11.26.1", or the override file it came from.
+    /// "claude 内置 2026.12.10.1", or the override file it came from.
     pub fn origin(&self) -> String {
         match &self.source {
             Source::Bundled => t!("{id} 内置 {version}", id = self.id, version = self.version),
@@ -181,8 +184,8 @@ impl Rules {
     }
 }
 
-/// The rules compiled into this binary for `agent`.
-pub fn bundled(agent: Agent) -> &'static Rules {
+/// The rules compiled into this binary (or active plugin declaration) for `agent`.
+pub fn bundled(agent: Agent) -> Arc<Rules> {
     loaded(agent, &BUNDLED, of_adapter)
 }
 /// A plugin's rules can be wrong; they fall back like a broken override, never panic.
@@ -194,17 +197,17 @@ fn of_adapter(agent: Agent) -> Rules {
     })
 }
 /// The rules a CLI without its own file is read with, as every CLI was before rules files.
-pub fn default_rules() -> &'static Rules {
-    static DEFAULT: OnceLock<Rules> = OnceLock::new();
-    DEFAULT.get_or_init(|| compile(crate::agents::DEFAULT_SCREEN_RULES))
+pub fn default_rules() -> Arc<Rules> {
+    static DEFAULT: OnceLock<Arc<Rules>> = OnceLock::new();
+    Arc::clone(DEFAULT.get_or_init(|| Arc::new(compile(crate::agents::DEFAULT_SCREEN_RULES))))
 }
 fn compile(text: &str) -> Rules {
     Rules::parse(text, Source::Bundled).expect("bundled screen rules are valid")
 }
 /// The rules the daemon reads `agent`'s screens with: the user's override when it reads
-/// and validates, otherwise the bundled ones. Read once per process; a bad file is
-/// reported once and never fatal.
-pub fn rules(agent: Agent) -> &'static Rules {
+/// and validates, otherwise the bundled ones. Cached per agent-registry generation so
+/// `ReloadPlugins` drops stale compiled rules instead of keeping them forever.
+pub fn rules(agent: Agent) -> Arc<Rules> {
     loaded(agent, &ACTIVE, |agent| {
         active(agent, fibo_core::agent::config_dir().as_deref())
     })
@@ -240,21 +243,51 @@ pub fn load_override(agent: Agent, dir: &Path) -> Option<Result<Rules, String>> 
             .map_err(|e| format!("{}: {e}", path.display())),
     )
 }
-type Cache = OnceLock<Mutex<HashMap<Agent, &'static Rules>>>;
-static BUNDLED: Cache = OnceLock::new();
-static ACTIVE: Cache = OnceLock::new();
-/// Compiled once per CLI and kept for the process, like the agent registry.
+type GenerationCache = OnceLock<RwLock<(u64, u64, HashMap<Agent, Arc<Rules>>)>>;
+static BUNDLED: GenerationCache = OnceLock::new();
+static ACTIVE: GenerationCache = OnceLock::new();
+static CACHE_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Forces compiled screen rules to reload on the next lookup (e.g. after editing overrides).
+pub fn invalidate_cache() {
+    CACHE_EPOCH.fetch_add(1, Ordering::SeqCst);
+}
+
+fn cache_key() -> (u64, u64) {
+    (
+        fibo_core::agent::generation(),
+        CACHE_EPOCH.load(Ordering::SeqCst),
+    )
+}
+
+/// Compiled per CLI per plugin generation; reloads drop old `Arc<Rules>` cleanly.
 fn loaded(
     agent: Agent,
-    cache: &'static Cache,
+    cache: &'static GenerationCache,
     load: impl FnOnce(Agent) -> Rules,
-) -> &'static Rules {
-    let mut map = cache
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    map.entry(agent)
-        .or_insert_with(|| Box::leak(Box::new(load(agent))))
+) -> Arc<Rules> {
+    let lock = cache.get_or_init(|| RwLock::new((0, 0, HashMap::new())));
+    let (agent_gen, epoch) = cache_key();
+    {
+        let guard = lock.read().unwrap_or_else(|e| e.into_inner());
+        if guard.0 == agent_gen && guard.1 == epoch {
+            if let Some(rules) = guard.2.get(&agent) {
+                return Arc::clone(rules);
+            }
+        }
+    }
+    let mut guard = lock.write().unwrap_or_else(|e| e.into_inner());
+    if guard.0 != agent_gen || guard.1 != epoch {
+        guard.0 = agent_gen;
+        guard.1 = epoch;
+        guard.2.clear();
+    }
+    Arc::clone(
+        guard
+            .2
+            .entry(agent)
+            .or_insert_with(|| Arc::new(load(agent))),
+    )
 }
 
 /// Why one rule did not take the screen.
@@ -308,7 +341,7 @@ pub struct Hit {
 }
 #[derive(Clone, Debug)]
 pub struct Explained {
-    pub rules: &'static Rules,
+    pub rules: Arc<Rules>,
     /// The rule that matched, or why each rule did not, in rule order.
     pub found: Result<Hit, Vec<Miss>>,
 }
@@ -320,7 +353,7 @@ pub struct AlwaysOption {
 }
 impl PartialEq for Explained {
     fn eq(&self, other: &Self) -> bool {
-        std::ptr::eq(self.rules, other.rules) && self.found == other.found
+        Arc::ptr_eq(&self.rules, &other.rules) && self.found == other.found
     }
 }
 impl Eq for Explained {}
@@ -405,9 +438,8 @@ impl Explained {
     pub fn always_key(&self) -> Option<String> {
         self.always_option().map(|o| o.key)
     }
-    pub fn rule(&self) -> Option<&'static Rule> {
-        let rules = self.rules;
-        self.found.as_ref().ok().map(|h| &rules.rules[h.rule])
+    pub fn rule(&self) -> Option<&Rule> {
+        self.found.as_ref().ok().map(|h| &self.rules.rules[h.rule])
     }
     pub fn state(&self) -> &'static str {
         if self.waiting() {
@@ -496,7 +528,7 @@ impl Explained {
 }
 /// Reads the bottom of a quiet screen with `rules`, as whole lines: a narrow pane's wrapped
 /// question, options and footer are joined back first (`screen_lines`).
-pub fn explain(rules: &'static Rules, tail: &str) -> Explained {
+pub fn explain(rules: Arc<Rules>, tail: &str) -> Explained {
     let joined = crate::screen_lines::logical(tail);
     let lines: Vec<&str> = joined.iter().map(String::as_str).collect();
     let lines = &lines[lines.len().saturating_sub(rules.bottom_lines)..];
@@ -520,7 +552,7 @@ pub fn explain(rules: &'static Rules, tail: &str) -> Explained {
     }
 }
 /// A numbered menu entry: whether a cursor marks it, its number, its text.
-fn option(line: &str) -> Option<(bool, u32, &str)> {
+pub(crate) fn option(line: &str) -> Option<(bool, u32, &str)> {
     let rest = line.trim_start_matches(['❯', '›', '>', '▶', ' ']);
     let cursor = rest.len() != line.len();
     let (n, text) = rest.split_once(". ")?;
@@ -642,21 +674,21 @@ mod tests {
         // A valid override that also refuses screens showing a transcript viewer.
         let text = crate::agents::DEFAULT_SCREEN_RULES
             .replace("\"id\": \"claude\"", &format!("\"id\": \"{stem}\""))
-            .replace("\"version\": \"2026.11.26.1\"", "\"version\": \"test.1\"")
+            .replace("\"version\": \"2026.12.10.1\"", "\"version\": \"test.1\"")
             .replace(
                 "\"ask\": \"anchor\"",
                 "\"ask\": \"anchor\", \"not\": [{ \"contains\": [\"Showing detailed transcript\"] }]",
             );
         std::fs::write(&file, text).unwrap();
-        let rules: &'static Rules = Box::leak(Box::new(active(agent, Some(&dir))));
+        let rules = Arc::new(active(agent, Some(&dir)));
         assert_eq!(rules.version, "test.1");
         assert_eq!(rules.source, Source::Override(file.clone()));
         let approval = "Do you want to proceed?\n❯ 1. Yes\n  2. No\n";
-        assert!(explain(rules, approval).waiting());
+        assert!(explain(Arc::clone(&rules), approval).waiting());
         let viewer = format!("{approval}showing detailed transcript · ctrl+o to toggle\n");
-        let e = explain(rules, &viewer);
+        let e = explain(Arc::clone(&rules), &viewer);
         assert!(!e.waiting());
-        assert!(matches!(&e.found, Err(m) if matches!(m[0], Miss::Excluded(_))));
+        assert!(matches!(&e.found, Err(m) if matches!(m[1], Miss::Excluded(_))));
         assert!(e.fallback().contains("排除行"), "{}", e.fallback());
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -664,7 +696,7 @@ mod tests {
     fn a_match_names_its_rule_and_lines_and_a_miss_says_why() {
         let rules = default_rules();
         let e = explain(
-            rules,
+            Arc::clone(&rules),
             "⏺ Bash(ls)\n│ Do you want to proceed? │\n│ ❯ 1. Yes │\n│   2. No │\n",
         );
         assert_eq!(e.rule().map(|r| r.id.as_str()), Some("approval"));
@@ -674,15 +706,15 @@ mod tests {
         );
         assert_eq!(
             e.detail(),
-            "规则：approval 审批（claude 内置 2026.11.26.1）\n看到：Do you want to proceed? / ❯ 1. Yes / 2. No"
+            "规则：approval 审批（claude 内置 2026.12.10.1）\n看到：Do you want to proceed? / ❯ 1. Yes / 2. No"
         );
-        let idle = explain(rules, "$ ls\nsrc\n$ ");
+        let idle = explain(Arc::clone(&rules), "$ ls\nsrc\n$ ");
         assert_eq!(
             idle.fallback(),
-            "没认出提问框（底部没有审批或选择题或计划的提示；规则 claude 内置 2026.11.26.1）"
+            "没认出提问框（底部没有计划或审批或选择题的提示；规则 claude 内置 2026.12.10.1）"
         );
         let answered = explain(
-            rules,
+            Arc::clone(&rules),
             "Do you want to proceed?\n❯ 1. Yes\n  2. No\n⏺ Bash(ls)\n  ⎿ a\n  ⎿ b\n  ⎿ c\n  ⎿ d\n",
         );
         assert!(
@@ -691,7 +723,7 @@ mod tests {
             answered.fallback()
         );
         assert_eq!(
-            answered.to_json()["misses"][0]["reason"],
+            answered.to_json()["misses"][1]["reason"],
             "output_after_menu"
         );
     }
@@ -730,5 +762,15 @@ mod tests {
         );
         assert!(auto.approval().is_some());
         assert_eq!(auto.always_key(), None);
+    }
+
+    #[test]
+    fn invalidate_cache_replaces_cached_rules_without_leaking() {
+        let before = bundled(Agent::Claude);
+        let same = bundled(Agent::Claude);
+        assert!(Arc::ptr_eq(&before, &same));
+        invalidate_cache();
+        let after = bundled(Agent::Claude);
+        assert!(!Arc::ptr_eq(&before, &after));
     }
 }

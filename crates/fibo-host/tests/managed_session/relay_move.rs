@@ -136,10 +136,12 @@ fn a_handshake_without_hello_does_not_retire_the_only_known_relay() {
         "D32 before: stored=[A] moving=A left=1 initial_connected_at={first} moving_since={since}"
     );
 
-    let half = Phone::connect(&old);
+    let mut half = Phone::connect(&old);
+    // Proves Noise transport key ownership without sending hello or any application data.
+    half.prove();
     assert_eq!(
         half.received, 0,
-        "exchange only Noise frames and no application data"
+        "exchange only Noise transport proof and no application data"
     );
     let premature = until(&h, "Noise handshake visible", &|s| {
         s.live.online.iter().any(|phone| phone.device == old.device)
@@ -503,7 +505,9 @@ fn startup_migration_retries_after_paired_devices_are_readable() {
     fs::write(devices, paired).unwrap();
     // Keeping a real phone connected on A changes the active worker's status. This is
     // the same process and generation that reported while the device table was unreadable.
-    let _phone = Phone::connect(&old);
+    let mut phone = Phone::connect(&old);
+    phone.prove();
+    let _phone = phone;
     until(
         &h,
         "a later worker report completes the startup move",

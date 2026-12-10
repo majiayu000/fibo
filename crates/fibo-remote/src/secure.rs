@@ -18,6 +18,7 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use sha2::{Digest, Sha256};
 use std::io;
+use std::sync::Arc;
 
 pub const PATTERN: &str = "Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s";
 const PROLOGUE: &[u8] = b"keepline remote 1";
@@ -127,11 +128,32 @@ impl Handshake {
             .map_err(noise)?;
         Ok(Channel(self.0.into_transport_mode().map_err(noise)?))
     }
+
+    /// Takes the machine's answer and splits the session into independent send/receive halves.
+    pub fn finish_split(mut self, answer: &[u8]) -> io::Result<(SendHalf, RecvHalf)> {
+        self.0
+            .read_message(answer, &mut [0; MAX_NOISE])
+            .map_err(noise)?;
+        let state = Arc::new(self.0.into_stateless_transport_mode().map_err(noise)?);
+        Ok((
+            SendHalf {
+                state: Arc::clone(&state),
+                nonce: 0,
+            },
+            RecvHalf { state, nonce: 0 },
+        ))
+    }
 }
 
 /// The machine's side: answers a phone's first message, failing unless it held `key`.
 pub fn respond(key: &Code, first: &[u8]) -> io::Result<(Channel, Vec<u8>)> {
     respond_with(key, first, None)
+}
+
+/// The machine's side: answers a phone's first message and returns independent send/receive
+/// halves so outbound sealing never contends with inbound decryption.
+pub fn respond_split(key: &Code, first: &[u8]) -> io::Result<(SendHalf, RecvHalf, Vec<u8>)> {
+    respond_split_with(key, first, None)
 }
 
 /// [`respond`] with a chosen ephemeral key: only for the test vectors.
@@ -149,6 +171,28 @@ pub fn respond_with(
     Ok((Channel(hs.into_transport_mode().map_err(noise)?), answer))
 }
 
+#[doc(hidden)]
+pub fn respond_split_with(
+    key: &Code,
+    first: &[u8],
+    ephemeral: Option<&[u8; 32]>,
+) -> io::Result<(SendHalf, RecvHalf, Vec<u8>)> {
+    let mut hs = key.handshake(false, ephemeral)?;
+    hs.read_message(first, &mut [0; MAX_NOISE]).map_err(noise)?;
+    let mut answer = vec![0; MAX_NOISE];
+    let n = hs.write_message(&[], &mut answer).map_err(noise)?;
+    answer.truncate(n);
+    let state = Arc::new(hs.into_stateless_transport_mode().map_err(noise)?);
+    Ok((
+        SendHalf {
+            state: Arc::clone(&state),
+            nonce: 0,
+        },
+        RecvHalf { state, nonce: 0 },
+        answer,
+    ))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Message {
     Data(Vec<u8>),
@@ -156,6 +200,36 @@ pub enum Message {
 }
 
 pub struct Channel(snow::TransportState);
+
+/// Independent outbound half of a Noise transport session (`StatelessTransportState`).
+pub struct SendHalf {
+    state: Arc<snow::StatelessTransportState>,
+    nonce: u64,
+}
+
+/// Independent inbound half of a Noise transport session (`StatelessTransportState`).
+pub struct RecvHalf {
+    state: Arc<snow::StatelessTransportState>,
+    nonce: u64,
+}
+
+fn frame_plain(kind: u8, payload: &[u8]) -> Vec<u8> {
+    let mut plain = Vec::with_capacity(1 + payload.len());
+    plain.push(kind);
+    plain.extend_from_slice(payload);
+    plain
+}
+
+fn parse_plain(plain: &[u8]) -> io::Result<Message> {
+    match plain.split_first() {
+        Some((&DATA, rest)) => Ok(Message::Data(rest.to_vec())),
+        Some((&ACK, rest)) => rest
+            .try_into()
+            .map(|b| Message::Ack(u32::from_be_bytes(b)))
+            .map_err(|_| io::Error::other("bad ack")),
+        _ => Err(io::Error::other("unknown message kind")),
+    }
+}
 
 impl Channel {
     pub fn data(&mut self, bytes: &[u8]) -> io::Result<Vec<u8>> {
@@ -166,9 +240,7 @@ impl Channel {
         self.seal(ACK, &n.to_be_bytes())
     }
     fn seal(&mut self, kind: u8, payload: &[u8]) -> io::Result<Vec<u8>> {
-        let mut plain = Vec::with_capacity(1 + payload.len());
-        plain.push(kind);
-        plain.extend_from_slice(payload);
+        let plain = frame_plain(kind, payload);
         let mut out = vec![0; plain.len() + 16];
         let n = self.0.write_message(&plain, &mut out).map_err(noise)?;
         out.truncate(n);
@@ -179,14 +251,48 @@ impl Channel {
         let mut plain = vec![0; message.len()];
         let n = self.0.read_message(message, &mut plain).map_err(noise)?;
         plain.truncate(n);
-        match plain.split_first() {
-            Some((&DATA, rest)) => Ok(Message::Data(rest.to_vec())),
-            Some((&ACK, rest)) => rest
-                .try_into()
-                .map(|b| Message::Ack(u32::from_be_bytes(b)))
-                .map_err(|_| io::Error::other("bad ack")),
-            _ => Err(io::Error::other("unknown message kind")),
+        parse_plain(&plain)
+    }
+}
+
+impl SendHalf {
+    pub fn data(&mut self, bytes: &[u8]) -> io::Result<Vec<u8>> {
+        assert!(bytes.len() <= CHUNK, "DATA payload over CHUNK");
+        self.seal(DATA, bytes)
+    }
+    pub fn ack(&mut self, n: u32) -> io::Result<Vec<u8>> {
+        self.seal(ACK, &n.to_be_bytes())
+    }
+    fn seal(&mut self, kind: u8, payload: &[u8]) -> io::Result<Vec<u8>> {
+        if self.nonce == u64::MAX {
+            return Err(noise("send nonce exhausted"));
         }
+        let plain = frame_plain(kind, payload);
+        let mut out = vec![0; plain.len() + 16];
+        let n = self
+            .state
+            .write_message(self.nonce, &plain, &mut out)
+            .map_err(noise)?;
+        self.nonce += 1;
+        out.truncate(n);
+        Ok(out)
+    }
+}
+
+impl RecvHalf {
+    /// Fails on anything tampered with, replayed, reordered or of an unknown kind.
+    pub fn open(&mut self, message: &[u8]) -> io::Result<Message> {
+        if self.nonce == u64::MAX {
+            return Err(noise("recv nonce exhausted"));
+        }
+        let mut plain = vec![0; message.len()];
+        let n = self
+            .state
+            .read_message(self.nonce, message, &mut plain)
+            .map_err(noise)?;
+        self.nonce += 1;
+        plain.truncate(n);
+        parse_plain(&plain)
     }
 }
 
@@ -252,5 +358,43 @@ mod tests {
         assert_ne!(code.psk().to_vec(), URL_SAFE_NO_PAD.decode(&token).unwrap());
         assert!(crate::wire::client_path(&format!("/c/{token}/keepline")).is_some());
         assert_eq!(format!("{code:?}"), "Code(..)");
+    }
+
+    #[test]
+    fn split_halves_encrypt_and_decrypt_independently_and_reject_replay() {
+        let code = Code::generate().unwrap();
+        let (hs, first) = initiate(&code).unwrap();
+        let (mut m_send, mut m_recv, answer) = respond_split(&code, &first).unwrap();
+        let (mut p_send, mut p_recv) = hs.finish_split(&answer).unwrap();
+
+        let t1 = std::thread::spawn(move || {
+            let mut frames = Vec::new();
+            for i in 0u32..32 {
+                frames.push(m_send.data(&i.to_be_bytes()).unwrap());
+            }
+            frames
+        });
+        let t2 = std::thread::spawn(move || {
+            let mut acks = Vec::new();
+            for i in 0u32..32 {
+                acks.push(p_send.ack(i).unwrap());
+            }
+            acks
+        });
+        let frames = t1.join().unwrap();
+        let acks = t2.join().unwrap();
+
+        for (i, frame) in frames.iter().enumerate() {
+            assert_eq!(
+                p_recv.open(frame).unwrap(),
+                Message::Data((i as u32).to_be_bytes().to_vec())
+            );
+        }
+        // Replaying any previously opened frame fails because the nonce moved on.
+        assert!(p_recv.open(&frames[0]).is_err());
+        for (i, ack) in acks.iter().enumerate() {
+            assert_eq!(m_recv.open(ack).unwrap(), Message::Ack(i as u32));
+        }
+        assert!(m_recv.open(&acks[0]).is_err());
     }
 }

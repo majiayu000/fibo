@@ -1,12 +1,12 @@
 use super::bridge::{Bridge, Serve};
 use super::live::Live;
-use super::{HANDSHAKE_LIMIT, MAX_SESSIONS, PING, RECHECK, SILENCE};
+use super::{HANDSHAKE_LIMIT, MAX_PENDING_HANDSHAKES, MAX_SESSIONS, PING, RECHECK, SILENCE};
 use crate::remote::Access;
 use fibo_core::protocol::RemoteState;
 use fibo_host::devices::{self, Device, Kind, Role};
 use fibo_remote::{
     close,
-    secure::{self, Code},
+    secure::{self, Code, RecvHalf, SendHalf},
     wire::{self, bin, Frame},
 };
 use futures_util::{SinkExt, StreamExt};
@@ -210,21 +210,31 @@ async fn connect(
     eprintln!("fibo remote: 已连上中继 {base:?}");
     live.state(RemoteState::Connected, String::new());
 
-    // Unbounded: sessions seal under their channel's lock and enqueue before letting go, so
-    // their order holds; a bounded queue made them wait there while this loop, the only one
-    // draining it, waited on the same lock to open an ACK. Each session's own window
-    // (`secure::WINDOW` unacknowledged) is what bounds it.
-    let (out, mut outbox) = mpsc::unbounded_channel::<Message>();
+    // Split control and data lanes: control frames (Wopened, Wclose, Routes, handshake answers,
+    // Pings) preempt queued bridge DATA chunks, and every sink.send is bounded by SILENCE so a
+    // half-open TCP socket cannot hang the writer forever. Each session's own window
+    // (`secure::WINDOW` unacknowledged) bounds its data lane.
+    let (ctrl_tx, mut ctrl_rx) = mpsc::unbounded_channel::<Message>();
+    let (data_tx, mut data_rx) = mpsc::unbounded_channel::<Message>();
     let mut writer = tokio::spawn(async move {
         let mut tick = tokio::time::interval(PING);
         tick.tick().await;
         loop {
-            tokio::select! {
-                m = outbox.recv() => match m {
-                    Some(m) => if sink.send(m).await.is_err() { break },
+            let next = tokio::select! {
+                biased;
+                m = ctrl_rx.recv() => match m {
+                    Some(m) => m,
                     None => break,
                 },
-                _ = tick.tick() => if sink.send(Message::Ping(Default::default())).await.is_err() { break },
+                _ = tick.tick() => Message::Ping(Default::default()),
+                m = data_rx.recv() => match m {
+                    Some(m) => m,
+                    None => break,
+                },
+            };
+            match tokio::time::timeout(SILENCE, sink.send(next)).await {
+                Ok(Ok(())) => (),
+                _ => break,
             }
         }
     });
@@ -247,16 +257,24 @@ async fn connect(
                     if routes != sent {
                         sent = routes;
                         let (routes, revoked) = sent.clone();
-                        let _ = out.send(Message::text(Frame::Routes { routes, revoked }.to_text()));
+                        let _ = ctrl_tx.send(Message::text(Frame::Routes { routes, revoked }.to_text()));
                     }
                 }
                 let gone: Vec<(String, Dropped)> = sessions
                     .iter()
                     .filter_map(|(id, s)| match s {
-                        Session::Open { device, role, since, first_message, .. } => {
-                            current.and_then(|devices| dropped(devices, device, *role, *since))
-                                .or_else(|| first_message.filter(|at| tokio::time::Instant::now() >= *at)
-                                    .map(|_| Dropped::Handshake))
+                        Session::Open { device, role, since, .. } => {
+                            current
+                                .and_then(|devices| dropped(devices, device, *role, *since))
+                                .map(|why| (id.clone(), why))
+                        }
+                        Session::AwaitingProof { device, since, deadline, .. } => {
+                            current
+                                .and_then(|devices| dropped(devices, &device.id, device.role, *since))
+                                .or_else(|| {
+                                    (tokio::time::Instant::now() >= *deadline)
+                                        .then_some(Dropped::Handshake)
+                                })
                                 .map(|why| (id.clone(), why))
                         }
                         Session::Pairing(_, at) => (at.elapsed() > HANDSHAKE_LIMIT)
@@ -266,7 +284,7 @@ async fn connect(
                 for (id, why) in gone {
                     // Tell the phone why before the session ends and says only "done".
                     let (code, reason) = why.close();
-                    close(&out, &id, code, reason).await;
+                    close(&ctrl_tx, &id, code, reason).await;
                     if let Some(Session::Open { device, .. }) = sessions.remove(&id) {
                         live.left(&id);
                         eprintln!("fibo remote: 设备 {device:?} {}", why.label());
@@ -309,23 +327,30 @@ async fn connect(
             let next = match sessions.remove(&id) {
                 Some(Session::Pairing(device, _)) => {
                     let Ok(current) = paired.load(socket) else {
-                        close(&out, &id, close::NORMAL, "pairing state unavailable").await;
+                        close(&ctrl_tx, &id, close::NORMAL, "pairing state unavailable").await;
                         continue;
                     };
                     let known = current
                         .iter()
                         .find(|d| d.id == device && !d.pairing_expired(devices::now()))
                         .cloned();
-                    // Disconnected from the computer: stays out for KICK_COOLDOWN_MS.
-                    if known.as_ref().is_some_and(|d| d.cooling(devices::now_ms())) {
-                        close(&out, &id, close::KICKED, "disconnected; try in 5 minutes").await;
-                        continue;
-                    }
+                    // Verify the Noise handshake before checking kick cooldown so an
+                    // unauthenticated caller cannot probe cooling status.
                     let answered = known.as_ref().and_then(|d| {
                         let key = d.key()?;
-                        secure::respond(&key, payload).ok().map(|r| (d, r))
+                        secure::respond_split(&key, payload).ok().map(|r| (d, r))
                     });
                     match answered {
+                        Some((d, _)) if d.cooling(devices::now_ms()) => {
+                            close(
+                                &ctrl_tx,
+                                &id,
+                                close::KICKED,
+                                "disconnected; try in 5 minutes",
+                            )
+                            .await;
+                            None
+                        }
                         // Only the record decides a native session, and only with full
                         // control: a computer turned down to less is refused, not served
                         // the phone protocol it never asked for.
@@ -335,93 +360,169 @@ async fn connect(
                                 &log,
                                 json!({ "event": "refused", "device": d.id, "why": "computer without full control" }),
                             );
-                            close(&out, &id, close::UNPAIRED, "computer needs full control").await;
+                            close(
+                                &ctrl_tx,
+                                &id,
+                                close::UNPAIRED,
+                                "computer needs full control",
+                            )
+                            .await;
                             None
                         }
-                        Some((d, (channel, answer))) => {
-                            let serve = match d.kind {
-                                Kind::Phone => Serve::Phone(Access {
-                                    role: d.role,
-                                    device: Some((d.id.clone(), d.name.clone())),
-                                    relay: Some(live.relay().to_owned()),
-                                    log: Some(log.clone()),
-                                    observer: Some(live.observer(&id)),
-                                }),
-                                Kind::Computer => Serve::Native,
-                            };
-                            let bridge = match Bridge::start(
-                                &id,
-                                channel,
-                                out.clone(),
-                                socket,
-                                proto,
-                                serve,
-                            ) {
-                                Ok(bridge) => bridge,
-                                Err(e) => {
-                                    eprintln!("fibo remote: 手机 {id:?} 无法启动会话：{e:?}");
-                                    close(&out, &id, close::NORMAL, "session unavailable").await;
-                                    continue;
-                                }
-                            };
-                            if out.send(to_phone(proto, &id, &answer)).is_err() {
+                        Some((d, (mut send, recv, answer))) => {
+                            if ctrl_tx.send(to_phone(proto, &id, &answer)).is_err() {
                                 break Ended::Lost(t!("写不进中继").into());
                             }
                             // A computer is told first where it has arrived, as `ssh` asks.
+                            // Defer Bridge/FD/thread creation until the peer proves channel-key
+                            // possession with its first encrypted transport frame.
+                            let mut initial_credit = 0;
                             if d.kind == Kind::Computer {
                                 let about = super::computer::about(socket);
-                                match bridge.say(&about) {
+                                match send.data(&about) {
                                     Ok(sealed) => {
-                                        let _ = out.send(to_phone(proto, &id, &sealed));
+                                        initial_credit = about.len() as u64;
+                                        let _ = ctrl_tx.send(to_phone(proto, &id, &sealed));
                                     }
                                     Err(e) => eprintln!("fibo remote: 电脑 {id:?}：{e:?}"),
                                 }
                             }
-                            eprintln!("fibo remote: 「{:?}」已连上（{}）", d.name, d.role.label());
-                            devices::log(
-                                &log,
-                                json!({ "event": "connected", "device": d.id, "name": d.name, "role": d.role, "kind": d.kind }),
-                            );
-                            live.joined(&id, &d.id);
-                            Some(Session::Open {
+                            Some(Session::AwaitingProof {
+                                send,
+                                recv,
+                                device: d.clone(),
                                 since: devices::now_ms(),
-                                first_message: Some(tokio::time::Instant::now() + HANDSHAKE_LIMIT),
-                                bridge,
-                                device: d.id.clone(),
-                                role: d.role,
+                                deadline: tokio::time::Instant::now() + HANDSHAKE_LIMIT,
+                                initial_credit,
                             })
                         }
                         None => {
                             eprintln!("fibo remote: 设备 {device:?} 没有配对或密钥不对，已拒绝");
                             devices::log(&log, json!({ "event": "refused", "device": device }));
-                            close(&out, &id, close::UNPAIRED, "not paired").await;
+                            close(&ctrl_tx, &id, close::UNPAIRED, "not paired").await;
                             None
                         }
                     }
                 }
+                Some(Session::AwaitingProof {
+                    send,
+                    mut recv,
+                    device,
+                    since,
+                    initial_credit,
+                    ..
+                }) => match recv.open(payload) {
+                    Err(e) => {
+                        eprintln!("fibo remote: 手机 {id:?} 断开：{e:?}");
+                        close(&ctrl_tx, &id, close::BAD_MESSAGE, "bad message").await;
+                        None
+                    }
+                    Ok(opened) => {
+                        let Ok(current) = paired.load(socket) else {
+                            close(&ctrl_tx, &id, close::NORMAL, "pairing state unavailable").await;
+                            continue;
+                        };
+                        if let Some(why) = dropped(current, &device.id, device.role, since) {
+                            let (code, reason) = why.close();
+                            close(&ctrl_tx, &id, code, reason).await;
+                            continue;
+                        }
+                        if current
+                            .iter()
+                            .find(|d| d.id == device.id)
+                            .is_some_and(|d| d.cooling(devices::now_ms()))
+                        {
+                            close(
+                                &ctrl_tx,
+                                &id,
+                                close::KICKED,
+                                "disconnected; try in 5 minutes",
+                            )
+                            .await;
+                            continue;
+                        }
+                        if open_count(&sessions) >= MAX_SESSIONS {
+                            close(&ctrl_tx, &id, close::NORMAL, "too many phones").await;
+                            continue;
+                        }
+                        let needs_confirm = current
+                            .iter()
+                            .find(|d| d.id == device.id)
+                            .is_some_and(|d| d.pairing_expires.is_some());
+                        if needs_confirm {
+                            if devices::confirm_pairing(socket, &device.id).is_err() {
+                                close(&ctrl_tx, &id, close::NORMAL, "pairing state unavailable")
+                                    .await;
+                                continue;
+                            }
+                            let _ = paired.load(socket);
+                        }
+                        let serve = match device.kind {
+                            Kind::Phone => Serve::Phone(Access {
+                                role: device.role,
+                                device: Some((device.id.clone(), device.name.clone())),
+                                relay: Some(live.relay().to_owned()),
+                                log: Some(log.clone()),
+                                observer: Some(live.observer(&id)),
+                            }),
+                            Kind::Computer => Serve::Native,
+                        };
+                        let bridge = match Bridge::start(
+                            &id,
+                            send,
+                            recv,
+                            initial_credit,
+                            data_tx.clone(),
+                            socket,
+                            proto,
+                            serve,
+                        ) {
+                            Ok(bridge) => bridge,
+                            Err(e) => {
+                                eprintln!("fibo remote: 手机 {id:?} 无法启动会话：{e:?}");
+                                close(&ctrl_tx, &id, close::NORMAL, "session unavailable").await;
+                                continue;
+                            }
+                        };
+                        if let Err(e) = bridge.deliver(opened) {
+                            eprintln!("fibo remote: 手机 {id:?} 断开：{e:?}");
+                            close(&ctrl_tx, &id, close::BAD_MESSAGE, "bad message").await;
+                            continue;
+                        }
+                        eprintln!(
+                            "fibo remote: 「{:?}」已连上（{}）",
+                            device.name,
+                            device.role.label()
+                        );
+                        devices::log(
+                            &log,
+                            json!({ "event": "connected", "device": device.id, "name": device.name, "role": device.role, "kind": device.kind }),
+                        );
+                        live.joined(&id, &device.id);
+                        Some(Session::Open {
+                            bridge,
+                            device: device.id,
+                            role: device.role,
+                            since,
+                        })
+                    }
+                },
                 Some(Session::Open {
                     bridge,
                     device,
                     role,
                     since,
-                    first_message,
-                }) => match bridge.receive(payload, || {
-                    if first_message.is_some() {
-                        devices::confirm_pairing(socket, &device)?;
-                    }
-                    Ok(())
-                }) {
+                }) => match bridge.receive(payload) {
                     Ok(()) => Some(Session::Open {
                         bridge,
                         device,
                         role,
                         since,
-                        first_message: None,
                     }),
                     Err(e) => {
                         eprintln!("fibo remote: 手机 {id:?} 断开：{e:?}");
                         live.left(&id);
-                        close(&out, &id, close::BAD_MESSAGE, "bad message").await;
+                        close(&ctrl_tx, &id, close::BAD_MESSAGE, "bad message").await;
                         None
                     }
                 },
@@ -448,7 +549,9 @@ async fn connect(
                             id,
                             message: "not found".into(),
                         }
-                    } else if sessions.len() >= MAX_SESSIONS {
+                    } else if pending_count(&sessions) >= MAX_PENDING_HANDSHAKES
+                        || open_count(&sessions) >= MAX_SESSIONS
+                    {
                         Frame::Werr {
                             id,
                             message: "too many phones".into(),
@@ -460,7 +563,7 @@ async fn connect(
                         );
                         Frame::Wopened { id }
                     };
-                    let _ = out.send(Message::text(reply.to_text()));
+                    let _ = ctrl_tx.send(Message::text(reply.to_text()));
                 }
                 Ok(Frame::Wclose { id, .. }) => {
                     if let Some(Session::Open { device, .. }) = sessions.remove(&id) {
@@ -471,8 +574,10 @@ async fn connect(
                 }
                 // Text messages from a phone are not part of this protocol.
                 Ok(Frame::Wmsg { id, s: Some(_), .. }) => {
-                    sessions.remove(&id);
-                    close(&out, &id, close::BAD_MESSAGE, "binary only").await;
+                    if let Some(Session::Open { .. }) = sessions.remove(&id) {
+                        live.left(&id);
+                    }
+                    close(&ctrl_tx, &id, close::BAD_MESSAGE, "binary only").await;
                 }
                 Ok(Frame::Hreq { id }) => {
                     let head = Frame::Hres {
@@ -480,8 +585,8 @@ async fn connect(
                         status: 404,
                         headers: Default::default(),
                     };
-                    let _ = out.send(Message::text(head.to_text()));
-                    let _ = out.send(Message::text(Frame::Hend { id }.to_text()));
+                    let _ = ctrl_tx.send(Message::text(head.to_text()));
+                    let _ = ctrl_tx.send(Message::text(Frame::Hend { id }.to_text()));
                 }
                 _ => (),
             },
@@ -500,7 +605,8 @@ async fn connect(
     };
     // Dropping a bridge ends its session.
     drop(sessions);
-    drop(out);
+    drop(ctrl_tx);
+    drop(data_tx);
     writer.abort();
     (ended, true)
 }
@@ -531,10 +637,34 @@ async fn close(out: &mpsc::UnboundedSender<Message>, id: &str, code: u16, reason
     let _ = out.send(Message::text(frame.to_text()));
 }
 
+fn pending_count(sessions: &HashMap<String, Session>) -> usize {
+    sessions
+        .values()
+        .filter(|s| !matches!(s, Session::Open { .. }))
+        .count()
+}
+
+fn open_count(sessions: &HashMap<String, Session>) -> usize {
+    sessions
+        .values()
+        .filter(|s| matches!(s, Session::Open { .. }))
+        .count()
+}
+
 enum Session {
     /// Opened by the device the path names; its first message is its half of the handshake.
     /// When it opened: one that never finishes is closed after `HANDSHAKE_LIMIT`.
     Pairing(String, tokio::time::Instant),
+    /// Handshake answered, waiting for the peer's first encrypted transport frame before
+    /// allocating a bridge, sockets, threads, or confirming pairing.
+    AwaitingProof {
+        send: SendHalf,
+        recv: RecvHalf,
+        device: Device,
+        since: u64,
+        deadline: tokio::time::Instant,
+        initial_credit: u64,
+    },
     Open {
         bridge: Bridge,
         device: String,
@@ -542,8 +672,6 @@ enum Session {
         role: Role,
         /// Unix milliseconds; a "disconnect now" after it drops the session.
         since: u64,
-        /// A replayed handshake cannot prove the channel key; require its first message.
-        first_message: Option<tokio::time::Instant>,
     },
 }
 

@@ -426,6 +426,13 @@ impl Workbench {
                     _ => Page::General,
                 };
                 self.show_settings_page(page, window, cx);
+                // MOORING_SETTINGS_QUERY: typed into its search, for a card below the fold.
+                if let Ok(query) = std::env::var("MOORING_SETTINGS_QUERY") {
+                    self.visual_settings_query(cx).update(cx, |f, cx| {
+                        f.set_text(&query);
+                        cx.notify();
+                    });
+                }
             }
             // `SidebarUnlinked-{all|s0|s1}-{today}{older}-{none|codex|claude}-{recent|directory}`:
             // the terminals `MOORING_FIXTURE_UNLINKED` starts, under each fold (`o` open, `f`

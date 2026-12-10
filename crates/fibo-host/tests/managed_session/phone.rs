@@ -210,6 +210,7 @@ fn the_js_phone_client_chats_through_a_real_relay() {
         event: None,
         facts: Default::default(),
         terminal: Some("phone-chat".into()),
+        token: None,
         cwd: "/project".into(),
     })
     .unwrap();

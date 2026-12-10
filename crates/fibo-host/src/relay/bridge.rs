@@ -5,7 +5,7 @@ use crate::remote::{self, Access};
 use fibo_platform::local;
 use fibo_remote::{
     close,
-    secure::{self, Channel, Message as Secure},
+    secure::{self, Message as Secure, RecvHalf, SendHalf},
     wire::Frame,
 };
 use std::io::{self, BufReader, Read, Write};
@@ -24,8 +24,9 @@ pub(super) enum Serve {
 }
 
 /// One device's session: the Noise channel to it on one end, `Serve` on the other.
+/// Send and receive halves are split so outbound sealing never blocks inbound ACKs.
 pub(super) struct Bridge {
-    channel: Arc<Mutex<Channel>>,
+    recv: Mutex<RecvHalf>,
     /// What to write to the session, and how many bytes of the device's it was.
     input: std_mpsc::SyncSender<(Vec<u8>, u32)>,
     credit: Arc<Credit>,
@@ -42,9 +43,12 @@ struct Credit {
 }
 
 impl Bridge {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn start(
         id: &str,
-        channel: Channel,
+        send: SendHalf,
+        recv: RecvHalf,
+        initial_credit: u64,
         out: mpsc::UnboundedSender<Message>,
         socket: &Path,
         proto: u32,
@@ -68,8 +72,11 @@ impl Bridge {
         };
         let mut writer = ours.try_clone()?;
         let mut reader = ours.try_clone()?;
-        let channel = Arc::new(Mutex::new(channel));
-        let credit = Arc::new(Credit::default());
+        let send = Arc::new(Mutex::new(send));
+        let credit = Arc::new(Credit {
+            state: Mutex::new((initial_credit, false)),
+            changed: Condvar::new(),
+        });
         if let Some((remote_reader, theirs, access)) = phone {
             let socket: PathBuf = socket.into();
             thread::spawn(move || {
@@ -78,7 +85,7 @@ impl Bridge {
         }
         let (input, inbox) = std_mpsc::sync_channel::<(Vec<u8>, u32)>(INPUT_QUEUE);
         {
-            let (channel, out, id) = (channel.clone(), out.clone(), id.to_owned());
+            let (send, out, id) = (send.clone(), out.clone(), id.to_owned());
             thread::spawn(move || {
                 for (bytes, received) in inbox {
                     if writer.write_all(&bytes).is_err() {
@@ -86,13 +93,13 @@ impl Bridge {
                     }
                     // Acknowledge bytes actually accepted by the session, before the
                     // whole JSON request has arrived (a slow image can take minutes).
-                    let Ok(mut channel) = channel.lock() else {
+                    let Ok(mut send) = send.lock() else {
                         break;
                     };
-                    let Ok(ack) = channel.ack(received) else {
+                    let Ok(ack) = send.ack(received) else {
                         break;
                     };
-                    // Hold the channel through enqueue: ACK and reply nonces must reach
+                    // Hold the send half through enqueue: ACK and reply nonces must reach
                     // the phone in the same order they were sealed.
                     if out.send(to_phone(proto, &id, &ack)).is_err() {
                         break;
@@ -102,9 +109,9 @@ impl Bridge {
             });
         }
         {
-            let (channel, credit, id) = (channel.clone(), credit.clone(), id.to_owned());
+            let (send, credit, id) = (send.clone(), credit.clone(), id.to_owned());
             let mut pump = Pump {
-                channel,
+                send,
                 credit,
                 out,
                 id,
@@ -114,7 +121,7 @@ impl Bridge {
             thread::spawn(move || pump.run(&mut reader));
         }
         Ok(Self {
-            channel,
+            recv: Mutex::new(recv),
             input,
             credit,
             ours,
@@ -122,31 +129,17 @@ impl Bridge {
         })
     }
 
-    /// `bytes` sealed for the device as the session's next message, counted against its
-    /// window like any reply. Sent before the device has said anything, it comes first.
-    pub(super) fn say(&self, bytes: &[u8]) -> io::Result<Vec<u8>> {
-        self.credit
-            .state
-            .lock()
-            .map_err(|_| io::Error::other("credit"))?
-            .0 += bytes.len() as u64;
-        self.channel
-            .lock()
-            .map_err(|_| io::Error::other("channel lock poisoned"))?
-            .data(bytes)
-    }
-
-    pub(super) fn receive(
-        &self,
-        message: &[u8],
-        authenticated: impl FnOnce() -> io::Result<()>,
-    ) -> io::Result<()> {
+    pub(super) fn receive(&self, message: &[u8]) -> io::Result<()> {
         let opened = self
-            .channel
+            .recv
             .lock()
             .map_err(|_| io::Error::other("channel lock poisoned"))?
             .open(message)?;
-        authenticated()?;
+        self.deliver(opened)
+    }
+
+    /// Delivers a message already decrypted by [`RecvHalf::open`].
+    pub(super) fn deliver(&self, opened: Secure) -> io::Result<()> {
         match opened {
             Secure::Data(bytes) => {
                 let received = bytes.len() as u32;
@@ -187,7 +180,7 @@ impl Drop for Bridge {
 }
 
 struct Pump {
-    channel: Arc<Mutex<Channel>>,
+    send: Arc<Mutex<SendHalf>>,
     credit: Arc<Credit>,
     out: mpsc::UnboundedSender<Message>,
     id: String,
@@ -231,10 +224,10 @@ impl Pump {
                     }
                     s.0 += n as u64;
                 }
-                let Ok(mut channel) = self.channel.lock() else {
+                let Ok(mut send) = self.send.lock() else {
                     break 'read;
                 };
-                let Ok(sealed) = channel.data(piece) else {
+                let Ok(sealed) = send.data(piece) else {
                     break 'read;
                 };
                 if out.send(to_phone(proto, id, &sealed)).is_err() {
@@ -260,15 +253,17 @@ mod tests {
     use super::*;
     #[test]
     fn an_incomplete_upload_gets_acknowledged_before_any_reply() {
-        use fibo_remote::secure::{initiate, respond, Code};
+        use fibo_remote::secure::{initiate, respond_split, Code};
         let code = Code::generate().unwrap();
         let (hs, first) = initiate(&code).unwrap();
-        let (machine, answer) = respond(&code, &first).unwrap();
+        let (send, recv, answer) = respond_split(&code, &first).unwrap();
         let mut phone = hs.finish(&answer).unwrap();
         let (out, mut received) = mpsc::unbounded_channel();
         let bridge = Bridge::start(
             "phone",
-            machine,
+            send,
+            recv,
+            0,
             out,
             Path::new("/unused.sock"),
             2,
@@ -282,9 +277,7 @@ mod tests {
         )
         .unwrap();
         let bytes = b"{\"id\":1,\"op\":\"image\",\"data\":\"partial";
-        bridge
-            .receive(&phone.data(bytes).unwrap(), || Ok(()))
-            .unwrap();
+        bridge.receive(&phone.data(bytes).unwrap()).unwrap();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
         let frame = loop {
             if let Ok(frame) = received.try_recv() {

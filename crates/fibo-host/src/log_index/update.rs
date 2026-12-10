@@ -1,8 +1,12 @@
 //! The write path: reading a log's new lines into its card and flushing them.
+#[path = "update/batch.rs"]
+mod batch;
 #[path = "update/initial_tail.rs"]
 mod initial_tail;
 
+use batch::{PreparedItem, PreparedUpdate};
 use fibo_core::content::Source;
+use rusqlite::{Transaction, TransactionBehavior};
 
 use super::{
     deletion::{indexed_inode, regular_file},
@@ -101,7 +105,8 @@ impl Index {
                 return Ok(());
             }
             apply(&mut e.parser, fibo_core::content::now(), source)?;
-            let tx = self.db.unchecked_transaction().map_err(err)?;
+            let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)
+                .map_err(err)?;
             let written = write_cursor(&tx, path, e.runtime, &e.cursor)
                 .and_then(|()| crate::content::save(&tx, path, &e.parser))
                 .and_then(|()| tx.commit().map_err(err));
@@ -118,7 +123,8 @@ impl Index {
         }
         let mut parser = crate::content::load(&self.db, path)?;
         apply(&mut parser, fibo_core::content::now(), source)?;
-        let tx = self.db.unchecked_transaction().map_err(err)?;
+        let tx =
+            Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate).map_err(err)?;
         crate::content::save(&tx, path, &parser)?;
         tx.commit().map_err(err)?;
         drop(held);
@@ -136,13 +142,28 @@ impl Index {
         let mut held = gate
             .lock()
             .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
-        // Walks and repairs write through: their directory leaves the worklist once done.
-        let result = self.update_unlocked(&mut held, runtime, path, historical, false);
-        if result.is_err() {
-            held.entries.clear();
-            held.pending_event = None;
+        // Walks and repairs write through: perform disk reads outside any write lock, then
+        // commit in a short BEGIN IMMEDIATE transaction only when writes are needed.
+        let prepared = match self.prepare_update(&mut held, runtime, path, historical, false) {
+            Ok(p) => p,
+            Err(e) => {
+                held.entries.clear();
+                held.pending_event = None;
+                return Err(e);
+            }
+        };
+        if prepared.needs_write() {
+            self.db.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
+            let result = self.apply_prepared(&mut held, prepared);
+            self.finish(&mut held, result)
+        } else {
+            let result = self.apply_prepared(&mut held, prepared);
+            if result.is_err() {
+                held.entries.clear();
+                held.pending_event = None;
+            }
+            result
         }
-        result
     }
     /// Writes every entry that is ahead of the database, then the checkpoint it held back.
     pub fn flush(&mut self) -> io::Result<()> {
@@ -186,6 +207,8 @@ impl Index {
         result
     }
     /// Coalesced native notifications share one durable commit, with no timer or durability loss.
+    /// Phase 1 reads and parses all changed logs outside any SQLite write lock; Phase 2 applies
+    /// the prepared writes in one tight `BEGIN IMMEDIATE ... COMMIT`.
     pub fn update_many(
         &mut self,
         paths: impl IntoIterator<Item = PathBuf>,
@@ -195,19 +218,26 @@ impl Index {
         let mut held = gate
             .lock()
             .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
-        self.db.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
         let previous_removals = held.removed.len();
+        let prepared = match self.prepare_batch(&mut held, paths) {
+            Ok(items) => items,
+            Err(e) => {
+                held.entries.clear();
+                held.pending_event = None;
+                held.removed.truncate(previous_removals);
+                return Err(e);
+            }
+        };
+        self.db.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
         let result = (|| {
             let mut found = vec![];
-            for path in paths {
-                if let Some(t) = self.refresh_subagents(&mut held, &path)? {
+            for item in prepared {
+                let transcript = match item {
+                    PreparedItem::Subagents(sub) => self.apply_subagents(&mut held, sub)?,
+                    PreparedItem::Update(upd) => self.apply_prepared(&mut held, *upd)?,
+                };
+                if let Some(t) = transcript {
                     if !found.iter().any(|f: &Transcript| f.path == t.path) {
-                        found.push(t);
-                    }
-                    continue;
-                }
-                if let Some(runtime) = self.runtime(&path) {
-                    if let Some(t) = self.update_unlocked(&mut held, runtime, &path, true, true)? {
                         found.push(t);
                     }
                 }
@@ -233,90 +263,30 @@ impl Index {
         }
         result
     }
-    /// The adapter maps its own metadata layout back to the parent transcript. A child
-    /// can start or finish without appending anything to that parent's log.
-    fn refresh_subagents(
-        &mut self,
-        held: &mut Held,
-        meta: &Path,
-    ) -> io::Result<Option<Transcript>> {
-        let Some(runtime) = self.runtime(meta) else {
-            return Ok(None);
-        };
-        let Some(parent) = crate::agents::adapter(runtime).subagent_parent(meta) else {
-            return Ok(None);
-        };
-        let Some(all) = crate::agents::adapter(runtime).subagents(&parent) else {
-            return Ok(None);
-        };
-        let key = parent.to_string_lossy().into_owned();
-        let row = self
-            .db
-            .prepare_cached(
-                "SELECT cli_id,cwd,updated FROM log_files WHERE path=?1 AND cli_id IS NOT NULL",
-            )
-            .map_err(err)?
-            .query_row([&key], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)? as u64,
-                ))
-            })
-            .optional()
-            .map_err(err)?;
-        // A parent not indexed yet reads its subagents when its log is.
-        let Some((cli_id, cwd, updated)) = row else {
-            return Ok(None);
-        };
-        if let Some(e) = held.entries.get_mut(&key) {
-            e.subagents = Some(all.clone());
-            let before = e.parser.card.subagents.clone();
-            e.parser.card.keep_subagents(all);
-            if e.parser.card.subagents == before {
-                return Ok(None);
-            }
-            e.dirty.get_or_insert_with(std::time::Instant::now);
-        } else {
-            let mut parser = crate::content::load(&self.db, &key)?;
-            let before = parser.card.subagents.clone();
-            parser.card.keep_subagents(all);
-            if parser.card.subagents == before {
-                return Ok(None);
-            }
-            crate::content::save(&self.db, &key, &parser)?;
-            self.counts.writes += 1;
-        }
-        Ok(Some(Transcript {
-            runtime,
-            cli_id,
-            path: key,
-            cwd,
-            updated,
-        }))
-    }
+    /// Phase 1 of updating a transcript: reads existing state read-only and performs all
+    /// filesystem I/O and parsing without holding a SQLite write lock.
     /// `defer`: a log that keeps moving stays ahead of the database in `held` for up to
     /// `FLUSH_AFTER`; its first read, a replacement and a newly known identity are
     /// written at once, since walks and `cached` read them from the database.
-    fn update_unlocked(
+    fn prepare_update(
         &mut self,
         held: &mut Held,
         runtime: Agent,
         path: &Path,
         historical: bool,
         defer: bool,
-    ) -> io::Result<Option<Transcript>> {
+    ) -> io::Result<PreparedUpdate> {
         let adapter = crate::agents::adapter(runtime);
         if !adapter.is_transcript(path) {
-            return Ok(None);
+            return Ok(PreparedUpdate::Noop(None));
         }
         let key = path.to_string_lossy().into_owned();
         // Confirm that the log root is available before interpreting an absent file.
         let Some(meta) = regular_file(path)? else {
             if self.can_confirm_absence(path)? {
-                self.delete_log(held, &key)?;
+                return Ok(PreparedUpdate::Delete { key });
             }
-            return Ok(None);
+            return Ok(PreparedUpdate::Noop(None));
         };
         // The entry, when this log is held, is newer than the database.
         let entry = held.entries.remove(&key);
@@ -369,31 +339,18 @@ impl Index {
                 cursor = None;
                 replaced = true;
             } else if c.offset == meta.len() && !refresh_recent {
-                if touched && in_db && ahead.is_none() {
-                    write_cursor(&self.db, &key, runtime, c)?;
-                    self.counts.writes += 1;
-                }
-                let found = c.identity.as_ref().map(|(id, cwd)| Transcript {
+                return Ok(PreparedUpdate::TouchOnly {
+                    key,
                     runtime,
-                    cli_id: id.clone(),
-                    cwd: cwd.clone(),
-                    path: key.clone(),
-                    updated: c.updated,
+                    cursor: cursor.unwrap_or_default(),
+                    stored,
+                    subagents,
+                    touched,
+                    in_db,
+                    ahead,
+                    seeded,
+                    defer,
                 });
-                if in_db && seeded && (ahead.is_some() || defer) {
-                    held.entries.insert(
-                        key,
-                        Entry {
-                            runtime,
-                            cursor: cursor.unwrap_or_default(),
-                            parser: stored,
-                            dirty: ahead,
-                            subagents,
-                            used: std::time::Instant::now(),
-                        },
-                    );
-                }
-                return Ok(found);
             }
         }
         let fresh = cursor.is_none();
@@ -406,7 +363,7 @@ impl Index {
             // failing here would stop every other session from updating.
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
                 eprintln!("跳过读不了的对话记录 {}：{e}", path.display());
-                return Ok(None);
+                return Ok(PreparedUpdate::Noop(None));
             }
             Err(e) => return Err(e),
         };
@@ -585,88 +542,20 @@ impl Index {
         c.seen = Some(updated);
         c.modified_nanos = Some(modified_nanos);
         c.digest = digest.map(|d| d as i64);
-        let tx = self.db.savepoint().map_err(err)?;
-        // Records are keyed by where they were read: written now, read again harmlessly.
-        let now_written = !defer
-            || !in_db
-            || replaced
-            || !seeded
-            || refresh_initial_ask
-            || (c.identity.is_some() && !known);
-        if now_written {
-            write_cursor(&tx, &key, runtime, &c)?;
-        }
-        if !seeded || replaced {
-            tx.execute("DELETE FROM session_records WHERE path=?1", [&key])
-                .map_err(err)?;
-            tx.execute("DELETE FROM log_backfill WHERE path=?1", [&key])
-                .map_err(err)?;
-            tx.execute("INSERT INTO log_generations VALUES(?1,?2) ON CONFLICT(path) DO UPDATE SET generation=excluded.generation",
-                rusqlite::params![key, uuid::Uuid::new_v4().to_string()]).map_err(err)?;
-        }
-        // Subagents with their own log: the child's log is the evidence of what it is doing.
-        let now = fibo_core::content::now();
-        let live = |path: &str| fibo_core::content::Source {
-            path: path.into(),
-            offset: now,
-            ..Default::default()
-        };
-        let mut parent = None;
-        if adapter.links_children() {
-            if !parser.card.parent.is_empty() {
-                crate::content::link_child(&tx, &key, &parser.card)?;
-                parent = Some(parser.card.parent.clone());
-            } else if let Some((id, _)) = &c.identity {
-                let kids =
-                    crate::content::children(&tx, runtime, id, now, parser.card.turn_started)?;
-                parser.children(&kids, now, live(&key));
-            }
-        }
-        crate::content::save_records(&tx, &key, &parser)?;
-        if now_written {
-            crate::content::save_state(&tx, &key, &parser)?;
-        }
-        let touched = if let Some(parent) = parent {
-            refresh_parent(&tx, held, runtime, &parent, &key, false)?
-        } else {
-            None
-        };
-        tx.commit().map_err(err)?;
-        if replaced {
-            // A replacement can be the only event for a removed path.
-            held.removed.push(key.clone());
-        }
-        self.touched.extend(touched.map(|p| p.publish(held)));
-        self.counts.writes += 1;
-        let found = c.identity.clone().map(|(cli_id, cwd)| Transcript {
+        Ok(PreparedUpdate::Write {
+            key,
             runtime,
-            cli_id,
-            path: key.clone(),
-            cwd,
-            updated: c.updated,
-        });
-        // Only moving logs are held; a walk's write-through does not fill memory.
-        if defer || ahead.is_some() {
-            parser.records.clear();
-            parser.transitions.clear();
-            parser.rules = crate::content::RULES;
-            held.entries.insert(
-                key,
-                Entry {
-                    runtime,
-                    cursor: c,
-                    parser,
-                    dirty: if now_written {
-                        None
-                    } else {
-                        Some(ahead.unwrap_or_else(std::time::Instant::now))
-                    },
-                    subagents,
-                    used: std::time::Instant::now(),
-                },
-            );
-        }
-        Ok(found)
+            cursor: c,
+            parser,
+            subagents,
+            in_db,
+            ahead,
+            replaced,
+            seeded,
+            refresh_initial_ask,
+            known,
+            defer,
+        })
     }
 }
 

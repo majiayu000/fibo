@@ -134,7 +134,10 @@ impl Store {
         request: &RequestId,
         closing: &PendingClose,
     ) -> io::Result<()> {
-        let tx = self.0.transaction().map_err(db_error)?;
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(db_error)?;
         update_close(&tx, request, closing)?;
         tx.commit().map_err(db_error)
     }
@@ -167,7 +170,10 @@ impl Store {
     }
 
     pub fn record_existing_space(&mut self, id: &RequestId, space: &str) -> io::Result<()> {
-        let tx = self.0.transaction().map_err(db_error)?;
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(db_error)?;
         record_applied(
             &tx,
             AppliedRequest {

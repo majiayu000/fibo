@@ -454,15 +454,28 @@ pub fn usage_line(
 pub fn terminal_env() -> Option<String> {
     terminal_in(|name| std::env::var(name).ok())
 }
+/// The per-terminal hook capability token (`MOORING_HOOK_TOKEN`), unset inside a
+/// background daemon whose inherited terminal environment does not belong to its session.
+pub fn hook_token_env() -> Option<String> {
+    hook_token_in(|name| std::env::var(name).ok())
+}
 pub(crate) fn terminal_in(var: impl Fn(&str) -> Option<String>) -> Option<String> {
-    let daemon = Agent::all()
-        .into_iter()
-        .filter_map(|a| adapter(a).background_env())
-        .any(|(name, value)| var(name).is_some_and(|v| v == value));
-    if daemon {
+    if in_background_daemon(&var) {
         return None;
     }
     var(fibo_core::protocol::TERMINAL_ENV).filter(|t| !t.is_empty())
+}
+fn hook_token_in(var: impl Fn(&str) -> Option<String>) -> Option<String> {
+    if in_background_daemon(&var) {
+        return None;
+    }
+    var(fibo_core::protocol::HOOK_TOKEN_ENV).filter(|t| !t.is_empty())
+}
+fn in_background_daemon(var: &impl Fn(&str) -> Option<String>) -> bool {
+    Agent::all()
+        .into_iter()
+        .filter_map(|a| adapter(a).background_env())
+        .any(|(name, value)| var(name).is_some_and(|v| v == value))
 }
 /// The conversations the calling process says it runs in, in its CLI's own ids, for the
 /// CLIs that say so.

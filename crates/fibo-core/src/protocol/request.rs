@@ -59,6 +59,18 @@ pub enum Request {
     /// for a window attached from another machine, which cannot read those files. Hosts
     /// before it answer with an error.
     Quotas,
+    /// Installs a catalog plugin on this host's machine, as `fibo plugins install
+    /// <id>@<version>` run there would, then reloads plugins: for a window attached from
+    /// another machine, whose plugin page installs on the machine it shows. Unconfirmed,
+    /// one that must be asked about answers `PluginInstall::Ask` and changes nothing.
+    /// Hosts before it answer with an error.
+    InstallPlugin {
+        id: String,
+        version: String,
+        confirmed: bool,
+    },
+    /// The plugins installed on this host's machine. Hosts before it answer with an error.
+    Plugins,
     WatchRecognition,
     /// A fifteen-second measurement stream, cancelled by disconnecting this socket.
     Diagnose,
@@ -86,6 +98,9 @@ pub enum Request {
         /// The terminal the hook's environment names (`TERMINAL_ENV`); absent outside one.
         #[serde(default)]
         terminal: Option<String>,
+        /// Per-terminal capability token (`HOOK_TOKEN_ENV`) proving ownership of `terminal`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
         /// The working directory the hook reports; stands in until the transcript exists.
         #[serde(default)]
         cwd: String,
