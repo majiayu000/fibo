@@ -11,7 +11,7 @@ pub fn install(_callback: extern "C" fn(*const c_char)) {}
 pub fn update(_json: &str) {}
 pub fn notifications_enable() {}
 pub fn withdraw(_session: &str) {}
-pub fn notify(_session: &str, title: &str, body: &str, sound: bool) {
+pub fn notify(_session: &str, title: &str, body: &str, sound: bool, _approval: bool) {
     if let Err(e) = fibo_platform::desktop::notify(title, body, sound) {
         eprintln!("fibo: notification not shown: {e}");
     }

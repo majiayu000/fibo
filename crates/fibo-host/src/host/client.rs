@@ -132,7 +132,7 @@ pub(super) fn serve_client_with_role(
             watch,
         } = request
         {
-            let host_state = lock(&host)?;
+            let host_state = launch_gate::ready(&host, Some(&id))?;
             if let Some(terminal) = host_state.terminals.get(&id).cloned() {
                 drop(host_state);
                 return attach(
@@ -189,7 +189,7 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
     }
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        let mut host = lock(shared)?;
+        let mut host = launch_gate::ready(shared, None)?;
         let frozen = Instant::now();
         // Settle known failed exit writes before handing off the remaining PTYs.
         // These commits can also start a child report.
@@ -691,7 +691,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         }
         Request::RecoverTerminal { id, place } => recover_terminal::run(shared, &id, place),
         Request::Stop { id } => {
-            let terminal = lock(shared)?
+            let terminal = launch_gate::ready(shared, Some(&id))?
                 .terminals
                 .get(&id)
                 .cloned()

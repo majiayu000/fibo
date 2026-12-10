@@ -95,6 +95,7 @@ pub(crate) struct Banner {
     pub title: String,
     pub body: String,
     pub urgent: bool,
+    pub approval: bool,
 }
 fn entered(before: &Workspace, after: &Workspace, watching: Option<&str>) -> Vec<Banner> {
     let (notify, sound) = (after.settings.notifications, after.settings.sound);
@@ -137,6 +138,7 @@ fn entered(before: &Workspace, after: &Workspace, watching: Option<&str>) -> Vec
                 title: banner_title(s.runtime.name(), group),
                 body,
                 urgent: group.blocked(),
+                approval: group == State::Waiting && !c.approval.is_empty(),
             })
         })
         .collect()
@@ -350,7 +352,7 @@ fn panel(w: &Workspace, link: &Link) -> String {
         },
         // The panel's own words, in the window's language.
         "words": {
-            "open": t!("打开工作台"), "copy_error": t!("复制错误"),
+            "open": t!("打开工作台"), "open_approval": t!("打开"), "copy_error": t!("复制错误"),
             "diagnostics": t!("查看诊断"), "reconnecting": t!("正在重连"),
             "offline": t!("连不上后台，正在重连："), "more": t!("还有 %ld 项"),
             "offline_tip": t!("Fibo · 连不上后台"),
@@ -506,6 +508,7 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
                         title,
                         body,
                         urgent,
+                        approval,
                     } = banner;
                     let socket_claim = socket.clone();
                     let claim_session = session.clone();
@@ -530,6 +533,7 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
                                         &title,
                                         &body,
                                         settings.sound && urgent,
+                                        approval,
                                     );
                                 } else {
                                     native::play_sound();

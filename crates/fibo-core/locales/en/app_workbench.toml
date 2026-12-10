@@ -1,5 +1,8 @@
 # English UI strings for workbench forms, machines, peek, sessions, and to-dos.
 
+"后台处理意外中断" = "A host operation was interrupted"
+"后台仍在运行。请核对刚才的操作是否完成。" = "The host is still running. Check whether your last operation completed."
+
 # Forms & to-do editor
 "为什么稍后再看（必填）" = "Why snooze it (required)"
 "多少小时后再看（必填）" = "Snooze for how many hours (required)"

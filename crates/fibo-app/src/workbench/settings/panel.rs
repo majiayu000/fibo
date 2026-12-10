@@ -440,7 +440,9 @@ mod keyboard_tests {
             }
         });
 
-        cx.simulate_resize(gpui::size(px(900.), px(170.)));
+        // A short test window leaves the sound switch below the viewport.
+        let (fixture_width, fixture_height) = (900., 170.);
+        cx.simulate_resize(gpui::size(px(fixture_width), px(fixture_height)));
         cx.run_until_parked();
         cx.simulate_keystrokes("shift-tab");
         fixture.update_in(cx, |fixture, window, cx| {

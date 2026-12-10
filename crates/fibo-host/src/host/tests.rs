@@ -12,6 +12,7 @@ pub(super) fn fixture() -> (Host, std::path::PathBuf) {
         terminals: HashMap::new(),
         terminal_tokens: HashMap::new(),
         closed: Default::default(),
+        launch: None,
         instance: "test".into(),
         index,
         recognition: RecognitionStatus::default(),

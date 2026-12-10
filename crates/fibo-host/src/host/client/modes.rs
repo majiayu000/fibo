@@ -248,6 +248,7 @@ mod tests {
         });
         let host = Host {
             remote: None,
+            launch: None,
             store,
             workspace: w,
             terminals: HashMap::new(),
