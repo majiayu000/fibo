@@ -174,6 +174,9 @@ pub enum Reply {
     },
     RemoteOpenPending,
     RemoteOpenInterrupted,
+    RemoteOpenRetained {
+        reason: String,
+    },
     Space(crate::model::Space),
     OutcomeApplied {
         version: Option<String>,

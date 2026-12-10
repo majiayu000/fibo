@@ -361,6 +361,9 @@ fn opened(reply: Reply) -> io::Result<Value> {
         } => Ok(json!({ "terminal": terminal, "tab": tab, "space": space })),
         Reply::RemoteOpenPending => Ok(json!({ "pending": true })),
         Reply::RemoteOpenInterrupted => Ok(json!({ "interrupted": true })),
+        Reply::RemoteOpenRetained { reason } => {
+            Ok(json!({ "interrupted": true, "reason": reason }))
+        }
         other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
     }
 }

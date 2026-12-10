@@ -57,6 +57,7 @@ pub(crate) struct AppliedRequest<'a> {
 /// Stands in the error column while a named act runs: found later, the host stopped in
 /// the middle and cannot tell whether the act happened.
 const STARTED: &str = "\u{0}started";
+const WORKTREE_RETAINED: &str = "\u{0}worktree retained:";
 pub const UNSURE: &str =
     "电脑上的 Fibo 在执行这一步时停了，不确定执行了没有；看一眼屏幕再决定要不要重发";
 
@@ -197,6 +198,19 @@ impl Store {
     }
     pub fn refused(&mut self, request: &RequestId, error: &str) -> io::Result<()> {
         record(&self.0, request, Some(error))
+    }
+    /// The launch failed, but Git already made a worktree. Keep the reason and its
+    /// path in the original receipt so another bridge can still report it.
+    pub(crate) fn retain_worktree(&mut self, request: &RequestId, reason: &str) -> io::Result<()> {
+        record(
+            &self.0,
+            request,
+            Some(&format!("{WORKTREE_RETAINED}{reason}")),
+        )
+    }
+
+    pub(crate) fn retained_worktree_reason(error: &str) -> Option<&str> {
+        error.strip_prefix(WORKTREE_RETAINED)
     }
     /// Drops a named act turned away before it touched anything, so the same request
     /// sent again is tried again instead of answered with that refusal.
@@ -559,6 +573,28 @@ mod tests {
         store.applied(&id("other")).unwrap();
         assert!(store.addspace_target(&id("created")).unwrap().is_none());
         assert!(store.addspace_target(&id("matched")).unwrap().is_none());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_retained_worktree_reason_survives_reopening_the_store() {
+        let root = std::env::temp_dir().join(format!("kl-rq-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let request = RequestId {
+            client: "open:device:fixture".into(),
+            id: "retained".into(),
+        };
+        let (mut store, _) = Store::open(&root).unwrap();
+        store.started(&request).unwrap();
+        let reason = "kept /repo-worktrees/demo, but could not launch";
+        store.retain_worktree(&request, reason).unwrap();
+        drop(store);
+
+        let (store, _) = Store::open(&root).unwrap();
+        let error = store.settled(&request).unwrap().unwrap().unwrap_err();
+        assert_eq!(Store::retained_worktree_reason(&error), Some(reason));
+        assert!(Store::retained_worktree_reason("write-free refusal").is_none());
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }

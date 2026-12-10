@@ -45,7 +45,7 @@ export async function named(
       try {
         const reply = await r.request(op, { ...fields, request });
         if (worktree && reply?.interrupted === true) {
-          throw new UnknownWrite(tr('电脑后台在创建 worktree 时中断，请先检查工作区'));
+          throw new UnknownWrite(reply.reason ?? tr('电脑后台在创建 worktree 时中断，请先检查工作区'));
         }
         if (!worktree || reply?.pending !== true) return reply;
       } catch (e) {

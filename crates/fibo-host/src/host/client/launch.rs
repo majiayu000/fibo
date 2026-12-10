@@ -272,18 +272,29 @@ fn dispatch_with(
                 prepare(&host.workspace, &terminal)?;
                 host.store.started(request)?;
                 drop(host);
+                let mut git_started = false;
                 terminal.cwd =
                     match super::new_worktree::make_in_space(&terminal.cwd, name, dir, || {
-                        worktree_space_is(&lock(shared)?.workspace, &terminal.space, dir)
+                        worktree_space_is(&lock(shared)?.workspace, &terminal.space, dir)?;
+                        git_started = true;
+                        Ok(())
                     }) {
                         Ok(path) => path,
+                        Err(error) if git_started => {
+                            // The cleanup of a failed checkout is best effort. Keep
+                            // the started receipt until the user checks for leftovers.
+                            eprintln!("worktree checkout did not finish: {error}");
+                            return Ok(Reply::RemoteOpenInterrupted);
+                        }
                         Err(error) => {
                             lock(shared)?.store.refused(request, &error.to_string())?;
                             return Err(error);
                         }
                     };
-                host = launch_gate::ready(shared, None)
-                    .map_err(|error| worktree_start_error(&terminal.cwd, error))?;
+                host = match launch_gate::ready(shared, None) {
+                    Ok(host) => host,
+                    Err(error) => return Ok(retained_worktree(None, &terminal.cwd, error)),
+                };
                 let ready = (|| {
                     worktree_space_is(&host.workspace, &terminal.space, dir)?;
                     if host.workspace.terminals.iter().any(|t| t.id == id) {
@@ -298,9 +309,11 @@ fn dispatch_with(
                 match ready {
                     Ok(next) => next,
                     Err(error) => {
-                        let error = worktree_start_error(&terminal.cwd, error);
-                        host.store.refused(request, &error.to_string())?;
-                        return Err(error);
+                        return Ok(retained_worktree(
+                            Some((&mut host.store, request)),
+                            &terminal.cwd,
+                            error,
+                        ));
                     }
                 }
             } else {
@@ -338,14 +351,25 @@ fn dispatch_with(
                     }
                 }
             });
-            let mut host = lock(shared)?;
+            let mut host = match lock(shared) {
+                Ok(host) => host,
+                Err(error) if worktree_open => {
+                    if let Ok((mut child, master, _, _)) = result {
+                        cancel_start(&mut child, &master);
+                    }
+                    return Ok(retained_worktree(None, &terminal.cwd, error));
+                }
+                Err(error) => return Err(error),
+            };
             let (mut child, master, reader, input) = match result {
                 Ok(result) => result,
                 Err(error) => {
                     if let Some((_, request, _)) = &worktree {
-                        let error = worktree_start_error(&terminal.cwd, error);
-                        host.store.refused(request, &error.to_string())?;
-                        return Err(error);
+                        return Ok(retained_worktree(
+                            Some((&mut host.store, request)),
+                            &terminal.cwd,
+                            error,
+                        ));
                     }
                     if !placed {
                         failed(&mut host, &id, &error)?;
@@ -370,18 +394,23 @@ fn dispatch_with(
                 host.commit_applying(next, applied)
             })();
             if let Err(e) = commit {
-                if !placed {
-                    if let Err(also) = failed(&mut host, &id, &e) {
-                        eprintln!("terminal {id}: could not record its failed start: {also}");
+                let reply = if let Some((_, request, _)) = &worktree {
+                    Ok(retained_worktree(
+                        Some((&mut host.store, request)),
+                        &terminal.cwd,
+                        e,
+                    ))
+                } else {
+                    if !placed {
+                        if let Err(also) = failed(&mut host, &id, &e) {
+                            eprintln!("terminal {id}: could not record its failed start: {also}");
+                        }
                     }
-                }
+                    Err(e)
+                };
                 drop(host);
                 cancel_start(&mut child, &master);
-                return Err(if worktree_open {
-                    worktree_start_error(&terminal.cwd, e)
-                } else {
-                    e
-                });
+                return reply;
             }
             let started = host
                 .workspace
@@ -443,13 +472,20 @@ fn worktree_space_is(workspace: &Workspace, id: &str, cwd: &str) -> io::Result<(
     }
 }
 
-fn worktree_start_error(cwd: &str, error: io::Error) -> io::Error {
+fn retained_worktree(
+    receipt: Option<(&mut Store, &RequestId)>,
+    cwd: &str,
+    error: io::Error,
+) -> Reply {
     let why = error.to_string();
-    io::Error::other(t!(
-        "新 worktree 已建在 {cwd}，但终端没有启动：{why}",
-        cwd,
-        why
-    ))
+    let reason = t!("新 worktree 已建在 {cwd}，但终端没有启动：{why}", cwd, why);
+    if let Some((store, request)) = receipt {
+        if let Err(error) = store.retain_worktree(request, &reason) {
+            // The existing started receipt still prevents a replay.
+            eprintln!("could not record the retained worktree: {error}");
+        }
+    }
+    Reply::RemoteOpenRetained { reason }
 }
 
 /// Build against the current workspace again if a concurrent edit landed during spawn.
@@ -512,6 +548,15 @@ fn repeat_open(
 ) -> io::Result<Option<Reply>> {
     let Some((original, terminal)) = host.store.open_receipt(request)? else {
         if let Some(Err(error)) = host.store.settled(request)? {
+            if let Some(reason) = Store::retained_worktree_reason(&error) {
+                return if worktree {
+                    Ok(Some(Reply::RemoteOpenRetained {
+                        reason: reason.to_owned(),
+                    }))
+                } else {
+                    Err(io::Error::other(reason.to_owned()))
+                };
+            }
             if worktree && error == crate::store::REQUEST_UNSURE {
                 return Ok(Some(Reply::RemoteOpenInterrupted));
             }

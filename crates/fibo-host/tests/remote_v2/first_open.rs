@@ -202,8 +202,17 @@ fn phone_worktree_open_replays_once_and_stays_in_the_selected_space() {
     eprintln!("worktree open refused lower role, removed space and checkout or Git metadata outside the selected space before any new branch was written");
 
     let hook = hooks.join("post-checkout");
-    fs::write(&hook, "#!/bin/sh\nsleep 11\n").unwrap();
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+    let attempted = open("repo", &repo, "git-failed-after-start");
+    let interrupted = json!({ "interrupted": true });
+    assert_eq!(await_worktree(&mut full, &attempted)["ok"], interrupted);
+
+    fs::write(&hook, "#!/bin/sh\nsleep 11\n").unwrap();
+    assert_eq!(full.ok(attempted), interrupted);
+    assert!(!siblings.exists());
+    assert!(!repo.join(".git/refs/heads/fibo/isolated-task").exists());
+    assert!(h.workspace().terminals.is_empty());
     let request = open("repo", &repo, "once");
     let began = Instant::now();
     // The original command's IPC wait expires, then this bridge disconnects.
@@ -343,13 +352,11 @@ fn a_slow_worktree_checkout_does_not_block_ordinary_launch_or_cleanup() {
         "op": "open", "space": "slow", "cwd": repo, "agent": "claude",
         "request": "slow-git", "worktree": true, "prompt": "Slow checkout"
     });
-    let error = thread::scope(|scope| {
+    let interrupted = thread::scope(|scope| {
         let opening = scope.spawn(|| {
             let reply = await_worktree(&mut Remote::open(&h, None, &env), &request);
-            reply["error"]
-                .as_str()
-                .expect("stale space should refuse")
-                .to_owned()
+            assert_eq!(reply["ok"]["interrupted"], true, "{reply}");
+            reply["ok"].clone()
         });
         let deadline = Instant::now() + Duration::from_secs(8);
         while !ready.exists() {
@@ -381,21 +388,32 @@ fn a_slow_worktree_checkout_does_not_block_ordinary_launch_or_cleanup() {
         });
         let before_release = completed.recv_timeout(Duration::from_secs(8));
         fs::write(&release, "").unwrap();
-        let error = opening.join().unwrap();
+        let interrupted = opening.join().unwrap();
         before_release.expect("ordinary launch or cleanup waited for the Git hook");
-        error
+        interrupted
     });
     assert!(!disposable.exists());
     let retained = repo.with_file_name("slow-worktrees").join("slow-checkout");
     assert!(retained.is_dir());
+    let error = interrupted["reason"].as_str().unwrap();
     assert!(
         error.contains(retained.to_str().unwrap()) && error.contains("这个空间已经不在了"),
         "{error}"
     );
     assert_eq!(h.workspace().terminals.len(), 1);
     let mut resumed = Remote::open(&h, None, &env);
-    assert_eq!(resumed.error(request), error);
-    eprintln!("ordinary PTY and separate worktree cleanup finished while Git waited; removed space blocked the new PTY and returned its retained path");
+    assert_eq!(resumed.ok(request.clone()), interrupted);
+    let mut after_removal = request;
+    after_removal["request"] = json!("after-removal");
+    assert!(resumed.error(after_removal).contains("这个空间已经不在了"));
+    assert_eq!(fs::read_dir(retained.parent().unwrap()).unwrap().count(), 1);
+    assert_eq!(
+        fs::read_dir(repo.join(".git/refs/heads/fibo"))
+            .unwrap()
+            .count(),
+        1
+    );
+    eprintln!("ordinary PTY and separate worktree cleanup finished while Git waited; removed space blocked the new PTY, and a new bridge read the same retained path without another branch or worktree");
 }
 
 /// Hold both empty Workspace replies until the real Host has taken both snapshots.
