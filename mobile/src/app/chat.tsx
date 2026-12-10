@@ -7,8 +7,8 @@ import { ActivityIndicator, FlatList, Keyboard, Pressable, Text, View } from 're
 import { answerOther, approve, deny, oops } from '@/actions';
 import { type ControlTarget, writeAgentControl } from '@/remote/agentControl';
 import { catchUp } from '@/remote/gap';
-import { mergeChat as merge, readChatPage } from '@/remote/chatHistory';
-import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, useHub, write } from '@/remote/hub';
+import { type HistoryPage, mergeChat as merge, readChatPage } from '@/remote/chatHistory';
+import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, transcribe, useHub, write } from '@/remote/hub';
 import { UNSURE } from '@/remote/named';
 import { approvalScope, useAsk } from '@/remote/useAsk';
 import { useSuggestion } from '@/remote/useSuggestion';
@@ -29,7 +29,6 @@ import { cutShort } from '@/ui/toolview';
 import { QueuedSheet } from '@/ui/queuedsheet';
 import type { Picture } from '@/ui/pictures';
 import { cardTitle } from '@/ui/format';
-import { Icon } from '@/ui/icons';
 import { asksElsewhere, asksElsewhereLine } from '@/ui/inbox';
 import { Btn, Nav, Notice, Pill, mono } from '@/ui/kit';
 import { type Message, Mine, Theirs } from '@/ui/message';
@@ -44,7 +43,8 @@ import { agentName, statusColor } from '@/ui/status';
 import { TrustAsk } from '@/ui/trust';
 import { UnsentLine } from '@/ui/unsentLine';
 import { UpdateAsk } from '@/ui/update';
-import { picturesFor, sendTarget, shownWords, wordsBeside } from '@/ui/sent';
+import { sendTarget } from '@/ui/sent';
+import { UserLine } from '@/ui/userLine';
 import { useTheme } from '@/ui/theme';
 import { useSettled } from '@/ui/useHold';
 import { lang, tr } from '@/i18n';
@@ -224,7 +224,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     let scope = { session: shown.current, generation: requestedGeneration };
     const stillCurrent = () => live && shown.current === scope.session && generation.current === scope.generation;
     readChatPage<Message>(
-      fields => r.request('chat', fields), { terminal, session: cardSession, limit: 50, ...extra }, requestedGeneration,
+      fields => r.request<HistoryPage<Message>>('chat', fields), { terminal, session: cardSession, limit: 50, ...extra }, requestedGeneration,
     )
       .then(async (page) => {
         if (!live || page.session !== cardSession || (shown.current === page.session && generation.current !== requestedGeneration)) return;
@@ -252,7 +252,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         const gap = await catchUp<Message>(
           async (after, limit) => {
             if (!stillCurrent()) return [];
-            const p = await r.request('chat', { session: page.session, after, limit, ...extra });
+            const p = await r.request<HistoryPage<Message>>('chat', { session: page.session, after, limit, ...extra });
             return p.generation === page.generation ? p.messages : [];
           },
           had,
@@ -289,7 +289,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       polling = true;
       const requestedGeneration = generation.current;
       try {
-        const page = await readChatPage<Message>(fields => r.request('chat', fields),
+        const page = await readChatPage<Message>(fields => r.request<HistoryPage<Message>>('chat', fields),
           { session, after: last.current, ...(tools ? { tools: true } : {}) }, requestedGeneration);
         // Drop a late answer after another request reset the history or left this screen.
         if (!live || shown.current !== session || generation.current !== requestedGeneration) return;
@@ -339,9 +339,9 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         setReadingBack(true);
         setReadFailed('');
         // Each call reads for at most about a second; a stretch of the log may hold no message.
-        let reply = await r.request('backfill', { session });
+        let reply = await r.request<{ added?: number; done?: boolean }>('backfill', { session });
         while (!reply.added && !reply.done && stillCurrent()) {
-          reply = await r.request('backfill', { session });
+          reply = await r.request<{ added?: number; done?: boolean }>('backfill', { session });
         }
         if (!stillCurrent()) return;
         if (reply.done) setReadAll(true);
@@ -350,7 +350,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       const page = await readChatPage<Message>(fields => {
         // A history reset can make readChatPage fetch again after the first response.
         if (!stillCurrent()) throw stalePage;
-        return r.request('chat', fields);
+        return r.request<HistoryPage<Message>>('chat', fields);
       }, { session, ...before, ...extra }, requestedGeneration);
       if (!stillCurrent()) return;
       generation.current = page.generation;
@@ -430,7 +430,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     });
     try {
       const images: string[] = [];
-      for (const p of pictures) images.push((await write(machine, 'image', { terminal, data: p.base64 }, { device })).path);
+      for (const p of pictures) images.push((await write<{ path: string }>(machine, 'image', { terminal, data: p.base64 }, { device })).path);
       // A line separate from the pictures: each CLI shows them as [Image #1] right before it.
       const words = images.length && text ? ` ${text}` : text;
       // Kept before the send, so the log line that retires its bubble finds whose pictures it has.
@@ -486,7 +486,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       return;
     }
     try {
-      const done = await writeAgentControl(machine, 'stop', { terminal, session: displayedSession, turn: displayedTurn });
+      const done = await writeAgentControl<{ closed_background?: boolean }>(machine, 'stop', { terminal, session: displayedSession, turn: displayedTurn });
       showActionNotice(done?.closed_background ? tr('这一轮中断了。它后台没结束的命令也一起关了。') : '', displayedTurn);
       setTimeout(() => refresh(machine), 300);
     } catch (e) {
@@ -542,18 +542,23 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     [session, workflowLines, running, stopped, card?.doing, card?.running_since, lastAgentAt, machine, focused, toTools, canList, canLast],
   );
 
-  // Inverted list: index 0 sits at the bottom.
-  const rows: Line[] = useMemo(
-    () => {
-      const matched = pendingDisplayMatches(pending, messages, history);
-      return [
-        ...outbox.map((item) => ({ kind: 'unsent' as const, item })).reverse(),
-        ...pending.map((p) => ({ kind: 'pending' as const, p, awaitingLog: matched.has(p.id) })).reverse(),
-        ...(live ? [{ kind: 'live' as const, p: live }] : []),
-        ...[...messages].reverse().map((m) => ({ kind: 'msg' as const, m })),
-      ];
-    },
-    [messages, pending, outbox, live, history],
+  // Inverted list: index 0 sits at the bottom. Keep history rows independent of `live`, so
+  // `card?.doing` churn does not rebuild the reversed messages array.
+  const messageRows = useMemo<Line[]>(
+    () => [...messages].reverse().map((m) => ({ kind: 'msg' as const, m })),
+    [messages],
+  );
+  const outboxRows = useMemo<Line[]>(
+    () => [...outbox].reverse().map((item) => ({ kind: 'unsent' as const, item })),
+    [outbox],
+  );
+  const pendingRows = useMemo<Line[]>(() => {
+    const matched = pendingDisplayMatches(pending, messages, history);
+    return [...pending].reverse().map((p) => ({ kind: 'pending' as const, p, awaitingLog: matched.has(p.id) }));
+  }, [pending, messages, history]);
+  const rows = useMemo<Line[]>(
+    () => [...outboxRows, ...pendingRows, ...(live ? [{ kind: 'live' as const, p: live }] : []), ...messageRows],
+    [outboxRows, pendingRows, live, messageRows],
   );
 
   // The hub's heartbeat redraws this screen; a row redraws only when its own message changes.
@@ -573,7 +578,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         <LiveWork {...l.p} />
       ) : l.kind === 'msg' ? (
         l.m.role === 'user' ? (
-          <UserLine m={l.m} files={picturesFor(sentPictures, machine, terminal, session, l.m.text, l.m.at)} />
+          <UserLine m={l.m} sentPictures={sentPictures} machine={machine} terminal={terminal} session={session} />
         ) : (
           <Theirs m={l.m} agent={agent} onTools={toTools} onFile={toFile} />
         )
@@ -731,7 +736,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
             const liveCard = current.cards.find((c) => c.id === terminal);
             return conversation(liveCard, current) === cardSession ? noticeScope : null;
           }}
-          onTranscribe={online && supports(m, 'transcribe') ? (audio) => write(machine, 'transcribe', { audio, lang: lang() }, { device }).then((r) => String(r?.text ?? '')) : undefined}
+          onTranscribe={online && supports(m, 'transcribe') ? (audio) => transcribe(machine, audio, lang(), device) : undefined}
           canSteer={supports(m, 'steer') && steerable(card?.controls)}
           onError={showActionNotice}
           onStop={() => stop()}
@@ -759,9 +764,4 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         />}
     </KeyboardSafe>
   );
-}
-
-/** Your message: with the pictures this phone kept, they show instead of 「[N 张图片]」. */
-function UserLine({ m, files }: { m: Message; files: string[] | null }) {
-  return files ? <Mine text={wordsBeside(m.text)} pictures={files} at={m.at} copyable /> : <Mine text={shownWords(m.text)} at={m.at} copyable />;
 }

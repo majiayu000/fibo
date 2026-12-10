@@ -17,8 +17,6 @@ export const common: Record<string, Entry> = {
   做完了: 'Done',
   等你批准: 'Waiting for approval',
   终端: 'Terminal',
-  要你处理: 'Needs you',
-  先不管: 'Quiet',
   接着管: 'Resume',
   未开始: 'Not started',
   进行中: 'In progress',

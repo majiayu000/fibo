@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { confirm, oops } from '@/actions';
 import { lang, tr } from '@/i18n';
-import { getMachine, refresh, remote, speaksV2, supports, useHub, write } from '@/remote/hub';
+import { getMachine, refresh, remote, speaksV2, supports, transcribe as transcribeAudio, useHub, write } from '@/remote/hub';
 import { requestId, UnknownWrite } from '@/remote/named';
 import { getDraft, resetDraft, setDraft, useDraft } from '@/store/draft';
 import { rememberSent } from '@/store/sentPictures';
@@ -43,7 +43,7 @@ export default function NewTask() {
   const chosen = previous?.link.device === draft.device ? previous : undefined;
   const m = draft.machine ? chosen : online[0] ?? machines[0];
   const needsComputer = !m && machines.length > 0;
-  const transcribe = m && supports(m, 'transcribe') ? (audio: string) => write(m.id, 'transcribe', { audio, lang: lang() }, { device: m.link.device }).then((r) => String(r?.text ?? '')) : undefined;
+  const transcribe = m && supports(m, 'transcribe') ? (audio: string) => transcribeAudio(m.id, audio, lang(), m.link.device) : undefined;
   const keep = useCallback((d: { text: string }) => {
     if (d.text !== getDraft().prompt) setDraft({ prompt: d.text });
   }, []);
@@ -130,7 +130,7 @@ export default function NewTask() {
     };
     setNote('');
     try {
-      const { session: found } = await r.request('lastsession', { cwd, agent: draft.agent });
+      const { session: found } = await r.request<{ session?: { id: string; title: string; updated: number; terminal?: string | null } | null }>('lastsession', { cwd, agent: draft.agent });
       if (!current()) return;
       if (!found) setNote(tr('这个目录里没有 {agent} 的旧对话', { agent: m?.agentNames?.[draft.agent] || draft.agent }));
       else if (found.terminal) router.replace({ pathname: '/chat', params: { machine: m.id, terminal: found.terminal } });
@@ -161,7 +161,7 @@ export default function NewTask() {
       const images = receipt?.images ?? [];
       if (!receipt) {
         for (const p of canPicture ? pictures : []) {
-          images.push((await write(m.id, 'image', { data: p.base64 }, { device })).path);
+          images.push((await write<{ path: string }>(m.id, 'image', { data: p.base64 }, { device })).path);
         }
       }
       if (worktree && !currentForm(started)) return true;
@@ -173,7 +173,7 @@ export default function NewTask() {
       const fields = draft.resume
         ? { resume: draft.resume.id, ...where, ...(prompt ? { prompt } : {}) }
         : { cwd, agent: draft.agent, prompt, ...where, ...(receipt ? { worktree: true, request: receipt.request } : {}) };
-      const ok = await write(m.id, 'open', fields, { device, ...(worktree ? { capability: 'openworktree' } : {}) });
+      const ok = await write<{ terminal?: string; space?: string }>(m.id, 'open', fields, { device, ...(worktree ? { capability: 'openworktree' } : {}) });
       if (worktreeKey !== undefined) worktreeRequests.delete(worktreeKey);
       if (ok?.terminal && images.length) rememberSent(m.id, ok.terminal, draft.resume?.id ?? null, images, pictures);
       await refresh(m.id);
@@ -205,7 +205,7 @@ export default function NewTask() {
     const ask = addSpaceAsk(path);
     if (!(await confirm(ask.title, ask.detail, ask.ok)) || !currentForm(started)) return;
     try {
-      const made = await write(m.id, 'addspace', { path }, { device });
+      const made = await write<{ id?: string }>(m.id, 'addspace', { path }, { device });
       await refresh(m.id);
       if (made?.id && currentForm(started)) setDraft({ space: made.id });
     } catch (e) {

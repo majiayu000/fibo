@@ -105,7 +105,7 @@ test('an interrupted host remains uncertain, while a definitive refusal stops no
   const denied = link(() => { throw new Error('repository is outside the selected space'); });
   const refusal = await named(() => denied, 'open', fields, 100, 2).catch((error: Error) => error);
   expect(refusal).not.toBeInstanceOf(UnknownWrite);
-  expect(refusal.message).toBe('repository is outside the selected space');
+  expect(refusal).toHaveProperty('message', 'repository is outside the selected space');
   expect(denied.seen).toHaveLength(1);
 });
 
@@ -116,7 +116,7 @@ test('an interrupted launch reports the retained worktree and preserves the supp
   const retry = link(() => ({ interrupted: true, reason }));
   const failure = await named(() => first, 'open', fields, 100, 2).catch((error: Error) => error);
   expect(failure).toBeInstanceOf(UnknownWrite);
-  expect(failure.message).toBe(reason);
+  expect(failure).toHaveProperty('message', reason);
   await expect(named(() => retry, 'open', fields, 100, 2)).rejects.toBeInstanceOf(UnknownWrite);
   expect(first.seen).toEqual([fields]);
   expect(retry.seen).toEqual([fields]);

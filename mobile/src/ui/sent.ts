@@ -60,6 +60,15 @@ export function picturesFor(sent: SentPictures[], machine: string, terminal: str
   if (!tags?.length) return null;
   const mine = sent.filter((s) => s.machine === machine && s.terminal === terminal && (!s.session || s.session === session));
   if (tags.every((tag) => tag.startsWith('@'))) {
+    // Fast path: when every tag matches one send in order, return its stored array reference
+    // directly so memoized chat rows do not redraw on unrelated renders.
+    const exact = mine.find(
+      (s) =>
+        s.paths?.length === tags.length
+        && s.files.length === tags.length
+        && tags.every((tag, idx) => s.paths![idx] === tag.slice(1)),
+    );
+    if (exact) return exact.files;
     const files = tags.map((tag) => {
       for (const s of mine) {
         const i = s.paths?.indexOf(tag.slice(1)) ?? -1;

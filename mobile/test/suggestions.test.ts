@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { countOffer, countTurn, countUse, statsWords, type SuggestionStats } from '../src/store/suggestionCounts';
 
 const none: SuggestionStats = { since: 0, turns: 0, offered: 0, used: 0, seenTurns: [], seenOffers: [] };
@@ -23,5 +24,14 @@ describe('suggestion stats', () => {
     expect(statsWords(none)).toContain('还没有记录');
     const s = { ...none, since: new Date(2026, 10, 6).getTime() / 1000, turns: 20, offered: 5, used: 1 };
     expect(statsWords(s)).toBe('11 月 6 日起：20 轮里 5 轮有建议，点用 1 次。');
+  });
+
+  test('useSuggestion guards against overlapping polls while a request is in flight', () => {
+    const out = execFileSync(process.execPath, [new URL('./native/suggestion.ts', import.meta.url).pathname], {
+      cwd: new URL('..', import.meta.url).pathname,
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+    expect(out.trim()).toBe('ok');
   });
 });

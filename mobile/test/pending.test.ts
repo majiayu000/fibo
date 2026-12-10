@@ -1,5 +1,18 @@
 import { afterEach, expect, jest, test } from 'bun:test';
-import { addPending, beginQueuedNow, pendingDisplayMatches, pendingFor, queuedNowReceipt, retireLogged, schedulePendingExpiry, updatePending, type Pending } from '../src/store/pending';
+import {
+  PENDING_STALE_MS,
+  addPending,
+  beginQueuedNow,
+  forgetPending,
+  pendingDisplayMatches,
+  pendingFor,
+  pruneExpiredPending,
+  queuedNowReceipt,
+  retireLogged,
+  schedulePendingExpiry,
+  updatePending,
+  type Pending,
+} from '../src/store/pending';
 
 const draft = { text: '先看测试', at: 100, after: 3, generation: 'a' } as const;
 const target = (terminal: string, session: string, device = 'first', machine = 'mac') => ({ machine, device, terminal, session });
@@ -169,4 +182,43 @@ test('old pending text is paired once per nearby logged user row, for display on
   expect(pendingDisplayMatches([current, unknown], [row], 'new')).toEqual(new Set());
   expect(retireLogged(old, [row], 'new')).toBe(old);
   expect(all[0]).toEqual({ ...draft, id: 1, how: 'queue' });
+});
+
+test('pending bubbles expire in the background even after leaving the chat screen', () => {
+  const advance = idleClock();
+  const chat = target('offscreen-pane', 'offscreen-session', 'first', 'stale-mac');
+  addPending(chat, draft);
+  expect(pendingFor(chat)).toHaveLength(1);
+  advance(PENDING_STALE_MS - 1);
+  expect(pendingFor(chat)).toHaveLength(1);
+  advance(1);
+  expect(pendingFor(chat)).toEqual([]);
+  // Explicit prune with custom age cleans remaining items immediately.
+  addPending(chat, draft);
+  expect(pruneExpiredPending(Date.now() + 5000, 1000)).toBe(true);
+  expect(pendingFor(chat)).toEqual([]);
+});
+
+test('forgetPending clears pending bubbles and in-flight send-now claims for one machine only', () => {
+  const a = target('fp-t', 'fp-s', 'first', 'forget-pending-a');
+  const b = target('fp-t', 'fp-s', 'first', 'forget-pending-b');
+  addPending(a, draft);
+  addPending(b, draft);
+  const claimA = beginQueuedNow(a, 'turn-1');
+  const claimB = beginQueuedNow(b, 'turn-1');
+  expect(claimA).not.toBeNull();
+  expect(claimB).not.toBeNull();
+
+  forgetPending('forget-pending-a');
+  expect(pendingFor(a)).toEqual([]);
+  expect(pendingFor(b)).toHaveLength(1);
+  // The claim for machine A was cleared so a fresh claim succeeds; B stays claimed.
+  const retryA = beginQueuedNow(a, 'turn-1');
+  expect(retryA).not.toBeNull();
+  expect(beginQueuedNow(b, 'turn-1')).toBeNull();
+
+  retryA?.();
+  claimB?.();
+  forgetPending('forget-pending-a');
+  forgetPending('forget-pending-b');
 });
