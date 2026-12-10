@@ -521,6 +521,43 @@ fn register_symbols() -> Result<(), &'static str> {
     ))
 }
 
+/// Translated UI strings consumed directly by `native.m` (outside `desktop.rs` panel JSON).
+fn native_word_cstr(key: &str) -> Option<&'static std::ffi::CStr> {
+    static WORDS: std::sync::OnceLock<std::collections::HashMap<&'static str, std::ffi::CString>> =
+        std::sync::OnceLock::new();
+    let words = WORDS.get_or_init(|| {
+        [
+            ("copied_error", t!("已复制错误")),
+            ("spoken_sep", t!("，")),
+            ("notify_needs_app", t!("系统通知需要从 Fibo.app 启动")),
+            ("notify_allowed", t!("系统通知已允许")),
+            (
+                "notify_denied",
+                t!("系统未允许通知，请在系统设置中手动打开 Fibo 通知；工作台列表仍可使用"),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| Some((k, std::ffi::CString::new(v.replace('\0', " ")).ok()?)))
+        .collect()
+    });
+    words.get(key).map(std::ffi::CString::as_c_str)
+}
+
+/// C entry point read by `native.m` so `main.rs` needs no platform `#[cfg]` boundary bypass.
+///
+/// # Safety
+/// `key`, when non-null, must point to a valid NUL-terminated C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fibo_native_word(key: *const std::ffi::c_char) -> *const std::ffi::c_char {
+    if key.is_null() {
+        return std::ptr::null();
+    }
+    let Ok(key) = unsafe { std::ffi::CStr::from_ptr(key) }.to_str() else {
+        return std::ptr::null();
+    };
+    native_word_cstr(key).map_or(std::ptr::null(), std::ffi::CStr::as_ptr)
+}
+
 #[cfg(test)]
 mod startup_tests {
     use super::*;
@@ -555,6 +592,36 @@ mod startup_tests {
             .expect_err("startup must report the attach error to the caller");
             assert_eq!(error.kind(), kind);
             assert_eq!(error.to_string(), message);
+        }
+    }
+
+    #[test]
+    fn native_words_expose_all_keys_with_english_translations() {
+        for key in [
+            "copied_error",
+            "spoken_sep",
+            "notify_needs_app",
+            "notify_allowed",
+            "notify_denied",
+        ] {
+            let c_key = std::ffi::CString::new(key).unwrap();
+            let ptr = unsafe { fibo_native_word(c_key.as_ptr()) };
+            assert!(!ptr.is_null(), "missing native word key {key}");
+            let value = unsafe { std::ffi::CStr::from_ptr(ptr) }.to_str().unwrap();
+            assert!(!value.is_empty(), "empty native word key {key}");
+        }
+        assert!(unsafe { fibo_native_word(std::ptr::null()) }.is_null());
+        for zh in [
+            "已复制错误",
+            "，",
+            "系统通知需要从 Fibo.app 启动",
+            "系统通知已允许",
+            "系统未允许通知，请在系统设置中手动打开 Fibo 通知；工作台列表仍可使用",
+        ] {
+            assert!(
+                fibo_core::i18n::english(zh).is_some(),
+                "missing English translation for {zh}"
+            );
         }
     }
 }

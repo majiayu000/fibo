@@ -11,6 +11,7 @@ use fibo_remote::protocol::{Card, Phase};
 
 mod add_space;
 pub(super) mod attention;
+mod hosted_strips;
 pub(super) mod quiet;
 mod quiet_space;
 mod remote_menu;
@@ -19,17 +20,13 @@ pub(in crate::workbench) use shared_row::MachineRow;
 
 pub(in crate::workbench) use add_space::AddingSpace;
 
-/// A running terminal of another machine, as its host listed it: what the counts of
-/// what needs you, ⌘J and the right-click menu go by. The column's rows are its sessions
-/// (`MachineRow`).
+/// A running terminal of another machine, as its host listed it: what ⌘J and the
+/// right-click menu go by. The column's rows are its sessions (`MachineRow`).
 pub(super) struct RemoteRow {
     /// The name its host reports, which its peek's title shows.
     pub(super) host_name: String,
-    pub(super) online: bool,
     key: String,
     pub(super) card: Card,
-    /// Its machine is 先不管: gray, and links coming and going do not show.
-    quiet: bool,
 }
 
 /// `user@host` reads as `host`: the short name is what fits a row.
@@ -120,37 +117,30 @@ impl Workbench {
         format!("machine:{host}")
     }
 
-    /// Machine `index`'s sessions, as its host listed them last.
-    pub(super) fn remote_rows_of(&self, index: usize) -> Vec<RemoteRow> {
-        let Some(remote) = self.machines.get(index) else {
-            return Vec::new();
-        };
-        let view = remote.view.lock().unwrap().clone();
-        let host_name = view
-            .machine
-            .as_ref()
-            .map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
-        let online = view.link == Link::Online;
-        view.terminals
-            .iter()
-            .filter(|c| listed_card(c))
-            .map(|card| RemoteRow {
-                host_name: host_name.clone(),
-                online,
-                key: remote_key(&view, &card.id),
-                quiet: view.spec.quiet,
-                card: card.clone(),
-            })
-            .collect()
-    }
     pub(super) fn remote_row_with_key(&self, key: &str) -> Option<(usize, RemoteRow)> {
-        (0..self.machines.len()).find_map(|index| {
-            let row = self
-                .remote_rows_of(index)
-                .into_iter()
-                .find(|r| r.key == key)?;
-            Some((index, row))
-        })
+        self.machines
+            .iter()
+            .enumerate()
+            .find_map(|(index, remote)| {
+                let view = remote.view.lock().unwrap();
+                let card = view
+                    .terminals
+                    .iter()
+                    .find(|c| listed_card(c) && remote_key(&view, &c.id) == key)?
+                    .clone();
+                let host_name = view
+                    .machine
+                    .as_ref()
+                    .map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
+                Some((
+                    index,
+                    RemoteRow {
+                        host_name,
+                        key: key.to_owned(),
+                        card,
+                    },
+                ))
+            })
     }
     /// The other machines' rows that go in 会话优先's own list.
     pub(super) fn listed_remote_rows<'a>(&'a self, cx: &'a gpui::App) -> Vec<MachineRow<'a>> {
@@ -168,13 +158,31 @@ impl Workbench {
             _ => Vec::new(),
         }
     }
+    /// How many sessions machine `index` lists, counted under lock without cloning its cards.
+    pub(super) fn remote_row_count(&self, index: usize) -> usize {
+        self.machines.get(index).map_or(0, |remote| {
+            let view = remote.view.lock().unwrap();
+            view.terminals.iter().filter(|c| listed_card(c)).count()
+        })
+    }
+    /// Lightweight summary `(host, online, needs_you)` for chips and rail buttons in one lock.
+    pub(super) fn remote_chip_info(&self, index: usize) -> Option<(String, bool, usize)> {
+        let view = self.machines.get(index)?.view.lock().unwrap();
+        let online = view.link == Link::Online;
+        let need = if online && !view.spec.quiet {
+            view.terminals
+                .iter()
+                .filter(|c| listed_card(c) && c.needs_you)
+                .count()
+        } else {
+            0
+        };
+        Some((view.spec.host.clone(), online, need))
+    }
     /// How many of a machine's sessions need you now. A machine that dropped off cannot
     /// say, so it counts none.
     pub(super) fn remote_needs(&self, index: usize) -> usize {
-        self.remote_rows_of(index)
-            .iter()
-            .filter(|r| r.online && !r.quiet && r.card.needs_you)
-            .count()
+        self.remote_chip_info(index).map_or(0, |(_, _, need)| need)
     }
     /// What a quiet machine's line counts: the last it listed, connected or not.
     pub(super) fn quiet_waiting(&self, index: usize) -> usize {
@@ -371,10 +379,30 @@ impl Workbench {
     }
     fn remote_waiting_rows(&self) -> impl Iterator<Item = (usize, RemoteRow)> + '_ {
         self.hosts.remote_waiting.routes.iter().flat_map(|&index| {
-            self.remote_rows_of(index)
-                .into_iter()
-                .filter(|r| r.card.needs_you)
-                .map(move |r| (index, r))
+            let Some(remote) = self.machines.get(index) else {
+                return Vec::new().into_iter();
+            };
+            let view = remote.view.lock().unwrap();
+            let host_name = view
+                .machine
+                .as_ref()
+                .map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
+            let rows: Vec<_> = view
+                .terminals
+                .iter()
+                .filter(|c| listed_card(c) && c.needs_you)
+                .map(|card| {
+                    (
+                        index,
+                        RemoteRow {
+                            host_name: host_name.clone(),
+                            key: remote_key(&view, &card.id),
+                            card: card.clone(),
+                        },
+                    )
+                })
+                .collect();
+            rows.into_iter()
         })
     }
     /// Makes sure the session opened by a jump is on the list: a space shown alone stays

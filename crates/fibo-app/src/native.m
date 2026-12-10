@@ -39,10 +39,16 @@ static BOOL dark_mode(void) {
     return [name isEqualToString:NSAppearanceNameDarkAqua];
 }
 static NSString *text(id value) { return [value isKindOfClass:NSString.class]?value:@""; }
-// The panel's fixed words come from the window (desktop.rs "words"), in its language.
+extern const char *fibo_native_word(const char *key) __attribute__((weak));
+// The panel's fixed words come from the window (desktop.rs "words", else main.rs fibo_native_word), in its language.
 static NSString *word(NSDictionary *data,NSString *key,NSString *fallback) {
     id value=data[@"words"][key];
-    return [value isKindOfClass:NSString.class]?value:fallback;
+    if([value isKindOfClass:NSString.class]) return value;
+    if(fibo_native_word) {
+        const char *translated=fibo_native_word(key.UTF8String);
+        if(translated) return [NSString stringWithUTF8String:translated];
+    }
+    return fallback;
 }
 static NSTextField *label(NSString *string,CGFloat size,NSFontWeight weight,NSColor *ink) {
     NSTextField *field=[NSTextField labelWithString:string?:@""];
@@ -165,7 +171,7 @@ static NSImage *tray_mark(BOOL offline) {
 - (void)copyError:(NSButton *)button {
     NSString *error=text(self.data[@"connection"][@"error"]);
     [NSPasteboard.generalPasteboard clearContents];[NSPasteboard.generalPasteboard setString:error forType:NSPasteboardTypeString];
-    [self route:@"notice:已复制错误"];
+    [self route:[@"notice:" stringByAppendingString:word(self.data,@"copied_error",@"已复制错误")]];
 }
 - (void)show:(id)sender {
     if(self.popover.shown) {[self.popover close];return;}
@@ -214,7 +220,8 @@ static NSImage *tray_mark(BOOL offline) {
         [meta.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],[meta.trailingAnchor constraintLessThanOrEqualToAnchor:view.trailingAnchor constant:-8],
         [meta.topAnchor constraintEqualToAnchor:summary.bottomAnchor constant:2],[meta.bottomAnchor constraintEqualToAnchor:view.bottomAnchor constant:-9],
     ]];
-    NSString *spoken=[NSString stringWithFormat:@"%@，%@，%@，%@",row[@"title"],row[@"summary"],row[@"age"],text(row[@"meta"])];
+    NSString *sep=word(self.data,@"spoken_sep",@"，");
+    NSString *spoken=[@[text(row[@"title"]),text(row[@"summary"]),text(row[@"age"]),text(row[@"meta"])] componentsJoinedByString:sep];
     view.toolTip=spoken;[view setAccessibilityElement:YES];[view setAccessibilityRole:NSAccessibilityButtonRole];[view setAccessibilityLabel:spoken];
     return view;
 }
@@ -399,10 +406,12 @@ void kl_desktop_update(const char *json) {
     if(desktop.popover.shown) [desktop rebuild];
 }
 void kl_notifications_enable(void) {
-    if(!NSBundle.mainBundle.bundleIdentifier) {[desktop route:@"error:系统通知需要从 Fibo.app 启动"];return;}
+    if(!NSBundle.mainBundle.bundleIdentifier) {[desktop route:[@"error:" stringByAppendingString:word(desktop.data,@"notify_needs_app",@"系统通知需要从 Fibo.app 启动")]];return;}
     [[UNUserNotificationCenter currentNotificationCenter]requestAuthorizationWithOptions:UNAuthorizationOptionAlert|UNAuthorizationOptionSound completionHandler:^(BOOL granted,NSError *error){
-        NSString *message=error?[@"error:" stringByAppendingString:error.localizedDescription]:(granted?@"notice:系统通知已允许":@"error:系统未允许通知，请在系统设置中手动打开 Fibo 通知；工作台列表仍可使用");
-        dispatch_async(dispatch_get_main_queue(),^{[desktop route:message];});
+        dispatch_async(dispatch_get_main_queue(),^{
+            NSString *message=error?[@"error:" stringByAppendingString:error.localizedDescription]:(granted?[@"notice:" stringByAppendingString:word(desktop.data,@"notify_allowed",@"系统通知已允许")]:[@"error:" stringByAppendingString:word(desktop.data,@"notify_denied",@"系统未允许通知，请在系统设置中手动打开 Fibo 通知；工作台列表仍可使用")]);
+            [desktop route:message];
+        });
     }];
 }
 /// The alert sound alone, for 提示音 without system notifications.
@@ -410,7 +419,7 @@ void kl_play_sound(void) {
     [[NSSound soundNamed:@"Glass"] play];
 }
 void kl_desktop_notify(const char *session,const char *title,const char *body,int sound,int approval) {
-    if(!NSBundle.mainBundle.bundleIdentifier) {[desktop route:@"error:系统通知需要从 Fibo.app 启动"];return;}
+    if(!NSBundle.mainBundle.bundleIdentifier) {[desktop route:[@"error:" stringByAppendingString:word(desktop.data,@"notify_needs_app",@"系统通知需要从 Fibo.app 启动")]];return;}
     NSString *sid=[NSString stringWithUTF8String:session];
     UNMutableNotificationContent *content=[UNMutableNotificationContent new];content.title=[NSString stringWithUTF8String:title];content.body=[NSString stringWithUTF8String:body];content.userInfo=@{@"session":sid};
     if(approval) content.categoryIdentifier=ApprovalCategory;

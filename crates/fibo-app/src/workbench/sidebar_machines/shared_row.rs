@@ -129,6 +129,7 @@ impl Workbench {
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         self.flat_row(r.from, Some(r), r.l, None, detail, End::State, cx)
+            .child(self.note_remote_row(r.key().to_owned(), r.bucket))
             .into_any_element()
     }
     /// Its second line as the chosen preset shows it.

@@ -27,6 +27,8 @@ pub(in crate::workbench) struct ListScroll {
     pub(in crate::workbench) handle: gpui::ScrollHandle,
     /// This draw's session rows: their place in the list, session and group.
     marks: RefCell<Vec<(usize, String, Bucket)>>,
+    /// Remote rows placed during this draw's prepaint (Mixed, Rail, Sections, Below).
+    remote: Rc<RefCell<Vec<Placed>>>,
     seen: Rc<RefCell<Seen>>,
 }
 impl ListScroll {
@@ -86,6 +88,37 @@ impl Workbench {
         let group = self.row_bucket(l);
         (self.sidebar.scroll.marks.borrow_mut()).push((at, l.0.id.clone(), group));
     }
+    /// Records a remote row's content-relative bounds during prepaint so `list_watch`
+    /// brings it into view on ⌘J / 回到刚才 and holds scroll across every remote layout.
+    pub(in crate::workbench) fn note_remote_row(
+        &self,
+        id: String,
+        group: Bucket,
+    ) -> gpui::AnyElement {
+        let handle = self.sidebar.scroll.handle.clone();
+        let remote = self.sidebar.scroll.remote.clone();
+        gpui::canvas(
+            move |bounds, _, _| {
+                let height = f32::from(bounds.size.height);
+                if height <= 0. {
+                    return;
+                }
+                let view = handle.bounds();
+                // Prepaint bounds include the scroll offset; subtract it for content y.
+                let top = f32::from(bounds.top() - view.top() - handle.offset().y);
+                remote.borrow_mut().push(Placed {
+                    id,
+                    group,
+                    top,
+                    bottom: top + height,
+                });
+            },
+            |_, _, _, _| (),
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
+    }
     /// Goes right before the list's rows, which stay the column's own children: a box around
     /// them would have taffy measure every row's text again (73 M to 123 M a redraw). The
     /// column's handle already knows where its children are; this marks where the rows
@@ -102,38 +135,52 @@ impl Workbench {
         );
         let handle = self.sidebar.scroll.handle.clone();
         let seen = self.sidebar.scroll.seen.clone();
+        let remote_clear = self.sidebar.scroll.remote.clone();
+        let remote_read = self.sidebar.scroll.remote.clone();
         let sidebar = self.redraw.as_ref().map(|r| r.sidebar.clone());
-        let watch = move |_, window: &mut Window, _: &mut gpui::App| {
+        // Prepaint runs before the rows below, clearing any stale remote placements; paint
+        // runs after every row (local and remote, including after_local_list) has prepainted.
+        let prepaint = move |_, _: &mut Window, _: &mut gpui::App| {
+            remote_clear.borrow_mut().clear();
+        };
+        let watch = move |_, (), window: &mut Window, _: &mut gpui::App| {
             let view = handle.bounds();
             let height = f32::from(view.size.height);
             let mut seen = seen.borrow_mut();
             // Mid-fold the rows are wrapped and moving: start again once they settle.
             if moving || height <= 0. {
                 seen.rows.clear();
+                remote_read.borrow_mut().clear();
                 return;
             }
             // Itself among the column's children: the last empty box at the very top.
-            let Some(start) = (0..handle.children_count()).rev().find(|i| {
+            let start = (0..handle.children_count()).rev().find(|i| {
                 handle.bounds_for_item(*i).is_some_and(|b| {
                     f32::from(b.size.height) == 0. && f32::from(b.top() - view.top()).abs() < 0.5
                 })
-            }) else {
-                return;
-            };
+            });
             // Before the column's own scroll, so these are places in its content.
-            let now: Vec<Placed> = marks
-                .iter()
-                .filter_map(|(at, id, group)| {
-                    let row = handle.bounds_for_item(start + 1 + at)?;
-                    let top = f32::from(row.top() - view.top());
-                    Some(Placed {
-                        id: id.clone(),
-                        group: *group,
-                        top,
-                        bottom: top + f32::from(row.size.height),
+            let mut now: Vec<Placed> = match start {
+                Some(start) => marks
+                    .iter()
+                    .filter_map(|(at, id, group)| {
+                        let row = handle.bounds_for_item(start + 1 + at)?;
+                        let top = f32::from(row.top() - view.top());
+                        Some(Placed {
+                            id: id.clone(),
+                            group: *group,
+                            top,
+                            bottom: top + f32::from(row.size.height),
+                        })
                     })
-                })
-                .collect();
+                    .collect(),
+                None => Vec::new(),
+            };
+            now.extend(remote_read.borrow_mut().drain(..));
+            if start.is_none() && now.is_empty() {
+                return;
+            }
+            now.sort_by(|a, b| a.top.total_cmp(&b.top));
             let scroll = -f32::from(handle.offset().y);
             let to = next_scroll(&seen, &now, current.as_deref(), &scope, scroll, height);
             // A session with no row yet is shown once it has one.
@@ -151,7 +198,7 @@ impl Workbench {
                 window.on_next_frame(move |_, cx| super::super::redraw::ask(&view, cx));
             }
         };
-        gpui::canvas(watch, |_, _, _, _| ())
+        gpui::canvas(prepaint, watch)
             .absolute()
             .top_0()
             .left_0()
@@ -296,6 +343,34 @@ mod tests {
         let now = list(&[("a", 300.)]);
         assert_eq!(next_scroll(&was, &now, None, "s", 90., HEIGHT), Some(290.));
         assert_eq!(next_scroll(&was, &now, None, "other", 90., HEIGHT), None);
+    }
+
+    #[test]
+    fn jumping_to_a_remote_row_brings_it_into_sight_and_holds_it() {
+        let now = list(&[("local-a", 0.), ("remote:mac2:pty-1", 220.)]);
+        let before = seen(now.clone(), Some("local-a"));
+        assert_eq!(
+            next_scroll(&before, &now, Some("remote:mac2:pty-1"), "s", 0., HEIGHT),
+            Some(146.)
+        );
+        // Once shown, a new local row arriving above holds the remote row in place.
+        let after_jump = seen(now.clone(), Some("remote:mac2:pty-1"));
+        let shifted = list(&[
+            ("local-new", 0.),
+            ("local-a", 26.),
+            ("remote:mac2:pty-1", 246.),
+        ]);
+        assert_eq!(
+            next_scroll(
+                &after_jump,
+                &shifted,
+                Some("remote:mac2:pty-1"),
+                "s",
+                146.,
+                HEIGHT
+            ),
+            Some(172.)
+        );
     }
 
     #[test]

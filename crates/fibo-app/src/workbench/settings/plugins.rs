@@ -13,6 +13,7 @@ mod detail;
 mod face_editor;
 mod gallery;
 mod machine;
+mod options;
 mod player;
 mod showcase;
 #[cfg(feature = "visual-test")]
@@ -63,6 +64,8 @@ pub(in crate::workbench) struct Market {
     pub(super) scroll: gpui::ScrollHandle,
     /// What each plugin's own files say, read once with the catalog.
     showcase: std::collections::HashMap<String, showcase::Showcase>,
+    /// Latest failing runs per installed plugin id, read when loading or reloading plugins.
+    failing_runs: std::collections::HashMap<String, Vec<fibo_core::plugin_context::Run>>,
     /// A plugin setting being typed: plugin id, key, the field and its Enter/Esc events.
     editing: Option<(
         String,
@@ -103,6 +106,7 @@ impl Market {
             Err(e) => (vec![], Some(e)),
         };
         self.showcase = showcase::read_all(&self.bundled);
+        self.failing_runs = read_failing_runs();
     }
     /// The plugin whose stage plays.
     fn play_id(&self) -> Option<&str> {
@@ -167,11 +171,33 @@ fn short_name(name: &str) -> String {
         .to_owned()
 }
 
+fn read_failing_runs() -> std::collections::HashMap<String, Vec<fibo_core::plugin_context::Run>> {
+    let Some(dir) = plugin::config().map(plugin::dir) else {
+        return std::collections::HashMap::new();
+    };
+    let mut out = std::collections::HashMap::new();
+    for p in plugin::report()
+        .iter()
+        .filter_map(|f| f.result.as_ref().ok())
+    {
+        let runs = fibo_core::plugin_context::runs(&dir, &p.id);
+        let failing: Vec<_> = fibo_core::plugin_context::failing(&runs)
+            .into_iter()
+            .cloned()
+            .collect();
+        if !failing.is_empty() {
+            out.insert(p.id.clone(), failing);
+        }
+    }
+    out
+}
+
 impl SettingsView {
     /// Reads the plugins again and tells the workbench and the host.
     pub(super) fn plugins_changed(&mut self, cx: &mut Context<Self>) {
         plugin::reload();
         self.market.showcase = showcase::read_all(&self.market.offers());
+        self.market.failing_runs = read_failing_runs();
         crate::ui::themes::reload(cx);
         cx.emit(SettingsAction::PluginsChanged);
         cx.notify();
@@ -191,157 +217,6 @@ impl SettingsView {
             });
         })
         .detach();
-    }
-    /// One plugin setting under its plugin.
-    fn option_row(
-        &self,
-        id: &str,
-        o: fibo_core::plugin_context::Opt,
-        v: serde_json::Value,
-        cx: &Context<Self>,
-    ) -> gpui::Div {
-        use fibo_core::plugin_context::{Opt, OptKind};
-        let said = o.description.as_deref().unwrap_or_default();
-        let note = match (o.secret, fibo_core::secret::SUPPORTED) {
-            (false, _) => said.to_owned(),
-            (true, true) => t!("{said}（存在钥匙串里，不写进文件）", said),
-            (true, false) => t!("{said}（这台电脑上还不能保存密钥）", said),
-        };
-        let title = t!("　└ {title}", title = o.title);
-        let (pid, key) = (id.to_owned(), o.key.clone());
-        let save = move |this: &mut Self, value: serde_json::Value, cx: &mut Context<Self>| {
-            this.text_error = plugin::config()
-                .map(plugin::dir)
-                .ok_or_else(|| t!("找不到配置目录").to_owned())
-                .and_then(|d| fibo_core::plugin_context::set(&d, &pid, &key, value))
-                .err();
-            cx.notify();
-        };
-        let key_id = format!("plugin-option-{id}-{}", o.key);
-        let editing = self
-            .market
-            .editing
-            .as_ref()
-            .filter(|(i, k, ..)| i == id && *k == o.key)
-            .map(|(_, _, f, _)| f.clone());
-        let control = match o.kind {
-            OptKind::Boolean => {
-                let on = v.as_bool().unwrap_or(false);
-                div().child(self.switch(key_id, on, cx).on_click(
-                    cx.listener(move |this, _, _, cx| save(this, serde_json::Value::Bool(!on), cx)),
-                ))
-            }
-            OptKind::Choice => {
-                let now = v.as_str().unwrap_or_default().to_owned();
-                let next = o
-                    .choices
-                    .iter()
-                    .position(|c| *c == now)
-                    .map_or(0, |i| (i + 1) % o.choices.len());
-                let next = serde_json::Value::String(o.choices[next].clone());
-                div().child(
-                    secondary(key_id, format!("{now} ▸"))
-                        .on_click(cx.listener(move |this, _, _, cx| save(this, next.clone(), cx))),
-                )
-            }
-            OptKind::String | OptKind::Number => match editing {
-                Some(field) => div().w(px(T::OPTION_FIELD)).child(field),
-                None => {
-                    let shown = Opt::text(&v);
-                    let (pid, opt) = (id.to_owned(), o.clone());
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(T::S8))
-                        .child(
-                            div()
-                                .text_size(px(T::SMALL))
-                                .text_color(T::color(T::secondary()))
-                                .child(if shown.is_empty() {
-                                    t!("（空）").to_owned()
-                                } else if o.secret {
-                                    fibo_core::i18n::say(&shown).to_owned()
-                                } else {
-                                    shown.clone()
-                                }),
-                        )
-                        .child(secondary(key_id, t!("改")).on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.edit_option(&pid, &opt, &shown, window, cx)
-                            },
-                        )))
-                }
-            },
-        };
-        self.row(false, &title, &note, control)
-    }
-    /// Opens a field for a text or number setting; Enter saves it, Esc leaves it.
-    fn edit_option(
-        &mut self,
-        id: &str,
-        opt: &fibo_core::plugin_context::Opt,
-        current: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // A secret is never shown back: you can only type a new one.
-        let (start, masked) = if opt.secret {
-            ("", true)
-        } else {
-            (current, false)
-        };
-        let field = cx.new(|cx| {
-            let field = crate::ui::field::Field::new(&opt.title, start, cx).compact();
-            if masked { field.masked() } else { field }
-        });
-        window.focus(&field.focus_handle(cx), cx);
-        let key = opt.key.clone();
-        let opt = opt.clone();
-        let pid = id.to_owned();
-        let events = cx.subscribe(&field, move |this, field, event, cx| {
-            if let crate::ui::field::FieldEvent::Submit = event {
-                let text = field.read(cx).text.clone();
-                this.text_error = opt
-                    .parse(&text)
-                    .and_then(|v| {
-                        plugin::config()
-                            .map(plugin::dir)
-                            .ok_or_else(|| t!("找不到配置目录").to_owned())
-                            .and_then(|d| fibo_core::plugin_context::set(&d, &pid, &opt.key, v))
-                    })
-                    .err();
-            }
-            this.market.editing = None;
-            cx.notify();
-        });
-        self.market.editing = Some((id.to_owned(), key, field, events));
-        cx.notify();
-    }
-    /// One plugin's right-click actions, each with its own switch.
-    fn action_rows(
-        &self,
-        p: &fibo_core::plugin::Plugin,
-        cx: &Context<Self>,
-    ) -> Vec<gpui::AnyElement> {
-        fibo_core::action::all()
-            .iter()
-            .filter(|a| a.file.parent() == Some(p.dir.as_path()))
-            .map(|a| {
-                let on = a.enabled();
-                let aid = a.id.clone();
-                self.row(
-                    false,
-                    &t!("　└ {title}", title = a.title),
-                    &a.command,
-                    self.switch(format!("action-switch-{}", a.id), on, cx)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.text_error = fibo_core::action::set_enabled(&aid, !on).err();
-                            cx.notify();
-                        })),
-                )
-                .into_any_element()
-            })
-            .collect()
     }
     /// 远程目录, only ever fetched when asked.
     fn remote_row(&self, cx: &Context<Self>) -> gpui::Div {
@@ -431,20 +306,19 @@ impl SettingsView {
         }
         if let Some(p) = &item.plugin {
             note.extend(p.warnings.iter().cloned());
-            let runs = plugin::config()
-                .map(|c| fibo_core::plugin_context::runs(&plugin::dir(c), &p.id))
-                .unwrap_or_default();
-            let now = fibo_core::content::now();
-            for r in fibo_core::plugin_context::failing(&runs)
-                .into_iter()
-                .filter(|r| now.saturating_sub(r.at) < 7 * 86_400)
-            {
-                note.push(t!(
-                    "上次运行失败（{what}）：{detail}；终端里 fibo plugins log {id} 看全部",
-                    what = r.what,
-                    detail = r.detail,
-                    id = p.id
-                ));
+            if let Some(failing) = self.market.failing_runs.get(&p.id) {
+                let now = fibo_core::content::now();
+                for r in failing
+                    .iter()
+                    .filter(|r| now.saturating_sub(r.at) < 7 * 86_400)
+                {
+                    note.push(t!(
+                        "上次运行失败（{what}）：{detail}；终端里 fibo plugins log {id} 看全部",
+                        what = r.what,
+                        detail = r.detail,
+                        id = p.id
+                    ));
+                }
             }
         }
         let id = item.id.clone();

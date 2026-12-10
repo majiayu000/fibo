@@ -172,17 +172,24 @@ impl Host {
             .0
             .as_ref()
             .ok_or_else(|| io::Error::other("not attached"))?;
-        let mut stream = {
+        let check_registered = || -> io::Result<()> {
             let registered = FORWARDS.lock().unwrap();
             attempt.check()?;
-            if !registered.iter().any(|f| Arc::ptr_eq(f, forward)) {
+            if forward.stopped.load(Ordering::Acquire)
+                || !registered.iter().any(|f| Arc::ptr_eq(f, forward))
+            {
                 return Err(io::Error::new(
                     io::ErrorKind::Interrupted,
                     "attachment replaced",
                 ));
             }
-            local::Stream::connect(&forward.local)?
+            Ok(())
         };
+        check_registered()?;
+        // Connect outside `FORWARDS` so a slow local socket never stalls other lookups,
+        // then re-verify ownership before sending any protocol bytes.
+        let mut stream = local::Stream::connect(&forward.local)?;
+        check_registered()?;
         routes::greet(&mut stream, Duration::from_secs(10))?;
         Ok(stream)
     }
@@ -214,9 +221,9 @@ impl Host {
             Some(f) => f
                 .info()
                 .as_ref()
-                .expect("attached machine info")
-                .shell
-                .clone(),
+                .map(|info| info.shell.clone())
+                .filter(|shell| !shell.is_empty())
+                .unwrap_or_else(fibo_platform::shell::interactive),
             None => fibo_platform::shell::interactive(),
         }
     }
@@ -328,15 +335,23 @@ pub fn start(host: &str, root: &Path, attempt: &Attempt) -> io::Result<Host> {
     };
     let kept = register(&forward, root, attempt, relay)?;
     if let Err(e) = ensure_forward(&kept, attempt) {
-        let mut forwards = FORWARDS.lock().unwrap();
-        if Arc::ptr_eq(&kept, &forward) {
+        let removed = if Arc::ptr_eq(&kept, &forward) {
+            let mut forwards = FORWARDS.lock().unwrap();
+            let mut removed = None;
             forwards.retain(|f| {
                 if !Arc::ptr_eq(f, &forward) {
                     return true;
                 }
-                stop_forward(f);
+                f.stopped.store(true, Ordering::Release);
+                removed = Some(f.clone());
                 false
             });
+            removed
+        } else {
+            None
+        };
+        if let Some(removed) = removed {
+            stop_forward(&removed);
         }
         return Err(e);
     }
@@ -548,17 +563,45 @@ fn stop_forward(forward: &Forward) {
     paths::clear_embedded(&forward.local, forward.ways.is_some());
 }
 pub fn forget(host: &str) {
-    FORWARDS.lock().unwrap().retain(|f| {
-        if f.spec.host != host {
-            return true;
+    let removed: Vec<Arc<Forward>> = {
+        let mut forwards = FORWARDS.lock().unwrap();
+        let mut removed = Vec::new();
+        forwards.retain(|f| {
+            if f.spec.host != host {
+                return true;
+            }
+            f.stopped.store(true, Ordering::Release);
+            removed.push(f.clone());
+            false
+        });
+        removed
+    };
+    if removed.is_empty() {
+        return;
+    }
+    for forward in &removed {
+        if let Some(ways) = &forward.ways {
+            ways.stop();
         }
-        stop_forward(f);
-        false
+    }
+    // `forget` is called from the UI thread when reloading machines; kill and reap
+    // child processes outside `FORWARDS` on a background thread so the UI never blocks.
+    std::thread::spawn(move || {
+        for forward in removed {
+            stop_forward(&forward);
+        }
     });
 }
 /// Ends every forward as the app quits.
 pub fn stop() {
-    for forward in FORWARDS.lock().unwrap().drain(..) {
+    let removed: Vec<Arc<Forward>> = {
+        let mut forwards = FORWARDS.lock().unwrap();
+        for forward in forwards.iter() {
+            forward.stopped.store(true, Ordering::Release);
+        }
+        forwards.drain(..).collect()
+    };
+    for forward in removed {
         stop_forward(&forward);
     }
 }
@@ -672,3 +715,52 @@ pub fn visual_drop_link() {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod lock_and_shell_tests {
+    use super::*;
+
+    #[test]
+    fn attached_shell_falls_back_safely_before_info_is_learned() {
+        let forward = Arc::new(Forward::new(
+            Spec::new("unlearned-host".into()),
+            PathBuf::from("/unused/workbench.sock"),
+            false,
+        ));
+        let host = Host(Some(forward.clone()));
+        assert_eq!(host.shell(), fibo_platform::shell::interactive());
+        forward
+            .learn(
+                Via::Ssh,
+                (
+                    "/r/workbench.sock".into(),
+                    "/home/u".into(),
+                    "/bin/zsh".into(),
+                    ("m1".into(), "m1".into()),
+                    None,
+                ),
+            )
+            .unwrap();
+        assert_eq!(host.shell(), "/bin/zsh");
+    }
+
+    #[test]
+    fn forget_detaches_and_marks_stopped_immediately_without_holding_forwards() {
+        let name = format!("forget-test-{}", std::process::id());
+        let forward = Arc::new(Forward::new(
+            Spec::new(name.clone()),
+            PathBuf::from(format!("/unused/{name}/workbench.sock")),
+            false,
+        ));
+        FORWARDS.lock().unwrap().push(forward.clone());
+        forget(&name);
+        assert!(forward.stopped.load(Ordering::Acquire));
+        assert!(
+            !FORWARDS
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|f| Arc::ptr_eq(f, &forward))
+        );
+    }
+}

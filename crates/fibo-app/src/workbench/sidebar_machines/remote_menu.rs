@@ -43,7 +43,22 @@ impl Workbench {
     }
     /// Machine `index`'s card for `terminal`, as its row has it.
     fn remote_card(&self, index: usize, terminal: &str) -> Option<RemoteRow> {
-        (self.remote_rows_of(index).into_iter()).find(|r| r.card.id == terminal)
+        let remote = self.machines.get(index)?;
+        let view = remote.view.lock().unwrap();
+        let card = view
+            .terminals
+            .iter()
+            .find(|c| listed_card(c) && c.id == terminal)?
+            .clone();
+        let host_name = view
+            .machine
+            .as_ref()
+            .map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
+        Some(RemoteRow {
+            host_name,
+            key: remote_key(&view, &card.id),
+            card,
+        })
     }
     /// What it lists: that machine's own session menu for the conversation in `terminal`,
     /// less 关闭终端 where its confirmation could not show (peek on, or this window being
@@ -60,8 +75,12 @@ impl Workbench {
         let w = view.read(cx);
         let session = self.target_session(index, terminal, cx);
         let mut entries = session.map_or_else(Vec::new, |id| w.session_menu_entries(&id));
-        // An ended session there has no terminal to pin.
-        let live = w.workspace.terminals.iter().any(|t| t.id == terminal);
+        // An ended or exited terminal there has no live terminal to pin.
+        let live = w
+            .workspace
+            .terminals
+            .iter()
+            .any(|t| t.id == terminal && t.state == ProcessState::Running);
         if entries.is_empty() && live && w.can_pin() {
             let pinned = w.pins().iter().any(|p| p == terminal);
             let name = if pinned {
@@ -123,63 +142,120 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let card = self.remote_card(index, terminal);
-        // A live terminal opens whether or not a conversation is tied to it: that
-        // machine's 未关联的终端 have none, and their click did nothing.
-        if let (SessionAction::Open, Some(r)) = (action, &card) {
-            self.open_remote_peek(index, r.card.clone(), &r.host_name, window, cx);
-            return;
-        }
-        let Some(session) = self.target_session(index, terminal, cx) else {
-            return;
-        };
-        match (action, card) {
-            // Continuing needs that machine's workbench even if peek is enabled.
-            (SessionAction::Continue, _) => {
-                let Some(host) = self.machine_host(index) else {
+        let session = self.target_session(index, terminal, cx);
+        let live_terminal = session.is_none()
+            && self.machine_view(index).is_some_and(|v| {
+                v.read(cx)
+                    .workspace
+                    .terminals
+                    .iter()
+                    .any(|t| t.id == terminal && t.state == ProcessState::Running)
+            });
+        match resolve_remote_action(action, session, card.is_some(), live_terminal) {
+            RemoteDispatch::Ignore => (),
+            RemoteDispatch::Pin(pin_terminal) => {
+                if let Some(view) = self.machine_view(index) {
+                    view.update(cx, |w, cx| w.toggle_pin(pin_terminal, cx));
+                }
+            }
+            RemoteDispatch::OpenCard => {
+                if let Some(r) = card {
+                    self.open_remote_peek(index, r.card, &r.host_name, window, cx);
+                }
+            }
+            RemoteDispatch::OpenTerminal => {
+                let _ = self.open_on_host(
+                    index,
+                    super::super::hosts::Go::Terminal(terminal.to_owned()),
+                    window,
+                    cx,
+                );
+            }
+            RemoteDispatch::Session(session) => {
+                match (action, card) {
+                    // Continuing needs that machine's workbench even if peek is enabled.
+                    (SessionAction::Continue, _) => {
+                        let Some(host) = self.machine_host(index) else {
+                            return;
+                        };
+                        self.close_peek(cx);
+                        self.show_host(host, None, window, cx);
+                    }
+                    // Ended there: that machine resumes it in its own main area, shown here.
+                    (SessionAction::Open, None) => {
+                        let space = self.machine_view(index).and_then(|v| {
+                            let w = v.read(cx);
+                            let s = w
+                                .workspace
+                                .agent_sessions
+                                .iter()
+                                .find(|s| s.id == session)?;
+                            w.workspace.session_space(s).map(str::to_owned)
+                        });
+                        let go = super::super::hosts::Go::Space(space.unwrap_or_default());
+                        if !self.open_on_host(index, go, window, cx) {
+                            return;
+                        }
+                    }
+                    (SessionAction::Close(_), None) => return,
+                    _ => {}
+                }
+                if matches!(action, SessionAction::Close(_)) {
+                    let go = super::super::hosts::Go::Terminal(terminal.to_owned());
+                    if !self.open_on_host(index, go, window, cx) {
+                        return;
+                    }
+                }
+                let Some(view) = self.machine_view(index) else {
                     return;
                 };
-                self.close_peek(cx);
-                self.show_host(host, None, window, cx);
-            }
-            // Ended there: that machine resumes it in its own main area, shown here.
-            (SessionAction::Open, None) => {
-                let space = self.machine_view(index).and_then(|v| {
-                    let w = v.read(cx);
-                    let s = w
-                        .workspace
-                        .agent_sessions
-                        .iter()
-                        .find(|s| s.id == session)?;
-                    w.workspace.session_space(s).map(str::to_owned)
+                let drawn = self.hosted_view().is_some_and(|v| v == view);
+                view.update(cx, |w, cx| match action {
+                    // 标记完成's animation plays on that machine's pane only while it is drawn.
+                    SessionAction::Settle(outcome) => {
+                        let found = w.workspace.agent_sessions.iter().find(|s| s.id == session);
+                        if let Some(s) = found.cloned() {
+                            w.settle_session(&s, outcome.clone(), drawn, cx);
+                        }
+                    }
+                    _ => w.session_action(&session, action, window, cx),
                 });
-                let go = super::super::hosts::Go::Space(space.unwrap_or_default());
-                if !self.open_on_host(index, go, window, cx) {
-                    return;
-                }
-            }
-            (SessionAction::Close(_), None) => return,
-            _ => {}
-        }
-        if matches!(action, SessionAction::Close(_)) {
-            let go = super::super::hosts::Go::Terminal(terminal.to_owned());
-            if !self.open_on_host(index, go, window, cx) {
-                return;
             }
         }
-        let Some(view) = self.machine_view(index) else {
-            return;
-        };
-        let drawn = self.hosted_view().is_some_and(|v| v == view);
-        view.update(cx, |w, cx| match action {
-            // 标记完成's animation plays on that machine's pane only while it is drawn.
-            SessionAction::Settle(outcome) => {
-                let found = w.workspace.agent_sessions.iter().find(|s| s.id == session);
-                if let Some(s) = found.cloned() {
-                    w.settle_session(&s, outcome.clone(), drawn, cx);
-                }
-            }
-            _ => w.session_action(&session, action, window, cx),
-        });
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RemoteDispatch<'a> {
+    Pin(&'a str),
+    OpenCard,
+    OpenTerminal,
+    Session(String),
+    Ignore,
+}
+
+/// Decides how a remote menu or row click executes: terminal-level actions (Pin, Open on a
+/// live terminal or card) work even when no conversation is linked to the terminal yet.
+fn resolve_remote_action<'a>(
+    action: &'a SessionAction,
+    session: Option<String>,
+    has_card: bool,
+    live_terminal: bool,
+) -> RemoteDispatch<'a> {
+    if let SessionAction::Pin(terminal) = action {
+        return RemoteDispatch::Pin(terminal);
+    }
+    if matches!(action, SessionAction::Open) {
+        if has_card {
+            return RemoteDispatch::OpenCard;
+        }
+        if session.is_none() && live_terminal {
+            return RemoteDispatch::OpenTerminal;
+        }
+    }
+    match session {
+        Some(id) => RemoteDispatch::Session(id),
+        None => RemoteDispatch::Ignore,
     }
 }
 
@@ -269,5 +345,39 @@ impl Workbench {
             .0;
         self.pin_remote(index, terminal, cx);
         Some(entry)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unlinked_live_remote_terminal_can_be_pinned_and_opened() {
+        let pin = SessionAction::Pin("pty-unlinked".into());
+        assert_eq!(
+            resolve_remote_action(&pin, None, false, true),
+            RemoteDispatch::Pin("pty-unlinked")
+        );
+        assert_eq!(
+            resolve_remote_action(&pin, Some("sess-1".into()), true, true),
+            RemoteDispatch::Pin("pty-unlinked")
+        );
+        assert_eq!(
+            resolve_remote_action(&SessionAction::Open, None, true, true),
+            RemoteDispatch::OpenCard
+        );
+        assert_eq!(
+            resolve_remote_action(&SessionAction::Open, None, false, true),
+            RemoteDispatch::OpenTerminal
+        );
+        assert_eq!(
+            resolve_remote_action(&SessionAction::Rename, None, false, true),
+            RemoteDispatch::Ignore
+        );
+        assert_eq!(
+            resolve_remote_action(&SessionAction::Rename, Some("sess-1".into()), true, true),
+            RemoteDispatch::Session("sess-1".into())
+        );
     }
 }
