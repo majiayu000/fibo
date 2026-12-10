@@ -95,6 +95,7 @@ fn input_and_resize_sent_before_the_first_screen_arrives_are_kept() {
             id: "t".into(),
             takeover: true,
             watch: false,
+            clipboard: false,
         },
     )
     .unwrap();

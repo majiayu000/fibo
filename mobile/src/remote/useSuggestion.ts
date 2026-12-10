@@ -22,15 +22,25 @@ export function useSuggestion(machine: string, terminal: string, session: string
     if (!session || turn === null || !focused) return;
     const key = `${machine}/${session}/${turn}`;
     let live = true;
+    let inFlight = false;
     const ask = async () => {
+      if (inFlight) return;
+      const r = remote(machine);
+      if (!r) {
+        if (live) setText(null);
+        return;
+      }
+      inFlight = true;
       try {
-        const got = await remote(machine)?.request('suggestion', { terminal });
+        const got = await r.request<{ session?: string | null; text?: string | null }>('suggestion', { terminal });
         if (!live) return;
         const offered = got?.session === session ? (got.text ?? null) : null;
         setText(offered);
         if (offered) suggestionStats.set((s) => countOffer(s, key));
       } catch {
         if (live) setText(null);
+      } finally {
+        inFlight = false;
       }
     };
     ask();

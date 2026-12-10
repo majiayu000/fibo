@@ -130,16 +130,23 @@ impl Frame {
     }
 }
 
-/// Panics past [`MAX_ID_LEN`], which only a bug here can reach: a relay makes its own short
-/// ids, and a machine refuses a longer one at `Wopen`, before any session has it.
-pub fn encode(kind: u8, id: &str, payload: &[u8]) -> Vec<u8> {
-    assert!(id.len() <= MAX_ID_LEN, "frame id too long");
+/// Encodes a binary relay frame, returning `None` when `id` exceeds [`MAX_ID_LEN`].
+pub fn try_encode(kind: u8, id: &str, payload: &[u8]) -> Option<Vec<u8>> {
+    if id.len() > MAX_ID_LEN {
+        return None;
+    }
     let mut out = Vec::with_capacity(2 + id.len() + payload.len());
     out.push(kind);
     out.push(id.len() as u8);
     out.extend_from_slice(id.as_bytes());
     out.extend_from_slice(payload);
-    out
+    Some(out)
+}
+
+/// Panics past [`MAX_ID_LEN`], which only a bug here can reach: a relay makes its own short
+/// ids, and a machine refuses a longer one at `Wopen`, before any session has it.
+pub fn encode(kind: u8, id: &str, payload: &[u8]) -> Vec<u8> {
+    try_encode(kind, id, payload).expect("frame id too long")
 }
 
 /// `(kind, id, payload)`, or `None` when malformed.
@@ -241,6 +248,16 @@ mod tests {
     #[should_panic(expected = "frame id too long")]
     fn encode_never_cuts_a_longer_id_down_to_its_length_byte() {
         encode(bin::WBIN, &"a".repeat(MAX_ID_LEN + 1), b"x");
+    }
+
+    #[test]
+    fn try_encode_returns_none_past_max_id_len() {
+        assert!(try_encode(bin::WBIN, &"a".repeat(MAX_ID_LEN + 1), b"x").is_none());
+        let ok = try_encode(bin::WBIN, &"a".repeat(MAX_ID_LEN), b"x").unwrap();
+        assert_eq!(
+            decode(&ok),
+            Some((bin::WBIN, "a".repeat(MAX_ID_LEN).as_str(), &b"x"[..]))
+        );
     }
 
     #[test]

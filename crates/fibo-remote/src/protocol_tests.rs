@@ -28,6 +28,18 @@ fn requests_are_flat_objects_tagged_by_op() {
 }
 
 #[test]
+fn worktree_selection_is_opt_in_on_open() {
+    let original = json!({ "id": 3, "op": "open", "space": "sp", "request": "req" });
+    let mut selected = original.clone();
+    selected["worktree"] = json!(true);
+    for wire in [original, selected] {
+        let request: Request = serde_json::from_value(wire.clone()).unwrap();
+        assert!(matches!(&request.op, Op::Open { .. }));
+        assert_eq!(serde_json::to_value(request).unwrap(), wire);
+    }
+}
+
+#[test]
 fn incoming_lines_sort_into_replies_failures_and_streams() {
     let line = |v: Value| serde_json::from_value::<Incoming>(v).unwrap();
     assert!(matches!(
@@ -156,6 +168,7 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
             task: Some("task-1".into()),
             images: vec!["/tmp/img.png".into()],
             resume: None,
+            worktree: true,
             request: Some("req".into()),
         },
         Op::End {

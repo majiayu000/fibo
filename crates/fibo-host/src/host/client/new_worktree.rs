@@ -3,6 +3,7 @@
 use super::worktrees::git_command;
 use super::*;
 use fibo_core::new_worktree::{candidate, folder};
+use fibo_platform::fs::canonical;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -29,10 +30,11 @@ fn os(s: &str) -> &std::ffi::OsStr {
     s.as_ref()
 }
 
-/// The main worktree's folder of the repository `from` is in.
-fn main_root(from: &Path) -> io::Result<PathBuf> {
+/// The current and main checkout roots and their shared Git metadata directory.
+fn roots(from: &Path) -> io::Result<(PathBuf, PathBuf, PathBuf)> {
     let not_repo = || io::Error::other(t!("这里不是 git 仓库，开不了新 worktree"));
-    let top = git(from, [os("rev-parse"), os("--show-toplevel")]).map_err(|_| not_repo())?;
+    let top =
+        PathBuf::from(git(from, [os("rev-parse"), os("--show-toplevel")]).map_err(|_| not_repo())?);
     let common = git(
         from,
         [
@@ -44,11 +46,12 @@ fn main_root(from: &Path) -> io::Result<PathBuf> {
     .map_err(|_| not_repo())?;
     let common = PathBuf::from(common);
     // From inside a linked worktree the new one still goes beside the main repository.
-    Ok(match common.file_name() {
+    let main = match common.file_name() {
         Some(n) if n == ".git" => common.parent().map(Path::to_owned),
         _ => None,
     }
-    .unwrap_or_else(|| PathBuf::from(top)))
+    .unwrap_or_else(|| top.clone());
+    Ok((top, main, common))
 }
 
 fn branch_exists(dir: &Path, branch: &str) -> bool {
@@ -67,9 +70,48 @@ fn branch_exists(dir: &Path, branch: &str) -> bool {
 
 /// Makes it and returns its path; on failure leaves no folder, branch or registration.
 pub(super) fn make(from: &str, name: &str) -> io::Result<String> {
-    let _one = lock(&ONE)?;
+    make_checked(Path::new(from), name, None, || Ok(()))
+}
+
+/// The phone may choose a source only inside the named space. A linked checkout
+/// or separate Git directory can put the repository it writes in another space.
+pub(super) fn make_in_space(
+    from: &str,
+    name: &str,
+    space: &str,
+    authorize: impl FnOnce() -> io::Result<()>,
+) -> io::Result<String> {
+    let denied = || io::Error::other(t!("新 worktree 的 Git 仓库必须在所选空间内"));
     let from = Path::new(from);
-    let root = main_root(from)?;
+    let space = Path::new(space);
+    if !from.is_absolute() || !space.is_absolute() {
+        return Err(denied());
+    }
+    let from = canonical(from).map_err(|_| denied())?;
+    let space = canonical(space).map_err(|_| denied())?;
+    if !from.is_dir() || !from.starts_with(&space) {
+        return Err(denied());
+    }
+    make_checked(&from, name, Some(&space), authorize)
+}
+
+fn make_checked(
+    from: &Path,
+    name: &str,
+    space: Option<&Path>,
+    authorize: impl FnOnce() -> io::Result<()>,
+) -> io::Result<String> {
+    let _one = lock(&ONE)?;
+    let (top, root, common) = roots(from)?;
+    let root = if let Some(space) = space {
+        let inside = |path: &Path| canonical(path).is_ok_and(|path| path.starts_with(space));
+        canonical(&root)
+            .ok()
+            .filter(|root| root.starts_with(space) && inside(&top) && inside(&common))
+            .ok_or_else(|| io::Error::other(t!("新 worktree 的 Git 仓库必须在所选空间内")))?
+    } else {
+        root
+    };
     let home = folder(&root)
         .ok_or_else(|| io::Error::other(t!("这里不是 git 仓库，开不了新 worktree")))?;
     let name = fibo_core::new_worktree::name(name);
@@ -83,6 +125,7 @@ pub(super) fn make(from: &str, name: &str) -> io::Result<String> {
         )));
     };
     let home_was_there = home.exists();
+    authorize()?;
     let added = git(
         from,
         [

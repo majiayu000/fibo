@@ -170,7 +170,7 @@ impl Rules {
         }
         Ok(rules)
     }
-    /// "claude 内置 2026.12.10.1", or the override file it came from.
+    /// "claude 内置 2026.12.10.2", or the override file it came from.
     pub fn origin(&self) -> String {
         match &self.source {
             Source::Bundled => t!("{id} 内置 {version}", id = self.id, version = self.version),
@@ -483,12 +483,14 @@ impl Explained {
             })
             .collect();
         let why = if near.is_empty() {
-            let names: Vec<&str> = self
-                .rules
-                .rules
-                .iter()
-                .map(|r| fibo_core::i18n::say(&r.name))
-                .collect();
+            let mut names: Vec<&str> = Vec::new();
+            // Two wordings of one prompt (plan) share a name and are said once.
+            for r in &self.rules.rules {
+                let name = fibo_core::i18n::say(&r.name);
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
             t!("底部没有{names}的提示", names = names.join(t!("或")))
         } else {
             near.join(t!("；"))
@@ -674,7 +676,7 @@ mod tests {
         // A valid override that also refuses screens showing a transcript viewer.
         let text = crate::agents::DEFAULT_SCREEN_RULES
             .replace("\"id\": \"claude\"", &format!("\"id\": \"{stem}\""))
-            .replace("\"version\": \"2026.12.10.1\"", "\"version\": \"test.1\"")
+            .replace("\"version\": \"2026.12.10.2\"", "\"version\": \"test.1\"")
             .replace(
                 "\"ask\": \"anchor\"",
                 "\"ask\": \"anchor\", \"not\": [{ \"contains\": [\"Showing detailed transcript\"] }]",
@@ -688,7 +690,7 @@ mod tests {
         let viewer = format!("{approval}showing detailed transcript · ctrl+o to toggle\n");
         let e = explain(Arc::clone(&rules), &viewer);
         assert!(!e.waiting());
-        assert!(matches!(&e.found, Err(m) if matches!(m[1], Miss::Excluded(_))));
+        assert!(matches!(&e.found, Err(m) if matches!(m[2], Miss::Excluded(_))));
         assert!(e.fallback().contains("排除行"), "{}", e.fallback());
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -706,12 +708,12 @@ mod tests {
         );
         assert_eq!(
             e.detail(),
-            "规则：approval 审批（claude 内置 2026.12.10.1）\n看到：Do you want to proceed? / ❯ 1. Yes / 2. No"
+            "规则：approval 审批（claude 内置 2026.12.10.2）\n看到：Do you want to proceed? / ❯ 1. Yes / 2. No"
         );
         let idle = explain(Arc::clone(&rules), "$ ls\nsrc\n$ ");
         assert_eq!(
             idle.fallback(),
-            "没认出提问框（底部没有计划或审批或选择题的提示；规则 claude 内置 2026.12.10.1）"
+            "没认出提问框（底部没有计划或审批或选择题的提示；规则 claude 内置 2026.12.10.2）"
         );
         let answered = explain(
             Arc::clone(&rules),
@@ -723,7 +725,7 @@ mod tests {
             answered.fallback()
         );
         assert_eq!(
-            answered.to_json()["misses"][1]["reason"],
+            answered.to_json()["misses"][2]["reason"],
             "output_after_menu"
         );
     }

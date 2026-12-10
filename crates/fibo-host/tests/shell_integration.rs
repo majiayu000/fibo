@@ -164,6 +164,7 @@ impl Session {
                 id: "sh".into(),
                 takeover: false,
                 watch: false,
+                clipboard: false,
             },
         )
         .unwrap();

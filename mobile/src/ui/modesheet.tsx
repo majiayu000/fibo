@@ -41,7 +41,7 @@ export function ModeSheet({
       setError(tr('电脑没连上'));
       return;
     }
-    r.request('modes', { terminal, ...target, kind })
+    r.request<ModeOptions>('modes', { terminal, ...target, kind })
       .then((x) => live && setGot(x))
       .catch((e) => live && setError((e as Error).message));
     return () => {

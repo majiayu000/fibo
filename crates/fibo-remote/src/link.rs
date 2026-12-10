@@ -80,18 +80,57 @@ impl Link {
 
     /// `https://host` → `wss://host`; a bare host is taken as https.
     pub fn websocket_base(relay: &str) -> Result<String, String> {
-        let relay = relay.trim_end_matches('/');
-        if let Some(rest) = relay.strip_prefix("https://") {
-            Ok(format!("wss://{rest}"))
-        } else if let Some(rest) = relay.strip_prefix("http://") {
-            Ok(format!("ws://{rest}"))
-        } else if relay.starts_with("wss://") || relay.starts_with("ws://") {
-            Ok(relay.to_owned())
-        } else if !relay.contains("://") && !relay.is_empty() {
-            Ok(format!("wss://{relay}"))
-        } else {
-            Err(format!("看不懂的中继地址 {relay}"))
+        if relay.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(format!("看不懂的中继地址 {}", relay.escape_debug()));
         }
+        let (scheme, rest) = if let Some(rest) = relay.strip_prefix("https://") {
+            ("wss://", rest)
+        } else if let Some(rest) = relay.strip_prefix("http://") {
+            ("ws://", rest)
+        } else if let Some(rest) = relay.strip_prefix("wss://") {
+            ("wss://", rest)
+        } else if let Some(rest) = relay.strip_prefix("ws://") {
+            ("ws://", rest)
+        } else if !relay.contains("://") && !relay.is_empty() {
+            ("wss://", relay)
+        } else {
+            return Err(format!("看不懂的中继地址 {relay}"));
+        };
+        let rest = rest.trim_end_matches('/');
+        if rest.is_empty() || rest.contains('?') || rest.contains('#') {
+            return Err(format!("看不懂的中继地址 {relay}"));
+        }
+        let authority = rest.split('/').next().unwrap_or("");
+        let host_port = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host);
+        let (host, port) = if let Some(after_open) = host_port.strip_prefix('[') {
+            let Some((v6, after_close)) = after_open.split_once(']') else {
+                return Err(format!("看不懂的中继地址 {relay}"));
+            };
+            let port = if after_close.is_empty() {
+                None
+            } else if let Some(port) = after_close.strip_prefix(':') {
+                Some(port)
+            } else {
+                return Err(format!("看不懂的中继地址 {relay}"));
+            };
+            (v6, port)
+        } else {
+            match host_port.split_once(':') {
+                Some((host, port)) => (host, Some(port)),
+                None => (host_port, None),
+            }
+        };
+        if host.is_empty() {
+            return Err(format!("看不懂的中继地址 {relay}"));
+        }
+        if let Some(port) = port {
+            if port.is_empty() || port.parse::<u16>().is_err() {
+                return Err(format!("看不懂的中继地址 {relay}"));
+            }
+        }
+        Ok(format!("{scheme}{rest}"))
     }
 
     /// Where this phone opens its WebSocket.
@@ -207,7 +246,46 @@ mod tests {
         );
         assert_eq!(base("ws://h:1").unwrap(), "ws://h:1");
         assert_eq!(base("r.example.com").unwrap(), "wss://r.example.com");
+        assert_eq!(base("https://[::1]:8787/").unwrap(), "wss://[::1]:8787");
+        assert_eq!(base("http://[::1]").unwrap(), "ws://[::1]");
+        assert_eq!(
+            base("https://r.example.com/relay/").unwrap(),
+            "wss://r.example.com/relay"
+        );
+        assert_eq!(
+            base("r.example.com:8443").unwrap(),
+            "wss://r.example.com:8443"
+        );
         assert!(base("ftp://x").is_err());
+        for bad in [
+            "",
+            "   ",
+            "/",
+            "https://",
+            "http://",
+            "wss://",
+            "ws://",
+            "https:///",
+            "https:///path",
+            "https://:8080",
+            "https://user@",
+            "https://[]",
+            "https://[::1",
+            "https://r.example.com:notaport",
+            "https://r.example.com:65536",
+            "https://r.example.com:",
+            "https:",
+            "https://r.example.com?q=1",
+            "https://r.example.com#frag",
+            "https://r.example.com\r\nX-Injected: 1",
+            "https://r.example.com\n",
+            "https://r.example.com\x00",
+            "https://r.example.com\x1b[2J",
+            "https://r.example.com\t",
+            " https://r.example.com",
+        ] {
+            assert!(base(bad).is_err(), "expected error for {bad:?}");
+        }
         assert_eq!(unescape(&escape("a b/é%")), "a b/é%");
         assert_eq!(unescape("%zz%4"), "%zz%4");
     }

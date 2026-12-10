@@ -36,6 +36,16 @@ pub struct Transcripts {
     pub events: Vec<EventRule>,
 }
 
+/// Alternate queries for another version of the same CLI's SQLite schema, chosen when
+/// every table in `tables` exists in `sqlite_master`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceSchema {
+    pub tables: Vec<String>,
+    pub sessions: String,
+    pub records: String,
+}
+
 /// A conversation kept in a SQLite database instead of transcript files. The daemon polls
 /// it read-only and writes each session's new rows as JSON lines into a directory of its
 /// own, which then flows through the same watching, parsing and binding as any transcript:
@@ -52,8 +62,40 @@ pub struct RecordSource {
     pub sqlite: PathBuf,
     pub sessions: String,
     pub records: String,
+    /// api 2 (plugin level 10): newer schema queries tried in order before the default
+    /// `sessions`/`records`; the first whose `tables` all exist in the database wins.
+    #[serde(default)]
+    pub schemas: Vec<SourceSchema>,
     #[serde(default = "poll_ms")]
     pub poll_ms: u64,
+}
+impl RecordSource {
+    pub(crate) fn check_queries(&self) -> Result<(), String> {
+        for (name, q) in [("sessions", &self.sessions), ("records", &self.records)] {
+            if !is_select(q) {
+                return Err(t!("source.{name} 要写一条 SELECT 查询", name));
+            }
+        }
+        for (i, schema) in self.schemas.iter().enumerate() {
+            let n = i + 1;
+            if schema.tables.is_empty() || schema.tables.iter().any(|t| t.trim().is_empty()) {
+                return Err(t!("source.schemas 第 {n} 条的 tables 不能为空", n));
+            }
+            for (name, q) in [("sessions", &schema.sessions), ("records", &schema.records)] {
+                if !is_select(q) {
+                    return Err(t!(
+                        "source.schemas 第 {n} 条的 {name} 要写一条 SELECT 查询",
+                        n,
+                        name
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+fn is_select(q: &str) -> bool {
+    q.trim_start().to_ascii_lowercase().starts_with("select")
 }
 fn poll_ms() -> u64 {
     1500

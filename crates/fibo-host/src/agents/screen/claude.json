@@ -1,6 +1,6 @@
 {
   "id": "claude",
-  "version": "2026.12.10.1",
+  "version": "2026.12.10.2",
   "bottom_lines": 16,
   "rules": [
     {
@@ -9,6 +9,16 @@
       "state": "waiting",
       "note": "计划模式的「按这个计划开始吗」，挂在 3 号选项「Tell Claude what to change」上，排在审批前面：2.1.340 起问句换成和审批一样的「Would you like to proceed?」（上面是 Ready to code? 和计划正文），之前是「Claude has written up a plan … Would you like to proceed?」，两种的菜单都以 Yes 开头，下面还有「shift+tab …」「↑ N more lines」和折行的「ctrl+g to edit · 计划文件」。不当审批：1 号会切到 auto mode（2.1.332 是全部放行）。",
       "anchor": { "contains": ["tell claude what to change"] },
+      "anchor_within": 6,
+      "menu": { "side": "above", "first_within": 6, "first_starts_with": "Yes" },
+      "ask": "above_menu"
+    },
+    {
+      "id": "plan-keep-planning",
+      "name": "计划",
+      "state": "waiting",
+      "note": "2.0 时的计划菜单：问句同样是「Would you like to proceed?」，3 号是「No, keep planning」，1 号是「Yes, and auto-accept edits」（开了放行模式时是 bypass permissions），2 号「Yes, and manually approve edits」。不当审批，理由同上。",
+      "anchor": { "contains": ["no, keep planning"] },
       "anchor_within": 6,
       "menu": { "side": "above", "first_within": 6, "first_starts_with": "Yes" },
       "ask": "above_menu"

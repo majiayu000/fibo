@@ -74,3 +74,14 @@ test('the oldest sends fall off, so their copies can be deleted', () => {
   expect(kept.flatMap((x) => x.files)).toEqual(['2.jpg', '3.jpg']);
   expect(dropped.flatMap((x) => x.files)).toEqual(['1.jpg']);
 });
+
+test('picturesFor reuses the stored files array reference for exact single-send matches', () => {
+  const a = '/u/fibo/phone-images/a.png';
+  const b = '/u/fibo/phone-images/b.png';
+  const files = ['a.jpg', 'b.jpg'];
+  const sent: SentPictures[] = [{ machine: 'm', terminal: 't', session: 's', paths: [a, b], files }];
+  const first = picturesFor(sent, 'm', 't', 's', `看这两张 @${a} @${b}`);
+  const second = picturesFor(sent, 'm', 't', 's', `看这两张 @${a} @${b}`);
+  expect(first).toBe(files);
+  expect(second).toBe(first);
+});

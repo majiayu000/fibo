@@ -13,6 +13,9 @@ pub const RESIZED: u8 = 5;
 pub const STATUS: u8 = 6;
 pub const ACK: u8 = 7;
 pub const WRITABLE: u8 = 8;
+/// Text a program copied on the host's machine, to a viewer that asked (`Attach { clipboard }`).
+/// Not 9: that is a split workspace reply's part.
+pub const CLIPBOARD: u8 = 10;
 
 pub fn write_frame(w: &mut impl Write, kind: u8, payload: &[u8]) -> io::Result<()> {
     if payload.len() >= MAX_FRAME {

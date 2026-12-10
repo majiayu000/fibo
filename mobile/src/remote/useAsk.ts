@@ -28,7 +28,8 @@ export function useAsk(machine: string, card: Card | undefined, online: boolean)
     if (!r || !terminal || !session) return;
     let live = true;
     const expectedTurn = turn ?? '';
-    r.request('ask', { terminal, session, turn: expectedTurn })
+    type AskReply = NonNullable<Parameters<typeof askFrom>[0]> & { session?: string; turn?: string; question?: string };
+    r.request<AskReply>('ask', { terminal, session, turn: expectedTurn })
       .then((data) => {
         if (live && data.session === session && data.turn === expectedTurn && data.question === question) {
           setReply({ target, data });

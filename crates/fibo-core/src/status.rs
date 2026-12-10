@@ -524,6 +524,8 @@ fn recorded(w: &Workspace, s: &AgentSession, c: Option<&Content>, now: u64) -> S
     if c.turn == Turn::Waiting && !left_its_terminal {
         return Status::Waiting;
     }
+    // An exit with no code is 停下了: the host hung it up (its pane closed, `fibo close`)
+    // or saw the end only by pid. Rows from before 12-10 kept a close's code: still 出错了.
     let failed = w
         .terminals
         .iter()

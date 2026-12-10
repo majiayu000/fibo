@@ -4,10 +4,17 @@
   "name": "OpenCode",
   "executable": "opencode",
   "input_hint": ["ask anything"],
-  "start": "OPENCODE_SERVER_PASSWORD=$(uuidgen) opencode --port 0",
-  "resume": "OPENCODE_SERVER_PASSWORD=$(uuidgen) opencode --port 0 --session {id}",
+  "start": "opencode",
+  "resume": "opencode --session {id}",
   "source": {
     "sqlite": "~/.local/share/opencode/opencode.db",
+    "schemas": [
+      {
+        "tables": ["session_v2", "session_message", "session_part"],
+        "sessions": "SELECT s.id AS _session, s.parent_id AS _parent, s.directory AS _cwd, MAX(s.time_updated, COALESCE(s.time_busy, 0), COALESCE(s.time_idle, 0), COALESCE((SELECT MAX(time_updated) FROM session_message m WHERE m.session_id = s.id), 0), COALESCE((SELECT MAX(time_updated) FROM session_part p WHERE p.session_id = s.id), 0)) AS _t, CASE WHEN s.title LIKE 'New session - %' THEN NULL ELSE s.title END AS _title FROM session_v2 s WHERE (MAX(s.time_updated, COALESCE(s.time_busy, 0), COALESCE(s.time_idle, 0)) > ?1 OR COALESCE(s.time_busy, 0) > COALESCE(s.time_idle, 0) OR s.id IN (SELECT session_id FROM session_message WHERE time_created > ?1)) AND MAX(s.time_updated, COALESCE(s.time_busy, 0), COALESCE(s.time_idle, 0)) > (CAST(strftime('%s','now') AS INTEGER) - 30 * 86400) * 1000 ORDER BY _t",
+        "records": "SELECT * FROM (SELECT m.time_updated AS _t, '0:' || m.id AS _id, 'user' AS role, 'text' AS type, substr(json_extract(m.data, '$.text'), 1, 4000) AS text, NULL AS tool, NULL AS call, NULL AS status, NULL AS command, NULL AS file, NULL AS exit, NULL AS output, NULL AS reason, NULL AS tool_error, NULL AS question, CAST(m.time_updated / 1000 AS INTEGER) AS timestamp FROM session_message m WHERE m.session_id = ?1 AND m.type = 'user' UNION ALL SELECT m.time_updated, '1:' || p.message_id || ':' || printf('%04d', p.ordinal), 'assistant', 'text', substr(json_extract(p.data, '$.text'), 1, 4000), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, CAST(m.time_updated / 1000 AS INTEGER) FROM session_part p JOIN session_message m ON m.id = p.message_id WHERE p.session_id = ?1 AND p.type = 'text' AND json_extract(m.data, '$.time.completed') IS NOT NULL UNION ALL SELECT p.time_updated, '1:' || p.message_id || ':' || printf('%04d', p.ordinal) || CASE json_extract(p.data, '$.state.status') WHEN 'running' THEN ':0' ELSE ':1' END, 'assistant', 'tool', NULL, json_extract(p.data, '$.name'), COALESCE(p.call_id, json_extract(p.data, '$.id')), json_extract(p.data, '$.state.status'), json_extract(p.data, '$.state.input.command'), COALESCE(json_extract(p.data, '$.state.input.path'), json_extract(p.data, '$.state.input.filePath')), json_extract(p.data, '$.state.metadata.exit'), substr(COALESCE(json_extract(p.data, '$.state.content[0].text'), json_extract(p.data, '$.state.output')), 1, 2000), NULL, substr(COALESCE(json_extract(p.data, '$.state.error.message'), json_extract(p.data, '$.state.error')), 1, 200), json_extract(p.data, '$.state.input.questions[0].question'), CAST(p.time_updated / 1000 AS INTEGER) FROM session_part p WHERE p.session_id = ?1 AND p.type = 'tool' AND (json_extract(p.data, '$.state.status') IN ('completed', 'error') OR (json_extract(p.data, '$.name') = 'question' AND json_extract(p.data, '$.state.status') = 'running')) UNION ALL SELECT m.time_updated, '3:' || m.id, NULL, 'idle', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, json_extract(m.data, '$.outcome'), NULL, NULL, CAST(m.time_updated / 1000 AS INTEGER) FROM session_message m WHERE m.session_id = ?1 AND m.type = 'idle' AND json_extract(m.data, '$.outcome') IS NOT NULL UNION ALL SELECT m.time_updated, '2:' || m.id, NULL, CASE WHEN json_extract(m.data, '$.error.type') = 'aborted' OR json_extract(m.data, '$.error.name') = 'MessageAbortedError' THEN 'message-aborted' ELSE 'message-error' END, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, COALESCE(json_extract(m.data, '$.error.type'), json_extract(m.data, '$.error.name')), NULL, NULL, CAST(m.time_updated / 1000 AS INTEGER) FROM session_message m WHERE m.session_id = ?1 AND m.type = 'assistant' AND json_extract(m.data, '$.error') IS NOT NULL UNION ALL SELECT m.time_updated, '1:' || m.id || ':' || printf('%04d', CAST(je.key AS INTEGER)), 'assistant', json_extract(je.value, '$.type'), CASE WHEN json_extract(je.value, '$.type') = 'text' THEN substr(json_extract(je.value, '$.text'), 1, 4000) ELSE NULL END, json_extract(je.value, '$.name'), json_extract(je.value, '$.id'), json_extract(je.value, '$.state.status'), json_extract(je.value, '$.state.input.command'), COALESCE(json_extract(je.value, '$.state.input.path'), json_extract(je.value, '$.state.input.filePath')), json_extract(je.value, '$.state.metadata.exit'), substr(COALESCE(json_extract(je.value, '$.state.content[0].text'), json_extract(je.value, '$.state.output')), 1, 2000), NULL, substr(COALESCE(json_extract(je.value, '$.state.error.message'), json_extract(je.value, '$.state.error')), 1, 200), json_extract(je.value, '$.state.input.questions[0].question'), CAST(m.time_updated / 1000 AS INTEGER) FROM session_message m, json_each(json_extract(m.data, '$.content')) je WHERE m.session_id = ?1 AND m.type = 'assistant' AND json_array_length(json_extract(m.data, '$.content')) > 0 AND ((json_extract(je.value, '$.type') = 'text' AND json_extract(m.data, '$.time.completed') IS NOT NULL) OR (json_extract(je.value, '$.type') = 'tool' AND json_extract(je.value, '$.state.status') IN ('completed', 'error'))) UNION ALL SELECT m.time_updated, '3:' || m.id, NULL, 'step-finish', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'stop', NULL, NULL, CAST(m.time_updated / 1000 AS INTEGER) FROM session_message m WHERE m.session_id = ?1 AND m.type = 'assistant' AND json_array_length(json_extract(m.data, '$.content')) > 0 AND json_extract(m.data, '$.time.completed') IS NOT NULL AND json_extract(m.data, '$.error') IS NULL AND json_extract(m.data, '$.content[' || (json_array_length(json_extract(m.data, '$.content')) - 1) || '].type') != 'tool') WHERE (_t, _id) > (?2, ?3) ORDER BY 1, 2"
+      }
+    ],
     "sessions": "SELECT id AS _session, parent_id AS _parent, directory AS _cwd, time_updated AS _t, CASE WHEN title LIKE 'New session - %' THEN NULL ELSE title END AS _title FROM session WHERE time_updated > ?1 AND time_updated > (CAST(strftime('%s','now') AS INTEGER) - 30 * 86400) * 1000 ORDER BY time_updated",
     "records": "SELECT p.time_updated AS _t, p.id AS _id, json_extract(m.data, '$.role') AS role, json_extract(p.data, '$.type') AS type, substr(json_extract(p.data, '$.text'), 1, 4000) AS text, json_extract(p.data, '$.tool') AS tool, json_extract(p.data, '$.callID') AS call, json_extract(p.data, '$.state.status') AS status, json_extract(p.data, '$.state.input.command') AS command, json_extract(p.data, '$.state.input.filePath') AS file, json_extract(p.data, '$.state.metadata.exit') AS exit, substr(json_extract(p.data, '$.state.output'), 1, 2000) AS output, json_extract(p.data, '$.reason') AS reason, substr(json_extract(p.data, '$.state.error'), 1, 200) AS tool_error, json_extract(p.data, '$.state.input.questions[0].question') AS question, CAST(p.time_updated / 1000 AS INTEGER) AS timestamp FROM part p JOIN message m ON m.id = p.message_id WHERE p.session_id = ?1 AND (p.time_updated, p.id) > (?2, ?3) AND (json_extract(p.data, '$.type') IN ('step-start', 'step-finish') OR (json_extract(p.data, '$.type') = 'text' AND (json_extract(m.data, '$.role') = 'user' OR json_extract(p.data, '$.time.end') IS NOT NULL)) OR (json_extract(p.data, '$.type') = 'tool' AND (json_extract(p.data, '$.state.status') IN ('completed', 'error') OR json_extract(p.data, '$.tool') = 'question'))) UNION ALL SELECT m.time_updated, m.id, NULL, CASE json_extract(m.data, '$.error.name') WHEN 'MessageAbortedError' THEN 'message-aborted' ELSE 'message-error' END, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, json_extract(m.data, '$.error.name'), NULL, NULL, CAST(m.time_updated / 1000 AS INTEGER) FROM message m WHERE m.session_id = ?1 AND (m.time_updated, m.id) > (?2, ?3) AND json_extract(m.data, '$.error') IS NOT NULL ORDER BY 1, 2",
     "poll_ms": 1500
@@ -31,6 +38,18 @@
         "when": {
           "/type": "tool",
           "/tool": "bash"
+        },
+        "tool": {
+          "id": "/call",
+          "name": "/tool",
+          "kind": "command",
+          "command": "/command"
+        }
+      },
+      {
+        "when": {
+          "/type": "tool",
+          "/tool": "shell"
         },
         "tool": {
           "id": "/call",
@@ -101,6 +120,27 @@
       },
       {
         "when": {
+          "/type": "idle",
+          "/reason": "succeeded"
+        },
+        "turn": "completed"
+      },
+      {
+        "when": {
+          "/type": "idle",
+          "/reason": "interrupted"
+        },
+        "turn": "interrupted"
+      },
+      {
+        "when": {
+          "/type": "idle",
+          "/reason": "failed"
+        },
+        "turn": "error"
+      },
+      {
+        "when": {
           "/type": "tool",
           "/status": "error",
           "/tool_error": "The user rejected permission to use this specific tool call."
@@ -128,18 +168,18 @@
   },
   "screen_rules": {
     "id": "opencode",
-    "version": "2026.11.06.1",
+    "version": "2026.12.10.1",
     "bottom_lines": 30,
     "rules": [
       {
         "id": "permission",
         "name": "权限",
         "state": "waiting",
-        "note": "权限框：Allow once / Allow always / Reject 排成一行，没有编号，按回车选光标所在的一项。OpenCode 1.19.5 实测。",
+        "note": "权限框：Allow once / Allow always（v2 为 Always allow）/ Reject 排成一行，没有编号，按回车选光标所在的一项。OpenCode 1.19.5 与 2.5.1 实测。",
         "anchor": {
           "contains": [
             "allow once",
-            "allow always",
+            "always",
             "reject"
           ]
         },
@@ -151,7 +191,8 @@
         "ask_line": {
           "starts_with": [
             "$ ",
-            "→ "
+            "→ ",
+            "△ Permission required"
           ]
         }
       }
