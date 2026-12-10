@@ -452,7 +452,7 @@ function follow(id: string, r: Remote) {
       clearTimeout(retryTimer);
       retryTimer = setTimeout(() => {
         retryTimer = undefined;
-        if (!r.ended && remotes.get(id) === r) follow(id, r).opened.catch(() => r.close());
+        if (!r.ended && remotes.get(id) === r) subscribe().catch(() => r.close());
       }, 1000);
       return;
     }
@@ -465,9 +465,10 @@ function follow(id: string, r: Remote) {
       if (remotes.get(id) === r) refresh(id);
     }, refreshWait(Date.now(), last));
   };
-  const opened = r.stream('events', {}, (m) => receive(m.type === 'end'));
+  // The socket outlives individual events streams, so they share its timers and cleanup.
+  const subscribe = () => r.stream('events', {}, (m) => receive(m.type === 'end'));
   return {
-    opened,
+    opened: subscribe(),
     flush() {
       if (stopped) receive(true);
       if (changed) receive(false);

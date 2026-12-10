@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mock } from 'bun:test';
+import { jest, mock } from 'bun:test';
 import { TRANSCRIBE_TIMEOUT_MS, type Remote } from '../../src/remote/client';
 import type { Link } from '../../src/remote/link';
 import { rn } from '../rn';
@@ -97,6 +97,7 @@ class MockRemote {
   eventHandler: ((m: { type?: string }) => void) | null = null;
   requests: { op: string; fields?: Record<string, unknown>; timeoutMs?: number }[] = [];
   listCount = 0;
+  eventStreams = 0;
   cardDoing = 'step-1';
   dropOnTranscribe = false;
 
@@ -133,6 +134,7 @@ class MockRemote {
   }
 
   async stream(_op: string, _fields: Record<string, unknown>, onMessage: (m: { type?: string }) => void) {
+    this.eventStreams++;
     this.eventHandler = onMessage;
     return { stream: 1, close: async () => undefined };
   }
@@ -210,7 +212,23 @@ try {
   assert.notEqual(reconnectedA, currentA);
   assert.equal(reconnectedA.requests.filter((r) => r.op === 'transcribe').length, 0, 'transcribe must not replay after reconnect');
 
-  // 4. follow() cancels queued timers on connection end
+  // 4. The same connection replaces an ended events stream without retaining its old cleanup.
+  const activeHandlers = reconnectedA.handlers.length;
+  const streamsBefore = reconnectedA.eventStreams;
+  jest.useFakeTimers();
+  try {
+    for (let i = 0; i < 10; i++) {
+      reconnectedA.eventHandler?.({ type: 'end' });
+      jest.advanceTimersByTime(1000);
+      await Promise.resolve();
+    }
+    assert.equal(reconnectedA.eventStreams, streamsBefore + 10, 'events stream reopened after each EOF');
+    assert.equal(reconnectedA.handlers.length, activeHandlers, 'a reopened events stream does not retain another connection-end handler');
+  } finally {
+    jest.useRealTimers();
+  }
+
+  // 5. follow() cancels queued timers on connection end
   const beforeEndLists = reconnectedA.listCount;
   reconnectedA.eventHandler?.({ type: 'event' });
   reconnectedA.end({ code: 1012, reason: 'closed right after event' });
@@ -221,7 +239,7 @@ try {
   hub.reconnect('m1');
   await settle();
 
-  // 5. forget('m1') cleans chatCache (new + legacy untagged), sentPictures, reviewed, chatDraft, pending, leaving m2 intact
+  // 6. forget('m1') cleans chatCache (new + legacy untagged), sentPictures, reviewed, chatDraft, pending, leaving m2 intact
   const srcPic = join(documents, 'picked.jpg');
   writeFileSync(srcPic, 'jpeg-bytes');
   cacheChat('m1', 't1', 's1', [{ seq: 1, at: 10, role: 'user', text: 'hi' }], LINK_A.device);
