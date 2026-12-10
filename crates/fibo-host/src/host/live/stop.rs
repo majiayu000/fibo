@@ -52,6 +52,7 @@ pub(super) fn stop_terminal_with(
     let Some((shell, groups)) = terminal_groups(terminal)? else {
         return Ok(());
     };
+    lock(terminal)?.hung_up = true;
     let result = hang_up_groups(&groups, |group| hang_up(group.id));
     let weak = Arc::downgrade(terminal);
     thread::spawn(move || {
@@ -108,6 +109,9 @@ pub(in crate::host) fn dispatch_close(
     closing: HandedClose,
     request: Option<&RequestId>,
 ) -> io::Result<()> {
+    if let Some(terminal) = host.terminals.get(&closing.terminal) {
+        lock(terminal)?.hung_up = true;
+    }
     // The sender waits a full grace period from HUP. On restart the conservative
     // deadline saved with the layout is the only clock that survived.
     let outcome = hang_up_groups(&closing.groups, |group| {

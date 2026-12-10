@@ -44,6 +44,7 @@ fn a_delayed_report_never_writes_into_the_next_conversation() {
         drained: false,
         status: None,
         exit_code: None,
+        hung_up: false,
         title: String::new(),
         cell: CellPixels::default(),
         input_at: None,
