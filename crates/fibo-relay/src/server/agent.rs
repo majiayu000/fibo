@@ -3,6 +3,34 @@ use axum::extract::ws::{Message, WebSocket};
 use futures_util::StreamExt;
 use std::time::Instant;
 
+async fn refuse_agent<S>(sink: &mut S, code: u16, message: &'static str)
+where
+    S: futures_util::Sink<Message> + Unpin,
+{
+    let error = Frame::Error {
+        message: message.into(),
+    };
+    let _ = deliver(
+        sink,
+        Message::Text(error.to_text().into()),
+        CONTROL_WRITE_TIMEOUT,
+    )
+    .await;
+    let _ = deliver(sink, close(code, message), CONTROL_WRITE_TIMEOUT).await;
+}
+
+async fn close_agent_sink<S>(sink: &mut S, code: u16, reason: &'static str, budget: Duration)
+where
+    S: futures_util::Sink<Message> + Unpin,
+{
+    let _ = tokio::time::timeout(budget, async {
+        if sink.send(close(code, reason)).await.is_ok() {
+            let _ = sink.close().await;
+        }
+    })
+    .await;
+}
+
 pub(super) async fn run_agent(relay: Arc<Relay>, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let config = &relay.config;
@@ -33,21 +61,10 @@ pub(super) async fn run_agent(relay: Arc<Relay>, socket: WebSocket) {
             } else if !wire::is_token_hash(&token_hash) {
                 Some((4002, "Invalid token hash"))
             } else {
-                let agents = relay.agents.lock().unwrap_or_else(|e| e.into_inner());
-                (!agents.contains_key(&token_hash) && agents.len() >= config.max_agents)
-                    .then_some((1013, "This relay is full"))
+                None
             };
             if let Some((code, message)) = refuse {
-                let error = Frame::Error {
-                    message: message.into(),
-                };
-                let _ = deliver(
-                    &mut sink,
-                    Message::Text(error.to_text().into()),
-                    CONTROL_WRITE_TIMEOUT,
-                )
-                .await;
-                let _ = deliver(&mut sink, close(code, message), CONTROL_WRITE_TIMEOUT).await;
+                refuse_agent(&mut sink, code, message).await;
                 return;
             }
             let retired: Vec<String> = retired
@@ -68,58 +85,83 @@ pub(super) async fn run_agent(relay: Arc<Relay>, socket: WebSocket) {
     };
 
     let (out, mut outbox) = mpsc::unbounded_channel();
+    let (cut, cut_rx) = watch::channel(None);
     let agent = Arc::new(Agent {
         out,
-        room: Arc::new(Semaphore::new(config.agent_buffer)),
+        cut,
+        room: Arc::new(Semaphore::new(agent_room_limit(config.agent_buffer))),
         socket_slots: Arc::new(Semaphore::new(config.max_sockets_per_agent)),
         sockets: Mutex::default(),
         next: AtomicU64::new(1),
         proto,
     });
-    let replaced = relay
-        .agents
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(token_hash.clone(), agent.clone());
-    if let Some(old) = replaced {
-        let _ = old
-            .out
-            .send(Out::Close(4000, "Replaced by a newer connection"));
-    }
-    relay.set_retired(&token_hash, retired);
-    if proto >= 3 {
-        relay.set_routes(&token_hash, routes.0, routes.1);
-    } else {
-        // Clear any stale v3 routes owned by this token if a protocol < 3 peer takes over.
-        relay.clear_routes_only(&token_hash);
+    if let Err((code, message)) =
+        relay.register_agent(token_hash.clone(), agent.clone(), proto, retired, routes)
+    {
+        refuse_agent(&mut sink, code, message).await;
+        return;
     }
     agent.send(&Frame::Registered { proto: Some(proto) });
 
     let meter = config.usage.meter(&token_hash);
     let seen = Arc::new(Mutex::new(Instant::now()));
     let ping = config.ping;
-    let writer = {
+    let mut writer_cut = cut_rx.clone();
+    let mut writer = {
         let (seen, meter) = (seen.clone(), meter.clone());
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(ping);
             tick.tick().await;
             loop {
                 tokio::select! {
+                    biased;
+                    (code, reason) = was_cut_static(&mut writer_cut) => {
+                        close_agent_sink(&mut sink, code, reason, CONTROL_WRITE_TIMEOUT).await;
+                        break;
+                    }
                     next = outbox.recv() => match next {
                         Some(Out::Msg(m, _permit)) => {
                             meter.to_machine(size(&m));
-                            if !deliver(&mut sink, m, ping * 2).await { break }
-                        }
-                        Some(Out::Close(code, reason)) => {
-                            deliver(&mut sink, close(code, reason), ping * 2).await;
-                            let _ = tokio::time::timeout(CONTROL_WRITE_TIMEOUT, sink.close()).await;
-                            break;
+                            let sent = tokio::select! {
+                                biased;
+                                (code, reason) = was_cut_static(&mut writer_cut) => {
+                                    close_agent_sink(
+                                        &mut sink,
+                                        code,
+                                        reason,
+                                        Duration::from_millis(200),
+                                    )
+                                    .await;
+                                    false
+                                }
+                                sent = deliver(&mut sink, m, ping * 2) => sent,
+                            };
+                            if !sent {
+                                break;
+                            }
                         }
                         None => break,
                     },
                     _ = tick.tick() => {
                         let silent = seen.lock().map(|s| s.elapsed()).unwrap_or_default();
-                        if silent > ping * 2 || !deliver(&mut sink, Message::Ping(Default::default()), ping * 2).await {
+                        if silent > ping * 2 {
+                            break;
+                        }
+                        let pinged = tokio::select! {
+                            biased;
+                            (code, reason) = was_cut_static(&mut writer_cut) => {
+                                close_agent_sink(
+                                    &mut sink,
+                                    code,
+                                    reason,
+                                    Duration::from_millis(200),
+                                )
+                                .await;
+                                false
+                            }
+                            sent = deliver(&mut sink, Message::Ping(Default::default()), ping * 2) => sent,
+                        };
+                        if !pinged {
                             break;
                         }
                     }
@@ -129,11 +171,20 @@ pub(super) async fn run_agent(relay: Arc<Relay>, socket: WebSocket) {
     };
 
     let limit = config.phone_buffer;
-    while let Some(Ok(m)) = tokio::select! {
-        m = stream.next() => m,
-        // The writer ended: replaced, gone silent, or the socket broke.
-        _ = wait_closed(&agent.out) => None,
-    } {
+    let mut reader_cut = cut_rx;
+    let mut cut_ended = false;
+    loop {
+        let next = tokio::select! {
+            biased;
+            _ = was_cut_static(&mut reader_cut) => {
+                cut_ended = true;
+                break;
+            }
+            // The writer ended: gone silent or the socket broke.
+            _ = wait_closed(&agent.out) => break,
+            m = stream.next() => m,
+        };
+        let Some(Ok(m)) = next else { break };
         if let Ok(mut s) = seen.lock() {
             *s = Instant::now();
         }
@@ -158,10 +209,10 @@ pub(super) async fn run_agent(relay: Arc<Relay>, socket: WebSocket) {
                     match sockets.get_mut(&id) {
                         Some(b) => {
                             b.opened = true;
-                            b.pending_bytes = 0;
-                            for (m, permit) in b.pending.drain(..) {
-                                let _ = agent.out.send(Out::Msg(bridged(&id, m, proto), permit));
+                            if let Some(handle) = b.open_timeout.take() {
+                                handle.abort();
                             }
+                            let _ = b.opened_tx.send(true);
                         }
                         None => {
                             drop(sockets);
@@ -174,7 +225,10 @@ pub(super) async fn run_agent(relay: Arc<Relay>, socket: WebSocket) {
                     }
                 }
                 Ok(Frame::Routes { routes, revoked }) if proto >= 3 => {
-                    relay.set_routes(&token_hash, routes, revoked)
+                    if !relay.set_routes_if_current(&token_hash, &agent, routes, revoked) {
+                        cut_ended = true;
+                        break;
+                    }
                 }
                 Ok(Frame::Werr { id, .. }) => {
                     agent.close_phone(&id, 1011, "Machine could not open the socket".into())
@@ -200,23 +254,25 @@ pub(super) async fn run_agent(relay: Arc<Relay>, socket: WebSocket) {
         }
     }
 
-    writer.abort();
-    {
-        let mut agents = relay.agents.lock().unwrap_or_else(|e| e.into_inner());
-        if agents
-            .get(&token_hash)
-            .is_some_and(|a| Arc::ptr_eq(a, &agent))
-        {
-            agents.remove(&token_hash);
-            drop(agents);
-            relay.clear_agent(&token_hash);
-        }
-    }
+    relay.disconnect_agent(&token_hash, &agent);
     // Phones redial instead of talking into a dead tunnel.
     let gone: Vec<_> = agent.sockets().drain().map(|(_, b)| b).collect();
     for b in gone {
         let _ = b
             .cut
             .send(Some((close::MACHINE_GONE, "Machine disconnected".into())));
+    }
+    if cut_ended {
+        if tokio::time::timeout(
+            CONTROL_WRITE_TIMEOUT + Duration::from_millis(250),
+            &mut writer,
+        )
+        .await
+        .is_err()
+        {
+            writer.abort();
+        }
+    } else {
+        writer.abort();
     }
 }

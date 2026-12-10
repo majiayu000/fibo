@@ -3,9 +3,9 @@
 //! `sha256(token)` in memory and never reads a message's contents.
 //!
 //! A slow side never stalls the others:
-//! - Phone → machine: a phone's messages (including pre-`wopened` messages) wait for room
-//!   in its machine's send buffer, so a machine that reads slowly slows phones down instead
-//!   of filling the relay.
+//! - Phone → machine: a phone's opened messages wait for room in its machine's send buffer,
+//!   while pre-`wopened` messages stay inside the socket's own `open_queue` budget and acquire
+//!   `agent.room` only once `wopened` arrives so unaccepted sockets cannot starve live ones.
 //! - Machine → phone: a phone that falls more than `phone_buffer` behind is cut off; the
 //!   machine's socket keeps flowing for its other phones. Fibo machines keep
 //!   [`fibo_remote::secure::WINDOW`] per phone in flight, so only a phone that stops
@@ -40,7 +40,7 @@ use std::{
 };
 use tokio::{
     net::TcpListener,
-    sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore},
+    sync::{mpsc, oneshot, watch, OwnedSemaphorePermit, Semaphore},
 };
 
 mod agent;
@@ -96,6 +96,9 @@ impl Default for Config {
 /// message can never kill its machine's multiplexed relay socket.
 pub const AGENT_MAX_FRAME: usize = 2 << 20;
 pub const PHONE_MAX_MESSAGE: usize = 1 << 20;
+/// Minimum per-message accounting overhead for queued frames so empty (0-byte) frames still
+/// advance `phone_buffer`, `open_queue`, and `agent_buffer` accounting.
+pub(super) const QUEUED_FRAME_OVERHEAD: usize = 64;
 /// An already registered host checks for freshly paired devices once a second.
 const ROUTE_WAIT: Duration = Duration::from_millis(1500);
 /// Upper bound for writing a refusal/close frame to a peer that may not be reading.
@@ -129,7 +132,6 @@ where
         config,
         agents: Mutex::default(),
         routes: Mutex::default(),
-        route_changes: watch::channel(()).0,
     });
     let app = Router::new()
         .route("/healthz", get(health))
@@ -157,69 +159,138 @@ pub(super) struct Relay {
     pub(super) config: Config,
     pub(super) limits: Limits,
     pub(super) agents: Mutex<HashMap<String, Arc<Agent>>>,
-    /// Protocol 3 routes, revocations, retired tokens, and bounded route-ownership leases.
+    /// Protocol 3 routes, revocations, retired tokens, bounded leases, and targeted waiters.
+    /// Lock ordering whenever both are taken: always `agents` before `routes`.
     routes: Mutex<routes::RouteTable>,
-    pub(super) route_changes: watch::Sender<()>,
+}
+
+enum ResolveStep {
+    Agent(Arc<Agent>),
+    Refuse(u16, &'static str),
+    Wait(u64, oneshot::Receiver<()>),
+    NotFound,
+}
+
+fn wake(waiters: Vec<oneshot::Sender<()>>) {
+    for tx in waiters {
+        let _ = tx.send(());
+    }
 }
 
 impl Relay {
-    /// `owner`'s whole list of routes and revoked routes, replacing what it sent before.
-    /// Routes currently owned or leased by another machine are ignored.
-    pub(super) fn set_routes(&self, owner: &str, routes: Vec<String>, revoked: Vec<String>) {
-        let mut table = self.routes.lock().unwrap_or_else(|e| e.into_inner());
-        table.set_routes(
-            owner,
-            routes,
-            revoked,
-            self.config.route_lease_ttl,
-            std::time::Instant::now(),
-        );
-        drop(table);
-        self.route_changes.send_replace(());
-    }
-
-    pub(super) fn set_retired(&self, owner: &str, retired: Vec<String>) {
-        let online: std::collections::HashSet<String> = self
-            .agents
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .keys()
-            .cloned()
-            .collect();
-        let mut table = self.routes.lock().unwrap_or_else(|e| e.into_inner());
-        table.set_retired(owner, retired, &online, std::time::Instant::now());
-    }
-
-    pub(super) fn clear_routes_only(&self, owner: &str) {
-        let mut table = self.routes.lock().unwrap_or_else(|e| e.into_inner());
-        table.clear_routes_only(owner);
-        drop(table);
-        self.route_changes.send_replace(());
-    }
-
-    pub(super) fn clear_agent(&self, owner: &str) {
-        let mut table = self.routes.lock().unwrap_or_else(|e| e.into_inner());
-        table.clear_agent(owner);
-        drop(table);
-        self.route_changes.send_replace(());
-    }
-
-    /// Resolves a phone's route hash to its online agent, or a refusal code when revoked/retired.
-    fn resolve(&self, hash: &str) -> Result<Option<Arc<Agent>>, (u16, &'static str)> {
-        let agents = self.agents.lock().unwrap_or_else(|e| e.into_inner());
-        let hit = self
-            .routes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .lookup(hash);
-        match hit {
-            routes::RouteHit::Active(owner) => Ok(agents.get(&owner).cloned()),
-            routes::RouteHit::Revoked => Err((close::UNPAIRED, "Unpaired by its machine")),
-            routes::RouteHit::Retired => {
-                Err((close::UNKNOWN_MACHINE, "Machine has a new code; pair again"))
+    /// Atomically enforces `max_agents`, installs `agent` (preempting any replaced connection),
+    /// updates retired/route tables, and wakes only waiters targeting the newly installed hashes.
+    pub(super) fn register_agent(
+        &self,
+        token_hash: String,
+        agent: Arc<Agent>,
+        proto: u32,
+        retired: Vec<String>,
+        routes: (Vec<String>, Vec<String>),
+    ) -> Result<(), (u16, &'static str)> {
+        let now = std::time::Instant::now();
+        let (replaced, woken) = {
+            let mut agents = self.agents.lock().unwrap_or_else(|e| e.into_inner());
+            if !agents.contains_key(&token_hash) && agents.len() >= self.config.max_agents {
+                return Err((1013, "This relay is full"));
             }
-            routes::RouteHit::None => Ok(agents.get(hash).filter(|a| a.proto < 3).cloned()),
+            let replaced = agents.insert(token_hash.clone(), agent);
+            let mut table = self.routes.lock().unwrap_or_else(|e| e.into_inner());
+            let mut woken =
+                table.set_retired(&token_hash, retired, |h| agents.contains_key(h), now);
+            if proto >= 3 {
+                woken.extend(table.set_routes(
+                    &token_hash,
+                    routes.0,
+                    routes.1,
+                    self.config.route_lease_ttl,
+                    now,
+                ));
+            } else {
+                // Clear any stale v3 routes owned by this token if a protocol < 3 peer takes over.
+                table.clear_routes_only(&token_hash);
+                woken.extend(table.wake_hash(&token_hash));
+            }
+            (replaced, woken)
+        };
+        if let Some(old) = replaced {
+            old.cut(4000, "Replaced by a newer connection");
         }
+        wake(woken);
+        Ok(())
+    }
+
+    /// Replaces `owner`'s routes and revocations only if `current` is still the active
+    /// connection for `owner`, preventing a replaced connection's trailing `Frame::Routes`
+    /// from overwriting the replacement's routing table.
+    pub(super) fn set_routes_if_current(
+        &self,
+        owner: &str,
+        current: &Arc<Agent>,
+        routes: Vec<String>,
+        revoked: Vec<String>,
+    ) -> bool {
+        let woken = {
+            let agents = self.agents.lock().unwrap_or_else(|e| e.into_inner());
+            if !agents.get(owner).is_some_and(|a| Arc::ptr_eq(a, current)) {
+                return false;
+            }
+            let mut table = self.routes.lock().unwrap_or_else(|e| e.into_inner());
+            table.set_routes(
+                owner,
+                routes,
+                revoked,
+                self.config.route_lease_ttl,
+                std::time::Instant::now(),
+            )
+        };
+        wake(woken);
+        true
+    }
+
+    /// Atomically removes `owner` and clears its live routes if `current` is still registered.
+    pub(super) fn disconnect_agent(&self, owner: &str, current: &Arc<Agent>) {
+        let mut agents = self.agents.lock().unwrap_or_else(|e| e.into_inner());
+        if agents.get(owner).is_some_and(|a| Arc::ptr_eq(a, current)) {
+            agents.remove(owner);
+            let mut table = self.routes.lock().unwrap_or_else(|e| e.into_inner());
+            table.clear_agent(owner);
+        }
+    }
+
+    /// Resolves a phone's route hash to its online agent, a refusal code, or a targeted waiter
+    /// registered atomically under the route lock so no publication can slip between check and wait.
+    fn resolve_or_wait(&self, hash: &str) -> ResolveStep {
+        let agents = self.agents.lock().unwrap_or_else(|e| e.into_inner());
+        let mut table = self.routes.lock().unwrap_or_else(|e| e.into_inner());
+        match table.lookup(hash) {
+            routes::RouteHit::Active(owner) => agents
+                .get(&owner)
+                .cloned()
+                .map_or(ResolveStep::NotFound, ResolveStep::Agent),
+            routes::RouteHit::Revoked => {
+                ResolveStep::Refuse(close::UNPAIRED, "Unpaired by its machine")
+            }
+            routes::RouteHit::Retired => {
+                ResolveStep::Refuse(close::UNKNOWN_MACHINE, "Machine has a new code; pair again")
+            }
+            routes::RouteHit::None => {
+                if let Some(agent) = agents.get(hash).filter(|a| a.proto < 3).cloned() {
+                    return ResolveStep::Agent(agent);
+                }
+                if agents.values().any(|a| a.proto >= 3) {
+                    if let Some((id, rx)) = table.register_waiter(hash.to_owned()) {
+                        return ResolveStep::Wait(id, rx);
+                    }
+                }
+                ResolveStep::NotFound
+            }
+        }
+    }
+
+    fn cancel_waiter(&self, hash: &str, id: u64) {
+        let mut table = self.routes.lock().unwrap_or_else(|e| e.into_inner());
+        table.cancel_waiter(hash, id);
     }
 
     /// Ask every connected machine and phone to reconnect after a graceful relay stop.
@@ -232,9 +303,7 @@ impl Relay {
             .cloned()
             .collect();
         for agent in agents {
-            let _ = agent
-                .out
-                .send(Out::Close(close::MACHINE_GONE, "Relay shutting down"));
+            agent.cut(close::MACHINE_GONE, "Relay shutting down");
             let gone: Vec<_> = agent.sockets().drain().map(|(_, b)| b).collect();
             for b in gone {
                 let _ = b
@@ -247,6 +316,9 @@ impl Relay {
 
 pub(super) struct Agent {
     pub(super) out: mpsc::UnboundedSender<Out>,
+    /// Preemptively ends this machine's connection (replaced or shutdown) without waiting behind
+    /// queued frames or a stalled TCP write.
+    pub(super) cut: watch::Sender<Option<(u16, &'static str)>>,
     /// Room in the send buffer, in bytes; phones take some before queueing a message.
     pub(super) room: Arc<Semaphore>,
     /// Concurrency cap enforced atomically at HTTP upgrade (`max_sockets_per_agent`).
@@ -258,7 +330,6 @@ pub(super) struct Agent {
 
 pub(super) enum Out {
     Msg(Message, Option<OwnedSemaphorePermit>),
-    Close(u16, &'static str),
 }
 
 pub(super) struct Bridge {
@@ -267,8 +338,18 @@ pub(super) struct Bridge {
     /// Ends the phone's socket now, without waiting for what it has not read.
     pub(super) cut: watch::Sender<Option<(u16, String)>>,
     pub(super) opened: bool,
-    pub(super) pending: Vec<(Message, Option<OwnedSemaphorePermit>)>,
-    pub(super) pending_bytes: usize,
+    /// Signals `phone::run_phone` once `Frame::Wopened` arrives so it flushes pre-open frames.
+    pub(super) opened_tx: watch::Sender<bool>,
+    /// Handle to abort the `register_timeout` task as soon as `Wopened` or teardown occurs.
+    pub(super) open_timeout: Option<tokio::task::AbortHandle>,
+}
+
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        if let Some(handle) = self.open_timeout.take() {
+            handle.abort();
+        }
+    }
 }
 
 impl Agent {
@@ -276,6 +357,10 @@ impl Agent {
         let _ = self
             .out
             .send(Out::Msg(Message::Text(frame.to_text().into()), None));
+    }
+
+    pub(super) fn cut(&self, code: u16, reason: &'static str) {
+        let _ = self.cut.send(Some((code, reason)));
     }
 
     pub(super) fn sockets(&self) -> std::sync::MutexGuard<'_, HashMap<String, Bridge>> {
@@ -286,8 +371,8 @@ impl Agent {
     pub(super) fn to_phone(&self, id: &str, message: Message, limit: usize) {
         let mut sockets = self.sockets();
         let Some(b) = sockets.get(id) else { return };
-        let n = size(&message);
-        if b.behind.fetch_add(n, Ordering::AcqRel) + n > limit {
+        let n = queued_size(&message);
+        if b.behind.fetch_add(n, Ordering::AcqRel).saturating_add(n) > limit {
             let b = sockets.remove(id).expect("present");
             drop(sockets);
             let _ = b
@@ -345,6 +430,21 @@ async fn agent_upgrade(
         })
 }
 
+struct WaiterGuard<'a> {
+    relay: &'a Relay,
+    hash: &'a str,
+    id: u64,
+    armed: bool,
+}
+
+impl Drop for WaiterGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.relay.cancel_waiter(self.hash, self.id);
+        }
+    }
+}
+
 async fn phone_upgrade(
     State(relay): State<Arc<Relay>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -360,13 +460,11 @@ async fn phone_upgrade(
         return StatusCode::NOT_FOUND.into_response();
     };
     let hash = wire::token_hash(token);
-    // Subscribe before reading the route, so a publication during the read wakes us.
-    let mut route_changes = relay.route_changes.subscribe();
     let deadline = tokio::time::Instant::now() + ROUTE_WAIT;
     let agent = loop {
-        match relay.resolve(&hash) {
-            Ok(Some(agent)) => break agent,
-            Err((code, why)) => {
+        match relay.resolve_or_wait(&hash) {
+            ResolveStep::Agent(agent) => break agent,
+            ResolveStep::Refuse(code, why) => {
                 // A token its machine replaced or unpaired: say so with a close code, which a
                 // phone's WebSocket reports where an HTTP status before the upgrade is lost.
                 return ws.on_upgrade(move |mut socket| async move {
@@ -374,15 +472,21 @@ async fn phone_upgrade(
                     drop(slot);
                 });
             }
-            Ok(None) => (),
-        }
-        if !relay.agents.lock().is_ok_and(|agents| !agents.is_empty())
-            || !matches!(
-                tokio::time::timeout_at(deadline, route_changes.changed()).await,
-                Ok(Ok(()))
-            )
-        {
-            return StatusCode::BAD_GATEWAY.into_response();
+            ResolveStep::NotFound => return StatusCode::BAD_GATEWAY.into_response(),
+            ResolveStep::Wait(id, rx) => {
+                let mut guard = WaiterGuard {
+                    relay: &relay,
+                    hash: &hash,
+                    id,
+                    armed: true,
+                };
+                match tokio::time::timeout_at(deadline, rx).await {
+                    Ok(Ok(())) => {
+                        guard.armed = false;
+                    }
+                    _ => return StatusCode::BAD_GATEWAY.into_response(),
+                }
+            }
         }
     };
     // Acquire the per-agent socket permit atomically before upgrade to prevent TOCTOU.
@@ -437,6 +541,18 @@ pub(super) fn size(m: &Message) -> usize {
     }
 }
 
+/// Memory accounting size for a queued frame: enforces a minimum overhead so 0-byte frames
+/// still advance slow-consumer and queue backpressure bounds.
+pub(super) fn queued_size(m: &Message) -> usize {
+    size(m).max(QUEUED_FRAME_OVERHEAD)
+}
+
+/// Effective per-agent send-buffer permit ceiling, clamped to `>= 1` so `agent_buffer == 0`
+/// never panics in `clamp(1, ..)` or creates a permanently locked 0-permit semaphore.
+pub(super) fn agent_room_limit(agent_buffer: usize) -> usize {
+    agent_buffer.clamp(1, Semaphore::MAX_PERMITS.min(u32::MAX as usize))
+}
+
 pub(super) fn close(code: u16, reason: &str) -> Message {
     Message::Close(Some(CloseFrame {
         code,
@@ -479,6 +595,20 @@ pub(super) async fn was_cut(rx: &mut watch::Receiver<Option<(u16, String)>>) -> 
     }
 }
 
+/// Resolves once an agent cut signal fires; a dropped sender without a cut never resolves.
+pub(super) async fn was_cut_static(
+    rx: &mut watch::Receiver<Option<(u16, &'static str)>>,
+) -> (u16, &'static str) {
+    let why = rx.wait_for(Option::is_some).await.ok().and_then(|w| *w);
+    match why {
+        Some(why) => why,
+        None => std::future::pending().await,
+    }
+}
+
 pub(super) async fn wait_closed<T>(tx: &mpsc::UnboundedSender<T>) {
     tx.closed().await
 }
+
+#[cfg(test)]
+mod tests;
