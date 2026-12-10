@@ -7,10 +7,18 @@ use crate::{
 };
 use fibo_core::{protocol::Request, terminal::libghostty_vt::terminal::ScrollViewport};
 use gpui::{
-    Axis, Bounds, ContentMask, Context, ElementInputHandler, Pixels, Window, canvas, div,
-    prelude::*, px,
+    Axis, Bounds, ContentMask, Context, Div, ElementInputHandler, Pixels, Stateful, Window,
+    accesskit::Role, canvas, div, prelude::*, px,
 };
 use std::{sync::atomic::Ordering, time::Instant};
+
+fn terminal_view(accessible_title: Option<String>) -> Stateful<Div> {
+    div()
+        .id("terminal")
+        .when_some(accessible_title, |view, title| {
+            view.role(Role::Terminal).aria_label(title)
+        })
+}
 
 impl Pane {
     /// Repaint this terminal's defaults after a theme switch. The display copy changes
@@ -143,6 +151,13 @@ impl Render for Pane {
         } else {
             t!("只读 · 点一下或打字就接管").into()
         };
+        let accessible_title = window.is_a11y_active().then(|| {
+            state
+                .vt
+                .as_ref()
+                .and_then(|vt| vt.title())
+                .unwrap_or_else(|| t!("终端").into())
+        });
         let writable = state.writable;
         drop(state);
         // OSC 52: the program copied something. Only the writable client owns the clipboard.
@@ -389,8 +404,7 @@ impl Render for Pane {
             },
         )
         .size_full();
-        let mut view = div()
-            .id("terminal")
+        let mut view = terminal_view(accessible_title)
             .size_full()
             .flex()
             .flex_col()
@@ -676,5 +690,25 @@ impl Render for Pane {
             );
         }
         view
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Element, accesskit::Node};
+
+    #[test]
+    fn terminal_accessibility_exposes_a_name_without_a_text_value() {
+        assert_eq!(terminal_view(None).a11y_role(), None);
+        for title in ["Build checks", t!("终端")] {
+            let view = terminal_view(Some(title.to_owned()));
+            let role = view.a11y_role().expect("terminal accessibility role");
+            assert_eq!(role, Role::Terminal);
+            let mut node = Node::new(role);
+            view.write_a11y_info(&mut node);
+            assert_eq!(node.label(), Some(title));
+            assert_eq!(node.value(), None);
+        }
     }
 }
