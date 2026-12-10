@@ -1,4 +1,4 @@
-//! Event-driven macOS status item and notification delivery; no timers or process probes.
+//! Event-driven macOS status item and notifications, with a coarse clock for panel ages.
 use crate::{connection::RecognitionConnection, ui::theme::Theme as T};
 use fibo_core::{
     content::{Content, now, short},
@@ -10,6 +10,7 @@ use fibo_core::{
 use futures::{
     StreamExt,
     channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded},
+    future::{Either, select},
 };
 use gpui::{App, AppContext, Global};
 use serde_json::json;
@@ -17,6 +18,7 @@ use std::{
     ffi::{CStr, c_char},
     path::Path,
     sync::OnceLock,
+    time::Duration,
 };
 
 #[derive(Default)]
@@ -211,13 +213,16 @@ fn minute(at: u64) -> String {
 /// Rows the panel lists; the rest are counted under them.
 const SHOWN: usize = 5;
 fn panel(w: &Workspace, link: &Link) -> String {
+    panel_at(w, link, now())
+}
+
+fn panel_at(w: &Workspace, link: &Link, at: u64) -> String {
     let mut rows = Vec::new();
     let mut review = 0;
     let mut running = 0;
     let mut stale = 0;
     let mut waiting = 0;
     let mut errors = 0;
-    let at = now();
     for s in &w.agent_sessions {
         let Some(c) = w.content.get(&s.id) else {
             continue;
@@ -267,7 +272,7 @@ fn panel(w: &Workspace, link: &Link) -> String {
                     "id": s.id,
                     "title": short(&w.session_title(s), 24),
                     "summary": short(&summary, 40),
-                    "age": crate::model::time::age(w.session_updated(s)),
+                    "age": crate::model::time::age_at(w.session_updated(s), at),
                     "kind": kind,
                     "meta": meta,
                 }),
@@ -400,6 +405,9 @@ fn wanted(status: u64, have: u64, ready: bool, unsure: bool) -> Option<Option<u6
 fn link_changed(before: &Link, after: &Link) -> bool {
     before.phase() != after.phase() || before.error != after.error || before.since != after.since
 }
+// Age labels are minute-grained, and the live host still publishes state deadlines.
+const PANEL_CLOCK_REFRESH: Duration = Duration::from_secs(60);
+
 pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiver<String> {
     let (tx, events) = unbounded();
     let _ = EVENTS.set(tx);
@@ -423,7 +431,37 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
         // changed since the last one comes over.
         let mut feed = crate::host::feed::Feed::of(&socket, None);
         let mut relinked = false;
-        while let Some(status) = status_rx.next().await {
+        let mut clock = None;
+        loop {
+            let status = if native::HAS_STATUS_ITEM && !before.agent_sessions.is_empty() {
+                // Poll the clock first when both inputs are ready: recognition traffic
+                // on an unchanged workspace must not postpone the age refresh.
+                let pulse = clock.get_or_insert_with(|| {
+                    Box::pin(cx.background_executor().timer(PANEL_CLOCK_REFRESH))
+                });
+                match select(pulse.as_mut(), status_rx.next()).await {
+                    Either::Left(((), _)) => {
+                        let bg_before = before.clone();
+                        let bg_link = link.clone();
+                        let value = cx
+                            .background_spawn(async move { panel(&bg_before, &bg_link) })
+                            .await;
+                        if previous_panel != value {
+                            cx.update(|_| native::update(&value));
+                            previous_panel = value;
+                        }
+                        clock = None;
+                        continue;
+                    }
+                    Either::Right((status, _)) => status,
+                }
+            } else {
+                clock = None;
+                status_rx.next().await
+            };
+            let Some(status) = status else {
+                break;
+            };
             use crate::connection::StatusLink;
             let lost = matches!(status, StatusLink::Lost(_));
             if let StatusLink::Status { instance, .. } = &status

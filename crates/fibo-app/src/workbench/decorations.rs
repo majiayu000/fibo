@@ -13,9 +13,9 @@ struct Shown {
     running: bool,
     polling: bool,
 }
-/// (decoration index, pane facts) -> its last run.
-static SHOWN: LazyLock<Mutex<HashMap<(usize, DecoratedPane), Shown>>> =
-    LazyLock::new(Default::default);
+/// Consumers share a run for the same decoration facts within their own workbench.
+type DecorationKey = (gpui::EntityId, usize, DecoratedPane);
+static SHOWN: LazyLock<Mutex<HashMap<DecorationKey, Shown>>> = LazyLock::new(Default::default);
 /// Runs not drawn for this long are forgotten once the cache grows.
 const FORGET: Duration = Duration::from_secs(600);
 const KEEP: usize = 256;
@@ -42,6 +42,17 @@ pub(super) fn forget() {
 pub(super) struct Lines {
     pub(super) title: Vec<(String, Tone)>,
     pub(super) tip: Vec<String>,
+}
+
+fn any_shown_pane(
+    zoomed: Option<&str>,
+    in_tab: impl FnOnce() -> Vec<String>,
+    mut matches: impl FnMut(&str) -> bool,
+) -> bool {
+    match zoomed {
+        Some(id) => matches(id),
+        None => in_tab().iter().any(|id| matches(id)),
+    }
 }
 
 impl Workbench {
@@ -82,12 +93,7 @@ impl Workbench {
                 .copied(),
         })
     }
-    fn decoration_still_shown(
-        &self,
-        terminal: &str,
-        expected: &DecoratedPane,
-        cx: &gpui::App,
-    ) -> bool {
+    fn decoration_still_shown(&self, expected: &DecoratedPane, cx: &gpui::App) -> bool {
         if self.away.is_some()
             || self.overview_active()
             || self.nav.task_detail.is_some()
@@ -95,14 +101,17 @@ impl Workbench {
         {
             return false;
         }
-        let visible = self.nav.zoomed.as_deref() == Some(terminal)
-            || self.nav.tab.as_ref().is_some_and(|tab| {
-                self.workspace
-                    .tab_terminals(tab)
-                    .iter()
-                    .any(|t| t == terminal)
-            });
-        visible && self.decoration_pane_for(terminal, cx).as_ref() == Some(expected)
+        // The run belongs to the facts, not to whichever pane first drew them.
+        any_shown_pane(
+            self.nav.zoomed.as_deref(),
+            || {
+                self.nav
+                    .tab
+                    .as_ref()
+                    .map_or_else(Vec::new, |tab| self.workspace.tab_terminals(tab))
+            },
+            |id| self.decoration_pane_for(id, cx).as_ref() == Some(expected),
+        )
     }
     pub(super) fn pane_decorations(&self, terminal: &str, cx: &Context<Self>) -> Lines {
         let mut lines = Lines::default();
@@ -116,7 +125,7 @@ impl Workbench {
             if !d.shown(&pane) {
                 continue;
             }
-            if let Some(line) = self.decoration_line(i, d, terminal, &pane, cx) {
+            if let Some(line) = self.decoration_line(i, d, &pane, cx) {
                 match d.place {
                     Place::Title => lines.title.push((line, d.tone)),
                     Place::Tip => lines.tip.push(line),
@@ -132,12 +141,11 @@ impl Workbench {
         &self,
         i: usize,
         d: &'static Decoration,
-        terminal: &str,
         pane: &DecoratedPane,
         cx: &Context<Self>,
     ) -> Option<String> {
         let mut shown = SHOWN.lock().ok()?;
-        let key = (i, pane.clone());
+        let key = (cx.entity_id(), i, pane.clone());
         let old = match shown.get(&key) {
             Some(s) if s.running || s.polling || s.ran.elapsed() < d.refresh() => {
                 return s.line.clone();
@@ -159,10 +167,9 @@ impl Workbench {
         );
         drop(shown);
         let generation = GENERATION.load(std::sync::atomic::Ordering::SeqCst);
-        let terminal = terminal.to_owned();
         cx.spawn(async move |this, cx| {
             loop {
-                let pane = key.1.clone();
+                let pane = key.2.clone();
                 let line = cx
                     .background_spawn(async move {
                         d.run(&pane).unwrap_or_else(|e| {
@@ -197,9 +204,7 @@ impl Workbench {
                     return;
                 }
                 let keep = this
-                    .read_with(cx, |this, cx| {
-                        this.decoration_still_shown(&terminal, &key.1, cx)
-                    })
+                    .read_with(cx, |this, cx| this.decoration_still_shown(&key.2, cx))
                     .unwrap_or(false);
                 if !keep {
                     if let Ok(mut shown) = SHOWN.lock()
@@ -219,6 +224,15 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_visible_sibling_keeps_refreshing_the_shared_decoration() {
+        let visible = || vec!["other".to_owned(), "same-facts".to_owned()];
+        let matches = |id: &str| id == "same-facts";
+        assert!(any_shown_pane(None, visible, matches));
+        assert!(any_shown_pane(Some("same-facts"), Vec::new, matches));
+        assert!(!any_shown_pane(Some("other"), visible, matches));
+    }
 
     /// A run still going when plugins reload finds its generation gone and writes nothing.
     #[test]

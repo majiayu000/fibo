@@ -1,6 +1,8 @@
 //! AppKit, through `native.m`. Every entry point runs on the GPUI/main thread.
 use std::ffi::{CString, c_char};
 
+pub(super) const HAS_STATUS_ITEM: bool = true;
+
 fn cstring(value: &str) -> CString {
     CString::new(value.replace('\0', " ")).expect("removed NUL")
 }
