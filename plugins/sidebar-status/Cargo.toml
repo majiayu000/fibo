@@ -1,6 +1,6 @@
 [package]
 name = "sidebar-status"
-version = "0.1.0"
+version = "0.1.2"
 edition = "2024"
 publish = false
 
@@ -9,6 +9,11 @@ publish = false
 
 [lib]
 crate-type = ["cdylib"]
+
+[features]
+# Exports `spin()` for manual runaway-interruption benchmarking (`fibo-plugin-host --example bench`).
+# Unit tests use inline WAT modules and do not depend on `spin` in the shipped `.wasm`.
+bench-spin = []
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

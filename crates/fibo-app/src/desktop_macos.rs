@@ -2,6 +2,7 @@
 use std::ffi::{CString, c_char};
 
 pub const APPROVAL_ACTION: bool = true;
+pub(super) const HAS_STATUS_ITEM: bool = true;
 
 fn cstring(value: &str) -> CString {
     CString::new(value.replace('\0', " ")).expect("removed NUL")

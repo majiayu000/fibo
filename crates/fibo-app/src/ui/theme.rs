@@ -3,15 +3,14 @@
 pub use super::palette::Palette;
 pub use crate::model::session_state::Status;
 pub use fibo_core::terminal::{Scheme, TermColors};
-use gpui::{App, Font, Hsla, Rgba, font};
-use std::sync::{
-    Mutex,
-    atomic::{AtomicPtr, Ordering},
-};
+use gpui::{App, Font, Hsla, Rgba};
 
+#[path = "theme_cache.rs"]
+mod cache;
+pub use cache::PaletteRef;
+
+#[cfg(test)]
 static DARK: Palette = Palette::of_scheme(Scheme::Dark);
-static CURRENT: AtomicPtr<Palette> = AtomicPtr::new(std::ptr::addr_of!(DARK).cast_mut());
-static KEPT: Mutex<Vec<&'static Palette>> = Mutex::new(Vec::new());
 
 pub fn hsla(c: u32) -> Hsla {
     Rgba {
@@ -67,20 +66,23 @@ impl StatusStyle for Status {
         super::status_colors::hue(self)
     }
     fn colors(self) -> (Hsla, Hsla, Hsla) {
-        let (dot, ink, bg) = status_colors_in(self, Theme::palette());
-        (hsla(dot), hsla(ink), hsla(bg))
+        cache::status_colors(self)
     }
 }
 /// Dot, ink and wash on one palette.
+#[cfg(test)]
 fn status_colors_in(status: Status, p: &Palette) -> (u32, u32, u32) {
-    let hue = status.hue();
-    match status {
-        Status::Stale => (legible(hue, p), p.secondary, p.raised),
-        _ => tone_of(hue, p),
-    }
+    cache::status_colors_uncached(status, p)
 }
 /// Ink moves the hue toward the text color, so it reads on either background.
-pub(super) fn tone_of(hue: u32, p: &Palette) -> (u32, u32, u32) {
+pub(super) fn tone_of(hue: u32, p: impl std::borrow::Borrow<Palette>) -> (u32, u32, u32) {
+    let p = p.borrow();
+    if let Some(cached) = cache::cached_tone_of(hue, p) {
+        return cached;
+    }
+    tone_of_uncached(hue, p)
+}
+fn tone_of_uncached(hue: u32, p: &Palette) -> (u32, u32, u32) {
     (
         legible(hue, p),
         mix(hue, p.vivid, p.ink_share),
@@ -132,7 +134,7 @@ macro_rules! tokens {
     ($($name:ident),* $(,)?) => {
         impl Theme {
             $(pub fn $name() -> u32 {
-                Self::palette().$name
+                cache::with_palette(|p| p.$name)
             })*
         }
     };
@@ -229,109 +231,95 @@ impl Flat {
     pub const SUB_TRUNK: f32 = 3.;
     pub const SUB_LEAF: f32 = 20.;
     pub fn bg() -> u32 {
-        Theme::palette().sidebar_bg
+        cache::with_palette(|p| p.sidebar_bg)
     }
     pub fn line() -> u32 {
-        Theme::palette().sidebar_line
+        cache::with_palette(|p| p.sidebar_line)
     }
     pub fn field_line() -> u32 {
-        Theme::palette().sidebar_field_line
+        cache::with_palette(|p| p.sidebar_field_line)
     }
     pub fn chip_line() -> u32 {
-        Theme::palette().sidebar_chip_line
+        cache::with_palette(|p| p.sidebar_chip_line)
     }
     pub fn chip_on() -> u32 {
-        Theme::palette().sidebar_chip_on
+        cache::with_palette(|p| p.sidebar_chip_on)
     }
     pub fn chip_on_line() -> u32 {
-        Theme::palette().sidebar_chip_on_line
+        cache::with_palette(|p| p.sidebar_chip_on_line)
     }
     pub fn hover() -> u32 {
-        Theme::palette().sidebar_hover
+        cache::with_palette(|p| p.sidebar_hover)
     }
     pub fn selected() -> u32 {
-        Theme::palette().sidebar_selected
+        cache::with_palette(|p| p.sidebar_selected)
     }
     pub fn selected_line() -> u32 {
-        Theme::palette().sidebar_selected_line
+        cache::with_palette(|p| p.sidebar_selected_line)
     }
     /// MOORING and a chosen chip's name.
     pub fn bright() -> u32 {
-        Theme::palette().sidebar_bright
+        cache::with_palette(|p| p.sidebar_bright)
     }
     /// A title that needs you, is running or is being checked.
     pub fn title() -> u32 {
-        Theme::palette().sidebar_title
+        cache::with_palette(|p| p.sidebar_title)
     }
     /// A stopped session's title and a chip's name.
     pub fn quiet() -> u32 {
-        Theme::palette().sidebar_quiet
+        cache::with_palette(|p| p.sidebar_quiet)
     }
     pub fn second() -> u32 {
-        Theme::palette().sidebar_second
+        cache::with_palette(|p| p.sidebar_second)
     }
     pub fn third() -> u32 {
-        Theme::palette().sidebar_third
+        cache::with_palette(|p| p.sidebar_third)
     }
     /// The ✓ of a session you marked complete (flat.html `.st.d`).
     pub fn done() -> u32 {
-        Theme::palette().sidebar_done
+        cache::with_palette(|p| p.sidebar_done)
     }
     /// A stopped session's ring.
     pub fn idle() -> u32 {
-        Theme::palette().sidebar_idle
+        cache::with_palette(|p| p.sidebar_idle)
     }
     /// The bar naming the one space the list is narrowed to.
     pub fn key_line() -> u32 {
-        Theme::palette().sidebar_key_line
+        cache::with_palette(|p| p.sidebar_key_line)
     }
 }
 #[allow(dead_code)] // The complete design palette also covers the deferred components.
 impl Theme {
     pub const WHITE: u32 = 0xffffff;
     const BLACK: u32 = 0x000000;
-    /// The colors the window paints with; read on every render, so one atomic load.
-    pub fn palette() -> &'static Palette {
-        // SAFETY: CURRENT only ever holds a static or a leaked (never freed) palette.
-        unsafe { &*CURRENT.load(Ordering::Acquire) }
+    /// The colors the window paints with; backed by a generation-checked thread-local slot.
+    pub fn palette() -> PaletteRef {
+        cache::palette()
     }
     /// A space's gradient, by the space's number.
     pub fn space_tile(n: usize) -> [u32; 2] {
-        let tiles = &Self::palette().space_tiles;
-        tiles[n % tiles.len()]
+        cache::with_palette(|p| p.space_tiles[n % p.space_tiles.len()])
     }
     /// What terminals paint with.
     pub fn term() -> TermColors {
-        Self::palette().term
+        cache::with_palette(|p| p.term)
     }
     /// Over a terminal's selected cells.
     pub fn terminal_selection() -> Hsla {
-        Self::palette()
-            .term_selection
-            .map_or(Self::color(Self::focus()).opacity(0.25), |c| {
-                Self::color(c).opacity(0.45)
-            })
+        cache::with_palette(|p| {
+            p.term_selection
+                .map_or(Self::color(p.focus).opacity(0.25), |c| {
+                    Self::color(c).opacity(0.45)
+                })
+        })
     }
     /// The nearest built-in scheme.
     pub fn scheme() -> Scheme {
         Self::term().base()
     }
-    /// Make these the window's colors, reporting whether anything changed. Palettes are
-    /// kept for the life of the process, one per distinct set of colors: a reference to
-    /// one may outlive the switch, and there are only as many as colors were tried.
+    /// Make these the window's colors, reporting whether anything changed.
     pub fn install(palette: Palette) -> bool {
-        if *Self::palette() == palette {
-            return false;
-        }
-        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-        let found = kept.iter().copied().find(|p| **p == palette);
-        let current = found.unwrap_or_else(|| {
-            let leaked: &'static Palette = Box::leak(Box::new(palette));
-            kept.push(leaked);
-            leaked
-        });
-        CURRENT.store(std::ptr::from_ref(current).cast_mut(), Ordering::Release);
-        true
+        cache::install(palette)
     }
     pub fn set_scheme(scheme: Scheme) {
         Self::install(Palette::of_scheme(scheme));
@@ -685,16 +673,12 @@ impl Theme {
     pub const BOARD_BAR_RADIUS: f32 = 0.5;
     /// Numbers that change in place keep their width.
     pub fn tabular() -> gpui::FontFeatures {
-        gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
+        cache::tabular()
     }
     // end workbench refresh: main view
     /// The chart color of the `i`th ranked app; past the palette, the shared "other".
     pub fn series(i: usize) -> u32 {
-        Self::palette()
-            .series
-            .get(i)
-            .copied()
-            .unwrap_or(Self::palette().series_other)
+        cache::with_palette(|p| p.series.get(i).copied().unwrap_or(p.series_other))
     }
     /// The font preview's sample path, as a terminal's ANSI blue would draw it.
     pub const PREVIEW_ANSI_BLUE: u32 = 0x8f93ff;
@@ -708,29 +692,11 @@ impl Theme {
     pub fn terminal_mono(cx: &App) -> Font {
         super::terminal_text::face(Self::mono(cx), |family| installed(family, cx))
     }
+    pub fn mono_family(cx: &App) -> gpui::SharedString {
+        cache::mono_family(cx)
+    }
     pub fn mono(cx: &App) -> Font {
-        static MONO: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-        let mut face = font(
-            MONO.get_or_init(|| {
-                let names = cx.text_system().all_font_names();
-                ["JetBrains Mono", "SF Mono", "Menlo"]
-                    .into_iter()
-                    .find(|candidate| names.iter().any(|n| n == candidate))
-                    .unwrap_or("Menlo")
-                    .to_owned()
-            })
-            .clone(),
-        );
-        // Terminal cells are independently addressable; match Ghostty's reference
-        // configuration rather than letting contextual ligatures cross cell edits.
-        face.features = gpui::FontFeatures(std::sync::Arc::new(vec![
-            ("liga".into(), 0),
-            ("calt".into(), 0),
-        ]));
-        face.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec![
-            "Symbols Nerd Font Mono".into(),
-        ]));
-        face
+        cache::mono(cx)
     }
 }
 

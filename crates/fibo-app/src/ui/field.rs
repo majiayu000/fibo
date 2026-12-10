@@ -589,12 +589,13 @@ impl Render for Field {
                                     let moved =
                                         entity.update(cx, |f, _| f.follow_caret(&layout, visible));
                                     if moved {
-                                        // Drawn once more at the new offset next frame.
-                                        let entity = entity.clone();
+                                        // Drawn once more at the new offset next frame without
+                                        // bypassing unrelated `.cached()` views in the window.
+                                        let next = entity.clone();
                                         window.on_next_frame(move |_, cx| {
-                                            entity.update(cx, |_, cx| cx.notify())
+                                            next.update(cx, |_, cx| cx.notify());
                                         });
-                                        window.refresh();
+                                        entity.update(cx, |_, cx| cx.notify());
                                     }
                                 }
                                 if let Some(at) = caret.and_then(|i| layout.position_for_index(i)) {

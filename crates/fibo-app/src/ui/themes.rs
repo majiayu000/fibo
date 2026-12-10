@@ -174,25 +174,39 @@ fn signature(dir: &Path) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
 pub fn reload(cx: &mut App) {
     let themes = Themes::read(dir().as_deref());
     cx.set_global(themes);
-    super::appearance::apply(cx);
+    let refreshed = super::appearance::apply_changed(cx);
     crate::set_menus(cx);
-    cx.refresh_windows();
+    if !refreshed {
+        cx.refresh_windows();
+    }
 }
 /// Load the themes and keep them current while the app runs.
+/// The 3 s directory scan runs completely off the UI thread and wakes the main thread
+/// only when the folder's signature actually changes.
 pub fn start(cx: &mut App) {
     let folder = dir();
     cx.set_global(Themes::read(folder.as_deref()));
     let Some(folder) = folder else { return };
-    cx.spawn(async move |cx| {
+    let (tx, mut rx) = futures::channel::mpsc::unbounded();
+    let executor = cx.background_executor().clone();
+    cx.background_spawn(async move {
         let mut seen = signature(&folder);
         loop {
-            cx.background_executor().timer(SCAN_EVERY).await;
-            let scan = folder.clone();
-            let now = cx.background_spawn(async move { signature(&scan) }).await;
+            executor.timer(SCAN_EVERY).await;
+            let now = signature(&folder);
             if now != seen {
                 seen = now;
-                cx.update(reload);
+                if tx.unbounded_send(()).is_err() {
+                    break;
+                }
             }
+        }
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        use futures::StreamExt;
+        while rx.next().await.is_some() {
+            cx.update(reload);
         }
     })
     .detach();

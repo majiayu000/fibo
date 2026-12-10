@@ -6,12 +6,12 @@ publish = false
 license = "MIT"
 
 [dependencies]
-rustc-hash = "2"
+rustc-hash.workspace = true
 fibo-core = { path = "../fibo-core" }
 fibo-platform = { path = "../fibo-platform" }
 # Other machines, over the same remote protocol the phone speaks.
 fibo-remote = { path = "../fibo-remote" }
-base64 = "0.22"
+base64.workspace = true
 # Sandboxed WebAssembly for left-column plugins that need logic (`"group": "wasm"`).
 fibo-plugin-host = { path = "../fibo-plugin-host" }
 gpui = { path = "../../.deps/zed/crates/gpui" }
@@ -21,16 +21,19 @@ futures = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "tiff", "bmp"] }
 serde_json.workspace = true
 serde.workspace = true
-libc.workspace = true
+libc = { workspace = true, optional = true }
 # The pairing QR code a phone scans.
-qrcode = { version = "0.14", default-features = false }
+qrcode.workspace = true
 
 # Without a display server feature GPUI on Linux runs headless: a live app with no window.
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { path = "../../.deps/zed/crates/gpui_platform", features = ["font-kit", "x11", "wayland"] }
 
+[dev-dependencies]
+fibo-core = { path = "../fibo-core", features = ["test-support"] }
+
 [features]
-visual-test = ["gpui/test-support", "gpui_platform/test-support"]
+visual-test = ["dep:libc", "gpui/test-support", "gpui_platform/test-support"]
 
 [[example]]
 name = "terminal_reference"

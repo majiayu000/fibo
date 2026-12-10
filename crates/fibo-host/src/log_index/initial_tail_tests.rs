@@ -61,14 +61,15 @@ fn initial_claude_tail_pins_the_prompt_before_a_long_completed_reply() {
 }
 
 #[test]
-fn upgrading_a_saved_index_recovers_the_prompt_without_rebuilding_chat_history() {
+fn upgrading_a_saved_index_recovers_the_prompt() {
     let f = Fixture::new();
     let (path, latest_offset, _) = long_claude_reply(&f);
     let path_str = path.to_str().unwrap();
     let mut index = f.index();
     index.update(Agent::Claude, &path, true).unwrap();
     // Model the old session card: its first question and tail records are saved, but
-    // it never looked back for the latest question. The log has not grown since.
+    // it never looked back for the latest question. The log has not grown since. Rules 22
+    // rebuild every older card, so this one is read again rather than patched in place.
     index
         .db
         .execute(
@@ -80,18 +81,6 @@ fn upgrading_a_saved_index_recovers_the_prompt_without_rebuilding_chat_history()
         .unwrap();
     let before = index.card(path_str).unwrap().unwrap();
     assert_eq!(before.asks.len(), 1);
-    let generation = index.chat_generation(path_str).unwrap();
-    let records = |index: &Index| -> i64 {
-        index
-            .db
-            .query_row(
-                "SELECT count(*) FROM session_records WHERE path=?1",
-                [path_str],
-                |r| r.get(0),
-            )
-            .unwrap()
-    };
-    let before_count = records(&index);
     drop(index);
 
     let mut index = f.index();
@@ -100,9 +89,6 @@ fn upgrading_a_saved_index_recovers_the_prompt_without_rebuilding_chat_history()
     let latest = repaired.asks.pop().unwrap();
     assert_eq!(latest.text, "我是说 你开新的pr");
     assert_eq!(latest.source.offset, latest_offset);
-    assert_eq!(repaired, before, "only the prompt projection changes");
-    assert_eq!(index.chat_generation(path_str).unwrap(), generation);
-    assert_eq!(records(&index), before_count);
     index.counts = IoCounts::default();
     index.bootstrap().unwrap();
     assert_eq!(index.counts.opens, 0, "recovery is applied once");

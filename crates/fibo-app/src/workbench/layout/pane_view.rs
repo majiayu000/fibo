@@ -160,7 +160,7 @@ impl Workbench {
                     div()
                         .min_w_0()
                         .truncate()
-                        .font_family(T::mono(cx).family)
+                        .font_family(T::mono_family(cx))
                         .text_size(px(T::META))
                         .text_color(T::color(T::muted()))
                         .child(place),
@@ -352,9 +352,17 @@ impl Workbench {
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
-                    this.nav.focused = Some(focus_id.clone());
-                    window.focus(&focus, cx);
-                    cx.notify();
+                    let changed = this.nav.focused.as_deref() != Some(focus_id.as_str());
+                    if changed {
+                        this.nav.focused = Some(focus_id.clone());
+                    }
+                    let refocus = !focus.is_focused(window);
+                    if refocus {
+                        window.focus(&focus, cx);
+                    }
+                    if changed || refocus {
+                        cx.notify();
+                    }
                 }),
             )
             .on_mouse_down(

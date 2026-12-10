@@ -71,6 +71,7 @@ struct WatchdogInner {
 /// On-demand epoch ticker for one `Engine`: sleeps indefinitely on a `Condvar` at 0 Hz
 /// when no guest call is running, ticks at `TICK` while calls are active, and exits on `Drop`.
 struct Watchdog {
+    engine: Engine,
     inner: Arc<WatchdogInner>,
     handle: Option<JoinHandle<()>>,
 }
@@ -85,7 +86,7 @@ impl Drop for ActiveCall<'_> {
 }
 
 impl Watchdog {
-    fn new(engine: Engine) -> Self {
+    fn new(engine: Engine) -> Result<Self> {
         let inner = Arc::new(WatchdogInner {
             state: Mutex::new(WatchdogState {
                 active: 0,
@@ -95,6 +96,7 @@ impl Watchdog {
             cv: Condvar::new(),
         });
         let worker = Arc::clone(&inner);
+        let ticker_engine = engine.clone();
         let handle = std::thread::Builder::new()
             .name("fibo-wasm-watchdog".into())
             .spawn(move || {
@@ -115,13 +117,17 @@ impl Watchdog {
                         return;
                     }
                     if st.active > 0 {
-                        engine.increment_epoch();
+                        ticker_engine.increment_epoch();
                         st.ticks = st.ticks.saturating_add(1);
                     }
                 }
             })
-            .ok();
-        Self { inner, handle }
+            .context("failed to spawn wasm watchdog thread")?;
+        Ok(Self {
+            engine,
+            inner,
+            handle: Some(handle),
+        })
     }
 
     fn arm(&self) -> ActiveCall<'_> {
@@ -155,28 +161,33 @@ impl Drop for Watchdog {
         {
             let _ = handle.join();
         }
+        // Best-effort prune of dead weak entries so dropped engines leave nothing behind.
+        if let Ok(mut list) = registry().try_lock() {
+            list.retain(|w| w.strong_count() > 0);
+        }
     }
 }
 
-type WatchdogRegistry = Mutex<Vec<(Engine, Weak<Watchdog>)>>;
+type WatchdogRegistry = Mutex<Vec<Weak<Watchdog>>>;
 
-fn watchdog_for(engine: &Engine) -> Arc<Watchdog> {
+fn registry() -> &'static WatchdogRegistry {
     static REGISTRY: OnceLock<WatchdogRegistry> = OnceLock::new();
-    let mut list = REGISTRY
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    list.retain(|(_, w)| w.strong_count() > 0);
-    for (existing, weak) in list.iter() {
-        if Engine::same(existing, engine)
-            && let Some(found) = weak.upgrade()
+    REGISTRY.get_or_init(Default::default)
+}
+
+fn watchdog_for(engine: &Engine) -> Result<Arc<Watchdog>> {
+    let mut list = registry().lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|w| w.strong_count() > 0);
+    for weak in list.iter() {
+        if let Some(found) = weak.upgrade()
+            && Engine::same(&found.engine, engine)
         {
-            return found;
+            return Ok(found);
         }
     }
-    let created = Arc::new(Watchdog::new(engine.clone()));
-    list.push((engine.clone(), Arc::downgrade(&created)));
-    created
+    let created = Arc::new(Watchdog::new(engine.clone())?);
+    list.push(Arc::downgrade(&created));
+    Ok(created)
 }
 
 struct Limits(wasmtime::StoreLimits);
@@ -214,7 +225,7 @@ impl Plugin {
         let mut store = Store::new(engine, Limits(limits));
         store.limiter(|l| &mut l.0);
         store.set_epoch_deadline(DEADLINE_TICKS);
-        let watchdog = watchdog_for(engine);
+        let watchdog = watchdog_for(engine)?;
         let instance = {
             let _arm = watchdog.arm();
             // No imports: the plugin has no way to reach files, network or processes.
@@ -251,6 +262,12 @@ impl Plugin {
     /// # Safety
     /// `bytes` must come from `precompile` with the same engine configuration.
     pub unsafe fn from_precompiled(engine: &Engine, bytes: &[u8]) -> Result<Self> {
+        if bytes.len() > MAX_WASM_BYTES {
+            bail!(
+                "precompiled wasm module too large ({} bytes, limit {MAX_WASM_BYTES})",
+                bytes.len()
+            );
+        }
         // SAFETY: forwarded to the caller.
         let module = unsafe { Module::deserialize(engine, bytes)? };
         Self::new(engine, &module)
@@ -282,9 +299,13 @@ impl Plugin {
                     if out_len > REPLY_LIMIT {
                         bail!("回复太大（{out_len} 字节，最多 {REPLY_LIMIT}）");
                     }
-                    let _end = (out_ptr as usize)
+                    let end = (out_ptr as usize)
                         .checked_add(out_len)
                         .context("reply pointer overflow")?;
+                    let mem_size = self.memory.data_size(&self.store);
+                    if end > mem_size {
+                        bail!("reply out of bounds ({out_ptr}..{end}, memory size {mem_size})");
+                    }
                     let mut reply = vec![0u8; out_len];
                     self.memory
                         .read(&mut self.store, out_ptr as usize, &mut reply)?;
@@ -310,9 +331,15 @@ impl Plugin {
                     let payload_start = (out as usize)
                         .checked_add(4)
                         .context("reply pointer overflow")?;
-                    let _end = payload_start
+                    let end = payload_start
                         .checked_add(n)
                         .context("reply pointer overflow")?;
+                    let mem_size = self.memory.data_size(&self.store);
+                    if end > mem_size {
+                        bail!(
+                            "reply out of bounds ({payload_start}..{end}, memory size {mem_size})"
+                        );
+                    }
                     let mut reply = vec![0u8; n];
                     self.memory
                         .read(&mut self.store, payload_start, &mut reply)?;
@@ -482,5 +509,56 @@ mod tests {
         let mut p = plugin(&engine, &table_bomb);
         assert!(p.render(b"{}").is_err());
         assert!(p.is_poisoned());
+    }
+
+    #[test]
+    fn from_precompiled_enforces_size_limit_and_oob_replies_are_rejected() {
+        let engine = engine().unwrap();
+        let huge = vec![0u8; MAX_WASM_BYTES + 1];
+        // SAFETY: rejected by length guard before Module::deserialize is ever reached.
+        let err = unsafe { Plugin::from_precompiled(&engine, &huge) }
+            .err()
+            .expect("oversized precompiled bytes must be rejected");
+        assert!(err.to_string().contains("too large"), "{err}");
+
+        // V1: memory is 2 pages (128 KiB), claimed length is within REPLY_LIMIT but out of bounds.
+        let mut oob_v1 = plugin(&engine, &module_text(200_000, ""));
+        let err = oob_v1.render(b"{}").unwrap_err();
+        assert!(err.to_string().contains("out of bounds"), "{err}");
+        assert!(oob_v1.is_poisoned());
+
+        // V2: memory is 1 page (64 KiB), returned slice extends past memory size.
+        let oob_v2_wasm = wat::parse_str(
+            r#"(module
+              (memory (export "memory") 1)
+              (func (export "input_buf") (param i32) (result i32) (i32.const 1024))
+              (func (export "render_v2") (param i32) (result i64)
+                (i64.or
+                  (i64.shl (i64.const 65000) (i64.const 32))
+                  (i64.const 4096))))"#,
+        )
+        .unwrap();
+        let mut oob_v2 = plugin(&engine, &oob_v2_wasm);
+        let err = oob_v2.render(b"{}").unwrap_err();
+        assert!(err.to_string().contains("out of bounds"), "{err}");
+        assert!(oob_v2.is_poisoned());
+    }
+
+    #[test]
+    fn watchdog_registry_does_not_hold_strong_engine_references() {
+        let weak = {
+            let eng = engine().unwrap();
+            let p = plugin(&eng, &module_text(2, ""));
+            Arc::downgrade(&p.watchdog)
+        };
+        assert!(
+            weak.upgrade().is_none(),
+            "watchdog and its engine must drop once no plugin holds them"
+        );
+        let list = registry().lock().unwrap_or_else(|e| e.into_inner());
+        assert!(
+            list.iter().all(|w| w.strong_count() > 0),
+            "dropped watchdog entries must not linger in REGISTRY"
+        );
     }
 }

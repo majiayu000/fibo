@@ -123,10 +123,12 @@ impl Adapter for Pi {
         v["type"] == "message" && v["message"]["role"] == "user"
     }
     fn add(&self, p: &mut Parser, v: &Value, at: u64, src: &Source) {
-        if matches!(
-            v["type"].as_str(),
-            Some("session_info" | "title_change" | "title")
-        ) {
+        if !p.custom_name
+            && matches!(
+                v["type"].as_str(),
+                Some("session_info" | "title_change" | "title")
+            )
+        {
             if let Some(title) = v["name"]
                 .as_str()
                 .or_else(|| v["title"].as_str())
@@ -170,8 +172,27 @@ impl Adapter for Pi {
                 }
                 let turn = match m["stopReason"].as_str() {
                     Some("stop") => Some(Turn::Completed),
-                    Some("aborted") => Some(Turn::Interrupted),
-                    Some("error") => Some(Turn::Error),
+                    Some("aborted") => {
+                        p.card.waiting.clear();
+                        p.card.choices.clear();
+                        Some(Turn::Interrupted)
+                    }
+                    Some("error") => {
+                        let msg = text(
+                            m.get("errorMessage")
+                                .or_else(|| m.get("error"))
+                                .or_else(|| m.get("content"))
+                                .unwrap_or(&Value::Null),
+                        );
+                        if !msg.trim().is_empty() {
+                            p.card.error = fibo_core::content::short(&msg, 600);
+                        } else if p.card.error.is_empty() {
+                            p.card.error = "Pi 回合出错".into();
+                        }
+                        p.card.waiting.clear();
+                        p.card.choices.clear();
+                        Some(Turn::Error)
+                    }
                     Some("toolUse") => None,
                     _ if p.card.parent.is_empty() => Some(Turn::Unknown),
                     _ => None,

@@ -194,7 +194,7 @@
 "插件格式是 api {got}，这个版本只认 api {api}" = "Plugin format is api {got}; this version only supports api {api}"
 "id \"{id}\" 只能用小写字母、数字和 -，不超过 40 个字" = "id \"{id}\" may only use lowercase letters, digits, and -, up to 40 characters"
 "name 不能为空" = "name cannot be empty"
-"provides 至少写一种：agent、actions、rules、sidebar、hooks、decorations、effects、setup、quota" = "provides must list at least one of: agent, actions, rules, sidebar, hooks, decorations, effects, setup, quota"
+"provides 至少写一种：agent、actions、rules、sidebar、hooks、decorations、effects、setup、quota、themes" = "provides must list at least one of: agent, actions, rules, sidebar, hooks, decorations, effects, setup, quota, themes"
 "这个版本不认识「{name}」类，跳过了；更新 Fibo 后可用" = "This version doesn't recognize kind \"{name}\" and skipped it; update Fibo to use it"
 "这个版本不认识 plugin.json 的「{key}」，忽略了" = "This version doesn't recognize \"{key}\" in plugin.json and ignored it"
 "要更新 Fibo：它需要插件级别 {level}，这个版本是 {current}" = "Update Fibo: it requires plugin level {level}, and this build is {current}"

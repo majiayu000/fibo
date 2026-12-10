@@ -62,18 +62,48 @@ impl Pane {
     pub(super) fn pointer(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
         self.send_input(bytes, Origin::Pointer, cx);
     }
+    /// Whether this pane should actively blink its cursor right now.
+    pub(super) fn should_blink(&self) -> bool {
+        self.last_focus
+            && crate::ui::terminal_text::current().cursor_blink
+            && self.screen.cursor_blinking
+    }
+    /// Requests a cursor-only repaint without notifying `Pane` observers (`adopt_pane` →
+    /// `pane_changed`), preventing the 600 ms idle cascade into `Workbench`, `CATCH_UP`,
+    /// `refresh_cwd`, and `refresh_pinned`.
+    pub(super) fn notify_blink(&mut self, cx: &mut Context<Self>) {
+        self.blink_only = true;
+        self.blink_tick.update(cx, |_, cx| cx.notify());
+    }
+    /// Starts or stops the blink timer after focus, settings, or terminal DECSCUSR state changes.
+    pub(super) fn sync_blink(&mut self, cx: &mut Context<Self>) {
+        if self.should_blink() {
+            if self.blink_task.is_none() {
+                self.blink_epoch += 1;
+                self.start_blink_timer(cx);
+            }
+        } else if self.blink_task.is_some() || !self.blink_on {
+            self.blink_epoch += 1;
+            self.blink_task = None;
+            self.blink_on = true;
+        }
+    }
     /// Ghostty's 600 ms phase. The timer runs only while this pane holds focus in the
-    /// active window, so idle panes keep no timer and rapid typing cancels the prior task.
+    /// active window and blinking is enabled, so idle/steady panes keep no timer and
+    /// rapid typing cancels the prior task.
     pub(super) fn restart_blink(&mut self, cx: &mut Context<Self>) {
         self.blink_epoch += 1;
         if !self.blink_on {
             self.blink_on = true;
-            cx.notify();
+            self.notify_blink(cx);
         }
-        if !self.last_focus {
+        if !self.should_blink() {
             self.blink_task = None;
             return;
         }
+        self.start_blink_timer(cx);
+    }
+    fn start_blink_timer(&mut self, cx: &mut Context<Self>) {
         let epoch = self.blink_epoch;
         self.blink_task = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -84,13 +114,16 @@ impl Pane {
                     if pane.blink_epoch != epoch {
                         return false;
                     }
-                    let blinks = crate::ui::terminal_text::current().cursor_blink
-                        && pane.screen.cursor_blinking;
-                    let next = !blinks || !pane.blink_on;
-                    if next != pane.blink_on {
-                        pane.blink_on = next;
-                        cx.notify();
+                    if !pane.should_blink() {
+                        if !pane.blink_on {
+                            pane.blink_on = true;
+                            pane.notify_blink(cx);
+                        }
+                        pane.blink_task = None;
+                        return false;
                     }
+                    pane.blink_on = !pane.blink_on;
+                    pane.notify_blink(cx);
                     true
                 });
                 if !matches!(running, Ok(true)) {

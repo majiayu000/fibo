@@ -29,7 +29,7 @@ impl Workbench {
         let pressure = if self.host.attached() {
             None
         } else {
-            super::pressure::tight()
+            super::pressure::tight(cx)
         };
         let detail = (self.store.cut_off_reason())
             .unwrap_or(&self.store.recognition().detail)

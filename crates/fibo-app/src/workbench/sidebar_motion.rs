@@ -178,14 +178,29 @@ impl Switch {
 }
 
 /// What is moving in the column now. Empty almost always.
-#[derive(Default)]
 pub(in crate::workbench) struct SidebarMotion {
     folds: Vec<Fold>,
     switch: Option<Switch>,
     flight: Option<flight::Flight>,
     seats: flight::Seats,
+    /// Tracks whether the host window is active so connecting breath pauses while away.
+    window_active: Cell<bool>,
+}
+impl Default for SidebarMotion {
+    fn default() -> Self {
+        Self {
+            folds: Vec::new(),
+            switch: None,
+            flight: None,
+            seats: flight::Seats::default(),
+            window_active: Cell::new(true),
+        }
+    }
 }
 impl SidebarMotion {
+    pub(super) fn set_window_active(&self, active: bool) {
+        self.window_active.set(active);
+    }
     /// Turning back midway starts from where it is, not from the far end.
     fn fold(&mut self, key: &str, opening: bool, now: Instant) {
         if fibo_core::effect::reduce_motion() {
@@ -451,13 +466,18 @@ impl Workbench {
         self.sidebar.arrive(rows)
     }
     /// How lit a machine's mark is while it connects, slowly; `None` once it has settled.
+    /// Pauses while the window is inactive and wakes only `SidebarView` instead of the
+    /// entire `Workbench` + `TabStripView`.
     pub(super) fn machine_breath(&self, index: usize, cx: &Context<Self>) -> Option<f32> {
         static BREATHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let connecting = self.machines.get(index)?.view.lock().unwrap().link == Link::Connecting;
         if !connecting || fibo_core::effect::reduce_motion() {
             return None;
         }
-        super::pace::wake(&BREATHING, BREATH_STEP, cx);
+        if !self.sidebar.motion.window_active.get() {
+            return Some(0.65);
+        }
+        self.wake_sidebar_breath(&BREATHING, BREATH_STEP, cx);
         let wave = (super::pace::phase(BREATH) * std::f32::consts::TAU).cos();
         Some(0.65 - 0.3 * wave)
     }

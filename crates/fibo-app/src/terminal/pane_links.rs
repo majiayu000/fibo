@@ -17,23 +17,32 @@ impl Pane {
         self.links.hover_word = word.clone();
         if word.is_none() || self.elsewhere() {
             self.links.hover_check = None;
+            self.hover_cwd_task = None;
             if self.links.hover_path.take().is_some() {
                 self.links.hover_hints = None;
-                cx.notify();
+                if self.links.modifiers.secondary() {
+                    cx.notify();
+                }
             }
             return;
         }
         let Some(word) = word else { return };
         self.check_hover_path(word.clone(), cx);
         // Asked for absolute paths too: the menu copies a path relative to it.
+        // Stored as a cancellable, briefly debounced task so sweeping across logs
+        // does not fire dozens of concurrent TerminalCwd RPCs.
         let socket = self.socket.clone();
         let id = self.terminal.clone();
-        cx.spawn(async move |this, cx| {
+        self.hover_cwd_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(60))
+                .await;
             let reply = cx
                 .background_spawn(async move { rpc(&socket, &Request::TerminalCwd { id }) })
                 .await;
             if let Ok(Reply::Cwd(cwd)) = reply {
                 this.update(cx, |pane, cx| {
+                    pane.cwd_asked = Some(std::time::Instant::now());
                     pane.cwd = Some(cwd.into());
                     if pane.links.hover_word.as_ref() == Some(&word) {
                         pane.check_hover_path(word.clone(), cx);
@@ -41,8 +50,7 @@ impl Pane {
                 })
                 .ok();
             }
-        })
-        .detach();
+        }));
     }
     /// The machine this terminal runs on.
     pub fn host(&self) -> crate::attach::Host {
@@ -119,7 +127,9 @@ impl Pane {
                 if found != pane.links.hover_path || hints != pane.links.hover_hints {
                     pane.links.hover_path = found;
                     pane.links.hover_hints = hints;
-                    cx.notify();
+                    if pane.links.modifiers.secondary() {
+                        cx.notify();
+                    }
                 }
             })
             .ok();

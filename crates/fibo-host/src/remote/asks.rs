@@ -36,14 +36,17 @@ fn asked_over_api(c: &fibo_core::content::Content) -> Option<rp::Ask> {
 }
 
 fn read_ask(socket: &Path, terminal: &str) -> io::Result<rp::Ask> {
+    let mut agent = None;
     if let Ok(w) = super::held::workspace(socket) {
-        let c = w.current_agent(terminal).and_then(|s| w.content.get(&s.id));
-        if let Some(ask) = c.and_then(|c| (asked_over_api)(c)) {
-            return Ok(ask);
+        if let Some(s) = w.current_agent(terminal) {
+            agent = Some(s.runtime);
+            if let Some(ask) = w.content.get(&s.id).and_then(|c| asked_over_api(c)) {
+                return Ok(ask);
+            }
         }
     }
     let tail = screen(socket, terminal)?;
-    screen_ask::approval_details(&tail)
+    screen_ask::approval_details_for(agent, &tail)
 }
 
 pub(super) fn ask(socket: &Path, terminal: &str, request: &Value) -> io::Result<Value> {

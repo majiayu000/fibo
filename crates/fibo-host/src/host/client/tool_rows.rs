@@ -1,6 +1,6 @@
-//! A conversation's rows for a phone. `Request::Chat` reads them under the host's lock;
-//! `ToolCalls`, `ToolCall` and `Backfill` on a connection of their own, so a log's many
-//! records never wait on the host's lock nor hold up the terminals behind it.
+//! A conversation's rows for a phone. `Chat`, `ToolCalls`, `ToolCall` and `Backfill` all
+//! read on a connection of their own once the host lock is released, so a log's many records
+//! never wait on the host's lock nor hold up the terminals behind it.
 use super::*;
 
 /// The calling thread gives way to everything else. On a thread of its own, so nothing else
@@ -37,34 +37,46 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             limit,
             tools,
         } => {
-            let host = lock(shared)?;
-            let s = host
-                .workspace
-                .agent_sessions
-                .iter()
-                .find(|s| s.id == session)
-                .ok_or_else(|| io::Error::other(t!("会话不存在")))?;
-            let page =
-                host.index
-                    .read_for(s.runtime, &s.cli_session_id, &s.transcript, |index| {
-                        let card = host.workspace.content.get(&session);
-                        let floor = match card {
-                            Some(c) if c.partial_history => {
-                                index.read_from(&s.transcript, c.from_offset)?
-                            }
-                            _ => 0,
-                        };
-                        let (messages, more) =
-                            index.chat(&s.transcript, floor, after, before, limit, tools)?;
-                        let partial = floor > 0
-                            || card.is_some_and(|c| c.partial_history && c.from_offset == 0);
-                        Ok(Reply::Chat {
-                            messages,
-                            generation: index.chat_generation(&s.transcript)?,
-                            more,
-                            partial,
-                        })
-                    })?;
+            let (runtime, cli_id, transcript, partial_history, from_offset, index) = {
+                let host = lock(shared)?;
+                let s = host
+                    .workspace
+                    .agent_sessions
+                    .iter()
+                    .find(|s| s.id == session)
+                    .ok_or_else(|| io::Error::other(t!("会话不存在")))?;
+                let (partial_history, from_offset) = host
+                    .workspace
+                    .content
+                    .get(&session)
+                    .map_or((false, 0), |c| (c.partial_history, c.from_offset));
+                (
+                    s.runtime,
+                    s.cli_session_id.clone(),
+                    s.transcript.clone(),
+                    partial_history,
+                    from_offset,
+                    host.index.forker()?,
+                )
+            };
+            let page = index
+                .open()?
+                .read_for(runtime, &cli_id, &transcript, |index| {
+                    let floor = if partial_history {
+                        index.read_from(&transcript, from_offset)?
+                    } else {
+                        0
+                    };
+                    let (messages, more) =
+                        index.chat(&transcript, floor, after, before, limit, tools)?;
+                    let partial = floor > 0 || (partial_history && from_offset == 0);
+                    Ok(Reply::Chat {
+                        messages,
+                        generation: index.chat_generation(&transcript)?,
+                        more,
+                        partial,
+                    })
+                })?;
             Ok(page.unwrap_or_else(|| Reply::Chat {
                 messages: Vec::new(),
                 generation: String::new(),

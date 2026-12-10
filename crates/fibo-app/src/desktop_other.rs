@@ -3,6 +3,7 @@
 use std::ffi::c_char;
 
 pub const APPROVAL_ACTION: bool = false;
+pub(super) const HAS_STATUS_ITEM: bool = false;
 
 pub fn set_dock_icon(_png: &[u8]) {}
 pub fn route_applied(_session: &str, _terminal: &str, _tab: &str) {}

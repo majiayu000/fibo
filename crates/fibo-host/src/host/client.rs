@@ -470,7 +470,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         }
         Request::ReadApproval { id, target } => {
             let host = lock(shared)?;
-            agent_control::session(&host.workspace, &id, &target)?;
+            let runtime = agent_control::session(&host.workspace, &id, &target)?.runtime;
             if let Some(ask) = host.http_approval(&id) {
                 return Ok(Reply::Approval(ask));
             }
@@ -478,9 +478,16 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 .terminals
                 .get(&id)
                 .ok_or_else(|| io::Error::other("terminal not found"))?;
-            let tail = lock(terminal)?.vt.tail_text(400)?;
+            let (viewport, tail) = {
+                let live = lock(terminal)?;
+                (
+                    live.vt.tail_text(usize::from(live.rows))?,
+                    live.vt.tail_text(400)?,
+                )
+            };
             drop(host);
-            crate::screen_ask::approval_details(&tail).map(Reply::Approval)
+            let seen = crate::screen_rules::explain(crate::screen_rules::rules(runtime), &viewport);
+            crate::screen_ask::described_approval(&seen, &tail).map(Reply::Approval)
         }
         Request::InputSuggestion { id } => suggestion::read(shared, &id),
         Request::PrStatus { session } => pr_status::read(shared, &session),
@@ -681,23 +688,25 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Cwd(path))
         }
         Request::StopAgent { id } => {
-            let host = lock(shared)?;
-            let session = host
-                .workspace
-                .current_agent(&id)
-                .ok_or_else(|| io::Error::other(t!("没有已识别的活动 Agent")))?;
-            let pid = host
-                .agent_pids
-                .iter()
-                .find(|(_, sid)| *sid == &session.id)
-                .map(|(pid, _)| *pid)
-                .ok_or_else(|| io::Error::other(t!("Agent 进程身份未确认，未发送停止信号")))?;
-            let processes = crate::recognition::processes(&host.workspace)?;
+            let (pid, runtime, workspace) = {
+                let host = lock(shared)?;
+                let session = host
+                    .workspace
+                    .current_agent(&id)
+                    .ok_or_else(|| io::Error::other(t!("没有已识别的活动 Agent")))?;
+                let pid = host
+                    .agent_pids
+                    .iter()
+                    .find(|(_, sid)| *sid == &session.id)
+                    .map(|(pid, _)| *pid)
+                    .ok_or_else(|| io::Error::other(t!("Agent 进程身份未确认，未发送停止信号")))?;
+                (pid, session.runtime, host.workspace.clone())
+            };
+            let processes = crate::recognition::processes(&workspace)?;
             if !processes
                 .iter()
-                .any(|p| p.pid == pid && p.runtime == Some(session.runtime))
-                || crate::recognition::terminal_for_process(pid, &processes, &host.workspace)
-                    .as_deref()
+                .any(|p| p.pid == pid && p.runtime == Some(runtime))
+                || crate::recognition::terminal_for_process(pid, &processes, &workspace).as_deref()
                     != Some(id.as_str())
             {
                 return Err(io::Error::other(t!("Agent 进程身份已变化，未发送停止信号")));

@@ -37,6 +37,7 @@ pub mod reason;
 pub mod remote_cards;
 pub mod retention;
 pub mod rule;
+#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod sample;
 pub mod scheme;

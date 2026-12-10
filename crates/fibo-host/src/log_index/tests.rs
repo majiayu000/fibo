@@ -360,7 +360,7 @@ fn original_request_beyond_16k_is_read_once_within_bounded_prefix() {
     assert_eq!(i.counts.opens, 0);
 }
 #[test]
-fn changed_content_rules_reseed_once_without_a_directory_walk() {
+fn previous_content_rules_reseed_once_after_reopen_without_a_directory_walk() {
     let f = Fixture::new();
     let path = f.0.join("logs/rules.jsonl");
     fs::write(&path,concat!("{\"type\":\"session_meta\",\"payload\":{\"id\":\"r\",\"cwd\":\"/repo\",\"originator\":\"codex-tui\",\"source\":\"cli\"}}\n",
@@ -368,8 +368,9 @@ fn changed_content_rules_reseed_once_without_a_directory_walk() {
     let mut i = f.index();
     i.initialize().unwrap();
     i.bootstrap().unwrap();
+    // Version 21 was the current format immediately before adapter semantics changed.
     i.db.execute(
-        "UPDATE session_content SET parser=json_set(parser,'$._rules',6)",
+        "UPDATE session_content SET parser=json_set(parser,'$._rules',21)",
         [],
     )
     .unwrap();
@@ -378,6 +379,10 @@ fn changed_content_rules_reseed_once_without_a_directory_walk() {
         [],
     )
     .unwrap();
+    drop(i);
+
+    let mut i = f.index();
+    i.initialize().unwrap();
     i.counts = IoCounts::default();
     i.bootstrap().unwrap();
     assert_eq!(i.counts.directories, 0);

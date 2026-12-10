@@ -212,4 +212,93 @@ mod tests {
         expected.always_label = Some("Always allow every edit".into());
         assert!(verify(&expected, &ask).is_err());
     }
+
+    /// `Request::ReadApproval` must evaluate the session's own CLI rules instead of
+    /// hardcoding Claude's default rules. Claude treats a menu containing
+    /// "Tell Claude what to change" as a `plan` rule (not `approval`), whereas Codex
+    /// has no such rule and reads the same prompt as `approval`.
+    #[test]
+    fn read_approval_uses_the_sessions_own_screen_rules() {
+        let (mut host, root) = crate::host::tests::fixture();
+        let shell = fibo_platform::shell::interactive();
+        let (mut child, master) = crate::pty::spawn(
+            &fibo_platform::shell::stay(&shell),
+            &root,
+            80,
+            24,
+            "t",
+            "15;0",
+        )
+        .unwrap();
+        let input = Input::start(&master, "t").unwrap();
+        let mut vt = Vt::new(80, 24).unwrap();
+        vt.feed(
+            b"Would you like to proceed?\r\n\xe2\x9d\xaf 1. Yes\r\n  2. Tell Claude what to change\r\n",
+        );
+        let live = Live {
+            vt,
+            master,
+            input,
+            cols: 80,
+            rows: 24,
+            pid: child.id(),
+            owner: None,
+            subscribers: HashMap::new(),
+            watchers: Default::default(),
+            exited: false,
+            hung_up: false,
+            drained: false,
+            status: None,
+            exit_code: None,
+            title: String::new(),
+            cell: CellPixels::default(),
+            input_at: None,
+            marks: Default::default(),
+            reports: Default::default(),
+            pwd: String::new(),
+        };
+        host.terminals
+            .insert("t".into(), Arc::new(Mutex::new(live)));
+        let mut codex = crate::host::tests::session("s1", 1, Some("t"), true);
+        codex.runtime = Agent::Codex;
+        host.workspace.agent_sessions = vec![codex.into()];
+        let target = ControlTarget {
+            session: "s1".into(),
+            turn: String::new(),
+        };
+        let shared = Arc::new(Mutex::new(host));
+
+        // Codex rules recognize this prompt as an approval.
+        let reply = client::dispatch(
+            &shared,
+            Request::ReadApproval {
+                id: "t".into(),
+                target: target.clone(),
+            },
+        )
+        .unwrap();
+        let Reply::Approval(ask) = reply else {
+            panic!("expected Reply::Approval, got {reply:?}");
+        };
+        assert_eq!(ask.question, "Would you like to proceed?");
+
+        // Switching the session to Claude applies Claude's rules (which classify it as plan).
+        lock(&shared).unwrap().workspace.agent_sessions[0].runtime = Agent::Claude;
+        assert!(
+            client::dispatch(
+                &shared,
+                Request::ReadApproval {
+                    id: "t".into(),
+                    target,
+                },
+            )
+            .is_err(),
+            "Claude rules must classify the plan menu as plan, not approval"
+        );
+
+        let _ = child.kill();
+        let _ = child.wait();
+        drop(shared);
+        let _ = fs::remove_dir_all(root);
+    }
 }

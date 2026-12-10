@@ -321,7 +321,7 @@ pub(super) fn tip_lines_more(
 }
 /// Digits of equal width, so columns of numbers line up.
 pub(super) fn tabular() -> gpui::FontFeatures {
-    gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
+    T::tabular()
 }
 fn cores(percent: f64) -> String {
     if percent < 100. {
@@ -446,7 +446,7 @@ impl DiagnosticView {
             .flex()
             .flex_col()
             .gap(px(T::S6))
-            .font_family(T::mono(cx).family)
+            .font_family(T::mono_family(cx))
             .text_size(px(T::MONO_SIZE))
             .text_color(T::color(T::secondary()));
         if !requested {
@@ -668,6 +668,13 @@ impl Workbench {
         view: Entity<DiagnosticView>,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
+        let panel = view.cached(
+            gpui::StyleRefinement::default()
+                .w(px(T::DIAGNOSTIC_WIDTH))
+                .max_w_full()
+                .h(px(T::DIAGNOSTIC_HEIGHT))
+                .max_h_full(),
+        );
         gpui::deferred(
             div()
                 .absolute()
@@ -682,7 +689,7 @@ impl Workbench {
                     gpui::MouseButton::Left,
                     cx.listener(|this, _, _, cx| this.hide_diagnostics(cx)),
                 )
-                .child(view),
+                .child(panel),
         )
         .with_priority(2)
         .into_any_element()

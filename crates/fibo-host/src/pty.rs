@@ -64,30 +64,37 @@ pub fn install_shell_integration(root: &Path) -> io::Result<()> {
         return Ok(());
     }
     let dir = root.join("shell-integration");
-    std::fs::create_dir_all(dir.join("zsh"))?;
-    std::fs::write(
-        dir.join("zsh/.zshenv"),
-        include_str!("../shell-integration/zsh/.zshenv"),
-    )?;
-    std::fs::write(
-        dir.join("zsh/fibo-integration"),
-        include_str!("../shell-integration/zsh/fibo-integration"),
-    )?;
-    std::fs::create_dir_all(dir.join("bash"))?;
-    std::fs::write(
-        dir.join("bash/fibo.bash"),
-        include_str!("../shell-integration/bash/fibo.bash"),
-    )?;
-    std::fs::create_dir_all(dir.join("fish"))?;
-    std::fs::write(
-        dir.join("fish/fibo.fish"),
-        include_str!("../shell-integration/fish/fibo.fish"),
-    )?;
-    std::fs::create_dir_all(dir.join("powershell"))?;
-    std::fs::write(
-        dir.join("powershell/fibo.ps1"),
-        include_str!("../shell-integration/powershell/fibo.ps1"),
-    )?;
+    for (sub, name, body) in [
+        (
+            "zsh",
+            ".zshenv",
+            include_str!("../shell-integration/zsh/.zshenv"),
+        ),
+        (
+            "zsh",
+            "fibo-integration",
+            include_str!("../shell-integration/zsh/fibo-integration"),
+        ),
+        (
+            "bash",
+            "fibo.bash",
+            include_str!("../shell-integration/bash/fibo.bash"),
+        ),
+        (
+            "fish",
+            "fibo.fish",
+            include_str!("../shell-integration/fish/fibo.fish"),
+        ),
+        (
+            "powershell",
+            "fibo.ps1",
+            include_str!("../shell-integration/powershell/fibo.ps1"),
+        ),
+    ] {
+        let sub_dir = dir.join(sub);
+        std::fs::create_dir_all(&sub_dir)?;
+        fibo_platform::fs::write_atomic(&sub_dir.join(name), body.as_bytes())?;
+    }
     let _ = INTEGRATION.set(dir);
     Ok(())
 }
@@ -485,6 +492,27 @@ mod integration_tests {
             }
         }
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn install_shell_integration_replaces_scripts_atomically_without_temporaries() {
+        let root = std::env::temp_dir().join(format!(
+            "kl-shint-atomic-{}-{}",
+            std::process::id(),
+            fibo_core::content::now()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        super::install_shell_integration(&root).unwrap();
+        super::install_shell_integration(&root).unwrap();
+        let base = root.join("shell-integration");
+        for (sub, expected) in [("zsh", 2), ("bash", 1), ("fish", 1), ("powershell", 1)] {
+            let entries: Vec<_> = std::fs::read_dir(base.join(sub))
+                .unwrap()
+                .flatten()
+                .collect();
+            assert_eq!(entries.len(), expected, "{sub}: {entries:?}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

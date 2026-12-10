@@ -50,6 +50,59 @@ class WorkflowPrograms(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(old.exists(), "an all-green run must not upload old failures")
 
+    def test_ci_test_forwards_custom_scope_and_defaults_to_workspace(self):
+        for args, expected in [
+            ([], "test --workspace --no-fail-fast"),
+            (["-p", "fibo-host", "--tests"], "test -p fibo-host --tests --no-fail-fast"),
+        ]:
+            with self.subTest(args=args), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                seen = root / "seen"
+                cargo = root / "cargo"
+                cargo.write_text(f'#!/bin/sh\necho "$*" > "{seen}"\nexit 0\n')
+                cargo.chmod(0o755)
+                result = subprocess.run(
+                    ["sh", str(ROOT / "ci-test.sh"), *args], cwd=root,
+                    env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}"},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(seen.read_text().strip(), expected)
+
+    def test_linux_host_job_cannot_retry_away_an_aborted_test_binary(self):
+        workflow = (ROOT / ".github/workflows/platform-linux.yml").read_text()
+        step = workflow.split("- name: Cargo test\n        run: |\n", 1)[1]
+        program = textwrap.dedent(step.split("\n      - ", 1)[0])
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            shutil.copyfile(ROOT / "ci-test.sh", root / "ci-test.sh")
+            cargo = root / "cargo"
+            cargo.write_text("""#!/bin/sh
+case "$*" in
+  *--exact*) exit 0 ;;
+  *'-p fibo-host'*) cat <<'LOG'
+     Running tests/managed_session.rs (managed_session)
+test launches_terminal ... FAILED
+     Running tests/other.rs (other)
+error: test failed, to rerun pass `--test other`
+Caused by:
+  process didn't exit successfully: other (signal: 6, SIGABRT: process abort signal)
+error: 2 targets failed:
+    `--test managed_session`
+    `--test other`
+LOG
+    exit 101 ;;
+esac
+""")
+            cargo.chmod(0o755)
+            result = subprocess.run(
+                ["sh", "-e", "-c", program], cwd=root,
+                env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}"},
+                capture_output=True, text=True,
+            )
+            self.assertIn("SIGABRT", result.stdout)
+            self.assertEqual(result.returncode, 101, result.stdout)
+
     def test_signer_matches_rfc8032_and_rejects_an_untrusted_key(self):
         # RFC 8032 section 7.1, TEST 2. Public test data, never a publisher key.
         seed = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
@@ -106,13 +159,15 @@ class WorkflowPrograms(unittest.TestCase):
     def test_prose_filter_keeps_product_markdown_and_failed_diffs_in_checks(self):
         source = inline_python("ci.yml", "Skip native builds only for prose-only pull requests")
         # Substitute just the git transport: execute the unmodified selection/output logic.
-        for event, paths, expected in [
-            ("pull_request", ["docs/decisions/note.md", "README.md"], "false"),
-            ("pull_request", ["crates/fibo-host/src/todo_skill.md"], "true"),
-            ("pull_request", ["docs/site/extra.js"], "true"),
-            ("pull_request", [], "true"),
-            ("push", ["README.md"], "true"),
-            ("workflow_dispatch", ["README.md"], "true"),
+        for event, paths, expected_native, expected_perf in [
+            ("pull_request", ["docs/decisions/note.md", "README.md", "README_CN.md"], "false", "false"),
+            ("pull_request", ["mobile/src/screens/Home.tsx"], "true", "false"),
+            ("pull_request", ["mobile/src/screens/Home.tsx", "README_CN.md"], "true", "false"),
+            ("pull_request", ["crates/fibo-host/src/todo_skill.md"], "true", "true"),
+            ("pull_request", ["docs/site/extra.js"], "true", "true"),
+            ("pull_request", [], "true", "true"),
+            ("push", ["README.md"], "true", "true"),
+            ("workflow_dispatch", ["README.md"], "true", "true"),
         ]:
             with self.subTest(event=event, paths=paths), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
@@ -120,7 +175,7 @@ class WorkflowPrograms(unittest.TestCase):
                 injected = "import subprocess\nsubprocess.check_output = lambda _: " + repr("\0".join(paths).encode()) + "\n" + source
                 result = self.run_python(injected, root, EVENT_NAME=event, GITHUB_OUTPUT=str(output))
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(output.read_text(), f"native={expected}\n")
+                self.assertEqual(output.read_text(), f"native={expected_native}\nwindow_perf={expected_perf}\n")
 
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "out"
@@ -128,9 +183,14 @@ class WorkflowPrograms(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(output.exists(), "a failed git diff must never emit native=false")
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        self.assertEqual(workflow.count("if: always() && needs.changes.outputs.native != 'false'"), 2)
+        self.assertIn("if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}", workflow)
+        self.assertIn("if: ${{ !cancelled() && needs.changes.outputs.window_perf != 'false' }}", workflow)
+        self.assertNotIn("if: always() && needs.changes.outputs", workflow)
         self.assertIn("if: needs.changes.result != 'success'", workflow)
         self.assertIn("Workflow regressions or path selection failed", workflow)
+        for name, expected_jobs in [("ci.yml", 5), ("sign-catalog.yml", 3)]:
+            text = (ROOT / ".github/workflows" / name).read_text()
+            self.assertEqual(text.count("timeout-minutes:"), expected_jobs, f"{name} must bound every job")
 
 
 class ActionPins(unittest.TestCase):

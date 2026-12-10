@@ -17,6 +17,8 @@ pub(super) use composer::{BoardQuick, FreshTodo};
 mod card;
 mod column;
 pub(super) mod heading;
+mod motion;
+pub(in crate::workbench) use motion::{BoardBodyView, BoardMarks, BoardMotionView};
 mod pill;
 pub(super) mod remote;
 use pill::{name_pill, pill};
@@ -221,6 +223,23 @@ impl Workbench {
                 .child(div().absolute().top_0().left_0().child(arc))
                 .into_any_element();
         }
+        if column == Column::Needs
+            && animate
+            && let Some(probe) = self.halo_probe(Status::Waiting.colors().0)
+        {
+            return div()
+                .relative()
+                .size(px(HEAD_ICON))
+                .flex_shrink_0()
+                .child(probe)
+                .child(
+                    svg()
+                        .path("icons/target.svg")
+                        .size(px(HEAD_ICON))
+                        .text_color(Status::Waiting.colors().0),
+                )
+                .into_any_element();
+        }
         animated_column_icon(column, animate)
     }
 }
@@ -327,30 +346,90 @@ impl Workbench {
         window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        // Isolate 20 Hz board motion from the board body, sidebar, and tab strip (R8).
+        // When `running_spin` is enabled, the body renders uncached so `Layer::Frame`
+        // turning marks re-register on each `Turning` step.
+        let (body, motion) = match self.board_views() {
+            Some((body_view, motion_view)) => {
+                let body = if crate::ui::running_spin::current(cx) {
+                    div().size_full().child(body_view).into_any_element()
+                } else {
+                    body_view
+                        .cached(gpui::StyleRefinement::default().size_full())
+                        .into_any_element()
+                };
+                (body, Some(motion_view.into_any_element()))
+            }
+            None => (self.board_body_content(window, cx).into_any_element(), None),
+        };
+        div()
+            .id("overview-scroll")
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(body)
+            .children(motion)
+            .children(self.lift_view(cx))
+            .children(self.drawer_view(cx))
+            .children(self.toast_view(cx))
+    }
+
+    pub(super) fn board_body_content(&self, window: &Window, cx: &Context<Self>) -> gpui::Div {
         let at = now();
-        let sessions = self.board_sessions(at);
+        // One pass over all sessions collects both the header's Agent filter counts and
+        // each board column's local sessions without rescanning 2000 sessions twice.
+        let mut agent_counts: Vec<(Agent, usize)> = Vec::new();
+        let mut sessions: Vec<(Column, &AgentSession)> = Vec::new();
+        let mut grouped: HashMap<Column, Vec<(usize, &AgentSession)>> = HashMap::new();
+        let mut stale = 0usize;
+        for (idx, s) in self.workspace.agent_sessions.iter().enumerate() {
+            let s = &**s;
+            if self.session_hidden(s).is_some() {
+                continue;
+            }
+            if s.outcome.needs_review(at) {
+                match agent_counts.iter_mut().find(|(a, _)| *a == s.runtime) {
+                    Some((_, n)) => *n += 1,
+                    None => agent_counts.push((s.runtime, 1)),
+                }
+            }
+            if self.matches_filter(s)
+                && self.overview.agent.is_none_or(|a| a == s.runtime)
+                && let Some(col) = column_of(&self.workspace, s, at)
+            {
+                if col == Column::Stale {
+                    stale += 1;
+                }
+                sessions.push((col, s));
+                grouped.entry(col).or_default().push((idx, s));
+            }
+        }
         let todos = self.board_todos();
         let remote = self.remote_cards();
-        let columns_of = sessions
-            .iter()
-            .map(|(c, _)| *c)
-            .chain(remote.iter().map(|r| r.column));
         let open = heading::unfinished_on(&sessions, &remote);
-        let stale = columns_of.filter(|c| *c == Column::Stale).count();
+        stale += remote.iter().filter(|r| r.column == Column::Stale).count();
         let empty = sessions.is_empty()
             && remote.is_empty()
             && todos.is_empty()
             && self.workspace.quiet_spaces.is_empty();
-        let mut grouped: HashMap<Column, Vec<&AgentSession>> = HashMap::new();
-        for (column, session) in sessions {
-            grouped.entry(column).or_default().push(session);
-        }
-        let todo_ids: Vec<_> = todos.iter().map(|t| t.id.clone()).collect();
+        let task_indices: rustc_hash::FxHashMap<&str, usize> = self
+            .workspace
+            .tasks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.id.as_str(), i))
+            .collect();
+        let todo_ids: Vec<String> = todos.iter().map(|t| t.id.clone()).collect();
+        let todo_indices: Vec<Option<usize>> = todos
+            .iter()
+            .map(|t| task_indices.get(t.id.as_str()).copied())
+            .collect();
         let mut columns = vec![
             self.column(
                 Column::Todo,
                 todo_ids.len(),
-                self.card_list(Column::Todo, todo_ids, cx),
+                self.card_list(Column::Todo, todo_ids, todo_indices, cx),
                 false,
                 window.is_window_active(),
                 cx,
@@ -362,30 +441,42 @@ impl Workbench {
             shown.push(Column::Stale);
         }
         for c in shown {
-            let mut list = grouped.remove(&c).unwrap_or_default();
-            self.sort_column(c, &mut list);
+            let list = grouped.remove(&c).unwrap_or_default();
             if c == Column::Running && !list.is_empty() {
                 self.tick_turn(cx);
             }
-            let (mut ids, active) = self.mixed_ids(c, &list, &remote);
+            let (mut ids, mut indices, active) = self.mixed_ids_indexed(c, &list, &remote);
             if c == Column::Done {
-                let mut done: Vec<&Task> = (self.workspace.tasks.iter().rev())
-                    .filter(|t| {
+                let mut done: Vec<(usize, &Task)> = self
+                    .workspace
+                    .tasks
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .filter(|(_, t)| {
                         self.workspace.task_outcomes.get(&t.id) == Some(&Outcome::Completed)
                             && (self.overview.filter_space.as_ref()).is_none_or(|id| id == &t.space)
                     })
                     .collect();
-                done.sort_by_key(|t| {
+                done.sort_by_key(|(_, t)| {
                     let log = self.workspace.task_logs.get(&t.id);
                     std::cmp::Reverse(log.and_then(|l| l.closed).unwrap_or(0))
                 });
-                ids = (done.into_iter().map(|t| format!("todo:{}", t.id)))
-                    .chain(ids)
-                    .collect();
+                let done_len = done.len();
+                let mut next_ids = Vec::with_capacity(done_len + ids.len());
+                let mut next_indices = Vec::with_capacity(done_len + indices.len());
+                for (ws_idx, t) in done {
+                    next_ids.push(format!("todo:{}", t.id));
+                    next_indices.push(Some(ws_idx));
+                }
+                next_ids.append(&mut ids);
+                next_indices.append(&mut indices);
+                ids = next_ids;
+                indices = next_indices;
             }
             // Only this column's own sessions are read, on frames that already draw them.
             let reviewable =
-                c == Column::Needs && (list.iter()).any(|s| self.session_reviewable(s));
+                c == Column::Needs && list.iter().any(|(_, s)| self.session_reviewable(s));
             let count = match c {
                 Column::Running | Column::Needs => active,
                 _ => ids.len(),
@@ -393,7 +484,7 @@ impl Workbench {
             let column = self.column(
                 c,
                 count,
-                self.card_list(c, ids, cx),
+                self.card_list(c, ids, indices, cx),
                 reviewable,
                 window.is_window_active(),
                 cx,
@@ -401,13 +492,12 @@ impl Workbench {
             columns.push(self.shaking(c, column));
         }
         div()
-            .id("overview-scroll")
             .relative()
             .size_full()
             .flex()
             .flex_col()
             .font_features(super::diagnostics::tabular())
-            .children(self.board_top(open, stale, empty, cx))
+            .children(self.board_top(open, stale, empty, agent_counts, cx))
             .when_some(self.error.clone(), |d, error| {
                 d.child(
                     div()
@@ -441,29 +531,15 @@ impl Workbench {
                     .track_scroll(&self.overview.column_scroll)
                     .children(columns),
             )
-            .children(self.lift_view(cx))
-            .children(self.drawer_view(cx))
-            .children(self.toast_view(cx))
     }
     fn board_header(
         &self,
         open: heading::Unfinished,
         stale: usize,
         empty: bool,
+        mut agents: Vec<(Agent, usize)>,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let mut agents: Vec<(Agent, usize)> = vec![];
-        for s in self
-            .workspace
-            .agent_sessions
-            .iter()
-            .filter(|s| self.session_hidden(s).is_none() && s.outcome.needs_review(now()))
-        {
-            match agents.iter_mut().find(|(a, _)| *a == s.runtime) {
-                Some((_, n)) => *n += 1,
-                None => agents.push((s.runtime, 1)),
-            }
-        }
         agents.sort_by_key(|(a, _)| a.name());
         let chips = agents.into_iter().map(|(agent, n)| {
             let on = self.overview.agent == Some(agent);
@@ -626,38 +702,13 @@ fn card_quote(text: impl Into<gpui::SharedString>) -> gpui::Div {
         .child(text.into())
 }
 /// One turn of the running column's arc, and one pass of a working card's comet.
-const SWEEP: Duration = Duration::from_millis(2400);
+pub(super) const SWEEP: Duration = Duration::from_millis(2400);
 /// One pulse of 要你处理's halo.
-const HALO: Duration = Duration::from_millis(2000);
-/// The board's motion advances 20 times a second, not on every display frame: a frame
-/// redraws the whole board, and at 120 Hz the arc and comets alone held a quarter core.
-/// At 20 steps the arc turns 4.5° and a comet moves about 7 px a step.
-const MOTION_STEP: Duration = Duration::from_millis(50);
-static MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// A comet of the running hue that runs along a working card's bottom edge.
-fn sweep() -> gpui::Div {
-    let hue = Status::Running.colors().0;
-    div()
-        .absolute()
-        .bottom_0()
-        .left(px(T::S10))
-        .right(px(T::S10))
-        .h(px(T::BORDER_WIDTH))
-        .overflow_hidden()
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .h_full()
-                .w(relative(0.4))
-                .bg(linear_gradient(
-                    90.,
-                    linear_color_stop(hue.opacity(0.), 0.),
-                    linear_color_stop(hue, 1.),
-                ))
-                .left(relative(-0.4 + 1.4 * super::pace::phase(SWEEP))),
-        )
-}
+pub(super) const HALO: Duration = Duration::from_millis(2000);
+/// The board's motion advances 20 times a second in its own overlay view (`board/motion.rs`),
+/// leaving the cached board body, sidebar, and tab strip untouched on each tick.
+pub(super) const MOTION_STEP: Duration = Duration::from_millis(50);
+pub(super) static MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(test)]
 mod tests;

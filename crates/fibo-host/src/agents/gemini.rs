@@ -82,6 +82,12 @@ impl Adapter for Gemini {
     }
     fn observe_file(&self, p: &mut Parser, path: &Path) {
         let Some(chats) = chats(path) else { return };
+        if let Some(cwd) = chats
+            .parent()
+            .and_then(|root| std::fs::read_to_string(root.join(".project_root")).ok())
+        {
+            p.observe_cwd(cwd.trim());
+        }
         if path.parent() != Some(chats) {
             p.card.parent = path
                 .parent()
@@ -110,6 +116,8 @@ impl Adapter for Gemini {
         if r.get("$rewindTo").is_some() || r.get("$patch").is_some() {
             p.card.last_reply.clear();
             p.card.waiting.clear();
+            p.card.choices.clear();
+            p.card.error.clear();
             p.phase(Turn::Unknown, "", at, source);
             return;
         }
@@ -169,7 +177,14 @@ impl Adapter for Gemini {
                 }
             }
             "error" => {
-                p.card.error = short(&text(&r["content"]), 600);
+                p.card.waiting.clear();
+                p.card.choices.clear();
+                let msg = text(&r["content"]);
+                if !msg.trim().is_empty() {
+                    p.card.error = short(&msg, 600);
+                } else if p.card.error.is_empty() {
+                    p.card.error = "Gemini 回合出错".into();
+                }
                 p.phase(Turn::Error, "", at, source);
             }
             _ => (),

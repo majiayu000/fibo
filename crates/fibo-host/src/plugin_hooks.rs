@@ -237,15 +237,44 @@ fn spawn(h: &Hook, p: Payload) {
             "事件太多（已有 {MAX_QUEUED} 条在等），丢了这条 {}",
             event.event.name()
         );
-        fibo_core::plugin_context::record(
-            &plugin,
-            &format!("hooks/{}", old.id),
-            &Err(why),
-            0,
-            false,
-        );
+        // Never perform synchronous file/keychain I/O while the caller may hold the Host lock.
+        let _ = drop_recorder().try_send((plugin, format!("hooks/{}", old.id), why));
     }
     pump();
+}
+
+/// Bounded background recorder for dropped hook events so `spawn` stays non-blocking.
+fn drop_recorder() -> &'static std::sync::mpsc::SyncSender<(PathBuf, String, String)> {
+    static TX: std::sync::OnceLock<std::sync::mpsc::SyncSender<(PathBuf, String, String)>> =
+        std::sync::OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<(PathBuf, String, String)>(64);
+        let _ = std::thread::Builder::new()
+            .name("fibo-hook-drops".into())
+            .spawn(move || {
+                for (plugin, what, why) in rx {
+                    fibo_core::plugin_context::record(&plugin, &what, &Err(why), 0, false);
+                }
+            });
+        tx
+    })
+}
+
+/// Releases a plugin's scheduler slot even if its worker thread panics.
+struct SlotGuard {
+    plugin: PathBuf,
+    repump: bool,
+}
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        SCHEDULER
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .finished(&self.plugin);
+        if self.repump {
+            pump();
+        }
+    }
 }
 
 /// Starts whatever may start now.
@@ -255,27 +284,38 @@ fn pump() {
         let Some((plugin, (h, p))) = next else {
             return;
         };
-        std::thread::spawn(move || {
-            let started = Instant::now();
-            let result = run(&h, &p);
-            if let Some(dir) = h.file.parent() {
-                fibo_core::plugin_context::record(
-                    dir,
-                    &format!("hooks/{}", h.id),
-                    &result,
-                    started.elapsed().as_millis() as u64,
-                    false,
-                );
-            }
-            if let Err(e) = result {
-                eprintln!("fibo: hook {} ({}) failed: {e}", h.id, p.event.name());
-            }
+        let plugin_on_err = plugin.clone();
+        let hook_id = h.id.clone();
+        let spawned = std::thread::Builder::new()
+            .name("fibo-plugin-hook".into())
+            .spawn(move || {
+                let _guard = SlotGuard {
+                    plugin,
+                    repump: true,
+                };
+                let started = Instant::now();
+                let result = run(&h, &p);
+                if let Some(dir) = h.file.parent() {
+                    fibo_core::plugin_context::record(
+                        dir,
+                        &format!("hooks/{}", h.id),
+                        &result,
+                        started.elapsed().as_millis() as u64,
+                        false,
+                    );
+                }
+                if let Err(e) = result {
+                    eprintln!("fibo: hook {} ({}) failed: {e}", h.id, p.event.name());
+                }
+            });
+        if let Err(e) = spawned {
+            eprintln!("fibo: hook {hook_id} thread spawn failed: {e}");
             SCHEDULER
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .finished(&plugin);
-            pump();
-        });
+                .finished(&plugin_on_err);
+            return;
+        }
     }
 }
 
@@ -301,6 +341,9 @@ pub fn command_for<'a>(h: &Hook, p: &Payload) -> Result<Run<'a>, String> {
             for a in [
                 "-sS",
                 "-f",
+                "--globoff",
+                "--proto",
+                "=http,https",
                 "-m",
                 &secs,
                 "-X",
@@ -309,6 +352,7 @@ pub fn command_for<'a>(h: &Hook, p: &Payload) -> Result<Run<'a>, String> {
                 "Content-Type: application/json",
                 "--data-binary",
                 "@-",
+                "--",
                 url,
             ] {
                 args.push(a.into());
@@ -316,7 +360,7 @@ pub fn command_for<'a>(h: &Hook, p: &Payload) -> Result<Run<'a>, String> {
             Run {
                 program: fibo_platform::process::curl().into(),
                 args,
-                ..Run::shell("", timeout, Leftovers::Keep)
+                ..Run::shell("", timeout, Leftovers::End)
             }
         }
         (None, None) => return Err("没有 command 也没有 webhook".into()),
@@ -497,14 +541,19 @@ mod tests {
         }
         assert!(mark.exists(), "b waited on a");
         let plugins = root.join("plugins");
-        let runs = fibo_core::plugin_context::runs(&plugins, "a");
-        assert_eq!(
-            runs.iter()
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut overflow = 0;
+        while Instant::now() < deadline {
+            overflow = fibo_core::plugin_context::runs(&plugins, "a")
+                .iter()
                 .filter(|r| r.detail.contains("事件太多"))
-                .count(),
-            3,
-            "{runs:?}"
-        );
+                .count();
+            if overflow == 3 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(overflow, 3);
         // Let a's queue drain enough not to outlive the directory it logs to.
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -736,3 +785,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(test)]
+#[path = "plugin_hooks_tests.rs"]
+mod extra_tests;

@@ -225,11 +225,17 @@ fn save_launch_colors(cx: &mut App) {
 }
 pub fn preview(file: Option<&ThemeFile>, cx: &mut App) {
     cx.set_global(Preview(file.map(Palette::of_file)));
-    apply(cx);
-    cx.refresh_windows();
+    if !apply_changed(cx) {
+        cx.refresh_windows();
+    }
 }
 /// Re-read the choice against the system appearance and repaint every window.
 pub fn apply(cx: &mut App) {
+    apply_changed(cx);
+}
+/// Re-read the choice against the system appearance; returns true when a palette change
+/// already triggered `cx.refresh_windows()`.
+pub(super) fn apply_changed(cx: &mut App) -> bool {
     save_launch_colors(cx);
     let wanted = shown(cx).map(|shown| shown.palette);
     if let Some(palette) = wanted
@@ -237,13 +243,16 @@ pub fn apply(cx: &mut App) {
     {
         super::backdrop::sync(cx);
         cx.refresh_windows();
+        return true;
     }
+    false
 }
 pub fn choose(appearance: Appearance, cx: &mut App) -> Result<(), String> {
     appearance.save()?;
     cx.set_global(appearance);
-    apply(cx);
-    cx.refresh_windows();
+    if !apply_changed(cx) {
+        cx.refresh_windows();
+    }
     Ok(())
 }
 pub fn set_mode(mode: Mode, cx: &mut App) -> Result<(), String> {
