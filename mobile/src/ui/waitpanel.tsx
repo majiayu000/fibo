@@ -35,6 +35,7 @@ export function WaitPanel({
   useEffect(() => setWhole(false), [view.text]);
   return (
     <View style={{ paddingHorizontal: 18, paddingBottom: 10, gap: 8 }}>
+      {view.plan && <Text style={{ color: t.wait, fontSize: 14, fontWeight: '500' }}>{tr('它要按这个计划开始')}</Text>}
       <ScrollView style={{ maxHeight: whole ? 300 : undefined }} scrollEnabled={whole} nestedScrollEnabled>
         <Text numberOfLines={whole ? undefined : 6} style={{ color: t.wait, fontSize: 13, lineHeight: 19 }}>
           {view.text}
@@ -46,7 +47,7 @@ export function WaitPanel({
       )}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {canKey && view.options.map((o) => <Btn key={o.key} label={o.label} onPress={() => onKeys([o.key])} />)}
-        {canKey && !!other && !!onOther && <Btn label={tr('自己写…')} onPress={() => setWriting(true)} />}
+        {canKey && !!other && !!onOther && <Btn label={view.plan ? tr('改计划…') : tr('自己写…')} onPress={() => setWriting(true)} />}
         {long && <Btn label={whole ? tr('收起') : tr('看全文')} onPress={() => setWhole(!whole)} />}
         <Btn label={tr('看终端')} onPress={onTerminal} />
         {canKey && view.keys && (
@@ -60,9 +61,9 @@ export function WaitPanel({
       </View>
       <SayDialog
         visible={writing}
-        title={tr('不选上面的，自己写')}
-        placeholder={tr('写你的回答')}
-        action={tr('回答')}
+        title={view.plan ? tr('不开始，告诉它计划要怎么改') : tr('不选上面的，自己写')}
+        placeholder={view.plan ? tr('比如：先别动数据库，只改前端') : tr('写你的回答')}
+        action={view.plan ? tr('发给它') : tr('回答')}
         onClose={() => setWriting(false)}
         onSend={(text) => {
           setWriting(false);

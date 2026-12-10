@@ -98,6 +98,7 @@ impl Host {
                 continue;
             };
             c.approval = seen.approval().unwrap_or_default().to_owned();
+            c.plan_menu = crate::screen_plan::auto_or_manual(seen);
             if let Some(t) = &s.terminal {
                 self.overlay_http_ask(t, c);
             }

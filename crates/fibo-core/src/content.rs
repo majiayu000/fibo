@@ -145,6 +145,10 @@ pub struct Content {
     pub approval_kind: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub approval_always: String,
+    /// The screen shows Claude's plan menu, 1 starting in auto mode and 2 asking before
+    /// edits: a phone offers those two as buttons. Live only, never stored.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan_menu: bool,
     /// A child agent's explicit parent session id and task name, supplied by its adapter.
     #[serde(default)]
     pub parent: String,

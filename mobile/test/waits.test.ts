@@ -129,3 +129,21 @@ describe('machine-readable wait_kind works across host locales', () => {
     expect(sendBlocked(menu, 'CLI requested tool approval (hook)', true, 'menu')).toBe('');
   });
 });
+
+// v0.1.6 walk (card.plan): Claude 2.1.340's plan menu read as an approval, and 允许 pressed 1,
+// 「Yes, and use auto mode」. Its starts are two buttons now, the one that asks first first.
+test('a plan offers its two starts by their own keys and its 3 for what to change', () => {
+  const plan = waitView('【计划】按这个计划开始做吗？\nPlan: add plan-ok\n1、Append', 'plan')!;
+  expect(plan.plan).toBe(true);
+  expect(plan.keys).toBe(false);
+  expect(plan.options).toEqual([
+    { key: '2', label: '开始（改动逐个问我）' },
+    { key: '1', label: '开始并切 auto' },
+  ]);
+  expect(otherKey(plan, 'claude')).toBe('3');
+  // A host from before says `menu`: no button presses 1, the keys are the way as before.
+  const old = waitView('【计划】按这个计划开始做吗？\nPlan: add plan-ok\n1、Append', 'menu')!;
+  expect(old.plan).toBeFalsy();
+  expect(old.options).toEqual([]);
+  expect(old.keys).toBe(true);
+});

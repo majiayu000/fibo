@@ -16,7 +16,19 @@ export type WaitView = {
   keys: boolean;
   /** Only the computer can answer it: why, said where the buttons would be. */
   computer: string;
+  /** Claude's menu to start on a plan: its two starts as buttons, its 3 for what to change. */
+  plan?: boolean;
 };
+
+/**
+ * The plan menu's starts, safest first: 2 asks before each edit, 1 switches the session to
+ * auto mode. As an approval, 允许 pressed 1 and handed the session over (v0.1.6 walk). Only
+ * a host that read option 1 as auto mode says `plan`; an older one says `menu` and gets keys.
+ */
+const PLAN: [string, string][] = [
+  ['2', tk('开始（改动逐个问我）')],
+  ['1', tk('开始并切 auto')],
+];
 
 /** Waits only the computer can finish, by the words the host gives them (reasons.json). */
 const COMPUTER: [RegExp, string][] = [
@@ -26,6 +38,10 @@ const COMPUTER: [RegExp, string][] = [
 
 export function waitView(waiting: string | null | undefined, waitKind?: WaitKind | null): WaitView | null {
   if (!waiting) return null;
+  if (waitKind === 'plan') {
+    const options = PLAN.map(([key, label]) => ({ key, label: tr(label) }));
+    return { text: waiting.trim(), options, keys: false, computer: '', plan: true };
+  }
   const options = choices(waiting);
   const text = (options.length ? questionText(waiting) : waiting.trim()) || tr('它在问你，点「看终端」看问的是什么');
   const found =
@@ -47,6 +63,8 @@ export function waitView(waiting: string | null | undefined, waitKind?: WaitKind
  * (2026-12-08 walk). Not for a menu read off the screen, which lists that option itself.
  */
 export function otherKey(view: WaitView | null, agent: string | null | undefined): string | null {
+  // The plan menu's 3, 「Tell Claude what to change」, takes words the same way.
+  if (view?.plan) return '3';
   if (agent !== 'claude' || !view || !view.options.length || view.options.length >= 9) return null;
   if (view.options.some((o) => /^type something/i.test(o.label))) return null;
   return String(view.options.length + 1);

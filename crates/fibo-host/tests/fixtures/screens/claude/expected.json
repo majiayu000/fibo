@@ -216,5 +216,11 @@
     "rule": "plan",
     "question": "Claude has written up a plan and is ready to execute. Would you like to proceed?",
     "note": "真实 Claude Code 2.1.326 计划菜单，65 列，11-26 真机走查 card.plan：问句和第 1 项、计划文件路径都折行"
+  },
+  "plan-ready-to-code-real.txt": {
+    "state": "waiting",
+    "rule": "plan",
+    "question": "Would you like to proceed?",
+    "note": "真实 Claude Code 2.1.340 计划菜单（12-10 v0.1.6 验收）：标题换成 Ready to code?，问句和审批一样是 Would you like to proceed?，1 号是 Yes, and use auto mode；曾被审批规则拿走，手机按「允许」就切到 auto mode"
   }
 }
