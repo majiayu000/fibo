@@ -1,7 +1,15 @@
-//! Whether this system has the keychain `/usr/bin/security` reaches (plugin secrets).
+//! Operating-system keychain access for plugin secrets.
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 #[cfg_attr(not(target_os = "macos"), path = "other.rs")]
 mod imp;
 
-/// macOS only for now.
-pub const AVAILABLE: bool = imp::AVAILABLE;
+pub use imp::{AVAILABLE, fetch, remove, store};
+
+/// Why storing a value failed, before the caller presents a localized message.
+#[derive(Debug)]
+pub enum StoreError {
+    Unsupported,
+    Start(std::io::Error),
+    Write(std::io::Error),
+    Rejected(String),
+}
