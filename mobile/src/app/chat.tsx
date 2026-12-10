@@ -122,7 +122,10 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     [unsentItems, machine, terminal, draftSession],
   );
   const pending = usePending(draftTarget);
-  useLayoutEffect(() => retainOpenChatPending(draftTarget), [draftTarget]);
+  const focused = useIsFocused();
+  useLayoutEffect(() => {
+    if (focused) return retainOpenChatPending(draftTarget);
+  }, [draftTarget, focused]);
   const setPending = useCallback(
     (change: (p: Pending[]) => Pending[]) => updatePending(draftTarget, change),
     [draftTarget],
@@ -143,7 +146,6 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   }
 
   const scopedControls = supports(m, 'agentcontrol');
-  const focused = useIsFocused();
   const running = online && card?.phase === 'working';
   const sendingQueue = useQueuedNowInFlight(draftTarget, displayedTurn);
   const canSendNow = !!running && !!displayedSession && !!displayedTurn && scopedControls

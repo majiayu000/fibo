@@ -3,6 +3,7 @@
 // the guard, and a timer forgotten by `retry.delete` fired anyway, so each lost connection came
 // back as many.
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { UnknownWrite } from '../src/remote/named';
 import { rn } from './rn';
 
 let onAppState: ((s: string) => void) | null = null;
@@ -427,13 +428,50 @@ test('an older host can open an ordinary session but never receives a worktree o
       return request(op, fields);
     };
     const session = { space: 'fixture', cwd: '/code/fixture', agent: 'claude' };
-    await expect(hub.write('m1', 'open', { ...session, worktree: true }, { capability: 'openworktree' }))
-      .rejects.toThrow(/更新|Update/i);
+    const refusal = await hub.write('m1', 'open', { ...session, worktree: true }, { capability: 'openworktree' })
+      .catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(UnknownWrite);
+    expect(refusal).toHaveProperty('message', expect.stringMatching(/更新|Update/i));
     expect(sent).toEqual([]);
     await hub.write('m1', 'open', session);
     expect(sent).toEqual([{ ...session, request: expect.any(String) }]);
   } finally {
     helloOps = ['send'];
+  }
+});
+test('a worktree open with a lost receipt is never replayed using a replacement pairing', async () => {
+  const machine = 'worktree-pairing';
+  const fields = { space: 'fixture', cwd: '/code/fixture', agent: 'claude', worktree: true, request: 'worktree-on-original-device' };
+  const receipt = Promise.withResolvers<never>();
+  try {
+    helloOps = ['open', 'openworktree'];
+    const first = await paired(linkFor(machine, 'original'));
+    const sent: Record<string, unknown>[] = [];
+    const firstRequest = first.request.bind(first);
+    first.request = (op, data) => {
+      if (op !== 'open' || !data) return firstRequest(op, data);
+      sent.push(data);
+      return receipt.promise;
+    };
+    const result = hub.write(machine, 'open', fields, { device: 'original', capability: 'openworktree' })
+      .catch((error: unknown) => error);
+    expect(sent).toEqual([fields]);
+
+    const replacement = await paired(linkFor(machine, 'replacement'));
+    const replayed: Record<string, unknown>[] = [];
+    const replacementRequest = replacement.request.bind(replacement);
+    replacement.request = (op, data) => {
+      if (op === 'open' && data) replayed.push(data);
+      return replacementRequest(op, data);
+    };
+    expect(first.closed).toBe(true);
+    expect(hub.getMachine(machine)?.link.device).toBe('replacement');
+    receipt.reject(new Error('original socket closed before its receipt arrived'));
+    expect(await result).toBeInstanceOf(UnknownWrite);
+    expect(replayed).toEqual([]);
+  } finally {
+    helloOps = ['send'];
+    await hub.forget(machine);
   }
 });
 test('an identical refresh preserves the machine reference for subscribers', async () => {
