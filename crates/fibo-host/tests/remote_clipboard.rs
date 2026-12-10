@@ -112,7 +112,10 @@ fn a_copy_in_the_terminal_reaches_only_a_window_that_asked() {
     let old = copied_through(&socket, "old", "fibo-clip-old", false);
     let asked = copied_through(&socket, "new", "fibo-clip-new", true);
 
-    let mut restore = Command::new("pbcopy").stdin(Stdio::piped()).spawn().unwrap();
+    let mut restore = Command::new("pbcopy")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
     restore.stdin.take().unwrap().write_all(&before).unwrap();
     restore.wait().unwrap();
     let _ = std::fs::remove_dir_all(&root);
