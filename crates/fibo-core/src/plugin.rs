@@ -5,8 +5,8 @@
 //!
 //! A bad plugin never stops the others or the app: it is reported and skipped. A plugin
 //! written for a newer Fibo loads what this one understands: a kind or a manifest field
-//! it does not know is skipped with a warning, and `fibo` (the plugin level it needs,
-//! `LEVEL`) refuses it outright when this build is too old.
+//! it does not know is skipped with a warning, and `mooring` (the plugin level it needs,
+//! `LEVEL`; the JSON key keeps its old name) refuses it outright when this build is too old.
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -17,7 +17,7 @@ pub const API: u32 = 1;
 /// an action's `agent` and a secret setting, 4 an agent's `screen_rules` and `interrupt`, 5
 /// its `answers`, 6 transcript parent links and source metadata headers, 7 an agent's
 /// `input_hint`, 8 a quota window's `name`, 9 a quota source's `error`, 10 a source's
-/// `schemas`. A plugin needing a higher level says so in `fibo`, and is refused with
+/// `schemas`. A plugin needing a higher level says so in `mooring`, and is refused with
 /// "update Fibo".
 pub const LEVEL: u32 = 10;
 
@@ -214,7 +214,7 @@ pub struct Plugin {
     pub provides: Vec<Kind>,
     /// The other files it ships (`files` in its manifest).
     pub files: Vec<PathBuf>,
-    /// The plugin level it needs: its `fibo`, else what its kinds and fields need.
+    /// The plugin level it needs: its `mooring`, else what its kinds and fields need.
     pub level: u32,
     /// What this build skipped: kinds and manifest fields it does not know.
     pub warnings: Vec<String>,
@@ -663,7 +663,7 @@ fn read(dir: &Path) -> Result<Plugin, String> {
     }
     if m.provides.is_empty() {
         return Err(
-            t!("provides 至少写一种：agent、actions、rules、sidebar、hooks、decorations、effects、setup、quota")
+            t!("provides 至少写一种：agent、actions、rules、sidebar、hooks、decorations、effects、setup、quota、themes")
                 .into(),
         );
     }

@@ -24,8 +24,10 @@ jobs:
   changes:
     name: Select native checks
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       native: ${{ steps.scope.outputs.native }}
+      window_perf: ${{ steps.scope.outputs.window_perf }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -42,22 +44,30 @@ jobs:
           python3 -I - <<'PYTHON'
           import os, pathlib, subprocess
           native = True
+          window_perf = True
           if os.environ["EVENT_NAME"] == "pull_request":
               # Checkout is GitHub's PR merge commit; its first parent is the base.
-              paths = subprocess.check_output(["git", "diff", "--name-only", "-z", "HEAD^", "HEAD"]).split(b"\0")
+              # --no-renames keeps a source file moved into docs/ from looking prose-only.
+              paths = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", "HEAD^", "HEAD"]).split(b"\0")
               paths = [p.decode() for p in paths if p]
-              prose = lambda p: p in {"README.md", "CLAUDE.md", "AGENTS.md"} or (p.startswith("docs/") and p.endswith(".md"))
+              prose = lambda p: p in {"README.md", "README_CN.md", "CLAUDE.md", "AGENTS.md"} or (p.startswith("docs/") and p.endswith(".md"))
+              # workbench also runs fibo-core's guard and file_size checks across mobile/,
+              # so only prose-only PRs skip it; window-perf only tests the macOS desktop app.
               native = not paths or not all(map(prose, paths))
+              window_perf = not paths or not all(prose(p) or p.startswith("mobile/") for p in paths)
           with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
               output.write(f"native={str(native).lower()}\n")
+              output.write(f"window_perf={str(window_perf).lower()}\n")
           PYTHON
 
   workbench:
     needs: changes
     # A failed classifier must run the checks, not silently skip the required job.
-    if: always() && needs.changes.outputs.native != 'false'
+    # Not always(): that keeps the macOS job running after a newer commit cancels the run.
+    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
     name: Workbench Rust checks
     runs-on: macos-latest
+    timeout-minutes: 45
     permissions:
       contents: read
       statuses: write
@@ -129,15 +139,20 @@ jobs:
         with:
           tool: cargo-deny@0.19.0
 
-      # Security advisories only (see deny.toml); needs .deps for the dependency graph.
-      - name: Cargo deny advisories
-        run: cargo deny check advisories
+      # Security advisories and dependency sources (see deny.toml); needs .deps for the dependency graph.
+      - name: Cargo deny advisories and sources
+        run: cargo deny check advisories sources
 
       - name: Cargo fmt
-        run: cargo fmt --check
+        run: |
+          cargo fmt --check
+          cargo fmt --manifest-path plugins/sidebar-status/Cargo.toml --check
 
       - name: Cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Clippy WASM sidebar plugin
+        run: cargo clippy --manifest-path plugins/sidebar-status/Cargo.toml --target wasm32-unknown-unknown -- -D warnings
 
       # Neither clippy nor the tests turn on visual-test or build examples/, so that code broke
       # unnoticed (docs/file-split/README.md, 陷阱 4、5).
@@ -199,9 +214,10 @@ jobs:
 
   window-perf:
     needs: changes
-    if: always() && needs.changes.outputs.native != 'false'
+    if: ${{ !cancelled() && needs.changes.outputs.window_perf != 'false' }}
     name: Window performance gate
     runs-on: macos-latest
+    timeout-minutes: 45
     env:
       LIBGHOSTTY_VT_SYS_OPTIMIZE: ReleaseFast
     steps:
@@ -267,6 +283,7 @@ jobs:
   mobile:
     name: Phone app tests and typecheck
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: mobile
@@ -293,6 +310,7 @@ jobs:
   relay-image:
     name: Relay image for self-hosting
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 

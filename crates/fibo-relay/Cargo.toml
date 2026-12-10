@@ -10,6 +10,8 @@ license = "MIT"
 name = "fibo-relay"
 path = "src/main.rs"
 
+# Keep explicit versions (not `.workspace = true`): Dockerfile builds with a generated
+# minimal [workspace] that does not define [workspace.dependencies].
 [dependencies]
 fibo-remote = { path = "../fibo-remote" }
 serde_json = "1"
