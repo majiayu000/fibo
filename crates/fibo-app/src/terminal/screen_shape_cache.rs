@@ -4,13 +4,47 @@
 //! Kept by row alone, every row missed when output scrolled the screen by one line, and
 //! each non-ASCII run (Chinese, box drawing, bullets) went back through CoreText: in a real
 //! window with an agent printing, `shape_cell` was 5% of the main thread. A run that only
-//! moved is shaped the same, so a miss by position looks for it among the last paint's.
+//! moved is shaped the same, so a miss by position looks for it in an incrementally
+//! maintained map of the last paint's runs (O(1) on a single miss instead of rebuilding a
+//! full-screen map).
 use super::Run;
 use rustc_hash::FxHashMap;
+use std::borrow::Borrow;
+use std::hash::{Hash, Hasher};
+
+trait ShapeKey {
+    fn text(&self) -> &str;
+    fn cols(&self) -> u16;
+    fn fg(&self) -> u32;
+    fn bold(&self) -> bool;
+    fn italic(&self) -> bool;
+    fn faint(&self) -> bool;
+}
+
+impl PartialEq for dyn ShapeKey + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.cols() == other.cols()
+            && self.fg() == other.fg()
+            && self.bold() == other.bold()
+            && self.italic() == other.italic()
+            && self.faint() == other.faint()
+            && self.text() == other.text()
+    }
+}
+impl Eq for dyn ShapeKey + '_ {}
+impl Hash for dyn ShapeKey + '_ {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.text().hash(state);
+        self.cols().hash(state);
+        self.fg().hash(state);
+        self.bold().hash(state);
+        self.italic().hash(state);
+        self.faint().hash(state);
+    }
+}
 
 /// What shaping a run depends on besides the font and metrics the whole cache is kept for:
 /// its column doesn't change the glyphs, so a run that moved sideways is found too.
-#[derive(PartialEq, Eq, Hash)]
 struct Shape {
     text: String,
     cols: u16,
@@ -31,26 +65,95 @@ impl Shape {
         }
     }
 }
+impl ShapeKey for Shape {
+    fn text(&self) -> &str {
+        &self.text
+    }
+    fn cols(&self) -> u16 {
+        self.cols
+    }
+    fn fg(&self) -> u32 {
+        self.fg
+    }
+    fn bold(&self) -> bool {
+        self.bold
+    }
+    fn italic(&self) -> bool {
+        self.italic
+    }
+    fn faint(&self) -> bool {
+        self.faint
+    }
+}
+impl PartialEq for Shape {
+    fn eq(&self, other: &Self) -> bool {
+        (self as &dyn ShapeKey) == (other as &dyn ShapeKey)
+    }
+}
+impl Eq for Shape {}
+impl Hash for Shape {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (self as &dyn ShapeKey).hash(state);
+    }
+}
+impl<'a> Borrow<dyn ShapeKey + 'a> for Shape {
+    fn borrow(&self) -> &(dyn ShapeKey + 'a) {
+        self
+    }
+}
+
+/// Borrowed lookup key so cache lookups never allocate a `String`.
+struct ShapeRef<'a>(&'a Run);
+impl ShapeKey for ShapeRef<'_> {
+    fn text(&self) -> &str {
+        &self.0.text
+    }
+    fn cols(&self) -> u16 {
+        self.0.cols
+    }
+    fn fg(&self) -> u32 {
+        self.0.fg
+    }
+    fn bold(&self) -> bool {
+        self.0.attrs.bold
+    }
+    fn italic(&self) -> bool {
+        self.0.attrs.italic
+    }
+    fn faint(&self) -> bool {
+        self.0.attrs.faint
+    }
+}
 
 /// Each row's shaped runs in paint order. Holds only what the viewport shows: the last
 /// paint's runs, never a history of a long-running terminal.
 pub struct Rows<V> {
     rows: Vec<Vec<(Run, V)>>,
-    /// The runs as they were when this paint first missed, by content. Built at most once
-    /// a paint, and only in a paint that missed.
-    moved: Option<FxHashMap<Shape, V>>,
+    /// Incrementally maintained index of every run present in the last paint (plus runs
+    /// added during the current paint). Displaced runs stay available through the rest of
+    /// the current paint via `stale` and are evicted at the next `begin()`.
+    by_shape: FxHashMap<Shape, (V, u32)>,
+    /// Runs displaced or truncated during the previous paint, evicted on the next `begin()`.
+    stale: Vec<Shape>,
+    /// Fallback content lookups done in the current paint (0 when rows hit by position).
+    moved_lookups: usize,
 }
 impl<V> Default for Rows<V> {
     fn default() -> Self {
         Self {
             rows: Vec::new(),
-            moved: None,
+            by_shape: FxHashMap::default(),
+            stale: Vec::new(),
+            moved_lookups: 0,
         }
     }
 }
 impl<V: Clone> Rows<V> {
     pub fn clear(&mut self) {
         self.rows.clear();
+        self.by_shape.clear();
+        self.stale.clear();
+        self.moved_lookups = 0;
     }
     /// Align retained shapes with their likely new viewport row. A run still
     /// has to match in `get` before any shape is reused.
@@ -64,28 +167,51 @@ impl<V: Clone> Rows<V> {
             }
         }
     }
+    fn evict_stale(&mut self) {
+        for shape in self.stale.drain(..) {
+            if let Some((_, count)) = self.by_shape.get_mut(&shape) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    self.by_shape.remove(&shape);
+                }
+            }
+        }
+    }
     /// Before a paint of `rows` rows.
     pub fn begin(&mut self, rows: usize) {
-        self.moved = None;
-        self.rows.resize_with(rows, Vec::new);
+        self.evict_stale();
+        self.moved_lookups = 0;
+        if self.rows.len() > rows {
+            for dropped in self.rows.drain(rows..) {
+                for (old, _) in dropped {
+                    self.stale.push(Shape::of(&old));
+                }
+            }
+        } else {
+            self.rows.resize_with(rows, Vec::new);
+        }
     }
     /// The shaped form of the `index`th shaped run of row `y`: the one kept there when it
     /// is the same run, else the same run from anywhere in the last paint, else `shape`.
     pub fn get(&mut self, y: usize, index: usize, run: &Run, shape: impl FnOnce() -> V) -> &V {
         let row = &self.rows[y];
         if row.get(index).is_none_or(|(old, _)| old != run) {
-            let rows = &self.rows;
-            let moved = self.moved.get_or_insert_with(|| {
-                rows.iter()
-                    .flatten()
-                    .map(|(run, v)| (Shape::of(run), v.clone()))
-                    .collect()
-            });
-            let value = moved.get(&Shape::of(run)).cloned().unwrap_or_else(shape);
+            self.moved_lookups += 1;
+            let key = ShapeRef(run);
+            let value =
+                if let Some((existing, count)) = self.by_shape.get_mut(&key as &dyn ShapeKey) {
+                    *count += 1;
+                    existing.clone()
+                } else {
+                    let value = shape();
+                    self.by_shape.insert(Shape::of(run), (value.clone(), 1));
+                    value
+                };
             let row = &mut self.rows[y];
             let entry = (run.clone(), value);
             if index < row.len() {
-                row[index] = entry;
+                let (old, _) = std::mem::replace(&mut row[index], entry);
+                self.stale.push(Shape::of(&old));
             } else {
                 row.push(entry);
             }
@@ -94,7 +220,11 @@ impl<V: Clone> Rows<V> {
     }
     /// After row `y` is painted: runs past the `used` it painted are gone.
     pub fn end_row(&mut self, y: usize, used: usize) {
-        self.rows[y].truncate(used);
+        if self.rows[y].len() > used {
+            for (old, _) in self.rows[y].drain(used..) {
+                self.stale.push(Shape::of(&old));
+            }
+        }
     }
 }
 
@@ -137,13 +267,19 @@ mod tests {
             .map(|i| vec![run(0, &format!("第{i}行")), run(20, "──")])
             .collect();
         let mut cache = Rows::default();
-        assert_eq!(paint(&mut cache, &lines[0..24]), 48);
+        assert_eq!(
+            paint(&mut cache, &lines[0..24]),
+            25,
+            "24 unique line labels plus one shared rule"
+        );
         assert_eq!(paint(&mut cache, &lines[0..24]), 0, "nothing changed");
         // Output scrolls the screen up a line, then three more at once.
         assert_eq!(paint(&mut cache, &lines[1..25]), 1, "only the new line");
         assert_eq!(paint(&mut cache, &lines[4..28]), 3);
+        // Scrolling down without `scroll()` still reuses displaced rows in the same paint.
+        assert_eq!(paint(&mut cache, &lines[3..27]), 1);
         // A run that moved sideways keeps its glyphs.
-        let mut shifted = lines[4..28].to_vec();
+        let mut shifted = lines[3..27].to_vec();
         shifted[0][0].col = 6;
         assert_eq!(paint(&mut cache, &shifted), 0);
     }
@@ -164,12 +300,12 @@ mod tests {
             });
             assert_eq!(got, &row[0].text);
         }
-        assert!(cache.moved.is_none());
+        assert_eq!(cache.moved_lookups, 0);
 
         cache.scroll(11, 10);
         cache.begin(3);
         assert_eq!(cache.get(0, 0, &rows[0][0], || unreachable!()), "第一行");
-        assert!(cache.moved.is_none());
+        assert_eq!(cache.moved_lookups, 0);
     }
 
     #[test]
@@ -195,5 +331,22 @@ mod tests {
             1,
             "gone two paints later"
         );
+        assert_eq!(
+            cache.by_shape.len(),
+            2,
+            "only current paint + previous stale"
+        );
+        paint(&mut cache, &[vec![run(0, "甲")]]);
+        assert_eq!(cache.by_shape.len(), 1, "evicted after next paint begins");
+    }
+
+    #[test]
+    fn a_single_run_miss_only_does_one_content_lookup() {
+        let mut rows: Vec<Vec<Run>> = (0..40).map(|i| vec![run(0, &format!("第{i}行"))]).collect();
+        let mut cache = Rows::default();
+        assert_eq!(paint(&mut cache, &rows), 40);
+        rows[0][0] = run(0, "新字");
+        assert_eq!(paint(&mut cache, &rows), 1);
+        assert_eq!(cache.moved_lookups, 1);
     }
 }

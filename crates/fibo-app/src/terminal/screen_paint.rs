@@ -158,7 +158,7 @@ pub(super) fn printable_cells(run: &Run) -> bool {
 pub struct LayoutCache {
     key: Option<(Font, CellMetrics, u64)>,
     viewport_top: Option<usize>,
-    rows: super::shape_cache::Rows<CellShape>,
+    rows: super::shape_cache::Rows<std::sync::Arc<CellShape>>,
     pub(super) ascii: [Option<Option<AsciiGlyphs>>; 4],
 }
 impl LayoutCache {
@@ -346,7 +346,7 @@ fn paint_grid(
                 continue;
             }
             let shape = cache.rows.get(y, index, run, || {
-                shape_cell(run, run_font(run, f), metrics, window)
+                std::sync::Arc::new(shape_cell(run, run_font(run, f), metrics, window))
             });
             index += 1;
             if run.text.is_ascii() {

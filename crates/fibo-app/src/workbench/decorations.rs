@@ -11,6 +11,7 @@ struct Shown {
     ran: Instant,
     line: Option<String>,
     running: bool,
+    polling: bool,
 }
 /// (decoration index, pane facts) -> its last run.
 static SHOWN: LazyLock<Mutex<HashMap<(usize, DecoratedPane), Shown>>> =
@@ -64,16 +65,12 @@ impl Workbench {
             self.plugins_read_again(cx);
         }
     }
-    pub(super) fn pane_decorations(&self, terminal: &str, cx: &Context<Self>) -> Lines {
-        let mut lines = Lines::default();
-        if decoration::all().is_empty() {
-            return lines;
-        }
+    fn decoration_pane_for(&self, terminal: &str, cx: &gpui::App) -> Option<DecoratedPane> {
         let ctx = self.action_context(terminal, Some(cx));
         if ctx.cwd.is_empty() {
-            return lines;
+            return None;
         }
-        let pane = DecoratedPane {
+        Some(DecoratedPane {
             cwd: ctx.cwd,
             agent: ctx.agent,
             session: ctx.session_id,
@@ -83,12 +80,43 @@ impl Workbench {
                 .terminal_commands
                 .get(terminal)
                 .copied(),
+        })
+    }
+    fn decoration_still_shown(
+        &self,
+        terminal: &str,
+        expected: &DecoratedPane,
+        cx: &gpui::App,
+    ) -> bool {
+        if self.away.is_some()
+            || self.overview_active()
+            || self.nav.task_detail.is_some()
+            || self.tasks.form.is_some()
+        {
+            return false;
+        }
+        let visible = self.nav.zoomed.as_deref() == Some(terminal)
+            || self.nav.tab.as_ref().is_some_and(|tab| {
+                self.workspace
+                    .tab_terminals(tab)
+                    .iter()
+                    .any(|t| t == terminal)
+            });
+        visible && self.decoration_pane_for(terminal, cx).as_ref() == Some(expected)
+    }
+    pub(super) fn pane_decorations(&self, terminal: &str, cx: &Context<Self>) -> Lines {
+        let mut lines = Lines::default();
+        if decoration::all().is_empty() {
+            return lines;
+        }
+        let Some(pane) = self.decoration_pane_for(terminal, cx) else {
+            return lines;
         };
         for (i, d) in decoration::all().iter().enumerate() {
             if !d.shown(&pane) {
                 continue;
             }
-            if let Some(line) = self.decoration_line(i, d, &pane, cx) {
+            if let Some(line) = self.decoration_line(i, d, terminal, &pane, cx) {
                 match d.place {
                     Place::Title => lines.title.push((line, d.tone)),
                     Place::Tip => lines.tip.push(line),
@@ -97,24 +125,28 @@ impl Workbench {
         }
         lines
     }
-    /// The cached line; a missing or due one is run in the background, which redraws when
-    /// it lands and again when it is due, so the line stays current while it is shown.
+    /// The cached line; a missing or due one is run in the background, which refreshes in
+    /// the background while the window is active and the pane is still shown, waking the
+    /// UI only when the output actually changes.
     fn decoration_line(
         &self,
         i: usize,
         d: &'static Decoration,
+        terminal: &str,
         pane: &DecoratedPane,
         cx: &Context<Self>,
     ) -> Option<String> {
         let mut shown = SHOWN.lock().ok()?;
         let key = (i, pane.clone());
         let old = match shown.get(&key) {
-            Some(s) if s.running || s.ran.elapsed() < d.refresh() => return s.line.clone(),
+            Some(s) if s.running || s.polling || s.ran.elapsed() < d.refresh() => {
+                return s.line.clone();
+            }
             Some(s) => s.line.clone(),
             None => None,
         };
         if shown.len() > KEEP {
-            shown.retain(|_, s| s.running || s.ran.elapsed() < FORGET);
+            shown.retain(|_, s| s.running || s.polling || s.ran.elapsed() < FORGET);
         }
         shown.insert(
             key.clone(),
@@ -122,43 +154,62 @@ impl Workbench {
                 ran: Instant::now(),
                 line: old.clone(),
                 running: true,
+                polling: true,
             },
         );
         drop(shown);
         let generation = GENERATION.load(std::sync::atomic::Ordering::SeqCst);
+        let terminal = terminal.to_owned();
         cx.spawn(async move |this, cx| {
-            let pane = key.1.clone();
-            let line = cx
-                .background_spawn(async move {
-                    d.run(&pane).unwrap_or_else(|e| {
-                        eprintln!("窗格装饰 {}：{e}", d.id);
-                        None
+            loop {
+                let pane = key.1.clone();
+                let line = cx
+                    .background_spawn(async move {
+                        d.run(&pane).unwrap_or_else(|e| {
+                            eprintln!("窗格装饰 {}：{e}", d.id);
+                            None
+                        })
                     })
-                })
-                .await;
-            if !current(generation) {
-                return;
+                    .await;
+                if !current(generation) {
+                    return;
+                }
+                let changed = SHOWN.lock().is_ok_and(|mut shown| {
+                    let before = shown.insert(
+                        key.clone(),
+                        Shown {
+                            ran: Instant::now(),
+                            line: line.clone(),
+                            running: false,
+                            polling: true,
+                        },
+                    );
+                    before.and_then(|s| s.line) != line
+                });
+                // The line is drawn in the pane's title: redraw the way a pane's change does,
+                // so the sidebar and tab strip keep their draw (R1). Never wake the UI when
+                // the output stayed identical.
+                if changed {
+                    let _ = this.update(cx, |this, cx| this.pane_changed(cx));
+                }
+                cx.background_executor().timer(d.refresh()).await;
+                if !current(generation) {
+                    return;
+                }
+                let keep = this
+                    .read_with(cx, |this, cx| {
+                        this.decoration_still_shown(&terminal, &key.1, cx)
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    if let Ok(mut shown) = SHOWN.lock()
+                        && let Some(entry) = shown.get_mut(&key)
+                    {
+                        entry.polling = false;
+                    }
+                    return;
+                }
             }
-            let changed = SHOWN.lock().is_ok_and(|mut shown| {
-                let before = shown.insert(
-                    key,
-                    Shown {
-                        ran: Instant::now(),
-                        line: line.clone(),
-                        running: false,
-                    },
-                );
-                before.and_then(|s| s.line) != line
-            });
-            // The line is drawn in the pane's title: redraw the way a pane's change does,
-            // so the sidebar and tab strip keep their draw (R1). An idle window with
-            // pane-facts installed redrew all of them every 10 s (11-24 review).
-            if changed {
-                let _ = this.update(cx, |this, cx| this.pane_changed(cx));
-            }
-            // Due again: a redraw runs it once more if the pane is still on screen.
-            cx.background_executor().timer(d.refresh()).await;
-            let _ = this.update(cx, |this, cx| this.pane_changed(cx));
         })
         .detach();
         old

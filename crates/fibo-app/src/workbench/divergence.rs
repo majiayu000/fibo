@@ -101,8 +101,8 @@ pub(super) fn count(dir: &Path) -> Option<Divergence> {
 }
 
 impl Workbench {
-    /// The last counts for `dir`; looks at its refs at most once a second while drawn, and
-    /// counts again in the background only after one of them changed.
+    /// The last counts for `dir`; looks at its refs off the UI thread at most once a
+    /// second while drawn, and counts again only after one of them changed.
     pub(super) fn git_divergence(&self, dir: &str, cx: &Context<Self>) -> Option<Divergence> {
         // Counted from the repository on this machine; an attached one's is on its own.
         if dir.is_empty() || self.host.attached() {
@@ -114,27 +114,31 @@ impl Workbench {
             return entry.counts;
         }
         entry.looked = Some(Instant::now());
-        let Some(files) = watched(Path::new(dir)) else {
-            entry.signature.clear();
-            entry.counts = None;
-            return None;
-        };
-        let now = signature(&files);
-        if now == entry.signature {
-            return entry.counts;
-        }
         entry.counting = true;
+        let old_sig = entry.signature.clone();
         let old = entry.counts;
         drop(cache);
         let dir = dir.to_owned();
         cx.spawn(async move |this, cx| {
             let at = PathBuf::from(&dir);
-            let counts = cx.background_spawn(async move { count(&at) }).await;
+            let (new_sig, counts) = cx
+                .background_spawn(async move {
+                    let Some(files) = watched(&at) else {
+                        return (Vec::new(), None);
+                    };
+                    let now = signature(&files);
+                    if now == old_sig {
+                        return (now, old);
+                    }
+                    (now, count(&at))
+                })
+                .await;
             if let Ok(mut cache) = CACHE.lock()
                 && let Some(entry) = cache.get_mut(&dir)
             {
                 entry.counting = false;
-                entry.signature = now;
+                entry.looked = Some(Instant::now());
+                entry.signature = new_sig;
                 entry.counts = counts;
             }
             if counts != old {

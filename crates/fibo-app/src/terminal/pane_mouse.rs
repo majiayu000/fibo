@@ -255,8 +255,21 @@ impl Pane {
             .cell_at(event.position)
             .filter(|(y, x)| self.screen.link_at(*y, *x).is_some());
         if hover != self.links.hover_link {
+            let prev = self.links.hover_link;
             self.links.hover_link = hover;
-            cx.notify();
+            // Without ⌘, links draw no underline or click hint, so moving across columns
+            // of a URL needs no repaint.
+            if self.links.modifiers.secondary() {
+                let prev_uri = prev
+                    .and_then(|(y, x)| self.screen.link_at(y, x))
+                    .map(|l| l.uri.as_str());
+                let next_uri = hover
+                    .and_then(|(y, x)| self.screen.link_at(y, x))
+                    .map(|l| l.uri.as_str());
+                if prev_uri != next_uri || next_uri.is_some() {
+                    cx.notify();
+                }
+            }
         }
         let word = self
             .cell_at(event.position)

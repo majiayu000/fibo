@@ -93,9 +93,6 @@ impl Workbench {
                     .gap(px(T::S8))
                     .child({
                         let spin = active && count > 0 && !fibo_core::effect::reduce_motion();
-                        if spin && column == Column::Needs {
-                            super::pace::wake(&MOTION, MOTION_STEP, cx);
-                        }
                         self.column_icon(
                             column,
                             if column == Column::Running {
@@ -244,6 +241,7 @@ impl Workbench {
         &self,
         column: Column,
         ids: Vec<String>,
+        indices: Vec<Option<usize>>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let state = {
@@ -277,49 +275,45 @@ impl Workbench {
         let lifted = self.lifted_id(cx).map(|id| id.into_owned());
         let entity = cx.entity();
         gpui::list(state, move |index, window, app| {
+            let Some(row_id) = ids.get(index) else {
+                return div().into_any_element();
+            };
+            let ws_idx = indices.get(index).copied().flatten();
             let animate = window.is_window_active() && !fibo_core::effect::reduce_motion();
             entity.update(app, |this, cx| {
                 let card = if column == Column::Todo {
-                    let card = this.todo_card(
-                        this.workspace
-                            .tasks
-                            .iter()
-                            .find(|t| t.id == ids[index])
-                            .expect("board row belongs to the current workspace"),
-                        cx,
-                    );
-                    if (this.overview.fresh_todo.as_ref()).is_some_and(|f| f.id == ids[index]) {
-                        super::composer::fresh_card(card, &ids[index]).into_any_element()
-                    } else {
-                        card.into_any_element()
-                    }
-                } else if let Some(id) = ids[index].strip_prefix("todo:") {
-                    (this.workspace.tasks.iter())
-                        .find(|t| t.id == id)
-                        .map_or_else(
-                            || div().into_any_element(),
-                            |t| this.done_todo_card(t, cx).into_any_element(),
-                        )
-                } else if remote::is_remote(&ids[index]) {
-                    (this.remote_board_card(&ids[index], cx))
+                    lookup_task(&this.workspace.tasks, ws_idx, row_id).map_or_else(
+                        || div().into_any_element(),
+                        |task| {
+                            let card = this.todo_card(task, cx);
+                            if (this.overview.fresh_todo.as_ref()).is_some_and(|f| f.id == *row_id)
+                            {
+                                super::composer::fresh_card(card, row_id).into_any_element()
+                            } else {
+                                card.into_any_element()
+                            }
+                        },
+                    )
+                } else if let Some(id) = row_id.strip_prefix("todo:") {
+                    lookup_task(&this.workspace.tasks, ws_idx, id).map_or_else(
+                        || div().into_any_element(),
+                        |t| this.done_todo_card(t, cx).into_any_element(),
+                    )
+                } else if remote::is_remote(row_id) {
+                    (this.remote_board_card(row_id, cx))
                         .map_or_else(|| div().into_any_element(), |c| c.into_any_element())
                 } else {
-                    this.board_card(
-                        this.workspace
-                            .agent_sessions
-                            .iter()
-                            .find(|s| s.id == ids[index])
-                            .expect("board row belongs to the current workspace"),
-                        column,
-                        now(),
-                        animate,
-                        cx,
+                    lookup_session(&this.workspace.agent_sessions, ws_idx, row_id).map_or_else(
+                        || div().into_any_element(),
+                        |s| {
+                            this.board_card(s, column, now(), animate, cx)
+                                .into_any_element()
+                        },
                     )
-                    .into_any_element()
                 };
                 let gap = if index + 1 < count { CARD_GAP } else { 0. };
                 // The lifted card leaves its place empty, outlined, until it lands.
-                let hole = lifted.as_deref() == Some(ids[index].as_str());
+                let hole = lifted.as_deref() == Some(row_id.as_str());
                 div()
                     .relative()
                     .pb(px(gap))
@@ -347,6 +341,25 @@ impl Workbench {
     }
 }
 
+/// O(1) indexed lookup with fallback linear scan if the workspace shifted between renders;
+/// returns `None` instead of panicking when a concurrent refresh removed the item.
+fn lookup_task<'a>(tasks: &'a [Task], hint: Option<usize>, id: &str) -> Option<&'a Task> {
+    hint.and_then(|i| tasks.get(i))
+        .filter(|t| t.id == id)
+        .or_else(|| tasks.iter().find(|t| t.id == id))
+}
+
+fn lookup_session<'a, S: std::ops::Deref<Target = AgentSession>>(
+    sessions: &'a [S],
+    hint: Option<usize>,
+    id: &str,
+) -> Option<&'a AgentSession> {
+    hint.and_then(|i| sessions.get(i))
+        .filter(|s| s.id == id)
+        .or_else(|| sessions.iter().find(|s| s.id == id))
+        .map(|s| &**s)
+}
+
 type KeyboardCard<'a> = (usize, &'a gpui::ListState, usize, &'a String);
 
 fn keyboard_card<'a, 'b>(
@@ -363,5 +376,62 @@ fn keyboard_card<'a, 'b>(
             .or_else(|| cards.last()),
         (None, false) => cards.first(),
         (None, true) => cards.last(),
+    }
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    use super::*;
+
+    #[test]
+    fn lookup_uses_index_hint_falls_back_on_shift_and_returns_none_when_missing() {
+        let task = |id: &str| Task {
+            id: id.into(),
+            space: "s".into(),
+            title: id.into(),
+            description: String::new(),
+            agent: Agent::Codex,
+            acceptance: Vec::new(),
+        };
+        let tasks = vec![task("t0"), task("t1"), task("t2")];
+        assert_eq!(
+            lookup_task(&tasks, Some(1), "t1").map(|t| t.id.as_str()),
+            Some("t1")
+        );
+        // Workspace shifted: stale hint falls back cleanly without panicking.
+        assert_eq!(
+            lookup_task(&tasks, Some(0), "t2").map(|t| t.id.as_str()),
+            Some("t2")
+        );
+        // Removed task degrades gracefully instead of panicking.
+        assert!(lookup_task(&tasks, Some(1), "gone").is_none());
+        assert!(lookup_task(&tasks, Some(99), "gone").is_none());
+
+        let session = |id: &str| {
+            std::sync::Arc::new(fibo_core::model::AgentSession {
+                id: id.into(),
+                runtime: Agent::Codex,
+                cli_session_id: id.into(),
+                terminal: None,
+                current: false,
+                task: None,
+                outcome: Outcome::Open,
+                updated: 0,
+                cwd: String::new(),
+                transcript: String::new(),
+                binding: None,
+                name: String::new(),
+            })
+        };
+        let sessions = vec![session("s0"), session("s1")];
+        assert_eq!(
+            lookup_session(&sessions, Some(1), "s1").map(|s| s.id.as_str()),
+            Some("s1")
+        );
+        assert_eq!(
+            lookup_session(&sessions, Some(0), "s1").map(|s| s.id.as_str()),
+            Some("s1")
+        );
+        assert!(lookup_session(&sessions, Some(1), "missing").is_none());
     }
 }

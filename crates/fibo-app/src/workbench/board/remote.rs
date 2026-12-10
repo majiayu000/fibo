@@ -191,11 +191,20 @@ pub(in crate::workbench) fn remote_column(card: &Card) -> Option<Column> {
 
 /// In 要你处理 what holds a live question comes first, then what waited longest;
 /// elsewhere the latest first. Ties keep the order given.
+#[cfg(test)]
 fn order(column: Column, keyed: &mut [(bool, u64, String)]) {
     if column == Column::Needs {
         keyed.sort_by_key(|(asks, at, _)| (!*asks, *at));
     } else {
         keyed.sort_by_key(|(_, at, _)| std::cmp::Reverse(*at));
+    }
+}
+
+fn order_indexed(column: Column, keyed: &mut [(bool, u64, String, Option<usize>)]) {
+    if column == Column::Needs {
+        keyed.sort_by_key(|(asks, at, ..)| (!*asks, *at));
+    } else {
+        keyed.sort_by_key(|(_, at, ..)| std::cmp::Reverse(*at));
     }
 }
 
@@ -206,9 +215,13 @@ impl Workbench {
         open: super::heading::Unfinished,
         stale: usize,
         empty: bool,
+        agents: Vec<(Agent, usize)>,
         cx: &Context<Self>,
     ) -> Vec<gpui::AnyElement> {
-        let mut out = vec![self.board_header(open, stale, empty, cx).into_any_element()];
+        let mut out = vec![
+            self.board_header(open, stale, empty, agents, cx)
+                .into_any_element(),
+        ];
         out.extend(self.quiet_board_lines(cx));
         out.extend(self.quiet_space_board_lines(cx));
         out
@@ -276,35 +289,41 @@ impl Workbench {
             column,
         })
     }
-    /// One column's ids, this machine's sessions (already in board order) and other
-    /// machines' cards together, by the same rule `sort_column` uses. The active count
-    /// excludes remote snapshots while their machine is disconnected or catching up.
-    pub(in crate::workbench) fn mixed_ids(
+    /// One column's ids and workspace index hints, sorting local sessions and remote cards
+    /// together once (avoiding sorting local sessions twice and skipping `needs_attention`
+    /// for columns whose order does not depend on it).
+    pub(in crate::workbench) fn mixed_ids_indexed(
         &self,
         column: Column,
-        local: &[&AgentSession],
+        local: &[(usize, &AgentSession)],
         remote: &[RemoteCard],
-    ) -> (Vec<String>, usize) {
+    ) -> (Vec<String>, Vec<Option<usize>>, usize) {
         let mut active = local.len();
-        let mut keyed: Vec<(bool, u64, String)> = (local.iter())
-            .map(|s| {
-                let asks = needs_attention(&self.workspace, s);
-                (asks, self.session_updated(s), s.id.clone())
-            })
-            .collect();
-        keyed.extend(remote.iter().filter(|r| r.column == column).map(|r| {
+        let needs_col = column == Column::Needs;
+        let mut keyed: Vec<(bool, u64, String, Option<usize>)> = Vec::with_capacity(local.len());
+        for &(ws_idx, s) in local {
+            let asks = needs_col && needs_attention(&self.workspace, s);
+            keyed.push((asks, self.session_updated(s), s.id.clone(), Some(ws_idx)));
+        }
+        for r in remote.iter().filter(|r| r.column == column) {
             active += usize::from(r.online);
             let (asks, at) = match &r.target {
                 Target::Terminal(card) => (
-                    card.approval.is_some() || card.waiting.is_some(),
+                    needs_col && (card.approval.is_some() || card.waiting.is_some()),
                     card.updated.unwrap_or(0),
                 ),
-                Target::Session(s) => (s.needs_you, s.at),
+                Target::Session(s) => (needs_col && s.needs_you, s.at),
             };
-            (asks, at, r.board_id())
-        }));
-        order(column, &mut keyed);
-        (keyed.into_iter().map(|(_, _, id)| id).collect(), active)
+            keyed.push((asks, at, r.board_id(), None));
+        }
+        order_indexed(column, &mut keyed);
+        let mut ids = Vec::with_capacity(keyed.len());
+        let mut indices = Vec::with_capacity(keyed.len());
+        for (_, _, id, idx) in keyed {
+            ids.push(id);
+            indices.push(idx);
+        }
+        (ids, indices, active)
     }
 
     /// The board's card for `id`, or nothing once that machine stopped listing it.

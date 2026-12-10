@@ -102,6 +102,11 @@ fn entered(before: &Workspace, after: &Workspace, watching: Option<&str>) -> Vec
     if !notify && !sound {
         return vec![];
     }
+    let before_by_id: rustc_hash::FxHashMap<&str, &AgentSession> = before
+        .agent_sessions
+        .iter()
+        .map(|s| (s.id.as_str(), &**s))
+        .collect();
     after
         .agent_sessions
         .iter()
@@ -115,10 +120,8 @@ fn entered(before: &Workspace, after: &Workspace, watching: Option<&str>) -> Vec
             if !notify && !group.blocked() {
                 return None;
             }
-            let old = before
-                .agent_sessions
-                .iter()
-                .find(|p| p.id == s.id)
+            let old = before_by_id
+                .get(s.id.as_str())
                 .and_then(|s| fact(before, s));
             if old.as_ref().is_some_and(|(old, ..)| old == &key) {
                 return None;
@@ -146,15 +149,18 @@ fn entered(before: &Workspace, after: &Workspace, watching: Option<&str>) -> Vec
 /// Sessions that needed you and no longer do: answered here or in the terminal, or gone.
 /// Their banner would otherwise sit in Notification Center asking for what is done.
 fn left(before: &Workspace, after: &Workspace) -> Vec<String> {
+    let after_by_id: rustc_hash::FxHashMap<&str, &AgentSession> = after
+        .agent_sessions
+        .iter()
+        .map(|s| (s.id.as_str(), &**s))
+        .collect();
     before
         .agent_sessions
         .iter()
         .filter(|s| fact(before, s).is_some())
         .filter(|s| {
-            after
-                .agent_sessions
-                .iter()
-                .find(|a| a.id == s.id)
+            after_by_id
+                .get(s.id.as_str())
                 .is_none_or(|a| fact(after, a).is_none())
         })
         .map(|s| s.id.clone())
@@ -390,22 +396,28 @@ fn wanted(status: u64, have: u64, ready: bool, unsure: bool) -> Option<Option<u6
         (false, false) => Some(Some(status)),
     }
 }
+/// Whether a status update with no workspace change still changes the panel's connection state.
+fn link_changed(before: &Link, after: &Link) -> bool {
+    before.phase() != after.phase() || before.error != after.error || before.since != after.since
+}
 pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiver<String> {
     let (tx, events) = unbounded();
     let _ = EVENTS.set(tx);
     cx.set_global(Status::default());
     // All AppKit entry points run on the GPUI/main thread.
     native::install(event);
-    native::update(&panel(&initial, &Link::fresh(RecognitionPhase::Starting)));
+    let initial_link = Link::fresh(RecognitionPhase::Starting);
+    let initial_panel = panel(&initial, &initial_link);
+    native::update(&initial_panel);
     let (status_tx, mut status_rx) = unbounded();
     let connection = RecognitionConnection::new(socket, status_tx);
     let socket = socket.to_owned();
     cx.spawn(async move |cx| {
         let _connection = connection;
-        let mut before = initial;
+        let mut before = std::sync::Arc::new(initial);
         let mut ready = false;
-        let mut link = Link::fresh(RecognitionPhase::Starting);
-        let mut previous_panel = panel(&before, &link);
+        let mut link = initial_link;
+        let mut previous_panel = initial_panel;
         let mut fresh = now();
         // The window's refreshes of the same host: one fetch serves both, and only what
         // changed since the last one comes over.
@@ -421,6 +433,7 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
                 ready = false;
             }
             let status: RecognitionStatus = crate::connection::StatusLink::into_status(status);
+            let prev_link = link.clone();
             link.phase = status.phase;
             relinked |= lost;
             let want = wanted(
@@ -429,13 +442,19 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
                 ready,
                 link.error.is_some() || relinked,
             );
-            // Most statuses are recognition news on an unchanged workspace: nothing to
-            // fetch, as the window does.
+            // Most statuses are recognition news on an unchanged workspace: skip the full
+            // session scan & JSON serialization unless the rendered link state changed.
             let Some(at_least) = want else {
-                let value = panel(&before, &link);
-                if previous_panel != value {
-                    cx.update(|_| native::update(&value));
-                    previous_panel = value;
+                if link_changed(&prev_link, &link) {
+                    let bg_before = before.clone();
+                    let bg_link = link.clone();
+                    let value = cx
+                        .background_spawn(async move { panel(&bg_before, &bg_link) })
+                        .await;
+                    if previous_panel != value {
+                        cx.update(|_| native::update(&value));
+                        previous_panel = value;
+                    }
                 }
                 continue;
             };
@@ -452,7 +471,11 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
                     link.since = fresh;
                 }
                 link.error = Some(e.to_string());
-                let value = panel(&before, &link);
+                let bg_before = before.clone();
+                let bg_link = link.clone();
+                let value = cx
+                    .background_spawn(async move { panel(&bg_before, &bg_link) })
+                    .await;
                 if previous_panel != value {
                     cx.update(|_| native::update(&value));
                     previous_panel = value;
@@ -470,7 +493,7 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
                             cx.set_global(Status::default());
                         }
                     });
-                    w
+                    std::sync::Arc::new(w)
                 }
                 Err(e) => {
                     cx.update(|cx| {
@@ -487,7 +510,30 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
             if link.error.take().is_some() {
                 link.since = fresh;
             }
-            let value = panel(&after, &link);
+            let watching = if ready {
+                cx.update(|cx| cx.try_global::<Watching>().and_then(|w| w.0.clone()))
+            } else {
+                None
+            };
+            // Offload the 2000-session panel scan, JSON serialization, and banner diffing
+            // off the GPUI main thread; commit only the finished AppKit updates here.
+            let bg_before = before.clone();
+            let bg_after = after.clone();
+            let bg_link = link.clone();
+            let (value, withdrawn, banners) = cx
+                .background_spawn(async move {
+                    let value = panel(&bg_after, &bg_link);
+                    let (withdrawn, banners) = if ready {
+                        (
+                            left(&bg_before, &bg_after),
+                            entered(&bg_before, &bg_after, watching.as_deref()),
+                        )
+                    } else {
+                        (Vec::new(), Vec::new())
+                    };
+                    (value, withdrawn, banners)
+                })
+                .await;
             if previous_panel != value {
                 cx.update(|_| native::update(&value));
                 previous_panel = value;
@@ -496,12 +542,10 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
                 cx.update(|_| native::notifications_enable());
             }
             if ready {
-                for session in left(&before, &after) {
+                for session in withdrawn {
                     cx.update(|_| native::withdraw(&session));
                 }
-                let watching =
-                    cx.update(|cx| cx.try_global::<Watching>().and_then(|w| w.0.clone()));
-                for banner in entered(&before, &after, watching.as_deref()) {
+                for banner in banners {
                     let Banner {
                         session,
                         key,
@@ -557,3 +601,29 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
 #[cfg(test)]
 #[path = "desktop_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod link_change_tests {
+    use super::*;
+
+    #[test]
+    fn unchanged_link_skips_panel_recomputation_when_workspace_did_not_change() {
+        let a = Link {
+            phase: RecognitionPhase::Healthy,
+            error: None,
+            since: 100,
+        };
+        let b = a.clone();
+        assert!(!link_changed(&a, &b));
+        let starting = Link {
+            phase: RecognitionPhase::Starting,
+            ..a.clone()
+        };
+        assert!(link_changed(&starting, &a));
+        let errored = Link {
+            error: Some("lost".into()),
+            ..a.clone()
+        };
+        assert!(link_changed(&a, &errored));
+    }
+}

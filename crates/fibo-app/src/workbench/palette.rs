@@ -72,10 +72,39 @@ struct MessagePage {
     trail: Vec<MessagePosition>,
     next: Option<MessagePosition>,
 }
+/// Cached view for the ⌘P palette overlay so background terminal frames do not re-sort
+/// and re-lay out 2000 sessions while the palette state itself is unchanged.
+struct PaletteView {
+    workbench: gpui::WeakEntity<Workbench>,
+    _watch: gpui::Subscription,
+}
+impl Render for PaletteView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.workbench
+            .update(cx, |w, cx| w.search_palette_content(cx))
+            .unwrap_or_else(|_| gpui::Empty.into_any_element())
+    }
+}
+
+#[derive(Default, PartialEq, Eq)]
+struct PaletteKey {
+    query: String,
+    index: usize,
+    group: Option<Column>,
+    shown_total: usize,
+    message_searching: bool,
+    message_failed: bool,
+    message_page: Option<(String, usize, usize)>,
+    opened_message: bool,
+    branch_parent: Option<String>,
+}
+
 /// The palette's own state: whether it shows, its query field and the selected row.
 pub(super) struct Search {
     open: bool,
     field: Entity<Field>,
+    view: Entity<PaletteView>,
+    last_key: std::cell::RefCell<PaletteKey>,
     observed_query: String,
     /// The selected row in the palette, counted across all groups.
     index: usize,
@@ -92,6 +121,11 @@ pub(super) struct Search {
 }
 impl Search {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Workbench>) -> Self {
+        let workbench = cx.entity();
+        let view = cx.new(|cx| PaletteView {
+            workbench: workbench.downgrade(),
+            _watch: cx.observe(&workbench, |_, _, cx| cx.notify()),
+        });
         let search = cx.new(|cx| {
             Field::new(t!("搜索会话、聊天正文或待办"), "", cx)
                 .compact()
@@ -130,6 +164,8 @@ impl Search {
         Self {
             open: false,
             field: search,
+            view,
+            last_key: std::cell::RefCell::new(PaletteKey::default()),
             observed_query: String::new(),
             index: 0,
             scroll: gpui::ScrollHandle::new(),
@@ -140,6 +176,35 @@ impl Search {
             message_failed: false,
             opened_message: None,
             branch_parent: None,
+        }
+    }
+    fn cache_key(&self) -> PaletteKey {
+        PaletteKey {
+            query: self.observed_query.clone(),
+            index: self.index,
+            group: self.group,
+            shown_total: self.shown.values().sum(),
+            message_searching: self.message_search.is_some(),
+            message_failed: self.message_failed,
+            message_page: self
+                .message_result
+                .as_ref()
+                .map(|p| (p.query.clone(), p.hits.len(), p.trail.len())),
+            opened_message: self.opened_message.is_some(),
+            branch_parent: self.branch_parent.clone(),
+        }
+    }
+    /// Marks the cached `PaletteView` dirty only when palette-visible state changed,
+    /// leaving background terminal `pane_changed` frames to reuse the cached layout.
+    pub(super) fn maybe_invalidate(&self, cx: &mut Context<Workbench>) {
+        let key = self.cache_key();
+        // While a single opened message is loading/shown, `opened_message.text` fills in
+        // asynchronously via `pane_changed`; the message view does no session search.
+        let mut last = self.last_key.borrow_mut();
+        if self.opened_message.is_some() || *last != key {
+            *last = key;
+            drop(last);
+            self.view.update(cx, |_, cx| cx.notify());
         }
     }
     pub(super) fn is_open(&self) -> bool {
@@ -170,7 +235,23 @@ const MORE_STEP: usize = 20;
 const EXCERPT: usize = 90;
 /// The status counts above an empty query, as the top bar and 鸟瞰 name them.
 impl Workbench {
-    pub(super) fn search_palette(&self, cx: &Context<Self>) -> gpui::AnyElement {
+    pub(super) fn search_palette(&self, _cx: &Context<Self>) -> gpui::AnyElement {
+        // Deferred so it paints after the workbench's text, which the scrim must dim too.
+        // Cached over the full viewport so background terminal frames skip re-sorting and
+        // re-laying out the palette.
+        gpui::deferred(
+            div().absolute().inset_0().occlude().child(
+                self.search
+                    .view
+                    .clone()
+                    .cached(gpui::StyleRefinement::default().size_full()),
+            ),
+        )
+        .with_priority(1)
+        .into_any_element()
+    }
+    fn search_palette_content(&self, cx: &Context<Self>) -> gpui::AnyElement {
+        *self.search.last_key.borrow_mut() = self.search.cache_key();
         let query = self.search_query(cx);
         let reading = self.search.opened_message.is_some();
         let linking = self.search.branch_parent.is_some();
@@ -366,26 +447,20 @@ impl Workbench {
             })
             .child(body)
             .child(footer);
-        // Deferred so it paints after the workbench's text, which the scrim must dim too.
-        gpui::deferred(
-            div()
-                .absolute()
-                .inset_0()
-                .occlude()
-                .flex()
-                .justify_center()
-                .items_start()
-                .pt(px(T::PALETTE_TOP))
-                .px(px(T::S16))
-                .bg(gpui::rgba(T::scrim()))
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.close_search(cx)),
-                )
-                .child(panel),
-        )
-        .with_priority(1)
-        .into_any_element()
+        div()
+            .size_full()
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(px(T::PALETTE_TOP))
+            .px(px(T::S16))
+            .bg(gpui::rgba(T::scrim()))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close_search(cx)),
+            )
+            .child(panel)
+            .into_any_element()
     }
     /// 在跑 / 要你处理 / 停下了, the board's columns, with their counts; together they are
     /// the 没收尾 the board's heading and the status bar say (#520). One narrows the list.

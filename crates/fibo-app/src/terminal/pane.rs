@@ -11,6 +11,9 @@ mod input;
 #[path = "pane_last_screen.rs"]
 mod last_screen;
 pub(crate) use last_screen::ReadingBookmark;
+#[cfg(test)]
+#[path = "pane_blink_tests.rs"]
+mod blink_tests;
 #[path = "pane_links.rs"]
 mod links;
 #[path = "pane_mouse.rs"]
@@ -125,6 +128,13 @@ pub struct Pane {
     blink_epoch: u64,
     /// Cancellable blink timer so rapid typing never piles up detached tasks.
     blink_task: Option<gpui::Task<()>>,
+    /// Child view notified on cursor blink flips so `Pane` observers (`adopt_pane` →
+    /// `pane_changed`) stay quiet while the terminal is otherwise idle.
+    blink_tick: gpui::Entity<BlinkTick>,
+    /// True when only the cursor blink phase flipped since the last render.
+    blink_only: bool,
+    /// Cancellable CWD refresh for the hovered path word.
+    hover_cwd_task: Option<gpui::Task<()>>,
     /// When the user last sent input; its echo is drawn without waiting for the shared tick.
     typed: Option<Instant>,
     search: Search,
@@ -184,6 +194,13 @@ pub enum PaneEvent {
     Typed,
 }
 impl gpui::EventEmitter<PaneEvent> for Pane {}
+struct BlinkTick;
+impl gpui::Render for BlinkTick {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
 impl Focusable for Pane {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -259,6 +276,12 @@ impl Pane {
         })
         .detach();
         let focus = cx.focus_handle();
+        let blink_tick = cx.new(|_| BlinkTick);
+        // Any direct `Pane::notify()` means real pane state changed, not just the cursor phase.
+        cx.observe_self(|pane, _| {
+            pane.blink_only = false;
+        })
+        .detach();
         Self {
             terminal: id.into(),
             socket,
@@ -301,6 +324,9 @@ impl Pane {
             blink_on: true,
             blink_epoch: 0,
             blink_task: None,
+            blink_tick,
+            blink_only: false,
+            hover_cwd_task: None,
             typed: None,
             search: Search::default(),
             reading_bookmark: None,
@@ -483,6 +509,10 @@ impl Pane {
             .state
             .lock()
             .is_ok_and(|s| s.vt.is_some() && !s.writable && !s.ended && s.error.is_none())
+    }
+    /// True when this pane is pending a cursor-blink-only redraw with no pending VT output.
+    pub fn is_blink_only(&self) -> bool {
+        self.blink_only && self.capture.is_some() && !self.connection.dirty.load(Ordering::Acquire)
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
