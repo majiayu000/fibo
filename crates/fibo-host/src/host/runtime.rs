@@ -343,6 +343,7 @@ pub(super) fn serve_runtime(
         terminals: HashMap::new(),
         terminal_tokens: HashMap::new(),
         closed: Default::default(),
+        launch: None,
         instance,
     }));
     lock(&host)?.myself = Arc::downgrade(&host);

@@ -16,7 +16,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             cwd,
         } => {
             let (workspace, index, expected_token) = {
-                let host = lock(shared)?;
+                let host = launch_gate::ready(shared, terminal.as_deref())?;
                 let expected = terminal
                     .as_deref()
                     .and_then(|id| host.terminal_tokens.get(id).cloned());

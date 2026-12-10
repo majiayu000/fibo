@@ -30,6 +30,7 @@ mod found_shells;
 mod headless_fit;
 mod http_ask;
 mod input;
+mod launch_gate;
 mod launch_probe;
 mod live;
 mod lock;
@@ -62,6 +63,7 @@ struct Host {
     /// Keeps phones on a relay; None until the host has started it.
     remote: Option<Arc<remote::Supervisor>>,
     store: Store,
+    launch: Option<launch_gate::Pending>,
     workspace: Workspace,
     terminals: HashMap<String, LiveTerminal>,
     /// Per-terminal capability tokens authenticating `Request::Hook` when PID ancestry is gone.
