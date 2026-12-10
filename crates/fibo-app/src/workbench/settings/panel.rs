@@ -19,6 +19,7 @@ impl Render for SettingsView {
             let scroll = self.market.scroll.clone();
             self.market = plugins::Market::read(cx);
             self.market.scroll = scroll;
+            self.read_there(cx);
         }
         let body = self.body(cx);
         let (title, description) = if searching {

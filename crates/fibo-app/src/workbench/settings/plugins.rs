@@ -29,9 +29,10 @@ pub(in crate::workbench) struct Market {
     /// The remote index once fetched: its offers or why it failed.
     remote: Option<Result<Vec<Offer>, String>>,
     fetching: bool,
-    /// A package fetched and checked, waiting for「确认安装」: what it would add to what
-    /// runs on this computer comes from the package itself.
-    confirm: Option<market::Prepared>,
+    /// A package checked here or by the attached machine's host, waiting for「确认安装」.
+    confirm: Option<machine::Confirm>,
+    /// In a window attached to another machine: what its host says is installed there.
+    there: Option<Result<Vec<fibo_core::protocol::InstalledPlugin>, String>>,
     /// The plugin being installed, updated or removed.
     working: Option<String>,
     /// What the last install, update or removal did.
