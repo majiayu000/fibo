@@ -93,6 +93,7 @@ fn keys_sent_while_the_program_is_not_reading_never_back_up_the_client() {
             id: "t".into(),
             takeover: true,
             watch: false,
+            clipboard: false,
         },
     )
     .unwrap();

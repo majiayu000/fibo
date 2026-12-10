@@ -3,6 +3,8 @@
 use super::*;
 use fibo_platform::local;
 
+mod clipboard;
+pub(super) use clipboard::asked as clipboard_asked;
 mod stop;
 pub(super) use stop::{
     dispatch_close, mark_ended_close, prepare_close, resume_closed_terminal, stop_terminal, Closing,
@@ -54,6 +56,9 @@ pub(super) struct Live {
     /// The last STATUS sent, replayed to a viewer that missed it while lagging.
     pub(super) status: Option<Arc<Vec<u8>>>,
     pub(super) exit_code: Option<i32>,
+    /// This host hung it up (its pane or tab closed, `fibo close`, `Stop`): the code it
+    /// ends with comes from our signal, not from the Agent, and is not kept.
+    pub(super) hung_up: bool,
     pub(super) title: String,
     pub(super) cell: CellPixels,
     /// Last keystrokes sent here; a menu the user just opened is not the agent asking.
@@ -228,14 +233,17 @@ fn persist_exit(host: &mut Host, terminal: &LiveTerminal, id: &str) -> io::Resul
     let Some(position) = host.workspace.terminals.iter().position(|s| s.id == id) else {
         return Ok(());
     };
+    // Closing a running Claude ends it with 1, which read 出错了 (D4, 12-10): only an
+    // Agent that ended by itself failed. Kept without a code, like an exit seen by pid.
+    let exit_code = live.exit_code.filter(|_| !live.hung_up);
     let current = &host.workspace.terminals[position];
-    if current.state == state && current.exit_code == live.exit_code {
+    if current.state == state && current.exit_code == exit_code {
         return Ok(());
     }
     let mut next = host.workspace.clone();
     let session = &mut next.terminals[position];
     session.state = state;
-    session.exit_code = live.exit_code;
+    session.exit_code = exit_code;
     let status = serde_json::to_vec(session).map_err(io::Error::other)?;
     let mut released = vec![];
     for agent in &mut next.agent_sessions {
@@ -514,6 +522,7 @@ impl Drop for Attachment {
             live.subscribers.remove(&self.connection);
             live.reconcile_owner();
         }
+        clipboard::ended(self.connection);
     }
 }
 pub(super) fn attach(
@@ -655,6 +664,8 @@ pub(super) fn attach(
                         // The program may wait for us to read its output before reading this.
                         let input = live.input.clone();
                         drop(live);
+                        // A pointer report too: a drag is how a program's selection is copied.
+                        clipboard::touched(&terminal, connection);
                         if lossy {
                             input.write_pointer(bytes)?;
                         } else {

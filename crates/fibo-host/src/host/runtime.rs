@@ -165,6 +165,7 @@ fn take_over(root: &Path) -> io::Result<Takeover> {
                     drained: false,
                     status: None,
                     exit_code: None,
+                    hung_up: false,
                     title: handed.title,
                     cell,
                     input_at: None,

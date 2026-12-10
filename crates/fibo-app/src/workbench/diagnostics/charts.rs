@@ -4,17 +4,25 @@ use super::*;
 /// The memory axis end and step in GB: the smallest of 1, 2, 5, 10 … GB that needs at most
 /// four intervals, since the memory ranking shares the narrower half of the panel.
 pub(super) fn gb_scale(largest: f64) -> (f64, f64) {
-    let step = [0.25, 0.5]
+    if !largest.is_finite() || largest <= 0. {
+        return (0.25, 0.25);
+    }
+    let Some(step) = [0.25, 0.5]
         .into_iter()
         .chain(
             [1., 2., 5.]
                 .into_iter()
                 .cycle()
-                .zip((0..).flat_map(|n| [10f64.powi(n); 3]))
+                .zip((0..=308).flat_map(|n| [10f64.powi(n); 3]))
                 .map(|(k, decade)| k * decade),
         )
-        .find(|&step| (largest / step).ceil() <= 4.)
-        .unwrap();
+        .take_while(|step| step.is_finite())
+        .find(|&step| {
+            (largest / step).ceil() <= 4. && ((largest / step).ceil() * step).is_finite()
+        })
+    else {
+        return (largest, largest / 4.);
+    };
     (axis_max(largest, step, step), step)
 }
 /// A tick gauge filled by several parts in order, for the memory panel.
@@ -45,20 +53,36 @@ pub(super) fn parts_gauge(parts: Vec<(f64, gpui::Hsla)>, height: f32) -> gpui::C
 }
 /// An axis end that is a round step past the largest value, never below `floor`.
 pub(super) fn axis_max(largest: f64, step: f64, floor: f64) -> f64 {
-    ((largest / step).ceil() * step).max(floor)
+    if !largest.is_finite() || !step.is_finite() || step <= 0. {
+        return floor;
+    }
+    let max = ((largest / step).ceil() * step).max(floor);
+    if max.is_finite() {
+        max
+    } else {
+        largest.max(floor)
+    }
 }
 /// The CPU axis end and tick step: the smallest of 50 %, 100 %, 200 %, 500 %, 1000 % …
 /// that needs at most six intervals, so labels of a 16-core machine never pile up.
 pub(super) fn cpu_scale(largest: f64) -> (f64, f64) {
+    if !largest.is_finite() || largest <= 0. {
+        return (100., 50.);
+    }
     let steps = [1., 2., 5.]
         .into_iter()
         .cycle()
-        .zip((0..).flat_map(|n| [10f64.powi(n); 3]))
+        .zip((0..=306).flat_map(|n| [10f64.powi(n); 3]))
         .map(|(k, decade)| k * decade * 100.);
-    let step = std::iter::once(50.)
+    let Some(step) = std::iter::once(50.)
         .chain(steps)
-        .find(|&step| (largest / step).ceil() <= 6.)
-        .unwrap();
+        .take_while(|step| step.is_finite())
+        .find(|&step| {
+            (largest / step).ceil() <= 6. && ((largest / step).ceil() * step).is_finite()
+        })
+    else {
+        return (largest.max(100.), largest / 6.);
+    };
     (axis_max(largest, step, 100.), step)
 }
 pub(super) fn heading(text: &'static str, aside: &'static str) -> gpui::Div {
@@ -490,4 +514,33 @@ pub(super) fn chip(text: String) -> gpui::Div {
         .text_size(px(T::CHIP_SIZE))
         .text_color(T::color(T::secondary()))
         .child(text)
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::{axis_max, cpu_scale, gb_scale};
+
+    #[test]
+    fn scales_handle_non_finite_negative_and_extreme_values() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -10.0, 0.0] {
+            assert_eq!(gb_scale(bad), (0.25, 0.25), "gb_scale({bad})");
+            assert_eq!(cpu_scale(bad), (100., 50.), "cpu_scale({bad})");
+        }
+        let (max, step) = gb_scale(f64::MAX);
+        assert!(max.is_finite() && step.is_finite() && step > 0. && max >= step);
+        let (max, step) = cpu_scale(f64::MAX);
+        assert!(max.is_finite() && step.is_finite() && step > 0. && max >= step);
+        assert_eq!(axis_max(f64::NAN, 10., 100.), 100.);
+        assert_eq!(axis_max(50., 0., 100.), 100.);
+    }
+
+    #[test]
+    fn scales_preserve_normal_round_intervals() {
+        assert_eq!(gb_scale(0.8), (1.0, 0.25));
+        assert_eq!(gb_scale(1.5), (1.5, 0.5));
+        assert_eq!(gb_scale(16.0), (20.0, 5.0));
+        assert_eq!(cpu_scale(250.0), (250.0, 50.0));
+        assert_eq!(cpu_scale(450.0), (500.0, 100.0));
+        assert_eq!(cpu_scale(1600.0), (2000.0, 500.0));
+    }
 }

@@ -172,10 +172,9 @@ impl Host {
             .filter(|s| s.terminal.is_some() || self.index.recent(s.updated))
             .cloned()
             .collect();
-        let ids: std::collections::HashSet<&str> =
-            agent_sessions.iter().map(|s| s.id.as_str()).collect();
-        let content = (content.iter())
-            .filter(|(id, _)| ids.contains(id.as_str()))
+        let content = agent_sessions
+            .iter()
+            .filter_map(|session| content.get_key_value(&session.id))
             .map(|(id, c)| (id.clone(), std::sync::Arc::clone(c)))
             .collect();
         Workspace {

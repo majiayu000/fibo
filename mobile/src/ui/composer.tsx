@@ -123,7 +123,14 @@ export function Composer({
   const sentAt = useRef(0);
   const [justSent, setJustSent] = useState(false);
   const sentTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(sentTimer.current), []);
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(
+    () => () => {
+      clearTimeout(sentTimer.current);
+      clearTimeout(focusTimer.current);
+    },
+    [],
+  );
   const stopNow = () => {
     if (stopCounts(sentAt.current, Date.now())) onStop();
   };
@@ -153,8 +160,9 @@ export function Composer({
   const talking = dictation.can && talkPicked;
   function switchTo(talk: boolean) {
     mode.set({ talk });
+    clearTimeout(focusTimer.current);
     if (talk) Keyboard.dismiss();
-    else setTimeout(() => input.current?.focus(), 50);
+    else focusTimer.current = setTimeout(() => input.current?.focus(), 50);
   }
   async function add(from: 'camera' | 'library') {
     setChoosing(false);

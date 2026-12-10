@@ -49,10 +49,10 @@ function Approval({ machine, terminal, m, card }: { machine: string; terminal: s
     const r = online ? remote(machine) : null;
     if (!r || !session) return;
     let live = true;
-    r.request('chat', { terminal, session, limit: 4 })
+    r.request<{ session?: string; messages?: { role: string; text: unknown }[] }>('chat', { terminal, session, limit: 4 })
       .then((p) => {
         if (!live || p.session !== session) return;
-        const last = [...(p.messages ?? [])].reverse().find((x: { role: string }) => x.role === 'agent');
+        const last = [...(p.messages ?? [])].reverse().find((x) => x.role === 'agent');
         setSaid(last ? String(last.text).trim().split('\n')[0].slice(0, 160) : '');
       })
       .catch(() => undefined);

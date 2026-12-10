@@ -59,7 +59,7 @@ function TodoDetail({ m, machine, id }: { m?: Machine; machine: string; id: stri
       const fields = closed
         ? todoOutcome({ id: todo!.id, outcome_seen: 'Completed', outcome_version: closed.version }, closed.before)
         : todoOutcome(todo!, 'Completed');
-      const receipt = await write(machine, 'todooutcome', fields, { device });
+      const receipt = await write<{ version?: unknown }>(machine, 'todooutcome', fields, { device });
       if (currentPairing()) setClosed(closed ? null : outcomeUndo(fields.seen, receipt));
     } catch (e) {
       if (currentPairing() && visit.current === started) oops((e as Error).message);
@@ -78,7 +78,7 @@ function TodoDetail({ m, machine, id }: { m?: Machine; machine: string; id: stri
     }
     setBusy(true);
     try {
-      const ok = await write(machine, 'open', { task: live.id }, { device });
+      const ok = await write<{ terminal?: string }>(machine, 'open', { task: live.id }, { device });
       if (currentPairing()) await refresh(machine);
       if (currentPairing() && visit.current === started && ok?.terminal) {
         router.push({ pathname: '/chat', params: { machine, terminal: ok.terminal, newConversation: '1' } });

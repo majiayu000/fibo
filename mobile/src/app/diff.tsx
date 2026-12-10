@@ -3,7 +3,7 @@
 // (「提交吧」). A phone paired as 只看 or 能答审批 gets `summary`: what this turn changed,
 // names and counts only, from the conversation's log (the computer runs no git for it).
 import { useIsFocused, useLocalSearchParams } from 'expo-router';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { oops, sendToConversation } from '@/actions';
 import { type Card, type Machine, NOT_YET, remote, supports, useHub } from '@/remote/hub';
@@ -19,14 +19,30 @@ import { notUi, tr } from '@/i18n';
 type File = { path: string; added: number; removed: number; status: string; patch: string; truncated?: boolean };
 type Diff = { session?: string | null; cwd: string; branch?: string; files: File[]; added: number; removed: number; truncated?: boolean; checks?: Check[]; summary?: boolean };
 
-function FileCard({ f, t, seen, onTick, open, onOpen, names }: { f: File; t: Theme; seen: boolean; onTick: () => void; open: boolean; onOpen: () => void; names: boolean }) {
+const FileCard = memo(function FileCard({
+  f,
+  t,
+  seen,
+  onTick,
+  open,
+  onOpen,
+  names,
+}: {
+  f: File;
+  t: Theme;
+  seen: boolean;
+  onTick: (path: string, patch: string) => void;
+  open: boolean;
+  onOpen: (path: string) => void;
+  names: boolean;
+}) {
   // Names only: nothing to open.
-  open = open && !names;
-  const lines = useMemo(() => open ? diffLines(f.patch) : [], [open, f.patch]);
+  const expanded = open && !names;
+  const lines = useMemo(() => (expanded ? diffLines(f.patch) : []), [expanded, f.patch]);
   return (
     <View style={[s.sheet, { backgroundColor: t.card, borderColor: t.line }]}>
-      <Pressable disabled={names} onPress={onOpen} style={[s.fh, open && { borderBottomWidth: 1, borderColor: t.sep }]}>
-        {!names && <Icon name={open ? 'down' : 'right'} size={14} width={2} color={t.text} />}
+      <Pressable disabled={names} onPress={() => onOpen(f.path)} style={[s.fh, expanded && { borderBottomWidth: 1, borderColor: t.sep }]}>
+        {!names && <Icon name={expanded ? 'down' : 'right'} size={14} width={2} color={t.text} />}
         <Text numberOfLines={1} style={[s.path, { color: t.text }]}>
           {f.path}
         </Text>
@@ -38,13 +54,13 @@ function FileCard({ f, t, seen, onTick, open, onOpen, names }: { f: File; t: The
           accessibilityLabel={tr('标为看过')}
           accessibilityState={{ checked: seen }}
           hitSlop={10}
-          onPress={onTick}
+          onPress={() => onTick(f.path, f.patch)}
           style={[s.chk, { borderColor: seen ? t.act : t.dim, backgroundColor: seen ? t.act : 'transparent' }]}
         >
           {seen && <Icon name="check" size={13} width={3} color={t.onAct} />}
         </Pressable>
       </Pressable>
-      {open && (
+      {expanded && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }}>
           <View style={{ flexGrow: 1, paddingBottom: 4 }}>
             {lines.map((l, i) =>
@@ -69,7 +85,7 @@ function FileCard({ f, t, seen, onTick, open, onOpen, names }: { f: File; t: The
       )}
     </View>
   );
-}
+});
 
 type DiffRoute = { machine: string; terminal?: string; cwd?: string };
 
@@ -110,8 +126,8 @@ function DiffDetail({ machine, terminal, cwd, m, card }: DiffRoute & { m?: Machi
     const r = online && can ? remote(machine) : null;
     if (!r) return;
     let live = true;
-    r.request('diff', terminal ? { terminal } : { cwd })
-      .then((d: Diff) => {
+    r.request<Diff>('diff', terminal ? { terminal } : { cwd })
+      .then((d) => {
         if (!live) return;
         setDiff({ ...d, session: cardSession });
         setError('');
@@ -124,6 +140,7 @@ function DiffDetail({ machine, terminal, cwd, m, card }: DiffRoute & { m?: Machi
     };
   }, [online, can, machine, terminal, cwd, cardSession, phase]);
 
+  const toggleOpen = useCallback((path: string) => setOpen((o) => ({ ...o, [path]: !o[path] })), []);
   const files = diff?.files ?? [];
   const check = checkLine(diff?.checks);
   const seen = files.filter((f) => reviewed.has(f.path, f.patch)).length;
@@ -171,9 +188,9 @@ function DiffDetail({ machine, terminal, cwd, m, card }: DiffRoute & { m?: Machi
                 f={f}
                 t={t}
                 seen={reviewed.has(f.path, f.patch)}
-                onTick={() => reviewed.toggle(f.path, f.patch)}
+                onTick={reviewed.toggle}
                 open={!!openSet[f.path]}
-                onOpen={() => setOpen((o) => ({ ...o, [f.path]: !o[f.path] }))}
+                onOpen={toggleOpen}
                 names={!!diff.summary}
               />
             ))}

@@ -328,20 +328,10 @@ fn launch_and_resume_reach_the_executable_with_literal_arguments() {
     )
     .unwrap();
     assert!(fibo_core::agent::install_from(&tmp.0, &tmp.0));
-    fs::write(
-        tmp.0.join("uuidgen"),
-        "#!/bin/sh\nprintf 'fixture-password\\n'\n",
-    )
-    .unwrap();
-    fs::set_permissions(tmp.0.join("uuidgen"), fs::Permissions::from_mode(0o755)).unwrap();
     // Execute generated commands against inert argv recorders, never a real model CLI.
     for agent in Agent::all() {
         let bin = tmp.0.join(agent.executable());
-        let source = if agent.executable() == "opencode" {
-            "#!/bin/sh\n[ \"$OPENCODE_SERVER_PASSWORD\" = fixture-password ] || exit 43\nprintf '%s\\0' \"$@\"\n"
-        } else {
-            "#!/bin/sh\nprintf '%s\\0' \"$@\"\n"
-        };
+        let source = "#!/bin/sh\nprintf '%s\\0' \"$@\"\n";
         fs::write(&bin, source).unwrap();
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
         let run = |command: &str| {
@@ -363,9 +353,7 @@ fn launch_and_resume_reach_the_executable_with_literal_arguments() {
                 .map(|s| String::from_utf8(s.to_vec()).unwrap())
                 .collect::<Vec<_>>()
         };
-        let start = if agent.executable() == "opencode" {
-            vec!["--port", "0"]
-        } else if agent == Agent::Dsh {
+        let start = if agent == Agent::Dsh {
             vec!["tui"]
         } else {
             vec![]
@@ -374,7 +362,7 @@ fn launch_and_resume_reach_the_executable_with_literal_arguments() {
         assert_eq!(run(&agent.command()), start, "{agent:?} start");
         let hostile_id = "会话 ' $(touch injected) `touch injected` ; &";
         let expected = match agent {
-            _ if agent.executable() == "opencode" => vec!["--port", "0", "--session", hostile_id],
+            _ if agent.executable() == "opencode" => vec!["--session", hostile_id],
             Agent::Codex => vec!["resume", hostile_id],
             Agent::Kimi | Agent::Pi => vec!["--session", hostile_id],
             Agent::Dsh => vec!["tui", "--resume", hostile_id],

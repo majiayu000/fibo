@@ -166,6 +166,14 @@ pub enum Request {
         fingerprint: String,
         launch: Option<Box<Request>>,
     },
+    /// Starts a named phone open in a fresh worktree under an existing space's Git checkout.
+    /// A distinct request keeps older hosts from silently launching without the worktree.
+    RemoteOpenWorktree {
+        request: RequestId,
+        fingerprint: String,
+        launch: Option<Box<Request>>,
+        name: String,
+    },
     /// Starts ordinary work for a to-do beside an observed pane, in one host transaction.
     LaunchTaskSplit {
         launch: Box<Request>,
@@ -181,6 +189,11 @@ pub enum Request {
         /// many writers come and go (`fibo remote`'s watch). Hosts before it ignore it.
         #[serde(default)]
         watch: bool,
+        /// A window on another machine: while it is the writer and working here, what
+        /// programs copy to this machine's clipboard is sent to it (CLIPBOARD frames).
+        /// Hosts before it ignore it; one without it never gets that frame.
+        #[serde(default)]
+        clipboard: bool,
     },
     Input {
         bytes: Vec<u8>,

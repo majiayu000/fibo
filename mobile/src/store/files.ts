@@ -30,6 +30,10 @@ export function readJson<T>(dir: string, name: string, fallback: T): T {
   }
 }
 
+/**
+ * Synchronous cache write: offline caches (`chatCache`, `cardsCache`, `sentPictures`) rely
+ * on immediate visibility before a screen closes or the OS suspends the app.
+ */
 export function writeJson(dir: string, name: string, value: unknown) {
   const d = folder(dir);
   if (!d) return;
@@ -51,6 +55,25 @@ export function dropJson(dir: string, name: string) {
     if (f.exists) f.delete();
   } catch {
     // Already gone.
+  }
+}
+
+/** Deletes every JSON file in `dir` whose parsed contents satisfy `match`. */
+export function dropJsonWhere(dir: string, match: (value: unknown) => boolean) {
+  const d = folder(dir);
+  if (!d || typeof d.list !== 'function') return;
+  try {
+    for (const entry of d.list()) {
+      if (!(entry instanceof File)) continue;
+      try {
+        const parsed: unknown = JSON.parse(entry.textSync());
+        if (match(parsed)) entry.delete();
+      } catch {
+        // Ignore unreadable or non-JSON entries.
+      }
+    }
+  } catch {
+    // Best-effort cleanup.
   }
 }
 
@@ -81,7 +104,7 @@ export function remove(uri: string) {
 /** Leaves the newest `most` files in `dir`, by when each was last written. */
 export function keepNewestFiles(dir: string, most: number) {
   const d = folder(dir);
-  if (!d) return;
+  if (!d || typeof d.list !== 'function') return;
   try {
     const files = d.list().filter((x): x is File => x instanceof File);
     if (files.length <= most) return;

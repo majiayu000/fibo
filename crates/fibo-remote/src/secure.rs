@@ -233,7 +233,12 @@ fn parse_plain(plain: &[u8]) -> io::Result<Message> {
 
 impl Channel {
     pub fn data(&mut self, bytes: &[u8]) -> io::Result<Vec<u8>> {
-        assert!(bytes.len() <= CHUNK, "DATA payload over CHUNK");
+        if bytes.len() > CHUNK {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "DATA payload over CHUNK",
+            ));
+        }
         self.seal(DATA, bytes)
     }
     pub fn ack(&mut self, n: u32) -> io::Result<Vec<u8>> {
@@ -248,6 +253,9 @@ impl Channel {
     }
     /// Fails on anything tampered with, replayed, reordered or of an unknown kind.
     pub fn open(&mut self, message: &[u8]) -> io::Result<Message> {
+        if message.len() > MAX_NOISE {
+            return Err(noise("message too large"));
+        }
         let mut plain = vec![0; message.len()];
         let n = self.0.read_message(message, &mut plain).map_err(noise)?;
         plain.truncate(n);
@@ -257,7 +265,12 @@ impl Channel {
 
 impl SendHalf {
     pub fn data(&mut self, bytes: &[u8]) -> io::Result<Vec<u8>> {
-        assert!(bytes.len() <= CHUNK, "DATA payload over CHUNK");
+        if bytes.len() > CHUNK {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "DATA payload over CHUNK",
+            ));
+        }
         self.seal(DATA, bytes)
     }
     pub fn ack(&mut self, n: u32) -> io::Result<Vec<u8>> {
@@ -284,6 +297,9 @@ impl RecvHalf {
     pub fn open(&mut self, message: &[u8]) -> io::Result<Message> {
         if self.nonce == u64::MAX {
             return Err(noise("recv nonce exhausted"));
+        }
+        if message.len() > MAX_NOISE {
+            return Err(noise("message too large"));
         }
         let mut plain = vec![0; message.len()];
         let n = self
@@ -396,5 +412,26 @@ mod tests {
             assert_eq!(m_recv.open(ack).unwrap(), Message::Ack(i as u32));
         }
         assert!(m_recv.open(&acks[0]).is_err());
+    }
+
+    #[test]
+    fn oversized_data_or_ciphertext_returns_error_instead_of_panicking() {
+        let code = Code::generate().unwrap();
+        let (mut phone, mut machine) = pair(&code);
+        let too_big = vec![0u8; CHUNK + 1];
+        assert_eq!(
+            phone.data(&too_big).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert!(machine.open(&vec![0u8; MAX_NOISE + 1]).is_err());
+
+        let (hs, first) = initiate(&code).unwrap();
+        let (mut send, mut recv, answer) = respond_split(&code, &first).unwrap();
+        let _ = hs.finish_split(&answer).unwrap();
+        assert_eq!(
+            send.data(&too_big).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert!(recv.open(&vec![0u8; MAX_NOISE + 1]).is_err());
     }
 }

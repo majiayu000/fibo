@@ -152,14 +152,15 @@ impl Workbench {
             .panes
             .get(id)
             .and_then(|p| p.read(cx).cwd().map(|c| c.to_string_lossy().into_owned()))
-            .or_else(|| session.map(|s| s.cwd.clone()).filter(|c| !c.is_empty()))
             .or_else(|| {
                 self.workspace
                     .terminals
                     .iter()
                     .find(|t| t.id == id)
-                    .map(|t| t.cwd.clone())
+                    .map(|t| self.workspace.terminal_cwd(t))
+                    .filter(|c| !c.is_empty())
             })
+            .or_else(|| session.map(|s| s.cwd.clone()))
             .filter(|c| !c.is_empty())
     }
     /// How long the pane's state has held, for its title: `本轮 3:12` while a turn runs in

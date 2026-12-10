@@ -6,7 +6,7 @@ import { tk, tr } from '../i18n';
 import { text, utf8 } from './bytes';
 import { type Link, linkUrl, relaysOf } from './link';
 import { firstThrough } from './race';
-import { closeOutcome, unreachedText } from './close';
+import { Close, LocalClose, closeOutcome, unreachedText } from './close';
 import { reachRelay } from './reach';
 import { CHUNK, type Channel, Handshake } from './noise';
 
@@ -38,7 +38,12 @@ export const closeText = (code: number) => closeOutcome(code).text;
 /** WebSocket.send's types want bytes over a plain ArrayBuffer, which these always are. */
 const own = (b: Uint8Array) => b as Uint8Array<ArrayBuffer>;
 
-/** Maximum buffered bytes for a single newline-delimited JSON line before closing. */
+/**
+ * Maximum buffered bytes for a single newline-delimited JSON line before closing.
+ * Requests sent to the host are capped at `protocol::MAX_LINE` (1 MiB), while host replies
+ * such as a 50-message `chat` page with long code blocks or a large terminal snapshot can
+ * exceed 1 MiB; 16 MiB accommodates long histories while bounding unbounded memory growth.
+ */
 export const MAX_LINE_BYTES = 16 * 1024 * 1024;
 /** Flush coalesced ACKs immediately once this many bytes have arrived in one turn. */
 const ACK_COALESCE_BYTES = 32 * 1024;
@@ -50,12 +55,15 @@ function toBytes(data: unknown): Uint8Array | null {
   return null;
 }
 
-type Pending = { resolve: (ok: any) => void; reject: (e: Error) => void; progressedAt: number; uploadEnd: number };
+type Pending = { resolve: (ok: unknown) => void; reject: (e: Error) => void; progressedAt: number; uploadEnd: number };
 /** How long a request may go unanswered before the link counts as dead (plan stage 4). */
 export const REQUEST_TIMEOUT_MS = 10_000;
+/** Timeout for long-running local inference RPCs such as whisper `transcribe`. */
+export const TRANSCRIBE_TIMEOUT_MS = 60_000;
 /** How often a quiet connection asks `ping`, so a dead link shows within a heartbeat. */
 export const HEARTBEAT_MS = 15_000;
-type StreamHandler = (message: any) => void;
+export type StreamMessage = { stream?: number; type?: string; reason?: string; [key: string]: unknown };
+type StreamHandler = (message: StreamMessage) => void;
 
 export class Remote {
   private nextId = 1;
@@ -78,8 +86,8 @@ export class Remote {
     ws.onmessage = (ev) => {
       const bytes = toBytes(ev.data);
       if (!bytes) {
-        this.end({ code: 4400, reason: 'unexpected frame' });
-        this.ws.close(4400, 'unexpected frame');
+        this.end({ code: Close.BAD_MESSAGE, reason: 'unexpected frame' });
+        this.ws.close(Close.BAD_MESSAGE, 'unexpected frame');
         return;
       }
       this.receive(bytes);
@@ -187,10 +195,15 @@ export class Remote {
 
   /**
    * One request; resolves with `ok`, rejects with the machine's `error`. No answer within
-   * REQUEST_TIMEOUT_MS without progress on its upload or reply ends the link, so the hub
-   * reconnects instead of showing answers that never come. Other streams cannot renew it.
+   * `timeoutMs` (default REQUEST_TIMEOUT_MS) without progress on its upload or reply ends
+   * the link, so the hub reconnects instead of showing answers that never come. Other
+   * streams cannot renew it.
    */
-  request<T = any>(op: string, fields: Record<string, unknown> = {}): Promise<T> {
+  request<T = unknown>(
+    op: string,
+    fields: Record<string, unknown> = {},
+    timeoutMs = REQUEST_TIMEOUT_MS,
+  ): Promise<T> {
     if (this.ended) return Promise.reject(new RemoteError(tr('连接已断开')));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
@@ -198,17 +211,17 @@ export class Remote {
       this.sentBytes += line.length;
       const check = () => {
         if (!this.pending.has(id)) return;
-        const left = REQUEST_TIMEOUT_MS - (Date.now() - pending.progressedAt);
+        const left = timeoutMs - (Date.now() - pending.progressedAt);
         if (left > 0) { timer = setTimeout(check, left); return; }
-        this.end({ code: 4408, reason: 'no progress' });
+        this.end({ code: LocalClose.NO_PROGRESS, reason: 'no progress' });
         this.ws.close();
       };
-      let timer = setTimeout(check, REQUEST_TIMEOUT_MS);
+      let timer = setTimeout(check, timeoutMs);
       const done = () => clearTimeout(timer);
       const pending: Pending = {
         progressedAt: Date.now(),
         uploadEnd: this.sentBytes,
-        resolve: (ok) => (done(), resolve(ok)),
+        resolve: (ok) => (done(), resolve(ok as T)),
         reject: (e) => (done(), reject(e)),
       };
       this.pending.set(id, pending);
@@ -225,8 +238,8 @@ export class Remote {
     const id = this.nextId;
     this.streams.set(id, onMessage);
     try {
-      const ok = await this.request(op, fields);
-      return { stream: ok.stream, close: () => this.request('close', { stream: ok.stream }) };
+      const ok = await this.request<{ stream: number }>(op, fields);
+      return { stream: ok.stream, close: () => this.request<void>('close', { stream: ok.stream }) };
     } catch (e) {
       this.streams.delete(id);
       throw e;
@@ -315,8 +328,8 @@ export class Remote {
       if (nl < 0) {
         const tail = start === 0 ? chunk : chunk.subarray(start);
         if (this.buffered + tail.length > MAX_LINE_BYTES) {
-          this.end({ code: 4400, reason: 'line too large' });
-          this.ws.close(4400, 'line too large');
+          this.end({ code: Close.BAD_MESSAGE, reason: 'line too large' });
+          this.ws.close(Close.BAD_MESSAGE, 'line too large');
           return;
         }
         this.chunks.push(tail);
@@ -325,8 +338,8 @@ export class Remote {
       }
       const seg = chunk.subarray(start, nl);
       if (this.buffered + seg.length > MAX_LINE_BYTES) {
-        this.end({ code: 4400, reason: 'line too large' });
-        this.ws.close(4400, 'line too large');
+        this.end({ code: Close.BAD_MESSAGE, reason: 'line too large' });
+        this.ws.close(Close.BAD_MESSAGE, 'line too large');
         return;
       }
       let raw: Uint8Array;
@@ -346,15 +359,16 @@ export class Remote {
       start = nl + 1;
       const line = text(raw);
       if (line.trim()) {
-        let value: any;
+        let value: unknown;
         try {
           value = JSON.parse(line);
         } catch {
-          this.end({ code: 4400, reason: 'bad json' });
-          this.ws.close(4400, 'bad json');
+          this.end({ code: Close.BAD_MESSAGE, reason: 'bad json' });
+          this.ws.close(Close.BAD_MESSAGE, 'bad json');
           return;
         }
-        if (continued && this.pending.has(value.id)) finishedReply = true;
+        const replyId = value !== null && typeof value === 'object' ? (value as Record<string, unknown>).id : undefined;
+        if (continued && typeof replyId === 'number' && this.pending.has(replyId)) finishedReply = true;
         this.line(value);
         if (this.ended) return;
       }
@@ -371,18 +385,20 @@ export class Remote {
     }
   }
 
-  private line(m: any) {
-    if (typeof m.stream === 'number') {
-      const handler = this.streams.get(m.stream);
-      if (m.type === 'end') this.streams.delete(m.stream);
-      handler?.(m);
+  private line(m: unknown) {
+    if (!m || typeof m !== 'object') return;
+    const msg = m as Record<string, unknown>;
+    if (typeof msg.stream === 'number') {
+      const handler = this.streams.get(msg.stream);
+      if (msg.type === 'end') this.streams.delete(msg.stream);
+      handler?.(msg as StreamMessage);
       return;
     }
-    const p = typeof m.id === 'number' ? this.pending.get(m.id) : undefined;
+    const p = typeof msg.id === 'number' ? this.pending.get(msg.id) : undefined;
     if (!p) return;
-    this.pending.delete(m.id);
-    if ('ok' in m) p.resolve(m.ok);
-    else p.reject(new RemoteError(m.error));
+    this.pending.delete(msg.id as number);
+    if ('ok' in msg) p.resolve(msg.ok);
+    else p.reject(new RemoteError(typeof msg.error === 'string' ? msg.error : String(msg.error ?? '')));
   }
 
   private end(e: Ended) {

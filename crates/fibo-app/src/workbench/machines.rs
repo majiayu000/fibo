@@ -9,9 +9,36 @@ use crate::terminal::pane::Pane;
 use crate::ui::widgets::{dot, label};
 use fibo_core::status::Status;
 use fibo_remote::protocol::{Card, Phase, Space};
+use futures::StreamExt;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// How often machines.json and the relay pairings are looked at for a change.
 const MACHINES_SCAN: std::time::Duration = std::time::Duration::from_secs(2);
+/// How often a machine's round trip is timed.
+const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn latency_moved(before: Option<Duration>, now: Option<Duration>) -> bool {
+    match (before, now) {
+        (Some(a), Some(b)) => {
+            let d = a.abs_diff(b);
+            d > Duration::from_millis(5) && d * 5 > a
+        }
+        (a, b) => a.is_some() != b.is_some(),
+    }
+}
+
+/// Whether machine `index`'s row `key` is the one currently in front (peek or hosted).
+fn below_row_shown(
+    front_route: Option<usize>,
+    here: Option<&str>,
+    index: usize,
+    key: &str,
+) -> bool {
+    front_route == Some(index) && here == Some(key)
+}
 
 impl Workbench {
     /// Each machine in `<config>/machines.json`, not reached yet: `reach_hosts` reaches
@@ -38,21 +65,41 @@ impl Workbench {
         if self.host.attached() {
             return;
         }
+        let stopped = Arc::new(AtomicBool::new(false));
+        let stop = stopped.clone();
+        cx.on_release(move |_, _| {
+            stop.store(true, Ordering::Release);
+        })
+        .detach();
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        let executor = cx.background_executor().clone();
+        executor
+            .spawn({
+                let timer = executor.clone();
+                async move {
+                    let mut seen = crate::machines::signature();
+                    while !stopped.load(Ordering::Acquire) && !tx.is_closed() {
+                        timer.timer(MACHINES_SCAN).await;
+                        if stopped.load(Ordering::Acquire) || tx.is_closed() {
+                            return;
+                        }
+                        let now = crate::machines::signature();
+                        if now == seen {
+                            continue;
+                        }
+                        seen = now;
+                        if crate::machines::load().is_err() {
+                            continue;
+                        }
+                        if tx.unbounded_send(()).is_err() {
+                            return;
+                        }
+                    }
+                }
+            })
+            .detach();
         cx.spawn(async move |this, cx| {
-            let executor = cx.background_executor().clone();
-            let scan = || executor.spawn(async { crate::machines::signature() });
-            let mut seen = scan().await;
-            loop {
-                executor.timer(MACHINES_SCAN).await;
-                let now = scan().await;
-                if now == seen {
-                    continue;
-                }
-                seen = now;
-                let readable = executor.spawn(async { crate::machines::load().is_ok() });
-                if !readable.await {
-                    continue;
-                }
+            while rx.next().await.is_some() {
                 let Ok(()) = this.update(cx, |this, cx| {
                     this.reload_machines(cx);
                     cx.notify();
@@ -64,19 +111,110 @@ impl Workbench {
         .detach();
     }
 
+    /// The round trip shown beside a machine's name, timed every `PING_EVERY` in the
+    /// background while its route lasts; wakes the main thread only on change, and skips
+    /// redrawing while the window is inactive.
+    pub(super) fn time_machine(
+        &mut self,
+        host: String,
+        socket: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(owner) = self.machine_of(&host).map(|m| Arc::downgrade(&m.view)) else {
+            return;
+        };
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        let executor = cx.background_executor().clone();
+        let bg_host = host.clone();
+        let bg_owner = owner.clone();
+        executor
+            .spawn({
+                let timer = executor.clone();
+                async move {
+                    let mut kept = None;
+                    let mut last_rtt = None;
+                    let mut last_route = None;
+                    let mut recorded = false;
+                    while bg_owner.strong_count() > 0 && !tx.is_closed() {
+                        let (rtt, link) = crate::attach::round_trip(
+                            &socket,
+                            kept,
+                            std::time::Duration::from_secs(10),
+                        );
+                        kept = link;
+                        if bg_owner.strong_count() == 0 || tx.is_closed() {
+                            return;
+                        }
+                        let route = crate::attach::route(&bg_host);
+                        if !recorded || latency_moved(last_rtt, rtt) || route != last_route {
+                            recorded = true;
+                            last_rtt = rtt;
+                            last_route = route.clone();
+                            if tx.unbounded_send((rtt, route)).is_err() {
+                                return;
+                            }
+                        }
+                        timer.timer(PING_EVERY).await;
+                    }
+                }
+            })
+            .detach();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut last_route = None;
+            while let Some((rtt, route)) = rx.next().await {
+                let keep = this
+                    .update_in(cx, |this, window, cx| {
+                        let Some(owner) = owner.upgrade() else {
+                            return false;
+                        };
+                        // The blocking probe may have finished after settings retired its route.
+                        if !this
+                            .machine_of(&host)
+                            .is_some_and(|m| Arc::ptr_eq(&m.view, &owner))
+                        {
+                            return false;
+                        }
+                        let changed =
+                            crate::machines::set_latency(&host, rtt) || route != last_route;
+                        last_route = route;
+                        if changed && window.is_window_active() {
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn machine_rows(&self, recent: bool, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
         let mut out = Vec::new();
+        // Before any machine lock: `in_front` reads the hosted machine's focus under its lock.
+        let here = self.in_front(cx);
+        let front_route = self.front_remote_route();
         for (index, remote) in self.machines.iter().enumerate() {
-            let view = remote.view.lock().unwrap().clone();
-            if view.spec.quiet {
-                continue;
-            }
-            let name = view
-                .machine
-                .as_ref()
-                .map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
-            let (sessions, shells) = below_rows(&view.terminals);
-            let (note, bad) = match &view.link {
+            let (name, link, sessions, shells) = {
+                let view = remote.view.lock().unwrap();
+                if view.spec.quiet {
+                    continue;
+                }
+                let name = view
+                    .machine
+                    .as_ref()
+                    .map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
+                let (rows, shells) = below_rows(&view.terminals);
+                let sessions: Vec<(String, Card)> = rows
+                    .into_iter()
+                    .map(|card| (remote_key(&view, &card.id), card.clone()))
+                    .collect();
+                (name, view.link.clone(), sessions, shells)
+            };
+            let (note, bad) = match &link {
                 Link::Online => (t!("{len} 个会话", len = sessions.len()), false),
                 Link::Connecting => (t!("连接中…").to_owned(), false),
                 Link::Offline(why) => (t!("没连上：{detail}", detail = why), true),
@@ -108,44 +246,40 @@ impl Workbench {
                             }),
                     )
                     .child(div().flex_1())
-                    .when(
-                        view.link == Link::Online && self.machine_manages(index),
-                        |d| {
-                            d.child(
-                                button(
-                                    gpui::SharedString::from(format!("machine-open-{index}")),
-                                    t!("＋"),
-                                )
-                                .aria_label(t!("在 {name} 上开一个新终端", name = &name))
-                                .h(px(T::SEGMENT_HEIGHT))
-                                .px(px(T::S6))
-                                .text_color(T::color(T::secondary()))
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        let space = this.machine_space_of(index);
-                                        this.open_remote_shell(index, space, window, cx)
-                                    },
-                                )),
+                    .when(link == Link::Online && self.machine_manages(index), |d| {
+                        d.child(
+                            button(
+                                gpui::SharedString::from(format!("machine-open-{index}")),
+                                t!("＋"),
                             )
-                        },
-                    ),
+                            .aria_label(t!("在 {name} 上开一个新终端", name = &name))
+                            .h(px(T::SEGMENT_HEIGHT))
+                            .px(px(T::S6))
+                            .text_color(T::color(T::secondary()))
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    let space = this.machine_space_of(index);
+                                    this.open_remote_shell(index, space, window, cx)
+                                },
+                            )),
+                        )
+                    }),
                 index,
                 cx,
             );
             out.push(heading.into_any_element());
-            if view.link != Link::Online {
+            if link != Link::Online {
                 continue;
             }
-            for card in sessions {
+            for (key, card) in sessions {
                 let status = card.status.as_deref().and_then(Status::from_key);
-                let title = shown_title(card);
+                let title = shown_title(&card);
                 let word = card.status_label.clone();
-                let shown = self.peek.as_ref().is_some_and(|p| {
-                    p.remote
-                        .as_ref()
-                        .is_some_and(|r| r.machine == view.spec.host)
-                        && p.terminal == remote_key(&view, &card.id)
-                });
+                let shown = below_row_shown(front_route, here.as_deref(), index, &key);
+                let bucket = status.map_or(
+                    fibo_core::sidebar::Bucket::Stale,
+                    super::sidebar_list::bucket,
+                );
                 let open = (index, card.clone(), name.clone());
                 out.push(
                     div()
@@ -153,6 +287,7 @@ impl Workbench {
                             "machine-{index}-{}",
                             card.id
                         )))
+                        .relative()
                         .when(recent, |d| d.mx(px(T::S8)))
                         .h(px(T::ROW))
                         .px(px(T::S8))
@@ -184,6 +319,7 @@ impl Workbench {
                                     ),
                             )
                         })
+                        .child(self.note_remote_row(key, bucket))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             let (index, card, name) = open.clone();
                             this.open_remote_peek(index, card, &name, window, cx);
@@ -636,5 +772,15 @@ mod below_tests {
             retire_remote_targets(Some("beta"), Some("beta"), "beta"),
             (true, true)
         );
+    }
+
+    #[test]
+    fn below_layout_highlights_by_in_front_key_and_route() {
+        let key = "remote:m1:pty-1";
+        assert!(below_row_shown(Some(0), Some(key), 0, key));
+        assert!(!below_row_shown(Some(1), Some(key), 0, key));
+        assert!(!below_row_shown(None, Some(key), 0, key));
+        assert!(!below_row_shown(Some(0), Some("remote:m1:pty-2"), 0, key));
+        assert!(!below_row_shown(Some(0), None, 0, key));
     }
 }

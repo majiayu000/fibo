@@ -7,7 +7,7 @@ export type Outcome = 'Open' | 'Completed' | 'Abandoned' | { Deferred: { reason:
 export const SNOOZE = 'DeferOneHour';
 export type SessionOutcome = Outcome | typeof SNOOZE;
 
-type SeenOutcome = { outcome_seen?: Outcome; outcome_version?: string };
+type SeenOutcome = Pick<Card, 'outcome_seen' | 'outcome_version'>;
 export type OutcomeUndo = { before: Outcome; version: string };
 
 function observed(item: SeenOutcome) {
@@ -17,12 +17,12 @@ function observed(item: SeenOutcome) {
   return { seen: item.outcome_seen, version: item.outcome_version };
 }
 
-export function sessionOutcome<T extends SessionOutcome>(card: Pick<Card, 'session' | 'turn'> & SeenOutcome, outcome: T) {
+export function sessionOutcome<T extends SessionOutcome>(card: Pick<Card, 'session' | 'turn' | 'outcome_seen' | 'outcome_version'>, outcome: T) {
   if (!card.session) throw new Error(tr('这个终端里没有 Agent 对话'));
   return { session: card.session, turn: card.turn ?? '', ...observed(card), next_outcome: outcome };
 }
 
-export function todoOutcome(todo: Pick<Todo, 'id'> & SeenOutcome, outcome: Outcome) {
+export function todoOutcome(todo: Pick<Todo, 'id' | 'outcome_seen' | 'outcome_version'>, outcome: Outcome) {
   return { task: todo.id, ...observed(todo), next_outcome: outcome };
 }
 

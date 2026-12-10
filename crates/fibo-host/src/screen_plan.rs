@@ -1,5 +1,6 @@
 //! Claude's 「start on this plan?」 menu, when its options are the ones a phone offers as
-//! two buttons: 1 starts and switches to auto mode, 2 starts and asks before each edit.
+//! two buttons: 1 starts and switches to auto mode (2.0: auto-accepts edits), 2 starts and
+//! asks before each edit.
 //! 2.1.332's option 1 switched to bypass permissions instead, so its menu gets no buttons
 //! and keeps the terminal keys it had.
 use crate::screen_rules::{option, Explained};
@@ -9,7 +10,10 @@ pub fn auto_or_manual(seen: &Explained) -> bool {
     let Some(hit) = seen.found.as_ref().ok() else {
         return false;
     };
-    if seen.rule().is_none_or(|r| r.id != "plan") {
+    if seen
+        .rule()
+        .is_none_or(|r| !matches!(r.id.as_str(), "plan" | "plan-keep-planning"))
+    {
         return false;
     }
     let says = |n: u32, words: &[&str]| {
@@ -21,7 +25,8 @@ pub fn auto_or_manual(seen: &Explained) -> bool {
                 k == n && text.starts_with("yes") && words.iter().all(|w| text.contains(w))
             })
     };
-    says(1, &["auto mode"]) && says(2, &["manually approve"])
+    // 2.0's option 1 was 「Yes, and auto-accept edits」: the same hand-over, edits unasked.
+    (says(1, &["auto mode"]) || says(1, &["auto-accept edits"])) && says(2, &["manually approve"])
 }
 
 #[cfg(test)]
@@ -45,6 +50,19 @@ mod tests {
         assert_eq!(seen.rule().map(|r| r.id.as_str()), Some("plan"));
         assert_eq!(seen.approval(), None);
         assert!(!seen.blocks_chat_input());
+        assert!(auto_or_manual(&seen));
+    }
+
+    /// 2.0 also asked 「Would you like to proceed?」, with 「No, keep planning」 as its 3 and
+    /// 「Yes, and auto-accept edits」 as its 1; read as an approval, 允许 auto-accepted edits.
+    #[test]
+    fn the_keep_planning_plan_of_2_0_is_a_plan_and_no_approval() {
+        let seen = explain(default_rules(), &screen("plan-keep-planning-2.0.txt"));
+        assert_eq!(
+            seen.rule().map(|r| r.id.as_str()),
+            Some("plan-keep-planning")
+        );
+        assert_eq!(seen.approval(), None);
         assert!(auto_or_manual(&seen));
     }
 

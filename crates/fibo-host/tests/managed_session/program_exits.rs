@@ -1,4 +1,5 @@
 use super::*;
+use fibo_core::status::Status;
 use fibo_platform::shell;
 
 /// The command a terminal was opened to run, an Agent mostly, exits and its shell takes over:
@@ -111,4 +112,56 @@ fn how_the_launched_command_ended_is_kept_on_disk() {
         let t = w.terminals.iter().find(|t| t.id == *id).unwrap();
         assert_eq!(t.state, ProcessState::Running, "{id}");
     }
+}
+
+/// D4 (12-10): a Claude whose pane is closed (`fibo close`, the window) ends with 1 on our
+/// hangup, which read 出错了. Its exit keeps no code and reads 停下了; a program that
+/// exits 1 by itself still reads 出错了.
+#[test]
+fn a_closed_terminal_is_stopped_not_failed() {
+    let h = Host::start();
+    h.setup();
+    let ready = h.root.join("closed.ready");
+    h.call(h.launch(
+        "closed",
+        &format!(
+            "trap 'exit 1' HUP; echo $$ > {}; while :; do sleep 1; done",
+            ready.display()
+        ),
+    ))
+    .unwrap();
+    h.call(h.launch("crashed", "sleep 1; exit 1")).unwrap();
+    wait_file(&ready);
+    super::lifecycle::close_in_tab(&h, "closed");
+    wait_for(&h, "both terminals exit", |w| {
+        ["closed", "crashed"].iter().all(|id| {
+            w.terminals
+                .iter()
+                .any(|t| t.id == *id && t.state == ProcessState::Exited)
+        })
+    });
+    let w = h.workspace();
+    let status = |id: &str| {
+        let s = AgentSession {
+            id: id.into(),
+            runtime: Agent::Claude,
+            cli_session_id: id.into(),
+            terminal: Some(id.into()),
+            current: false,
+            task: None,
+            outcome: Outcome::Open,
+            updated: fibo_core::content::now(),
+            cwd: "/tmp".into(),
+            transcript: format!("{id}.jsonl"),
+            binding: None,
+            name: String::new(),
+        };
+        fibo_core::status::of(&w, &s, fibo_core::content::now())
+    };
+    let code = |id: &str| w.terminals.iter().find(|t| t.id == id).unwrap().exit_code;
+    assert_eq!((code("closed"), status("closed")), (None, Status::Paused));
+    assert_eq!(
+        (code("crashed"), status("crashed")),
+        (Some(1), Status::Error)
+    );
 }

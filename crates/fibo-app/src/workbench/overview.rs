@@ -337,14 +337,7 @@ impl Workbench {
             .iter()
             .filter(|s| s.outcome == Outcome::Abandoned && self.session_hidden(s).is_none())
             .count();
-        let deferred = self
-            .workspace
-            .agent_sessions
-            .iter()
-            .filter(|s| {
-                matches!(s.outcome, Outcome::Deferred { .. }) && self.session_hidden(s).is_none()
-            })
-            .count();
+        let deferred = deferred_count(&self.workspace, at_now);
         view = view.child(
             div()
                 .border_t(px(T::BORDER_WIDTH))
@@ -513,6 +506,17 @@ fn section_head(
         .child(div().flex_1())
         .child(div().flex().gap(px(T::S6)).children(right))
 }
+/// Active deferred sessions as core decides them (`Status::Deferred` checks `until > at`).
+fn deferred_count(w: &Workspace, at: u64) -> usize {
+    w.agent_sessions
+        .iter()
+        .filter(|s| {
+            fibo_core::status::of(w, s, at) == Status::Deferred
+                && sessions::session_hidden_in(w, s).is_none()
+        })
+        .count()
+}
+
 /// The row a folded group shows instead of its cards.
 fn folded_row(content: Vec<gpui::AnyElement>, right: Vec<gpui::AnyElement>) -> gpui::Div {
     div()
@@ -527,4 +531,51 @@ fn folded_row(content: Vec<gpui::AnyElement>, right: Vec<gpui::AnyElement>) -> g
         .children(content)
         .child(div().flex_1())
         .child(div().flex().gap(px(T::S6)).children(right))
+}
+
+#[cfg(test)]
+mod deferred_tests {
+    use super::deferred_count;
+    use fibo_core::model::Outcome;
+
+    #[test]
+    fn expired_deferred_sessions_do_not_count_as_deferred() {
+        let mut w = fibo_core::sample::every_state();
+        let now = 1_000_000;
+        for s in &mut w.agent_sessions {
+            if matches!(s.outcome, Outcome::Deferred { .. }) {
+                s.outcome = Outcome::Open;
+            }
+        }
+        let target = w
+            .agent_sessions
+            .iter_mut()
+            .find(|s| s.id == "review")
+            .unwrap();
+        target.outcome = Outcome::Deferred {
+            until: now + 3600,
+            reason: String::new(),
+        };
+        assert_eq!(deferred_count(&w, now), 1);
+        let target = w
+            .agent_sessions
+            .iter_mut()
+            .find(|s| s.id == "review")
+            .unwrap();
+        target.outcome = Outcome::Deferred {
+            until: now,
+            reason: String::new(),
+        };
+        assert_eq!(deferred_count(&w, now), 0);
+        let target = w
+            .agent_sessions
+            .iter_mut()
+            .find(|s| s.id == "review")
+            .unwrap();
+        target.outcome = Outcome::Deferred {
+            until: now - 1,
+            reason: String::new(),
+        };
+        assert_eq!(deferred_count(&w, now), 0);
+    }
 }

@@ -6,7 +6,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { tr } from '@/i18n';
 import { type Machine, remote, supports } from '@/remote/hub';
-import { type QuotaLevel, quotaForPairing, quotaStore } from '@/store/quota';
+import { type QuotaLevel, type QuotaReading, quotaForPairing, quotaStore } from '@/store/quota';
 import { type Tight, shortWindow, tightWindows } from './parse';
 import { useNow } from './now';
 import { agentName } from './status';
@@ -27,7 +27,7 @@ export function useTightWindows(m: Machine): Tight[] {
       if (!r) return;
       let live = true;
       const load = () => r
-        .request('quota', {})
+        .request<{ agents?: QuotaReading[] }>('quota', {})
         .then((q) => {
           if (live && remote(id) === r) return store.set({ device, agents: q.agents ?? [] });
         })

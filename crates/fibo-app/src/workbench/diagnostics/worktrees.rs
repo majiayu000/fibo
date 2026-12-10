@@ -120,7 +120,10 @@ impl DiagnosticView {
                             .gap(px(T::S8))
                             .child(button("worktree-keep", t!("取消")).on_click(cx.listener(
                                 |this, _, _, cx| {
-                                    this.worktrees.as_mut().unwrap().pending = None;
+                                    let Some(panel) = this.worktrees.as_mut() else {
+                                        return;
+                                    };
+                                    panel.pending = None;
                                     cx.notify();
                                 },
                             )))
@@ -191,8 +194,10 @@ impl DiagnosticView {
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
-                                    this.worktrees.as_mut().unwrap().pending =
-                                        Some((row.clone(), entire));
+                                    let Some(panel) = this.worktrees.as_mut() else {
+                                        return;
+                                    };
+                                    panel.pending = Some((row.clone(), entire));
                                     cx.notify();
                                 },
                             )),

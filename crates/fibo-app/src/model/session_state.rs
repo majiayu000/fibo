@@ -135,6 +135,9 @@ pub fn track_unseen(
     unseen.retain(|id| phases.contains_key(id));
     seen.retain(|id, _| phases.contains_key(id));
 }
+/// Whether the conversation's own content moved after `since` (the "欢迎回来" badge and
+/// `changed_only` filter). Deliberately prefers parsed `c.updated` over `session_updated`:
+/// log-index mtime (`s.updated`) must not mark an old conversation new once content is read.
 pub fn changed_since(w: &Workspace, s: &AgentSession, since: u64) -> bool {
     since > 0 && w.content.get(&s.id).map_or(s.updated, |c| c.updated) > since
 }
@@ -204,10 +207,11 @@ pub fn state_reasons(w: &Workspace, terminal: &str, hint: Option<&str>, now: u64
         }
         return lines;
     };
+    let short_id: String = s.cli_session_id.chars().take(8).collect();
     let mut lines = vec![t!(
         "{runtime} 对话 {id}",
         runtime = s.runtime.name(),
-        id = &s.cli_session_id[..s.cli_session_id.len().min(8)]
+        id = short_id
     )];
     let Some(c) = w.content.get(&s.id) else {
         lines.push(t!("还没读到这段对话的记录：还没开始第一轮，按「新开的」显示。").into());
@@ -571,5 +575,30 @@ mod unseen_tests {
         // The next turn is new again.
         w.seen_turns = [(id.clone(), "t0".to_string())].into();
         assert!(session_status(&w, &unseen, &s(&w)).1);
+    }
+
+    #[test]
+    fn state_reasons_handles_multibyte_utf8_cli_session_id() {
+        let mut w = fibo_core::sample::every_state();
+        for (raw, expected) in [
+            ("中文会话🚀测试ID超过八个字", "中文会话🚀测试I"),
+            ("🚀🎉🔥💡", "🚀🎉🔥💡"),
+            ("", ""),
+        ] {
+            let s = w
+                .agent_sessions
+                .iter_mut()
+                .find(|s| s.id == "review")
+                .unwrap();
+            s.cli_session_id = raw.into();
+            let lines = state_reasons(&w, "pty-review", None, now());
+            assert!(
+                lines[0].ends_with(expected),
+                "expected {:?} to end with {:?} for {:?}",
+                lines[0],
+                expected,
+                raw
+            );
+        }
     }
 }

@@ -219,7 +219,8 @@ impl Mirror {
             *db = Some(conn);
         }
         let conn = db.as_ref().expect("opened above");
-        let changed = self.changed(conn, source).map_err(io::Error::other)?;
+        let (sessions_sql, records_sql) = select_queries(conn, source).map_err(io::Error::other)?;
+        let changed = self.changed(conn, sessions_sql).map_err(io::Error::other)?;
         if changed.is_empty() {
             return Ok(());
         }
@@ -235,7 +236,7 @@ impl Mirror {
                 self.cursors.headers.insert(session.clone(), header);
                 moved = true;
             }
-            moved |= self.write_session(conn, source, &session, &cwd)?;
+            moved |= self.write_session(conn, records_sql, &session, &cwd)?;
             moved |= t > self.cursors.sessions;
             self.cursors.sessions = self.cursors.sessions.max(t);
         }
@@ -247,8 +248,8 @@ impl Mirror {
         }
     }
 
-    fn changed(&self, conn: &Connection, source: &RecordSource) -> rusqlite::Result<Vec<Changed>> {
-        let mut stmt = conn.prepare_cached(&source.sessions)?;
+    fn changed(&self, conn: &Connection, sessions_sql: &str) -> rusqlite::Result<Vec<Changed>> {
+        let mut stmt = conn.prepare_cached(sessions_sql)?;
         let names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
         // Sessions are asked for by `updated > cursor`, in the CLI's own clock: another write in
         // the very moment the cursor stands on would never come up again. So that moment is
@@ -275,7 +276,7 @@ impl Mirror {
     fn write_session(
         &mut self,
         conn: &Connection,
-        source: &RecordSource,
+        records_sql: &str,
         session: &str,
         cwd: &str,
     ) -> io::Result<bool> {
@@ -287,9 +288,7 @@ impl Mirror {
             .unwrap_or((i64::MIN, String::new()));
         let mut lines = Vec::new();
         {
-            let mut stmt = conn
-                .prepare_cached(&source.records)
-                .map_err(io::Error::other)?;
+            let mut stmt = conn.prepare_cached(records_sql).map_err(io::Error::other)?;
             let names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
             let mut rows = stmt
                 .query(rusqlite::params![session, t, id])
@@ -336,6 +335,29 @@ impl Mirror {
         )?;
         std::fs::rename(tmp, self.dir.join(".cursors.json"))
     }
+}
+
+/// First declared schema whose required tables all exist in `sqlite_master`, else the default.
+fn select_queries<'a>(
+    conn: &Connection,
+    source: &'a RecordSource,
+) -> rusqlite::Result<(&'a str, &'a str)> {
+    for schema in &source.schemas {
+        let mut stmt = conn.prepare_cached(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1 LIMIT 1",
+        )?;
+        let mut all_present = true;
+        for table in &schema.tables {
+            if !stmt.exists([table])? {
+                all_present = false;
+                break;
+            }
+        }
+        if all_present {
+            return Ok((&schema.sessions, &schema.records));
+        }
+    }
+    Ok((&source.sessions, &source.records))
 }
 
 /// A column as JSON; text that is a JSON object or array is read as one.
@@ -387,6 +409,7 @@ mod tests {
             sqlite: db,
             sessions: "SELECT id AS _session, dir AS _cwd, updated AS _t FROM session WHERE updated > ?1".into(),
             records: "SELECT t AS _t, id AS _id, role, data FROM part WHERE session_id = ?1 AND (t, id) > (?2, ?3) ORDER BY t, id".into(),
+            schemas: vec![],
             poll_ms: 200,
         };
         (source, conn)
@@ -643,11 +666,74 @@ mod tests {
             sqlite: PathBuf::from("/nonexistent/mooring/cli.db"),
             sessions: "SELECT 1".into(),
             records: "SELECT 1".into(),
+            schemas: vec![],
             poll_ms: 200,
         };
         let mut mirror = Mirror::open(Path::new("/nonexistent/mooring/out")).unwrap();
         let mut db = None;
         assert!(mirror.poll(&source, &mut db).is_err());
         assert!(db.is_none());
+    }
+
+    #[test]
+    fn schema_variant_activates_live_once_its_tables_appear() {
+        let root = std::env::temp_dir().join(format!("kl-mirror-schema-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (mut source, writer) = fixture(&root);
+        source.schemas.push(fibo_core::agent::SourceSchema {
+            tables: vec!["session_v2".into(), "part_v2".into()],
+            sessions:
+                "SELECT id AS _session, dir AS _cwd, updated AS _t FROM session_v2 WHERE updated > ?1"
+                    .into(),
+            records:
+                "SELECT t AS _t, id AS _id, role, data FROM part_v2 WHERE session_id = ?1 AND (t, id) > (?2, ?3) ORDER BY t, id"
+                    .into(),
+        });
+        writer
+            .execute_batch(
+                "INSERT INTO session VALUES('s1','/w',10);
+                 INSERT INTO part VALUES('a','s1',10,'user','{\"text\":\"v1\"}');",
+            )
+            .unwrap();
+        let out = root.join("out");
+        let mut mirror = Mirror::open(&out).unwrap();
+        let mut db = None;
+        mirror.poll(&source, &mut db).unwrap();
+        assert_eq!(lines(&out.join("s1.jsonl")).len(), 2);
+
+        // Partial schema (only session_v2, not part_v2) still uses the default v1 query.
+        writer
+            .execute_batch(
+                "CREATE TABLE session_v2(id TEXT, dir TEXT, updated INTEGER);
+                 INSERT INTO session VALUES('s1b','/w',15);
+                 INSERT INTO part VALUES('b','s1b',15,'user','{\"text\":\"still-v1\"}');",
+            )
+            .unwrap();
+        mirror.poll(&source, &mut db).unwrap();
+        assert_eq!(lines(&out.join("s1b.jsonl")).len(), 2);
+
+        // Once all required v2 tables appear on the live connection, polling switches to v2.
+        writer
+            .execute_batch(
+                "CREATE TABLE part_v2(id TEXT, session_id TEXT, t INTEGER, role TEXT, data TEXT);
+                 INSERT INTO session_v2 VALUES('s1','/w',10),('s2','/w',20);
+                 INSERT INTO part_v2 VALUES('c','s2',20,'user','{\"text\":\"v2\"}');",
+            )
+            .unwrap();
+        mirror.poll(&source, &mut db).unwrap();
+        assert_eq!(
+            lines(&out.join("s1.jsonl")).len(),
+            2,
+            "old session not replayed"
+        );
+        assert_eq!(
+            lines(&out.join("s2.jsonl")).len(),
+            2,
+            "new v2 session mirrored"
+        );
+        assert_eq!(lines(&out.join("s2.jsonl"))[1]["data"]["text"], "v2");
+        drop((mirror, db, writer));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -250,7 +250,7 @@ pub struct PromptLine {
     pub pins_own: bool,
 }
 
-pub use crate::agent_transcripts::{RecordSource, Transcripts};
+pub use crate::agent_transcripts::{RecordSource, SourceSchema, Transcripts};
 
 /// One kind of record and what it means. `when` maps JSON pointers to the value each
 /// must hold; `"*"` only asks that the field exist.
@@ -577,11 +577,7 @@ fn declare(file: &Path, home: &Path, known: &[AgentSpec]) -> Result<AgentSpec, S
         if !s.sqlite.is_absolute() {
             return Err(t!("source.sqlite 要写绝对路径或 ~/ 开头").into());
         }
-        for (name, q) in [("sessions", &s.sessions), ("records", &s.records)] {
-            if !q.trim_start().to_ascii_lowercase().starts_with("select") {
-                return Err(t!("source.{name} 要写一条 SELECT 查询", name));
-            }
-        }
+        s.check_queries()?;
         if !(200..=60_000).contains(&s.poll_ms) {
             return Err(t!("source.poll_ms 要在 200 到 60000 之间").into());
         }

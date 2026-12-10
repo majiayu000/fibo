@@ -201,6 +201,7 @@ pub(crate) fn watch(
             id: id.clone(),
             takeover: false,
             watch: true,
+            clipboard: false,
         },
     )
     .unwrap();

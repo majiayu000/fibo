@@ -22,6 +22,13 @@ export const Close = {
   ROLE_CHANGED: 4411,
 } as const;
 
+/** Client-only close codes synthesized locally by this phone, kept separate from the
+ *  cross-platform `Close` table checked against `crates/fibo-remote/vectors/v1.json`. */
+export const LocalClose = {
+  /** A request made no upload or reply progress within its deadline. */
+  NO_PROGRESS: 4408,
+} as const;
+
 /** What to do after a close: how the machine shows, and when to try again. */
 export type Outcome = {
   status: 'offline' | 'refused';
@@ -44,7 +51,7 @@ export function closeOutcome(code?: number, reason?: string): Outcome {
     return { status: 'offline', retry: 'later', text: tr('中继版本太旧：请升级中继，或者换一个新的中继') };
   }
   switch (code) {
-    case 4408:
+    case LocalClose.NO_PROGRESS:
       return { status: 'offline', retry: 'later', text: tr('连接长时间没有传输进展，正在重连') };
     case Close.UNPAIRED:
       return { status: 'refused', retry: 'never', text: tr('这台手机没有配对，或者已经被取消；重新扫码配对') };

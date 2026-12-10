@@ -63,7 +63,12 @@ export function useVoiceMemo(
   onError?: (why: string) => void,
 ): VoiceMemo {
   const recorder = useAudioRecorder(VOICE);
+  const recorderRef = useRef(recorder);
+  useEffect(() => {
+    recorderRef.current = recorder;
+  }, [recorder]);
   const [recording, setRecording] = useState(false);
+  const recordingRef = useRef(false);
   const [reading, setReading] = useState(false);
   // Bumped by cancel and each start: a recording or answer from before it is dropped.
   const turn = useRef(0);
@@ -156,6 +161,7 @@ export function useVoiceMemo(
       await recorder.prepareToRecordAsync();
       if (mine !== turn.current) return;
       recorder.record();
+      recordingRef.current = true;
       kept.current = '';
       pieceFrom.current = 0;
       voiceAt.current = 0;
@@ -183,7 +189,7 @@ export function useVoiceMemo(
     clearTimeout(limit.current);
     clearInterval(tick.current);
     tick.current = undefined;
-    if (!recording || !transcribe) return ended.current ?? Promise.resolve(null);
+    if ((!recording && !recordingRef.current) || !transcribe) return ended.current ?? Promise.resolve(null);
     ended.current = finish();
     return ended.current;
   }
@@ -192,6 +198,7 @@ export function useVoiceMemo(
     const mine = turn.current;
     const read = transcribe;
     if (!read) return null;
+    recordingRef.current = false;
     setRecording(false);
     setReading(true);
     try {
@@ -220,6 +227,18 @@ export function useVoiceMemo(
   }
   stopRef.current = stop;
 
+  function safeStopRecorder() {
+    const rec = recorderRef.current;
+    const active = recordingRef.current || Boolean(rec?.isRecording);
+    recordingRef.current = false;
+    if (!active) return;
+    try {
+      void rec.stop().catch(() => undefined);
+    } catch {
+      // Recorder may already be released during teardown.
+    }
+  }
+
   function cancel() {
     turn.current++;
     ended.current = null;
@@ -227,16 +246,19 @@ export function useVoiceMemo(
     clearInterval(tick.current);
     tick.current = undefined;
     setReading(false);
-    if (recording) {
+    if (recording || recordingRef.current || recorderRef.current?.isRecording) {
       setRecording(false);
-      void recorder.stop().catch(() => undefined);
+      safeStopRecorder();
     }
   }
 
   useEffect(
     () => () => {
+      turn.current++;
       clearTimeout(limit.current);
       clearInterval(tick.current);
+      tick.current = undefined;
+      safeStopRecorder();
     },
     [],
   );

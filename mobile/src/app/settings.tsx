@@ -2,7 +2,7 @@
 // appearance, and a second confirmation for dangerous commands.
 import Constants from 'expo-constants';
 import type { ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { oops } from '@/actions';
 import { notUi, tk, tr } from '@/i18n';
 import { type Settings, settings, useSettings } from '@/store/settings';

@@ -91,13 +91,9 @@ impl Workbench {
         let scope = self.machine_scope();
         let attended = |(i, _): &(usize, _)| !self.machine_quiet(*i);
         let listed = self.machines.iter().enumerate().filter(attended);
-        let chips = listed.map(|(index, remote)| {
-            let (host, online) = {
-                let view = remote.view.lock().unwrap();
-                (view.spec.host.clone(), view.link == Link::Online)
-            };
+        let chips = listed.filter_map(|(index, _)| {
+            let (host, online, need) = self.remote_chip_info(index)?;
             let name = machine_label(&host).to_owned();
-            let need = self.remote_needs(index);
             let on = scope == Some(index);
             let chip = div()
                 .id(gpui::SharedString::from(format!("machine-chip-{index}")))
@@ -157,7 +153,7 @@ impl Workbench {
                     this.sidebar.space_filter = None;
                     cx.notify();
                 }));
-            self.machine_menu_on(chip, index, cx)
+            Some(self.machine_menu_on(chip, index, cx))
         });
         div()
             .mx(px(T::S12))
@@ -178,20 +174,35 @@ impl Workbench {
         add: bool,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let rows = self.remote_rows_of(index);
         let (host, spaces) = self.machines.get(index).map_or_else(
             || (String::new(), Vec::new()),
             |m| {
                 let view = m.view.lock().unwrap();
-                (view.spec.host.clone(), view.spaces.clone())
+                let online = view.link == Link::Online;
+                let spaces = view
+                    .spaces
+                    .iter()
+                    .map(|space| {
+                        let need = if online {
+                            view.terminals
+                                .iter()
+                                .filter(|c| {
+                                    super::sidebar_machines::listed_card(c)
+                                        && c.needs_you
+                                        && c.space == space.id
+                                })
+                                .count()
+                        } else {
+                            0
+                        };
+                        (space.clone(), need)
+                    })
+                    .collect();
+                (view.spec.host.clone(), spaces)
             },
         );
         let selected = self.sidebar.machine_space_for(&host);
-        let chips = spaces.into_iter().map(|space| {
-            let need = rows
-                .iter()
-                .filter(|r| r.online && r.card.needs_you && r.card.space == space.id)
-                .count();
+        let chips = spaces.into_iter().map(|(space, need)| {
             // Lit while it is the list's filter, as this machine's chips are: clicked again it
             // goes out, though that machine's main area stays on it.
             let on = selected == Some(space.id.as_str());
@@ -507,15 +518,19 @@ impl Workbench {
 
     /// The rail's button for this machine (`None`) or another.
     fn rail_button(&self, index: Option<usize>, cx: &Context<Self>) -> gpui::AnyElement {
-        let view = index.and_then(|i| Some(self.machines.get(i)?.view.lock().unwrap().clone()));
-        let online = view.as_ref().is_none_or(|v| v.link == Link::Online);
-        let host = view.as_ref().map(|v| v.spec.host.clone());
+        let info = index.and_then(|i| self.remote_chip_info(i));
+        let online = info.as_ref().is_none_or(|(_, online, _)| *online);
+        let host = info.as_ref().map(|(host, _, _)| host.clone());
         let name =
             (host.as_deref()).map_or_else(|| self.host.name(), |h| machine_label(h).to_owned());
         // While the mark slides to it the mark says so.
         let on = self.machine_scope() == index;
         let lit = on && self.sidebar.motion.rail_at().is_none();
-        let need = index.map_or_else(|| self.local_needs(), |i| self.remote_needs(i));
+        let need = match (index, &info) {
+            (None, _) => self.local_needs(),
+            (Some(_), Some((_, _, need))) => *need,
+            (Some(_), None) => 0,
+        };
         let face = match index {
             None => gpui::svg()
                 .path("icons/terminal.svg")
@@ -742,7 +757,7 @@ impl Workbench {
             Some(i) => t!(
                 "{machine} · {len} 个会话",
                 machine = self.column_machine().0,
-                len = self.remote_rows_of(i).len()
+                len = self.remote_row_count(i)
             ),
             None if self.host.attached() => t!(
                 "{machine} · {len} 个空间 · {unfinished} 个没收尾",

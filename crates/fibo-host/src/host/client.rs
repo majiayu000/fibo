@@ -130,11 +130,15 @@ pub(super) fn serve_client_with_role(
             id,
             takeover,
             watch,
+            clipboard,
         } = request
         {
             let host_state = launch_gate::ready(&host, Some(&id))?;
             if let Some(terminal) = host_state.terminals.get(&id).cloned() {
                 drop(host_state);
+                if clipboard && !watch {
+                    clipboard_asked(connection);
+                }
                 return attach(
                     stream,
                     terminal,
@@ -421,6 +425,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         request @ (Request::Launch { .. }
         | Request::LaunchTab { .. }
         | Request::RemoteOpen { .. }
+        | Request::RemoteOpenWorktree { .. }
         | Request::LaunchTaskSplit { .. }) => launch::dispatch(shared, request),
         request @ (Request::Chat { .. }
         | Request::ToolCalls { .. }
