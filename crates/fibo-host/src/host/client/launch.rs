@@ -437,6 +437,7 @@ fn dispatch_with(
                     drained: false,
                     status: None,
                     exit_code: None,
+                    hung_up: false,
                     title: String::new(),
                     cell,
                     input_at: None,
