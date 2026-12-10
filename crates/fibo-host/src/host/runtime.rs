@@ -58,12 +58,11 @@ pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
                             return Ok(());
                         };
                         let mut host = lock(&shared)?;
-                        let now = fibo_core::content::now();
-                        if host.workspace.outcomes_due(now) {
-                            let mut next = host.workspace.clone();
-                            next.expire_outcomes(now);
-                            host.commit(next)?;
-                        }
+                        // Running and stale deadlines change projected status even
+                        // when there is no persisted outcome to expire.
+                        let mut next = host.workspace.clone();
+                        next.expire_outcomes(fibo_core::content::now());
+                        host.commit(next)?;
                     }
                 }
             }

@@ -183,7 +183,7 @@ fn a_conversation_resumed_elsewhere_no_longer_belongs_to_the_lost_pane() {
 }
 
 #[test]
-fn leave_out_prunes_associated_session_and_terminal_maps() {
+fn archiving_keeps_session_metadata_and_prunes_terminal_only_maps() {
     let mut w = ended();
     w.seen_turns.insert("closed".into(), "t1".into());
     w.seen_turns.insert("deferred".into(), "t2".into());
@@ -204,11 +204,15 @@ fn leave_out_prunes_associated_session_and_terminal_maps() {
     );
 
     assert!(archive(&mut w, now() + 31 * DAY, &HashSet::new()));
-    assert!(!w.seen_turns.contains_key("closed"));
+    assert!(!w.agent_sessions.iter().any(|s| s.id == "closed"));
+    assert_eq!(w.seen_turns.get("closed").map(String::as_str), Some("t1"));
     assert!(w.seen_turns.contains_key("deferred"));
-    assert!(!w.agent_launch.contains_key("closed"));
+    assert!(w.agent_launch.contains_key("closed"));
     assert!(w.agent_launch.contains_key("deferred"));
-    assert!(!w.review_branches.contains_key("closed"));
+    assert_eq!(
+        w.review_branches.get("closed").map(String::as_str),
+        Some("deferred")
+    );
     assert!(!w.pending_tasks.contains_key("pty-closed"));
     assert!(w.pending_tasks.contains_key("pty-deferred"));
     assert!(!w.agent_starts.contains_key("pty-closed"));
