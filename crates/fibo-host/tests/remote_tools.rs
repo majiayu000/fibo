@@ -331,30 +331,37 @@ fn a_raw_log_that_is_gone_says_so() {
     let mut r = Remote::open(&h, Some("answer"), &[]);
     let m = messages(&mut r, "c", 2);
     let session = r.ok(json!({ "op": "chat", "terminal": "c" }))["session"].clone();
-    assert!(
-        r.ok(json!({ "op": "toolcall", "session": session, "call": "t1" }))["output"].is_object()
-    );
+    let list = json!({ "op": "toolcalls", "session": session, "seq": m[1]["seq"] });
+    let detail = json!({ "op": "toolcall", "session": session, "call": "t1" });
+    let indexed = r.ok(list.clone());
+    let calls = indexed["calls"].as_array().unwrap();
+    assert_eq!(calls.len(), 1, "{indexed}");
+    assert_eq!(calls[0]["id"], "t1");
+    assert_eq!(calls[0]["label"], "cargo test");
+    assert_eq!(r.ok(detail.clone())["output"]["head"], "ok");
     let keep = log.with_extension("kept");
     fs::rename(&log, &keep).unwrap();
-    let list = r.ok(json!({ "op": "toolcalls", "session": session, "seq": m[1]["seq"] }));
+    assert!(keep.is_file() && !log.exists());
+    let list = r.ok(list);
     assert_eq!(list["gone"], true, "{list}");
-    assert_eq!(
-        list["calls"][0]["label"], "cargo test",
-        "what the index kept still names it"
-    );
-    assert!(list["calls"][0].get("size").is_none());
-    assert_eq!(
-        r.error(json!({ "op": "toolcall", "session": session, "call": "t1" })),
-        "原始记录已不在"
-    );
-    // Another file now under that name: its offsets mean nothing, whichever the host notices
-    // first (`Log::line` has the unit test).
+    // The watcher may have cleared the only cached call before either read.
+    let cached = list["calls"].as_array().unwrap();
+    assert!(cached.len() <= 1, "{list}");
+    if let Some(call) = cached.first() {
+        assert_eq!(call["id"], "t1");
+        assert_eq!(call["label"], "cargo test");
+        assert!(call.get("size").is_none(), "{list}");
+    }
+    let unavailable = |error: String| {
+        assert!(
+            error == "这条工具调用不在记录里" || (!cached.is_empty() && error == "原始记录已不在"),
+            "{list} → {error}"
+        );
+    };
+    unavailable(r.error(detail.clone()));
+    // A replacement inode cannot supply a call from the old file.
     fs::write(&log, "not the same file\n").unwrap();
-    let e = r.error(json!({ "op": "toolcall", "session": session, "call": "t1" }));
-    assert!(
-        e == "原始记录已不在" || e == "这条工具调用不在记录里",
-        "{e}"
-    );
+    unavailable(r.error(detail));
 }
 
 /// A Codex rollout as real ones are: scripts, their commands logged apart, and function calls.

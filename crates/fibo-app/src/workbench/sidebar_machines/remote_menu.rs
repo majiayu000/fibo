@@ -123,14 +123,16 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let card = self.remote_card(index, terminal);
+        // A live terminal opens whether or not a conversation is tied to it: that
+        // machine's 未关联的终端 have none, and their click did nothing.
+        if let (SessionAction::Open, Some(r)) = (action, &card) {
+            self.open_remote_peek(index, r.card.clone(), &r.host_name, window, cx);
+            return;
+        }
         let Some(session) = self.target_session(index, terminal, cx) else {
             return;
         };
         match (action, card) {
-            (SessionAction::Open, Some(r)) => {
-                self.open_remote_peek(index, r.card, &r.host_name, window, cx);
-                return;
-            }
             // Continuing needs that machine's workbench even if peek is enabled.
             (SessionAction::Continue, _) => {
                 let Some(host) = self.machine_host(index) else {

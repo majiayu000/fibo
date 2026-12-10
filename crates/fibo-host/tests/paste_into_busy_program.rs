@@ -215,6 +215,7 @@ fn a_long_paste_from_an_attached_pane_into_a_busy_program_arrives_whole() {
             id: "t".into(),
             takeover: true,
             watch: false,
+            clipboard: false,
         },
     )
     .unwrap();

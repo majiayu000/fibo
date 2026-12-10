@@ -84,7 +84,8 @@ impl Connection {
         }
     }
     pub fn new(socket: &Path, id: &str, takeover: bool, wake: UnboundedSender<()>) -> Self {
-        let watch = !takeover && crate::attach::Host::of(socket).attached();
+        let elsewhere = crate::attach::Host::of(socket).attached();
+        let watch = !takeover && elsewhere;
         let result = Self::unstarted(watch);
         let state = Arc::clone(&result.state);
         let dirty = Arc::clone(&result.dirty);
@@ -120,6 +121,8 @@ impl Connection {
                         id,
                         takeover,
                         watch,
+                        // What programs there copy lands on that machine's clipboard.
+                        clipboard: elsewhere,
                     },
                 )?;
                 match receive::<Reply>(&mut stream)? {
@@ -240,6 +243,12 @@ impl Connection {
                                 // Only attach, WRITABLE, process exit and link failure can set it.
                                 Reply::Error(error) => state.request_error = Some(error),
                                 _ => (),
+                            }
+                        }
+                        // A program on that machine copied: taken like its OSC 52.
+                        CLIPBOARD => {
+                            if let Ok(mut slot) = clipboard.lock() {
+                                *slot = Some(String::from_utf8_lossy(&bytes).into_owned());
                             }
                         }
                         _ => return Err(io::Error::other("unknown terminal frame")),

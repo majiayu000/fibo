@@ -196,6 +196,7 @@ export function useDictation(
   };
   // Leaving the screen stops the microphone.
   useEffect(() => () => {
+    wanted.current = false;
     clearTimeout(silent.current);
     clearTimeout(lastWords.current);
     if (owner === id.current) {

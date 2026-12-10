@@ -103,8 +103,8 @@ function DirectoryPicker({ machine, at, m }: { machine: string; at?: string; m?:
     let live = true;
     const { path } = location;
     setBusy(true);
-    r.request('dirs', path ? { path } : {})
-      .then((l: Listing) => {
+    r.request<Listing>('dirs', path ? { path } : {})
+      .then((l) => {
         if (!live) return;
         hasListed.current = true;
         setList(l);
@@ -131,8 +131,8 @@ function DirectoryPicker({ machine, at, m }: { machine: string; at?: string; m?:
     let live = true;
     setFound(null);
     const timer = setTimeout(() => {
-      r.request('dirs', { query: q })
-        .then((l: Listing) => {
+      r.request<Listing>('dirs', { query: q })
+        .then((l) => {
           if (!live) return;
           setFound(l.dirs);
           setCut(searchLimit(l));
@@ -177,7 +177,7 @@ function DirectoryPicker({ machine, at, m }: { machine: string; at?: string; m?:
     const base = list?.path ?? '';
     const target = name.startsWith('/') || name.startsWith('~') ? name : `${base.replace(/\/$/, '')}/${name}`;
     try {
-      const ok = await write(machine, 'mkdir', { path: target }, { device });
+      const ok = await write<{ path?: string }>(machine, 'mkdir', { path: target }, { device });
       if (current(active)) choose(ok?.path ?? target);
     } catch (e) {
       if (current(active)) oops((e as Error).message);

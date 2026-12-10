@@ -72,7 +72,7 @@ function MachineQuota({ m, named, t }: { m: Machine; named: boolean; t: Theme })
     const current = () => live && remote(id) === r;
     const load = () =>
       r
-        .request('quota', {})
+        .request<{ agents?: Reading[] }>('quota', {})
         .then(async (q) => {
           if (!current()) return;
           await store.set({ device, agents: q.agents ?? [] });
