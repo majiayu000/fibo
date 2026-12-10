@@ -11,6 +11,7 @@ impl Workbench {
     ) {
         self.nav.tab = Some(id.to_owned());
         if self.overview_active() {
+            self.leave_for_one();
             self.leave_overview(cx);
         }
         self.sync_panes(cx);

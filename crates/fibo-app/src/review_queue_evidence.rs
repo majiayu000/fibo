@@ -281,6 +281,7 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
         }
         if walk == "navigation" {
             for (entry, shot) in [
+                ("cmd-1", "navigation-existing-tab"),
                 ("cmd-t", "navigation-new-tab"),
                 ("palette-new", "navigation-palette-new"),
                 ("palette-task", "navigation-palette-task"),
@@ -291,6 +292,7 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
                 let current = before.split("current=").nth(1).unwrap().split(" here=").next().unwrap();
                 let (previous_tab, _, _) = handle.update(cx, |v, _, _| v.visual_review_destination()).unwrap();
                 let opened = match entry {
+                    "cmd-1" => key!("cmd-1"),
                     "cmd-t" => key!("cmd-t"),
                     "palette-new" => {
                         key!("cmd-p");
@@ -307,10 +309,10 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
                 };
                 shot!(shot);
                 let (tab, panes, task) = handle.update(cx, |v, _, _| v.visual_review_destination()).unwrap();
-                let destination = if entry == "palette-task" {
-                    task.as_deref() == Some("t2")
-                } else {
-                    tab != previous_tab && panes == 1
+                let destination = match entry {
+                    "palette-task" => task.as_deref() == Some("t2"),
+                    "cmd-1" => tab.is_some() && panes == 1,
+                    _ => tab != previous_tab && panes == 1,
                 };
                 check!(
                     format!("{entry} opens the destination instead of the review queue"),
