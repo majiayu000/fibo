@@ -68,6 +68,65 @@ impl RemoteCard {
     }
 }
 
+/// A disconnected machine's last status is stale; a settled card shows Done even
+/// when the host still reports a live status. Use the same words on the card and
+/// in its accessibility node.
+fn remote_badge(
+    online: bool,
+    column: Column,
+    status: Option<Status>,
+    host_word: Option<&str>,
+) -> Option<(&str, gpui::AnyElement)> {
+    let (word, badge) = match (online, column, status) {
+        (false, _, _) => {
+            let word = t!("断开");
+            (
+                word,
+                div()
+                    .text_size(px(T::META))
+                    .text_color(T::color(T::muted()))
+                    .child(word),
+            )
+        }
+        (_, Column::Done, _) => {
+            let word = Status::Closed.label();
+            (
+                word,
+                div()
+                    .text_size(px(T::META))
+                    .text_color(Status::Closed.colors().1)
+                    .child(format!("✓ {word}")),
+            )
+        }
+        (_, _, Some(g)) => {
+            let (dot, ink, _) = g.colors();
+            let word = host_word
+                .filter(|w| !w.trim().is_empty())
+                .unwrap_or_else(|| g.label());
+            (
+                word,
+                pill(word.to_owned(), dot.opacity(0.42), Some(dot), ink),
+            )
+        }
+        _ => return None,
+    };
+    Some((word, badge.into_any_element()))
+}
+
+fn remote_frame(
+    id: gpui::SharedString,
+    machine: &str,
+    title: &str,
+    word: Option<&str>,
+) -> gpui::Stateful<gpui::Div> {
+    let mut label = t!("{machine} 上的会话：{title}", machine, title);
+    if let Some(word) = word {
+        label.push_str(" · ");
+        label.push_str(word);
+    }
+    card_frame(id).aria_label(label)
+}
+
 /// A board id for machine `index`'s terminal: never equal to a session id of this one.
 pub(in crate::workbench) fn remote_id(index: usize, terminal: &str) -> String {
     format!("{PREFIX}{index}:{terminal}")
@@ -289,12 +348,9 @@ impl Workbench {
             .as_ref()
             .map(|(id, _)| id.clone());
         let link = T::color(T::link());
-        let mut frame = card_frame(gpui::SharedString::from(format!("card-{id}")))
-            .aria_label(gpui::SharedString::from(t!(
-                "{machine} 上的会话：{title}",
-                machine = r.machine,
-                title
-            )))
+        let (word, state) = remote_badge(r.online, r.column, status, word.as_deref()).unzip();
+        let frame = remote_frame(format!("card-{id}").into(), &r.machine, &title, word);
+        let mut frame = frame
             .when(!r.online, |d| d.opacity(T::BOARD_REFUSED_OPACITY))
             .on_click(cx.listener(move |this, _, window, cx| {
                 let Some(route) = route.upgrade() else { return };
@@ -328,28 +384,6 @@ impl Workbench {
         if let Some(dragged) = self.drag_remote_card(&r, title.clone(), cx) {
             frame = frame.on_drag(dragged, lift_card(cx.entity().downgrade()));
         }
-        let state = match (r.online, r.column, status) {
-            (false, _, _) => Some(
-                div()
-                    .text_size(px(T::META))
-                    .text_color(T::color(T::muted()))
-                    .child(t!("断开"))
-                    .into_any_element(),
-            ),
-            (_, Column::Done, _) => Some(
-                div()
-                    .text_size(px(T::META))
-                    .text_color(Status::Closed.colors().1)
-                    .child(format!("✓ {}", Status::Closed.label()))
-                    .into_any_element(),
-            ),
-            (_, _, Some(g)) => {
-                let (dot, ink, _) = g.colors();
-                let word = word.unwrap_or_else(|| g.label().into());
-                Some(pill(word, dot.opacity(0.42), Some(dot), ink).into_any_element())
-            }
-            _ => None,
-        };
         frame
             .child(
                 div()
@@ -456,6 +490,65 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_card_accessibility_announces_the_visible_status() {
+        use gpui::{
+            Element,
+            accesskit::{Node, Role},
+        };
+
+        let machine = "Build Mac";
+        let title = "Review the change";
+        let prefix = t!("{machine} 上的会话：{title}", machine, title);
+        let check = |online, column, status, word, expected: Option<&str>| {
+            let (word, _) = remote_badge(online, column, status, word).unzip();
+            let frame = remote_frame("card".into(), machine, title, word);
+            assert_eq!(frame.a11y_role(), Some(Role::Button));
+            let mut node = Node::new(Role::Button);
+            frame.write_a11y_info(&mut node);
+            let expected =
+                expected.map_or_else(|| prefix.clone(), |word| format!("{prefix} · {word}"));
+            assert_eq!(node.label(), Some(expected.as_str()));
+        };
+        let waiting = Some(Status::Waiting);
+        check(
+            false,
+            Column::Done,
+            waiting,
+            Some("stale"),
+            Some(t!("断开")),
+        );
+        check(
+            true,
+            Column::Done,
+            waiting,
+            Some("stale"),
+            Some(Status::Closed.label()),
+        );
+        check(
+            true,
+            Column::Needs,
+            waiting,
+            Some("Reply requested"),
+            Some("Reply requested"),
+        );
+        check(
+            true,
+            Column::Needs,
+            waiting,
+            None,
+            Some(Status::Waiting.label()),
+        );
+        check(
+            true,
+            Column::Needs,
+            waiting,
+            Some("  "),
+            Some(Status::Waiting.label()),
+        );
+        check(true, Column::Needs, None, Some("unrecognized"), None);
+    }
 
     fn card(column: Option<&str>) -> Card {
         serde_json::from_value(serde_json::json!({
