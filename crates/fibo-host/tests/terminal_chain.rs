@@ -218,6 +218,7 @@ fn key_to_screen(socket: &Path, terminal: &str, when: &str) {
             id: terminal.into(),
             takeover: true,
             watch: false,
+            clipboard: false,
         },
     )
     .unwrap();

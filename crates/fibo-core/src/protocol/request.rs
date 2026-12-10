@@ -182,6 +182,11 @@ pub enum Request {
         /// many writers come and go (`fibo remote`'s watch). Hosts before it ignore it.
         #[serde(default)]
         watch: bool,
+        /// A window on another machine: while it is the writer and working here, what
+        /// programs copy to this machine's clipboard is sent to it (CLIPBOARD frames).
+        /// Hosts before it ignore it; one without it never gets that frame.
+        #[serde(default)]
+        clipboard: bool,
     },
     Input {
         bytes: Vec<u8>,

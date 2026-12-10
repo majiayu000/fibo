@@ -104,6 +104,7 @@ impl Host {
                 id: id.into(),
                 takeover,
                 watch: false,
+                clipboard: false,
             },
         )
         .unwrap();
