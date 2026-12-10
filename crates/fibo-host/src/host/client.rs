@@ -11,6 +11,7 @@ mod modes;
 mod new_worktree;
 mod once;
 mod pictures;
+mod plugins;
 mod pr_status;
 mod recover_terminal;
 mod stop;
@@ -371,24 +372,15 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             ))
         }
         Request::ReloadPlugins => {
-            fibo_core::plugin::reload();
-            let home = fibo_platform::dirs::home().unwrap_or_default();
-            crate::agents::mirror::sync(&home);
-            let mut host = lock(shared)?;
-            // A CLI that arrived or left changes which directories are read. The subscription
-            // restarts from its checkpoint with the new roots, and walks the new one once.
-            let roots = crate::agents::roots_after_reload(&host.index.roots, &home);
-            if roots != host.index.roots {
-                host.index.roots = roots.clone();
-                host.new_roots = Some(roots);
-                if let Some(events) = &host.log_events {
-                    events.file(std::path::PathBuf::new());
-                }
-            }
-            host.recognition.plugins_revision += 1;
-            host.publish_status()?;
+            plugins::reload(shared)?;
             Ok(Reply::Ok)
         }
+        Request::Plugins => plugins::installed(),
+        Request::InstallPlugin {
+            id,
+            version,
+            confirmed,
+        } => plugins::install(shared, &id, &version, confirmed),
         Request::ClientLeft { at } => {
             let mut host = lock(shared)?;
             let mut next = host.workspace.clone();
