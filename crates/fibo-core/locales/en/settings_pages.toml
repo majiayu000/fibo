@@ -106,6 +106,8 @@
 "移除" = "Remove"
 "加一台电脑" = "Add a computer"
 "填 ssh 能免密登录的主机名；那台电脑上要装着 Fibo。侧栏里只看，不能打字" = "A host name ssh can log in to without a password, with Fibo installed. View-only in the sidebar; you can't type"
+"经中继配对的电脑" = "Computers paired through the relay"
+"在那台上运行 fibo remote pair --computer，再在这台上 join：只是这台能看那台。要那台也看这台，反过来再做一次。两台也能互相 ssh 时，把路线改成「自动」走更快的那条" = "Run fibo remote pair --computer on that one, then join here: only this one sees that one. For that one to see this one, do it the other way too. When the two can also ssh to each other, set the route to Auto to take the faster way"
 "添加" = "Add"
 "{host} 已经加过了" = "{host} is already added"
 "没存上：{e}" = "Couldn't save: {e}"
