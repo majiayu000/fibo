@@ -247,6 +247,26 @@ impl Workbench {
     }
 }
 
+#[cfg(feature = "visual-test")]
+impl Workbench {
+    /// A click on another machine's 未关联的终端 row for `terminal`, as the row's own click
+    /// goes; false when the column does not list such a row.
+    pub fn visual_click_remote_unlinked(
+        &mut self,
+        terminal: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(index) = (0..self.machines.len())
+            .find(|i| (self.remote_unlinked(*i, None, cx).iter()).any(|r| r.terminal == terminal))
+        else {
+            return false;
+        };
+        self.click_there(index, terminal, false, window, cx);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,36 @@
+//! MOORING_UNLINKED_CLICK_EVIDENCE: a click on another machine's 未关联的终端 row opens
+//! that terminal. Such a row has no conversation, and its click once did nothing.
+use super::*;
+
+pub(super) async fn opens(handle: WindowHandle<workbench::Workbench>, cx: &mut gpui::AsyncApp) {
+    let executor = cx.background_executor().clone();
+    // The fixture's other machine reports one terminal, `loose`, that no conversation has.
+    let mut clicked = false;
+    for _ in 0..120 {
+        clicked = handle
+            .update(cx, |v, window, cx| {
+                v.visual_click_remote_unlinked("loose", window, cx)
+            })
+            .unwrap();
+        if clicked {
+            break;
+        }
+        executor.timer(Duration::from_millis(250)).await;
+    }
+    assert!(clicked, "the other machine's 未关联的终端 row never showed");
+    executor.timer(Duration::from_millis(400)).await;
+    // Peek on: it floats up. Peek off: that machine's workbench is drawn here, on it.
+    let (peek, hosted) = handle
+        .update(cx, |v, _, cx| {
+            let hosted = v.visual_hosted().and_then(|h| h.read(cx).visual_focused());
+            (v.visual_peek_state(), hosted)
+        })
+        .unwrap();
+    let opened = peek.as_ref().is_some_and(|(t, _, _)| t.ends_with(":loose"))
+        || hosted.as_deref() == Some("loose");
+    assert!(
+        opened,
+        "the click opened nothing: peek {peek:?}, hosted {hosted:?}"
+    );
+    eprintln!("unlinked click PASS: peek {peek:?}, hosted {hosted:?}");
+}
