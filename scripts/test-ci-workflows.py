@@ -69,6 +69,40 @@ class WorkflowPrograms(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(seen.read_text().strip(), expected)
 
+    def test_linux_host_job_cannot_retry_away_an_aborted_test_binary(self):
+        workflow = (ROOT / ".github/workflows/platform-linux.yml").read_text()
+        step = workflow.split("- name: Cargo test\n        run: |\n", 1)[1]
+        program = textwrap.dedent(step.split("\n      - ", 1)[0])
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            shutil.copyfile(ROOT / "ci-test.sh", root / "ci-test.sh")
+            cargo = root / "cargo"
+            cargo.write_text("""#!/bin/sh
+case "$*" in
+  *--exact*) exit 0 ;;
+  *'-p fibo-host'*) cat <<'LOG'
+     Running tests/managed_session.rs (managed_session)
+test launches_terminal ... FAILED
+     Running tests/other.rs (other)
+error: test failed, to rerun pass `--test other`
+Caused by:
+  process didn't exit successfully: other (signal: 6, SIGABRT: process abort signal)
+error: 2 targets failed:
+    `--test managed_session`
+    `--test other`
+LOG
+    exit 101 ;;
+esac
+""")
+            cargo.chmod(0o755)
+            result = subprocess.run(
+                ["sh", "-e", "-c", program], cwd=root,
+                env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}"},
+                capture_output=True, text=True,
+            )
+            self.assertIn("SIGABRT", result.stdout)
+            self.assertEqual(result.returncode, 101, result.stdout)
+
     def test_signer_matches_rfc8032_and_rejects_an_untrusted_key(self):
         # RFC 8032 section 7.1, TEST 2. Public test data, never a publisher key.
         seed = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"

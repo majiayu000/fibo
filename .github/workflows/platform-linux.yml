@@ -55,7 +55,6 @@ jobs:
             Cargo.lock
             rust-toolchain.toml
             bootstrap.sh
-            ci-test.sh
             .github/workflows/platform-linux.yml
             !crates/fibo-platform/src/**/windows.rs
             !crates/fibo-platform/src/**/macos.rs
@@ -113,15 +112,8 @@ jobs:
       - name: Cargo test
         run: |
           cargo test -p fibo-platform -p fibo-core -p fibo-remote -p fibo-relay -p fibo-plugin-host --no-fail-fast
-          sh ci-test.sh -p fibo-host --tests
-
-      - name: Upload managed_session retries
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: ci-test-retries-linux
-          path: target/ci-test-retries.txt
-          if-no-files-found: ignore
+          # Keep Cargo's exit status when a test binary dies before printing a test result.
+          cargo test -p fibo-host --tests --no-fail-fast
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
