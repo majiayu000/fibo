@@ -112,7 +112,7 @@ fn build(state: &State) -> Sidebar {
     let en = state.lang == "en";
     let open: Vec<&Session> = state.sessions.iter().filter(|s| !s.closed).collect();
     let mut need: Vec<&Session> = open.iter().copied().filter(|s| s.needs_you).collect();
-    need.sort_by(|a, b| b.updated.cmp(&a.updated));
+    need.sort_by_key(|a| std::cmp::Reverse(a.updated));
     let running: Vec<&Session> = open
         .iter()
         .copied()
@@ -241,7 +241,11 @@ thread_local! {
 fn render_bytes(input: &[u8]) -> Vec<u8> {
     match serde_json::from_slice::<State>(input) {
         Ok(state) => serde_json::to_vec(&build(&state)).unwrap_or_default(),
-        Err(e) => format!("{{\"error\":{:?}}}", e.to_string()).into_bytes(),
+        Err(e) => {
+            let msg = serde_json::to_string(&e.to_string())
+                .unwrap_or_else(|_| "\"invalid input\"".to_owned());
+            format!("{{\"error\":{msg}}}").into_bytes()
+        }
     }
 }
 
@@ -278,14 +282,18 @@ pub extern "C" fn alloc(len: usize) -> *mut u8 {
     ptr
 }
 
+/// # Safety
+/// `ptr` and `cap` must come from a previous `alloc(cap)` call and not have been freed already.
 #[unsafe(no_mangle)]
-pub extern "C" fn dealloc(ptr: *mut u8, cap: usize) {
+pub unsafe extern "C" fn dealloc(ptr: *mut u8, cap: usize) {
     // SAFETY: the host only frees buffers this module handed out with this capacity.
     unsafe { drop(Vec::from_raw_parts(ptr, 0, cap)) }
 }
 
+/// # Safety
+/// `ptr` must point to `len` readable bytes previously allocated with `alloc`.
 #[unsafe(no_mangle)]
-pub extern "C" fn render(ptr: *const u8, len: usize) -> *const u8 {
+pub unsafe extern "C" fn render(ptr: *const u8, len: usize) -> *const u8 {
     // SAFETY: the host wrote `len` bytes at `ptr`, which it obtained from `alloc`.
     let input = unsafe { std::slice::from_raw_parts(ptr, len) };
     let out = render_bytes(input);
@@ -298,7 +306,10 @@ pub extern "C" fn render(ptr: *const u8, len: usize) -> *const u8 {
     p
 }
 
-/// A deliberately broken entry point for the failure-isolation check: never returns.
+/// A deliberately broken entry point for manual runaway-interruption benchmarks
+/// (`cargo run --release -p fibo-plugin-host --example bench`). Kept behind `bench-spin` so the
+/// shipped module does not expose an infinite-loop export; unit tests use inline WAT instead.
+#[cfg(feature = "bench-spin")]
 #[unsafe(no_mangle)]
 pub extern "C" fn spin() -> u32 {
     let mut i: u32 = 0;
@@ -308,5 +319,19 @@ pub extern "C" fn spin() -> u32 {
             i = 0;
         }
         std::hint::black_box(i);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_input_returns_valid_json_error_even_with_quotes() {
+        // An unescaped single quote triggers Rust Debug escaping (`\'`), which is invalid JSON.
+        let out = render_bytes(b"{\"sessions\": \"'bad\"}");
+        let parsed: serde_json::Value =
+            serde_json::from_slice(&out).expect("error reply must be valid JSON");
+        assert!(parsed["error"].as_str().is_some_and(|s| !s.is_empty()));
     }
 }

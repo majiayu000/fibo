@@ -35,4 +35,4 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
-regex = "1"
+regex.workspace = true

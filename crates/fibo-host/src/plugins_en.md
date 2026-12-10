@@ -57,7 +57,7 @@ fibo plugins run git-tools <declaration id>   # hooks, decorations, quota comman
 - `files` (optional): other files the plugin ships, such as scripts its commands run, relative to the plugin directory. Files not listed here are left behind when installing from the plugin directory.
 - `touches` (optional): files of other programs that `setup` changes, e.g. `["~/.claude/settings.json"]`. `network` (optional): whether its commands go online. Both are shown to the user before installing. Fibo doesn't enforce them, so be truthful.
 - When installing a plugin that runs commands, the command line lists these first and asks y/N in an interactive terminal; non-interactive callers (agents, scripts) must pass `--yes`.
-- `mooring` (optional): the plugin level it needs. The key keeps its old name; a `"fibo"` key is not recognized and is skipped with a warning. The current level is 9: `setup`, `quota`, `files` and `options` came in level 2; `themes`, an action's `agent` and an option's `secret` in level 3; `screen_rules` and `interrupt` in `agent.json` in level 4; its `answers` in level 5. Without it, the level is worked out from the kinds and fields `plugin.json` uses; if you use a field of a kind's file added after level 2 (such as an action's `agent`), write the level yourself. A Fibo whose level is too low refuses the plugin and asks for an update.
+- `mooring` (optional): the plugin level it needs. The key keeps its old name; a `"fibo"` key is not recognized and is skipped with a warning. The current level is 9: `setup`, `quota`, `files` and `options` came in level 2; `themes`, an action's `agent` and an option's `secret` in level 3; `screen_rules` and `interrupt` in `agent.json` in level 4; its `answers` in level 5; transcript parent links and source metadata headers in level 6; `input_hint` in level 7; a quota window's `name` and `timeout_ms` in level 8; and a quota source's `error` in level 9. Without it, the level is worked out from the kinds and fields `plugin.json` uses; if you use a field of a kind's file added after level 2 (such as an action's `agent`), write the level yourself. A Fibo whose level is too low refuses the plugin and asks for an update.
 - Kinds and fields in `plugin.json` that only newer versions know are skipped by older ones, with a warning on the settings page; everything else loads. The plugin only fails to load when none of its kinds are known. An unknown event in a hook's `on` likewise skips just that event.
 - `provides` lists at least one of: `actions` `sidebar` `decorations` `hooks` `rules` `effects` `setup` `quota` `themes` `agent`. Each kind listed must have its file; a file whose kind isn't listed is not loaded.
 - Every kind file also starts with `"api": 1` (except `agent.json`, see the end). An unknown field in a kind file makes that file not take effect, so a misspelled field name shows up right away.
@@ -119,7 +119,7 @@ Hooks, decorations, quota `command`s and `setup`/`teardown` all get these (actio
 {
   "api": 1,
   "presets": [
-    {"id": "focus", "name": "Focus", "group": "status", "fold": ["running", "done", "stopped", "fresh", "stale"], "detail": "always", "limit": 8}
+    {"id": "focus", "name": "Focus", "group": "status", "fold": ["running", "stopped", "fresh", "stale"], "detail": "always", "limit": 8}
   ]
 }
 ```

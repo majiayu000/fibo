@@ -57,7 +57,7 @@ fibo plugins run git-tools <声明 id>   # hook、装饰、额度命令：用和
 - `files` 可选：插件还要带上的其他文件（命令要跑的脚本），相对插件目录写。不写进来的文件从插件目录安装时不会被带上。
 - `touches` 可选：setup 会改的别的程序的文件，如 `["~/.claude/settings.json"]`；`network` 可选：命令会不会联网。安装确认里照写给用户看，Fibo 不拦截，所以要如实写。
 - 命令行安装会跑命令的插件时先列出这些，交互终端里问 y/N，非交互（Agent、脚本）要加 `--yes`。
-- `mooring` 可选（键保留旧名，写成 `"fibo"` 不认）：插件需要的插件级别（现在是 9：`setup`、`quota`、`files`、`options` 是 2 级加的，`themes` 和动作的 `agent`、设置项的 `secret` 是 3 级加的，`agent.json` 的 `screen_rules` 和 `interrupt` 是 4 级加的，它的 `answers` 是 5 级加的）。不写时按 `plugin.json` 里用到的类型和字段自动算；用了 2 级以后加的类型文件字段（比如动作的 `agent`）要自己写上。级别不够的 Fibo 会拒绝它并提示更新。
+- `mooring` 可选（键保留旧名，写成 `"fibo"` 不认）：插件需要的插件级别（现在是 9：`setup`、`quota`、`files`、`options` 是 2 级加的，`themes` 和动作的 `agent`、设置项的 `secret` 是 3 级加的，`agent.json` 的 `screen_rules` 和 `interrupt` 是 4 级加的，它的 `answers` 是 5 级加的，会话记录的父子关联和来源元信息头是 6 级加的，`input_hint` 是 7 级加的，`quota.json` 窗口的 `name` 和 `timeout_ms` 是 8 级加的，来源的 `error` 是 9 级加的）。不写时按 `plugin.json` 里用到的类型和字段自动算；用了 2 级以后加的类型文件字段（比如动作的 `agent`）要自己写上。级别不够的 Fibo 会拒绝它并提示更新。
 - `plugin.json` 里新版本才有的类型和字段，旧版本会跳过并在设置页写一条警告，其余照常加载；只有一类都不认识时才整个不加载。hooks 的 `on` 里不认识的事件也只跳过这个事件。
 - `provides` 至少一种：`actions` `sidebar` `decorations` `hooks` `rules` `effects` `setup` `quota` `themes` `agent`。写了哪种就必须有那种的文件；有文件没写进 `provides` 的不会加载。
 - 每个类型文件里也都写 `"api": 1`（`agent.json` 除外，见最后）。类型文件里不认识的字段会让这一份文件不生效，这样写错字段名能马上看到。
@@ -103,7 +103,7 @@ hooks、decorations、quota 的 command、setup/teardown 都会带上（actions 
   "api": 1,
   "actions": [
     {"id": "git-diff", "title": "看这里的改动", "command": "git -C {cwd} diff --stat && git -C {cwd} diff", "run": "split"},
-    {"id": "resume-tab", "title": "在新标签里接着这个 Claude 会话", "command": "claude --resume {session_id}", "run": "tab", "when": "agent"}
+    {"id": "resume-tab", "title": "在新标签里接着这个 Claude 会话", "command": "claude --resume {session_id}", "run": "tab", "when": "agent", "agent": "claude"}
   ]
 }
 ```
@@ -119,12 +119,12 @@ hooks、decorations、quota 的 command、setup/teardown 都会带上（actions 
 {
   "api": 1,
   "presets": [
-    {"id": "focus", "name": "专注", "group": "status", "fold": ["running", "done", "stopped", "fresh", "stale"], "detail": "always", "limit": 8}
+    {"id": "focus", "name": "专注", "group": "status", "fold": ["running", "stopped", "fresh", "stale"], "detail": "always", "limit": 8}
   ]
 }
 ```
 
-- `group`：`flat`（当前空间一列，需要你的在前）、`status`（所有空间，按状态分段）、`directory`（所有空间，需要你的置顶，其余按目录分）。`status` 和 `directory` 顶上有空间标签，点一个只看这个空间；`wasm` 只拿到当前空间的会话。
+- `group`：`flat`（当前空间一列，需要你的在前）、`status`（所有空间，按状态分段）、`directory`（所有空间，需要你的置顶，其余按目录分）、`recent`（需要你的置顶，其余按最新在前）。`status` 和 `directory` 顶上有空间标签，点一个只看这个空间；`wasm` 只拿到当前空间的会话。
 - `fold`：哪些段收成一行，点开才展开。可选 `running` `stopped` `fresh` `stale`；`attention`（要你处理，等你验收也算在里面）不能收。旧插件写的 `done` 仍能读，但已经没有这一段了。
 - `detail`：会话行什么时候显示第二行：`never`（默认）、`attention`（需要你的和选中的）、`always`。
 - `limit`：左栏最多列几行，剩下的进鸟瞰，默认 12。
@@ -247,7 +247,7 @@ hooks、decorations、quota 的 command、setup/teardown 都会带上（actions 
 
 这类最复杂：声明 CLI 的可执行文件、启动和恢复命令，以及怎么从它的会话记录（JSONL 或 SQLite）里读出回合状态。用户要接一个新 CLI 时才写。先找一个现成的例子照着改（Fibo 源码里的 `plugins/opencode/agent.json`），写完同样用 `fibo plugins` 检查。
 
-`agent.json` 写 `"api": 2` 时还能声明三样。用了它们要在 `plugin.json` 写对应的 `"mooring"`，并把上一个版本放进 `versions/`，旧 App 才会自动装那一版，而不是装上后不生效：
+`agent.json` 写 `"api": 2` 时还能声明四样。用了它们要在 `plugin.json` 写对应的 `"mooring"`，并把上一个版本放进 `versions/`，旧 App 才会自动装那一版，而不是装上后不生效：
 
 - `screen_rules`：怎么从屏幕认出它在等你，格式和 `<配置>/screen-rules/<id>.json` 一样。提示没有编号时写 `"menu": {"side": "none"}`，`anchor` 认那一排按钮，`"ask": "above_anchor"` 取它上面一行当问题。不写就按 Claude Code 的样子读。规则写错时退回默认规则，并记进后台日志。
 - `interrupt`：`{"key": "esc", "presses": 2}`，中断一轮按什么、按几次，`key` 是 `esc` 或 `ctrl-c`。不写就发 Ctrl-C；有的 CLI 收到 Ctrl-C 会直接退出，要先试。

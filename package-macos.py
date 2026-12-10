@@ -99,8 +99,13 @@ for language, words in (('en', privacy_en), ('zh-Hans', privacy_zh)):
         f'{json.dumps(key)} = {json.dumps(value, ensure_ascii=False)};\n'
         for key, value in words.items()), encoding='utf-8')
 # The version users and the updater compare: the app crate's, so a release bumps it in one place.
-# CFBundleVersion must only grow; the commit count does.
+# CFBundleVersion must only grow; the commit count does. A shallow clone would undercount it.
 version = tomllib.loads((root / 'crates/fibo-app/Cargo.toml').read_text())['package']['version']
+if subprocess.check_output(['git', 'rev-parse', '--is-shallow-repository'], cwd=root, text=True).strip() == 'true':
+    raise SystemExit(
+        'Refusing to package from a shallow git clone: `git rev-list --count HEAD` would produce a wrong '
+        'CFBundleVersion. Run `git fetch --unshallow` first.'
+    )
 build = subprocess.check_output(['git', 'rev-list', '--count', 'HEAD'], cwd=root, text=True).strip()
 (stage / 'Contents/Info.plist').write_bytes(plistlib.dumps({
     'CFBundleName': 'Fibo', 'CFBundleDisplayName': 'Fibo',

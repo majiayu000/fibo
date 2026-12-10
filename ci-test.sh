@@ -1,6 +1,6 @@
 #!/bin/sh
-# CI test step: the whole workspace once; then each failed case of managed_session, and only
-# those, once more on its own.
+# CI test step: the whole workspace (or the cargo test args passed to this script) once;
+# then each failed case of managed_session, and only those, once more on its own.
 #
 # managed_session drives real terminals, agents and the host against wall-clock limits. On a
 # shared 3-core runner one random case in it fails per run (a different one each time), the
@@ -11,6 +11,9 @@
 set -u
 # Fixtures assert Chinese messages; product startup follows the OS language.
 export MOORING_LANG=zh
+if [ "$#" -eq 0 ]; then
+	set -- --workspace
+fi
 # One random case per run is the expected noise; two in one run can still be bad luck. More
 # than that is the suite getting worse, not one unlucky case, so it fails without a retry.
 max_retries=2
@@ -21,7 +24,7 @@ log=$(mktemp)
 trap 'rm -f "$log" "$log.status"' EXIT
 # A pipeline's status is tee's; keep cargo's own.
 {
-	cargo test --workspace --no-fail-fast 2>&1
+	cargo test "$@" --no-fail-fast 2>&1
 	echo $? >"$log.status"
 } | tee "$log"
 if [ "$(cat "$log.status")" = 0 ]; then

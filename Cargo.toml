@@ -8,6 +8,13 @@ exclude = [".deps/zed", ".deps/libghostty-rs", "plugins"]
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 libc = "0.2"
+base64 = "0.22"
+sha2 = "0.10"
+regex = "1"
+uuid = { version = "1", features = ["v4"] }
+rustc-hash = "2"
+getrandom = "0.3"
+qrcode = { version = "0.14", default-features = false }
 libghostty-vt = { path = ".deps/libghostty-rs/crates/libghostty-vt" }
 
 [profile.dev]
@@ -15,3 +22,4 @@ debug = 0
 
 [profile.release]
 strip = "symbols"
+lto = "thin"

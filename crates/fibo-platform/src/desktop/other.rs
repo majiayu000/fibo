@@ -132,14 +132,16 @@ pub fn preferred_languages() -> Vec<String> {
     {
         // The primary language of the display language; Chinese is 0x04.
         let id = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
-        return vec![if id & 0x3ff == 0x04 { "zh" } else { "en" }.to_string()];
+        vec![if id & 0x3ff == 0x04 { "zh" } else { "en" }.to_string()]
     }
-    #[allow(unreachable_code)]
-    ["LC_ALL", "LC_MESSAGES", "LANG"]
-        .iter()
-        .filter_map(|k| std::env::var(k).ok())
-        .find(|v| !v.is_empty() && v != "C" && v != "POSIX")
-        .map(|v| v.replace('_', "-"))
-        .into_iter()
-        .collect()
+    #[cfg(not(windows))]
+    {
+        ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .iter()
+            .filter_map(|k| std::env::var(k).ok())
+            .find(|v| !v.is_empty() && v != "C" && v != "POSIX")
+            .map(|v| v.replace('_', "-"))
+            .into_iter()
+            .collect()
+    }
 }
