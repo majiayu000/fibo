@@ -182,6 +182,10 @@ pub enum Reply {
     WorkspaceDelta(Box<crate::workspace_delta::Delta>),
     Cwd(String),
     NotificationClaimed(bool),
+    ApprovalNotification {
+        token: String,
+        subject: String,
+    },
     Recognition(RecognitionStatus),
     /// [`Request::Quotas`].
     Quotas(Vec<(crate::agent::Agent, crate::quota::Quota)>),

@@ -356,20 +356,32 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Workspace(host.snapshot()))
         }
         request @ Request::Hook { .. } => hook::dispatch(shared, request),
-        Request::ClaimNotification { session, key } => {
-            let host = lock(shared)?;
-            if !host.workspace.settings.notifications
-                || !host
-                    .workspace
-                    .agent_sessions
-                    .iter()
-                    .any(|s| s.id == session)
+        Request::ClaimNotification {
+            session,
+            key,
+            approval,
+        } => {
             {
-                return Ok(Reply::NotificationClaimed(false));
+                let host = lock(shared)?;
+                if !host.workspace.settings.notifications
+                    || !host
+                        .workspace
+                        .agent_sessions
+                        .iter()
+                        .any(|s| s.id == session)
+                    || !host.store.claim_notification(&session, &key)?
+                {
+                    return Ok(Reply::NotificationClaimed(false));
+                }
             }
-            Ok(Reply::NotificationClaimed(
-                host.store.claim_notification(&session, &key)?,
-            ))
+            let action = approval
+                .then(|| super::http_ask::notification(shared, &session))
+                .flatten();
+            Ok(action.unwrap_or(Reply::NotificationClaimed(true)))
+        }
+        Request::AllowNotification { token } => {
+            super::http_ask::allow_notification(shared, &token)?;
+            Ok(Reply::Ok)
         }
         Request::ReloadPlugins => {
             plugins::reload(shared)?;

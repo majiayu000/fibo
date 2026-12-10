@@ -342,6 +342,7 @@
 "这个终端里没有 Agent 对话" = "There is no agent conversation in this terminal"
 "Agent 现在是「{label}」，没有要中断的" = "The agent is {label}; there is nothing to interrupt"
 "画面上的菜单光标不在「Cancel task」上，没有替你选，请打开终端处理" = "The menu cursor is not on Cancel task. Nothing was selected; open the terminal to answer."
+"读取文件：{path}" = "Read file: {path}"
 "画面上已经没有这个审批了，可能已经答过" = "This approval is no longer on screen; it may already have been answered"
 "这个审批没有「不再询问」这一项" = "This approval has no Don't ask again option"
 "光标不在第一个选项上，请打开画面回答" = "The cursor is not on the first option; open the screen to answer"

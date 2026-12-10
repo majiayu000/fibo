@@ -25,11 +25,15 @@ impl Global for Status {}
 const MENUBAR_FAILED: &str = tk!("菜单栏连接失败：");
 /// The route the panel's 查看诊断 sends; session ids never take this form.
 pub const DIAGNOSTICS: &str = "diagnostics:";
+pub enum NativeEvent {
+    Route(String),
+    AllowNotification(String),
+}
 /// The terminal in the focused pane of the active window, if any.
 #[derive(Default)]
 pub struct Watching(pub Option<String>);
 impl Global for Watching {}
-static EVENTS: OnceLock<UnboundedSender<String>> = OnceLock::new();
+static EVENTS: OnceLock<UnboundedSender<NativeEvent>> = OnceLock::new();
 /// The menu bar, notifications and Dock. macOS has them through AppKit; elsewhere they do not
 /// exist yet, and the window does not depend on them.
 #[cfg_attr(target_os = "macos", path = "desktop_macos.rs")]
@@ -38,7 +42,13 @@ mod native;
 #[cfg(feature = "visual-test")]
 pub use native::snapshot;
 pub use native::{mark_menus, request_attention, route_applied, set_dock_icon, show};
-extern "C" fn event(value: *const c_char) {
+extern "C" fn route(value: *const c_char) {
+    event(value, NativeEvent::Route);
+}
+extern "C" fn approval(value: *const c_char) {
+    event(value, NativeEvent::AllowNotification);
+}
+fn event(value: *const c_char, convert: fn(String) -> NativeEvent) {
     if value.is_null() {
         return;
     }
@@ -47,7 +57,7 @@ extern "C" fn event(value: *const c_char) {
         .to_string_lossy()
         .into_owned();
     if let Some(tx) = EVENTS.get() {
-        let _ = tx.unbounded_send(value);
+        let _ = tx.unbounded_send(convert(value));
     }
 }
 /// A session's news for a banner: its dedupe key, the state, and its content for `body`.
@@ -352,7 +362,8 @@ fn panel(w: &Workspace, link: &Link) -> String {
         },
         // The panel's own words, in the window's language.
         "words": {
-            "open": t!("打开工作台"), "open_approval": t!("打开"), "copy_error": t!("复制错误"),
+            "open": t!("打开工作台"), "open_approval": t!("打开"),
+            "allow_approval": t!("允许一次"), "copy_error": t!("复制错误"),
             "diagnostics": t!("查看诊断"), "reconnecting": t!("正在重连"),
             "offline": t!("连不上后台，正在重连："), "more": t!("还有 %ld 项"),
             "offline_tip": t!("Fibo · 连不上后台"),
@@ -390,12 +401,12 @@ fn wanted(status: u64, have: u64, ready: bool, unsure: bool) -> Option<Option<u6
         (false, false) => Some(Some(status)),
     }
 }
-pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiver<String> {
+pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiver<NativeEvent> {
     let (tx, events) = unbounded();
     let _ = EVENTS.set(tx);
     cx.set_global(Status::default());
     // All AppKit entry points run on the GPUI/main thread.
-    native::install(event);
+    native::install(route, approval);
     native::update(&panel(&initial, &Link::fresh(RecognitionPhase::Starting)));
     let (status_tx, mut status_rx) = unbounded();
     let connection = RecognitionConnection::new(socket, status_tx);
@@ -510,6 +521,7 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
                         urgent,
                         approval,
                     } = banner;
+                    let request_action = native::APPROVAL_ACTION && approval;
                     let socket_claim = socket.clone();
                     let claim_session = session.clone();
                     match cx
@@ -519,6 +531,7 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
                                 &Request::ClaimNotification {
                                     session: claim_session,
                                     key,
+                                    approval: request_action,
                                 },
                             )
                         })
@@ -534,10 +547,23 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
                                         &body,
                                         settings.sound && urgent,
                                         approval,
+                                        None,
                                     );
                                 } else {
                                     native::play_sound();
                                 }
+                            });
+                        }
+                        Ok(Reply::ApprovalNotification { token, subject }) if request_action => {
+                            cx.update(|_| {
+                                native::notify(
+                                    &session,
+                                    &title,
+                                    &subject,
+                                    after.settings.sound && urgent,
+                                    true,
+                                    Some(&token),
+                                );
                             });
                         }
                         Err(e) => {

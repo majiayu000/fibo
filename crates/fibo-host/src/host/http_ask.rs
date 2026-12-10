@@ -6,6 +6,9 @@ use crate::cli_http::{self, Asked};
 use fibo_core::agent_answers::Answers;
 use fibo_core::content::Content;
 
+mod notification;
+pub(super) use notification::{allow_notification, notification};
+
 /// A process found just after a restart may not be tied to its session yet.
 const PID_TRIES: u32 = 5;
 
@@ -14,6 +17,22 @@ pub(super) struct ScopedAsk {
     target: ControlTarget,
     sessions: Vec<String>,
     ask: Asked,
+    notification: Option<notification::Action>,
+}
+
+impl ScopedAsk {
+    fn new(target: ControlTarget, sessions: Vec<String>, ask: Asked) -> Self {
+        Self {
+            target,
+            sessions,
+            ask,
+            notification: None,
+        }
+    }
+
+    fn same_request(&self, other: &Self) -> bool {
+        self.target == other.target && self.sessions == other.sessions && self.ask == other.ask
+    }
 }
 
 impl Host {
@@ -135,12 +154,17 @@ impl Host {
                 }
                 let changed = match asked {
                     Some(ask) => {
-                        let entry = ScopedAsk {
-                            target,
-                            sessions,
-                            ask,
-                        };
-                        host.http_asks.insert(id.clone(), entry.clone()).as_ref() != Some(&entry)
+                        let entry = ScopedAsk::new(target, sessions, ask);
+                        if host
+                            .http_asks
+                            .get(&id)
+                            .is_some_and(|current| current.same_request(&entry))
+                        {
+                            false
+                        } else {
+                            host.http_asks.insert(id.clone(), entry);
+                            true
+                        }
                     }
                     None => host.http_asks.remove(&id).is_some(),
                 };
@@ -274,8 +298,10 @@ mod tests {
                             .clone(),
                         question: question.into(),
                         kind: "fixture".into(),
+                        notice_path: None,
                         always: String::new(),
                     },
+                    notification: None,
                 },
             );
         };
