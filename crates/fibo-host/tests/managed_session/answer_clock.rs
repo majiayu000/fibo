@@ -37,6 +37,7 @@ fn an_answer_typed_in_the_terminal_ends_the_wait_for_the_turn_clock() {
         event: Some(event.into()),
         facts: Default::default(),
         terminal: Some("clock".into()),
+        token: None,
         cwd: "/tmp".into(),
     };
     let card = || {

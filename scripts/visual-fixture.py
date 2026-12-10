@@ -22,6 +22,7 @@ MOORING_FIXTURE_QUOTA_PIN at prepare pins the given Agent key for StatusQuota.
 MOORING_FIXTURE_CONTEXT=1 at prepare states how full each session's context window is.
 MOORING_LANG=en (or zh) at capture renders the window in that language; Settings-<Page> pages
 (Settings-General, Settings-Look, …) open the settings window.
+MOORING_SETTINGS_QUERY at capture types into the settings search, for a card below the fold.
 MOORING_FIXTURE_EMPTY=1 at prepare makes one space with no sessions, for Main or EmptyTab.
 MOORING_FIXTURE_EXITED_TERMINAL=1 at prepare keeps an exited shell's tab across a host
 handoff, for Main.
@@ -371,6 +372,7 @@ else:
         if os.environ.get('MOORING_FIXTURE_CHILD_ADAPTERS'): env['MOORING_FIXTURE_CHILD_ADAPTERS'] = os.environ['MOORING_FIXTURE_CHILD_ADAPTERS']
         # The Search page types this instead of its default query (反馈).
         if os.environ.get('MOORING_SEARCH_QUERY'): env['MOORING_SEARCH_QUERY'] = os.environ['MOORING_SEARCH_QUERY']
+        if os.environ.get('MOORING_SETTINGS_QUERY'): env['MOORING_SETTINGS_QUERY'] = os.environ['MOORING_SETTINGS_QUERY']
         result = subprocess.run([str(BIN / 'fibo-app'), '--runtime', str(root / 'runtime'), '--visual-evidence', str(directory)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
         (directory / 'native-render.log').write_bytes(result.stdout); assert result.returncode == 0, result.stdout.decode()[-4000:]
         print('native captures', sorted(p.name for p in directory.glob('*-native.png')))

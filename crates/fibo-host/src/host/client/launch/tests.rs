@@ -64,13 +64,14 @@ fn launch(root: &Path, tab: bool) -> Request {
 fn a_failed_spawn_records_only_a_standalone_start_and_replays_its_error() {
     for tab in [true, false] {
         let (host, root) = fixture();
-        let error = dispatch_with(&host, launch(&root, tab), |_, _, _, _, _, _| {
+        let error = dispatch_with(&host, launch(&root, tab), |_, _, _, _, _, _, _| {
             Err(io::Error::other("fixture: spawn refused"))
         })
         .unwrap_err();
         assert_eq!(error.to_string(), "fixture: spawn refused");
         let guard = lock(&host).unwrap();
         assert!(guard.terminals.is_empty());
+        assert!(guard.terminal_tokens.is_empty());
         assert!(guard.workspace.tabs.is_empty());
         if tab {
             assert!(guard.workspace.terminals.is_empty());
@@ -82,7 +83,7 @@ fn a_failed_spawn_records_only_a_standalone_start_and_replays_its_error() {
         drop(guard);
         if !tab {
             assert_eq!(
-                dispatch_with(&host, launch(&root, tab), |_, _, _, _, _, _| panic!(
+                dispatch_with(&host, launch(&root, tab), |_, _, _, _, _, _, _| panic!(
                     "spawned twice"
                 ))
                 .unwrap_err()
@@ -104,17 +105,21 @@ fn a_blocked_spawn_allows_reads_and_edits_without_replaying_the_child() {
         let request = launch(&root, true);
         let h = &host;
         let first = scope.spawn(move || {
-            dispatch_with(h, request, move |argv, cwd, cols, rows, id, colors| {
-                entered.send(()).unwrap();
-                released
-                    .recv_timeout(Duration::from_secs(10))
-                    .map_err(io::Error::other)?;
-                pty::spawn(argv, cwd, cols, rows, id, colors)
-            })
+            dispatch_with(
+                h,
+                request,
+                move |argv, cwd, cols, rows, id, colors, token| {
+                    entered.send(()).unwrap();
+                    released
+                        .recv_timeout(Duration::from_secs(10))
+                        .map_err(io::Error::other)?;
+                    pty::spawn_with_token(argv, cwd, cols, rows, id, colors, token)
+                },
+            )
         });
         entering.recv_timeout(Duration::from_secs(10)).unwrap();
         let replay = scope.spawn(|| {
-            dispatch_with(&host, launch(&root, true), |_, _, _, _, _, _| {
+            dispatch_with(&host, launch(&root, true), |_, _, _, _, _, _, _| {
                 panic!("spawned twice")
             })
         });
@@ -133,6 +138,7 @@ fn a_blocked_spawn_allows_reads_and_edits_without_replaying_the_child() {
         replay.join().unwrap().unwrap();
         let guard = lock(&host).unwrap();
         assert_eq!(guard.workspace.terminals.len(), 1);
+        assert!(guard.terminal_tokens.contains_key("one"));
         assert_eq!(guard.workspace.tabs.len(), 1);
         assert!(guard.workspace.spaces.iter().any(|s| s.id == "unrelated"));
     });
@@ -170,20 +176,21 @@ fn a_rejected_final_commit_reaps_the_started_child() {
         let error = dispatch_with(
             &host,
             launch(&root, placed),
-            |_, cwd, cols, rows, id, colors| {
+            |_, cwd, cols, rows, id, colors, token| {
                 // Injection at the spawn boundary: the next write is Running, not Starting.
                 host.try_lock()
                     .expect("spawn holds the host lock")
                     .store
                     .refuse_next_commit();
                 let shell = fibo_platform::shell::interactive();
-                let pair = pty::spawn(
+                let pair = pty::spawn_with_token(
                     &fibo_platform::shell::stay(&shell),
                     cwd,
                     cols,
                     rows,
                     id,
                     colors,
+                    token,
                 )?;
                 pid = Some(pair.0.id() as i32);
                 Ok(pair)
@@ -192,6 +199,7 @@ fn a_rejected_final_commit_reaps_the_started_child() {
         .unwrap_err();
         let guard = lock(&host).unwrap();
         assert!(guard.terminals.is_empty());
+        assert!(guard.terminal_tokens.is_empty());
         assert!(guard.workspace.tabs.is_empty());
         if placed {
             assert!(guard.workspace.terminals.is_empty());

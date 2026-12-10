@@ -218,3 +218,13 @@
 "卸载会删掉它的文件，并运行它的卸载步骤，撤销它装进别的程序的设置。确认吗？" = "Uninstalling deletes its files and runs its uninstall steps, which undo the settings it added to other programs. Continue?"
 
 "接上 Claude Code 的状态栏，把它给的 5 小时和每周额度显示在 Fibo 状态栏，同一个周期里取各会话报的最大值，旧会话的旧读数不会把数字拉回去；原来的状态栏照常显示，卸载时还原。默认只读本机；打开「联网读 /usage」后，让 Claude Code 自己查额度，不用等状态栏刷新，还能看到按模型的周额度，不花钱也不留会话" = "Show Claude Code five-hour and weekly limits in the Fibo status bar, keeping the highest any conversation reports within a window so an idle conversation's old reading never pulls it back. Keeps the existing status bar and restores it on uninstall. Local reads by default; optional online /usage refreshes limits and per-model weekly usage without paid requests or saved conversations."
+
+[machine]
+"{host} 上还没有装插件。" = "{host} has no plugins installed yet. "
+"{name} v{version}（关着）" = "{name} v{version} (off)"
+"{host} 上装了：{list}。" = "Installed on {host}: {list}. "
+"读不到 {host} 上装了哪些插件：{e}。" = "Couldn't read which plugins {host} has: {e}. "
+"这个窗口连着 {host}：在这里安装的插件装到 {host} 上。{installed}「已安装」里列的、卸载和开关的仍是这台电脑的插件" = "This window shows {host}: plugins installed here go to {host}. {installed}Installed, uninstalling and switching on or off still act on this computer's plugins"
+"{host} 上的 Fibo 太旧，不能从这里给它装插件：先更新 {host} 上的 Fibo，或在它的终端里运行 fibo plugins install <id>" = "Fibo on {host} is too old to install plugins from here: update Fibo on {host} first, or run fibo plugins install <id> in one of its terminals"
+"装好了「{name}」v{version}，装在 {host} 上，已经生效" = "Installed “{name}” v{version} on {host}; it's in use"
+"没在 {host} 上装上「{name}」：{e}" = "Couldn't install “{name}” on {host}: {e}"

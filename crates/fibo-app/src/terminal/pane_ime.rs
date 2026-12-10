@@ -41,31 +41,29 @@ impl EntityInputHandler for Pane {
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         (!self.marked.is_empty()).then(|| 0..self.marked.encode_utf16().count())
     }
-    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.marked.clear();
         self.selection = 0..0;
         cx.notify();
-        window.refresh();
     }
     fn replace_text_in_range(
         &mut self,
         _: Option<Range<usize>>,
         text: &str,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.marked.clear();
         self.selection = 0..0;
         self.input(text.as_bytes().to_vec(), cx);
         cx.notify();
-        window.refresh();
     }
     fn replace_and_mark_text_in_range(
         &mut self,
         _: Option<Range<usize>>,
         text: &str,
         selection: Option<Range<usize>>,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // Composition is drawn at the cursor, so it needs the input line in view too.
@@ -78,7 +76,6 @@ impl EntityInputHandler for Pane {
             n..n
         });
         cx.notify();
-        window.refresh();
     }
     fn bounds_for_range(
         &mut self,

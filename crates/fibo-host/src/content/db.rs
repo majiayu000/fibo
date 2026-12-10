@@ -14,15 +14,37 @@ pub fn schema(db: &Connection) -> io::Result<()> {
         CREATE INDEX IF NOT EXISTS session_records_stops ON session_records(path,inode,offset,ordinal) WHERE kind='turn' AND text='Interrupted';").map_err(db_err)
 }
 pub fn load(db: &Connection, path: &str) -> io::Result<Parser> {
-    let value: Option<String> = db
-        .prepare_cached("SELECT parser FROM session_content WHERE path=?1")
+    let row: Option<(String, String)> = db
+        .prepare_cached("SELECT projection, parser FROM session_content WHERE path=?1")
         .map_err(db_err)?
-        .query_row([path], |r| r.get(0))
+        .query_row([path], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()
         .map_err(db_err)?;
-    value
-        .map(|s| serde_json::from_str(&s).map_err(db_err))
-        .unwrap_or_else(|| Ok(Parser::default()))
+    match row {
+        Some((projection, raw_parser)) => {
+            let mut parsed: Value = serde_json::from_str(&raw_parser).map_err(db_err)?;
+            if let Some(obj) = parsed.as_object_mut() {
+                let complete = obj
+                    .get("card")
+                    .and_then(Value::as_object)
+                    .is_some_and(|card| card.contains_key("title"));
+                if !complete && !projection.is_empty() && projection != "{}" {
+                    let mut merged: Value = serde_json::from_str(&projection).map_err(db_err)?;
+                    if let (Some(base), Some(patch)) = (
+                        merged.as_object_mut(),
+                        obj.get("card").and_then(Value::as_object),
+                    ) {
+                        for (k, v) in patch {
+                            base.insert(k.clone(), v.clone());
+                        }
+                    }
+                    obj.insert("card".into(), merged);
+                }
+            }
+            serde_json::from_value(parsed).map_err(db_err)
+        }
+        None => Ok(Parser::default()),
+    }
 }
 pub fn card(
     db: &Connection,
@@ -74,8 +96,16 @@ pub fn save(db: &Connection, path: &str, parser: &Parser) -> io::Result<()> {
     save_records(db, path, parser)
 }
 /// The card and the parser state, which the next line continues from.
+/// Stores `card` only once (in `projection`) and omits the duplicate `card` copy from
+/// `parser`, halving `session_content` row size while `load` stays compatible with older rows.
 pub fn save_state(db: &Connection, path: &str, parser: &Parser) -> io::Result<()> {
-    db.prepare_cached("INSERT INTO session_content VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(path) DO UPDATE SET title=excluded.title,turn=excluded.turn,updated=excluded.updated,projection=excluded.projection,parser=excluded.parser").map_err(db_err)?.execute(params![path,parser.card.title,format!("{:?}",parser.card.turn),i64::try_from(parser.card.updated).map_err(db_err)?,serde_json::to_string(&parser.card).map_err(db_err)?,serde_json::to_string(parser).map_err(db_err)?]).map_err(db_err)?;
+    let projection = serde_json::to_string(&parser.card).map_err(db_err)?;
+    let mut parser_json = serde_json::to_value(parser).map_err(db_err)?;
+    if let Some(obj) = parser_json.as_object_mut() {
+        obj.remove("card");
+    }
+    let parser_text = serde_json::to_string(&parser_json).map_err(db_err)?;
+    db.prepare_cached("INSERT INTO session_content VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(path) DO UPDATE SET title=excluded.title,turn=excluded.turn,updated=excluded.updated,projection=excluded.projection,parser=excluded.parser").map_err(db_err)?.execute(params![path,parser.card.title,format!("{:?}",parser.card.turn),i64::try_from(parser.card.updated).map_err(db_err)?,projection,parser_text]).map_err(db_err)?;
     Ok(())
 }
 /// The records and status transitions this read produced; keyed by where each was read,

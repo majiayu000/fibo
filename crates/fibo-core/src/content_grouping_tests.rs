@@ -1,8 +1,20 @@
 use super::*;
-use crate::model::{Agent, Outcome};
+use crate::model::{Agent, Outcome, ProcessState, Terminal};
 use crate::status::{Status, of};
 fn status(c: &Content, s: &AgentSession, now: u64) -> Status {
     let mut w = Workspace::default();
+    if let Some(id) = &s.terminal {
+        w.terminals.push(Terminal {
+            id: id.clone(),
+            space: String::new(),
+            argv: vec![],
+            cwd: s.cwd.clone(),
+            pid: None,
+            state: ProcessState::Running,
+            exit_code: None,
+            error: None,
+        });
+    }
     w.content
         .insert(s.id.clone(), std::sync::Arc::new(c.clone()));
     of(&w, s, now)

@@ -75,7 +75,10 @@ pub(super) fn not_cycling(socket: &Path, request: &Value) -> io::Result<()> {
     if !cycles {
         return Ok(());
     }
-    let terminal = text(request, "terminal")?;
+    not_cycling_terminal(socket, text(request, "terminal")?)
+}
+
+pub(super) fn not_cycling_terminal(socket: &Path, terminal: &str) -> io::Result<()> {
     let w = super::held::workspace(socket)?;
     let Reply::Recognition(seen) = rpc(socket, &Request::RecognitionStatus)? else {
         return Err(io::Error::other("unexpected reply"));

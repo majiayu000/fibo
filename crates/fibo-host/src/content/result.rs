@@ -127,7 +127,7 @@ impl Parser {
                     .unwrap_or_else(|_| patch_lines(patch_text(&call.input))),
             );
             for (path, added, removed) in paths {
-                if !self.inherited {
+                if !self.inherited && !is_plan_file(&source.path, &path) {
                     self.touch_file(&path, at, added, removed);
                 }
                 self.fact("file", format!("文件修改：{path}"), code, at, source);

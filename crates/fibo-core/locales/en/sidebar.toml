@@ -149,7 +149,6 @@
 "加载失败：{e}" = "Failed to load: {e}"
 "连续失败，稍后再试" = "Failed repeatedly, will try again later"
 "调用出错：{e}" = "Call failed: {e}"
-"回复格式不对：{e}" = "Reply in wrong format: {e}"
 "左栏「{name}」没能排出来，先排成一列显示：{why}" = "Sidebar layout “{name}” failed, showing a plain list: {why}"
 
 [space_menu]

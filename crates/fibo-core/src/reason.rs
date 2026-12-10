@@ -287,8 +287,40 @@ pub fn phrase(kind: Kind, text: &str) -> Phrase {
 }
 
 const MISSES_CAP: u64 = 1 << 20;
-/// Appends `text` to `<config_dir>/reasons-misses.jsonl` once per process; the file stops
-/// growing at 1 MB. Best effort: a failed write is dropped.
+const MISS_QUEUE_CAP: usize = 64;
+
+fn miss_writer() -> &'static std::sync::mpsc::SyncSender<(PathBuf, String)> {
+    static TX: OnceLock<std::sync::mpsc::SyncSender<(PathBuf, String)>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<(PathBuf, String)>(MISS_QUEUE_CAP);
+        let _ = std::thread::Builder::new()
+            .name("fibo-reason-misses".into())
+            .spawn(move || {
+                for (path, line) in rx {
+                    write_miss_line(&path, &line);
+                }
+            });
+        tx
+    })
+}
+
+fn write_miss_line(path: &Path, line: &str) {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > MISSES_CAP) {
+        return;
+    }
+    let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+/// Appends `text` to `<config_dir>/reasons-misses.jsonl` once per process on a background
+/// writer thread so render-path calls to [`phrase`] perform zero synchronous disk I/O.
+/// The file stops growing at 1 MB; a full queue or failed write is dropped best-effort.
 fn note_miss(kind: Kind, text: &str) {
     static SEEN: OnceLock<Mutex<HashSet<(Kind, String)>>> = OnceLock::new();
     let text: String = text.trim().chars().take(600).collect();
@@ -301,9 +333,6 @@ fn note_miss(kind: Kind, text: &str) {
         return;
     }
     let Some(path) = misses_path() else { return };
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > MISSES_CAP) {
-        return;
-    }
     let line = serde_json::json!({
         "kind": kind.key(),
         "text": text,
@@ -312,15 +341,9 @@ fn note_miss(kind: Kind, text: &str) {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0),
-    });
-    let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-    {
-        let _ = writeln!(f, "{line}");
-    }
+    })
+    .to_string();
+    let _ = miss_writer().try_send((path, line));
 }
 pub fn misses_path() -> Option<PathBuf> {
     crate::agent::config_dir().map(|d| d.join("reasons-misses.jsonl"))

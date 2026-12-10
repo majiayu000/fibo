@@ -576,3 +576,97 @@ async fn a_phone_cut_for_not_reading_gives_its_place_back_while_still_connected(
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
+
+#[tokio::test]
+async fn max_sockets_per_agent_is_enforced_atomically_under_concurrent_upgrades() {
+    let base = relay(Config {
+        max_sockets_per_agent: 2,
+        ..Config::default()
+    })
+    .await;
+    let mut m = registered(&base, TOKEN).await;
+    let dials = (0..8).map(|_| connect_async(format!("{base}/c/{TOKEN}/keepline")));
+    let results = futures_util::future::join_all(dials).await;
+    let admitted: Vec<_> = results.into_iter().filter_map(Result::ok).collect();
+    assert_eq!(
+        admitted.len(),
+        2,
+        "atomic socket_slots semaphore must admit at most max_sockets_per_agent"
+    );
+    for _ in 0..2 {
+        assert!(matches!(frame(&mut m).await, Frame::Wopen { .. }));
+    }
+}
+
+#[tokio::test]
+async fn oversized_phone_frame_closes_only_that_phone_and_keeps_machine_alive() {
+    let base = relay(Config::default()).await;
+    let mut m = registered(&base, TOKEN).await;
+    let mut bad = phone(&base, TOKEN).await;
+    let Frame::Wopen { id, .. } = frame(&mut m).await else {
+        panic!()
+    };
+    m.send(Message::text(Frame::Wopened { id: id.clone() }.to_text()))
+        .await
+        .unwrap();
+    let too_big = vec![0u8; server::PHONE_MAX_MESSAGE + 1024];
+    let _ = bad.send(Message::binary(too_big)).await;
+    // Machine learns that phone closed, while the machine tunnel stays healthy for another phone.
+    assert!(matches!(frame(&mut m).await, Frame::Wclose { id: gone, .. } if gone == id));
+    let mut good = phone(&base, TOKEN).await;
+    let Frame::Wopen { id: good_id, .. } = frame(&mut m).await else {
+        panic!()
+    };
+    m.send(Message::text(
+        Frame::Wopened {
+            id: good_id.clone(),
+        }
+        .to_text(),
+    ))
+    .await
+    .unwrap();
+    good.send(Message::binary(b"ok".to_vec())).await.unwrap();
+    assert_eq!(
+        next(&mut m).await,
+        Message::binary(wire::encode(bin::WBIN, &good_id, b"ok"))
+    );
+}
+
+#[tokio::test]
+async fn graceful_shutdown_notifies_connected_peers_with_1012() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base = format!("ws://{addr}");
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let server_task = tokio::spawn(server::serve_with_shutdown(
+        listener,
+        Config::default(),
+        async move {
+            let _ = stop_rx.await;
+        },
+    ));
+    let mut m = registered(&base, TOKEN).await;
+    let mut p = phone(&base, TOKEN).await;
+    let Frame::Wopen { id, .. } = frame(&mut m).await else {
+        panic!()
+    };
+    m.send(Message::text(Frame::Wopened { id: id.clone() }.to_text()))
+        .await
+        .unwrap();
+    // Confirm the bridge is active and `Wopened` has been drained from the relay's socket
+    // before triggering shutdown (prevents a Windows RST when unread bytes remain in recv).
+    p.send(Message::binary(b"hi".to_vec())).await.unwrap();
+    assert_eq!(
+        next(&mut m).await,
+        Message::binary(wire::encode(bin::WBIN, &id, b"hi"))
+    );
+    let _ = stop_tx.send(());
+    let (phone_code, machine_code) = tokio::join!(closed(&mut p), closed(&mut m));
+    assert_eq!(phone_code, close::MACHINE_GONE);
+    assert_eq!(machine_code, close::MACHINE_GONE);
+    tokio::time::timeout(Duration::from_secs(5), server_task)
+        .await
+        .expect("server did not shut down cleanly")
+        .unwrap()
+        .unwrap();
+}

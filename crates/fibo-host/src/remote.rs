@@ -25,6 +25,7 @@ mod diff;
 mod diff_summary;
 mod dirs;
 mod file;
+mod guard;
 mod held;
 mod images;
 mod list;
@@ -46,15 +47,18 @@ const OUT_QUEUE: usize = 256;
 
 type Out = mpsc::SyncSender<Value>;
 /// Open streams by the id of the request that opened them, to close one on request.
-type Streams = Arc<Mutex<Registry>>;
+pub(super) type Streams = Arc<Mutex<Registry>>;
 #[derive(Default)]
-struct Registry {
-    /// `None`: closed by the client before it had opened.
-    open: HashMap<u64, Option<local::Stream>>,
+pub(super) struct Registry {
+    /// `None`: closed by the client while still in `opening`.
+    pub(super) open: HashMap<u64, Option<local::Stream>>,
+    /// Streams currently connecting (`events` / `watch`), so `close` only records tombstones
+    /// for genuinely in-flight streams and never leaks entries for unknown IDs.
+    pub(super) opening: std::collections::HashSet<u64>,
     /// Streams that took their terminal over (`watch` with `take`): `resize` sizes them.
-    writers: std::collections::HashSet<u64>,
+    pub(super) writers: std::collections::HashSet<u64>,
     /// The client has gone; a stream still connecting must not open.
-    ended: bool,
+    pub(super) ended: bool,
 }
 
 /// Who is on the other end and what it may do. Over ssh it is this user, already trusted.
@@ -180,6 +184,7 @@ pub fn serve(
     });
     let (work, jobs) = mpsc::channel::<(u64, Value, Option<String>)>();
     let streams: Streams = Default::default();
+    let bg_limit = guard::BgLimit::default();
     let worker = {
         let (out, socket, access) = (out.clone(), socket.to_owned(), access.clone());
         thread::spawn(move || {
@@ -189,7 +194,8 @@ pub fn serve(
                 let result = match op {
                     "cards" => full_list(&socket, access.role)
                         .map(|full| listed.reply(full, request["since"].as_u64())),
-                    _ => unary(&socket, &request, client.as_deref(), &access),
+                    _ => guard::check_quiet(&socket, op, &request, &access)
+                        .and_then(|()| unary(&socket, &request, client.as_deref(), &access)),
                 };
                 if devices::acts(op) {
                     access.record(op, &request, &result);
@@ -243,11 +249,11 @@ pub fn serve(
             let _ = out.send(json!({ "error": t!("缺少数字 id") }));
             continue;
         };
-        let op = request["op"].as_str().unwrap_or_default();
+        let op = request["op"].as_str().unwrap_or_default().to_owned();
         let fail = |message: String| {
             let _ = out.send(json!({ "id": id, "error": message }));
         };
-        match op {
+        match op.as_str() {
             "hello" => {
                 greeted = false;
                 relay_migration = None;
@@ -255,9 +261,7 @@ pub fn serve(
                     fail(t!("手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本").into());
                     continue;
                 }
-                client = (request["client"].as_str())
-                    .filter(|c| !c.is_empty())
-                    .map(str::to_owned);
+                client = guard::client_id(&access, &request);
                 match hello(socket, &access) {
                     Ok(ok) => {
                         greeted = true;
@@ -268,12 +272,27 @@ pub fn serve(
                 }
             }
             _ if !greeted => fail(t!("先发 hello").into()),
-            _ if !access.role.allows(op) => fail(t!(
+            _ if !access.role.allows(&op) => fail(t!(
                 "这台设备的权限是「{label}」，不能 {op}",
                 label = access.role.label(),
                 op
             )),
             "events" | "watch" => {
+                let allowed = streams
+                    .lock()
+                    .map(|mut r| {
+                        if r.open.len() + r.opening.len() >= guard::MAX_STREAMS {
+                            false
+                        } else {
+                            r.opening.insert(id);
+                            true
+                        }
+                    })
+                    .unwrap_or(false);
+                if !allowed {
+                    fail(t!("打开的流太多了").into());
+                    continue;
+                }
                 let (out, socket, streams) = (out.clone(), socket.to_owned(), streams.clone());
                 let access = access.clone();
                 thread::spawn(move || stream(id, &request, &socket, &out, &streams, &access));
@@ -307,31 +326,18 @@ pub fn serve(
                     Err(e) => fail(e.to_string()),
                 }
             }
-            // Reads logs for up to seconds: beside the requests, not ahead of an answer.
-            "usage" => {
-                let out = out.clone();
-                thread::spawn(move || {
-                    let _ = out.send(match usage::usage(&request) {
-                        Ok(ok) => json!({ "id": id, "ok": ok }),
-                        Err(e) => json!({ "id": id, "error": e.to_string() }),
-                    });
-                });
-            }
-            // Reads a log's lines, seconds at the worst: beside the requests too.
-            "toolcalls" | "toolcall" | "backfill" => {
-                let (out, socket) = (out.clone(), socket.to_owned());
-                let op = op.to_owned();
-                thread::spawn(move || {
-                    let result = match op.as_str() {
-                        "toolcalls" => tools::tool_calls(&socket, &request),
-                        "toolcall" => tools::tool_call(&socket, &request),
-                        _ => chat::backfill(&socket, &request),
-                    };
-                    let _ = out.send(match result {
-                        Ok(ok) => json!({ "id": id, "ok": ok }),
-                        Err(e) => json!({ "id": id, "error": e.to_string() }),
-                    });
-                });
+            _ if guard::is_bg_op(&op) => {
+                if let Err(e) = guard::spawn_bg(
+                    &bg_limit,
+                    id,
+                    &op,
+                    request,
+                    socket.to_owned(),
+                    out.clone(),
+                    access.clone(),
+                ) {
+                    fail(e.to_string());
+                }
             }
             "resize" => match resize(&streams, &request) {
                 Ok(()) => {
@@ -341,22 +347,12 @@ pub fn serve(
             },
             "close" => match request["stream"].as_u64() {
                 Some(s) => {
-                    if let Ok(mut r) = streams.lock() {
-                        match r.open.remove(&s) {
-                            Some(Some(sock)) => {
-                                let _ = sock.shutdown(std::net::Shutdown::Both);
-                            }
-                            // Not open yet: it ends as soon as it would.
-                            _ => {
-                                r.open.insert(s, None);
-                            }
-                        }
-                    }
+                    guard::close_stream(&streams, s);
                     let _ = out.send(json!({ "id": id, "ok": {} }));
                 }
                 None => fail(t!("close 需要 stream").into()),
             },
-            _ if OPS.contains(&op) => {
+            _ if rp::is_rpc_op(&op) => {
                 let _ = work.send((id, request, client.clone()));
             }
             _ => fail(t!("不认识的 op {op}", op = format!("{:?}", op))),
@@ -514,10 +510,9 @@ fn unary(
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(text(request, "data")?)
                 .map_err(|e| io::Error::other(t!("data 不是 base64：{e}", e)))?;
-            let input = Request::SendInput {
-                id: terminal()?,
-                bytes,
-            };
+            let id = terminal()?;
+            guard::check_input_bytes(socket, &id, &bytes)?;
+            let input = Request::SendInput { id, bytes };
             ok_reply(rpc(socket, &named(client, request, input))?)
         }
         "answer" => asks::answer(socket, request, client, access.device.as_ref()),
@@ -528,9 +523,6 @@ fn unary(
         "update" => asks::update(socket, request, client),
         "chat" => chat::chat(socket, request),
         "suggestion" => chat::suggestion(socket, &terminal()?),
-        "diff" => diff::diff(socket, request, role),
-        "dirs" => dirs::dirs(socket, request),
-        "file" => file::file(socket, request),
         "quota" => quota::quota(socket),
         "lastsession" => resume::last_session(socket, request),
         "addspace" => writes::add_space(socket, request, client),
@@ -543,7 +535,6 @@ fn unary(
         "todoadd" => todos::add(socket, request, client),
         "todooutcome" => todos::outcome(socket, request, client),
         "image" => images::upload(socket, request),
-        "transcribe" => transcribe::transcribe(socket, request),
         "sendnow" => turn_input::send_now(socket, request, client),
         op => Err(io::Error::other(t!(
             "不认识的 op {op}",
@@ -619,6 +610,7 @@ impl Stream<'_> {
             .streams
             .lock()
             .map_err(|_| io::Error::other("streams lock poisoned"))?;
+        r.opening.remove(&self.id);
         if r.ended || r.open.remove(&self.id).is_some() {
             return Err(io::Error::other("closed"));
         }
@@ -643,21 +635,27 @@ fn stream(id: u64, request: &Value, socket: &Path, out: &Out, streams: &Streams,
     };
     let result = match request["op"].as_str() {
         Some("events") => connect(socket, &Request::Subscribe).and_then(|c| events(&mut s, c)),
-        _ => text(request, "terminal").map(str::to_owned).and_then(|t| {
-            access.tell(Activity::Watching(t.clone()));
-            let take = request["take"].as_bool().unwrap_or(false);
-            if take && !access.role.allows("resize") {
-                return Err(io::Error::other(t!("这台设备只能看，不能接管")));
-            }
-            let watched = watch(&mut s, &t, socket, take);
-            access.tell(Activity::Unwatched(t));
-            watched
-        }),
+        _ => guard::check_quiet(socket, "watch", request, access)
+            .and_then(|()| text(request, "terminal").map(str::to_owned))
+            .and_then(|t| {
+                access.tell(Activity::Watching(t.clone()));
+                let take = request["take"].as_bool().unwrap_or(false);
+                if take && !access.role.allows("resize") {
+                    return Err(io::Error::other(t!("这台设备只能看，不能接管")));
+                }
+                let watched = watch(&mut s, &t, socket, take);
+                access.tell(Activity::Unwatched(t));
+                watched
+            }),
     };
     // Still registered means the client did not close it.
     let open = streams
         .lock()
-        .map(|mut r| r.open.remove(&id).is_some_and(|s| s.is_some()))
+        .map(|mut r| {
+            r.opening.remove(&id);
+            r.writers.remove(&id);
+            r.open.remove(&id).is_some_and(|s| s.is_some())
+        })
         .unwrap_or(false);
     let _ = match result {
         Err(e) if !s.opened => out.send(json!({ "id": id, "error": e.to_string() })),

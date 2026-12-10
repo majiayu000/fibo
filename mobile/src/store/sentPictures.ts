@@ -2,7 +2,7 @@
 // the pictures, and the conversation's log holds only a tag (2026-11-10 walk).
 import { useSyncExternalStore } from 'react';
 import type { Picture } from '@/ui/pictures';
-import { keepNewest, type SentPictures } from '@/ui/sent';
+import { keepNewest, pairLogged, type SentPictures } from '@/ui/sent';
 import { keepCopy, readJson, remove, writeJson } from './files';
 
 const DIR = 'sent-pictures';
@@ -15,8 +15,9 @@ const listeners = new Set<() => void>();
 
 /** Keeps local copies only when each can be mapped back to its exact uploaded path. */
 let copySequence = 0;
-export function rememberSent(machine: string, terminal: string, session: string | null, uploads: string[], pictures: Picture[]) {
-  if (!uploads.length) return;
+/** Returns the copies' id, for `pairSent` once the log has the message; null when none were kept. */
+export function rememberSent(machine: string, terminal: string, session: string | null, uploads: string[], pictures: Picture[]): string | null {
+  if (!uploads.length) return null;
   const stamp = `${Date.now().toString(36)}-${++copySequence}`;
   const files: string[] = [];
   const paths: string[] = [];
@@ -28,13 +29,22 @@ export function rememberSent(machine: string, terminal: string, session: string 
     files.push(file);
     paths.push(path);
   }
-  if (!files.length) return;
-  const { kept, dropped } = keepNewest([...sent, { machine, terminal, session, paths, files }], MOST);
+  if (!files.length) return null;
+  const { kept, dropped } = keepNewest([...sent, { machine, terminal, session, paths, files, id: stamp }], MOST);
   for (const d of dropped) d.files.forEach(remove);
-  sent = kept;
+  save(kept);
+  return stamp;
+}
+
+function save(next: SentPictures[]) {
+  if (next === sent) return;
+  sent = next;
   writeJson(DIR, INDEX, sent);
   listeners.forEach((l) => l());
 }
+
+/** The log line that retired send `id`'s bubble: from now on it shows these copies. */
+export const pairSent = (id: string, at: number, text: string) => save(pairLogged(sent, id, at, text));
 
 export const useSentPictures = () =>
   useSyncExternalStore(

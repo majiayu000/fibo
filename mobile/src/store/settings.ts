@@ -2,7 +2,7 @@
 // Notifications are switches only: push is not wired yet (docs/phone-app/v2-plan.md).
 import { useSyncExternalStore } from 'react';
 import { notUi } from '../i18n';
-import { persisted } from './kv';
+import { persistedFile } from './fileKv';
 
 export type Settings = {
   appearance: 'system' | 'light' | 'dark';
@@ -13,7 +13,7 @@ export type Settings = {
   notify: { approval: boolean; waiting: boolean; error: boolean; done: boolean; quiet: boolean };
 };
 
-export const settings = persisted<Settings>('mooring.settings', {
+export const settings = persistedFile<Settings>('mooring.settings', {
   appearance: 'system',
   language: 'auto',
   confirmDanger: true,

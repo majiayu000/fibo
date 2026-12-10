@@ -55,6 +55,12 @@ pub(super) fn clear_embedded(local: &Path, both: bool) {
     }
 }
 
+/// This machine's own host, which an attached window's settings change too: plugins and
+/// the rest of `~/.config/fibo` are this machine's, whichever host the window shows.
+pub fn this_machine() -> io::Result<PathBuf> {
+    Ok(runtime()?.join("workbench.sock"))
+}
+
 fn runtime() -> io::Result<PathBuf> {
     let home = fibo_platform::dirs::home().ok_or_else(|| io::Error::other("HOME unavailable"))?;
     Ok(fibo_core::legacy::runtime_dir(&home))

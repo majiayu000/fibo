@@ -11,7 +11,7 @@ enum Placement {
 }
 
 pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
-    dispatch_with(shared, request, pty::spawn)
+    dispatch_with(shared, request, pty::spawn_with_token)
 }
 
 fn dispatch_with(
@@ -24,6 +24,7 @@ fn dispatch_with(
         u16,
         &str,
         &str,
+        Option<&str>,
     ) -> io::Result<(term::Child, term::Master)>,
 ) -> io::Result<Reply> {
     let (request, open) = match request {
@@ -208,6 +209,7 @@ fn dispatch_with(
             drop(host);
             // Neither spawn, duplicating the PTY nor cancelling/reaping a failed start
             // may hold the host mutex.
+            let hook_token = uuid::Uuid::new_v4().simple().to_string();
             let result = spawn(
                 &terminal.argv,
                 Path::new(&terminal.cwd),
@@ -215,6 +217,7 @@ fn dispatch_with(
                 rows,
                 &id,
                 colors.colorfgbg(),
+                Some(&hook_token),
             )
             .and_then(|(mut child, master)| {
                 match master
@@ -270,6 +273,7 @@ fn dispatch_with(
                 .contains_key(&id)
                 .then(|| id.clone());
             let opened = open.is_some().then(|| id.clone());
+            host.terminal_tokens.insert(id.clone(), hook_token);
             run_live(
                 &mut host,
                 shared,

@@ -51,8 +51,7 @@ impl Workspace {
                 if before.as_ref() == Some(&id) {
                     return Ok(());
                 }
-                let tab = self.tabs.remove(from);
-                let to = match &before {
+                let target = match &before {
                     Some(other) => self
                         .tabs
                         .iter()
@@ -60,6 +59,8 @@ impl Workspace {
                         .ok_or(t!("目标标签不存在"))?,
                     None => self.tabs.len(),
                 };
+                let tab = self.tabs.remove(from);
+                let to = if from < target { target - 1 } else { target };
                 self.tabs.insert(to, tab);
             }
             Edit::CloseTab { id, expect } => {

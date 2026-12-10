@@ -4,7 +4,18 @@
 // phone could not read left 「等你回答」 and Esc, and the conversation stuck).
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { sendBlocked, stillBlocks, waitView, longWait } from '../src/ui/waits';
+import { otherKey, sendBlocked, stillBlocks, waitView, longWait } from '../src/ui/waits';
+
+// 2026-12-08 walk: Claude's menu had 4. Type something else under red/green/blue; the card
+// offered only the three, and no way to answer in words.
+test("Claude's question can be answered in words through its own last option", () => {
+  const asked = waitView('【Color】Pick one color?\n1. red\n2. green\n3. blue');
+  expect(otherKey(asked, 'claude')).toBe('4');
+  expect(otherKey(asked, 'codex')).toBeNull();
+  expect(otherKey(waitView('等你处理'), 'claude')).toBeNull();
+  // A menu read off the screen lists the option itself.
+  expect(otherKey(waitView('Pick?\n1. red\n2. Type something else'), 'claude')).toBeNull();
+});
 
 type Rule = { id: string; kind: string; match: string };
 const rules: Rule[] = JSON.parse(readFileSync(new URL('../../crates/fibo-core/assets/reasons.json', import.meta.url), 'utf8')).rules ?? [];
@@ -95,4 +106,44 @@ test('a plan longer than the panel offers 看全文, a short question does not',
   expect(longWait(plan)).toBe(true);
   expect(longWait('x'.repeat(300))).toBe(true);
   expect(longWait('Which color do you want?')).toBe(false);
+});
+
+describe('machine-readable wait_kind works across host locales', () => {
+  test('English host waits classify browser, form, and free input without Chinese regexes', () => {
+    const browser = waitView('Complete the MCP request in a browser (hook)', 'browser')!;
+    expect(browser.computer).toContain('浏览器');
+    expect(browser.keys).toBe(false);
+
+    const form = waitView('An MCP form needs an answer (hook)', 'form')!;
+    expect(form.computer).toContain('电脑');
+    expect(form.keys).toBe(false);
+
+    const free = waitView('The agent needs your input (hook)', 'free_input')!;
+    expect(free.computer).toBe('');
+    expect(sendBlocked(free, 'The agent needs your input (hook)', false, 'free_input')).toBe('');
+    expect(stillBlocks(false, free, 'The agent needs your input (hook)', 'free_input')).toBe(false);
+
+    const menu = waitView('CLI requested tool approval (hook)', 'menu')!;
+    expect(menu.keys).toBe(true);
+    expect(sendBlocked(menu, 'CLI requested tool approval (hook)', false, 'menu')).toContain('再点一次');
+    expect(sendBlocked(menu, 'CLI requested tool approval (hook)', true, 'menu')).toBe('');
+  });
+});
+
+// v0.1.6 walk (card.plan): Claude 2.1.340's plan menu read as an approval, and 允许 pressed 1,
+// 「Yes, and use auto mode」. Its starts are two buttons now, the one that asks first first.
+test('a plan offers its two starts by their own keys and its 3 for what to change', () => {
+  const plan = waitView('【计划】按这个计划开始做吗？\nPlan: add plan-ok\n1、Append', 'plan')!;
+  expect(plan.plan).toBe(true);
+  expect(plan.keys).toBe(false);
+  expect(plan.options).toEqual([
+    { key: '2', label: '开始（改动逐个问我）' },
+    { key: '1', label: '开始并切 auto' },
+  ]);
+  expect(otherKey(plan, 'claude')).toBe('3');
+  // A host from before says `menu`: no button presses 1, the keys are the way as before.
+  const old = waitView('【计划】按这个计划开始做吗？\nPlan: add plan-ok\n1、Append', 'menu')!;
+  expect(old.plan).toBeFalsy();
+  expect(old.options).toEqual([]);
+  expect(old.keys).toBe(true);
 });

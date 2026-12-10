@@ -6,16 +6,26 @@ use gpui::{Context, prelude::*};
 use std::path::Path;
 
 impl Pane {
-    /// Checks a hovered path word on disk. A relative one also asks the host where the
-    /// program is now, then checks again, so a `cd` since the last hover is followed.
+    /// Checks a hovered path word on disk off the UI thread. A relative one also asks the
+    /// host where the program is now, then checks again, so a `cd` since the last hover is
+    /// followed. Remote panes skip both disk checks and CWD RPCs because remote paths cannot
+    /// be opened locally.
     pub(super) fn hover_word(&mut self, word: Option<screen::Link>, cx: &mut Context<Self>) {
         if word == self.links.hover_word {
             return;
         }
         self.links.hover_word = word.clone();
-        self.check_hover_path(cx);
-        // Asked for absolute paths too: the menu copies a path relative to it.
+        if word.is_none() || self.elsewhere() {
+            self.links.hover_check = None;
+            if self.links.hover_path.take().is_some() {
+                self.links.hover_hints = None;
+                cx.notify();
+            }
+            return;
+        }
         let Some(word) = word else { return };
+        self.check_hover_path(word.clone(), cx);
+        // Asked for absolute paths too: the menu copies a path relative to it.
         let socket = self.socket.clone();
         let id = self.terminal.clone();
         cx.spawn(async move |this, cx| {
@@ -26,7 +36,7 @@ impl Pane {
                 this.update(cx, |pane, cx| {
                     pane.cwd = Some(cwd.into());
                     if pane.links.hover_word.as_ref() == Some(&word) {
-                        pane.check_hover_path(cx);
+                        pane.check_hover_path(word.clone(), cx);
                     }
                 })
                 .ok();
@@ -43,30 +53,77 @@ impl Pane {
         self.host().attached()
     }
     /// The whole word when it names a file, else a piece of a broken one that does.
-    fn check_hover_path(&mut self, cx: &mut Context<Self>) {
-        let cwd = self.cwd.as_deref();
-        let elsewhere = self.elsewhere();
-        let found = self.links.hover_word.as_ref().and_then(|w| {
-            [(Some(w.uri.as_str()), true), (w.alone.as_deref(), false)]
-                .into_iter()
-                .find_map(|(word, whole)| {
-                    let word = word?;
-                    // An attached host's paths are on its machine: one here by the same name
-                    // is another file, so nothing opens from there.
-                    let path =
-                        screen::resolve_path(word, cwd).filter(|p| !elsewhere && p.exists())?;
-                    Some(Hovered {
-                        path,
-                        at: screen::split_position(word).1,
-                        whole,
-                        cwd: cwd.map(Path::to_owned),
+    /// Runs filesystem existence and editor-plan checks on a background thread so slow
+    /// mounts never stall GPUI hover or render frames.
+    fn check_hover_path(&mut self, word: screen::Link, cx: &mut Context<Self>) {
+        if self.elsewhere() {
+            self.links.hover_check = None;
+            if self.links.hover_path.take().is_some() {
+                self.links.hover_hints = None;
+                cx.notify();
+            }
+            return;
+        }
+        let cwd = self.cwd.clone();
+        let editor = crate::ui::terminal_text::current().editor;
+        let check_word = word.clone();
+        self.links.hover_check = Some(cx.spawn(async move |this, cx| {
+            let resolved = cx
+                .background_spawn(async move {
+                    let cwd_ref = cwd.as_deref();
+                    [
+                        (Some(check_word.uri.as_str()), true),
+                        (check_word.alone.as_deref(), false),
+                    ]
+                    .into_iter()
+                    .find_map(|(candidate, whole)| {
+                        let candidate = candidate?;
+                        let path =
+                            screen::resolve_path(candidate, cwd_ref).filter(|p| p.exists())?;
+                        let hovered = Hovered {
+                            path,
+                            at: screen::split_position(candidate).1,
+                            whole,
+                            cwd: cwd_ref.map(Path::to_owned),
+                        };
+                        let normal = crate::ui::words::local(&super::super::open_path::hint(
+                            &super::super::open_path::plan(
+                                &hovered.path,
+                                hovered.at,
+                                editor,
+                                false,
+                                super::super::open_path::installed,
+                            ),
+                        ));
+                        let reveal = crate::ui::words::local(&super::super::open_path::hint(
+                            &super::super::open_path::plan(
+                                &hovered.path,
+                                hovered.at,
+                                editor,
+                                true,
+                                super::super::open_path::installed,
+                            ),
+                        ));
+                        Some((hovered, (normal, reveal)))
                     })
                 })
-        });
-        if found != self.links.hover_path {
-            self.links.hover_path = found;
-            cx.notify();
-        }
+                .await;
+            this.update(cx, |pane, cx| {
+                if pane.links.hover_word.as_ref() != Some(&word) {
+                    return;
+                }
+                let (found, hints) = match resolved {
+                    Some((hovered, hints)) => (Some(hovered), Some(hints)),
+                    None => (None, None),
+                };
+                if found != pane.links.hover_path || hints != pane.links.hover_hints {
+                    pane.links.hover_path = found;
+                    pane.links.hover_hints = hints;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
     }
     /// The hovered path that exists, while its word is still on screen where it was.
     pub(super) fn shown_target(&self) -> Option<&Hovered> {
@@ -88,26 +145,23 @@ impl Pane {
             && let Some(link) = self.screen.link_at(row, col)
         {
             let hint = match screen::file_uri(&link.uri) {
-                Some(path) => {
-                    let target = Hovered {
-                        path,
-                        at: None,
-                        whole: true,
-                        cwd: self.cwd.clone(),
-                    };
-                    super::super::open_path::hint(&Self::open_plan(
-                        &target,
-                        self.links.modifiers.alt,
-                    ))
+                Some(_) if self.links.modifiers.alt => {
+                    super::super::open_path::hint(&super::super::open_path::Plan::Reveal {
+                        executable: false,
+                    })
                 }
+                Some(_) => super::super::open_path::hint(&super::super::open_path::Plan::OpenFile),
                 None => t!("⌘ 点击在浏览器打开").into(),
             };
             return Some(format!("{} · {}", crate::ui::words::local(&hint), link.uri));
         }
-        let target = self.shown_target()?;
-        Some(crate::ui::words::local(&super::super::open_path::hint(
-            &Self::open_plan(target, self.links.modifiers.alt),
-        )))
+        let _target = self.shown_target()?;
+        let (normal, reveal) = self.links.hover_hints.as_ref()?;
+        Some(if self.links.modifiers.alt {
+            reveal.clone()
+        } else {
+            normal.clone()
+        })
     }
     pub(super) fn set_modifiers(&mut self, modifiers: gpui::Modifiers, cx: &mut Context<Self>) {
         let shows = |m: &gpui::Modifiers| (m.secondary(), m.secondary() && m.alt);

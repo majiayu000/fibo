@@ -693,6 +693,8 @@ fn claude_empty_plan_call_reads_the_cli_plan_on_its_first_approval() {
         2,
         &source,
     );
+    // The plan is Claude's own note, not one of the turn's changed files (12-08 walk).
+    assert_eq!(p.card.turn_file_count(), 0);
     assert_eq!(p.card.turn, Turn::Waiting);
     assert!(
         p.card.waiting.contains("Updated plan"),

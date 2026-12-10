@@ -34,6 +34,37 @@ fn split_room(socket: &Path, target: &str, axis: Axis, share: u16) -> io::Result
         other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
     }
 }
+/// Smallest pane an Agent is started in. OpenCode 1.19.5 draws no input box at 15 rows,
+/// nor at 25 columns with a custom provider, and spins a CPU (v0.1.6 acceptance), so
+/// `fibo run` waited out its 90 seconds; a smaller cut sends the Agent to a side tab.
+const AGENT_MIN: (u16, u16) = (40, 20);
+/// `split_room`, and for an Agent also `AGENT_MIN` for the new pane.
+fn room(
+    socket: &Path,
+    target: &str,
+    axis: Axis,
+    share: u16,
+    agent: bool,
+) -> io::Result<(u16, u16)> {
+    let (cols, rows) = split_room(socket, target, axis, share)?;
+    if agent {
+        agent_fits(cols, rows)?;
+    }
+    Ok((cols, rows))
+}
+fn agent_fits(cols: u16, rows: u16) -> io::Result<()> {
+    let (min_cols, min_rows) = AGENT_MIN;
+    if cols < min_cols || rows < min_rows {
+        return Err(io::Error::other(t!(
+            "切开后新的一块只有 {cols}×{rows}，Agent 至少要 {min_cols}×{min_rows}",
+            cols,
+            rows,
+            min_cols,
+            min_rows
+        )));
+    }
+    Ok(())
+}
 /// The terminal a tab's side tabs belong to: its top-left pane, where the user started.
 /// A side pane split again fills the same side tabs rather than starting a chain.
 fn side_owner(w: &Workspace, tab: &Tab, terminal: &str) -> String {
@@ -55,6 +86,7 @@ fn side_placement(
 ) -> io::Result<Placement> {
     // Named for what it runs, not for who asked: `fibo run codex` from Claude opens
     // 「Codex 的旁屏」; a plain shell opens 「终端的旁屏」.
+    let agent = launched_agent(command).is_some();
     let name = launched_agent(command)
         .map(|g| g.name().to_owned())
         .unwrap_or_else(|| t!("终端").into());
@@ -80,7 +112,7 @@ fn side_placement(
             continue;
         };
         for axis in [Axis::Right, Axis::Down] {
-            if let Ok((cols, rows)) = split_room(socket, last, axis, 5000) {
+            if let Ok((cols, rows)) = room(socket, last, axis, 5000, agent) {
                 return Ok(Placement::Beside {
                     target: last.clone(),
                     axis,
@@ -194,7 +226,13 @@ pub(super) fn open(
         }
         (None, why)
     } else {
-        match split_room(&a.socket, &target, axis, share) {
+        match room(
+            &a.socket,
+            &target,
+            axis,
+            share,
+            launched_agent(command).is_some(),
+        ) {
             Ok((cols, rows)) => (
                 Some(Placement::Beside {
                     target: target.clone(),
@@ -379,8 +417,20 @@ pub(super) fn close(a: Args) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::launched_agent;
+    use super::{agent_fits, launched_agent};
     use fibo_core::agent::Agent;
+    use fibo_core::layout::{Axis, Layout};
+
+    /// The fourth pane of a 100×30 side tab (v0.1.6: OpenCode never drew its input box
+    /// there) is too small for an Agent; the second still fits.
+    #[test]
+    fn an_agent_is_not_started_in_a_pane_too_small_for_it() {
+        let (cols, rows) = Layout::split_room(25, 30, Axis::Down, 5000).unwrap();
+        assert!(agent_fits(cols, rows).is_err(), "{cols}×{rows}");
+        assert!(agent_fits(25, 30).is_err(), "25 columns");
+        let (cols, rows) = Layout::split_room(100, 30, Axis::Right, 5000).unwrap();
+        assert!(agent_fits(cols, rows).is_ok(), "{cols}×{rows}");
+    }
 
     /// The side tab is named for what runs in it, not for the Agent that asked.
     #[test]

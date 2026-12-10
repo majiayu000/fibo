@@ -133,6 +133,39 @@ impl Watches {
         Ok(())
     }
 
+    /// A root, or while it is missing the nearest folder that holds it. Watched first, then
+    /// looked through: a root that appeared or went between a look and its watch made no
+    /// event, and was never watched until the host restarted.
+    fn add_root(
+        &mut self,
+        root: &Path,
+        roots: &[PathBuf],
+        found: &mut Vec<PathBuf>,
+    ) -> io::Result<()> {
+        let mut tried = None;
+        loop {
+            let Some(existing) = root.ancestors().find(|p| p.is_dir()) else {
+                return Ok(());
+            };
+            // The same folder again cannot be watched (a link, say): looking again won't help.
+            if tried == Some(existing) {
+                return Ok(());
+            }
+            tried = Some(existing);
+            #[cfg(test)]
+            tests::after_look(existing);
+            if existing == root {
+                self.add_tree(root)?;
+            } else {
+                self.add_new_dir(existing, roots, found)?;
+            }
+            // The root, or a folder its arrival is an event in.
+            if self.paths.values().any(|p| root.starts_with(p)) {
+                return Ok(());
+            }
+        }
+    }
+
     fn forget_below(&mut self, dir: &Path) {
         let fd = self.inotify.as_raw_fd();
         self.paths.retain(|wd, path| {
@@ -175,13 +208,23 @@ impl Watch {
             paths: HashMap::new(),
             followed: HashSet::new(),
         };
+        let mut found = vec![];
         for root in &callback.roots {
-            if root.is_dir() {
-                watches.add_tree(root)?;
-            } else if let Some(existing) = root.ancestors().find(|p| p.is_dir()) {
-                watches.add(existing, TREE)?;
-            }
+            watches.add_root(root, &callback.roots, &mut found)?;
         }
+        // Roots that appeared while this watch began: what they hold made no event.
+        let id = next_id();
+        let events = found.into_iter().map(|path| Event {
+            path,
+            flags: flag::CREATED | flag::IS_DIR,
+            id,
+        });
+        deliver(
+            &callback,
+            Batch {
+                events: events.collect(),
+            },
+        );
         let watches = Arc::new(Mutex::new(watches));
         // Only now that the watches are in place, so a change cannot fall between this look
         // and the first event.
@@ -413,4 +456,105 @@ fn translate(
         flags: change | is_dir,
         id,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::RefCell, time::Duration};
+
+    type Hook = Option<Box<dyn Fn(&Path)>>;
+    thread_local! {
+        static AFTER_LOOK: RefCell<Hook> = const { RefCell::new(None) };
+    }
+
+    /// Runs between finding the nearest existing folder and watching it.
+    pub(super) fn after_look(existing: &Path) {
+        AFTER_LOOK.with(|hook| {
+            if let Some(hook) = hook.borrow().as_ref() {
+                hook(existing)
+            }
+        });
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("fibo-linux-watch-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.canonicalize().unwrap()
+    }
+
+    fn reported(watch: &super::super::Watch, file: &Path) -> bool {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while let Ok(batch) = watch
+            .rx
+            .recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
+        {
+            if batch.events.iter().any(|e| e.path == file) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// A rebuilt log root can come back while the watch restarts: after it was looked for
+    /// and found missing, before its parent was watched. Its appends were then never seen.
+    #[test]
+    fn a_root_made_between_the_look_and_the_watch_is_watched() {
+        let base = scratch("appears");
+        let root = base.join("logs/codex");
+        let made = root.clone();
+        AFTER_LOOK.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |_: &Path| {
+                let _ = std::fs::create_dir_all(&made);
+            }))
+        });
+        let watch = super::super::Watch::start(std::slice::from_ref(&root), current_id()).unwrap();
+        AFTER_LOOK.with(|hook| hook.borrow_mut().take());
+        let file = root.join("after.jsonl");
+        std::fs::write(&file, "x\n").unwrap();
+        assert!(
+            reported(&watch, &file),
+            "a write in the root was not reported"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The other way round: a root that goes between the look and the watch is watched for
+    /// from its parent, so it coming back is seen.
+    #[test]
+    fn a_root_gone_between_the_look_and_the_watch_is_watched_for() {
+        let base = scratch("goes");
+        let root = base.join("codex");
+        std::fs::create_dir_all(&root).unwrap();
+        let gone = root.clone();
+        AFTER_LOOK.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |_: &Path| {
+                let _ = std::fs::remove_dir(&gone);
+            }))
+        });
+        let watch = super::super::Watch::start(std::slice::from_ref(&root), current_id()).unwrap();
+        AFTER_LOOK.with(|hook| hook.borrow_mut().take());
+        std::fs::create_dir_all(&root).unwrap();
+        // Its arrival is reported, and from then on what is written in it.
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            let batch = watch
+                .rx
+                .recv_timeout(left)
+                .expect("the root's return was not reported");
+            if batch.events.iter().any(|e| e.path == root) {
+                break;
+            }
+        }
+        let file = root.join("after.jsonl");
+        std::fs::write(&file, "x\n").unwrap();
+        assert!(
+            reported(&watch, &file),
+            "a write in the returned root was not reported"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

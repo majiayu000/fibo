@@ -19,6 +19,7 @@ impl Render for SettingsView {
             let scroll = self.market.scroll.clone();
             self.market = plugins::Market::read(cx);
             self.market.scroll = scroll;
+            self.read_there(cx);
         }
         let body = self.body(cx);
         let (title, description) = if searching {
@@ -198,7 +199,13 @@ impl Workbench {
             }
             SettingsAction::PluginsChanged => {
                 this.plugins_read_again(cx);
-                this.request(Request::ReloadPlugins, cx);
+                // The page changed this machine's plugins: an attached window's host is
+                // another machine's and has nothing new to read.
+                if this.host.attached() {
+                    reload_this_machine(cx);
+                } else {
+                    this.request(Request::ReloadPlugins, cx);
+                }
                 cx.notify();
             }
             SettingsAction::PreviewComplete(effect) => {
@@ -324,4 +331,16 @@ impl Workbench {
             cx.notify();
         });
     }
+}
+
+/// Tells this machine's host its plugins changed, from a window attached to another. No
+/// host running here is fine: it reads them when it starts.
+fn reload_this_machine(cx: &mut Context<Workbench>) {
+    let Ok(socket) = crate::attach::this_machine() else {
+        return;
+    };
+    cx.background_spawn(async move {
+        let _ = fibo_core::protocol::rpc(&socket, &Request::ReloadPlugins);
+    })
+    .detach();
 }

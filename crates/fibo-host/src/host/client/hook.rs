@@ -12,23 +12,47 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             event,
             facts,
             terminal,
+            token,
             cwd,
         } => {
-            let (workspace, index) = {
+            let (workspace, index, expected_token) = {
                 let host = launch_gate::ready(shared, terminal.as_deref())?;
-                (host.workspace.clone(), host.index.forker()?)
+                let expected = terminal
+                    .as_deref()
+                    .and_then(|id| host.terminal_tokens.get(id).cloned());
+                (host.workspace.clone(), host.index.forker()?, expected)
             };
             let mut index = index.open()?;
             let processes = crate::recognition::processes(&workspace)?;
-            // Reject unrelated callers before opening any supplied transcript. A hook whose
-            // caller already exited still names its terminal through the environment.
-            let named = terminal.as_deref().filter(|id| {
+            // Reject unrelated callers before opening any supplied transcript. When the
+            // hook's caller already exited or detached, a running terminal that carries
+            // a per-terminal token requires that token instead of trusting an unverified ID.
+            let by_pid = crate::recognition::terminal_for_process(pid, &processes, &workspace);
+            let running_named = terminal.as_deref().filter(|id| {
                 workspace
                     .terminals
                     .iter()
                     .any(|t| &t.id == id && t.state == ProcessState::Running)
             });
-            if crate::recognition::terminal_for_process(pid, &processes, &workspace).is_none()
+            if let (Some(supplied), Some(expected)) = (token.as_deref(), expected_token.as_deref())
+            {
+                if supplied != expected {
+                    return Err(io::Error::other("Hook terminal token invalid"));
+                }
+            }
+            let named = match running_named {
+                Some(id) if by_pid.as_deref() == Some(id) => Some(id),
+                Some(id) => match expected_token.as_deref() {
+                    Some(expected) if token.as_deref() == Some(expected) => Some(id),
+                    Some(_) => {
+                        return Err(io::Error::other("Hook terminal token missing or invalid"));
+                    }
+                    // Terminals handed over from an older host have no token recorded.
+                    None => Some(id),
+                },
+                None => None,
+            };
+            if by_pid.is_none()
                 && named.is_none()
                 && crate::recognition::outside_terminal(&workspace, runtime, &cli_session_id)
                     .is_none()

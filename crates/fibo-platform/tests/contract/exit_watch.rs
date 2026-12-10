@@ -70,3 +70,32 @@ fn one_watch_holds_several_processes() {
     got.sort_unstable();
     assert_eq!(got, want);
 }
+
+#[test]
+fn dropping_a_watch_stops_its_thread_and_releases_its_descriptor() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    struct CountDrop(Arc<AtomicUsize>);
+    impl Drop for CountDrop {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    let dropped = Arc::new(AtomicUsize::new(0));
+    for _ in 0..32 {
+        let token = CountDrop(Arc::clone(&dropped));
+        let watch = ExitWatch::new(move |_| {
+            let _keep = &token;
+        })
+        .unwrap();
+        drop(watch);
+    }
+    assert_eq!(
+        dropped.load(Ordering::SeqCst),
+        32,
+        "watcher thread did not exit and drop its closure when ExitWatch was dropped"
+    );
+}

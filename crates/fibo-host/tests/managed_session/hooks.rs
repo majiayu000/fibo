@@ -325,6 +325,7 @@ fn a_claude_hook_naming_a_grok_transcript_is_refused() {
         event: Some("Notification".into()),
         facts: Default::default(),
         terminal: Some("grokked".into()),
+        token: None,
         cwd: "/tmp".into(),
     });
     let err = reply.expect_err("a Grok transcript was accepted as Claude's");

@@ -132,10 +132,58 @@ fn descriptor_exhaustion_closes_only_the_session_and_releases_partial_allocation
                 ..original
             };
             assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &low) }, 0);
+            let free_fds = || {
+                let mut probe = Vec::new();
+                while let Ok(file) = std::fs::File::open("/dev/null") {
+                    probe.push(file);
+                }
+                probe.len()
+            };
+            let baseline_free = free_fds();
+            // Confirm pairing once before exhausting descriptors so we exercise Bridge::start
+            // descriptor allocation directly.
+            open(&mut ws, "confirm", &path).await;
+            let mut ch = handshake(&mut ws, "confirm", &key).await;
+            ws.send(to_phone(wire::PROTOCOL, "confirm", &ch.ack(0).unwrap()))
+                .await
+                .unwrap();
+            ws.send(Message::text(
+                Frame::Wclose {
+                    id: "confirm".into(),
+                    code: Some(close::NORMAL),
+                    reason: None,
+                }
+                .to_text(),
+            ))
+            .await
+            .unwrap();
+            // Barrier: receiving Wopened proves connect processed both confirm's ack and Wclose.
+            open(&mut ws, "barrier", &path).await;
+            ws.send(Message::text(
+                Frame::Wclose {
+                    id: "barrier".into(),
+                    code: Some(close::NORMAL),
+                    reason: None,
+                }
+                .to_text(),
+            ))
+            .await
+            .unwrap();
+            // Wait for confirm's background bridge thread to observe EOF and release its FDs
+            // before we exhaust descriptors and count spare slots.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while free_fds() < baseline_free {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "confirm session did not release descriptors (baseline {baseline_free}, now {})",
+                    free_fds()
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
             for spare in 0..5 {
                 let id = format!("low-fd-{spare}");
                 open(&mut ws, &id, &path).await;
-                let (_, first) = secure::initiate(&key).unwrap();
+                let (hs, first) = secure::initiate(&key).unwrap();
                 let mut held = Vec::new();
                 while let Ok(file) = std::fs::File::open("/dev/null") {
                     held.push(file);
@@ -143,7 +191,29 @@ fn descriptor_exhaustion_closes_only_the_session_and_releases_partial_allocation
                 for _ in 0..spare {
                     held.pop().unwrap();
                 }
+                // Replayed/unproved handshake allocates zero descriptors and transitions only
+                // into AwaitingProof.
                 ws.send(to_phone(wire::PROTOCOL, &id, &first))
+                    .await
+                    .unwrap();
+                let Message::Binary(answer) = from_machine(&mut ws).await else {
+                    panic!("expected handshake answer even with {spare} spare descriptors")
+                };
+                let (_, _, answer) = wire::decode(&answer).unwrap();
+                let mut ch = hs.finish(answer).unwrap();
+                let mut mid = Vec::new();
+                while let Ok(file) = std::fs::File::open("/dev/null") {
+                    mid.push(file);
+                }
+                assert_eq!(
+                    mid.len(),
+                    spare,
+                    "handshake before proof must allocate zero descriptors"
+                );
+                drop(mid);
+                // First authenticated transport frame attempts Bridge::start and must fail
+                // cleanly with zero leaked descriptors.
+                ws.send(to_phone(wire::PROTOCOL, &id, &ch.ack(0).unwrap()))
                     .await
                     .unwrap();
                 assert_eq!(
@@ -167,7 +237,10 @@ fn descriptor_exhaustion_closes_only_the_session_and_releases_partial_allocation
                 0
             );
             open(&mut ws, "recovered", &path).await;
-            handshake(&mut ws, "recovered", &key).await;
+            let mut ch = handshake(&mut ws, "recovered", &key).await;
+            ws.send(to_phone(wire::PROTOCOL, "recovered", &ch.ack(0).unwrap()))
+                .await
+                .unwrap();
             eprintln!("verified a new handshake succeeds after descriptors recover");
             connection.abort();
             let _ = connection.await;
@@ -290,7 +363,10 @@ fn relay_control_characters_are_escaped_in_actual_stderr() {
             let (mut ws, connection, root, path, key) = fixture().await;
             let id = "id\x1b[2J\r\nforged";
             open(&mut ws, id, &path).await;
-            handshake(&mut ws, id, &key).await;
+            let mut ch = handshake(&mut ws, id, &key).await;
+            ws.send(to_phone(wire::PROTOCOL, id, &ch.ack(0).unwrap()))
+                .await
+                .unwrap();
             ws.send(to_phone(wire::PROTOCOL, id, b"invalid"))
                 .await
                 .unwrap();
@@ -375,6 +451,92 @@ async fn invalid_first_encrypted_message_does_not_confirm_pairing() {
     assert!(devices::load(&root.join("workbench.sock"))[0]
         .pairing_expires
         .is_some());
+    connection.abort();
+    let _ = connection.await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn unauthenticated_caller_cannot_probe_cooling_and_pending_cap_isolates_open_sessions() {
+    let (mut ws, connection, root, path, key) = fixture().await;
+    let socket = root.join("workbench.sock");
+    let device_id = devices::load(&socket)[0].id.clone();
+
+    // Open one authenticated session first.
+    open(&mut ws, "live-1", &path).await;
+    let mut ch = handshake(&mut ws, "live-1", &key).await;
+    ws.send(to_phone(wire::PROTOCOL, "live-1", &ch.ack(0).unwrap()))
+        .await
+        .unwrap();
+
+    // Fill MAX_PENDING_HANDSHAKES with unauthenticated Wopens; the next Wopen must fail
+    // with Werr("too many phones") while the existing live session remains unaffected.
+    for i in 0..MAX_PENDING_HANDSHAKES {
+        open(&mut ws, &format!("pend-{i}"), &path).await;
+    }
+    ws.send(Message::text(
+        Frame::Wopen {
+            id: "pend-overflow".into(),
+            path: path.clone(),
+        }
+        .to_text(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        text_frame(&mut ws).await,
+        Frame::Werr {
+            id: "pend-overflow".into(),
+            message: "too many phones".into(),
+        }
+    );
+    // Drop the pending slots so we can test kick-cooldown oracle resistance cleanly.
+    for i in 0..MAX_PENDING_HANDSHAKES {
+        ws.send(Message::text(
+            Frame::Wclose {
+                id: format!("pend-{i}"),
+                code: Some(close::NORMAL),
+                reason: None,
+            }
+            .to_text(),
+        ))
+        .await
+        .unwrap();
+    }
+
+    // Kick the device, then send a wrong-key handshake: must return UNPAIRED, not KICKED.
+    devices::kick(&socket, &device_id).unwrap();
+    open(&mut ws, "probe-wrong", &path).await;
+    let (_, bad_first) = secure::initiate(&Code::generate().unwrap()).unwrap();
+    ws.send(to_phone(wire::PROTOCOL, "probe-wrong", &bad_first))
+        .await
+        .unwrap();
+    let close_wrong = loop {
+        match text_frame(&mut ws).await {
+            Frame::Wclose { id, code, .. } if id == "probe-wrong" => break code,
+            _ => continue,
+        }
+    };
+    assert_eq!(
+        close_wrong,
+        Some(close::UNPAIRED),
+        "unauthenticated handshake must not leak cooling status"
+    );
+
+    // Real key sees KICKED while cooling.
+    open(&mut ws, "probe-real", &path).await;
+    let (_, real_first) = secure::initiate(&key).unwrap();
+    ws.send(to_phone(wire::PROTOCOL, "probe-real", &real_first))
+        .await
+        .unwrap();
+    let close_real = loop {
+        match text_frame(&mut ws).await {
+            Frame::Wclose { id, code, .. } if id == "probe-real" => break code,
+            _ => continue,
+        }
+    };
+    assert_eq!(close_real, Some(close::KICKED));
+
     connection.abort();
     let _ = connection.await;
     std::fs::remove_dir_all(root).unwrap();
