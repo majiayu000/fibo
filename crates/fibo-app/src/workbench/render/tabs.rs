@@ -44,6 +44,13 @@ impl Workbench {
         })
     }
 
+    fn tab_has_running(&self, tab_id: &str) -> bool {
+        let ids = self.workspace.tab_terminals(tab_id);
+        self.current_on(&ids)
+            .into_iter()
+            .any(|s| status_of(&self.workspace, s) == Status::Running)
+    }
+
     pub(super) fn tab_hover(
         &self,
         tab: gpui::Stateful<gpui::Div>,
@@ -55,7 +62,15 @@ impl Workbench {
             let was = this.layout.hovered_tab.as_deref() == Some(id.as_str());
             if *hovered != was {
                 this.layout.hovered_tab = hovered.then(|| id.clone());
-                cx.notify();
+                // `hovered_tab` only suppresses the turning arc overlay over a hovered
+                // running tab's close slot; when spinning is off or the tab is not running,
+                // nothing in the painted frame changes.
+                if crate::ui::running_spin::current(cx)
+                    && !fibo_core::effect::reduce_motion()
+                    && this.tab_has_running(&id)
+                {
+                    this.terminal_titles_changed(cx);
+                }
             }
         }))
     }
@@ -87,22 +102,30 @@ impl Workbench {
         wants: &[Option<Status>],
         cx: &mut Context<Self>,
     ) -> (Option<TabEdge>, Option<TabEdge>) {
+        if wants.len() <= 1 {
+            return (None, None);
+        }
         let (left, right) = hidden_tabs(&self.layout.tab_scroll, wants.len());
         let shown = (left.len(), right.len());
-        let scroll = self.layout.tab_scroll.clone();
-        let count = wants.len();
-        // The display link sleeps while idle, so a next-frame callback may never come;
-        // a short timer checks the fresh layout instead.
-        cx.spawn(async move |view, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(16))
-                .await;
-            let (left, right) = hidden_tabs(&scroll, count);
-            if (left.len(), right.len()) != shown {
-                view.update(cx, |_, cx| cx.notify()).ok();
-            }
-        })
-        .detach();
+        if self.claim_overflow_check() {
+            let scroll = self.layout.tab_scroll.clone();
+            let count = wants.len();
+            // The display link sleeps while idle, so a next-frame callback may never come;
+            // a deduplicated short timer checks the fresh layout instead.
+            cx.spawn(async move |view, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(16))
+                    .await;
+                let (left, right) = hidden_tabs(&scroll, count);
+                let _ = view.update(cx, |this, cx| {
+                    this.finish_overflow_check();
+                    if (left.len(), right.len()) != shown {
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         let edge = |mut hidden: Vec<usize>, nearest_last: bool| {
             if nearest_last {
                 hidden.reverse();

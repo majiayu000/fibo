@@ -153,6 +153,35 @@ pub fn allowed_link(uri: &str) -> bool {
 /// A row's last word runs on into the next row's first word when the row soft-wraps, or
 /// when it reaches the right edge (`cols`) as an Agent's own line breaking leaves a long
 /// path, so a path broken by a narrow pane is still one word.
+/// Fast zero-allocation pre-filter for `looks_like_path`: every path has either a `/`
+/// or a `.` after an alphabetic character followed by an ASCII letter (e.g. `foo.rs`,
+/// `foo.rs:42`), ruling out plain prose, trailing periods (`done.`), and version numbers
+/// (`v0.1.41`) without allocating a `String`.
+fn has_path_hint(
+    rows: &[Vec<(u16, u16, char)>],
+    pieces: &[(usize, (usize, usize))],
+    extra: Option<(usize, (usize, usize))>,
+) -> bool {
+    let mut saw_alpha = false;
+    let mut saw_dot_after_alpha = false;
+    for &(py, (i, end)) in pieces.iter().chain(extra.iter()) {
+        for &(_, _, c) in &rows[py][i..end] {
+            if c == '/' {
+                return true;
+            }
+            if saw_dot_after_alpha && c.is_ascii_alphabetic() {
+                return true;
+            }
+            if c == '.' && saw_alpha {
+                saw_dot_after_alpha = true;
+            } else if c.is_alphabetic() {
+                saw_alpha = true;
+            }
+        }
+    }
+    false
+}
+
 fn find_paths(rows: &[Vec<(u16, u16, char)>], wrapped: &[bool], cols: u16) -> Vec<Link> {
     // Even a path that wraps across rows needs a slash or a dot.
     if !rows
@@ -163,13 +192,11 @@ fn find_paths(rows: &[Vec<(u16, u16, char)>], wrapped: &[bool], cols: u16) -> Ve
         return Vec::new();
     }
     let words: Vec<Vec<(usize, usize)>> = rows.iter().map(|cells| row_words(cells)).collect();
-    let text = |y: usize, (i, end): (usize, usize)| -> String {
-        rows[y][i..end].iter().map(|c| c.2).collect()
-    };
     let mut paths = Vec::new();
     // The rows whose first word was taken into the word above.
     let mut taken = vec![false; rows.len()];
     let mut pieces = Vec::new();
+    let mut buf = String::new();
     for y in 0..rows.len() {
         for (k, &word) in words[y].iter().enumerate() {
             if k == 0 && taken[y] {
@@ -194,27 +221,33 @@ fn find_paths(rows: &[Vec<(u16, u16, char)>], wrapped: &[bool], cols: u16) -> Ve
                 {
                     break;
                 }
+                let next_word = (next, words[next][0]);
                 // Prose that happens to reach the edge is not glued to the next line.
-                let so_far: String = pieces.iter().map(|&(py, w)| text(py, w)).collect();
-                if !looks_like_path(&(so_far + &text(next, words[next][0]))) {
+                if !has_path_hint(rows, &pieces, Some(next_word)) {
                     break;
                 }
-                pieces.push((next, words[next][0]));
+                buf.clear();
+                for &(py, (i, e)) in pieces.iter().chain(std::iter::once(&next_word)) {
+                    buf.extend(rows[py][i..e].iter().map(|c| c.2));
+                }
+                if !looks_like_path(&buf) {
+                    break;
+                }
+                pieces.push(next_word);
                 (ly, lk) = (next, 0);
             }
-            // Every path has a `/` or a `.` (`looks_like_path`); most words have neither,
-            // and need no string to say so.
-            let dotted = |&(py, (i, end)): &(usize, (usize, usize))| {
-                rows[py][i..end].iter().any(|c| matches!(c.2, '/' | '.'))
-            };
-            if !pieces.iter().any(dotted) {
+            if !has_path_hint(rows, &pieces, None) {
                 continue;
             }
-            let whole: String = pieces.iter().map(|&(py, w)| text(py, w)).collect();
-            let whole = trim_word(&whole);
-            if !looks_like_path(&whole) {
+            buf.clear();
+            for &(py, (i, e)) in &pieces {
+                buf.extend(rows[py][i..e].iter().map(|c| c.2));
+            }
+            let whole = trim_word_str(&buf);
+            if !looks_like_path(whole) {
                 continue;
             }
+            let whole = whole.to_owned();
             let start = (y as u16, rows[y][word.0].0);
             let joined = pieces.len() > 1;
             for (n, &(py, (i, end))) in pieces.iter().enumerate() {
@@ -230,7 +263,14 @@ fn find_paths(rows: &[Vec<(u16, u16, char)>], wrapped: &[bool], cols: u16) -> Ve
                 if end == i {
                     continue;
                 }
-                let own = trim_word(&text(py, (i, end)));
+                let alone = if joined {
+                    buf.clear();
+                    buf.extend(rows[py][i..end].iter().map(|c| c.2));
+                    let own = trim_word_str(&buf);
+                    looks_like_path(own).then(|| own.to_owned())
+                } else {
+                    None
+                };
                 let last = rows[py][end - 1];
                 paths.push(Link {
                     row: py as u16,
@@ -238,7 +278,7 @@ fn find_paths(rows: &[Vec<(u16, u16, char)>], wrapped: &[bool], cols: u16) -> Ve
                     cols: last.0 + last.1 - rows[py][i].0,
                     uri: whole.clone(),
                     start,
-                    alone: (joined && looks_like_path(&own)).then_some(own),
+                    alone,
                 });
             }
         }
@@ -246,8 +286,8 @@ fn find_paths(rows: &[Vec<(u16, u16, char)>], wrapped: &[bool], cols: u16) -> Ve
     paths
 }
 /// A word's trailing `.`, `:`, `!` and `?` belong to the sentence around it.
-fn trim_word(word: &str) -> String {
-    word.trim_end_matches(['.', ':', '!', '?']).to_owned()
+fn trim_word_str(word: &str) -> &str {
+    word.trim_end_matches(['.', ':', '!', '?'])
 }
 /// Where each word of one row starts and ends, as indexes into `cells`.
 fn row_words(cells: &[(u16, u16, char)]) -> Vec<(usize, usize)> {
@@ -649,3 +689,36 @@ fn utf16_byte_offset(text: &str, offset: usize) -> usize {
 #[cfg(test)]
 #[path = "screen_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod path_hint_tests {
+    use super::*;
+
+    fn cells_of(word: &str) -> Vec<(u16, u16, char)> {
+        word.chars()
+            .enumerate()
+            .map(|(i, c)| (i as u16, 1, c))
+            .collect()
+    }
+
+    #[test]
+    fn path_hint_filters_plain_prose_and_numbers_without_dropping_paths() {
+        for pass in [
+            "a/b",
+            "/tmp/x",
+            "./x",
+            "pane.rs",
+            "pane.rs:42:7",
+            "中文.txt",
+        ] {
+            let rows = vec![cells_of(pass)];
+            let pieces = [(0, (0, rows[0].len()))];
+            assert!(has_path_hint(&rows, &pieces, None), "must keep {pass}");
+        }
+        for skip in ["plain", "done.", "hello...", "5.5", "v0.1.41", "1.2.3"] {
+            let rows = vec![cells_of(skip)];
+            let pieces = [(0, (0, rows[0].len()))];
+            assert!(!has_path_hint(&rows, &pieces, None), "should skip {skip}");
+        }
+    }
+}

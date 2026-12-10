@@ -282,17 +282,27 @@ fn inputs(w: &Workspace, resumed: &HashMap<String, String>, second: u64) -> Inpu
 impl Workbench {
     pub(super) fn facts(&self) -> Rc<FrameFacts> {
         let w = &self.workspace;
-        let inputs = inputs(w, &self.resuming.resumed, now());
+        let second = now();
+        let sizes = [
+            w.agent_sessions.len(),
+            w.terminals.len(),
+            w.tabs.len(),
+            w.content.len(),
+        ];
         if let Some(facts) = self.facts.0.borrow().as_ref()
-            && facts.inputs == inputs
+            && facts.inputs.second == second
+            && facts.inputs.revision == w.revision
+            && facts.inputs.sizes == sizes
+            && facts.inputs.resumed == self.resuming.resumed
         {
             debug_assert_eq!(
                 **facts,
-                FrameFacts::work_out(w, inputs),
+                FrameFacts::work_out(w, inputs(w, &self.resuming.resumed, second)),
                 "stale frame facts"
             );
             return facts.clone();
         }
+        let inputs = inputs(w, &self.resuming.resumed, second);
         let facts = Rc::new(FrameFacts::work_out(w, inputs));
         *self.facts.0.borrow_mut() = Some(facts.clone());
         facts

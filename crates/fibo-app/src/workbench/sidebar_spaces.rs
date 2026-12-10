@@ -244,7 +244,7 @@ impl Workbench {
             d.child(
                 badge(Status::Error, elsewhere)
                     .flex_shrink_0()
-                    .font_family(T::mono(cx).family),
+                    .font_family(T::mono_family(cx)),
             )
         })
         .child(div().flex_1())
@@ -326,7 +326,7 @@ impl Workbench {
             }
             let on = filter.as_deref() == Some(id.as_str());
             let dimmed = filter.is_some() && !on;
-            let missing = space_dir_missing(&self.host, space);
+            let missing = super::dir_seen::space_dir_missing_async(&self.host, space, cx);
             let need = needs.get(id.as_str()).copied().unwrap_or(0);
             let fix = id.clone();
             chips = chips.child(

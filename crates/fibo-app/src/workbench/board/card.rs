@@ -357,8 +357,7 @@ impl Workbench {
                     }),
             )
             .when(column == Column::Running && animate, |d| {
-                super::pace::wake(&MOTION, MOTION_STEP, cx);
-                d.child(sweep())
+                d.children(self.sweep_probe(Status::Running.colors().0))
             })
             .when(self.overview.card_menu.as_ref() == Some(&session.id), |d| {
                 d.child(

@@ -84,7 +84,7 @@ impl Workbench {
                 );
                 continue;
             }
-            let missing = space_dir_missing(&self.host, space);
+            let missing = super::dir_seen::space_dir_missing_async(&self.host, space, cx);
             sidebar = sidebar.child(
                 button(gpui::SharedString::from(format!("space-{id}")), "")
                     .aria_label(space.name.clone())
@@ -210,25 +210,34 @@ impl Workbench {
                     }
             })
             .collect();
-        let closed = in_space
-            .iter()
-            .filter(|(_, s)| self.session_closed(s) && closed_recently(&self.workspace, s))
-            .count();
-        // A WASM preset is handed the newest closed sessions too, to place as it likes.
-        let mut ended: Vec<_> = in_space
+        // A WASM preset (and 会话优先) only needs the newest `CLOSED_SHOWN` closed sessions;
+        // pick top-K by timestamp first so we skip computing `session_status` on hundreds of
+        // older closed sessions, and only count `closed_recently` when the preset does not
+        // own closed rows itself.
+        let mut closed_all: Vec<_> = in_space
             .iter()
             .filter(|(_, s)| self.session_closed(s))
-            .map(|(_, s)| {
-                let (g, attention) = session_status(&self.workspace, &self.attention.unseen, s);
-                (*s, g, attention)
-            })
+            .map(|(i, s)| (*s, self.session_updated(s), *i))
             .collect();
-        ended.sort_by_key(|(s, ..)| std::cmp::Reverse(self.session_updated(s)));
+        let ended_total = closed_all.len();
+        let keep = super::sidebar_wasm::CLOSED_SHOWN;
+        let top_ended: &[(&AgentSession, u64, usize)] = if closed_all.len() > keep {
+            let (head, _, _) = closed_all
+                .select_nth_unstable_by_key(keep, |(_, at, i)| (std::cmp::Reverse(*at), *i));
+            head.sort_unstable_by_key(|(_, at, i)| (std::cmp::Reverse(*at), *i));
+            head
+        } else {
+            closed_all.sort_unstable_by_key(|(_, at, i)| (std::cmp::Reverse(*at), *i));
+            &closed_all
+        };
         let ended = super::sidebar_wasm::Closed {
-            total: ended.len(),
-            rows: ended
-                .into_iter()
-                .take(super::sidebar_wasm::CLOSED_SHOWN)
+            total: ended_total,
+            rows: top_ended
+                .iter()
+                .map(|(s, ..)| {
+                    let (g, attention) = session_status(&self.workspace, &self.attention.unseen, s);
+                    (*s, g, attention)
+                })
                 .collect(),
         };
         let mut sessions: Vec<_> = in_space
@@ -318,33 +327,39 @@ impl Workbench {
                 .on_click(cx.listener(|this, _, _, cx| this.show_overview(cx))),
             );
         }
-        if closed > 0 && !owns_closed {
-            sidebar = sidebar.child(
-                button(
-                    "sidebar-closed-sessions",
-                    if dense {
-                        t!(
-                            "已关闭 {closed} · {key} 找回",
-                            closed,
-                            key = crate::keymap::keycap(cx, crate::keymap::Action::Search)
-                        )
-                    } else {
-                        t!("已关闭 {closed} 个 · 点开接着聊", closed)
-                    },
-                )
-                .border_0()
-                .justify_start()
-                .when(dense, |d| {
-                    d.mt(px(T::S8)).px(px(T::S8)).font_family(T::UI_FONT)
-                })
-                .when(recent, |d| {
-                    use crate::ui::theme::Flat as F;
-                    d.mx(px(F::ROW_EDGE)).px(px(F::ROW_PAD))
-                })
-                .text_size(px(T::META))
-                .text_color(T::color(T::muted()))
-                .on_click(cx.listener(|this, _, _, cx| this.show_closed(cx))),
-            );
+        if !owns_closed {
+            let closed = closed_all
+                .iter()
+                .filter(|(s, ..)| closed_recently(&self.workspace, s))
+                .count();
+            if closed > 0 {
+                sidebar = sidebar.child(
+                    button(
+                        "sidebar-closed-sessions",
+                        if dense {
+                            t!(
+                                "已关闭 {closed} · {key} 找回",
+                                closed,
+                                key = crate::keymap::keycap(cx, crate::keymap::Action::Search)
+                            )
+                        } else {
+                            t!("已关闭 {closed} 个 · 点开接着聊", closed)
+                        },
+                    )
+                    .border_0()
+                    .justify_start()
+                    .when(dense, |d| {
+                        d.mt(px(T::S8)).px(px(T::S8)).font_family(T::UI_FONT)
+                    })
+                    .when(recent, |d| {
+                        use crate::ui::theme::Flat as F;
+                        d.mx(px(F::ROW_EDGE)).px(px(F::ROW_PAD))
+                    })
+                    .text_size(px(T::META))
+                    .text_color(T::color(T::muted()))
+                    .on_click(cx.listener(|this, _, _, cx| this.show_closed(cx))),
+                );
+            }
         }
         // Last of this machine's list, so 另有 and 已关闭 stay with the sessions they count.
         sidebar = sidebar.children(self.unlinked_rows(unread, recent, cx));
@@ -427,7 +442,7 @@ impl Workbench {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .font_family(T::mono(cx).family)
+                        .font_family(T::mono_family(cx))
                         .text_size(px(T::CHIP_SIZE))
                         .child(crate::keymap::keycap(cx, crate::keymap::Action::Search)),
                 )
@@ -445,7 +460,7 @@ impl Workbench {
             .count();
         let todos_open = self.tasks.todos_open;
         let view_open = self.sidebar.view_menu.is_some();
-        let mono = T::mono(cx).family;
+        let mono = T::mono_family(cx);
         let icon = |id: &'static str, path: &'static str, name: &'static str| {
             icon_button(id, path, name)
                 .size(px(T::ICON_HEIGHT + T::S4))

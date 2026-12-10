@@ -42,7 +42,12 @@ pub fn upcoming(at: u64, now: u64) -> String {
     }
 }
 pub fn age(at: u64) -> String {
-    let minutes = now().saturating_sub(at) / 60;
+    age_at(at, now())
+}
+
+/// The same age wording using the clock of a whole snapshot.
+pub fn age_at(at: u64, now: u64) -> String {
+    let minutes = now.saturating_sub(at) / 60;
     if minutes == 0 {
         crate::t!("刚刚").into()
     } else if minutes < 60 {

@@ -68,38 +68,47 @@ impl Render for Pane {
             cx.observe_window_activation(window, Self::sync_focus)
                 .detach();
         }
+        let was_focus = self.last_focus;
         self.sync_focus(window, cx);
-        self.restore_reading(window, cx);
-        self.refresh_cwd(cx);
-        self.connection.dirty.store(false, Ordering::Release);
-        self.sync_scheme();
+        let blink_only = std::mem::take(&mut self.blink_only)
+            && self.last_focus == was_focus
+            && self.capture.is_some()
+            && !self.connection.dirty.load(Ordering::Acquire);
+        if !blink_only {
+            self.restore_reading(window, cx);
+            self.refresh_cwd(cx);
+            self.connection.dirty.store(false, Ordering::Release);
+            self.sync_scheme();
+        }
         let shared = self.connection.state.clone();
         let state = shared.lock().unwrap();
-        if let Some(vt) = &state.vt {
-            self.showing_kept = false;
-            let result = (|| {
-                if self.capture.is_none() {
-                    self.capture = Some(screen::Capture::new()?);
+        if !blink_only {
+            if let Some(vt) = &state.vt {
+                self.showing_kept = false;
+                let result = (|| {
+                    if self.capture.is_none() {
+                        self.capture = Some(screen::Capture::new()?);
+                    }
+                    self.capture.as_mut().unwrap().update(vt, &mut self.screen)
+                })();
+                self.scrolled_back = !vt.terminal().viewport_active().unwrap_or(true);
+                let top = self.viewport.0;
+                self.viewport = vt.viewport().unwrap_or(self.viewport);
+                if self.scrolled_back && self.viewport.0 != top {
+                    self.ask.scrolled_at = Some(Instant::now());
                 }
-                self.capture.as_mut().unwrap().update(vt, &mut self.screen)
-            })();
-            self.scrolled_back = !vt.terminal().viewport_active().unwrap_or(true);
-            let top = self.viewport.0;
-            self.viewport = vt.viewport().unwrap_or(self.viewport);
-            if self.scrolled_back && self.viewport.0 != top {
-                self.ask.scrolled_at = Some(Instant::now());
-            }
-            self.refresh_pinned(cx);
-            match result {
-                Ok(_) => {
-                    self.cursor_anchor.observe(self.screen.cursor);
+                self.refresh_pinned(cx);
+                match result {
+                    Ok(_) => {
+                        self.cursor_anchor.observe(self.screen.cursor);
+                    }
+                    Err(e) => self.local_error = Some(e.to_string()),
                 }
-                Err(e) => self.local_error = Some(e.to_string()),
+            } else if self.capture.is_none() && !self.showing_kept {
+                // Nothing captured yet: the ground is the theme's, the same one the snapshot
+                // brings, rather than the zero an empty screen holds, which paints black.
+                self.screen.background = T::terminal_bg();
             }
-        } else if self.capture.is_none() && !self.showing_kept {
-            // Nothing captured yet: the ground is the theme's, the same one the snapshot
-            // brings, rather than the zero an empty screen holds, which paints black.
-            self.screen.background = T::terminal_bg();
         }
         // While reattaching, the status line says so; the broken stream's error is noise.
         let mut error = self
@@ -160,6 +169,7 @@ impl Render for Pane {
         });
         let writable = state.writable;
         drop(state);
+        self.sync_blink(cx);
         // OSC 52: the program copied something. Only the writable client owns the clipboard.
         if let Some(text) = self
             .connection
@@ -678,7 +688,8 @@ impl Render for Pane {
                         .border(px(T::S2))
                         .border_color(T::color(T::accent())),
                 )
-            });
+            })
+            .child(self.blink_tick.clone());
         if let Some(error) = error {
             view = view.child(
                 div()

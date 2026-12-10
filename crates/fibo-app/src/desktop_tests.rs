@@ -190,6 +190,18 @@ fn session(w: &mut Workspace, id: &str, turn: fibo_core::content::Turn, ago: u64
         }),
     );
 }
+#[test]
+fn an_unchanged_workspace_gets_new_panel_ages_on_the_clock() {
+    let mut w = Workspace::default();
+    session(&mut w, "wait", fibo_core::content::Turn::Waiting, 0);
+    let at = w.session_updated(&w.agent_sessions[0]);
+    let link = Link::fresh(RecognitionPhase::Healthy);
+    let before: serde_json::Value = serde_json::from_str(&panel_at(&w, &link, at)).unwrap();
+    let after: serde_json::Value = serde_json::from_str(&panel_at(&w, &link, at + 60)).unwrap();
+    assert_eq!(before["rows"][0]["id"], after["rows"][0]["id"]);
+    assert_ne!(before["rows"][0]["age"], after["rows"][0]["age"]);
+}
+
 fn value(w: &Workspace, link: &Link) -> serde_json::Value {
     serde_json::from_str(&panel(w, link)).unwrap()
 }

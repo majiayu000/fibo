@@ -2,6 +2,8 @@
 //! system's own center, without a way back to the session they name.
 use std::ffi::c_char;
 
+pub(super) const HAS_STATUS_ITEM: bool = false;
+
 pub fn set_dock_icon(_png: &[u8]) {}
 pub fn route_applied(_session: &str, _terminal: &str, _tab: &str) {}
 pub fn show() {}

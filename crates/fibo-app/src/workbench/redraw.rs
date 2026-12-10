@@ -10,6 +10,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
+mod async_cache;
 mod tab_strip;
 mod turning;
 pub(in crate::workbench) use turning::Layer;
@@ -21,20 +22,34 @@ const CATCH_UP: Duration = Duration::from_secs(1);
 
 /// The newest account limits per CLI, worked out at most once a second per workspace
 /// revision: every pane header asks, and finding them looks at each session's content.
+/// Plugin quota files are read off the UI thread (`async_cache`) so `render()` never does
+/// synchronous filesystem I/O.
 pub(super) fn quotas(w: &Workspace, now: u64, host: &crate::attach::Host) -> Rc<[(Agent, Quota)]> {
-    type Seen = Option<(usize, u64, u64, Rc<[(Agent, Quota)]>)>;
+    type Seen = Option<(usize, u64, u64, u64, Rc<[(Agent, Quota)]>)>;
     thread_local!(static SEEN: std::cell::RefCell<Seen> = const { std::cell::RefCell::new(None) });
+    let generation = if host.attached() {
+        0
+    } else {
+        async_cache::plugin_quota_generation()
+    };
     SEEN.with_borrow_mut(|seen| match seen {
-        Some((at, r, t, q)) if *at == at_of(w) && *r == w.revision && *t == now => q.clone(),
+        Some((at, r, t, g, q))
+            if *at == at_of(w) && *r == w.revision && *t == now && *g == generation =>
+        {
+            q.clone()
+        }
         _ => {
             // Plugins' readings are files on their machine: an attached window shows the
-            // other machine's, as its host reads them there.
-            let plugins = match host.attached() {
-                true => host.quotas(),
-                false => fibo_core::quota::from_plugins(),
+            // other machine's, as its host reads them there; local files come from the
+            // background-refreshed cache.
+            let q: Rc<[_]> = if host.attached() {
+                let plugins = host.quotas();
+                fibo_core::quota::latest(w, &plugins, now).into()
+            } else {
+                let plugins = async_cache::cached_plugin_quotas();
+                fibo_core::quota::latest(w, &plugins, now).into()
             };
-            let q: Rc<[_]> = fibo_core::quota::latest(w, &plugins, now).into();
-            *seen = Some((at_of(w), w.revision, now, q.clone()));
+            *seen = Some((at_of(w), w.revision, now, generation, q.clone()));
             q
         }
     })
@@ -47,23 +62,33 @@ fn at_of(w: &Workspace) -> usize {
 }
 
 /// Each open conversation's context reading, once a second per revision like `quotas`: every
-/// pane header asks each frame, and Claude's are files.
+/// pane header asks each frame, and Claude's status-line files are read off the UI thread.
 pub(super) fn context_fills(
     w: &Workspace,
     now: u64,
     attached: bool,
 ) -> Rc<fibo_core::context_fill::Fills> {
-    type Seen = Option<(usize, u64, u64, Rc<fibo_core::context_fill::Fills>)>;
+    type Seen = Option<(usize, u64, u64, u64, Rc<fibo_core::context_fill::Fills>)>;
     thread_local!(static SEEN: std::cell::RefCell<Seen> = const { std::cell::RefCell::new(None) });
+    let generation = if attached {
+        0
+    } else {
+        async_cache::saved_fills_generation()
+    };
     SEEN.with_borrow_mut(|seen| match seen {
-        Some((at, r, t, f)) if *at == at_of(w) && *r == w.revision && *t == now => f.clone(),
+        Some((at, r, t, g, f))
+            if *at == at_of(w) && *r == w.revision && *t == now && *g == generation =>
+        {
+            f.clone()
+        }
         _ => {
-            // Read from transcripts on this machine; another machine's are not here.
+            // In-memory readings are immediate; disk-backed Claude status files come from
+            // the background-refreshed cache.
             let fills = Rc::new(match attached {
                 true => Default::default(),
-                false => fibo_core::context_fill::of(w),
+                false => async_cache::merge_context_fills(w),
             });
-            *seen = Some((at_of(w), w.revision, now, fills.clone()));
+            *seen = Some((at_of(w), w.revision, now, generation, fills.clone()));
             fills
         }
     })
@@ -125,8 +150,18 @@ pub(super) struct Redraw {
     /// An empty view inside the workbench: notifying it redraws the workbench (its
     /// parent) without asking the sidebar to draw again.
     tick: Entity<Tick>,
+    /// True when `pane_changed` requested this frame (distinguishing real pane updates
+    /// from cursor-blink-only or overlay-only ticks).
+    tick_pending: Cell<bool>,
+    /// True when `machine_breath` woke only `SidebarView`.
+    sidebar_breath_only: Cell<bool>,
+    /// Deduplicates the 16 ms tab overflow check.
+    overflow_check_pending: Cell<bool>,
     marks: Rc<turning::Marks>,
     turning: Entity<turning::Turning>,
+    board_marks: Rc<super::board::BoardMarks>,
+    board_body: Entity<super::board::BoardBodyView>,
+    board_motion: Entity<super::board::BoardMotionView>,
 }
 
 pub(super) struct Tick;
@@ -143,10 +178,23 @@ pub(super) struct SidebarView {
     asked: Cell<bool>,
     /// A catch-up draw is already set for later.
     due: Cell<bool>,
+    window_observer: bool,
     _watch: gpui::Subscription,
 }
 impl Render for SidebarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.window_observer {
+            self.window_observer = true;
+            cx.observe_window_activation(window, |view, window, cx| {
+                let active = window.is_window_active();
+                let _ = view
+                    .workbench
+                    .update(cx, |w, _| w.sidebar.motion.set_window_active(active));
+                view.asked.set(true);
+                cx.notify();
+            })
+            .detach();
+        }
         self.drawn.set(Instant::now());
         self.asked.set(false);
         #[cfg(feature = "visual-test")]
@@ -154,6 +202,9 @@ impl Render for SidebarView {
         let view = cx.entity();
         self.workbench
             .update(cx, |w, cx| {
+                w.sidebar
+                    .motion
+                    .set_window_active(window.is_window_active());
                 // The column's motion draws it again next frame, it alone; once that
                 // settles nothing asks.
                 w.sidebar.motion.settle();
@@ -193,6 +244,7 @@ impl Workbench {
                 drawn: Cell::new(Instant::now()),
                 asked: Cell::new(true),
                 due: Cell::new(false),
+                window_observer: false,
                 _watch: cx.observe(&workbench, |view: &mut SidebarView, _, cx| {
                     view.asked.set(true);
                     cx.notify();
@@ -200,16 +252,37 @@ impl Workbench {
             });
             let strip = tab_strip::TabStripView::new(&workbench, cx);
             let marks = Rc::new(turning::Marks::default());
+            let board_marks = Rc::new(super::board::BoardMarks::default());
+            let board_body = super::board::BoardBodyView::new(&workbench, board_marks.clone(), cx);
+            let board_motion = super::board::BoardMotionView::new(board_marks.clone(), cx);
             Redraw {
                 sidebar,
                 strip,
                 tick: cx.new(|_| Tick),
+                tick_pending: Cell::new(false),
+                sidebar_breath_only: Cell::new(false),
+                overflow_check_pending: Cell::new(false),
                 turning: cx.new(|_| turning::Turning {
                     marks: marks.clone(),
                 }),
                 marks,
+                board_marks,
+                board_body,
+                board_motion,
             }
         })
+    }
+    /// Whether this frame was woken purely by a terminal cursor blink toggle (no pane output
+    /// or workbench tick), so `cached_sidebar` should not trigger a 1 s `CATCH_UP` redraw.
+    fn blink_alone(&self, cx: &Context<Self>) -> bool {
+        self.layout
+            .panes
+            .values()
+            .any(|p| p.read(cx).is_blink_only())
+            || self
+                .peek
+                .as_ref()
+                .is_some_and(|p| p.pane.read(cx).is_blink_only())
     }
     /// The sidebar for this frame: drawn again only if the workbench notified, else the
     /// last frame's, with a catch-up draw set for at most `CATCH_UP` from its last.
@@ -220,6 +293,11 @@ impl Workbench {
     ) -> Option<gpui::AnyElement> {
         let r = self.redraw.as_ref()?;
         let (view, strip) = (r.sidebar.clone(), r.strip.clone());
+        let tick_pending = r.tick_pending.replace(false);
+        let board_motion_tick = r.board_marks.take_motion_tick();
+        let breath_only = r.sidebar_breath_only.replace(false);
+        let quiet_frame = !tick_pending
+            && (self.turning_alone(cx) || board_motion_tick || breath_only || self.blink_alone(cx));
         // Drawn embedded, the window's own sidebar stands beside it instead.
         let shown = !(self.sidebar.collapsed || self.hosts.embedded);
         let state = view.read(cx);
@@ -229,7 +307,7 @@ impl Workbench {
             strip.read(cx).waits(),
         ];
         let oldest = waits.into_iter().flatten().min();
-        let catch_up = (catch_up_on() && !self.turning_alone(cx))
+        let catch_up = (catch_up_on() && !quiet_frame)
             .then_some(oldest)
             .flatten()
             .filter(|_| !state.due.replace(true))
@@ -289,8 +367,14 @@ impl Workbench {
     /// A pane drew or changed: the workbench shows its title, bell and header, so it
     /// draws again, the sidebar does not.
     pub(super) fn pane_changed(&mut self, cx: &mut Context<Self>) {
+        if self.search.is_open() {
+            self.search.maybe_invalidate(cx);
+        }
         match self.redraw.as_ref() {
-            Some(r) => r.tick.update(cx, |_, cx| cx.notify()),
+            Some(r) => {
+                r.tick_pending.set(true);
+                r.tick.update(cx, |_, cx| cx.notify());
+            }
             None => cx.notify(),
         }
     }
@@ -299,6 +383,58 @@ impl Workbench {
     pub(super) fn terminal_titles_changed(&self, cx: &mut Context<Self>) {
         if let Some(r) = &self.redraw {
             tab_strip::ask(&r.strip, cx);
+        }
+    }
+    /// Wakes only `SidebarView` for the connecting breath animation without dirtying
+    /// `Workbench` or `TabStripView`.
+    pub(super) fn wake_sidebar_breath(
+        &self,
+        pending: &'static std::sync::atomic::AtomicBool,
+        every: Duration,
+        cx: &Context<Self>,
+    ) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if pending.swap(true, Relaxed) {
+            return;
+        }
+        let sidebar = self.redraw.as_ref().map(|r| r.sidebar.clone());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(every).await;
+            pending.store(false, Relaxed);
+            if let Some(view) = sidebar {
+                let _ = this.update(cx, |w, cx| {
+                    if let Some(r) = &w.redraw {
+                        r.sidebar_breath_only.set(true);
+                    }
+                    ask(&view, cx);
+                });
+            } else {
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .detach();
+    }
+    pub(super) fn board_marks(&self) -> Option<Rc<super::board::BoardMarks>> {
+        self.redraw.as_ref().map(|r| r.board_marks.clone())
+    }
+    pub(super) fn board_views(
+        &self,
+    ) -> Option<(
+        Entity<super::board::BoardBodyView>,
+        Entity<super::board::BoardMotionView>,
+    )> {
+        self.redraw
+            .as_ref()
+            .map(|r| (r.board_body.clone(), r.board_motion.clone()))
+    }
+    pub(super) fn claim_overflow_check(&self) -> bool {
+        self.redraw
+            .as_ref()
+            .is_none_or(|r| !r.overflow_check_pending.replace(true))
+    }
+    pub(super) fn finish_overflow_check(&self) {
+        if let Some(r) = &self.redraw {
+            r.overflow_check_pending.set(false);
         }
     }
     /// Draws the window again next frame the way a pane's change does: the sidebar keeps
@@ -344,6 +480,20 @@ impl Workbench {
     pub(super) fn before_render(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.redraw(cx);
         self.begin_turning_frame();
+        // Drop board motion marks once the board is no longer the active view.
+        let showing_board = self.nav.overview
+            && self.tasks.form.is_none()
+            && self.overview.cleanup.is_empty()
+            && self.nav.task_detail.is_none()
+            && !self.overview.closed_only
+            && !self.overview.show_closed
+            && !self.overview.show_hidden;
+        if !showing_board && let Some(r) = &self.redraw {
+            r.board_marks.clear();
+        }
+        async_cache::refresh_plugin_quotas(self.host.attached(), cx);
+        async_cache::refresh_context_fills(&self.workspace, self.host.attached(), cx);
+        super::dir_seen::flush_pending(cx);
         if self.pending_route.is_none() {
             return;
         }
