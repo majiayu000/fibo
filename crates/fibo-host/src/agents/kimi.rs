@@ -96,18 +96,28 @@ impl Adapter for Kimi {
         let Some((session, agent)) = location(path) else {
             return;
         };
+        let meta = state(session);
+        if let Some(cwd) = meta
+            .as_ref()
+            .and_then(|m| m["workDir"].as_str().or(m["cwd"].as_str()))
+        {
+            parser.observe_cwd(cwd);
+        }
         if agent == "main" {
-            parser.card.interactive = true;
+            if parser.card.hidden_reason.is_empty() {
+                parser.card.interactive = true;
+            }
             // `kimi fork` copies the source's wire, prompts and all, and names the source.
-            if let Some(from) =
-                state(session).and_then(|m| Some(m["forkedFrom"].as_str()?.to_owned()))
+            if let Some(from) = meta
+                .as_ref()
+                .and_then(|m| Some(m["forkedFrom"].as_str()?.to_owned()))
             {
                 parser.card.forked_from = from;
             }
             return;
         }
         parser.hide("Kimi 子代理");
-        if let Some(meta) = state(session) {
+        if let Some(meta) = meta {
             if let Some(parent) = meta["agents"][agent]["parentAgentId"].as_str() {
                 parser.card.parent = id(session, parent);
             }
@@ -132,32 +142,54 @@ impl Adapter for Kimi {
                     p.card.agent_name = short(&text(&r["input"]), 100);
                 }
             }
-            "turn.cancel" | "prompt.aborted" => p.phase(Turn::Interrupted, "", at, source),
+            "turn.cancel" | "prompt.aborted" => {
+                p.card.waiting.clear();
+                p.card.choices.clear();
+                p.phase(Turn::Interrupted, "", at, source);
+            }
             "interaction.request" => {
                 p.child_wait_from = None;
                 p.card.waiting = r["request"]["action"]
                     .as_str()
                     .unwrap_or("需要在 Kimi 终端回答")
                     .into();
+                p.card.choices.clear();
                 p.phase(Turn::Waiting, "", at, source);
             }
             "interaction.resolved" => {
                 p.card.waiting.clear();
+                p.card.choices.clear();
                 p.card.turn = Turn::Running;
-                p.card.updated = at;
+                p.card.updated = p.card.updated.max(at);
             }
-            "turn.ended" => match r["reason"].as_str() {
-                Some("completed") => p.phase(Turn::Completed, "", at, source),
-                Some("cancelled") => p.phase(Turn::Interrupted, "", at, source),
-                Some("failed") => p.phase(Turn::Error, "", at, source),
-                _ => (),
-            },
+            "turn.ended" => {
+                p.card.waiting.clear();
+                p.card.choices.clear();
+                match r["reason"].as_str() {
+                    Some("completed") => p.phase(Turn::Completed, "", at, source),
+                    Some("cancelled") => p.phase(Turn::Interrupted, "", at, source),
+                    Some("failed") => {
+                        let msg = text(
+                            r.get("error")
+                                .or_else(|| r.get("message"))
+                                .unwrap_or(&Value::Null),
+                        );
+                        if !msg.trim().is_empty() {
+                            p.card.error = short(&msg, 600);
+                        } else if p.card.error.is_empty() {
+                            p.card.error = "Kimi 回合失败".into();
+                        }
+                        p.phase(Turn::Error, "", at, source);
+                    }
+                    _ => (),
+                }
+            }
             "context.append_loop_event" => {
                 let e = &r["event"];
                 match e["type"].as_str().unwrap_or("") {
                     "content.part" if e["part"]["type"] == "text" => {
                         p.reply.push_str(e["part"]["text"].as_str().unwrap_or(""));
-                        p.card.updated = at;
+                        p.card.updated = p.card.updated.max(at);
                     }
                     "tool.call" => p.tool(
                         e["toolCallId"].as_str().unwrap_or(""),
@@ -180,8 +212,26 @@ impl Adapter for Kimi {
                         p.message(false, reply, at, source, final_answer);
                         match e["finishReason"].as_str() {
                             Some("end_turn") => p.phase(Turn::Completed, "", at, source),
-                            Some("interrupted") => p.phase(Turn::Interrupted, "", at, source),
-                            Some("error") => p.phase(Turn::Error, "", at, source),
+                            Some("interrupted") => {
+                                p.card.waiting.clear();
+                                p.card.choices.clear();
+                                p.phase(Turn::Interrupted, "", at, source);
+                            }
+                            Some("error") => {
+                                let msg = text(
+                                    e.get("error")
+                                        .or_else(|| e.get("message"))
+                                        .unwrap_or(&Value::Null),
+                                );
+                                if !msg.trim().is_empty() {
+                                    p.card.error = short(&msg, 600);
+                                } else if p.card.error.is_empty() {
+                                    p.card.error = "Kimi 步骤出错".into();
+                                }
+                                p.card.waiting.clear();
+                                p.card.choices.clear();
+                                p.phase(Turn::Error, "", at, source);
+                            }
                             _ => (),
                         }
                     }

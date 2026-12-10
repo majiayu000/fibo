@@ -85,29 +85,48 @@ impl Adapter for Dsh {
                 src,
             ),
             Some("approval/asked") => {
-                p.phase(Turn::Waiting, "", at, src);
+                p.child_wait_from = None;
                 p.card.waiting = d["reason"]
                     .as_str()
                     .or_else(|| d["toolName"].as_str())
                     .unwrap_or("等待审批")
                     .into();
+                p.card.choices.clear();
+                p.phase(Turn::Waiting, "", at, src);
             }
             Some("approval/decided") => {
                 // The turn/end event owns cancellation/failure, including denied approval.
                 p.card.waiting.clear();
+                p.card.choices.clear();
                 p.card.turn = Turn::Running;
+                p.card.updated = p.card.updated.max(at);
             }
             Some("turn/end") => {
                 let turn = match d["reason"]["kind"].as_str() {
                     Some("completed") => Turn::Completed,
                     Some("aborted" | "interrupted" | "forked") => Turn::Interrupted,
-                    Some("error") => Turn::Error,
+                    Some("error") => {
+                        let msg = text(
+                            d["reason"]
+                                .get("message")
+                                .or_else(|| d["reason"].get("error"))
+                                .or_else(|| d.get("error"))
+                                .unwrap_or(&Value::Null),
+                        );
+                        if !msg.trim().is_empty() {
+                            p.card.error = fibo_core::content::short(&msg, 600);
+                        } else if p.card.error.is_empty() {
+                            p.card.error = "DSH 回合出错".into();
+                        }
+                        Turn::Error
+                    }
                     _ => Turn::Unknown,
                 };
                 p.card.waiting.clear();
+                p.card.choices.clear();
                 p.phase(turn, "", at, src);
             }
-            Some("session/title") => {
+            Some("session/title") if !p.custom_name => {
                 if let Some(title) = d["title"].as_str().filter(|s| !s.trim().is_empty()) {
                     p.card.name = fibo_core::content::short(title, 70);
                 }

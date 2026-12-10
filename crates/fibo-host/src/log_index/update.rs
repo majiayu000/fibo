@@ -377,6 +377,10 @@ impl Index {
         } else {
             stored
         };
+        parser.file_mtime = Some((key.clone(), Some(updated)));
+        if let Some((_, cwd)) = &c.identity {
+            parser.observe_cwd(cwd);
+        }
         if !parser.card.interactive && parser.card.hidden_reason.is_empty() {
             adapter.observe_file(&mut parser, path);
         }
@@ -410,6 +414,9 @@ impl Index {
                     parser.observe_header(runtime, line);
                     if c.identity.is_none() {
                         c.identity = crate::agents::identity(runtime, path, line);
+                        if let Some((_, cwd)) = &c.identity {
+                            parser.observe_cwd(cwd);
+                        }
                     }
                     if line.last() != Some(&b'\n') {
                         break;
@@ -471,6 +478,9 @@ impl Index {
                     if !c.discard {
                         if c.identity.is_none() {
                             c.identity = crate::agents::identity(runtime, path, &c.pending);
+                            if let Some((_, cwd)) = &c.identity {
+                                parser.observe_cwd(cwd);
+                            }
                         }
                         parser.add(
                             runtime,
@@ -572,7 +582,10 @@ fn keep_turn_start(
     v: &serde_json::Value,
     source: fibo_core::content::Source,
 ) {
-    let mut probe = crate::content::Parser::default();
+    let mut probe = crate::content::Parser {
+        file_mtime: parser.file_mtime.clone(),
+        ..Default::default()
+    };
     let at = crate::content::seconds(&v["timestamp"]);
     crate::agents::adapter(runtime).add(&mut probe, v, at, &source);
     parser

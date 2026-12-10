@@ -313,19 +313,26 @@ impl Action {
 /// Turns one action on or off from now on, and keeps it for the next start.
 pub fn set_enabled(id: &str, on: bool) -> Result<(), String> {
     let path = off_path().ok_or(t!("找不到配置目录"))?;
-    // What is in memory came from this file; if it no longer parses, saving would replace it.
-    crate::state_file::read_for_update::<Vec<String>>(&path).map_err(|e| e.to_string())?;
-    let list = with_off(|off| {
-        off.retain(|d| d != id);
-        if !on {
-            off.push(id.to_owned());
-        }
-        off.clone()
-    });
+    let mut off = OFF.lock().unwrap_or_else(|e| e.into_inner());
+    let list = set_enabled_at(&path, id, on)?;
+    *off = Some(list);
+    Ok(())
+}
+
+fn set_enabled_at(path: &Path, id: &str, on: bool) -> Result<Vec<String>, String> {
+    let mut list: Vec<String> =
+        crate::state_file::read_for_update(path).map_err(|e| e.to_string())?;
+    list.retain(|d| d != id);
+    if !on {
+        list.push(id.to_owned());
+    }
+    let bytes = serde_json::to_vec_pretty(&list)
+        .map_err(|e| t!("无法保存 {path}：{e}", path = path.display(), e))?;
     path.parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&path, serde_json::to_vec_pretty(&list).unwrap_or_default()))
-        .map_err(|e| t!("无法保存 {path}：{e}", path = path.display(), e))
+        .and_then(|()| fibo_platform::fs::write_atomic(path, &bytes))
+        .map_err(|e| t!("无法保存 {path}：{e}", path = path.display(), e))?;
+    Ok(list)
 }
 /// Every loaded action, plugin by plugin.
 pub fn all() -> &'static [Action] {
@@ -536,5 +543,36 @@ mod tests {
             )
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn set_enabled_preserves_disk_entries_writes_atomically_and_refuses_corrupt_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "kl-action-off-{}-{}",
+            std::process::id(),
+            crate::content::now()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("actions-off.json");
+
+        // Fresh file: disables one action atomically without leaving temporaries.
+        assert_eq!(set_enabled_at(&path, "a", false).unwrap(), ["a"]);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        // External edit on disk is preserved rather than overwritten by stale memory.
+        std::fs::write(&path, r#"["external"]"#).unwrap();
+        assert_eq!(
+            set_enabled_at(&path, "b", false).unwrap(),
+            ["external", "b"]
+        );
+        assert_eq!(set_enabled_at(&path, "external", true).unwrap(), ["b"]);
+
+        // Corrupt file is refused and left untouched.
+        let corrupt = r#"["unclosed"#;
+        std::fs::write(&path, corrupt).unwrap();
+        assert!(set_enabled_at(&path, "c", false).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), corrupt);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

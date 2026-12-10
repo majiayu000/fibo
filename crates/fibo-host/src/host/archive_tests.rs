@@ -34,9 +34,30 @@ fn stored(host: &mut Host) {
 fn an_archived_conversation_comes_back_as_itself() {
     let (mut host, root) = fixture();
     stored(&mut host);
+    let mut next = host.workspace.clone();
+    next.agent_sessions
+        .push(session("parent", 1, None, false).into());
+    let flags = vec!["--model".to_owned(), "custom".to_owned()];
+    next.agent_launch.insert("old".into(), flags.clone());
+    next.seen_turns.insert("old".into(), "last-review".into());
+    next.review_branches.insert("old".into(), "parent".into());
+    host.commit(next).unwrap();
+
     host.archive_idle().unwrap();
-    assert!(host.workspace.agent_sessions.is_empty());
+    assert!(!host.workspace.agent_sessions.iter().any(|s| s.id == "old"));
     assert!(host.workspace.terminals.is_empty());
+    // Read the durable data independently before the archived conversation returns.
+    let (_, archived) = Store::open(&root).unwrap();
+    assert_eq!(archived.agent_launch.get("old"), Some(&flags));
+    assert_eq!(
+        archived.seen_turns.get("old").map(String::as_str),
+        Some("last-review")
+    );
+    assert_eq!(
+        archived.review_branches.get("old").map(String::as_str),
+        Some("parent")
+    );
+
     // Its log moved: recognition sees the same CLI conversation under a new row.
     let mut next = host.workspace.clone();
     next.observe_agent(AgentSession {
@@ -46,18 +67,31 @@ fn an_archived_conversation_comes_back_as_itself() {
     })
     .unwrap();
     host.commit(next).unwrap();
-    let back = &host.workspace.agent_sessions;
-    assert_eq!(back.len(), 1);
+    let mut back = host
+        .workspace
+        .agent_sessions
+        .iter()
+        .filter(|s| s.cli_session_id == "old");
+    let restored = back.next().unwrap();
+    assert!(back.next().is_none());
     assert_eq!(
-        (back[0].id.as_str(), back[0].name.as_str(), &back[0].outcome),
+        (
+            restored.id.as_str(),
+            restored.name.as_str(),
+            &restored.outcome
+        ),
         ("old", "我起的名", &Outcome::Completed)
     );
-    assert_eq!(back[0].terminal.as_deref(), Some("t"));
+    assert_eq!(restored.terminal.as_deref(), Some("t"));
     assert!(host.workspace.terminals.iter().any(|t| t.id == "t"));
-    // The store kept one row, and a host started on it sees the same.
-    let (_, loaded) = Store::open(&root).unwrap();
-    assert_eq!(loaded.agent_sessions.len(), 1);
-    assert_eq!(loaded.agent_sessions[0].name, "我起的名");
+    assert_eq!(host.workspace.agent_launch.get("old"), Some(&flags));
+    assert_eq!(
+        host.workspace
+            .review_branches
+            .get("old")
+            .map(String::as_str),
+        Some("parent")
+    );
     drop(host); // Windows 不删还开着的文件.
     fs::remove_dir_all(root).unwrap();
 }

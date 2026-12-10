@@ -58,6 +58,8 @@ pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
                             return Ok(());
                         };
                         let mut host = lock(&shared)?;
+                        // Running and stale deadlines change projected status even
+                        // when there is no persisted outcome to expire.
                         let mut next = host.workspace.clone();
                         next.expire_outcomes(fibo_core::content::now());
                         host.commit(next)?;
@@ -488,19 +490,27 @@ pub(super) fn serve_runtime(
     {
         let weak = Arc::downgrade(&host);
         let supervisor = remote::Supervisor::start(root, move || {
-            if let Some(host) = weak.upgrade() {
-                if let Err(e) = lock(&host).and_then(|mut h| h.remote_changed()) {
-                    eprintln!("publish remote status: {e}");
-                }
+            let Some(host) = weak.upgrade() else {
+                return;
+            };
+            let Some(remote) = lock(&host).ok().and_then(|h| h.remote.clone()) else {
+                return;
+            };
+            let status = remote.status();
+            if let Err(e) = lock(&host).and_then(|mut h| h.apply_remote(status)) {
+                eprintln!("publish remote status: {e}");
             }
         });
-        let mut h = lock(&host)?;
-        if !h.report_back.is_empty() {
-            let workspace = h.snapshot();
-            h.deliver_reports(&workspace);
+        {
+            let mut h = lock(&host)?;
+            if !h.report_back.is_empty() {
+                let workspace = h.snapshot();
+                h.deliver_reports(&workspace);
+            }
+            h.remote = Some(Arc::clone(&supervisor));
         }
-        h.remote = Some(supervisor);
-        if let Err(e) = h.remote_changed() {
+        let status = supervisor.status();
+        if let Err(e) = lock(&host)?.apply_remote(status) {
             eprintln!("publish remote status: {e}");
         }
     }

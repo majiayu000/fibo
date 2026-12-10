@@ -237,19 +237,19 @@ pub struct Parser {
     pub card: Content,
     /// The paths this turn pushed off the card's list of files, hashed.
     #[serde(default)]
-    evicted_files: std::collections::HashSet<u64>,
-    turn_id: String,
-    last_user: String,
-    last_user_turn: String,
+    pub(super) evicted_files: std::collections::HashSet<u64>,
+    pub(super) turn_id: String,
+    pub(super) last_user: String,
+    pub(super) last_user_turn: String,
     pub(crate) calls: BTreeMap<String, Call>,
     /// Reply text a CLI streams in chunks, put on the card once its segment ends.
     #[serde(default)]
     pub(crate) reply: String,
-    executions: BTreeMap<String, String>,
+    pub(super) executions: BTreeMap<String, String>,
     /// A turn end arrived while a dialog was still shown; settles the turn once the dialog
     /// is known to be gone.
     #[serde(default)]
-    completed_while_waiting: bool,
+    pub(super) completed_while_waiting: bool,
     /// The turn a subagent's dialog interrupted, restored once that dialog is gone.
     #[serde(default)]
     pub(crate) child_wait_from: Option<Turn>,
@@ -262,20 +262,19 @@ pub struct Parser {
     #[serde(skip)]
     pub(crate) inherited: bool,
     #[serde(skip)]
+    pub(crate) file_mtime: Option<(String, Option<u64>)>,
+    #[serde(skip)]
     pub records: Vec<Record>,
     /// "Running→Waiting Hook" lines for the status trace, one per change of `card.turn`.
     #[serde(skip)]
     pub transitions: Vec<String>,
     /// The content rules this state was built under, `RULES` when saved. State from older
     /// rules is rebuilt from the log instead of continued.
-    #[serde(rename = "_rules", default, serialize_with = "current_rules")]
+    #[serde(rename = "_rules", default, serialize_with = "db::current_rules")]
     pub(crate) rules: u32,
 }
 /// Bumped when parsing rules change what a saved state means; such states are reseeded.
-pub const RULES: u32 = 21;
-fn current_rules<S: serde::Serializer>(_: &u32, s: S) -> Result<S::Ok, S::Error> {
-    s.serialize_u32(RULES)
-}
+pub const RULES: u32 = 22;
 /// What `claude agents --json` says about a live session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Official {
@@ -299,6 +298,7 @@ impl Parser {
         }
     }
     pub(crate) fn metadata(&mut self, runtime: Agent, v: &Value) {
+        self.observe_record_cwd(v);
         crate::agents::adapter(runtime).metadata(self, v);
     }
     /// The first reason a session is not the user's own conversation wins.
@@ -345,7 +345,12 @@ impl Parser {
         source: &Source,
         final_answer: bool,
     ) {
-        let s = if user { user_text(&s) } else { s };
+        let s = if user {
+            self.machine_prompt(&s);
+            user_text(&s)
+        } else {
+            s
+        };
         if s.is_empty() {
             return;
         }
@@ -497,7 +502,7 @@ impl Parser {
         let record = self.add_line(runtime, line, source);
         let detail = match record {
             Some(v) if self.card.turn != before => {
-                log_detail(&v, self.records.get(from..).unwrap_or_default())
+                db::log_detail(&v, self.records.get(from..).unwrap_or_default())
             }
             _ => String::new(),
         };
@@ -695,26 +700,6 @@ impl Parser {
         self.card.signal_detail = detail;
         self.transitions
             .push(format!("{before:?}→{:?} {signal}", self.card.turn));
-    }
-}
-/// The log record that changed the turn: its type (with the payload type or subtype that
-/// refines it) and a snippet of what it said, from the newest record it produced.
-fn log_detail(v: &Value, records: &[Record]) -> String {
-    let ty = v["type"].as_str().unwrap_or("?");
-    let kind = match v["payload"]["type"].as_str().or(v["subtype"].as_str()) {
-        Some(sub) => format!("{ty}·{sub}"),
-        None => ty.to_owned(),
-    };
-    let said = records
-        .iter()
-        .rev()
-        .find(|r| r.kind != "turn" && !r.text.trim().is_empty());
-    match said {
-        Some(r) => format!(
-            "记录：{kind}「{}」",
-            short(&fibo_core::content::plain_line(&r.text), 60)
-        ),
-        None => format!("记录：{kind}"),
     }
 }
 /// Claude Code lists the watch it keeps on a published Artifact (new versions and

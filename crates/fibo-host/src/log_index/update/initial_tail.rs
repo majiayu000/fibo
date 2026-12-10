@@ -57,7 +57,10 @@ impl Index {
                     .position(|b| *b == b'\n')
                     .map_or(body.len(), |i| i + 1)
             };
-            let mut probe = crate::content::Parser::default();
+            let mut probe = crate::content::Parser {
+                file_mtime: parser.file_mtime.clone(),
+                ..Default::default()
+            };
             let mut offset = start + skip as u64;
             for line in body[skip..].split_inclusive(|b| *b == b'\n') {
                 if let Some(record) = line.strip_suffix(b"\n") {

@@ -20,6 +20,8 @@ const DEPTH: usize = 6;
 const WALK: Duration = Duration::from_secs(1);
 /// How long counting changes in all listed repositories may take; slower ones say none.
 const STATUS: Duration = Duration::from_secs(3);
+/// Maximum bytes read from one `git status --porcelain -z` invocation; larger output stays uncounted.
+const MAX_STATUS_BYTES: usize = 4 << 20;
 const AT_ONCE: usize = 8;
 
 pub(super) fn home() -> io::Result<PathBuf> {
@@ -238,12 +240,10 @@ fn changes(found: &[PathBuf], repos: &[Option<Repo>]) -> Vec<Option<u32>> {
                 continue;
             };
             // Read beside the others, so a long listing never fills its pipe and stalls.
-            let mut stdout = child.stdout.take().expect("piped");
+            let stdout = child.stdout.take().expect("piped");
             let tx = tx.clone();
             std::thread::spawn(move || {
-                let mut bytes = Vec::new();
-                let read = stdout.read_to_end(&mut bytes).is_ok();
-                let _ = tx.send((i, read.then_some(bytes)));
+                let _ = tx.send((i, read_bounded(stdout, MAX_STATUS_BYTES)));
             });
             running.insert(i, child);
         }
@@ -255,8 +255,13 @@ fn changes(found: &[PathBuf], repos: &[Option<Repo>]) -> Vec<Option<u32>> {
             break;
         };
         if let Some(mut child) = running.remove(&i) {
-            let ok = child.wait().is_ok_and(|s| s.success());
-            out[i] = bytes.filter(|_| ok).map(|b| count(&b));
+            if let Some(bytes) = bytes {
+                let ok = child.wait().is_ok_and(|s| s.success());
+                out[i] = ok.then(|| count(&bytes));
+            } else {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
     }
     for child in running.values_mut() {
@@ -264,6 +269,15 @@ fn changes(found: &[PathBuf], repos: &[Option<Repo>]) -> Vec<Option<u32>> {
         let _ = child.wait();
     }
     out
+}
+
+fn read_bounded(reader: impl Read, limit: usize) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader
+        .take((limit + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() <= limit).then_some(bytes)
 }
 
 fn status_command(dir: &Path) -> Command {
@@ -300,5 +314,13 @@ mod tests {
         let (found, cut) = find(&home, "wanted", Duration::from_secs(30));
         assert!(!cut && found == [home.join("sub/wanted")], "{found:?}");
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn git_status_output_over_the_byte_cap_is_dropped_without_oom() {
+        let within = vec![b'a'; 16];
+        assert_eq!(read_bounded(&within[..], 16), Some(within));
+        let over = [b'a'; 17];
+        assert_eq!(read_bounded(&over[..], 16), None);
     }
 }

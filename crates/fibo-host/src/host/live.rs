@@ -3,6 +3,7 @@
 use super::*;
 use fibo_platform::local;
 
+mod cleanup;
 mod clipboard;
 pub(super) use clipboard::asked as clipboard_asked;
 mod stop;
@@ -274,7 +275,11 @@ fn persist_exit(host: &mut Host, terminal: &LiveTerminal, id: &str) -> io::Resul
     live.broadcast(STATUS, status);
     drop(live);
     if state == ProcessState::Exited {
-        host.terminal_tokens.remove(id);
+        if cleanup::clear_terminal_runtime(host, id) {
+            if let Err(e) = host.publish_status() {
+                eprintln!("publish terminal {id} exit cleanup: {e}");
+            }
+        }
         release_ended(host);
     }
     Ok(())
@@ -284,26 +289,37 @@ fn persist_exit(host: &mut Host, terminal: &LiveTerminal, id: &str) -> io::Resul
 /// use to anyone, and macOS shares a few hundred ptys among all programs. Only one whose
 /// tab or pane was closed goes; one launched and not yet placed may still be shown.
 pub(super) fn release_ended(host: &mut Host) {
-    let Host {
-        closed,
-        terminals,
-        terminal_tokens,
-        workspace,
-        ..
-    } = host;
-    closed.retain(|id, closing| {
-        // A physically ended PTY may still be needed to retry its exit write.
-        let ended = !terminals.contains_key(id)
-            || workspace
-                .terminals
-                .iter()
-                .any(|t| &t.id == id && t.state == ProcessState::Exited);
-        if ended {
-            terminals.remove(id);
-            terminal_tokens.remove(id);
+    let mut released = Vec::new();
+    {
+        let Host {
+            closed,
+            terminals,
+            workspace,
+            ..
+        } = host;
+        closed.retain(|id, closing| {
+            // A physically ended PTY may still be needed to retry its exit write.
+            let ended = !terminals.contains_key(id)
+                || workspace
+                    .terminals
+                    .iter()
+                    .any(|t| &t.id == id && t.state == ProcessState::Exited);
+            if ended {
+                terminals.remove(id);
+                released.push(id.clone());
+            }
+            !ended || closing.armed()
+        });
+    }
+    let mut changed = false;
+    for id in released {
+        changed |= cleanup::clear_terminal_runtime(host, &id);
+    }
+    if changed {
+        if let Err(e) = host.publish_status() {
+            eprintln!("publish released terminal cleanup: {e}");
         }
-        !ended || closing.armed()
-    });
+    }
 }
 
 /// How a terminal's process end is seen: a child this host spawned, or, after a handoff,

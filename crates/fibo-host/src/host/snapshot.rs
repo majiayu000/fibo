@@ -7,8 +7,9 @@ impl Host {
         self.overlay(&mut w);
         w
     }
-    /// What changed since `base`, worked out under the host's lock. Content is shared with
-    /// the host's own, so what no one changed compares by pointer and nothing is copied.
+    /// What changed since `base`. Content is shared with the host's own, so what no one
+    /// changed compares by pointer and nothing is copied.
+    #[cfg(test)]
     pub(super) fn brief(
         &self,
         base: Option<&fibo_core::workspace_delta::Index>,

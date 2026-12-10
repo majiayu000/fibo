@@ -317,18 +317,20 @@ pub(super) fn check_screen_wait(
     shared: &Shared,
     id: &str,
 ) -> io::Result<Option<Instant>> {
-    // Before any conversation there may be this prompt, so it is read on every quiet screen.
-    let tail = {
+    // Capture the viewport, last input time and read timestamp once under the terminal lock.
+    let (tail, input_at, read_at) = {
         let live = lock(terminal)?;
         if live.exited {
             return Ok(None);
         }
-        live.vt.tail_text(usize::from(live.rows))?
+        let tail = live.vt.tail_text(usize::from(live.rows))?;
+        (tail, live.input_at, Instant::now())
     };
-    lock(shared)?.read_first_asks(id, &tail)?;
-    // Each CLI's own screen rules; one with no Agent yet is read with the default ones.
+    // Before any conversation there may be a trust/update prompt, read on every quiet screen.
+    // Each CLI uses its own screen rules; one with no Agent yet uses the default ones.
     let agent = {
-        let host = lock(shared)?;
+        let mut host = lock(shared)?;
+        host.read_first_asks(id, &tail)?;
         let agent = host.workspace.current_agent(id).map(|s| s.runtime);
         if agent.is_none() && !host.screen_waits.get(id).is_some_and(|e| e.waiting()) {
             return Ok(None);
@@ -339,14 +341,6 @@ pub(super) fn check_screen_wait(
         crate::screen_rules::default_rules,
         crate::screen_rules::rules,
     );
-    let (tail, input_at, read_at) = {
-        let live = lock(terminal)?;
-        if live.exited {
-            return Ok(None);
-        }
-        let tail = live.vt.tail_text(usize::from(live.rows))?;
-        (tail, live.input_at, Instant::now())
-    };
     let seen = crate::screen_rules::explain(rules, &tail);
     let settle = input_at.map(|at| at + INPUT_SETTLE);
     if let Some(settle) = settle.filter(|at| seen.waiting() && *at > Instant::now()) {

@@ -6,11 +6,18 @@
 use super::text;
 use base64::Engine;
 use serde_json::{json, Value};
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const MODEL: &str = "ggml-large-v3-turbo-q5_0.bin";
+/// Maximum wall time for one `ffmpeg` or `whisper-cli` invocation.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
+/// Maximum stdout / stderr bytes kept per child process.
+const OUTPUT_LIMIT: usize = 256 * 1024;
+const DRAIN: Duration = Duration::from_millis(200);
 /// Skips what no one says: without it, a pause before speaking came back as a video's opening
 /// credits (2026-11-28 phone: 「优优独播剧场——YoYo Television Series Exclusive」).
 const VAD: &str = "ggml-silero-v5.1.2.bin";
@@ -93,7 +100,14 @@ fn read(
     let (m4a, wav) = (dir.join("in.m4a"), dir.join("in.wav"));
     std::fs::write(&m4a, audio)?;
     run(Command::new(ffmpeg)
-        .args(["-loglevel", "error", "-y", "-i"])
+        .args([
+            "-loglevel",
+            "error",
+            "-y",
+            "-protocol_whitelist",
+            "file",
+            "-i",
+        ])
         .arg(&m4a)
         .args(["-ar", "16000", "-ac", "1"])
         .arg(&wav))?;
@@ -121,14 +135,77 @@ fn read(
 
 /// The program's output, or why it failed.
 fn run(command: &mut Command) -> io::Result<String> {
+    run_with_limits(command, COMMAND_TIMEOUT, OUTPUT_LIMIT)
+}
+
+fn collect_bounded(
+    mut pipe: impl Read + Send + 'static,
+    limit: usize,
+) -> (Arc<Mutex<Vec<u8>>>, mpsc::Receiver<()>) {
+    let kept = Arc::new(Mutex::new(Vec::new()));
+    let (done, closed) = mpsc::channel();
+    let into = Arc::clone(&kept);
+    std::thread::spawn(move || {
+        let mut chunk = [0u8; 8192];
+        while let Ok(n) = pipe.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            let mut buf = into.lock().unwrap_or_else(|e| e.into_inner());
+            let room = limit.saturating_sub(buf.len());
+            if room > 0 {
+                buf.extend_from_slice(&chunk[..n.min(room)]);
+            }
+        }
+        let _ = done.send(());
+    });
+    (kept, closed)
+}
+
+fn run_with_limits(command: &mut Command, timeout: Duration, limit: usize) -> io::Result<String> {
     fibo_platform::process::no_console(command);
-    let out = command.stdin(Stdio::null()).output()?;
-    if !out.status.success() {
-        let why = String::from_utf8_lossy(&out.stderr);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let (mut child, group) = fibo_platform::process::Group::spawn(command)?;
+    let stdout = child.stdout.take().expect("piped");
+    let stderr = child.stderr.take().expect("piped");
+    let (out, out_closed) = collect_bounded(stdout, limit);
+    let (err, err_closed) = collect_bounded(stderr, limit);
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() >= deadline => {
+                group.kill();
+                let _ = child.wait();
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    t!("语音识别失败：{last}", last = "timeout"),
+                ));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Err(e) => {
+                group.kill();
+                return Err(e);
+            }
+        }
+    };
+    group.kill();
+    let drain_until = Instant::now() + DRAIN;
+    for closed in [out_closed, err_closed] {
+        let left = drain_until.saturating_duration_since(Instant::now());
+        let _ = closed.recv_timeout(left);
+    }
+    let out_bytes = out.lock().map(|b| b.clone()).unwrap_or_default();
+    let err_bytes = err.lock().map(|b| b.clone()).unwrap_or_default();
+    if !status.success() {
+        let why = String::from_utf8_lossy(&err_bytes);
         let last = why.lines().last().unwrap_or_default().to_owned();
         return Err(io::Error::other(t!("语音识别失败：{last}", last)));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(String::from_utf8_lossy(&out_bytes).into_owned())
 }
 
 #[cfg(test)]
@@ -158,5 +235,34 @@ mod tests {
             full_width("Run it, then tell me: done?"),
             "Run it, then tell me: done?"
         );
+    }
+
+    #[test]
+    fn child_timeout_and_output_limit_are_enforced() {
+        let mut slow = if cfg!(windows) {
+            let mut cmd = Command::new("cmd");
+            cmd.args(["/C", "ping -n 10 127.0.0.1 >nul"]);
+            cmd
+        } else {
+            let mut cmd = Command::new(fibo_platform::shell::sh());
+            cmd.args(["-c", "sleep 10"]);
+            cmd
+        };
+        let started = Instant::now();
+        let err = run_with_limits(&mut slow, Duration::from_millis(150), 1024).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(2));
+
+        let mut noisy = if cfg!(windows) {
+            let mut cmd = Command::new("cmd");
+            cmd.args(["/C", "for /L %i in (1,1,100) do @echo aaaaaaaaaaaaaaaa"]);
+            cmd
+        } else {
+            let mut cmd = Command::new(fibo_platform::shell::sh());
+            cmd.args(["-c", "yes a | head -c 4096"]);
+            cmd
+        };
+        let out = run_with_limits(&mut noisy, Duration::from_secs(5), 256).unwrap();
+        assert_eq!(out.len(), 256);
     }
 }

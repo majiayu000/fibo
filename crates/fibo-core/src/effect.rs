@@ -404,19 +404,48 @@ static EFFECTS: crate::plugin::Slot<(Vec<Preset>, Vec<Loaded>)> = crate::plugin:
 static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
 /// What settings picked; None plays the built-in seal.
 static PICKED: Mutex<Option<Pick>> = Mutex::new(None);
+/// The saved pick file existed at startup but could not be read or parsed; automatic
+/// plugin reloads must not overwrite it until the user picks again explicitly.
+static PICKED_UNREADABLE: AtomicBool = AtomicBool::new(false);
 
 fn picked_path() -> Option<PathBuf> {
     crate::agent::config_dir().map(|d| d.join("complete"))
+}
+
+fn read_saved(path: &Path) -> Result<Option<Pick>, String> {
+    let Some(bytes) = crate::state_file::read_if_present(path).map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|e| t!("{path} 格式不对，未改动：{e}", path = path.display(), e))?;
+    Pick::parse(text).map(Some).ok_or_else(|| {
+        t!(
+            "{path} 格式不对，未改动：{e}",
+            path = path.display(),
+            e = "unknown effect"
+        )
+    })
+}
+
+fn install_from(path: Option<&Path>, presets: &[Preset]) -> (Option<Pick>, bool) {
+    match path.map(read_saved) {
+        None => (settled(None, presets), false),
+        Some(Ok(saved)) => (settled(saved, presets), false),
+        Some(Err(e)) => {
+            eprintln!("fibo: {e}");
+            (None, true)
+        }
+    }
 }
 
 /// Loads the installed plugins' effects once (after `plugin::install`) and what settings
 /// picked, and reads the system's reduce-motion setting off the main thread.
 pub fn install() {
     EFFECTS.get_or_init(|| load(crate::plugin::files(crate::plugin::Kind::Effects)));
-    let saved = picked_path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|t| Pick::parse(&t));
-    *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = settled(saved, presets());
+    let path = picked_path();
+    let (choice, unreadable) = install_from(path.as_deref(), presets());
+    PICKED_UNREADABLE.store(unreadable, Ordering::Relaxed);
+    *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = choice;
     std::thread::spawn(|| {
         REDUCE_MOTION.store(fibo_platform::desktop::reduce_motion(), Ordering::Relaxed);
     });
@@ -464,7 +493,9 @@ pub(crate) fn reload() {
     let Some(before) = before else {
         return;
     };
-    if let Some(pick) = follow(picked().as_ref(), &before, presets()) {
+    if !PICKED_UNREADABLE.load(Ordering::Relaxed)
+        && let Some(pick) = follow(picked().as_ref(), &before, presets())
+    {
         let _ = self::pick(pick);
     }
 }
@@ -476,20 +507,24 @@ pub fn presets() -> &'static [Preset] {
 pub fn picked() -> Option<Pick> {
     PICKED.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
-/// Picks the animation from now on and keeps it for the next start; None is the seal.
-pub fn pick(choice: Option<Pick>) -> Result<(), String> {
-    let path = picked_path().ok_or(t!("找不到配置目录"))?;
-    match &choice {
+fn write_pick(path: &Path, choice: Option<&Pick>) -> Result<(), String> {
+    match choice {
         Some(c) => path
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&path, c.name())),
-        None => match std::fs::remove_file(&path) {
+            .and_then(|()| fibo_platform::fs::write_atomic(path, c.name().as_bytes())),
+        None => match std::fs::remove_file(path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         },
     }
-    .map_err(|e| t!("无法保存 {path}：{e}", path = path.display(), e))?;
+    .map_err(|e| t!("无法保存 {path}：{e}", path = path.display(), e))
+}
+/// Picks the animation from now on and keeps it for the next start; None is the seal.
+pub fn pick(choice: Option<Pick>) -> Result<(), String> {
+    let path = picked_path().ok_or(t!("找不到配置目录"))?;
+    write_pick(&path, choice.as_ref())?;
+    PICKED_UNREADABLE.store(false, Ordering::Relaxed);
     *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = choice;
     Ok(())
 }
@@ -676,5 +711,55 @@ mod tests {
             settled(Some(Pick::Builtin(Style::Fade)), &both),
             Some(Pick::Builtin(Style::Fade))
         );
+    }
+
+    #[test]
+    fn install_distinguishes_missing_from_corrupt_and_write_pick_is_atomic() {
+        let dir = std::env::temp_dir().join(format!(
+            "kl-effect-pick-{}-{}",
+            std::process::id(),
+            crate::content::now()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("complete");
+        let presets = [Preset {
+            id: "complete-sweep".into(),
+            name: "sweep".into(),
+            complete: Complete::of(Style::Sweep),
+        }];
+
+        // Absent file means never picked: falls through to last installed preset.
+        assert_eq!(
+            install_from(Some(&path), &presets),
+            (Some(Pick::Plugin("complete-sweep".into())), false)
+        );
+
+        // Corrupt file is not treated as missing; returns default fallback and marks unreadable.
+        std::fs::write(&path, "not-a-valid-style\n").unwrap();
+        assert_eq!(install_from(Some(&path), &presets), (None, true));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "not-a-valid-style\n"
+        );
+
+        #[cfg(unix)]
+        {
+            let link = dir.join("dangling-complete");
+            std::os::unix::fs::symlink("missing-target", &link).unwrap();
+            assert_eq!(install_from(Some(&link), &presets), (None, true));
+            let _ = std::fs::remove_file(&link);
+        }
+
+        // Atomic write replaces whole file and leaves no temporaries behind.
+        write_pick(&path, Some(&Pick::Builtin(Style::Fade))).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "fade");
+        assert_eq!(
+            install_from(Some(&path), &presets),
+            (Some(Pick::Builtin(Style::Fade)), false)
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -22,13 +22,12 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         Request::BriefAll(since, request) => (since, request, true),
         request => return super::client::dispatch(shared, request),
     };
-    // A refresh, by far the most frequent, is worked out against the host's own content
-    // under its lock; an edit or a launch replies with the workspace it left. The host's
-    // lock is taken before the two here, as an edit takes it before them too.
-    let from = match *request {
-        Request::Workspace => Source::Host(super::lock(shared)?),
+    // Take an owned snapshot (content is Arc-shared) and release the Host lock before
+    // acquiring SENT/HASHES and computing the delta.
+    let workspace = match *request {
+        Request::Workspace => super::lock(shared)?.snapshot(),
         request => match super::client::dispatch(shared, request)? {
-            Reply::Workspace(w) => Source::Reply(Box::new(w)),
+            Reply::Workspace(w) => w,
             other => return Ok(other),
         },
     };
@@ -39,11 +38,8 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
     let mut hashes = HASHES
         .lock()
         .map_err(|_| io::Error::other("brief lock poisoned"))?;
-    let (delta, index) = match from {
-        Source::Host(host) => host.brief(base, fields, &mut hashes),
-        Source::Reply(w) => diff_with(*w, base, fields, &mut hashes),
-    }
-    .map_err(io::Error::other)?;
+    let (delta, index) =
+        diff_with(workspace, base, fields, &mut hashes).map_err(io::Error::other)?;
     drop(hashes);
     if !sent.iter().any(|i| i.stamp == index.stamp) {
         if sent.len() == KEPT {
@@ -52,9 +48,4 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         sent.push_back(index);
     }
     Ok(Reply::WorkspaceDelta(Box::new(delta)))
-}
-
-enum Source<'a> {
-    Host(std::sync::MutexGuard<'a, super::Host>),
-    Reply(Box<fibo_core::model::Workspace>),
 }

@@ -181,3 +181,40 @@ fn a_conversation_resumed_elsewhere_no_longer_belongs_to_the_lost_pane() {
         "the old pane remains a shell"
     );
 }
+
+#[test]
+fn archiving_keeps_session_metadata_and_prunes_terminal_only_maps() {
+    let mut w = ended();
+    w.seen_turns.insert("closed".into(), "t1".into());
+    w.seen_turns.insert("deferred".into(), "t2".into());
+    w.agent_launch
+        .insert("closed".into(), vec!["--model".into(), "x".into()]);
+    w.agent_launch
+        .insert("deferred".into(), vec!["--model".into(), "y".into()]);
+    w.review_branches.insert("closed".into(), "deferred".into());
+    w.pending_tasks.insert("pty-closed".into(), None);
+    w.pending_tasks.insert("pty-deferred".into(), None);
+    w.agent_starts.insert(
+        "pty-closed".into(),
+        crate::model::AgentStart::new(crate::model::Agent::Codex, None),
+    );
+    w.agent_starts.insert(
+        "pty-deferred".into(),
+        crate::model::AgentStart::new(crate::model::Agent::Codex, None),
+    );
+
+    assert!(archive(&mut w, now() + 31 * DAY, &HashSet::new()));
+    assert!(!w.agent_sessions.iter().any(|s| s.id == "closed"));
+    assert_eq!(w.seen_turns.get("closed").map(String::as_str), Some("t1"));
+    assert!(w.seen_turns.contains_key("deferred"));
+    assert!(w.agent_launch.contains_key("closed"));
+    assert!(w.agent_launch.contains_key("deferred"));
+    assert_eq!(
+        w.review_branches.get("closed").map(String::as_str),
+        Some("deferred")
+    );
+    assert!(!w.pending_tasks.contains_key("pty-closed"));
+    assert!(w.pending_tasks.contains_key("pty-deferred"));
+    assert!(!w.agent_starts.contains_key("pty-closed"));
+    assert!(w.agent_starts.contains_key("pty-deferred"));
+}

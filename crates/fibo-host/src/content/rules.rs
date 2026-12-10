@@ -81,6 +81,79 @@ pub(super) fn sentence(line: &str, at: usize) -> &str {
         .map_or(line.len(), |(i, c)| at + i + c.len_utf8());
     &line[start..end]
 }
+const STRIP_TAGS: &[(&str, &str)] = &[
+    ("<system-reminder", "</system-reminder"),
+    ("<environment_context", "</environment_context"),
+    ("<instructions", "</instructions"),
+    ("<INSTRUCTIONS", "</INSTRUCTIONS"),
+    ("<skills_instructions", "</skills_instructions"),
+    ("<permissions instructions", "</permissions instructions"),
+    ("<collaboration_mode", "</collaboration_mode"),
+    ("<command-name", "</command-name"),
+    ("<command-message", "</command-message"),
+    ("<command-args", "</command-args"),
+    ("<local-command-caveat", "</local-command-caveat"),
+    ("<local-command-stdout", "</local-command-stdout"),
+    ("<hook-output", "</hook-output"),
+    ("<hook-context", "</hook-context"),
+    ("<task-notification", "</task-notification"),
+    ("<cross-session-message", "</cross-session-message"),
+    ("<side-sessions-event", "</side-sessions-event"),
+    ("<teammate-message", "</teammate-message"),
+    ("<context", "</context"),
+    ("<quoted_text", "</quoted_text"),
+    ("<paste", "</paste"),
+    ("<pasted_text", "</pasted_text"),
+    ("<pasted_content", "</pasted_content"),
+    ("<in-app-browser-context", "</in-app-browser-context"),
+    ("<reference", "</reference"),
+    ("<file_contents", "</file_contents"),
+    ("<skill", "</skill"),
+    ("<skill_content", "</skill_content"),
+    ("<hook-additional-context", "</hook-additional-context"),
+];
+
+fn strip_wrapper_tags(clean: &mut String) {
+    if !clean.contains('<') {
+        return;
+    }
+    for &(open, close) in STRIP_TAGS {
+        let mut cursor = 0;
+        while let Some(rel) = clean[cursor..].find(open) {
+            let start = cursor + rel;
+            let after_open = start + open.len();
+            let boundary = clean.as_bytes().get(after_open).copied();
+            if !boundary.is_some_and(|c| c == b'>' || c.is_ascii_whitespace()) {
+                cursor = after_open;
+                continue;
+            }
+            let mut close_search = after_open;
+            let closed = loop {
+                let Some(rel_close) = clean[close_search..].find(close) else {
+                    break None;
+                };
+                let close_pos = close_search + rel_close;
+                let after_close = close_pos + close.len();
+                let close_boundary = clean.as_bytes().get(after_close).copied();
+                if !close_boundary.is_some_and(|c| c == b'>' || c.is_ascii_whitespace()) {
+                    close_search = after_close;
+                    continue;
+                }
+                break clean[after_close..]
+                    .find('>')
+                    .map(|last| after_close + last + 1);
+            };
+            if let Some(end) = closed {
+                clean.replace_range(start..end, "\n");
+                cursor = start + 1;
+            } else {
+                clean.truncate(start);
+                break;
+            }
+        }
+    }
+}
+
 // Strip bounded, explicit wrappers; do not infer the author of arbitrary unmarked prose.
 pub(crate) fn user_text(s: &str) -> String {
     let mut clean = s.to_owned();
@@ -144,55 +217,7 @@ pub(crate) fn user_text(s: &str) -> String {
         clean.replace_range(start..end, keep.as_deref().unwrap_or("\n"));
     }
 
-    for tag in [
-        "system-reminder",
-        "environment_context",
-        "instructions",
-        "INSTRUCTIONS",
-        "skills_instructions",
-        "permissions instructions",
-        "collaboration_mode",
-        "command-name",
-        "command-message",
-        "command-args",
-        "local-command-caveat",
-        "local-command-stdout",
-        "hook-output",
-        "hook-context",
-        "task-notification",
-        "cross-session-message",
-        "side-sessions-event",
-        "teammate-message",
-        "context",
-        "quoted_text",
-        "paste",
-        "pasted_text",
-        "pasted_content",
-        "in-app-browser-context",
-        "reference",
-        "file_contents",
-        "skill",
-        "skill_content",
-        "hook-additional-context",
-    ] {
-        let open = format!("<{tag}");
-        let close = format!("</{tag}");
-        while let Some(start) = clean.find(&open) {
-            let boundary = clean.as_bytes().get(start + open.len()).copied();
-            if !boundary.is_some_and(|c| c == b'>' || c.is_ascii_whitespace()) {
-                break;
-            }
-            if let Some(end) = clean[start..]
-                .find(&close)
-                .and_then(|end| clean[start + end..].find('>').map(|last| end + last + 1))
-            {
-                clean.replace_range(start..start + end, "\n");
-            } else {
-                clean.truncate(start);
-                break;
-            }
-        }
-    }
+    strip_wrapper_tags(&mut clean);
     // Unquoted multi-bullet assistant explanations sometimes have the user's instruction
     // appended after the final sentence. Only retain that explicit imperative suffix.
     if clean
@@ -392,4 +417,30 @@ pub(super) fn git_commit(command: &str) -> bool {
     w.first()
         .is_some_and(|s| s.rsplit('/').next() == Some("git"))
         && w.get(1).is_some_and(|s| s == "commit")
+}
+
+#[cfg(test)]
+mod wrapper_tag_tests {
+    use super::user_text;
+
+    #[test]
+    fn shared_prefix_tag_does_not_skip_later_wrapper_tag() {
+        let input = "<paste_foo>keep me</paste_foo> <paste>drop me</paste> real request";
+        let got = user_text(input);
+        assert!(got.contains("<paste_foo>keep me</paste_foo>"), "{got}");
+        assert!(got.contains("real request"), "{got}");
+        assert!(!got.contains("drop me"), "{got}");
+    }
+
+    #[test]
+    fn shared_prefix_closing_tag_inside_wrapper_does_not_cut_early() {
+        let input = "<paste>before </paste_foo> still pasted</paste> actual ask";
+        assert_eq!(user_text(input), "actual ask");
+    }
+
+    #[test]
+    fn unclosed_wrapper_after_shared_prefix_tag_is_still_stripped() {
+        let input = "<paste_foo>keep</paste_foo> ask <paste>unclosed tail";
+        assert_eq!(user_text(input), "<paste_foo>keep</paste_foo> ask");
+    }
 }
