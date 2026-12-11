@@ -166,6 +166,6 @@ fn wait(
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "prompt_tests.rs"]
 mod tests;

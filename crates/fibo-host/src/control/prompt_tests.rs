@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 use super::*;
 use fibo_core::content::Turn;
 use std::os::unix::net::UnixListener;
