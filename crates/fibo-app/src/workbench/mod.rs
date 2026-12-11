@@ -597,7 +597,6 @@ impl Workbench {
                 reported: HashMap::new(),
             },
             resuming: Resuming {
-                resume: None,
                 resumed: HashMap::new(),
             },
         };

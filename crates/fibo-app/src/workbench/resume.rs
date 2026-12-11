@@ -1,5 +1,6 @@
 //! Picking a conversation back up without leaving a nameless tab behind or running it twice.
 use super::*;
+use crate::host::store::Resume;
 
 /// The first shown pane whose terminal the host lost and that has not been tried yet.
 pub(super) fn reopen_candidate(
@@ -13,7 +14,7 @@ pub(super) fn reopen_candidate(
         .cloned()
 }
 impl Workbench {
-    /// An explicit 继续对话 also clears the session's ending.
+    /// An explicit 继续对话 clears the ending once the conversation is available.
     pub(super) fn continue_session(
         &mut self,
         session: &AgentSession,
@@ -21,16 +22,30 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.close_peek(cx);
-        self.open_session(session, window, cx);
-        // Give an interrupted pane's resume launch its slot before queuing the edit.
-        if matches!(session.outcome, Outcome::Completed | Outcome::Abandoned) {
-            self.settle_session(session, Outcome::Open, false, cx);
+        if let Some(current) = self
+            .workspace
+            .agent_sessions
+            .iter()
+            .find(|s| s.id == session.id)
+        {
+            let same_decision = current.outcome == session.outcome;
+            self.show_session(&current.clone(), same_decision, window, cx);
         }
     }
 
     pub(super) fn open_session(
         &mut self,
         session: &AgentSession,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_session(session, false, window, cx);
+    }
+
+    fn show_session(
+        &mut self,
+        session: &AgentSession,
+        continuing: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -41,8 +56,9 @@ impl Workbench {
         self.nav.task_detail = None;
         self.overview.here = None;
         self.nav.zoomed = None;
-        let Some(terminal) = live_terminal(&self.workspace, session)
-            .or_else(|| resume_terminal(&self.workspace, &self.resuming.resumed, session))
+        let live = live_terminal(&self.workspace, session);
+        let Some(terminal) =
+            live.or_else(|| resume_terminal(&self.workspace, &self.resuming.resumed, session))
         else {
             // Its old tab comes back as it shows (`sync_panes`); a click retries a failed try.
             if let Some(lost) = interrupted_pane(&self.workspace, &session.id) {
@@ -51,7 +67,7 @@ impl Workbench {
                 if lost_session_settled(&self.workspace, &lost, now()) {
                     self.layout.reopened.insert(lost.clone());
                     self.focus_terminal(&lost, window, cx);
-                    self.reopen(lost, cx);
+                    self.reopen_pane(lost, continuing, cx);
                     return;
                 }
                 self.layout.reopened.remove(&lost);
@@ -61,29 +77,43 @@ impl Workbench {
             if self.resume_unknown_here(session, cx) {
                 return;
             }
-            if let Some(space) = self.workspace.session_space(session) {
-                self.nav.space = space.into();
-            }
-            self.resuming.resume = Some((
-                self.workspace.resume_command(session),
-                session.cwd.clone(),
-                session.id.clone(),
-            ));
-            self.launch(false, session.task.clone(), cx);
+            let resume = self.resume_for(session, continuing);
+            self.launch_in_slot(
+                Launch {
+                    task: session.task.clone(),
+                    resume: Some(resume),
+                    ..Launch::default()
+                },
+                cx,
+            );
             return;
         };
         let terminal_id = terminal.id.clone();
+        let space = terminal.space.clone();
+        let already_resumed = live.is_some()
+            && self
+                .workspace
+                .agent_starts
+                .get(&terminal_id)
+                .is_none_or(|start| start.reopen_after.is_none() || !start.resumes(session));
         if !self.focus_terminal(&terminal_id, window, cx) {
             let tab = Tab {
                 id: id(),
-                space: self.nav.space.clone(),
+                space,
                 default_task: session.task.clone(),
                 title: String::new(),
                 layout: Some(Layout::Leaf(terminal_id.clone())),
             };
+            self.nav.space = tab.space.clone();
             self.nav.tab = Some(tab.id.clone());
             self.nav.overview = false;
             self.edit(Edit::CreateTab { tab }, cx);
+        }
+        if continuing
+            && already_resumed
+            && matches!(session.outcome, Outcome::Completed | Outcome::Abandoned)
+        {
+            self.settle_session(session, Outcome::Open, false, cx);
         }
     }
     /// What showing a lost pane does before it comes back by itself: true when the pane
@@ -139,30 +169,38 @@ impl Workbench {
     /// Reopens a lost terminal in place, resuming the conversation it was running, even one
     /// you closed: this is you asking (the pane's button, its row), or a still open one.
     pub(super) fn reopen(&mut self, id: String, cx: &mut Context<Self>) {
+        self.reopen_pane(id, false, cx);
+    }
+
+    fn reopen_pane(&mut self, id: String, continuing: bool, cx: &mut Context<Self>) {
         if self.drop_pane_running_elsewhere(&id, cx) {
             return;
         }
+        let mut resume = None;
         if let Some(s) = interrupted_session(&self.workspace, &id).cloned() {
             if self.resume_unknown_here(&s, cx) {
                 return;
             }
-            let s = &s;
-            self.resuming.resume = Some((
-                self.workspace.resume_command(s),
-                s.cwd.clone(),
-                s.id.clone(),
-            ));
+            resume = Some(self.resume_for(&s, continuing));
         }
         self.launch_in_slot(
             Launch {
                 split: true,
                 replace: Some(id),
+                resume,
                 ..Launch::default()
             },
             cx,
         );
-        // Taken unless the launch bailed early; a leftover would hijack the next launch.
-        self.resuming.resume = None;
+    }
+
+    fn resume_for(&self, session: &AgentSession, continuing: bool) -> Resume {
+        Resume {
+            command: self.workspace.resume_command(session),
+            cwd: session.cwd.clone(),
+            session: session.id.clone(),
+            start: self.workspace.resume_start(session, continuing),
+        }
     }
     /// Opens a conversation by its CLI id, as clicking its sidebar row does.
     #[cfg(feature = "visual-test")]

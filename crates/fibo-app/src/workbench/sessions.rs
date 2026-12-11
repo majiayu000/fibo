@@ -17,10 +17,8 @@ pub(super) struct Attention {
     /// The turn last told to the host as looked at, so it is told once (`seen_turns.rs`).
     pub(super) reported: HashMap<String, String>,
 }
-/// Conversations being resumed: the next launch's command, and the terminals opened for it.
+/// The terminals each conversation was resumed in.
 pub(super) struct Resuming {
-    /// The next launch resumes a conversation: its command, cwd and session id.
-    pub(super) resume: Option<(String, String, String)>,
     /// Terminals opened to resume a session, so clicking it again returns there
     /// instead of opening another tab while the resume has not taken.
     pub(super) resumed: HashMap<String, String>,

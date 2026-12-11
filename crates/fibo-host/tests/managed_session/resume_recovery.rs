@@ -4,6 +4,15 @@ use super::{restart_binding::take_over, *};
 use std::fs::{self, OpenOptions};
 
 fn launch(h: &Host, terminal: &str, script: &str, resume: &str) -> Request {
+    launch_with_start(
+        h,
+        terminal,
+        script,
+        AgentStart::resuming(Agent::Codex, resume),
+    )
+}
+
+fn launch_with_start(h: &Host, terminal: &str, script: &str, start: AgentStart) -> Request {
     let Request::Launch {
         id,
         space,
@@ -35,9 +44,119 @@ fn launch(h: &Host, terminal: &str, script: &str, resume: &str) -> Request {
             rows,
             scheme,
             colors,
-            start: Some(AgentStart::resuming(Agent::Codex, resume)),
+            start: Some(start),
         }),
     }
+}
+
+#[test]
+fn continue_preserves_a_failed_resume_and_reopens_the_ready_one_after_takeover() {
+    let mut h = Host::start();
+    h.setup();
+    let [cli_id] = ids();
+    let logs = h.root.join("logs/claude");
+    fs::create_dir_all(&logs).unwrap();
+    let at = fibo_core::content::now();
+    let row = serde_json::json!({
+        "type":"user", "sessionId":cli_id, "uuid":"u0", "cwd":"/tmp",
+        "entrypoint":"cli", "userType":"external", "timestamp":at,
+        "message":{"content":"old finished work"},
+    });
+    let reply = serde_json::json!({
+        "type":"assistant", "sessionId":cli_id, "uuid":"a0", "timestamp":at,
+        "message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]},
+    });
+    fs::write(
+        logs.join(format!("{cli_id}.jsonl")),
+        format!("{row}\n{reply}\n"),
+    )
+    .unwrap();
+    wait_for(&h, "old conversation was indexed", |w| {
+        w.agent_sessions.iter().any(|s| s.cli_session_id == cli_id)
+    });
+    let w = h.workspace();
+    let sid = w
+        .agent_sessions
+        .iter()
+        .find(|s| s.cli_session_id == cli_id)
+        .unwrap()
+        .id
+        .clone();
+    let edit = Request::Edit {
+        request: None,
+        edit: Edit::SetOutcome {
+            id: sid.clone(),
+            outcome: Outcome::Completed,
+            seen: None,
+        },
+    };
+    h.call(edit).unwrap();
+    let w = h.workspace();
+    let start = w.resume_start(w.agent_sessions.iter().find(|s| s.id == sid).unwrap(), true);
+
+    h.call(launch_with_start(&h, "failed", "exit 42", start.clone()))
+        .unwrap();
+    wait_for(&h, "the resume adapter failed", |w| {
+        w.terminals
+            .iter()
+            .any(|t| t.id == "failed" && t.exit_code == Some(42))
+    });
+    let before = h.workspace();
+    assert_eq!(
+        before.outcome_history.last(&sid).unwrap().after,
+        Outcome::Completed
+    );
+    assert!(before.current_agent("failed").is_none());
+
+    let claude = h.root.join("claude");
+    std::os::unix::fs::symlink("/bin/sh", &claude).unwrap();
+    let gate = h.root.join("resume-input-ready");
+    let script = format!(
+        "while [ ! -e {} ]; do sleep 0.1; done; printf '❯ \\n? for shortcuts\\n'; read -r line",
+        shell_quote(&gate.to_string_lossy()),
+    );
+    let command = format!(
+        "exec {} -c {} fixture --resume {cli_id}",
+        shell_quote(&claude.to_string_lossy()),
+        shell_quote(&script),
+    );
+    h.call(launch_with_start(&h, "resumed", &command, start.clone()))
+        .unwrap();
+    wait_for(
+        &h,
+        "the process named its conversation before drawing input",
+        |w| current_is(w, "resumed", &cli_id),
+    );
+    assert_eq!(
+        h.workspace().outcome_history.last(&sid).unwrap().after,
+        Outcome::Completed
+    );
+    h.child = take_over(&mut h);
+    let adopted = h.workspace();
+    assert_eq!(
+        adopted.agent_starts["resumed"].reopen_after,
+        start.reopen_after
+    );
+    assert_eq!(
+        adopted.outcome_history.last(&sid).unwrap().after,
+        Outcome::Completed
+    );
+    fs::write(gate, "").unwrap();
+    wait_for(&h, "only the ready resumed conversation reopened", |w| {
+        current_is(w, "resumed", &cli_id)
+            && w.outcome_history
+                .last(&sid)
+                .is_some_and(|change| change.after == Outcome::Open)
+    });
+    let done = h.workspace();
+    assert_eq!(
+        done.outcome_history
+            .iter()
+            .filter(|change| change.session == sid)
+            .count(),
+        2
+    );
+    assert!(!done.agent_starts.contains_key("resumed"));
 }
 
 #[test]
@@ -166,11 +285,13 @@ fn recovering_the_nested_codex_keeps_the_original_resume_reserved() {
     assert!(fibo_platform::process::exists(a_pid));
     assert!(fibo_platform::process::exists(b_pid));
 
-    assert!(Command::new("/bin/kill")
-        .args(["-KILL", &a_pid.to_string()])
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        Command::new("/bin/kill")
+            .args(["-KILL", &a_pid.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
     wait_for(&h, "original exit released only A", |w| {
         !w.agent_starts.contains_key("initial-a") && current_is(w, "initial-a", &nested)
     });

@@ -1,10 +1,11 @@
 //! MOORING_RESUME_EVIDENCE: a conversation comes back once, against a real host killed for
 //! real. Each step saves a picture and is checked against the host's workspace:
 //! 1. clicking a conversation whose pane was lost reopens it in that tab, no new tab;
-//! 2. Continue on a completed conversation clears its outcome and resumes in its tab;
+//! 2. Continue without a working CLI returns to the pane and preserves its outcome;
 //! 3. showing a lost pane whose conversation already runs elsewhere removes the pane and
 //!    moves to where it runs, starting nothing;
 //! 4. showing a lost pane whose conversation you marked done removes it, starting nothing.
+//! MOORING_RESUME_EVIDENCE=space exercises search opening a live Agent without a tab.
 //!
 //! Run with PATH=/usr/bin:/bin and a scratch HOME: the resumes find no `claude` and stay
 //! in their shell.
@@ -21,9 +22,9 @@ pub(super) fn start(
     let (Some(handle), Some(directory)) = (handle, evidence) else {
         return false;
     };
-    if std::env::var_os("MOORING_RESUME_EVIDENCE").is_none() {
+    let Ok(mode) = std::env::var("MOORING_RESUME_EVIDENCE") else {
         return false;
-    }
+    };
     cx.spawn(async move |cx| {
         let executor = cx.background_executor().clone();
         let wait = move |ms| executor.timer(Duration::from_millis(ms));
@@ -59,7 +60,7 @@ pub(super) fn start(
         let _ = std::os::unix::fs::symlink("/bin/sh", &claude);
         let session = |n: u32| format!("{:08x}-0000-4000-8000-00000000000{n}", std::process::id());
         // A Claude stand-in with a finished turn, or a plain shell without a session.
-        let launch = |tid: &str, cli: Option<&str>| {
+        let launch = |tid: &str, cli: Option<&str>, space: &str, place: bool| {
             let argv = match cli {
                 Some(id) => {
                     let at = fibo_core::content::now();
@@ -85,7 +86,7 @@ pub(super) fn start(
             call(Request::Launch {
                 colors: None,
                 id: tid.into(),
-                space: space.clone(),
+                space: space.into(),
                 argv,
                 cwd: "/tmp".into(),
                 cols: 100,
@@ -93,18 +94,20 @@ pub(super) fn start(
                 scheme: Default::default(),
                 start: None,
             });
-            call(Request::Edit {
-                request: None,
-                edit: Edit::CreateTab {
-                    tab: Tab {
-                        id: format!("tab-{tid}"),
-                        space: space.clone(),
-                        default_task: None,
-                        title: tid.into(),
-                        layout: Some(Layout::Leaf(tid.into())),
+            if place {
+                call(Request::Edit {
+                    request: None,
+                    edit: Edit::CreateTab {
+                        tab: Tab {
+                            id: format!("tab-{tid}"),
+                            space: space.into(),
+                            default_task: None,
+                            title: tid.into(),
+                            layout: Some(Layout::Leaf(tid.into())),
+                        },
                     },
-                },
-            });
+                });
+            }
         };
         let bound = |cli: &str, tid: &str| {
             workspace().agent_sessions.iter().any(|s| {
@@ -120,11 +123,72 @@ pub(super) fn start(
             .unwrap();
         };
         let (one, two, three, four) = (session(1), session(2), session(3), session(4));
-        launch("shell", None);
-        launch("click", Some(&one));
-        launch("show", Some(&two));
-        launch("asked", Some(&four));
-        launch("done", Some(&three));
+        launch("shell", None, &space, true);
+        if mode == "space" {
+            wait(750).await;
+            handle.update(cx, |v, _, a| v.visual_peek_show_tab("shell", a)).unwrap();
+            // The palette finds a PTY that has a conversation and belongs to another
+            // space, but has no tab yet. Open it through the same Enter binding as the user.
+            let elsewhere = "resume-elsewhere";
+            call(Request::Edit {
+                request: None,
+                edit: Edit::AddSpace(Space { id: elsewhere.into(), name: elsewhere.into(), cwd: "/tmp".into() }),
+            });
+            let unplaced = "resumeunplaced";
+            let five = session(5);
+            launch(unplaced, Some(&five), elsewhere, false);
+            for _ in 0..40 {
+                if bound(&five, unplaced) {
+                    break;
+                }
+                wait(250).await;
+            }
+            assert!(bound(&five, unplaced));
+            let before = workspace();
+            assert!(before.terminal_tab(unplaced).is_none());
+            let previous = handle.update(cx, |v, w, a| v.visual_focus_state(w, a)).unwrap();
+            assert_eq!(previous.space, space);
+            for _ in 0..40 {
+                if handle.update(cx, |v, _, _| v.visual_revision()).unwrap() >= before.revision {
+                    break;
+                }
+                wait(250).await;
+            }
+            let key = |key, cx: &mut gpui::AsyncApp| {
+                cx.update_window(handle.into(), |_, w, a| {
+                    w.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), a);
+                    w.refresh();
+                    w.draw(a).clear(a);
+                }).unwrap();
+            };
+            key("cmd-p", cx);
+            handle.update(cx, |v, w, a| v.visual_review("query:resumeunplaced", w, a)).unwrap();
+            wait(600).await;
+            key("enter", cx);
+            for _ in 0..40 {
+                if workspace().terminal_tab(unplaced).is_some() {
+                    break;
+                }
+                wait(250).await;
+            }
+            wait(600).await;
+            let after = workspace();
+            let tab = after.terminal_tab(unplaced).expect("search did not open the existing terminal");
+            assert_eq!(tab.space, elsewhere, "search moved a running terminal to the viewed space");
+            let shown = handle.update(cx, |v, w, a| v.visual_focus_state(w, a)).unwrap();
+            assert_eq!(shown.space, elsewhere);
+            assert_eq!(shown.tab.as_deref(), Some(tab.id.as_str()));
+            assert_eq!(after.terminals.len(), before.terminals.len(), "search started a second terminal");
+            shot("6-search-opens-in-terminal-space.png", cx);
+            eprintln!("resume native: search put the existing terminal's tab in its own space PASS");
+
+            cx.update(|cx| cx.quit());
+            return;
+        }
+        launch("click", Some(&one), &space, true);
+        launch("show", Some(&two), &space, true);
+        launch("asked", Some(&four), &space, true);
+        launch("done", Some(&three), &space, true);
         wait(500).await;
         handle.update(cx, |v, _, a| v.visual_peek_show_tab("shell", a)).unwrap();
         for _ in 0..120 {
@@ -254,15 +318,13 @@ pub(super) fn start(
         shot("2-clicked-resumed-in-place.png", cx);
         eprintln!("resume native: click reopens in the lost pane's tab PASS");
 
-        // 2. Continue reopens it in place and clears the outcome.
+        // 2. Continue tries to reopen in place, but reports no CLI in this fixture's PATH.
         let before = workspace().tabs.len();
         handle.update(cx, |v, w, a| v.visual_continue_cli_session(&four, w, a)).unwrap();
         for _ in 0..40 {
             wait(250).await;
             let w = workspace();
-            if !resumes(&w, &four).is_empty()
-                && w.agent_sessions.iter().any(|s| s.cli_session_id == four && s.outcome == Outcome::Open)
-            {
+            if !resumes(&w, &four).is_empty() {
                 break;
             }
         }
@@ -274,15 +336,15 @@ pub(super) fn start(
         assert_eq!(w.tab_terminals("tab-asked"), started, "resumed outside its own tab");
         assert_eq!(
             w.agent_sessions.iter().find(|s| s.cli_session_id == four).unwrap().outcome,
-            Outcome::Open,
-            "continuing did not clear the completion mark",
+            Outcome::Completed,
+            "the failed CLI erased the completion mark",
         );
         assert_eq!(handle.update(cx, |v, _, _| v.visual_shown_tab()).unwrap().as_deref(), Some("tab-asked"));
-        shot("5-done-clicked-resumed.png", cx);
-        eprintln!("resume native: continuing a done session clears its outcome and resumes it in place PASS");
+        shot("5-failed-resume-keeps-outcome.png", cx);
+        eprintln!("resume native: a failed CLI leaves the previous completion mark PASS");
 
         // 3. Already running elsewhere: showing the lost pane must not start it again.
-        launch("again", Some(&two));
+        launch("again", Some(&two), &space, true);
         for _ in 0..120 {
             if bound(&two, "again") {
                 break;
