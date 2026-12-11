@@ -3,9 +3,43 @@
 //! (`Request::Plugins`, `Request::InstallPlugin`), asking first when the plugin runs commands.
 use super::*;
 
-/// The catalog this repository ships, as the host would find beside its program.
+/// The plugins this repository ships, as the host would find them beside its program, with
+/// the index made from the files as they are: the signed `index.json` only catches up after a
+/// change is merged, so a branch that changes a plugin would otherwise fail here (12-11, the
+/// claude-quota 0.4.1 branch). Unsigned is allowed; only a bad signature is refused.
 pub(super) fn catalog() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins")
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+        let dir = std::env::temp_dir().join(format!("fibo-catalog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for id in ["claude-quota", "theme-paper"] {
+            copy(&shipped.join(id), &dir.join(id));
+        }
+        let index = fibo_core::market::index_of(&dir).unwrap();
+        std::fs::write(dir.join("index.json"), fibo_core::market::render(&index)).unwrap();
+        dir
+    })
+    .clone()
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            copy(&path, &to.join(entry.file_name()));
+        } else {
+            std::fs::copy(&path, to.join(entry.file_name())).unwrap();
+        }
+    }
+}
+
+/// The version of `id` the catalog has now.
+fn shipped_version(id: &str) -> String {
+    let manifest = std::fs::read(catalog().join(id).join("plugin.json")).unwrap();
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    manifest["version"].as_str().unwrap().to_owned()
 }
 
 fn installed(h: &Host) -> Vec<(String, String)> {
@@ -23,7 +57,7 @@ fn an_attached_window_installs_on_the_machine_it_shows() {
     // One that runs commands is asked about, with what it will do there; nothing changes.
     let quota = Request::InstallPlugin {
         id: "claude-quota".into(),
-        version: "0.4.0".into(),
+        version: shipped_version("claude-quota"),
         confirmed: false,
     };
     match h.call(quota).unwrap() {

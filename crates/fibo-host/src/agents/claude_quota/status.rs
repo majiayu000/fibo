@@ -8,8 +8,9 @@ use serde_json::Value;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::heard;
 use super::limits::WINDOWS;
 
 /// A conversation not heard from for this long no longer needs its reading.
@@ -32,9 +33,24 @@ fn save(data: &Path, payload: &[u8], doc: &Value) -> io::Result<()> {
         let old = std::fs::read(&file)
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-        let old = old.as_ref().map(|o| &o["rate_limits"]);
+        let old_limits = old.as_ref().map(|o| &o["rate_limits"]);
+        let merged = super::limits::merge(old_limits, limits);
+        let changed = WINDOWS
+            .iter()
+            .any(|w| old_limits.and_then(|o| o.get(w)) != merged.get(w));
+        // Written by a build that kept no time: when it was written is what it said.
+        let before = old.as_ref().and_then(|o| {
+            o[heard::KEY].as_u64().or_else(|| {
+                let at = std::fs::metadata(&file).and_then(|m| m.modified()).ok()?;
+                Some(at.duration_since(UNIX_EPOCH).ok()?.as_secs())
+            })
+        });
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
         let mut kept = doc.clone();
-        kept["rate_limits"] = super::limits::merge(old, limits);
+        kept["rate_limits"] = merged;
+        kept[heard::KEY] = heard::heard_at(before, heard::asked_at(doc, now), changed, now).into();
         write_private(&file, &serde_json::to_vec(&kept)?)?;
     }
     if let (Some(id), true) = (
