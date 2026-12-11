@@ -90,6 +90,15 @@ impl Agent {
             .find(|s| s.executable == name)
             .map(|s| Agent(s.key))
     }
+    /// The first known Agent named among shell command words. Placement uses this
+    /// before a process can identify itself. Shell wrappers may quote the executable
+    /// or put a semicolon immediately after it.
+    pub fn named_in_command(command: &[String]) -> Option<Self> {
+        command
+            .iter()
+            .flat_map(|part| part.split_whitespace())
+            .find_map(|word| Self::from_executable(word.trim_matches(['\'', '"', ';', '(', ')'])))
+    }
     /// The command a new conversation starts with.
     pub fn command(self) -> String {
         render(self.spec().map_or(self.0, |s| s.start.as_str()), None)

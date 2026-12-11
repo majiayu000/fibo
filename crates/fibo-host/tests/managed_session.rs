@@ -17,6 +17,8 @@ mod answer_clock;
 mod claude_logs;
 #[path = "managed_session/cli.rs"]
 mod cli;
+#[path = "managed_session/cli_launch_race.rs"]
+mod cli_launch_race;
 #[path = "managed_session/codex_background.rs"]
 mod codex_background;
 #[path = "managed_session/codex_daemon.rs"]

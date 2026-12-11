@@ -3,6 +3,7 @@ use super::*;
 mod closing;
 use crate::store::AppliedRequest;
 use fibo_core::{
+    layout::Layout,
     model::{Space, Workspace},
     protocol::RequestId,
 };
@@ -194,18 +195,34 @@ fn apply(
                 .push_str(t!("\n\n（历史仅覆盖索引尾段及之后的增量；此前要求未知。）"));
         }
     }
-    // A pane split from outside the app must leave both halves usable, judged by the
-    // size the pane is shown at now. The app's own splits are the user's call.
+    // Judge a CLI split when it takes effect. Another CLI may have changed
+    // these dimensions after the first one chose where to put its Agent.
     if let Edit::SplitPane {
         target,
+        terminal,
         axis,
         share,
         forced: false,
         ..
     } = &edit
     {
-        if let Err(e) = split_room(host, target, *axis, *share) {
-            return Ok(Err(e.to_string()));
+        if let Some(tab) = host.workspace.terminal_tab(target) {
+            let panes = host.workspace.tab_terminals(&tab.id).len();
+            if let Err(reason) = Layout::automatic_split_capacity(panes) {
+                return Ok(Err(reason));
+            }
+        }
+        let (cols, rows) = match split_room(host, target, *axis, *share) {
+            Ok(size) => size,
+            Err(e) => return Ok(Err(e.to_string())),
+        };
+        let starts_agent = host.workspace.terminals.iter().any(|pane| {
+            pane.id == *terminal && fibo_core::agent::Agent::named_in_command(&pane.argv).is_some()
+        });
+        if starts_agent {
+            if let Err(reason) = Layout::agent_pane_fits(cols, rows) {
+                return Ok(Err(reason));
+            }
         }
     }
     // Closing a tab or a pane ends what ran in it; placement alone never does.

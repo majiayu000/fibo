@@ -52,6 +52,30 @@ impl Layout {
             Self::Split { first, second, .. } => first.contains(id) || second.contains(id),
         }
     }
+    /// Automatic splits send additional panes to a side tab once four are visible.
+    pub fn automatic_split_capacity(panes: usize) -> Result<(), String> {
+        if panes >= 4 {
+            return Err(t!("这个标签已经有 {panes} 块", panes).into());
+        }
+        Ok(())
+    }
+
+    /// Agents can need a wider and taller input area than a plain shell.
+    pub fn agent_pane_fits(cols: u16, rows: u16) -> Result<(), String> {
+        let (min_cols, min_rows) = (40, 20);
+        if cols < min_cols || rows < min_rows {
+            return Err(t!(
+                "切开后新的一块只有 {cols}×{rows}，Agent 至少要 {min_cols}×{min_rows}",
+                cols,
+                rows,
+                min_cols,
+                min_rows,
+            )
+            .into());
+        }
+        Ok(())
+    }
+
     /// Whether a pane `cols` × `rows` cells can give `share` of itself to a new pane with
     /// both halves still usable, and the new pane's size if so; the refusal says what
     /// would be left.
