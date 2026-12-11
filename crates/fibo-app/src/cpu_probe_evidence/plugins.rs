@@ -121,24 +121,9 @@ pub(super) async fn run(
     let wait = move |ms: u64| executor.timer(Duration::from_millis(ms));
     let mut out = Vec::new();
 
-    // A full redraw here, so the shares below compare within one process on a machine
-    // that counts no instructions.
-    let full = {
-        let cx = &mut *cx;
-        cost(FRAMES, |_| {
-            cx.update_window(handle.into(), |_, w, a| {
-                w.refresh();
-                w.draw(a).clear(a);
-            })
-            .unwrap();
-        })
-    };
-    out.push(format!(
-        "frames-probefull: {:.2} ms CPU, {:.2} M instructions",
-        full.0, full.1
-    ));
-    // One open read 6.34 to 9.29 M from one build, more when the machine was busy: the middle
-    // of several is what the gate compares, the first stays in the log for a slower cold start.
+    // Measure the opens before asking the renderer for 300 full frames. Their background
+    // work can outlive the redraw loop and inflate these much shorter process-wide samples.
+    // Keep the median and the first sample so the faster warm path and cold start are visible.
     let mut opens = Vec::new();
     for n in 0..OPENS {
         if n > 0 {
@@ -171,6 +156,25 @@ pub(super) async fn run(
         "settings-open: {:.2} ms wall, {:.6} M instructions; the middle of {OPENS}, the first {:.2} ms, {:.2} M",
         middle.0, middle.1, first.0, first.1
     ));
+    handle
+        .update(cx, |v, _, a| v.visual_settings_close(a))
+        .unwrap();
+    // A full redraw here, so the shares below compare within one process on a machine
+    // that counts no instructions.
+    let full = {
+        let cx = &mut *cx;
+        cost(FRAMES, |_| {
+            cx.update_window(handle.into(), |_, w, a| {
+                w.refresh();
+                w.draw(a).clear(a);
+            })
+            .unwrap();
+        })
+    };
+    out.push(format!(
+        "frames-probefull: {:.2} ms CPU, {:.2} M instructions",
+        full.0, full.1
+    ));
     // Settings on a plain page first: what is the page's and what is settings' own.
     let plain_frame = |cx: &mut gpui::AsyncApp| {
         handle
@@ -180,7 +184,10 @@ pub(super) async fn run(
             .unwrap();
     };
     handle
-        .update(cx, |v, _, a| v.visual_settings_show("关于", a))
+        .update(cx, |v, w, a| {
+            v.show_settings(w, a);
+            v.visual_settings_show("关于", a);
+        })
         .unwrap();
     wait(300).await;
     let base = {
