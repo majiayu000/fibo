@@ -380,16 +380,14 @@ pub(super) struct SettingsView {
     pub(super) taken: Option<(Action, Chord, Action)>,
     /// Why the last recorded chord was refused, shown under its row.
     pub(super) refused: Option<(Action, &'static str)>,
-    /// The Agent CLIs' hook entries, read once when the panel opens; None while reading.
-    hooks: Option<Result<Vec<crate::agent_hooks::Hook>, String>>,
+    /// The Agent CLIs' hook entries, read when the Agent Hook card is shown.
+    hooks: hooks::HookRead,
     /// The CLI whose hooks are being installed or removed after a click.
     installing: Option<String>,
     /// Phones on a relay as the host last said; kept current while the panel is open.
     pub(super) remote: fibo_core::protocol::RemoteStatus,
-    relay: Entity<Field>,
-    relay_key: Entity<Field>,
-    /// The backup relay draft, created on the first render of 手机与远程.
-    backup_relay: Option<remote::BackupRelayFields>,
+    /// The relay drafts, created on the first render of 手机与远程.
+    relay_fields: Option<remote::RelayFields>,
     /// Why the phones setting was not sent.
     remote_error: Option<&'static str>,
     /// 其他电脑: `<config>/machines.json`, the new one's field and the last save's error.
@@ -419,24 +417,12 @@ impl SettingsView {
         remote: fibo_core::protocol::RemoteStatus,
         cx: &mut Context<Self>,
     ) -> Self {
-        let relay = cx.new(|cx| {
-            Field::new(t!("中继地址"), &remote.relay, cx)
-                .compact()
-                .placeholder("https://relay.example.com")
-        });
-        let relay_key = cx.new(|cx| {
-            Field::new(t!("中继密钥"), "", cx)
-                .compact()
-                .placeholder(t!("可不填"))
-        });
-        cx.observe(&relay, |_, _, cx| cx.notify()).detach();
         let machine_field = cx.new(|cx| {
             Field::new(t!("电脑"), "", cx)
                 .compact()
                 .placeholder(t!("ssh 主机名，例如 mac2"))
         });
         cx.observe(&machine_field, |_, _, cx| cx.notify()).detach();
-        cx.observe(&relay_key, |_, _, cx| cx.notify()).detach();
         let query = cx.new(|cx| {
             Field::new(t!("搜索设置"), "", cx)
                 .compact()
@@ -462,14 +448,6 @@ impl SettingsView {
             }
         })
         .detach();
-        Self::change_hooks(
-            runtime
-                .as_deref()
-                .map(crate::attach::Host::of)
-                .unwrap_or_default(),
-            None,
-            cx,
-        );
         let (machines, machines_error) = match crate::machines::load() {
             Ok(machines) => (machines, None),
             Err(e) => (Vec::new(), Some(t!("没读到电脑配置：{e}", e))),
@@ -492,12 +470,10 @@ impl SettingsView {
             agent_scroll: gpui::ScrollHandle::new(),
             taken: None,
             refused: None,
-            hooks: None,
+            hooks: hooks::HookRead::Unread,
             installing: None,
             remote,
-            relay,
-            relay_key,
-            backup_relay: None,
+            relay_fields: None,
             remote_error: None,
             machines,
             machine_field,

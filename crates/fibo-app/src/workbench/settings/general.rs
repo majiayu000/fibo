@@ -3,7 +3,7 @@
 use super::*;
 
 impl SettingsView {
-    pub(super) fn general_page(&self, cx: &Context<Self>) -> gpui::Div {
+    pub(super) fn general_page(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let mut start = Vec::new();
         if self.shows(Page::General, t!("默认 Agent"), cx) {
             start.push(
@@ -109,9 +109,10 @@ impl SettingsView {
                 .into_any_element(),
             );
         }
+        let hooks = self.hook_card(cx);
         self.cards(vec![
             (t!("启动"), start),
-            ("Agent Hook", self.hook_card(cx)),
+            ("Agent Hook", hooks),
             (t!("会话整理"), tidy),
             (t!("侧栏"), sidebar),
             ("GitHub", github),
