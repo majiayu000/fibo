@@ -148,6 +148,7 @@ fn take_over(root: &Path) -> io::Result<Takeover> {
             })?;
             let cell = CellPixels::default();
             cell.set(handed.cell.0, handed.cell.1);
+            vt.set_cell_pixels(handed.cell)?;
             vt.answer_queries(cell.clone())?;
             let reader = master.reader()?;
             let input = Input::start(&master, &handed.id)?;

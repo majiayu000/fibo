@@ -61,7 +61,7 @@ impl Render for Fixture {
             canvas(
                 |_, _, _| (),
                 move |bounds, _, window, cx| {
-                    let (sc, font) =
+                    let (mut sc, font) =
                         entity.update(cx, |f, _| (std::mem::take(&mut f.screen), f.font.clone()));
                     let metrics = measure(&font, window);
                     screen::paint_cached(
@@ -73,6 +73,12 @@ impl Render for Fixture {
                         &mut screen::LayoutCache::default(),
                         window,
                         cx,
+                    );
+                    screen::paint_pictures(
+                        &mut sc,
+                        bounds,
+                        (metrics.width, metrics.height),
+                        window,
                     );
                     entity.update(cx, |f, _| f.screen = sc);
                 },
@@ -135,8 +141,10 @@ fn main() {
                 })
             })
             .unwrap();
-        let metrics = probe
-            .update(cx, |_, window, _| measure(&font, window))
+        let (metrics, scale) = probe
+            .update(cx, |_, window, _| {
+                (measure(&font, window), window.scale_factor())
+            })
             .unwrap();
         probe
             .update(cx, |_, w, a| screen::verify_native_geometry(w, a))
@@ -151,9 +159,14 @@ fn main() {
             metrics.height,
             f32::from(metrics.height) / f32::from(metrics.width)
         );
+        let cell = (
+            (f32::from(metrics.width) * scale).round() as u32,
+            (f32::from(metrics.height) * scale).round() as u32,
+        );
         cx.spawn(async move |cx| {
             for path in fixtures {
                 let mut vt = Vt::new(cols, rows).unwrap();
+                vt.set_cell_pixels(cell).unwrap();
                 vt.feed(&std::fs::read(&path).unwrap());
                 let sc = screen::capture(&vt).unwrap();
                 let font = font.clone();

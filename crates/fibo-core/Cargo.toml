@@ -27,6 +27,7 @@ libghostty-vt = { workspace = true, optional = true }
 similar = { version = "3.2.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+base64.workspace = true
 fibo-core = { path = ".", features = ["test-support"] }
 
 [[test]]

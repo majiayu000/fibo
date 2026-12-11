@@ -19,6 +19,9 @@ use std::{
 
 pub use crate::scheme::*;
 
+#[path = "terminal_images.rs"]
+mod images;
+
 /// ANSI 0-15 as the terminal has them when no theme says otherwise.
 pub fn builtin_ansi() -> &'static [u32; 16] {
     static COLORS: std::sync::OnceLock<[u32; 16]> = std::sync::OnceLock::new();
@@ -386,6 +389,7 @@ impl Vt {
             .set_mode(libghostty_vt::terminal::Mode::CURSOR_BLINKING, true)
             .and_then(|t| t.set_default_cursor_blink(Some(true)))
             .map_err(io::Error::other)?;
+        images::enable(&mut terminal)?;
         let mut vt = Self(terminal);
         vt.set_scheme(Scheme::Dark)?;
         Ok(vt)
@@ -459,17 +463,47 @@ impl Vt {
             .map_err(io::Error::other)?
             .to_vec())
     }
+    /// A snapshot carries the screen but not its pictures: they arrive again only when
+    /// the program sends them again.
     pub fn restore(bytes: &[u8]) -> io::Result<Self> {
-        Decoder::new_buf(bytes)
+        let mut terminal = Decoder::new_buf(bytes)
             .and_then(|d| d.decode())
-            .map(Self)
-            .map_err(io::Error::other)
+            .map_err(io::Error::other)?;
+        images::enable(&mut terminal)?;
+        Ok(Self(terminal))
     }
     pub fn feed(&mut self, bytes: &[u8]) {
+        images::ensure_decoder();
         self.0.vt_write(bytes);
     }
+    /// Keeps the cell's pixel size, which places pictures and answers size reports.
     pub fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
-        self.0.resize(cols, rows, 0, 0).map_err(io::Error::other)
+        let (width, height) = self.cell_pixels();
+        self.0
+            .resize(cols, rows, width, height)
+            .map_err(io::Error::other)
+    }
+    /// One cell in device pixels, as last set; 0 until a display measured one.
+    pub fn cell_pixels(&self) -> (u32, u32) {
+        let t = &self.0;
+        let per = |total: Result<u32, _>, count: Result<u16, _>| {
+            total.ok().zip(count.ok()).map_or(0, |(total, count)| {
+                total.checked_div(u32::from(count)).unwrap_or(0)
+            })
+        };
+        (per(t.width_px(), t.cols()), per(t.height_px(), t.rows()))
+    }
+    /// The cell size the window draws: a picture sized in pixels covers as many cells
+    /// here as the program was told it would. Unchanged sizes leave the terminal alone.
+    pub fn set_cell_pixels(&mut self, cell: (u32, u32)) -> io::Result<()> {
+        if cell == self.cell_pixels() || cell.0 == 0 || cell.1 == 0 {
+            return Ok(());
+        }
+        let cols = self.0.cols().map_err(io::Error::other)?;
+        let rows = self.0.rows().map_err(io::Error::other)?;
+        self.0
+            .resize(cols, rows, cell.0, cell.1)
+            .map_err(io::Error::other)
     }
 }
 

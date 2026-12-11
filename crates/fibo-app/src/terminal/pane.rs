@@ -94,6 +94,8 @@ pub struct Pane {
     requested_size: (u16, u16),
     /// Device-pixel cell size last sent with the size, for the program's size reports.
     requested_cell: (u32, u32),
+    /// The cell this pane last drew, in device pixels; pictures are laid out in it.
+    cell_px: (u32, u32),
     local_error: Option<String>,
     /// Typed into a look at another machine's terminal while its input was being taken
     /// over: sent once the new link has the screen.
@@ -304,6 +306,7 @@ impl Pane {
             cursor_anchor: screen::CursorAnchor::default(),
             requested_size: (0, 0),
             requested_cell: (0, 0),
+            cell_px: (0, 0),
             local_error: None,
             held: Vec::new(),
             offline: Default::default(),
