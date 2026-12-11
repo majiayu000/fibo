@@ -609,7 +609,8 @@ mod tests {
             ("live", Some("t0"), true, Turn::Running, true),
             ("exited", Some("t1"), true, Turn::Completed, true),
             ("failed", Some("t2"), true, Turn::Error, true),
-            ("archive", None, false, Turn::Completed, true),
+            ("archive", Some("t-closed"), false, Turn::Completed, true),
+            ("external-history", None, false, Turn::Completed, true),
             ("old", None, false, Turn::Completed, true),
             ("automation", None, false, Turn::Completed, false),
         ] {
