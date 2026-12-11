@@ -55,7 +55,7 @@ impl Layout {
     /// Automatic splits send additional panes to a side tab once four are visible.
     pub fn automatic_split_capacity(panes: usize) -> Result<(), String> {
         if panes >= 4 {
-            return Err(t!("这个标签已经有 {panes} 块", panes).into());
+            return Err(t!("这个标签已经有 {panes} 块", panes));
         }
         Ok(())
     }
@@ -70,8 +70,7 @@ impl Layout {
                 rows,
                 min_cols,
                 min_rows,
-            )
-            .into());
+            ));
         }
         Ok(())
     }
