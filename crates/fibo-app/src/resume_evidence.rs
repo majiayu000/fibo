@@ -5,7 +5,8 @@
 //! 3. showing a lost pane whose conversation already runs elsewhere removes the pane and
 //!    moves to where it runs, starting nothing;
 //! 4. showing a lost pane whose conversation you marked done removes it, starting nothing.
-//! MOORING_RESUME_EVIDENCE=space exercises search opening a live Agent without a tab.
+//!
+//! `MOORING_RESUME_EVIDENCE=space` exercises search opening a live Agent without a tab.
 //!
 //! Run with PATH=/usr/bin:/bin and a scratch HOME: the resumes find no `claude` and stay
 //! in their shell.
