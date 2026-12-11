@@ -7,12 +7,30 @@ pub(crate) fn re(s: &str) -> Regex {
 }
 /// Loopback links in a reply. A link alone never establishes a live server.
 pub(crate) fn preview_ports(text: &str) -> impl Iterator<Item = u16> + '_ {
-    static LOCAL: LazyLock<Regex> = LazyLock::new(|| {
-        re(
-            r#"(?i)\bhttps?://(?:127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})(?:$|[/#?\s)\]>`"'，。；）])"#,
-        )
-    });
-    LOCAL.captures_iter(text).filter_map(|c| c[1].parse().ok())
+    static LOCAL: LazyLock<Regex> =
+        LazyLock::new(|| re(r"(?i)https?://(?:127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})"));
+    LOCAL.captures_iter(text).filter_map(move |c| {
+        let url = c.get(0)?;
+        if text[..url.start()]
+            .ends_with(|ch: char| ch.is_ascii_alphanumeric() || "+./-".contains(ch))
+        {
+            return None;
+        }
+        // Punctuation or emphasis may end a link, but not partway through a
+        // port, host or userinfo. Do not consume the next link's separator.
+        let tail = &text[url.end()..];
+        let end = tail.trim_start_matches(['.', ',', ':', ';', '!', '*', '_', '~']);
+        if tail.starts_with(['/', '?', '#'])
+            || end.is_empty()
+            || end.starts_with(|ch: char| {
+                ch.is_whitespace() || r#")]}>`"'，。；：！？、）】」”’"#.contains(ch)
+            })
+        {
+            c[1].parse().ok()
+        } else {
+            None
+        }
+    })
 }
 pub(super) static EXIT: LazyLock<Regex> = LazyLock::new(|| {
     re(r"(?i)(?:Process exited with code|exit[_ ]code[^0-9-]{0,8}|Exit code:)\s*(-?\d+)")

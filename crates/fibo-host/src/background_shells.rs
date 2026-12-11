@@ -487,6 +487,10 @@ mod tests {
             "[打开](http://127.0.0.1:54651/)",
             "预览：https://LOCALHOST:54651",
             "http://[::1]:54651?check=true",
+            "Preview: http://localhost:54651.",
+            "**http://localhost:54651**",
+            "Try ~~http://localhost:54651~~, then continue.",
+            "预览在http://localhost:54651。",
         ] {
             let preview = judge(None, Some(seen.for_reply(reply, &[])));
             assert!(!preview.job, "{reply}");
@@ -498,6 +502,9 @@ mod tests {
             "http://localhost:54652/",
             "http://localhost:546510/",
             "http://localhost:54651@example.com/",
+            "http://localhost:54651.example.com/",
+            "http://localhost:54651.foo@example.com/",
+            "http://example.com/path/http://localhost:54651",
             "http://example.com:54651/",
         ] {
             let job = judge(None, Some(seen.for_reply(reply, &[])));
