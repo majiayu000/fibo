@@ -51,7 +51,7 @@ pub(super) fn prompt(a: Args) -> io::Result<()> {
         let timeout = Duration::from_secs(a.number("timeout", 1800)?);
         let before = BeforePrompt {
             session: &session.id,
-            turn: w.current_turn(&session.id),
+            prior_turn: w.current_turn(&session.id),
             phase: phase_before,
             waiting_episode: w.content.get(&session.id).map_or(0, |c| c.waiting_episode),
         };
@@ -88,7 +88,7 @@ pub(super) fn wait_cmd(a: Args) -> io::Result<()> {
 
 struct BeforePrompt<'a> {
     session: &'a str,
-    turn: Option<&'a str>,
+    prior_turn: Option<&'a str>,
     phase: Phase,
     waiting_episode: u32,
 }
@@ -99,7 +99,7 @@ impl BeforePrompt<'_> {
             return Err(io::Error::other(t!("等待中的对话已离开这个终端")));
         }
         if w.current_turn(self.session)
-            .is_some_and(|turn| Some(turn) != self.turn)
+            .is_some_and(|turn| Some(turn) != self.prior_turn)
         {
             return Ok(true);
         }
