@@ -15,6 +15,8 @@ uuid.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 regex.workspace = true
+icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
+unicode-segmentation = "1"
 fibo-platform = { path = "../fibo-platform" }
 fibo-remote = { path = "../fibo-remote" }
 sha2.workspace = true
