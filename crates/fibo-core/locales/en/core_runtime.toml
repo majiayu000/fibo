@@ -146,6 +146,7 @@
 "这次看到的结局已变，请刷新后再操作" = "This outcome changed since you saw it. Refresh before trying again."
 "这个会话的终端已变，请刷新后再验收" = "The session’s terminal changed. Refresh before reviewing."
 "这个会话现在不能验收，请刷新后再操作" = "The session cannot be reviewed right now. Refresh and try again."
+"这个会话现在不能清理，请刷新后再操作" = "The session cannot be cleaned up right now. Refresh and try again."
 "Agent 又开始了新的一轮，没有标记；看完这一轮再定" = "The Agent started a new turn, so it wasn't marked; check this turn first"
 "同一 CLI 会话仍关联在另一个终端；先确认原关联结束" = "This CLI session is still bound to another terminal; end the previous binding first"
 "天数须为 1–365，离开分钟数须为 1–1440" = "Stale days must be 1–365 and away minutes must be 1–1440"

@@ -9,6 +9,7 @@ fn validate_outcome(outcome: &Outcome) -> Result<(), String> {
     }
     Ok(())
 }
+
 impl Workspace {
     fn edit_review_branch(
         &mut self,
@@ -467,6 +468,14 @@ impl Workspace {
                 }
                 self.change_outcome(&id, outcome, crate::content::now(), not_ui!("用户操作"))?;
             }
+            Edit::CleanupSession { id, outcome, seen } => {
+                let session = self.check_seen(&id, &seen)?;
+                let at = crate::content::now();
+                if !crate::status::can_cleanup_session(self, session, at) {
+                    return Err(t!("这个会话现在不能清理，请刷新后再操作").into());
+                }
+                self.change_outcome(&id, outcome, at, not_ui!("用户操作"))?;
+            }
             Edit::CompleteReview {
                 id,
                 seen,
@@ -517,4 +526,70 @@ fn side_tab_default(name: &str) -> bool {
         || crate::agent::Agent::all()
             .into_iter()
             .any(|a| a.name() == who)
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_rechecks_the_live_terminal_without_changing_explicit_outcome_edits() {
+        let mut w = crate::sample::every_state();
+        let id = "running";
+        let pty = "pty-running";
+        w.tabs.retain(|t| t.id != "tab-running");
+        let session = w
+            .agent_sessions
+            .iter()
+            .find(|s| s.id == id)
+            .unwrap()
+            .clone();
+        assert!(w.terminal_tab(pty).is_none());
+        let set_running = |w: &mut Workspace, state| {
+            w.terminals.iter_mut().find(|t| t.id == pty).unwrap().state = state;
+        };
+        set_running(&mut w, ProcessState::Interrupted);
+        let seen = w.seen_session(&session);
+        let deferred = Outcome::Deferred {
+            until: crate::content::now() + 3600,
+            reason: "later".into(),
+        };
+        for outcome in [Outcome::Completed, Outcome::Abandoned, deferred] {
+            let edit = Edit::CleanupSession {
+                id: id.into(),
+                outcome: outcome.clone(),
+                seen: seen.clone(),
+            };
+            let mut recovered = w.clone();
+            set_running(&mut recovered, ProcessState::Running);
+            assert!(recovered.edit(edit.clone()).is_err());
+            assert_eq!(
+                recovered
+                    .agent_sessions
+                    .iter()
+                    .find(|s| s.id == id)
+                    .unwrap()
+                    .outcome,
+                Outcome::Open
+            );
+            let mut stopped = w.clone();
+            stopped.edit(edit).unwrap();
+            assert_eq!(
+                stopped
+                    .agent_sessions
+                    .iter()
+                    .find(|s| s.id == id)
+                    .unwrap()
+                    .outcome,
+                outcome
+            );
+        }
+        set_running(&mut w, ProcessState::Running);
+        w.edit(Edit::SetOutcome {
+            id: id.into(),
+            outcome: Outcome::Completed,
+            seen: Some(seen),
+        })
+        .unwrap();
+    }
 }

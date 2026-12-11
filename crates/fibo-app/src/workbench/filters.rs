@@ -1,15 +1,24 @@
 //! The overview's space and "only changed" filters.
 use super::*;
 
+pub(super) fn matches_session_scope(
+    w: &Workspace,
+    s: &AgentSession,
+    space: Option<&str>,
+    changed_after: Option<u64>,
+) -> bool {
+    space.is_none_or(|space| w.session_space(s) == Some(space))
+        && changed_after.is_none_or(|since| changed_since(w, s, since))
+}
+
 impl Workbench {
     pub(super) fn matches_filter(&self, s: &AgentSession) -> bool {
-        self.overview
-            .filter_space
-            .as_deref()
-            .is_none_or(|space| self.workspace.session_space(s) == Some(space))
-            && (!self.overview.changed_only
-                || changed_since(&self.workspace, s, self.overview.since))
-            && (!self.overview.closed_only || self.session_closed(s))
+        matches_session_scope(
+            &self.workspace,
+            s,
+            self.overview.filter_space.as_deref(),
+            self.overview.changed_only.then_some(self.overview.since),
+        ) && (!self.overview.closed_only || self.session_closed(s))
     }
     /// The overview's scope as one segmented switch. 「全部空间」 clears the space the
     /// sidebar picked; that space and 只看已关闭的 show as pressed segments with ×;

@@ -113,6 +113,12 @@ pub enum Edit {
         #[serde(default)]
         seen: Option<SeenSession>,
     },
+    /// Settles an outstanding session in the cleanup queue, while it still has no live work.
+    CleanupSession {
+        id: String,
+        outcome: Outcome,
+        seen: SeenSession,
+    },
     /// Finishes the seen review and closes its original live pane in one edit.
     CompleteReview {
         id: String,

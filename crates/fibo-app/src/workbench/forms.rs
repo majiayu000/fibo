@@ -242,6 +242,7 @@ impl Workbench {
         window.focus(&fields[0].focus_handle(cx), cx);
         self.tasks.form = Some(Form {
             kind,
+            cleanup_session: None,
             original: None,
             fields,
             agent: self.workspace.settings.default_agent,
@@ -428,6 +429,12 @@ impl Workbench {
                         id,
                         outcome,
                         seen: None,
+                    }
+                } else if let Some((id, seen)) = &form.cleanup_session {
+                    Edit::CleanupSession {
+                        id: id.clone(),
+                        seen: seen.clone(),
+                        outcome,
                     }
                 } else {
                     let Some(id) = self.overview.here.clone() else {

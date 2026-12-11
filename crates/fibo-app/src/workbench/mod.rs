@@ -159,6 +159,7 @@ enum MenuPage {
 }
 struct Form {
     kind: FormKind,
+    cleanup_session: Option<(String, fibo_core::model::SeenSession)>,
     original: Option<Task>,
     fields: Vec<Entity<Field>>,
     agent: Agent,
@@ -295,6 +296,7 @@ mod sessions;
 mod settings;
 use sessions::{Attention, Resuming};
 mod sidebar;
+#[cfg(test)]
 use sidebar::closed_recently;
 mod sidebar_flat;
 mod sidebar_list;

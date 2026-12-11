@@ -4,6 +4,21 @@ use super::*;
 mod card;
 mod groups;
 
+/// The closed-terminal page includes every closed conversation the sidebar can count.
+/// On the regular list, the same scope applies to both its cards and the ended footer.
+fn history_sessions_in(
+    w: &Workspace,
+    at: u64,
+    closed_only: bool,
+    keep: impl Fn(&AgentSession) -> bool,
+) -> (Vec<&AgentSession>, Vec<&AgentSession>) {
+    w.agent_sessions
+        .iter()
+        .map(|s| &**s)
+        .filter(|s| sessions::session_hidden_in(w, s).is_none() && keep(s))
+        .partition(|s| closed_only || s.outcome.needs_review(at))
+}
+
 /// The overview's filters and folds, the 「你在这里」 card and 逐个清理's queue.
 pub(super) struct OverviewState {
     pub(super) since: u64,
@@ -177,18 +192,11 @@ impl Workbench {
         if !self.overview.closed_only && !self.overview.show_closed && !self.overview.show_hidden {
             return self.board_view(window, cx);
         }
-        let open: Vec<_> = self
-            .workspace
-            .agent_sessions
-            .iter()
-            .map(|s| &**s)
-            .filter(|s| {
-                s.outcome.needs_review(now())
-                    && self.session_hidden(s).is_none()
-                    && self.matches_filter(s)
-            })
-            .collect();
+        let at_now = now();
         let closed_only = self.overview.closed_only;
+        let (listed, ended) = history_sessions_in(&self.workspace, at_now, closed_only, |s| {
+            self.matches_filter(s)
+        });
         // Search sits in the top bar and the way back is the same 「鸟瞰全部」 toggle, the
         // tab strip or Esc, so the header keeps only what this page is.
         let header = div()
@@ -215,9 +223,9 @@ impl Workbench {
                             }),
                     )
                     .child(label(if closed_only {
-                        let quiet = open
+                        let quiet = listed
                             .iter()
-                            .filter(|s| !closed_recently(&self.workspace, s))
+                            .filter(|s| fibo_core::status::of(&self.workspace, s, at_now) == Status::Stale)
                             .count();
                         let stale = if quiet > 0 {
                             t!(
@@ -230,19 +238,27 @@ impl Workbench {
                         };
                         t!(
                             "{len} 个 · 终端已关，对话还在，点卡片在新画面里接着聊{stale} · Esc 回到工作区",
-                            len = open.len(),
+                            len = listed.len(),
                             stale
                         )
                     } else {
-                        super::board::heading::list_words(&self.workspace, &open, now())
+                        super::board::heading::list_words(&self.workspace, &listed, at_now)
                     })),
             )
             .child(div().flex_1())
             .child(self.navigation_filters(cx));
         let mut before: Vec<gpui::AnyElement> = vec![header.into_any_element()];
         // Closed ones pile up: walk them one at a time instead of card menus.
-        if closed_only && !open.is_empty() {
-            let queue: Vec<_> = open.iter().map(|s| s.id.clone()).collect();
+        let queue: Vec<_> = if closed_only {
+            listed
+                .iter()
+                .filter(|s| fibo_core::status::can_cleanup_session(&self.workspace, s, at_now))
+                .map(|s| s.id.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if !queue.is_empty() {
             before.push(
                 div()
                     .flex()
@@ -273,13 +289,13 @@ impl Workbench {
                     .into_any_element(),
             );
         }
-        let at_now = now();
         let grouped: Vec<(Status, Vec<&AgentSession>)> = SECTIONS
             .into_iter()
             .map(|g| {
                 (
                     g,
-                    open.iter()
+                    listed
+                        .iter()
                         .copied()
                         .filter(|s| status_of(&self.workspace, s) == g)
                         .collect(),
@@ -319,25 +335,21 @@ impl Workbench {
             .children(middle)
             .children(sections);
         if closed_only {
-            return view.when(open.is_empty(), |d| {
+            return view.when(listed.is_empty(), |d| {
                 d.child(label(t!(
                     "这里没有关掉的会话。关掉画面后，它的对话会留在这里，随时能接着聊。"
                 )))
             });
         }
-        let completed = self
-            .workspace
-            .agent_sessions
+        let completed = ended
             .iter()
-            .filter(|s| s.outcome == Outcome::Completed && self.session_hidden(s).is_none())
+            .filter(|s| s.outcome == Outcome::Completed)
             .count();
-        let abandoned = self
-            .workspace
-            .agent_sessions
+        let abandoned = ended
             .iter()
-            .filter(|s| s.outcome == Outcome::Abandoned && self.session_hidden(s).is_none())
+            .filter(|s| s.outcome == Outcome::Abandoned)
             .count();
-        let deferred = deferred_count(&self.workspace, at_now);
+        let deferred = ended.len() - completed - abandoned;
         view = view.child(
             div()
                 .border_t(px(T::BORDER_WIDTH))
@@ -366,12 +378,7 @@ impl Workbench {
                 ),
         );
         if self.overview.show_closed {
-            for s in self
-                .workspace
-                .agent_sessions
-                .iter()
-                .filter(|s| !s.outcome.needs_review(now()) && self.session_hidden(s).is_none())
-            {
+            for s in ended {
                 let sid = s.id.clone();
                 view = view.child(
                     div()
@@ -506,17 +513,6 @@ fn section_head(
         .child(div().flex_1())
         .child(div().flex().gap(px(T::S6)).children(right))
 }
-/// Active deferred sessions as core decides them (`Status::Deferred` checks `until > at`).
-fn deferred_count(w: &Workspace, at: u64) -> usize {
-    w.agent_sessions
-        .iter()
-        .filter(|s| {
-            fibo_core::status::of(w, s, at) == Status::Deferred
-                && sessions::session_hidden_in(w, s).is_none()
-        })
-        .count()
-}
-
 /// The row a folded group shows instead of its cards.
 fn folded_row(content: Vec<gpui::AnyElement>, right: Vec<gpui::AnyElement>) -> gpui::Div {
     div()
@@ -534,9 +530,123 @@ fn folded_row(content: Vec<gpui::AnyElement>, right: Vec<gpui::AnyElement>) -> g
 }
 
 #[cfg(test)]
-mod deferred_tests {
-    use super::deferred_count;
-    use fibo_core::model::Outcome;
+mod history_tests {
+    use super::*;
+
+    #[test]
+    fn history_links_keep_the_same_closed_sessions_after_the_sidebar_limit() {
+        let mut w = fibo_core::sample::every_state();
+        let session = w
+            .agent_sessions
+            .iter()
+            .find(|s| s.id == "running")
+            .unwrap()
+            .clone();
+        let content = w.content["running"].clone();
+        let now = now();
+        w.tabs.retain(|tab| tab.id != "tab-running");
+        let resumed = HashMap::new();
+
+        // A host can hand over the PTY without a tab. Both lists still know it is live.
+        assert!(w.terminal_tab("pty-running").is_none());
+        assert!(sessions::session_open_in(&w, &resumed, &session));
+        assert!(!sessions::session_closed_in(&w, &resumed, &session));
+        let mut interrupted = w.clone();
+        interrupted
+            .terminals
+            .iter_mut()
+            .find(|t| t.id == "pty-running")
+            .unwrap()
+            .state = ProcessState::Interrupted;
+        assert!(sessions::session_closed_in(
+            &interrupted,
+            &resumed,
+            &session
+        ));
+
+        let cap = super::super::sidebar_wasm::CLOSED_SHOWN;
+        let mut expected = Vec::new();
+        for n in 0..cap + 2 {
+            let mut cleared = session.clone();
+            cleared.id = format!("older-{n}");
+            cleared.current = false;
+            cleared.outcome = if n == 0 {
+                Outcome::Completed
+            } else {
+                Outcome::Open
+            };
+            expected.push(cleared.id.clone());
+            w.content.insert(cleared.id.clone(), content.clone());
+            w.agent_sessions.push(cleared);
+        }
+        let (closed, footer) = history_sessions_in(&w, now, true, |s| {
+            sessions::session_closed_in(&w, &resumed, s)
+        });
+        assert!(
+            footer.is_empty(),
+            "closed conversations are shown on the page itself"
+        );
+        assert!(expected.iter().all(|id| closed.iter().any(|s| &s.id == id)));
+        assert!(!closed.iter().any(|s| s.id == session.id));
+        let completed = closed.iter().find(|s| s.id == "older-0").unwrap();
+        assert!(!fibo_core::status::can_cleanup_session(&w, completed, now));
+    }
+
+    #[test]
+    fn ended_history_scope_matches_the_cards_and_the_all_spaces_switch() {
+        let mut w = fibo_core::sample::every_state();
+        let template = w
+            .agent_sessions
+            .iter()
+            .find(|s| s.id == "review")
+            .unwrap()
+            .clone();
+        let content = w.content["review"].clone();
+        let at = now();
+        w.agent_sessions.clear();
+        w.spaces.push(Space {
+            id: "other".into(),
+            name: "Other".into(),
+            cwd: "/other".into(),
+        });
+        let deferred = Outcome::Deferred {
+            until: at + 3600,
+            reason: "later".into(),
+        };
+        for (sid, cwd, outcome) in [
+            ("this-done", "/project", Outcome::Completed),
+            ("this-abandoned", "/project", Outcome::Abandoned),
+            ("this-later", "/project", deferred.clone()),
+            ("other-done", "/other", Outcome::Completed),
+            ("other-abandoned", "/other", Outcome::Abandoned),
+            ("other-later", "/other", deferred),
+            ("other-open", "/other", Outcome::Open),
+        ] {
+            let mut s = template.clone();
+            s.id = sid.into();
+            s.cwd = cwd.into();
+            s.current = false;
+            s.terminal = None;
+            s.task = None;
+            s.outcome = outcome;
+            w.content.insert(sid.into(), content.clone());
+            w.agent_sessions.push(s);
+        }
+        let scoped = |space| {
+            history_sessions_in(&w, at, false, |s| {
+                super::super::filters::matches_session_scope(&w, s, space, None)
+            })
+        };
+        let (open, ended) = scoped(Some("space"));
+        assert!(open.is_empty());
+        assert_eq!(
+            ended.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["this-done", "this-abandoned", "this-later"],
+        );
+        let (open, ended) = scoped(None);
+        assert_eq!(open[0].id, "other-open");
+        assert_eq!(ended.len(), 6);
+    }
 
     #[test]
     fn expired_deferred_sessions_do_not_count_as_deferred() {
@@ -556,7 +666,12 @@ mod deferred_tests {
             until: now + 3600,
             reason: String::new(),
         };
-        assert_eq!(deferred_count(&w, now), 1);
+        assert!(
+            history_sessions_in(&w, now, false, |_| true)
+                .1
+                .iter()
+                .any(|s| s.id == "review")
+        );
         let target = w
             .agent_sessions
             .iter_mut()
@@ -566,7 +681,12 @@ mod deferred_tests {
             until: now,
             reason: String::new(),
         };
-        assert_eq!(deferred_count(&w, now), 0);
+        assert!(
+            !history_sessions_in(&w, now, false, |_| true)
+                .1
+                .iter()
+                .any(|s| s.id == "review")
+        );
         let target = w
             .agent_sessions
             .iter_mut()
@@ -576,6 +696,11 @@ mod deferred_tests {
             until: now - 1,
             reason: String::new(),
         };
-        assert_eq!(deferred_count(&w, now), 0);
+        assert!(
+            !history_sessions_in(&w, now, false, |_| true)
+                .1
+                .iter()
+                .any(|s| s.id == "review")
+        );
     }
 }
