@@ -73,6 +73,15 @@ fn codex_background(
 /// #828: a live high port handed to the user, including after a host takeover.
 #[test]
 fn codex_handed_out_preview_is_reviewable_with_its_port() {
+    check_preview("");
+}
+
+#[test]
+fn codex_preview_at_the_end_of_a_long_reply_survives_takeover() {
+    check_preview(&"长回复".repeat(600));
+}
+
+fn check_preview(prefix: &str) {
     let mut h = Host::start();
     h.setup();
     let output = h.root.join("preview-output");
@@ -95,7 +104,7 @@ fn codex_handed_out_preview_is_reviewable_with_its_port() {
             .unwrap()
             .parse()
             .unwrap();
-        format!("[打开网页](http://127.0.0.1:{port}/)")
+        format!("{prefix}[打开网页](http://127.0.0.1:{port}/)")
     });
     let check = |h: &Host| {
         wait_for(h, "the preview's real process", |w| {

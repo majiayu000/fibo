@@ -5,6 +5,15 @@ use super::*;
 pub(crate) fn re(s: &str) -> Regex {
     Regex::new(s).unwrap()
 }
+/// Loopback links in a reply. A link alone never establishes a live server.
+pub(crate) fn preview_ports(text: &str) -> impl Iterator<Item = u16> + '_ {
+    static LOCAL: LazyLock<Regex> = LazyLock::new(|| {
+        re(
+            r#"(?i)\bhttps?://(?:127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})(?:$|[/#?\s)\]>`"'，。；）])"#,
+        )
+    });
+    LOCAL.captures_iter(text).filter_map(|c| c[1].parse().ok())
+}
 pub(super) static EXIT: LazyLock<Regex> = LazyLock::new(|| {
     re(r"(?i)(?:Process exited with code|exit[_ ]code[^0-9-]{0,8}|Exit code:)\s*(-?\d+)")
 });

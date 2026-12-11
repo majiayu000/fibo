@@ -115,6 +115,7 @@ impl Adapter for Gemini {
         // until a new user/assistant record settles it; never retain a false completion.
         if r.get("$rewindTo").is_some() || r.get("$patch").is_some() {
             p.card.last_reply.clear();
+            p.card.long_reply_ports.clear();
             p.card.waiting.clear();
             p.card.choices.clear();
             p.card.error.clear();

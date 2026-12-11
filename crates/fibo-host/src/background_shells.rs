@@ -15,11 +15,9 @@
 //! docs/decisions/2026-11-04-background-shell-own-client.md.
 use crate::shell_match::runs;
 use fibo_platform::inspect;
-use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::atomic::Ordering;
-use std::sync::LazyLock;
 
 /// A job still running after this long is taken for something that does not end.
 pub const JOB_LIMIT: u64 = 2 * 3600;
@@ -44,12 +42,11 @@ pub struct Seen {
 impl Seen {
     /// Match a loopback URL in this session's reply, never the command, a log excerpt
     /// or another session's reply. Neither an unverified URL nor a socket alone suffices.
-    pub fn for_reply(mut self, reply: &str) -> Self {
-        static LOCAL: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r#"(?i)\bhttps?://(?:127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})(?:$|[/#?\s)\]>`"'，。；）])"#).unwrap()
-        });
+    pub fn for_reply(mut self, reply: &str, long_reply_ports: &[u16]) -> Self {
         if let Some(port) = self.ephemeral {
-            if LOCAL.captures_iter(reply).any(|c| c[1].parse() == Ok(port)) {
+            if long_reply_ports.contains(&port)
+                || crate::content::preview_ports(reply).any(|p| p == port)
+            {
                 self.listening = true;
                 self.port = Some(port);
                 self.worker = false;
@@ -381,7 +378,7 @@ mod tests {
             ephemeral: Some(54651),
             ..YOUNG
         };
-        let preview = temporary.for_reply("[打开网页](http://127.0.0.1:54651/)");
+        let preview = temporary.for_reply("[打开网页](http://127.0.0.1:54651/)", &[]);
         let cases: &[(&str, &[Option<Seen>], bool)] = &[
             (
                 "a link to the one live temporary port, 2026-12-12 (#828)",
@@ -491,7 +488,7 @@ mod tests {
             "预览：https://LOCALHOST:54651",
             "http://[::1]:54651?check=true",
         ] {
-            let preview = judge(None, Some(seen.for_reply(reply)));
+            let preview = judge(None, Some(seen.for_reply(reply, &[])));
             assert!(!preview.job, "{reply}");
             assert_eq!(preview.port, Some(54651));
             assert_eq!(preview.why, Why::Preview);
@@ -503,7 +500,7 @@ mod tests {
             "http://localhost:54651@example.com/",
             "http://example.com:54651/",
         ] {
-            let job = judge(None, Some(seen.for_reply(reply)));
+            let job = judge(None, Some(seen.for_reply(reply, &[])));
             assert!(job.job && job.port.is_none(), "{reply}");
         }
         for tree in [&[1, 4][..], &[2], &[3], &[4]] {

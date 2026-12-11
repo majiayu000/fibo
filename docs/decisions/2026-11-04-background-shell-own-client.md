@@ -129,4 +129,6 @@ Codex 的 hook 不报后台 shell，它上报的 `working` 也不分任务和服
 
 Codex 0.177.1 的后台命令可以带 `CODEX_THREAD_ID`。共享守护进程下，两条脚本可能都有 `python3 - <<` 这样的开头。日志匹配后，若进程的对话标识指向另一会话，就排除这条命令。macOS 隐藏系统 shell 的环境时，再看它唯一的直接子进程。读不到标识的旧版继续用日志。标识本身不能让一条没有日志证据的命令归属某个会话。
 
-两项判定都只影响当前快照。新宿主接管旧终端后重新读取进程、端口和已有回复，不修改历史记录。用 `cargo test -p fibo-host --test managed_session codex_background` 检查真实监听、接管和同命令隔离。用 `MOORING_FIXTURE_PREVIEW=1 MOORING_LANG=zh python3 scripts/visual-check.py shots <sha> <out> --pages Main,PaneMenu` 对比窗格和菜单。
+两项判定都只影响当前快照。长回复在生成 1,400 字摘要时一并保存完整回复中的本机端口号，不另存链接或全文。旧卡片仍按已有摘要判断，之前截掉的链接要等重读原文或再次给出地址才能识别。接管终端后要重新确认进程仍在监听。
+
+用 `cargo test -p fibo-host --test managed_session codex_background` 检查真实监听、长回复、接管和同命令隔离。用 `MOORING_FIXTURE_PREVIEW=1 MOORING_LANG=zh python3 scripts/visual-check.py shots <sha> <out> --pages Main,PaneMenu` 对比窗格和菜单。

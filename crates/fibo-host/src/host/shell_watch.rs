@@ -97,14 +97,15 @@ impl ShellWatch {
     ) -> bool {
         let mut changed = false;
         for (session, _, tasks) in targets {
-            let reply = workspace
+            let (reply, ports) = workspace
                 .content
                 .get(session)
-                .map_or("", |c| c.last_reply.as_str());
+                .map(|c| (c.last_reply.as_str(), c.long_reply_ports.as_slice()))
+                .unwrap_or_default();
             for (task, _) in tasks {
                 let key = (session.clone(), task.clone());
                 let before = self.judged.get(&key).copied();
-                let seen = seen.get(task).map(|s| s.for_reply(reply));
+                let seen = seen.get(task).map(|s| s.for_reply(reply, ports));
                 let now = shells::judge(before, seen);
                 changed |= before.map(|b| (b.job, b.port, b.why == shells::Why::Ended))
                     != Some((now.job, now.port, now.why == shells::Why::Ended));
