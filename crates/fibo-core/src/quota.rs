@@ -689,6 +689,9 @@ mod tests {
         });
         let q = s.reading(&doc, 1_793_605_648).unwrap();
         assert_eq!(q.at, 1_793_605_648);
+        let heard =
+            serde_json::json!({"fibo_heard_at": 1_793_000_000, "rate_limits": doc["rate_limits"]});
+        assert_eq!(s.reading(&heard, 1_793_605_648).unwrap().at, 1_793_000_000);
         assert_eq!(
             q.windows,
             [

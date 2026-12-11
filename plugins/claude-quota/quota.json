@@ -4,6 +4,7 @@
     {
       "agent": "claude",
       "file": "statusline.json",
+      "at": "/fibo_heard_at",
       "windows": [
         {
           "minutes": 300,

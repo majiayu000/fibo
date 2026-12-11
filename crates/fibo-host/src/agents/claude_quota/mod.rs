@@ -3,6 +3,7 @@
 //! wraps it, `status` is the wrapper, and `usage` asks Claude Code's own `/usage` when the user
 //! turned that on. Everything lives in the plugin's data directory, in the files the scripts
 //! this replaces kept, so an install of either version can take over from the other.
+mod heard;
 mod limits;
 mod settings;
 mod status;

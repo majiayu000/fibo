@@ -173,11 +173,12 @@ fn limits_are_kept_only_when_the_payload_has_them_and_the_line_prints_whatever_i
     assert!(!kept.exists());
     let limits = r#"{"rate_limits":{"five_hour":{"used_percentage":7}}}"#;
     assert_eq!(s.status(limits), format!("{limits}\n"));
-    assert_eq!(std::fs::read_to_string(&kept).unwrap(), limits);
+    let five = || read_kept(&kept)["rate_limits"]["five_hour"]["used_percentage"].as_u64();
+    assert_eq!(five(), Some(7));
     assert_eq!(mode(&kept), 0o600);
     // Not JSON: nothing to keep, and the user's line still sees it.
     assert_eq!(s.status("not json"), "not json\n");
-    assert_eq!(std::fs::read_to_string(&kept).unwrap(), limits);
+    assert_eq!(five(), Some(7));
     // No line of the user's: prints nothing, and is no failure.
     std::fs::remove_file(s.data.join("original.sh")).unwrap();
     assert_eq!(s.status(limits), "");
@@ -203,6 +204,51 @@ fn an_idle_conversations_old_limits_do_not_pull_the_reading_back() {
     assert_eq!(say(22, 1000), Some(22));
     assert_eq!(say(2, 19_000), Some(2));
     assert_eq!(say(22, 1000), Some(2));
+}
+
+fn read_kept(file: &Path) -> Value {
+    serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+}
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+/// 12-10: a conversation idle since the day before redrew its line and the reading showed as
+/// 「刚刚」. The time kept moves only when a conversation asked the server later, or the
+/// limits changed; one written before the time was kept counts from when it was written.
+#[test]
+fn an_idle_conversation_redrawing_its_line_does_not_make_the_reading_fresh() {
+    let s = Sandbox::new("heard");
+    let kept = s.data.join("statusline.json");
+    let say = |five: u64, asked: u64| {
+        let payload = json!({
+            "rate_limits": { "five_hour": { "used_percentage": five, "resets_at": 9_000_000_000u64 } },
+            "prompt_cache": { "expires_at": asked + 3600, "ttl": "1h" },
+        });
+        s.status(&payload.to_string());
+        read_kept(&kept)["fibo_heard_at"].as_u64().unwrap()
+    };
+    let t = now();
+    // Written by 0.4.0 an hour ago, with no time of its own.
+    std::fs::write(
+        &kept,
+        r#"{"rate_limits":{"five_hour":{"used_percentage":30,"resets_at":9000000000}}}"#,
+    )
+    .unwrap();
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    (std::fs::File::options().write(true).open(&kept).unwrap())
+        .set_modified(hour_ago)
+        .unwrap();
+    assert!(say(20, t - 86_400).abs_diff(t - 3600) <= 2);
+    assert_eq!(say(40, t - 600), t - 600);
+    assert_eq!(say(10, t - 86_400), t - 600);
+    assert_eq!(say(40, t - 60), t - 60);
+    // Without a prompt cache, only a change says anything.
+    s.status(&json!({"rate_limits": {"five_hour": {"used_percentage": 40, "resets_at": 9_000_000_000u64}}}).to_string());
+    assert_eq!(read_kept(&kept)["fibo_heard_at"].as_u64(), Some(t - 60));
 }
 
 // Setting it up.
