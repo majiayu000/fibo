@@ -35,6 +35,13 @@ fn the_daemon_says_it_draws_pictures_and_keeps_one_sent_inline() {
         "\x1b_Gi=31;OK\x1b\\"
     );
     assert_eq!(placements(&vt), 0);
+    // Codex's own startup probe (openai/codex#65322): one raw RGB pixel.
+    got.lock().unwrap().clear();
+    vt.feed(b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\");
+    assert_eq!(
+        String::from_utf8_lossy(&got.lock().unwrap()),
+        "\x1b_Gi=31;OK\x1b\\"
+    );
     // Codex's form: transmit and show at the cursor, c×r cells, cursor left in place.
     vt.feed(format!("\x1b_Ga=T,t=d,f=100,c=4,r=2,q=2,i=7,C=1;{PNG}\x1b\\").as_bytes());
     assert_eq!(placements(&vt), 1);
