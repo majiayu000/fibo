@@ -19,6 +19,7 @@ mod shape_cache;
 #[path = "screen_capture.rs"]
 mod vt_capture;
 use ascii::AsciiGlyphs;
+#[allow(unused_imports)]
 pub use images::paint as paint_pictures;
 #[cfg(feature = "visual-test")]
 #[allow(unused_imports)]
