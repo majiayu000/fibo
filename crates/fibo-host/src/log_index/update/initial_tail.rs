@@ -13,10 +13,12 @@ impl Index {
     ) -> io::Result<()> {
         use fibo_core::content::Turn;
 
-        let mid_turn = parser
-            .records
-            .iter()
-            .any(|r| matches!(r.kind.as_str(), "assistant" | "tool_result"));
+        // A first prompt with a pasted image may itself span the whole tail.
+        // Before the first reply, the prefix's turn start is the only evidence.
+        let mid_turn = parser.records.iter().any(|r| {
+            matches!(r.kind.as_str(), "assistant" | "tool_result")
+                || (r.kind == "turn" && r.text == "Running" && r.source.offset < source.offset)
+        });
         // The prefix found a prompt but the tail says nothing of a turn: a new Claude
         // writes over 128 KiB of request blobs within a second of its first prompt, so a
         // first read then has the prompt only in the prefix. Left Unknown with a prompt,
@@ -77,6 +79,12 @@ impl Index {
                     .last()
                     .is_none_or(|q| q.source.offset < ask.source.offset)
                 {
+                    // The screen matcher reads the records, not the card excerpt.
+                    // Keep the original row's order so a later history backfill
+                    // writes the same (inode, offset, ordinal) keys.
+                    parser
+                        .records
+                        .extend(probe.records.into_iter().filter(|r| r.source == ask.source));
                     parser.card.asks.push(ask);
                 }
                 need_ask = false;
