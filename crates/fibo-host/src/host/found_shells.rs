@@ -7,8 +7,13 @@ use crate::agents::BackgroundCommands;
 use fibo_core::content::{ShellTask, Turn};
 use std::path::PathBuf;
 
-/// (session, its CLI, its log) for the sessions to look for commands of.
-pub(super) type Looking = Vec<(String, Agent, PathBuf)>;
+/// The process reports the CLI's own id, which can differ from the workspace key.
+pub(super) struct Looking {
+    pub session: String,
+    pub agent: Agent,
+    pub cli_id: String,
+    pub log: PathBuf,
+}
 
 impl Host {
     /// A quiet screen, read: does its CLI say a command was left running?
@@ -49,13 +54,18 @@ impl Host {
             .collect()
     }
     /// Sessions whose log says the turn ended while the screen says a command runs.
-    pub(super) fn looking(&self) -> Looking {
+    pub(super) fn looking(&self) -> Vec<Looking> {
         self.shell_watch
             .on_screen
             .iter()
             .filter_map(|terminal| self.workspace.current_agent(terminal))
             .filter(|s| self.turn_over(&s.id))
-            .map(|s| (s.id.clone(), s.runtime, PathBuf::from(&s.transcript)))
+            .map(|s| Looking {
+                session: s.id.clone(),
+                agent: s.runtime,
+                cli_id: s.cli_session_id.clone(),
+                log: PathBuf::from(&s.transcript),
+            })
             .collect()
     }
     fn turn_over(&self, session: &str) -> bool {

@@ -4,32 +4,28 @@ use fibo_core::status::{self, Status};
 /// A Codex whose turn ended, its footer saying a command was left running, and that command
 /// as its child with stdin closed. A rollout may or may not name the resolved command.
 fn codex_left_running(h: &Host, pane: &str, command: &str, log_command: bool) {
+    codex_background(h, pane, command, log_command, || "started".into());
+}
+
+fn codex_background(
+    h: &Host,
+    pane: &str,
+    command: &str,
+    log_command: bool,
+    reply: impl FnOnce() -> String,
+) {
     let logs = h.root.join("logs/codex");
     fs::create_dir_all(&logs).unwrap();
     let id = uuid::Uuid::new_v4().to_string();
     let log = logs.join(format!("{id}.jsonl"));
-    let rows = [
-        serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":"/tmp"}}),
-        serde_json::json!({"type":"event_msg","timestamp":"2026-11-06T10:00:00Z","payload":{"type":"task_started","turn_id":"t1"}}),
-        serde_json::json!({"type":"event_msg","timestamp":"2026-11-06T10:00:01Z","payload":{"type":"user_message","message":"start it"}}),
-        serde_json::json!({"type":"response_item","timestamp":"2026-11-06T10:00:02Z","payload":{"type":"custom_tool_call","call_id":"c1","name":"exec","input":format!("text(await tools.exec_command({{cmd:{}}}));",serde_json::json!(command))}}),
-        serde_json::json!({"type":"event_msg","timestamp":"2026-11-06T10:00:03Z","payload":{"type":"task_complete","last_agent_message":"started"}}),
-    ];
-    let transcript: String = rows
-        .into_iter()
-        .filter(|r| log_command || r["type"] != "response_item")
-        .map(|r| format!("{r}\n"))
-        .collect();
-    fs::write(&log, transcript).unwrap();
     let cli = h.root.join("codex");
     if !cli.exists() {
         std::os::unix::fs::symlink("/bin/sh", &cli).unwrap();
     }
     let pid_file = h.root.join(format!("{pane}-codex-pid"));
-    // The footer comes after the binding, as on a real screen a turn is well under way.
     let bound = h.root.join(format!("{pane}-codex-bound"));
     let script = format!(
-        "echo $$ > {}; /bin/sh -c {} </dev/null & while [ ! -e {} ]; do /bin/sleep 0.1; done; printf '  1 background terminal running \\302\\267 /ps to view \\302\\267 /stop to close\\n'; read -r line",
+        "echo $$ > {}; CODEX_THREAD_ID={id} /bin/sh -c {} </dev/null & while [ ! -e {} ]; do /bin/sleep 0.1; done; printf '  1 background terminal running \\302\\267 /ps to view \\302\\267 /stop to close\\n'; read -r line",
         shell_quote(&pid_file.to_string_lossy()),
         shell_quote(command),
         shell_quote(&bound.to_string_lossy()),
@@ -44,6 +40,20 @@ fn codex_left_running(h: &Host, pane: &str, command: &str, log_command: bool) {
     ))
     .unwrap();
     let pid: u32 = wait_file(&pid_file).trim().parse().unwrap();
+    // A real preview's URL is only known after its server has bound to port zero.
+    let rows = [
+        serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":"/tmp"}}),
+        serde_json::json!({"type":"event_msg","timestamp":"2026-11-06T10:00:00Z","payload":{"type":"task_started","turn_id":"t1"}}),
+        serde_json::json!({"type":"event_msg","timestamp":"2026-11-06T10:00:01Z","payload":{"type":"user_message","message":"start it"}}),
+        serde_json::json!({"type":"response_item","timestamp":"2026-11-06T10:00:02Z","payload":{"type":"custom_tool_call","call_id":"c1","name":"exec","input":format!("text(await tools.exec_command({{cmd:{}}}));",serde_json::json!(command))}}),
+        serde_json::json!({"type":"event_msg","timestamp":"2026-11-06T10:00:03Z","payload":{"type":"task_complete","last_agent_message":reply()}}),
+    ];
+    let transcript: String = rows
+        .into_iter()
+        .filter(|r| log_command || r["type"] != "response_item")
+        .map(|r| format!("{r}\n"))
+        .collect();
+    fs::write(&log, transcript).unwrap();
     h.call(Request::Hook {
         runtime: Agent::Codex,
         pid,
@@ -58,6 +68,90 @@ fn codex_left_running(h: &Host, pane: &str, command: &str, log_command: bool) {
     })
     .unwrap();
     fs::write(&bound, "").unwrap();
+}
+
+/// #828: a live high port handed to the user, including after a host takeover.
+#[test]
+fn codex_handed_out_preview_is_reviewable_with_its_port() {
+    let mut h = Host::start();
+    h.setup();
+    let output = h.root.join("preview-output");
+    let web = h.root.join("www");
+    fs::create_dir(&web).unwrap();
+    let command = format!(
+        "cd {} && exec python3 -u -m http.server 0 --bind 127.0.0.1 > {}",
+        shell_quote(&web.to_string_lossy()),
+        shell_quote(&output.to_string_lossy()),
+    );
+    let mut port = 0u16;
+    codex_background(&h, "preview", &command, true, || {
+        let banner = wait_file(&output);
+        port = banner
+            .split_once(" port ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        format!("[打开网页](http://127.0.0.1:{port}/)")
+    });
+    let check = |h: &Host| {
+        wait_for(h, "the preview's real process", |w| {
+            w.current_agent("preview").is_some_and(|s| {
+                w.content[&s.id]
+                    .shells
+                    .iter()
+                    .any(|t| t.id.parse::<u32>().is_ok())
+            })
+        });
+        let w = h.workspace();
+        let s = w.current_agent("preview").unwrap();
+        let now = fibo_core::content::now();
+        assert_eq!(
+            status::of(&w, s, now),
+            Status::Review,
+            "{:?}",
+            w.content[&s.id].shells
+        );
+        assert_eq!(status::left_behind_detail(&w, s).unwrap().ports, [port]);
+        assert!(!status::can_complete_review(&w, s, now));
+        std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    };
+    check(&h);
+    let _next = take_over(&mut h);
+    check(&h);
+}
+
+/// Two terminals of a shared daemon run the same command. A log hit alone would
+/// give both processes to each session. Use a real interpreter whose env is readable.
+#[test]
+fn codex_background_commands_stay_with_their_thread() {
+    let h = Host::start();
+    h.setup();
+    let command = "exec python3 -c 'import time; time.sleep(180) # same-828'";
+    for pane in ["first", "second"] {
+        codex_left_running(&h, pane, command, true);
+    }
+    wait_for(&h, "both commands to be found", |w| {
+        ["first", "second"].iter().all(|pane| {
+            w.current_agent(pane)
+                .and_then(|s| w.content.get(&s.id))
+                .is_some_and(|c| c.shells.iter().any(|t| t.job))
+        })
+    });
+    let w = h.workspace();
+    for pane in ["first", "second"] {
+        let s = w.current_agent(pane).unwrap();
+        let shells = &w.content[&s.id].shells;
+        assert_eq!(shells.len(), 1, "{pane}: {shells:?}");
+        let pid = shells[0].id.parse().unwrap();
+        assert_eq!(
+            fibo_platform::inspect::env_var(pid, "CODEX_THREAD_ID").as_ref(),
+            Some(&s.cli_session_id)
+        );
+    }
 }
 fn shows(h: &Host, pane: &str) -> Option<Status> {
     let w = h.workspace();
