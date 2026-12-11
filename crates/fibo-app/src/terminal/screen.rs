@@ -7,6 +7,8 @@ use extras::paint_decorations;
 pub use extras::{paint_guide, paint_selected_text};
 #[path = "screen_ascii.rs"]
 mod ascii;
+#[path = "screen_images.rs"]
+mod images;
 #[cfg(feature = "visual-test")]
 #[path = "screen_native.rs"]
 mod native;
@@ -17,6 +19,8 @@ mod shape_cache;
 #[path = "screen_capture.rs"]
 mod vt_capture;
 use ascii::AsciiGlyphs;
+#[allow(unused_imports)]
+pub use images::paint as paint_pictures;
 #[cfg(feature = "visual-test")]
 #[allow(unused_imports)]
 pub use native::verify_native_geometry;
@@ -97,6 +101,10 @@ pub struct Screen {
     pub wrapped: Vec<bool>,
     /// Per viewport row, the selected columns (inclusive) of the terminal's selection.
     pub selection: Vec<Option<(u16, u16)>>,
+    /// Kitty graphics in the viewport, lowest z first.
+    pub pictures: Vec<images::Picture>,
+    /// Textures no picture shows any more, released from the GPU on the next paint.
+    pub retired_pictures: Vec<std::sync::Arc<gpui::RenderImage>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

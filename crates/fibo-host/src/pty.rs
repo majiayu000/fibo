@@ -223,6 +223,10 @@ pub fn spawn_with_token(
         baseline_env(std::env::vars_os()).into_iter().collect();
     env.insert("TERM".into(), "xterm-256color".into());
     env.insert("COLORTERM".into(), "truecolor".into());
+    // The terminal is libghostty and draws kitty graphics. Codex and Grok turn their pictures
+    // on by this name alone, never asking the terminal. No version: Codex reads Ghostty's
+    // version to assume a Cmd-C it may forward, which Fibo does not do.
+    env.insert("TERM_PROGRAM".into(), "ghostty".into());
     env.insert("COLORFGBG".into(), colorfgbg.into());
     env.extend(shell_env);
     let login_path = env.get(std::ffi::OsStr::new("PATH")).cloned();
@@ -337,6 +341,7 @@ mod env_tests {
         }
         let _ = child.kill();
         assert!(text.contains("TERM=xterm-256color"), "{text}");
+        assert!(text.contains("TERM_PROGRAM=ghostty"), "{text}");
         let path = format!("PATH={}", fibo_platform::shell::SYSTEM_PATH);
         assert!(text.contains(&path), "{text}");
         assert!(!text.contains("CLAUDE_CODE_CHILD_SESSION"), "{text}");

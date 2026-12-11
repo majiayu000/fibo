@@ -2180,6 +2180,7 @@ dependencies = [
 name = "fibo-core"
 version = "0.1.2"
 dependencies = [
+ "base64",
  "ed25519-dalek",
  "fibo-core",
  "fibo-platform",
@@ -3756,6 +3757,7 @@ dependencies = [
  "bitflags 2.13.2",
  "int-enum",
  "libghostty-vt-sys",
+ "png 0.18.1",
 ]
 
 [[package]]

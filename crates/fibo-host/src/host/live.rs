@@ -109,6 +109,7 @@ impl Live {
     /// The pty, the host's copy of the screen and every viewer to `cols` × `rows`.
     pub(super) fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
         self.master.resize(cols, rows, self.cell.get())?;
+        self.vt.set_cell_pixels(self.cell.get())?;
         self.vt.resize(cols, rows)?;
         self.cols = cols;
         self.rows = rows;

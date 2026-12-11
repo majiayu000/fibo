@@ -81,11 +81,13 @@ impl Render for Pane {
             self.sync_scheme();
         }
         let shared = self.connection.state.clone();
-        let state = shared.lock().unwrap();
+        let mut state = shared.lock().unwrap();
         if !blink_only {
-            if let Some(vt) = &state.vt {
+            if let Some(vt) = state.vt.as_mut() {
                 self.showing_kept = false;
                 let result = (|| {
+                    // Pictures sized in pixels cover the cells this window draws.
+                    let _ = vt.set_cell_pixels(self.cell_px);
                     if self.capture.is_none() {
                         self.capture = Some(screen::Capture::new()?);
                     }
@@ -268,6 +270,12 @@ impl Render for Pane {
                                 window,
                                 cx,
                             );
+                            screen::paint_pictures(
+                                &mut pane.screen,
+                                bounds,
+                                (metrics.width, metrics.height),
+                                window,
+                            );
                             if look.cursor_guide && focused {
                                 screen::paint_guide(&pane.screen, bounds, metrics, window);
                             }
@@ -391,6 +399,7 @@ impl Render for Pane {
                         (f32::from(metrics.width) * scale).round().max(1.) as u32,
                         (f32::from(metrics.height) * scale).round().max(1.) as u32,
                     );
+                    pane.cell_px = cell;
                     if writable
                         && !pane.peek
                         && (pane.requested_size, pane.requested_cell) != (dims, cell)

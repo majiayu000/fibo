@@ -9,6 +9,7 @@ pub struct Capture {
     dimensions: (u16, u16),
     colors: Option<libghostty_vt::render::Colors>,
     defaults: Option<(u32, u32, Option<u32>, u32)>,
+    pictures: super::images::Pictures,
 }
 impl Capture {
     pub fn new() -> Result<Self, libghostty_vt::Error> {
@@ -19,6 +20,7 @@ impl Capture {
             dimensions: (0, 0),
             colors: None,
             defaults: None,
+            pictures: Default::default(),
         })
     }
     pub fn update(&mut self, vt: &Vt, out: &mut Screen) -> Result<usize, libghostty_vt::Error> {
@@ -252,6 +254,10 @@ impl Capture {
             .map(|c| rgb(c.r, c.g, c.b))
             .unwrap_or_else(crate::ui::theme::Theme::terminal_fg);
         out.background = def_bg;
+        // A picture that fails to read leaves the text as it is.
+        if self.pictures.update(vt, out).is_err() {
+            out.pictures.clear();
+        }
         snap.clean()?;
         Ok(changed)
     }
