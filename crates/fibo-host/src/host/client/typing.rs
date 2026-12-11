@@ -190,14 +190,20 @@ pub(super) fn send_message(
             MessageTarget::Control(target) => {
                 agent_control::write(shared, &input, id, Some(target), bytes, false)?;
             }
-            MessageTarget::Session(session) => write_session(session, bytes.into_bytes(), true)?,
+            MessageTarget::Session(session) => {
+                write_session(session, bytes.into_bytes(), true)?;
+                if let Some(session) = session {
+                    record_session_input(shared, id, session, false);
+                }
+            }
         }
     }
     // Do not clear a prompt that appeared during a report or attachment paste.
     match scope {
-        MessageTarget::Session(_) => typed(shared, id, false)?,
+        MessageTarget::Session(None) => typed(shared, id, false)?,
         MessageTarget::Control(target) => typed_control(shared, id, false, Some(target))?,
-        MessageTarget::Report(_) | MessageTarget::Pictures(_) => {}
+        MessageTarget::Session(Some(_)) | MessageTarget::Report(_) | MessageTarget::Pictures(_) => {
+        }
     }
     let Some(submit) = submit else {
         return Ok(());
@@ -223,7 +229,13 @@ pub(super) fn send_message(
         MessageTarget::Control(_) => unreachable!("a scoped paste has no submit key"),
     };
     write_session(session, submit.to_vec(), false)?;
-    typed(shared, id, submit.contains(&b'\r'))
+    let entered = submit.contains(&b'\r');
+    if let Some(session) = session {
+        record_session_input(shared, id, session, entered);
+        Ok(())
+    } else {
+        typed(shared, id, entered)
+    }
 }
 
 fn report_allowed(host: &Host, id: &str, target: &ControlTarget) -> io::Result<()> {
@@ -578,6 +590,24 @@ pub(super) fn interrupt(
     }
     typed_control(shared, id, false, target)
 }
+/// The write succeeded. If the terminal has since rebound, leave the new
+/// conversation's question and the terminal's submission history alone.
+fn record_session_input(shared: &Shared, id: &str, session: &str, entered: bool) {
+    let result = lock(shared).and_then(|mut host| {
+        if check_session(&host.workspace, id, Some(session)).is_ok() {
+            host.answer_screen_wait(id)?;
+            if entered {
+                note_submission(&mut host, id);
+            }
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        // A bookkeeping failure cannot undo bytes already written.
+        eprintln!("terminal {id}: recording sent chat input: {error}");
+    }
+}
+
 /// Same as typing in the app: the prompt on screen is no longer waiting on the user, and
 /// Enter submits.
 fn typed(shared: &Shared, id: &str, entered: bool) -> io::Result<()> {
@@ -607,6 +637,49 @@ fn typed_control(
 mod session_tests {
     use super::*;
     use crate::host::tests::session;
+
+    #[test]
+    fn a_written_message_leaves_a_replacement_sessions_wait_and_submit_history_alone() {
+        let (mut host, root) = crate::host::tests::fixture();
+        host.workspace.agent_sessions = vec![
+            session("original", 1, Some("t"), false).into(),
+            session("replacement", 2, Some("t"), true).into(),
+        ];
+        let waiting = crate::screen_rules::explain(
+            crate::screen_rules::bundled(Agent::Claude),
+            "Do you want to continue?\n❯ 1. Yes\n  2. No",
+        );
+        assert!(waiting.waiting());
+        host.screen_waits.insert("t".into(), waiting);
+        let shared = Arc::new(Mutex::new(host));
+
+        // The original received the bytes, then this terminal was rebound before
+        // the sender got its receipt and tried to record the answer.
+        record_session_input(&shared, "t", "original", false);
+        record_session_input(&shared, "t", "original", true);
+        {
+            let host = lock(&shared).unwrap();
+            assert!(
+                host.screen_waits
+                    .get("t")
+                    .is_some_and(|wait| wait.waiting()),
+                "the replacement session still has a question"
+            );
+            assert!(!host.screen_answered.contains_key("t"));
+            assert!(!host.submits.contains_key("t"));
+        }
+
+        record_session_input(&shared, "t", "replacement", true);
+        {
+            let host = lock(&shared).unwrap();
+            assert!(!host.screen_waits.contains_key("t"));
+            assert!(host.screen_answered.contains_key("t"));
+            assert_eq!(host.submits["t"].len(), 1);
+            assert!(!host.input_probes.contains("t"));
+        }
+        drop(shared);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn chat_identity_tracks_the_current_conversation_not_the_terminal() {
