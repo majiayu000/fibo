@@ -4,7 +4,7 @@
     {
       "id": "claude-quota",
       "name": "Claude 额度",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "description": "接上 Claude Code 的状态栏，把它给的 5 小时和每周额度显示在 Fibo 状态栏，同一个周期里取各会话报的最大值，旧会话的旧读数不会把数字拉回去；原来的状态栏照常显示，卸载时还原。默认只读本机；打开「联网读 /usage」后，让 Claude Code 自己查额度，不用等状态栏刷新，还能看到按模型的周额度，不花钱也不留会话",
       "provides": [
         "setup",
@@ -18,13 +18,13 @@
       "files": [
         {
           "path": "plugin.json",
-          "sha256": "47a05088eacee7ae4164fcd9a944c207e6495a1efe73d8f96f7669e145956c1a",
+          "sha256": "0e089ca4204007011b962a17ae8ad046350d991bd53809bea891f0eadb9da9f6",
           "size": 984
         },
         {
           "path": "quota.json",
-          "sha256": "16dff3dfe32cdc8a3688928c75dfa37f2ad4d44923774a34f7d303be450d3c24",
-          "size": 1398
+          "sha256": "e71a28c828a4a04ffed318b3d090f6b6d90da52dd39f149b9fb8eabceb391ba9",
+          "size": 1428
         },
         {
           "path": "setup.json",
@@ -661,6 +661,35 @@
           "path": "sidebar_status.wasm",
           "sha256": "67158d98efaa42293eae5bdb51cadf309b651aeb09af294cf9c906148f03a8be",
           "size": 87688
+        }
+      ],
+      "versions": [
+        {
+          "id": "sidebar-status",
+          "name": "状态左栏（WASM 示例）",
+          "version": "0.1.2",
+          "description": "用 WebAssembly 写的左栏排法：需要你的置顶，在跑的列出，其余合成一行；跑在沙盒里，读不到文件和网络",
+          "provides": [
+            "sidebar"
+          ],
+          "files": [
+            {
+              "path": "plugin.json",
+              "sha256": "652e8b19ab3c3f3156a8fd63efbfe292328452bd60503602c606b912ad53650a",
+              "size": 293
+            },
+            {
+              "path": "sidebar.json",
+              "sha256": "2e750514f45f4103a85dcbc72b5ee3921701710220ebf16670346de2cace187d",
+              "size": 155
+            },
+            {
+              "path": "sidebar_status.wasm",
+              "sha256": "24d76435f8ae90afb8052729723fd19dfee7775e38ad67e2d8ad0d278168b0ce",
+              "size": 89349
+            }
+          ],
+          "dir": "versions/0.1.2"
         }
       ]
     },
