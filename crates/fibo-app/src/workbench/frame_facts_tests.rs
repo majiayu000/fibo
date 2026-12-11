@@ -400,7 +400,7 @@ fn the_board_the_status_bar_and_the_sidebar_count_the_same_unfinished() {
     let palette = source("src/workbench/palette/search.rs");
     assert!(palette.contains("heading::palette_counts(&self.workspace, now())"));
     let list = source("src/workbench/overview.rs");
-    assert!(list.contains("heading::list_words(&self.workspace, &open, now())"));
+    assert!(list.contains("heading::list_words(&self.workspace, &listed, at_now)"));
 
     // An explicit decision brings the same external conversation into the queue.
     w.change_outcome("external-history", Outcome::Completed, at, "test")
