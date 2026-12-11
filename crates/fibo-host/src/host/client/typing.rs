@@ -130,6 +130,13 @@ pub(super) fn send_message(
     if text.len() > 64 * 1024 {
         return Err(io::Error::other(t!("单次输入超过 64 KiB")));
     }
+    let terminal = lock(shared)?
+        .terminals
+        .get(id)
+        .cloned()
+        .ok_or_else(|| io::Error::other("terminal not found"))?;
+    let input = lock(&terminal)?.input.clone();
+    let _message = input.begin_message()?;
     let host = lock(shared)?;
     match scope {
         MessageTarget::Session(session) => check_session(&host.workspace, id, session)?,
@@ -141,11 +148,6 @@ pub(super) fn send_message(
         }
         MessageTarget::Pictures(target) => target.check(&host, id)?,
     }
-    let terminal = host
-        .terminals
-        .get(id)
-        .cloned()
-        .ok_or_else(|| io::Error::other("terminal not found"))?;
     let typing = {
         let mut live = lock(&terminal)?;
         if live.exited {
@@ -166,14 +168,20 @@ pub(super) fn send_message(
                 text.to_owned()
             };
             live.input_at = Some(Instant::now());
-            Some((live.input.clone(), bytes))
+            Some(bytes)
         } else {
             None
         }
     };
     drop(host);
-    // With no lock held: a program busy printing reads this only once its output is taken.
-    if let Some((input, bytes)) = typing {
+    // Release host and terminal locks: a busy program reads once its output is taken.
+    let write_session = |session: Option<&str>, bytes, pasting| {
+        let session = session.map(str::to_owned);
+        write_message_checked(shared, &terminal, id, bytes, pasting, move |host, id| {
+            check_session(&host.workspace, id, session.as_deref())
+        })
+    };
+    if let Some(bytes) = typing {
         match scope {
             MessageTarget::Report(target) => {
                 write_report(shared, &terminal, id, target, bytes, true)?
@@ -182,7 +190,7 @@ pub(super) fn send_message(
             MessageTarget::Control(target) => {
                 agent_control::write(shared, &input, id, Some(target), bytes, false)?;
             }
-            MessageTarget::Session(_) => input.write(bytes)?,
+            MessageTarget::Session(session) => write_session(session, bytes.into_bytes(), true)?,
         }
     }
     // Do not clear a prompt that appeared during a report or attachment paste.
@@ -214,17 +222,7 @@ pub(super) fn send_message(
         MessageTarget::Session(session) => session,
         MessageTarget::Control(_) => unreachable!("a scoped paste has no submit key"),
     };
-    let input = {
-        let host = lock(shared)?;
-        check_session(&host.workspace, id, session)?;
-        let live = lock(&terminal)?;
-        if live.exited {
-            return Err(io::Error::other("terminal has exited"));
-        }
-        message_allowed(&host, &live, id)?;
-        live.input.clone()
-    };
-    input.write(submit)?;
+    write_session(session, submit.to_vec(), false)?;
     typed(shared, id, submit.contains(&b'\r'))
 }
 
