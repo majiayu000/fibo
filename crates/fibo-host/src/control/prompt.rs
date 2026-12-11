@@ -26,25 +26,22 @@ pub(super) fn prompt(a: Args) -> io::Result<()> {
     if let Some(note) = super::keys::startup_menu(&a.socket, &id)? {
         return Err(io::Error::other(note));
     }
-    match phase(&w, &id) {
-        Phase::None => {
-            return Err(io::Error::other(t!(
-                "这个终端里没有可识别的 Agent 对话；发给 shell 请用 send"
-            )))
-        }
-        // Typing into an approval or a choice would answer it, so refuse.
-        Phase::Waiting if !a.has("force") => {
-            return Err(io::Error::other(t!(
-                "Agent 正在等你回答，没有发送；请先处理审批，普通问题可用 --force 代答"
-            )));
-        }
-        _ => (),
+    let session = w.current_agent(&id).ok_or_else(|| {
+        io::Error::other(t!(
+            "这个终端里没有可识别的 Agent 对话；发给 shell 请用 send"
+        ))
+    })?;
+    let phase_before = phase(&w, &id);
+    // Typing into an approval or a choice would answer it, so refuse.
+    if phase_before == Phase::Waiting && !a.has("force") {
+        return Err(io::Error::other(t!(
+            "Agent 正在等你回答，没有发送；请先处理审批，普通问题可用 --force 代答"
+        )));
     }
-    let started = Instant::now();
     expect_ok(rpc(
         &a.socket,
         &Request::SendText {
-            session: None,
+            session: Some(session.id.clone()),
             id: id.clone(),
             text,
             submit: true,
@@ -52,12 +49,18 @@ pub(super) fn prompt(a: Args) -> io::Result<()> {
     )?)?;
     if a.has("wait") {
         let timeout = Duration::from_secs(a.number("timeout", 1800)?);
+        let before = BeforePrompt {
+            session: &session.id,
+            prior_turn: w.current_turn(&session.id),
+            phase: phase_before,
+            waiting_episode: w.content.get(&session.id).map_or(0, |c| c.waiting_episode),
+        };
         let done = wait(
             &a.socket,
             &id,
             &[Phase::Idle, Phase::Waiting],
             timeout,
-            started,
+            Some(before),
         )?;
         println!("{}", done.name());
     }
@@ -78,23 +81,58 @@ pub(super) fn wait_cmd(a: Args) -> io::Result<()> {
         }
     };
     let timeout = Duration::from_secs(a.number("timeout", 1800)?);
-    let done = wait(&a.socket, &id, &[target], timeout, Instant::now())?;
+    let done = wait(&a.socket, &id, &[target], timeout, None)?;
     println!("{}", done.name());
     Ok(())
 }
-/// Polls until the Agent reaches one of `targets`. Right after a prompt the state may
-/// still read idle from before it, so idle only counts once the turn started or after
-/// a grace period with no sign of work.
+
+struct BeforePrompt<'a> {
+    session: &'a str,
+    prior_turn: Option<&'a str>,
+    phase: Phase,
+    waiting_episode: u32,
+}
+
+impl BeforePrompt<'_> {
+    fn progressed(&self, w: &Workspace, id: &str, now: Phase) -> io::Result<bool> {
+        if w.current_agent(id).map(|s| s.id.as_str()) != Some(self.session) {
+            return Err(io::Error::other(t!("等待中的对话已离开这个终端")));
+        }
+        if w.current_turn(self.session)
+            .is_some_and(|turn| Some(turn) != self.prior_turn)
+        {
+            return Ok(true);
+        }
+        // A force-answer can continue and finish inside the same turn. A new
+        // question can also arrive between polls, replacing the old one.
+        Ok(match self.phase {
+            Phase::Idle => matches!(now, Phase::Working | Phase::Waiting),
+            Phase::Waiting => {
+                matches!(now, Phase::Working | Phase::Idle)
+                    || w.content
+                        .get(self.session)
+                        .is_some_and(|c| c.waiting_episode > self.waiting_episode)
+            }
+            // The Agent may have been busy when we sent the message. A
+            // question that appeared since then still needs attention.
+            Phase::Working => now == Phase::Waiting,
+            Phase::None => false,
+        })
+    }
+}
+
+/// Plain wait observes a state, even one the Agent is already in. When waiting
+/// on a submission, the old turn's refreshed timestamp does not show progress.
 fn wait(
     socket: &Path,
     id: &str,
     targets: &[Phase],
     timeout: Duration,
-    since: Instant,
+    before_prompt: Option<BeforePrompt<'_>>,
 ) -> io::Result<Phase> {
     const GRACE: Duration = Duration::from_secs(20);
-    let since_secs = epoch_secs(since);
-    let mut started = !targets.contains(&Phase::Idle);
+    let since = Instant::now();
+    let mut started = before_prompt.is_none();
     loop {
         let w = workspace(socket)?;
         if !w
@@ -105,13 +143,10 @@ fn wait(
             return Err(io::Error::other(t!("终端已退出")));
         }
         let now = phase(&w, id);
-        started |= now == Phase::Working
-            || w.current_agent(id).is_some_and(|s| {
-                w.content
-                    .get(&s.id)
-                    .is_some_and(|c| c.updated >= since_secs)
-            });
-        if targets.contains(&now) && (now != Phase::Idle || started || since.elapsed() >= GRACE) {
+        if let Some(before) = &before_prompt {
+            started |= before.progressed(&w, id, now)?;
+        }
+        if targets.contains(&now) && (started || now == Phase::Idle && since.elapsed() >= GRACE) {
             return Ok(now);
         }
         // A shell with no Agent never gets there: say so instead of sitting out the
@@ -130,10 +165,7 @@ fn wait(
         std::thread::sleep(Duration::from_millis(500));
     }
 }
-/// `at` in whole seconds since the epoch, the unit content cards record `updated` in.
-fn epoch_secs(at: Instant) -> u64 {
-    std::time::SystemTime::now()
-        .checked_sub(at.elapsed())
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs())
-}
+
+#[cfg(test)]
+#[path = "prompt_tests.rs"]
+mod tests;

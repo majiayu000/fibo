@@ -17,10 +17,8 @@ pub(super) struct Attention {
     /// The turn last told to the host as looked at, so it is told once (`seen_turns.rs`).
     pub(super) reported: HashMap<String, String>,
 }
-/// Conversations being resumed: the next launch's command, and the terminals opened for it.
+/// The terminals each conversation was resumed in.
 pub(super) struct Resuming {
-    /// The next launch resumes a conversation: its command, cwd and session id.
-    pub(super) resume: Option<(String, String, String)>,
     /// Terminals opened to resume a session, so clicking it again returns there
     /// instead of opening another tab while the resume has not taken.
     pub(super) resumed: HashMap<String, String>,
@@ -168,9 +166,9 @@ impl Workbench {
     }
     /// A Fibo terminal ran it and is closed now; it resumes in a new pane.
     pub(super) fn session_closed(&self, s: &AgentSession) -> bool {
-        s.terminal.is_some() && !self.session_open(s)
+        session_closed_in(&self.workspace, &self.resuming.resumed, s)
     }
-    /// Its terminal is running in a tab: the sidebar lists only these.
+    /// It is still in a live terminal or running in its CLI's background.
     pub(super) fn session_open(&self, s: &AgentSession) -> bool {
         session_open_in(&self.workspace, &self.resuming.resumed, s)
     }
@@ -376,11 +374,20 @@ pub(super) fn session_open_in(
     resumed: &HashMap<String, String>,
     s: &AgentSession,
 ) -> bool {
-    live_terminal(w, s)
-        .or_else(|| resume_terminal(w, resumed, s))
-        .is_some_and(|t| w.terminal_tab(&t.id).is_some())
+    // A running terminal can briefly lose its tab while the host hands it over.
+    // It still belongs in the live list, and opening it can give it a tab again.
+    live_terminal(w, s).is_some()
+        || resume_terminal(w, resumed, s).is_some()
         // Its CLI runs it outside any terminal: listed, and a click attaches one.
         || w.background_job(s).is_some()
+}
+
+pub(super) fn session_closed_in(
+    w: &Workspace,
+    resumed: &HashMap<String, String>,
+    s: &AgentSession,
+) -> bool {
+    s.managed() && !session_open_in(w, resumed, s)
 }
 /// 在跑's test content, for the board's and the sidebar's tests too.
 #[cfg(test)]

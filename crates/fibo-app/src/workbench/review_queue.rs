@@ -38,9 +38,13 @@ impl Workbench {
         );
     }
     /// The state that keeps this queued session from being marked here, if any.
-    pub(super) fn review_blocked(&self, s: &AgentSession) -> Option<Status> {
-        (self.overview.cleanup_review && !self.session_reviewable(s))
-            .then(|| status_of(&self.workspace, s))
+    pub(super) fn queue_blocked(&self, s: &AgentSession) -> Option<Status> {
+        let allowed = if self.overview.cleanup_review {
+            self.session_reviewable(s)
+        } else {
+            fibo_core::status::can_cleanup_session(&self.workspace, s, now())
+        };
+        (!allowed).then(|| status_of(&self.workspace, s))
     }
     /// Capture the turn and its terminal from the card. During review the host makes
     /// the decision and takes the pane out as one edit.
@@ -58,9 +62,9 @@ impl Workbench {
                 terminal: live_terminal(&self.workspace, session).map(|t| t.id.clone()),
             }
         } else {
-            Edit::SetOutcome {
+            Edit::CleanupSession {
                 id,
-                seen: Some(seen),
+                seen,
                 outcome: Outcome::Completed,
             }
         }
@@ -167,9 +171,7 @@ impl Workbench {
             self.overview.review_rest.len(),
             current.map(|s| self.workspace.session_title(s)),
             here.map(|s| self.workspace.session_title(s)),
-            current
-                .and_then(|s| self.review_blocked(s))
-                .map(Status::key),
+            current.and_then(|s| self.queue_blocked(s)).map(Status::key),
             self.tasks.form.is_some(),
             self.review_changes_view().is_some(),
             needs.iter().any(|s| self.session_reviewable(s)),

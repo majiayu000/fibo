@@ -184,6 +184,11 @@ impl Workbench {
                 outcome: Outcome::Completed,
                 ..
             }
+            | Edit::CleanupSession {
+                id,
+                outcome: Outcome::Completed,
+                ..
+            }
             | Edit::CompleteReview { id, .. } => self.offer_session_todos(id, cx),
             _ => {}
         }

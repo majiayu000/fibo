@@ -82,7 +82,9 @@ pub(super) fn look_for_started(shared: &Shared, terminal: &str) {
                     return Ok(false);
                 }
                 let host = lock(&shared)?;
-                if !host.recognition.terminal_agents.contains_key(&terminal) {
+                if host.workspace.current_agent(&terminal).is_none()
+                    && !host.recognition.terminal_agents.contains_key(&terminal)
+                {
                     return Ok(true);
                 }
                 let resuming = (host.workspace.agent_starts.get(&terminal))
@@ -145,15 +147,23 @@ fn watch_input(shared: &Shared, terminal: &str) -> io::Result<()> {
 
 /// Started with an Agent, and nothing tied to a conversation yet.
 fn waiting(host: &Host, terminal: &str) -> bool {
-    host.workspace.agent_starts.contains_key(terminal)
-        && host.workspace.current_agent(terminal).is_none()
+    host.workspace
+        .agent_starts
+        .get(terminal)
+        .is_some_and(|start| awaiting_input(&host.workspace, terminal, start))
+}
+
+fn awaiting_input(workspace: &Workspace, terminal: &str, start: &AgentStart) -> bool {
+    workspace
+        .current_agent(terminal)
+        .is_none_or(|session| start.reopen_after.is_some() && start.resumes(session))
 }
 
 /// The terminals waiting on a conversation they resume whose CLI shows its input now, for
 /// `recognition::launched::resume`.
 pub(super) fn shown(host: &Host) -> std::collections::HashSet<String> {
     (host.workspace.agent_starts.iter())
-        .filter(|(id, s)| s.resume.is_some() && host.workspace.current_agent(id).is_none())
+        .filter(|(id, s)| s.resume.is_some() && awaiting_input(&host.workspace, id, s))
         .filter(|(id, s)| {
             host.terminals.get(*id).is_some_and(|live| {
                 lock(live).is_ok_and(|live| input_shown(&live, s.agent).unwrap_or(false))

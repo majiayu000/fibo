@@ -93,6 +93,7 @@ fn search(
         })
         .flatten();
     let needle = SearchQuery::new(query);
+    let excerpt_match_width = needle.excerpt_match_width();
     db.create_scalar_function(
         "message_search_position",
         1,
@@ -111,9 +112,9 @@ fn search(
     .map_err(err)?;
     // If the recent probe fills a page and its sentinel, no older record can be
     // part of that page. An incomplete probe always runs the complete query.
-    let mut messages = search_page(db, &sessions, query, before, true)?;
+    let mut messages = search_page(db, &sessions, excerpt_match_width, before, true)?;
     if messages.len() <= LIMIT {
-        messages = search_page(db, &sessions, query, before, false)?;
+        messages = search_page(db, &sessions, excerpt_match_width, before, false)?;
     }
     let next = if messages.len() > LIMIT {
         messages.truncate(LIMIT);
@@ -127,7 +128,7 @@ fn search(
 fn search_page(
     db: &Connection,
     sessions: &str,
-    query: &str,
+    excerpt_match_width: usize,
     before: Option<&MessagePosition>,
     recent_only: bool,
 ) -> io::Result<Vec<MessageMatch>> {
@@ -178,8 +179,8 @@ fn search_page(
             )
             SELECT id, at, inode, offset, ordinal, kind = 'user', coalesce(g.generation, ''),
                    CASE WHEN position > 61 THEN '…' ELSE '' END ||
-                       substr(text, max(1, position - 60), max(280, length(?2) + 120)) ||
-                       CASE WHEN length(text) >= max(1, position - 60) + max(280, length(?2) + 120)
+                       substr(text, max(1, position - 60), max(280, ?2 + 120)) ||
+                       CASE WHEN length(text) >= max(1, position - 60) + max(280, ?2 + 120)
                             THEN '…' ELSE '' END
             FROM matches LEFT JOIN log_generations g ON g.path = matches.path
             ORDER BY at DESC, id DESC, inode DESC, offset DESC, ordinal DESC"
@@ -189,7 +190,7 @@ fn search_page(
         .query_map(
             params![
                 sessions,
-                query,
+                excerpt_match_width as i64,
                 LIMIT as i64 + 1,
                 before.map(|p| p.at),
                 before.map(|p| p.session.as_str()),
@@ -298,21 +299,55 @@ mod tests {
     #[test]
     fn saved_search_and_highlights_share_unicode_case_matching() {
         let db = fixture();
-        let text = format!("{} Été à 女友 et Kelvin", "旧消息 ".repeat(90));
+        let text = format!(
+            "{} E\u{301}te\u{301} à 女友 et Kelvin, puis İSTANBUL.",
+            "旧消息 ".repeat(90)
+        );
         db.execute(
             "INSERT INTO session_records VALUES ('log',1,10,0,10,'user',?1,'',NULL)",
             [&text],
         )
         .unwrap();
-        for query in ["été", "ÉTÉ À", "女友", "kelvin", "KELVIN"] {
+        for query in [
+            "été",
+            "ÉTÉ À",
+            "女友",
+            "kelvin",
+            "KELVIN",
+            "İSTANBUL",
+            "i\u{307}stanbul",
+        ] {
             let (hits, _) = search(&db, query, &["s".into()], None).unwrap();
             assert_eq!(hits.len(), 1, "query: {query}");
             assert!(hits[0].text.starts_with('…'));
+            assert_eq!(
+                read_message(&db, &hits[0].position, &hits[0].generation).unwrap(),
+                Some(text.clone())
+            );
             assert!(
                 !fibo_core::text_search::match_ranges(&hits[0].text, query).is_empty(),
                 "query: {query}"
             );
         }
+    }
+
+    #[test]
+    fn saved_unicode_excerpt_keeps_a_long_decomposed_match() {
+        let db = fixture();
+        let original = "E\u{301}".repeat(200);
+        let text = format!("{}{}{}", "前".repeat(95), original, "后".repeat(160));
+        db.execute(
+            "INSERT INTO session_records VALUES ('log',1,10,0,10,'user',?1,'',NULL)",
+            [&text],
+        )
+        .unwrap();
+        let query = "É".repeat(200);
+        let (hits, _) = search(&db, &query, &["s".into()], None).unwrap();
+        assert_eq!(hits.len(), 1);
+        let excerpt = &hits[0].text;
+        let highlights = fibo_core::text_search::match_ranges(excerpt, &query);
+        assert_eq!(highlights.len(), 1);
+        assert_eq!(&excerpt[highlights[0].clone()], original);
     }
 
     #[test]
@@ -394,12 +429,9 @@ mod tests {
         // two scanning paths directly so falling back cannot hide a broken probe.
         let scope = serde_json::to_string(&sessions).unwrap();
         for before in [None, cursor.as_ref()] {
-            let recent = search_page(&db, &scope, "匹配", before, true).unwrap();
+            let recent = search_page(&db, &scope, 2, before, true).unwrap();
             assert_eq!(recent.len(), LIMIT + 1);
-            assert_eq!(
-                recent,
-                search_page(&db, &scope, "匹配", before, false).unwrap()
-            );
+            assert_eq!(recent, search_page(&db, &scope, 2, before, false).unwrap());
         }
 
         let (rare, next) = search(&db, "rare-only", &sessions, None).unwrap();

@@ -80,11 +80,6 @@ impl Workbench {
         if action == QueueAction::InspectChanges && !self.overview.cleanup_review {
             return false;
         }
-        if self.review_blocked(&s).is_some()
-            && !matches!(action, QueueAction::Continue | QueueAction::InspectChanges)
-        {
-            return true;
-        }
         self.queue_action(action, &s, window, cx);
         true
     }
@@ -96,16 +91,29 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.queue_blocked(s).is_some()
+            && !matches!(action, QueueAction::Continue | QueueAction::InspectChanges)
+        {
+            return;
+        }
         match action {
             QueueAction::Complete => self.edit(self.queue_completion(s), cx),
-            QueueAction::Abandon => self.edit(
-                Edit::SetOutcome {
-                    seen: None,
-                    id: s.id.clone(),
-                    outcome: Outcome::Abandoned,
-                },
-                cx,
-            ),
+            QueueAction::Abandon => {
+                let edit = if self.overview.cleanup_review {
+                    Edit::SetOutcome {
+                        seen: None,
+                        id: s.id.clone(),
+                        outcome: Outcome::Abandoned,
+                    }
+                } else {
+                    Edit::CleanupSession {
+                        seen: self.workspace.seen_session(s),
+                        id: s.id.clone(),
+                        outcome: Outcome::Abandoned,
+                    }
+                };
+                self.edit(edit, cx);
+            }
             QueueAction::Continue => {
                 self.leave_for_one();
                 self.open_session(s, window, cx);
@@ -114,6 +122,11 @@ impl Workbench {
             QueueAction::Defer => {
                 self.overview.here = Some(s.id.clone());
                 self.show_form(FormKind::Defer, window, cx);
+                if !self.overview.cleanup_review
+                    && let Some(form) = &mut self.tasks.form
+                {
+                    form.cleanup_session = Some((s.id.clone(), self.workspace.seen_session(s)));
+                }
             }
         }
         cx.notify();
@@ -380,9 +393,13 @@ impl Workbench {
                     .children(self.review_branch_section(s, cx));
             }
             page = page.child(card);
-            let blocked = self.review_blocked(s);
+            let blocked = self.queue_blocked(s);
             if let Some(status) = blocked {
-                let left = fibo_core::status::left_behind(&self.workspace, s);
+                let left = self
+                    .overview
+                    .cleanup_review
+                    .then(|| fibo_core::status::left_behind(&self.workspace, s))
+                    .flatten();
                 page = page.child(label(match left {
                     Some(left) => t!("{left}，这里标记会关掉它：打开看看或跳过", left),
                     None => t!(

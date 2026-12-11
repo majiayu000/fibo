@@ -85,8 +85,17 @@ pub fn column(w: &Workspace, s: &AgentSession, now: u64) -> Option<Column> {
                 .then_some(Column::Done)
         }
         Status::Stale => Some(Column::Stale),
-        // A turn you stopped, or one put off whose time came: 停下了.
-        _ => Some(Column::Review),
+        // 停下了 is for work the workbench was following. A scanned log can tell us
+        // how a turn ended, but by itself it is only a conversation to find in history.
+        _ if s.managed()
+            || s.task.is_some()
+            || s.outcome != Outcome::Open
+            || w.outcome_history.last(&s.id).is_some()
+            || w.background_job(s).is_some() =>
+        {
+            Some(Column::Review)
+        }
+        _ => None,
     }
 }
 /// Not hidden as automation: a conversation with an interactive record, or one a hook

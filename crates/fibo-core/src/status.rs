@@ -220,6 +220,11 @@ pub fn live_terminal<'a>(w: &'a Workspace, s: &AgentSession) -> Option<&'a Termi
         .find(|t| &t.id == id && t.state == ProcessState::Running)
 }
 
+/// Cleanup only settles an outstanding conversation once its live work is gone.
+pub fn can_cleanup_session(w: &Workspace, s: &AgentSession, now: u64) -> bool {
+    s.outcome.needs_review(now) && live_terminal(w, s).is_none() && w.background_job(s).is_none()
+}
+
 /// No turn has started in this conversation: no record yet, or one with no ask and no
 /// turn state. An empty Claude reads as this, not as 等你验收.
 pub fn fresh(c: Option<&Content>) -> bool {

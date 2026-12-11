@@ -2,7 +2,13 @@
 //! out, and where the status bar's reminder is switched. The welcome page, the status bar
 //! and ⌘P lead here.
 use super::*;
-use crate::agent_hooks::State;
+use crate::agent_hooks::{Hook, State};
+
+pub(super) enum HookRead {
+    Unread,
+    Reading,
+    Complete(Result<Vec<Hook>, String>),
+}
 
 impl SettingsView {
     /// Installs (`true`) or removes `agent`'s hooks first when given (only ever from a
@@ -26,7 +32,7 @@ impl SettingsView {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.hooks = Some(result.map_err(|e| e.to_string()));
+                this.hooks = HookRead::Complete(result.map_err(|e| e.to_string()));
                 this.installing = None;
                 if changed {
                     cx.emit(SettingsAction::HooksChanged);
@@ -37,23 +43,23 @@ impl SettingsView {
         .detach();
     }
     /// One row per CLI whose hooks Fibo installs: their state as `fibo hooks
-    /// status` read it when the panel opened, and the one thing to do about it.
+    /// status` read it when the card was shown, and the one thing to do about it.
     fn hook_rows(&self, first: bool, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
         let hooks = match &self.hooks {
-            None => {
+            HookRead::Unread | HookRead::Reading => {
                 return vec![
                     self.row(first, "Agent Hook", t!("正在检查…"), div())
                         .into_any_element(),
                 ];
             }
-            Some(Err(e)) => {
+            HookRead::Complete(Err(e)) => {
                 let note = t!("没能检查：{e}", e);
                 return vec![
                     self.row(first, "Agent Hook", &note, div())
                         .into_any_element(),
                 ];
             }
-            Some(Ok(hooks)) => hooks,
+            HookRead::Complete(Ok(hooks)) => hooks,
         };
         hooks
             .iter()
@@ -113,9 +119,13 @@ impl SettingsView {
             .collect()
     }
     /// The card's rows: each CLI's hook, then the reminder's switch.
-    pub(super) fn hook_card(&self, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
+    pub(super) fn hook_card(&mut self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let mut rows = Vec::new();
         if self.shows(Page::General, "Agent Hook", cx) {
+            if matches!(self.hooks, HookRead::Unread) {
+                self.hooks = HookRead::Reading;
+                Self::change_hooks(self.host(), None, cx);
+            }
             rows.extend(self.hook_rows(true, cx));
         }
         if self.shows(Page::General, t!("没装 Hook 时提醒"), cx) {
@@ -138,5 +148,31 @@ impl SettingsView {
             );
         }
         rows
+    }
+}
+
+#[cfg(all(test, debug_assertions, feature = "visual-test"))]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn hook_status_starts_when_its_card_is_first_shown(cx: &mut gpui::TestAppContext) {
+        let (settings, cx) = cx.add_window_view(|_, cx| {
+            let mut settings =
+                SettingsView::new(Settings::default(), false, None, Default::default(), cx);
+            settings.page = Page::Phones;
+            settings
+        });
+        cx.run_until_parked();
+        assert!(settings.read_with(cx, |view, _| matches!(view.hooks, HookRead::Unread)));
+
+        settings.update(cx, |view, cx| {
+            view.query.update(cx, |field, cx| {
+                field.set_text("Agent Hook");
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert!(settings.read_with(cx, |view, _| !matches!(view.hooks, HookRead::Unread)));
     }
 }

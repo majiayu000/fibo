@@ -32,7 +32,6 @@ impl Workbench {
         // A shell the host lost on restart comes back in place as soon as its tab shows.
         if !undrawn
             && !self.store.busy()
-            && self.resuming.resume.is_none()
             && self.tasks.chosen_agent.is_none()
             && let Some(id) = reopen_candidate(&self.workspace, &ids, &self.layout.reopened)
         {

@@ -158,6 +158,81 @@ fn approval_opened_by_paste_blocks_the_later_enter() {
 }
 
 #[test]
+fn concurrent_cli_sends_submit_two_complete_messages_in_plain_and_bracketed_modes() {
+    use std::process::Command;
+    use std::sync::Barrier;
+    use std::thread;
+
+    let h = Host::start();
+    for (id, bracketed) in [("plain", false), ("bracketed", true)] {
+        let captured = h.root.join(format!("{id}-input"));
+        let script = h.root.join(format!("{id}.py"));
+        fs::write(
+            &script,
+            format!(
+                r#"import os, tty
+tty.setraw(0)
+with open({captured}, 'wb', buffering=0) as received:
+    os.write(1, {mode} + b'READY')
+    count = 0
+    while count < 2:
+        chunk = os.read(0, 4096)
+        received.write(chunk)
+        count += chunk.count(b'\r')
+    os.write(1, b'\r\nDELIVERED')
+    while os.read(0, 4096):
+        pass
+"#,
+                captured = serde_json::to_string(&captured.to_string_lossy()).unwrap(),
+                mode = if bracketed { r"b'\x1b[?2004h'" } else { "b''" },
+            ),
+        )
+        .unwrap();
+        h.launch(
+            id,
+            &h.root,
+            &format!("python3 {}", shell_quote(&script.to_string_lossy())),
+        );
+        h.wait_screen(id, "READY");
+
+        let barrier = Barrier::new(2);
+        thread::scope(|scope| {
+            let send = |text| {
+                barrier.wait();
+                let result = Command::new(env!("CARGO_BIN_EXE_fibo"))
+                    .args(["send", "--runtime"])
+                    .arg(&h.root)
+                    .args([id, text, "--enter"])
+                    .output()
+                    .unwrap();
+                assert!(result.status.success(), "{:?}", result);
+            };
+            let first = scope.spawn(move || send("payload-A"));
+            let second = scope.spawn(move || send("payload-C"));
+            first.join().unwrap();
+            second.join().unwrap();
+        });
+
+        h.wait_screen(id, "DELIVERED");
+        let submit = |text| {
+            if bracketed {
+                format!("\x1b[200~{text}\x1b[201~\r")
+            } else {
+                format!("{text}\r")
+            }
+        };
+        let a = submit("payload-A");
+        let c = submit("payload-C");
+        let got = fs::read(&captured).unwrap();
+        assert!(
+            got == format!("{a}{c}").as_bytes() || got == format!("{c}{a}").as_bytes(),
+            "{id}: PTY received {got:?}"
+        );
+        eprintln!("{id}: PTY received {:?}", String::from_utf8_lossy(&got));
+    }
+}
+
+#[test]
 fn mismatched_phone_version_cannot_send_after_a_failed_hello() {
     let h = Host::start();
     let mut phone = Remote::open(&h, None, &[]);

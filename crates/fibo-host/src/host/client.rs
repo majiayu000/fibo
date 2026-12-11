@@ -199,8 +199,8 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
         // These commits can also start a child report.
         retry_terminal_exits(&mut host)?;
         host.retry_agent_exits()?;
-        // Input may be idle between a report's paste and Enter. Keep the original
-        // host responsible until it knows whether to remove or retain that report.
+        // Typing can finish before the report's queue records the result. Keep the
+        // original host responsible for settling the receipt before handoff.
         if host.report_back.is_sending() {
             drop(host);
             if Instant::now() >= deadline {

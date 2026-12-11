@@ -123,6 +123,7 @@
 "Agent 正在等你回答，没有发送；请先处理审批，普通问题可用 --force 代答" = "Agent is waiting for your answer; not sent. Handle approvals first; --force can answer ordinary questions"
 "--until 只接受 idle|waiting|working，不是 {other}" = "--until only accepts idle|waiting|working, got {other}"
 "终端已退出" = "terminal has exited"
+"等待中的对话已离开这个终端" = "The conversation being waited for has left this terminal"
 "这个终端里没有可识别的 Agent 对话；等 shell 里的命令请用 fibo read 看画面" = "no recognized Agent session in this terminal; use `fibo read` to inspect shell output"
 "等待超时，当前 {phase}" = "timed out waiting; current phase is {phase}"
 "不认识的 Agent：{key}；可选：{known}" = "unknown Agent: {key}; available: {known}"

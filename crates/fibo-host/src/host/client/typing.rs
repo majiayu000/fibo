@@ -130,6 +130,13 @@ pub(super) fn send_message(
     if text.len() > 64 * 1024 {
         return Err(io::Error::other(t!("单次输入超过 64 KiB")));
     }
+    let terminal = lock(shared)?
+        .terminals
+        .get(id)
+        .cloned()
+        .ok_or_else(|| io::Error::other("terminal not found"))?;
+    let input = lock(&terminal)?.input.clone();
+    let _message = input.begin_message()?;
     let host = lock(shared)?;
     match scope {
         MessageTarget::Session(session) => check_session(&host.workspace, id, session)?,
@@ -141,11 +148,6 @@ pub(super) fn send_message(
         }
         MessageTarget::Pictures(target) => target.check(&host, id)?,
     }
-    let terminal = host
-        .terminals
-        .get(id)
-        .cloned()
-        .ok_or_else(|| io::Error::other("terminal not found"))?;
     let typing = {
         let mut live = lock(&terminal)?;
         if live.exited {
@@ -166,14 +168,20 @@ pub(super) fn send_message(
                 text.to_owned()
             };
             live.input_at = Some(Instant::now());
-            Some((live.input.clone(), bytes))
+            Some(bytes)
         } else {
             None
         }
     };
     drop(host);
-    // With no lock held: a program busy printing reads this only once its output is taken.
-    if let Some((input, bytes)) = typing {
+    // Release host and terminal locks: a busy program reads once its output is taken.
+    let write_session = |session: Option<&str>, bytes, pasting| {
+        let session = session.map(str::to_owned);
+        write_message_checked(shared, &terminal, id, bytes, pasting, move |host, id| {
+            check_session(&host.workspace, id, session.as_deref())
+        })
+    };
+    if let Some(bytes) = typing {
         match scope {
             MessageTarget::Report(target) => {
                 write_report(shared, &terminal, id, target, bytes, true)?
@@ -182,14 +190,20 @@ pub(super) fn send_message(
             MessageTarget::Control(target) => {
                 agent_control::write(shared, &input, id, Some(target), bytes, false)?;
             }
-            MessageTarget::Session(_) => input.write(bytes)?,
+            MessageTarget::Session(session) => {
+                write_session(session, bytes.into_bytes(), true)?;
+                if let Some(session) = session {
+                    record_session_input(shared, id, session, false);
+                }
+            }
         }
     }
     // Do not clear a prompt that appeared during a report or attachment paste.
     match scope {
-        MessageTarget::Session(_) => typed(shared, id, false)?,
+        MessageTarget::Session(None) => typed(shared, id, false)?,
         MessageTarget::Control(target) => typed_control(shared, id, false, Some(target))?,
-        MessageTarget::Report(_) | MessageTarget::Pictures(_) => {}
+        MessageTarget::Session(Some(_)) | MessageTarget::Report(_) | MessageTarget::Pictures(_) => {
+        }
     }
     let Some(submit) = submit else {
         return Ok(());
@@ -214,18 +228,14 @@ pub(super) fn send_message(
         MessageTarget::Session(session) => session,
         MessageTarget::Control(_) => unreachable!("a scoped paste has no submit key"),
     };
-    let input = {
-        let host = lock(shared)?;
-        check_session(&host.workspace, id, session)?;
-        let live = lock(&terminal)?;
-        if live.exited {
-            return Err(io::Error::other("terminal has exited"));
-        }
-        message_allowed(&host, &live, id)?;
-        live.input.clone()
-    };
-    input.write(submit)?;
-    typed(shared, id, submit.contains(&b'\r'))
+    write_session(session, submit.to_vec(), false)?;
+    let entered = submit.contains(&b'\r');
+    if let Some(session) = session {
+        record_session_input(shared, id, session, entered);
+        Ok(())
+    } else {
+        typed(shared, id, entered)
+    }
 }
 
 fn report_allowed(host: &Host, id: &str, target: &ControlTarget) -> io::Result<()> {
@@ -580,6 +590,24 @@ pub(super) fn interrupt(
     }
     typed_control(shared, id, false, target)
 }
+/// The write succeeded. If the terminal has since rebound, leave the new
+/// conversation's question and the terminal's submission history alone.
+fn record_session_input(shared: &Shared, id: &str, session: &str, entered: bool) {
+    let result = lock(shared).and_then(|mut host| {
+        if check_session(&host.workspace, id, Some(session)).is_ok() {
+            host.answer_screen_wait(id)?;
+            if entered {
+                note_submission(&mut host, id);
+            }
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        // A bookkeeping failure cannot undo bytes already written.
+        eprintln!("terminal {id}: recording sent chat input: {error}");
+    }
+}
+
 /// Same as typing in the app: the prompt on screen is no longer waiting on the user, and
 /// Enter submits.
 fn typed(shared: &Shared, id: &str, entered: bool) -> io::Result<()> {
@@ -609,6 +637,49 @@ fn typed_control(
 mod session_tests {
     use super::*;
     use crate::host::tests::session;
+
+    #[test]
+    fn a_written_message_leaves_a_replacement_sessions_wait_and_submit_history_alone() {
+        let (mut host, root) = crate::host::tests::fixture();
+        host.workspace.agent_sessions = vec![
+            session("original", 1, Some("t"), false).into(),
+            session("replacement", 2, Some("t"), true).into(),
+        ];
+        let waiting = crate::screen_rules::explain(
+            crate::screen_rules::bundled(Agent::Claude),
+            "Do you want to continue?\n❯ 1. Yes\n  2. No",
+        );
+        assert!(waiting.waiting());
+        host.screen_waits.insert("t".into(), waiting);
+        let shared = Arc::new(Mutex::new(host));
+
+        // The original received the bytes, then this terminal was rebound before
+        // the sender got its receipt and tried to record the answer.
+        record_session_input(&shared, "t", "original", false);
+        record_session_input(&shared, "t", "original", true);
+        {
+            let host = lock(&shared).unwrap();
+            assert!(
+                host.screen_waits
+                    .get("t")
+                    .is_some_and(|wait| wait.waiting()),
+                "the replacement session still has a question"
+            );
+            assert!(!host.screen_answered.contains_key("t"));
+            assert!(!host.submits.contains_key("t"));
+        }
+
+        record_session_input(&shared, "t", "replacement", true);
+        {
+            let host = lock(&shared).unwrap();
+            assert!(!host.screen_waits.contains_key("t"));
+            assert!(host.screen_answered.contains_key("t"));
+            assert_eq!(host.submits["t"].len(), 1);
+            assert!(!host.input_probes.contains("t"));
+        }
+        drop(shared);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn chat_identity_tracks_the_current_conversation_not_the_terminal() {

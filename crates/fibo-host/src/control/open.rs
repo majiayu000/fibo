@@ -1,13 +1,13 @@
 //! `fibo split` and `close`: opening a pane beside a terminal or in its side tab, and closing one.
 use super::*;
+use fibo_core::agent::Agent;
+use fibo_core::delivery::Settled;
 
-/// A tab holds at most this many panes opened from outside the app; past it, or when a
-/// split would leave a half too small, the pane goes to a side tab instead.
-const MAX_PANES: usize = 4;
 /// Side tabs are named after the terminal they serve: `side~<terminal>`, then `~2`, `~3`.
 const SIDE: &str = fibo_core::model::SIDE_TAB;
 
 /// Where a new pane goes: beside a pane, or into a side tab that does not exist yet.
+#[derive(PartialEq, Eq)]
 enum Placement {
     Beside {
         target: String,
@@ -34,11 +34,7 @@ fn split_room(socket: &Path, target: &str, axis: Axis, share: u16) -> io::Result
         other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
     }
 }
-/// Smallest pane an Agent is started in. OpenCode 1.19.5 draws no input box at 15 rows,
-/// nor at 25 columns with a custom provider, and spins a CPU (v0.1.6 acceptance), so
-/// `fibo run` waited out its 90 seconds; a smaller cut sends the Agent to a side tab.
-const AGENT_MIN: (u16, u16) = (40, 20);
-/// `split_room`, and for an Agent also `AGENT_MIN` for the new pane.
+/// Room for a split, including enough cells for an Agent in the new pane.
 fn room(
     socket: &Path,
     target: &str,
@@ -48,22 +44,9 @@ fn room(
 ) -> io::Result<(u16, u16)> {
     let (cols, rows) = split_room(socket, target, axis, share)?;
     if agent {
-        agent_fits(cols, rows)?;
+        Layout::agent_pane_fits(cols, rows).map_err(io::Error::other)?;
     }
     Ok((cols, rows))
-}
-fn agent_fits(cols: u16, rows: u16) -> io::Result<()> {
-    let (min_cols, min_rows) = AGENT_MIN;
-    if cols < min_cols || rows < min_rows {
-        return Err(io::Error::other(t!(
-            "切开后新的一块只有 {cols}×{rows}，Agent 至少要 {min_cols}×{min_rows}",
-            cols,
-            rows,
-            min_cols,
-            min_rows
-        )));
-    }
-    Ok(())
 }
 /// The terminal a tab's side tabs belong to: its top-left pane, where the user started.
 /// A side pane split again fills the same side tabs rather than starting a chain.
@@ -86,8 +69,8 @@ fn side_placement(
 ) -> io::Result<Placement> {
     // Named for what it runs, not for who asked: `fibo run codex` from Claude opens
     // 「Codex 的旁屏」; a plain shell opens 「终端的旁屏」.
-    let agent = launched_agent(command).is_some();
-    let name = launched_agent(command)
+    let agent = Agent::named_in_command(command);
+    let name = agent
         .map(|g| g.name().to_owned())
         .unwrap_or_else(|| t!("终端").into());
     // 「Claude 的旁屏」, 「终端的旁屏」.
@@ -108,11 +91,14 @@ fn side_placement(
             return Ok(Placement::NewTab { id, title });
         };
         let panes = w.tab_terminals(&tab.id);
-        let Some(last) = panes.last().filter(|_| panes.len() < MAX_PANES) else {
+        if Layout::automatic_split_capacity(panes.len()).is_err() {
+            continue;
+        }
+        let Some(last) = panes.last() else {
             continue;
         };
         for axis in [Axis::Right, Axis::Down] {
-            if let Ok((cols, rows)) = room(socket, last, axis, 5000, agent) {
+            if let Ok((cols, rows)) = room(socket, last, axis, 5000, agent.is_some()) {
                 return Ok(Placement::Beside {
                     target: last.clone(),
                     axis,
@@ -124,14 +110,6 @@ fn side_placement(
         }
     }
     unreachable!("there is always a next side tab")
-}
-/// The Agent a pane's command starts, by the first word naming a registered CLI:
-/// `OPENCODE_SERVER_PASSWORD=… opencode --port 0` and `command claude …` both count.
-fn launched_agent(command: &[String]) -> Option<fibo_core::agent::Agent> {
-    command
-        .iter()
-        .flat_map(|part| part.split_whitespace())
-        .find_map(fibo_core::agent::Agent::from_executable)
 }
 /// A pane opened beside a terminal, or in its side tab.
 pub(super) struct Opened {
@@ -191,9 +169,6 @@ pub(super) fn open(
         .iter()
         .find(|term| term.id == target)
         .ok_or_else(|| io::Error::other(t!("终端不存在")))?;
-    let tab = w
-        .terminal_tab(&target)
-        .ok_or_else(|| io::Error::other(t!("这个终端没有摆在任何画面里，不能在它旁边分屏")))?;
     let share = match a.value("size") {
         None => 5000,
         Some(v) => {
@@ -211,47 +186,53 @@ pub(super) fn open(
     } else {
         Axis::Right
     };
-    // Asked before anything starts, so a refused split leaves nothing behind; a pane
-    // beside another starts at the size it will show at.
-    let panes = w.tab_terminals(&tab.id).len();
-    let (placement, why) = if to_tab {
-        (None, t!("按 --tab").to_owned())
-    } else if panes >= MAX_PANES {
-        let why = t!("这个标签已经有 {panes} 块", panes);
-        if a.has("here") {
-            return Err(io::Error::other(t!(
-                "{why}，不再往里加；去掉 --here 会开在旁屏标签",
-                why
-            )));
-        }
-        (None, why)
-    } else {
-        match room(
-            &a.socket,
-            &target,
-            axis,
-            share,
-            launched_agent(command).is_some(),
-        ) {
-            Ok((cols, rows)) => (
-                Some(Placement::Beside {
-                    target: target.clone(),
-                    axis,
-                    share,
-                    cols,
-                    rows,
-                }),
-                String::new(),
-            ),
-            Err(e) if a.has("here") => return Err(e),
-            Err(e) => (None, e.to_string()),
-        }
+    let choose = |workspace: &Workspace| {
+        let tab = workspace
+            .terminal_tab(&target)
+            .filter(|tab| tab.space == source.space)
+            .ok_or_else(|| io::Error::other(t!("这个终端没有摆在任何画面里，不能在它旁边分屏")))?;
+        let why = if to_tab {
+            t!("按 --tab").to_owned()
+        } else if let Err(why) =
+            Layout::automatic_split_capacity(workspace.tab_terminals(&tab.id).len())
+        {
+            if a.has("here") {
+                return Err(io::Error::other(t!(
+                    "{why}，不再往里加；去掉 --here 会开在旁屏标签",
+                    why,
+                )));
+            }
+            why
+        } else {
+            match room(
+                &a.socket,
+                &target,
+                axis,
+                share,
+                Agent::named_in_command(command).is_some(),
+            ) {
+                Ok((cols, rows)) => {
+                    let placement = Placement::Beside {
+                        target: target.clone(),
+                        axis,
+                        share,
+                        cols,
+                        rows,
+                    };
+                    return Ok((placement, None));
+                }
+                Err(e) if a.has("here") => return Err(e),
+                Err(e) => e.to_string(),
+            }
+        };
+        let owner = side_owner(workspace, tab, &target);
+        Ok((
+            side_placement(&a.socket, workspace, &owner, command)?,
+            Some(why),
+        ))
     };
-    let overflow = placement.is_none();
-    let placement = match placement {
-        Some(p) => p,
-        None => side_placement(&a.socket, &w, &side_owner(&w, tab, &target), command)?,
-    };
+    // Ask before starting anything, so a refused --here split leaves nothing behind.
+    let (mut placement, mut overflow) = choose(&w)?;
     let mut cwd = match a.value("cwd") {
         Some(dir) => fibo_platform::fs::canonical(Path::new(dir))
             .map_err(|e| io::Error::other(t!("--cwd {dir}：{e}", dir, e)))?
@@ -307,53 +288,88 @@ pub(super) fn open(
         Reply::Workspace(_) => (),
         other => return Err(io::Error::other(format!("unexpected reply: {other:?}"))),
     }
-    let (edit, beside) = match placement {
-        Placement::Beside {
-            target,
-            axis,
-            share,
-            ..
-        } => (
-            Edit::SplitPane {
-                target: target.clone(),
-                terminal: id.clone(),
+    let started = Instant::now();
+    let result = loop {
+        let (edit, beside) = match &placement {
+            Placement::Beside {
+                target,
                 axis,
-                before: false,
                 share,
-                forced: false,
-            },
-            Some(target),
-        ),
-        Placement::NewTab { id: tab, title } => (
-            Edit::CreateTab {
-                tab: Tab {
-                    id: tab,
-                    space: source.space.clone(),
-                    default_task: None,
-                    title,
-                    layout: Some(Layout::Leaf(id.clone())),
+                ..
+            } => (
+                Edit::SplitPane {
+                    target: target.clone(),
+                    terminal: id.clone(),
+                    axis: *axis,
+                    before: false,
+                    share: *share,
+                    forced: false,
                 },
+                Some(target.clone()),
+            ),
+            Placement::NewTab { id: tab, title } => (
+                Edit::CreateTab {
+                    tab: Tab {
+                        id: tab.clone(),
+                        space: source.space.clone(),
+                        default_task: None,
+                        title: title.clone(),
+                        layout: Some(Layout::Leaf(id.clone())),
+                    },
+                },
+                None,
+            ),
+        };
+        let place = Request::Edit {
+            request: Some(RequestId::fresh()),
+            edit,
+        };
+        match deliver(
+            &a.socket,
+            &place,
+            PATIENCE.saturating_sub(started.elapsed()),
+        ) {
+            Settled::Confirmed(Reply::Workspace(after)) => break Ok((after, beside)),
+            Settled::Refused(reason) if started.elapsed() < PATIENCE => {
+                // Another CLI can place a pane after our read. A refused edit has
+                // not moved this PTY, so try the new layout with the same PTY.
+                let Ok(after) = workspace(&a.socket) else {
+                    break Err(io::Error::other(reason));
+                };
+                let (next, why) = match choose(&after) {
+                    Ok(next) => next,
+                    Err(e) => break Err(e),
+                };
+                if next == placement {
+                    break Err(io::Error::other(reason));
+                }
+                placement = next;
+                overflow = why;
+            }
+            Settled::Unknown { sent: true, error } => match workspace(&a.socket) {
+                Ok(after) if after.terminal_tab(&id).is_some() => break Ok((after, beside)),
+                _ => break Err(error),
             },
-            None,
-        ),
+            other => {
+                let error = match other.into_result() {
+                    Err(error) => error,
+                    Ok(reply) => io::Error::other(format!("unexpected reply: {reply:?}")),
+                };
+                break Err(error);
+            }
+        }
     };
-    let place = Request::Edit {
-        request: Some(RequestId::fresh()),
-        edit,
-    };
-    if let Err(e) = deliver(&a.socket, &place, PATIENCE).into_result() {
-        // Nothing shows it, so nothing would ever stop it.
-        let _ = rpc(&a.socket, &Request::Stop { id });
-        return Err(e);
-    }
-    let after = workspace(&a.socket)?;
+    let (after, beside) = result.inspect_err(|_| {
+        // No tab owns the new terminal. Its caller cannot take care of it.
+        let _ = rpc(&a.socket, &Request::Stop { id: id.clone() });
+    })?;
     let placed = after.terminal_tab(&id);
     Ok(Opened {
         tab: placed.map(|tab| tab.id.clone()),
         tab_title: after.terminal_tab_title(&id),
         id,
         beside,
-        overflow: overflow.then_some(why),
+        overflow,
         worktree,
     })
 }
@@ -417,7 +433,6 @@ pub(super) fn close(a: Args) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{agent_fits, launched_agent};
     use fibo_core::agent::Agent;
     use fibo_core::layout::{Axis, Layout};
 
@@ -426,10 +441,13 @@ mod tests {
     #[test]
     fn an_agent_is_not_started_in_a_pane_too_small_for_it() {
         let (cols, rows) = Layout::split_room(25, 30, Axis::Down, 5000).unwrap();
-        assert!(agent_fits(cols, rows).is_err(), "{cols}×{rows}");
-        assert!(agent_fits(25, 30).is_err(), "25 columns");
+        assert!(
+            Layout::agent_pane_fits(cols, rows).is_err(),
+            "{cols}×{rows}"
+        );
+        assert!(Layout::agent_pane_fits(25, 30).is_err(), "25 columns");
         let (cols, rows) = Layout::split_room(100, 30, Axis::Right, 5000).unwrap();
-        assert!(agent_fits(cols, rows).is_ok(), "{cols}×{rows}");
+        assert!(Layout::agent_pane_fits(cols, rows).is_ok(), "{cols}×{rows}");
     }
 
     /// The side tab is named for what runs in it, not for the Agent that asked.
@@ -437,7 +455,7 @@ mod tests {
     fn a_side_tab_is_named_for_the_agent_it_starts() {
         let name = |c: &[&str]| {
             let c: Vec<String> = c.iter().map(|s| s.to_string()).collect();
-            launched_agent(&c).map(Agent::name)
+            Agent::named_in_command(&c).map(Agent::name)
         };
         assert_eq!(
             name(&[Agent::Codex.command().as_str()]),

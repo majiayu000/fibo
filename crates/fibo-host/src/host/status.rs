@@ -515,14 +515,19 @@ pub(super) fn apply_official(
 pub(super) fn record_submission(shared: &Shared, terminal: &str) -> io::Result<()> {
     {
         let mut host = lock(shared)?;
-        let submits = host.submits.entry(terminal.to_owned()).or_default();
-        submits.push_back(fibo_core::content::now());
-        if submits.len() > 8 {
-            submits.pop_front();
-        }
+        note_submission(&mut host, terminal);
     }
     probe_after_submission(shared, terminal)
 }
+
+pub(super) fn note_submission(host: &mut Host, terminal: &str) {
+    let submits = host.submits.entry(terminal.to_owned()).or_default();
+    submits.push_back(fibo_core::content::now());
+    if submits.len() > 8 {
+        submits.pop_front();
+    }
+}
+
 pub(super) fn probe_after_submission(shared: &Shared, terminal: &str) -> io::Result<()> {
     let mut host = lock(shared)?;
     if host.workspace.current_agent(terminal).is_some()

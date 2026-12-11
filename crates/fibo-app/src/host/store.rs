@@ -28,6 +28,16 @@ pub struct Launch {
     pub another: bool,
     /// New work starts in its own new git worktree (#600).
     pub worktree: bool,
+    pub resume: Option<Resume>,
+}
+
+/// A resume follows its queued launch even if the shown space or tab changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resume {
+    pub command: String,
+    pub cwd: String,
+    pub session: String,
+    pub start: AgentStart,
 }
 
 pub struct Store {

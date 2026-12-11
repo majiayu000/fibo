@@ -6,7 +6,7 @@
 //! after five seconds, with a paste cut in the middle. Here one thread per terminal types, in
 //! the order asked, and whoever asked waits with no lock held.
 use std::io;
-use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard};
 use std::time::Instant;
 
 use super::lock;
@@ -35,6 +35,7 @@ struct Queued {
 struct Queue {
     state: Mutex<Queued>,
     idle: Condvar,
+    message: Mutex<()>,
 }
 
 impl Queue {
@@ -53,6 +54,19 @@ impl Queue {
 pub(super) struct Input {
     sender: mpsc::Sender<Write>,
     queue: Arc<Queue>,
+}
+
+/// Keeps successive messages out of the gap between paste and submit. This
+/// reservation also counts as pending input even while neither write is queued.
+pub(super) struct MessageWrite<'a> {
+    queue: &'a Queue,
+    _guard: MutexGuard<'a, ()>,
+}
+
+impl Drop for MessageWrite<'_> {
+    fn drop(&mut self) {
+        let _ = self.queue.completed(0);
+    }
 }
 
 /// A quiescent writer stays idle while the terminal snapshot is handed over.
@@ -177,14 +191,22 @@ impl Input {
         }
     }
 
+    /// Wait without host or terminal locks. The writer stays free to answer terminal
+    /// queries and the read pump can still see new approvals between the two writes.
+    pub(super) fn begin_message(&self) -> io::Result<MessageWrite<'_>> {
+        let guard = lock(&self.queue.message)?;
+        let mut state = lock(&self.queue.state)?;
+        writable(&state)?;
+        state.pending += 1;
+        Ok(MessageWrite {
+            queue: &self.queue,
+            _guard: guard,
+        })
+    }
+
     fn enqueue(&self, write: Write) -> io::Result<()> {
         let mut state = lock(&self.queue.state)?;
-        if state.paused {
-            return Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                t!("后台正在交接，请稍后再发送"),
-            ));
-        }
+        writable(&state)?;
         let reply_bytes = if write.done.is_none() {
             write.bytes.len()
         } else {
@@ -241,6 +263,16 @@ fn write_pointer(writer: &mut term::Writer, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+fn writable(state: &Queued) -> io::Result<()> {
+    if state.paused {
+        return Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            t!("后台正在交接，请稍后再发送"),
+        ));
+    }
+    Ok(())
+}
+
 fn closed() -> io::Error {
     io::Error::other("terminal input closed")
 }
@@ -273,6 +305,26 @@ mod tests {
         input.queue.completed(reply.bytes.len()).unwrap();
         input.reply(vec![3]);
         assert_eq!(rx.try_recv().unwrap().bytes, [3]);
+    }
+
+    #[test]
+    fn handoff_waits_between_a_messages_paste_and_submit() {
+        let (input, rx) = Input::channel();
+        let message = input.begin_message().unwrap();
+        assert!(input.pause_if_idle().unwrap().is_none());
+        input.reply(vec![1]);
+        assert_eq!(rx.try_recv().unwrap().bytes, [1]);
+        input.queue.completed(1).unwrap();
+        assert!(input.pause_if_idle().unwrap().is_none());
+
+        drop(message);
+        let pause = input.pause_if_idle().unwrap().unwrap();
+        assert_eq!(
+            input.begin_message().err().unwrap().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        drop(pause);
+        assert!(input.begin_message().is_ok());
     }
 
     #[test]

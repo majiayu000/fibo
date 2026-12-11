@@ -49,12 +49,13 @@ impl Workbench {
             replace,
             another,
             worktree,
+            resume,
         } = launch;
         // A queued ordinary start may resume after a peer's workspace already arrived.
         // Reuse its terminal before deciding to split a tab or start another one.
         if !another
             && !split
-            && self.resuming.resume.is_none()
+            && resume.is_none()
             && let Some(task) = task_id.as_deref()
             && let Some(terminal) = self.workspace.task_terminal(task)
         {
@@ -73,6 +74,18 @@ impl Workbench {
             }
         }
         if replace.is_none() {
+            if let Some(space) = resume
+                .as_ref()
+                .and_then(|r| {
+                    self.workspace
+                        .agent_sessions
+                        .iter()
+                        .find(|s| s.id == r.session)
+                })
+                .and_then(|s| self.workspace.session_space(s))
+            {
+                self.nav.space = space.to_owned();
+            }
             if let Some(task) = task_id
                 .as_ref()
                 .and_then(|id| self.workspace.tasks.iter().find(|t| &t.id == id))
@@ -101,7 +114,9 @@ impl Workbench {
                 .find(|t| t.default_task.as_ref() == Some(task_id))
         {
             self.nav.tab = Some(tab.id.clone());
-            self.sync_panes(cx);
+            if resume.is_none() {
+                self.sync_panes(cx);
+            }
             split = true;
         }
         let source = self
@@ -144,17 +159,16 @@ impl Workbench {
         else {
             return;
         };
-        let (agent, resume, pending) = if branch.is_some() {
-            (None, None, None)
+        let (agent, pending) = if branch.is_some() {
+            (None, None)
         } else {
             (
                 self.tasks.chosen_agent.take(),
-                self.resuming.resume.take(),
                 self.layout.pending_command.take(),
             )
         };
         let new_work = replace.is_none() && resume.is_none();
-        let resuming = resume.as_ref().map(|r| r.2.clone());
+        let resuming = resume.as_ref().map(|r| r.session.clone());
         let pending_cwd = pending.as_ref().map(|(_, cwd)| cwd.clone());
         let task = task_id
             .as_ref()
@@ -177,19 +191,21 @@ impl Workbench {
                 },
             )
         };
-        let command = resume.as_ref().map(|r| r.0.as_str()).or_else(|| {
+        let command = resume.as_ref().map(|r| r.command.as_str()).or_else(|| {
             guarded_agent.as_ref()?;
             start.as_ref().map(|(command, _)| command.as_str())
         });
         let argv = launch_argv(self.host.shell(), command);
         let mut tab = if split {
-            let Some(tab) = self
-                .workspace
-                .tabs
-                .iter()
-                .find(|t| Some(&t.id) == self.nav.tab.as_ref())
-                .cloned()
-            else {
+            let tab = match replace.as_deref() {
+                Some(previous) => self.workspace.terminal_tab(previous),
+                None => self
+                    .workspace
+                    .tabs
+                    .iter()
+                    .find(|t| Some(&t.id) == self.nav.tab.as_ref()),
+            };
+            let Some(tab) = tab.cloned() else {
                 return;
             };
             tab
@@ -262,7 +278,8 @@ impl Workbench {
         let home = self.host.home();
         let space_dir = self.workspace.space_start(&space.id, home.as_deref());
         let cwd = resume
-            .map(|r| r.1)
+            .as_ref()
+            .map(|r| r.cwd.clone())
             .or(task_cwd)
             .or(pending_cwd.clone())
             .unwrap_or_else(|| {
@@ -290,10 +307,7 @@ impl Workbench {
             .map(|t| t.id.clone());
         // The conversation it resumes is the one this terminal runs: the host is told, for a
         // CLI whose command line it reads no conversation from (OpenCode).
-        let resumed = resuming
-            .as_ref()
-            .and_then(|id| self.workspace.agent_sessions.iter().find(|s| &s.id == id))
-            .map(|s| fibo_core::model::AgentStart::resuming(s.runtime, &s.cli_session_id));
+        let resumed = resume.map(|r| r.start);
         let request = Request::Launch {
             id: terminal.clone(),
             space: space.id,

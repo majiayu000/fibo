@@ -316,13 +316,25 @@ fn the_board_the_status_bar_and_the_sidebar_count_the_same_unfinished() {
     let mut quiet = like(&w, "long-quiet", "review");
     quiet.terminal = Some("pty-long-quiet".into());
     quiet.current = false;
-    for (s, started) in [(&closed, at - 60), (&quiet, at - 30 * 86_400)] {
+    // Same finished turn as the closed tab, but only found by scanning its CLI log.
+    let mut external = like(&w, "external-history", "review");
+    external.terminal = None;
+    external.current = false;
+    external.binding = None;
+    for (s, started) in [
+        (&closed, at - 60),
+        (&quiet, at - 30 * 86_400),
+        (&external, at - 60),
+    ] {
         let mut c = (**w.content.get("review").unwrap()).clone();
         c.turn_started = started;
         c.updated = started;
         w.content.insert(s.id.clone(), std::sync::Arc::new(c));
     }
-    w.agent_sessions.extend([closed, quiet].map(Into::into));
+    assert!(sessions::automation_hidden_in(&w, &external).is_none());
+    assert_eq!(fibo_core::status::of(&w, &external, at), Status::Review);
+    w.agent_sessions
+        .extend([closed, quiet, external].map(Into::into));
 
     let column = |id: &str| {
         let s = w.agent_sessions.iter().find(|s| s.id == id).unwrap();
@@ -330,6 +342,7 @@ fn the_board_the_status_bar_and_the_sidebar_count_the_same_unfinished() {
     };
     assert_eq!(column("closed-tab"), Some(Column::Review));
     assert_eq!(column("long-quiet"), Some(Column::Stale));
+    assert_eq!(column("external-history"), None);
     let core: Vec<_> = (w.agent_sessions.iter())
         .filter(|s| status_group::unfinished(&w, s, at))
         .map(|s| s.id.as_str())
@@ -387,7 +400,18 @@ fn the_board_the_status_bar_and_the_sidebar_count_the_same_unfinished() {
     let palette = source("src/workbench/palette/search.rs");
     assert!(palette.contains("heading::palette_counts(&self.workspace, now())"));
     let list = source("src/workbench/overview.rs");
-    assert!(list.contains("heading::list_words(&self.workspace, &open, now())"));
+    assert!(list.contains("heading::list_words(&self.workspace, &listed, at_now)"));
+
+    // An explicit decision brings the same external conversation into the queue.
+    w.change_outcome("external-history", Outcome::Completed, at, "test")
+        .unwrap();
+    w.change_outcome("external-history", Outcome::Open, at, "test")
+        .unwrap();
+    let external = w.agent_sessions.last().unwrap();
+    assert_eq!(
+        status_group::unfinished_column(&w, external, at),
+        Some(Column::Review)
+    );
 }
 
 #[test]

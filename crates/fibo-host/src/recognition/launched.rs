@@ -170,7 +170,10 @@ pub fn resume(
             continue;
         };
         let current = workspace.current_agent(&terminal);
-        if current.is_some_and(|s| s.runtime == start.agent && s.cli_session_id == id) {
+        if current.is_some_and(|s| start.resumes(s)) {
+            if live.shown.contains(&terminal) {
+                workspace.confirm_resume(&terminal, &start);
+            }
             continue;
         }
         let mut matching = Vec::new();
@@ -238,7 +241,12 @@ pub fn resume(
             continue;
         }
         // Refused only when another path tied it meanwhile; that one stands.
-        let _ = workspace.observe_agent(bound(log, terminal, Binding::Screen));
+        if workspace
+            .observe_agent(bound(log, terminal.clone(), Binding::Screen))
+            .is_ok()
+        {
+            workspace.confirm_resume(&terminal, &start);
+        }
     }
     scan
 }

@@ -2,45 +2,50 @@
 use super::*;
 use fibo_core::protocol::RemoteState;
 
-pub(super) struct BackupRelayFields {
+pub(super) struct RelayFields {
     address: Entity<Field>,
     key: Entity<Field>,
+    backup_address: Entity<Field>,
+    backup_key: Entity<Field>,
 }
 
-impl BackupRelayFields {
-    fn new(saved: &str, cx: &mut Context<SettingsView>) -> Self {
-        let address = cx.new(|cx| {
-            Field::new(t!("备用中继"), saved, cx)
-                .compact()
-                .placeholder(t!("可不填"))
-        });
-        let key = cx.new(|cx| {
-            Field::new(t!("备用中继的密钥"), "", cx)
-                .compact()
-                .placeholder(t!("可不填"))
-        });
-        cx.observe(&address, |_, _, cx| cx.notify()).detach();
-        cx.observe(&key, |_, _, cx| cx.notify()).detach();
-        Self { address, key }
+impl RelayFields {
+    fn new(remote: &fibo_core::protocol::RemoteStatus, cx: &mut Context<SettingsView>) -> Self {
+        let mut field = |name, saved, placeholder| {
+            let field = cx.new(|cx| {
+                Field::new(name, saved, cx)
+                    .compact()
+                    .placeholder(placeholder)
+            });
+            cx.observe(&field, |_, _, cx| cx.notify()).detach();
+            field
+        };
+        let backup = remote.also.first().map_or("", String::as_str);
+        Self {
+            address: field(t!("中继地址"), &remote.relay, "https://relay.example.com"),
+            key: field(t!("中继密钥"), "", t!("可不填")),
+            backup_address: field(t!("备用中继"), backup, t!("可不填")),
+            backup_key: field(t!("备用中继的密钥"), "", t!("可不填")),
+        }
     }
 }
 
 impl SettingsView {
-    fn backup_relay(&self) -> &BackupRelayFields {
-        self.backup_relay
+    fn relay_fields(&self) -> &RelayFields {
+        self.relay_fields
             .as_ref()
-            .expect("backup relay fields are initialized when the phone page is rendered")
+            .expect("relay fields are initialized when the phone page is rendered")
     }
 
     /// The key as typed: None leaves the saved one.
     fn typed_key(&self, cx: &gpui::App) -> Option<String> {
-        Some(self.relay_key.read(cx).text.trim().to_owned()).filter(|k| !k.is_empty())
+        Some(self.relay_fields().key.read(cx).text.trim().to_owned()).filter(|k| !k.is_empty())
     }
     /// 备用中继 as typed and its key; the key empty keeps the saved one.
     fn typed_also(&self, cx: &gpui::App) -> (String, Option<String>) {
-        let backup = self.backup_relay();
-        let key = backup.key.read(cx).text.trim().to_owned();
-        let relay = backup.address.read(cx).text.trim().to_owned();
+        let fields = self.relay_fields();
+        let key = fields.backup_key.read(cx).text.trim().to_owned();
+        let relay = fields.backup_address.read(cx).text.trim().to_owned();
         (relay, Some(key).filter(|k| !k.is_empty()))
     }
     /// What changes about 备用中继: None when nothing does, empty to remove it.
@@ -118,21 +123,22 @@ impl SettingsView {
             .collect()
     }
     fn send_remote(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        let relay = self.relay.read(cx).text.trim().to_owned();
+        let fields = self.relay_fields();
+        let relay = fields.address.read(cx).text.trim().to_owned();
         if enabled && relay.is_empty() {
             self.remote_error = Some(t!("先填中继地址"));
             cx.notify();
             return;
         }
-        self.remote_error = None;
         let key = self.typed_key(cx);
         let also = self.also_change(cx);
-        for field in [&self.relay_key, &self.backup_relay().key] {
+        for field in [&fields.key, &fields.backup_key] {
             field.update(cx, |f, cx| {
                 f.set_text("");
                 cx.notify();
             });
         }
+        self.remote_error = None;
         cx.emit(SettingsAction::Remote {
             enabled,
             relay,
@@ -142,10 +148,9 @@ impl SettingsView {
     }
     pub(super) fn phones_page(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let r = &self.remote;
-        self.backup_relay.get_or_insert_with(|| {
-            BackupRelayFields::new(r.also.first().map_or("", String::as_str), cx)
-        });
-        let backup = self.backup_relay();
+        self.relay_fields
+            .get_or_insert_with(|| RelayFields::new(r, cx));
+        let fields = self.relay_fields();
         let mut link = Vec::new();
         if self.shows(Page::Phones, t!("让手机连过来"), cx) {
             link.push(
@@ -168,7 +173,7 @@ impl SettingsView {
                     link.is_empty(),
                     t!("中继地址"),
                     t!("自己部署的 fibo-relay 地址（见 docs/relay/self-host.md）"),
-                    field(&self.relay),
+                    field(&fields.address),
                 )
                 .into_any_element(),
             );
@@ -181,7 +186,7 @@ impl SettingsView {
                     } else {
                         t!("中继要求注册密钥时才填")
                     },
-                    field(&self.relay_key),
+                    field(&fields.key),
                 )
                 .into_any_element(),
             );
@@ -190,7 +195,7 @@ impl SettingsView {
                     false,
                     t!("备用中继"),
                     t!("可不填。填了以后电脑同时挂在两台中继上，手机走先连通的那台，一台断了另一台照常；清空就去掉"),
-                    field(&backup.address),
+                    field(&fields.backup_address),
                 )
                 .into_any_element(),
             );
@@ -203,11 +208,11 @@ impl SettingsView {
                     } else {
                         t!("中继要求注册密钥时才填")
                     },
-                    field(&backup.key),
+                    field(&fields.backup_key),
                 )
                 .into_any_element(),
             );
-            let typed = self.relay.read(cx).text.trim().to_owned();
+            let typed = fields.address.read(cx).text.trim().to_owned();
             if typed != r.relay || self.typed_key(cx).is_some() || self.also_change(cx).is_some() {
                 // A new main relay: the old one stays on until paired phones have moved.
                 let moving = typed != r.relay && !r.relay.is_empty() && !r.devices.is_empty();
@@ -446,4 +451,54 @@ fn status_dot(dot: gpui::Hsla, text: String) -> gpui::Div {
         .max_w(px(T::FORM_WIDTH * 0.6))
         .child(div().flex_none().size(px(T::DOT)).rounded_full().bg(dot))
         .child(label(text))
+}
+
+#[cfg(all(test, debug_assertions, feature = "visual-test"))]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn relay_settings_load_on_search_and_keep_the_draft(cx: &mut gpui::TestAppContext) {
+        let (settings, cx) = cx.add_window_view(|_, cx| {
+            SettingsView::new(Settings::default(), false, None, Default::default(), cx)
+        });
+        cx.run_until_parked();
+        assert!(settings.read_with(cx, |view, _| view.relay_fields.is_none()));
+
+        settings.update(cx, |view, cx| {
+            view.remote.relay = "https://primary.example.com".into();
+            view.remote.also = vec!["https://backup.example.com".into()];
+            view.query.update(cx, |field, cx| {
+                field.set_text("relay");
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        settings.update(cx, |view, cx| {
+            let fields = view.relay_fields();
+            assert_eq!(fields.address.read(cx).text, "https://primary.example.com");
+            assert_eq!(
+                fields.backup_address.read(cx).text,
+                "https://backup.example.com"
+            );
+            assert!(fields.key.read(cx).text.is_empty());
+            assert!(fields.backup_key.read(cx).text.is_empty());
+            fields
+                .address
+                .update(cx, |field, _| field.set_text("https://draft.example.com"));
+            view.show_page(Page::General, cx);
+        });
+        cx.run_until_parked();
+        settings.update(cx, |view, cx| view.show_page(Page::Phones, cx));
+        cx.run_until_parked();
+        assert_eq!(
+            settings.read_with(cx, |view, cx| view
+                .relay_fields()
+                .address
+                .read(cx)
+                .text
+                .clone()),
+            "https://draft.example.com"
+        );
+    }
 }
