@@ -285,13 +285,11 @@ fn recovering_the_nested_codex_keeps_the_original_resume_reserved() {
     assert!(fibo_platform::process::exists(a_pid));
     assert!(fibo_platform::process::exists(b_pid));
 
-    assert!(
-        Command::new("/bin/kill")
-            .args(["-KILL", &a_pid.to_string()])
-            .status()
-            .unwrap()
-            .success()
-    );
+    assert!(Command::new("/bin/kill")
+        .args(["-KILL", &a_pid.to_string()])
+        .status()
+        .unwrap()
+        .success());
     wait_for(&h, "original exit released only A", |w| {
         !w.agent_starts.contains_key("initial-a") && current_is(w, "initial-a", &nested)
     });

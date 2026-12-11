@@ -4,7 +4,7 @@
 //! it verbatim when the CLI draws a prompt its own way: OpenCode puts `┃` before every
 //! line, wrapped ones too, and Codex renders `code` without its backticks (RC3 walk,
 //! 2026-11-17). A first message passed on the command line has no Enter press either.
-use super::{Process, ScreenTerminal, ScreenThread, Transcript, bound, terminal_for_process};
+use super::{bound, terminal_for_process, Process, ScreenTerminal, ScreenThread, Transcript};
 use fibo_core::model::{Agent, AgentStart, Binding, Workspace};
 
 /// A start as the screen comparison holds it: the user's words of its first message with no
