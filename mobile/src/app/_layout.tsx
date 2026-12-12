@@ -3,6 +3,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Platform, Pressable, Text, View } from 'react-native';
 import { setLanguage, tr, useLang } from '@/i18n';
+import { PushProvider } from '@/push/provider';
 import { keepCardsIn, start } from '@/remote/hub';
 import { Pump } from '@/remote/pump';
 import { cardShelf } from '@/store/cardsCache';
@@ -89,7 +90,7 @@ export default function Layout() {
       {/* Nothing is sent and nothing drawn until the saved settings are read. */}
       {opened && <Pump />}
       {opened && (
-        <View style={{ flex: 1 }}>
+        <PushProvider>
           <Stack key={lang} screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg } }}>
             <Stack.Screen name="index" />
             <Stack.Screen name="todos" options={{ animation: 'none' }} />
@@ -112,7 +113,7 @@ export default function Layout() {
             <Stack.Screen name="tool" />
             <Stack.Screen name="new" options={{ animation: 'slide_from_bottom' }} />
           </Stack>
-        </View>
+        </PushProvider>
       )}
       {!opened && (
         <View style={{ flex: 1, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center', gap: 16 }}>

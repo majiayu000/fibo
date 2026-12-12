@@ -5,7 +5,9 @@ import { router } from 'expo-router';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { confirm, oops } from '@/actions';
 import { tk, tr } from '@/i18n';
+import { pairing } from '@/push/registration';
 import { type Machine, forget, reconnect, relayFor, useHub, useLatency } from '@/remote/hub';
+import { settings } from '@/store/settings';
 import { Btn, Label, Nav, Round, Wide, useBottom } from '@/ui/kit';
 import { relayPlace } from '@/ui/parse';
 import { type Theme, ago, useTheme } from '@/ui/theme';
@@ -14,9 +16,11 @@ const ROLE = { view: tk('只看'), answer: tk('能答审批'), full: tk('完全�
 const OS: Record<string, string> = { macos: 'macOS', linux: 'Linux', windows: 'Windows' };
 
 async function remove(m: Machine) {
+  const warning = settings.get().push?.[pairing(m)] === undefined ? '' :
+    '\n\n' + tr('这台电脑还可能发来提醒。请在电脑上撤销这次配对以停止推送。');
   const ok = await confirm(
     tr('从手机上移除「{name}」？', { name: m.name || tr('电脑') }),
-    tr('要再连这台电脑得重新扫码配对。电脑那边的配对记录不受影响。这台电脑在手机上的未发送消息会一并删除。'),
+    tr('要再连这台电脑得重新扫码配对。电脑那边的配对记录不受影响。这台电脑在手机上的未发送消息会一并删除。') + warning,
     tr('移除'),
     true,
   );

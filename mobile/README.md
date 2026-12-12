@@ -33,3 +33,11 @@ Open Settings › Phone & remote on the computer, enter your relay URL and regis
 Messages wait while an approval or folder-trust prompt is open. Answer that prompt explicitly first. If versions differ, update both apps; do not re-pair to work around a version error.
 
 Unit tests and web previews do not verify native storage, authentication, image picking, or keyboard behavior. Use the full [real-phone walkthrough](../docs/phone-app/walkthrough.md) before accepting a candidate.
+
+## Optional phone notifications
+
+A normal source build needs no push project or credentials. For a push-enabled build, use the [Expo SDK 58 notification plugin](https://docs.expo.dev/versions/v58.0.0/sdk/notifications/) with the public Expo project UUID in `FIBO_PUSH_PROJECT_ID` or `extra.eas.projectId`. Set `FIBO_PUSH_GOOGLE_SERVICES_FILE` to the Android Firebase client configuration file for `dev.mooring.mobile`. Keep the FCM v1 service account and APNs signing key in [Expo credentials](https://docs.expo.dev/push-notifications/push-notifications-setup/). Rebuild the native app. Expo Go and web previews do not register.
+
+A compatible computer and authenticated push relay must be configured separately. Choose a computer in **Me → Notifications** and grant OS notification permission. Each pairing starts off. The selected computer receives this installation’s delivery token, project ID, language, time offset and alert choices. The relay and Expo receive the token, generic event metadata and a per-event opaque identifier and proof. They do not receive commands, file paths or chat messages. Registration confirms only that the computer saved these preferences.
+
+Opening a notification fetches the current conversation over the original encrypted connection. **Allow once** is available only for a uniquely identified, authenticated OpenCode read of one file. Review the exact path and confirm in the foreground. Other alerts open the conversation for manual review. No notification sends terminal keys. If the phone is offline, turning off notifications takes effect at the computer on reconnect. If removing an offline computer or replacing a pairing, revoke the old pairing on that computer as well.

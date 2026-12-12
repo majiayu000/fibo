@@ -1,10 +1,13 @@
-// Settings kept on this phone: when to be told (switches shown greyed, push is not wired yet),
-// appearance, and a second confirmation for dangerous commands.
+// Push is opt-in per pairing. The appearance and dangerous-command check stay on this phone.
 import Constants from 'expo-constants';
 import type { ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { oops } from '@/actions';
 import { notUi, tk, tr } from '@/i18n';
+import { usePush } from '@/push/provider';
+import { pairing } from '@/push/registration';
+import { statusWords } from '@/push/words';
+import { useHub } from '@/remote/hub';
 import { type Settings, settings, useSettings } from '@/store/settings';
 import { statsWords } from '@/store/suggestionCounts';
 import { useSuggestionStats } from '@/store/suggestions';
@@ -32,9 +35,6 @@ function Item({ t, title, sub, children, last, onPress }: { t: Theme; title: str
   );
 }
 
-/** Push is not wired yet: until it is, its switches change nothing and say so by being greyed. */
-const PUSH_READY = false;
-
 const APPEARANCE: Record<Settings['appearance'], string> = { system: tk('跟随系统'), light: tk('浅色'), dark: tk('深色') };
 const NEXT: Record<Settings['appearance'], Settings['appearance']> = { system: 'light', light: 'dark', dark: 'system' };
 // A language goes by its own name in every language; only 跟随系统 is translated.
@@ -45,6 +45,9 @@ export default function SettingsScreen() {
   const t = useTheme();
   const bottom = useBottom();
   const v = useSettings();
+  const { machines } = useHub();
+  const push = usePush();
+  const registered = machines.some(m => push.status(m) === 'registered');
   const stats = useSuggestionStats();
   // A setting changes once it is saved; a failed save says so rather than showing what was not kept.
   const save = (patch: Partial<Settings> | ((value: Settings) => Settings)) => settings.set(patch).catch(() => oops(tr('设置没有保存，请重试')));
@@ -54,32 +57,47 @@ export default function SettingsScreen() {
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <Nav big title={tr('通知与设置')} />
       <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 8, gap: 12, paddingBottom: bottom + 16 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Label>{tr('什么时候提醒我')}</Label>
-          <Text style={[s.badge, { color: t.wait, backgroundColor: t.waitBg }]}>{tr('还没做好')}</Text>
-        </View>
+        <Label>{tr('接收哪些电脑的提醒')}</Label>
+        {machines.length === 0 ? (
+          <Text style={{ color: t.dim }}>{tr('还没有配对电脑')}</Text>
+        ) : (
+          <View style={[s.sheet, { backgroundColor: t.card, borderColor: t.line }]}>
+            {machines.map((m, i) => {
+              const status = push.status(m);
+              const wanted = v.push?.[pairing(m)] === true;
+              const name = m.name || tr('电脑');
+              return (
+                <Item key={m.id} t={t} title={name} sub={statusWords(status)} last={i === machines.length - 1}>
+                  <Switch label={tr('来自「{name}」的提醒', { name })} on={wanted}
+                    onChange={on => push.change(m, on)} disabled={!wanted && (!push.available(m) || status === 'syncing')} />
+                </Item>
+              );
+            })}
+          </View>
+        )}
+        <Text style={{ fontSize: 12, color: t.dim, lineHeight: 18 }}>
+          {tr('开启后，所选电脑会收到提醒偏好和推送令牌。中继和 Expo 会收到令牌与通用提醒，不含命令、路径或对话。登记成功后仍可能因系统设置或网络而收不到。')}
+        </Text>
+        <Label>{tr('什么时候提醒我')}</Label>
         <View style={[s.sheet, { backgroundColor: t.card, borderColor: t.line }]}>
-          <Item t={t} title={tr('等你批准')} sub={tr('立即，带「允许一次」按钮')}>
-            <Switch label={tr('等你批准')} on={v.notify.approval} onChange={notify('approval')} disabled={!PUSH_READY} />
+          <Item t={t} title={tr('等你批准')} sub={tr('可核对的审批带「允许一次」，打开后确认')}>
+            <Switch label={tr('等你批准')} on={v.notify.approval} onChange={notify('approval')} disabled={!registered} />
           </Item>
           <Item t={t} title={tr('等你回答')} sub={tr('Agent 问你问题停下来时')}>
-            <Switch label={tr('等你回答')} on={v.notify.waiting} onChange={notify('waiting')} disabled={!PUSH_READY} />
+            <Switch label={tr('等你回答')} on={v.notify.waiting} onChange={notify('waiting')} disabled={!registered} />
           </Item>
           <Item t={t} title={tr('出错了')} sub={tr('命令失败或 Agent 报错')}>
-            <Switch label={tr('出错了')} on={v.notify.error} onChange={notify('error')} disabled={!PUSH_READY} />
+            <Switch label={tr('出错了')} on={v.notify.error} onChange={notify('error')} disabled={!registered} />
           </Item>
           <Item t={t} title={tr('等你验收')} sub={tr('一轮跑完，等你看结果')} last>
-            <Switch label={tr('等你验收')} on={v.notify.done} onChange={notify('done')} disabled={!PUSH_READY} />
+            <Switch label={tr('等你验收')} on={v.notify.done} onChange={notify('done')} disabled={!registered} />
           </Item>
         </View>
         <View style={[s.sheet, { backgroundColor: t.card, borderColor: t.line }]}>
           <Item t={t} title={tr('免打扰')} sub={tr('23:00 – 08:00，审批除外')} last>
-            <Switch label={tr('免打扰')} on={v.notify.quiet} onChange={notify('quiet')} disabled={!PUSH_READY} />
+            <Switch label={tr('免打扰')} on={v.notify.quiet} onChange={notify('quiet')} disabled={!registered} />
           </Item>
         </View>
-        <Text style={{ fontSize: 12, color: t.dim, lineHeight: 18 }}>
-          {tr('手机提醒还没做好，这些开关现在不起作用。开着 App 时，在等你的会话排在首页最上面。')}
-        </Text>
         <Label style={{ marginTop: 8 }}>{tr('外观与安全')}</Label>
         <View style={[s.sheet, { backgroundColor: t.card, borderColor: t.line }]}>
           <Item t={t} title={tr('外观')} onPress={() => save({ appearance: NEXT[v.appearance] })}>
@@ -97,7 +115,7 @@ export default function SettingsScreen() {
         <Label style={{ marginTop: 8 }}>{tr('输入建议')}</Label>
         <Text style={{ fontSize: 12, color: t.dim, lineHeight: 18 }}>{statsWords(stats)}</Text>
         <Text style={{ textAlign: 'center', fontSize: 13, color: t.dim, marginTop: 24 }}>
-          {tr('Fibo {version} · 这些设置只存在这台手机上', { version: Constants.expoConfig?.version ?? '' })}
+          Fibo {Constants.expoConfig?.version ?? ''}
         </Text>
       </ScrollView>
     </View>
@@ -107,5 +125,4 @@ export default function SettingsScreen() {
 const s = StyleSheet.create({
   sheet: { borderWidth: 1, borderRadius: 16, overflow: 'hidden' },
   item: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12, minHeight: 64, borderBottomWidth: 1 },
-  badge: { fontSize: 11, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, overflow: 'hidden' },
 });

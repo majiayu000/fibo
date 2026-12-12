@@ -1,0 +1,200 @@
+// Mounted once, after the settings and saved pairings are loaded. Only a winning,
+// authenticated hub connection can subscribe. No push setup during a relay race.
+import { router } from 'expo-router';
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+import { oops } from '../actions';
+import { tr, useLang } from '../i18n';
+import { type Machine, getMachine, refresh, remote, useHub } from '../remote/hub';
+import { settings, useSettings } from '../store/settings';
+import { type NativePush, nativePush } from './native';
+import { type Status, choice, pairing, supported, sync } from './registration';
+import { type Review, type Tap, matches, openNotice } from './response';
+import { ReviewSheet } from './review';
+
+type State = {
+  status: (m: Machine) => Status;
+  change: (m: Machine, enabled: boolean) => void;
+  available: (m: Machine) => boolean;
+};
+const Context = createContext<State>({ status: () => 'build', change: () => {}, available: () => false });
+export const usePush = () => useContext(Context);
+const seconds = () => Math.floor(Date.now() / 1000);
+const active = () => AppState.currentState === 'active';
+const stale = () => oops(tr('这条提醒已失效或电脑没有连上，请在首页查看。'));
+
+type Mark = (key: string, status: Status) => void;
+function Enrollment({ m, driver, revision, mark }: { m: Machine; driver: NativePush | null; revision: number; mark: Mark }) {
+  const config = useSettings();
+  const language = useLang();
+  const key = pairing(m);
+  const enabled = config.push?.[key];
+  const id = m.id;
+  const peer = remote(id);
+  const ready = supported(m, peer);
+  const notify = config.notify;
+  useEffect(() => {
+    if (!ready || typeof enabled !== 'boolean' || (enabled && !driver)) return;
+    let live = true;
+    const current = () => {
+      const machine = getMachine(id);
+      const prefs = settings.get();
+      return live && !!machine && pairing(machine) === key && supported(machine, peer) && remote(id) === peer
+        && prefs.push?.[key] === enabled && prefs.notify === notify;
+    };
+    const machine = getMachine(id);
+    if (!machine || !current()) return;
+    mark(key, enabled ? 'syncing' : 'revoking');
+    const obtain = () => driver?.obtain() ?? Promise.resolve('build' as const);
+    void sync(machine, peer, settings.get(), language, -new Date().getTimezoneOffset(), obtain, current)
+      .then(async status => {
+        if (!current()) return;
+        mark(key, status);
+        if (status === 'off') {
+          // Remove the pending unsubscribe only after the device's host acknowledged it.
+          await settings.set(v => v.push?.[key] === false ? choice(v, key, undefined) : v);
+        }
+      }).catch(() => { if (current()) mark(key, enabled ? 'failed' : 'revoking'); });
+    return () => { live = false; };
+  }, [enabled, id, key, ready, peer, driver, revision, language, notify, mark]);
+  return null;
+}
+
+export function PushProvider({ children }: { children: ReactNode }) {
+  const { machines } = useHub();
+  const prefs = useSettings();
+  const [driver, setDriver] = useState<NativePush | null>(null);
+  const [statuses, setStatuses] = useState<Record<string, Status>>({});
+  const [revision, setRevision] = useState(0);
+  const [pending, setPending] = useState<Tap | null>(null);
+  const [review, show] = useState<Review | null>(null);
+  const visit = useRef(0);
+  const invalidate = useCallback(() => { visit.current++; }, []);
+  const asking = useRef(false);
+  const owners = useRef(machines);
+  owners.current = machines;
+  const mark = useCallback<Mark>((key, status) => {
+    setStatuses(previous => previous[key] === status ? previous : { ...previous, [key]: status });
+  }, []);
+
+  useEffect(() => {
+    const sdk = nativePush();
+    if (!sdk) return;
+    const renew = () => setRevision(n => n + 1);
+    const observe = sdk.observe(
+      tap => owners.current.some(m => settings.get().push?.[pairing(m)] === true && matches(tap, m)),
+      tap => {
+        invalidate();
+        show(null);
+        setPending(tap);
+      },
+      renew,
+    );
+    if (!observe) return;
+    setDriver(sdk);
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') renew();
+      else {
+        invalidate();
+        show(null);
+      }
+    });
+    return () => {
+      invalidate();
+      sub.remove();
+      observe();
+    };
+  }, [invalidate]);
+
+  // Do not keep consent for a deleted or replaced pairing, even if its link is scanned again.
+  useEffect(() => {
+    const known = new Set(machines.map(pairing));
+    const gone = Object.keys(prefs.push ?? {}).filter(key => !known.has(key));
+    if (gone.length) {
+      void settings.set(v => {
+        const push = { ...v.push };
+        for (const key of gone) delete push[key];
+        return { ...v, push };
+      }).catch(() => oops(tr('设置没有保存，请重试')));
+    }
+  }, [machines, prefs.push]);
+
+  // Cold starts may see a response before any machine is online. Give the matching
+  // pairing time to reconnect, without resolving the notice through any other computer.
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(() => {
+      setPending(null);
+      if (active()) stale();
+    }, 20_000);
+    return () => clearTimeout(timer);
+  }, [pending]);
+  useEffect(() => {
+    if (!driver || !pending || !active()) return;
+    const owner = machines.find(m => matches(pending, m) && prefs.push?.[pairing(m)] === true);
+    if (!owner) {
+      setPending(null);
+      return;
+    }
+    const peer = remote(owner.id);
+    if (!supported(owner, peer)) return;
+    setPending(null);
+    const at = visit.current;
+    const read = () => {
+      const machine = getMachine(owner.id);
+      if (!machine || !active() || visit.current !== at || remote(owner.id) !== peer) return null;
+      return { machine, peer, settings: settings.get() };
+    };
+    const open = async () => {
+      if (await driver.permission(false) !== 'ok') return null;
+      await refresh(owner.id);
+      return openNotice(pending, read, seconds);
+    };
+    void open().catch(() => null).then(value => {
+      if (visit.current !== at || !active()) return;
+      if (!value || !read()) stale();
+      else if ('chat' in value) router.push({ pathname: '/chat', params: value.chat });
+      else if (value.review.current()) show(value.review);
+    });
+  }, [pending, revision, driver, machines, prefs.push]);
+
+  const available = (m: Machine) => !!driver && supported(m, remote(m.id));
+  const status = (m: Machine): Status => {
+    const key = pairing(m);
+    if (prefs.push?.[key] === false) return 'revoking';
+    if (!driver) return 'build';
+    if (m.status !== 'online') return 'offline';
+    if (!available(m)) return 'unsupported';
+    return statuses[key] ?? (prefs.push?.[key] === true ? 'syncing' : 'off');
+  };
+  const change = async (m: Machine, enabled: boolean) => {
+    if (asking.current || (enabled && !available(m))) return;
+    const key = pairing(m);
+    asking.current = true;
+    try {
+      if (enabled && driver) {
+        mark(key, 'syncing');
+        const access = await driver.permission(true);
+        if (access !== 'ok') return mark(key, access);
+      }
+      const current = getMachine(m.id);
+      if (!current || pairing(current) !== key || (enabled && !available(current))) return mark(key, 'failed');
+      await settings.set(v => choice(v, key, enabled));
+      if (enabled) setRevision(n => n + 1);
+    } catch {
+      mark(key, 'failed');
+      oops(tr('设置没有保存，请重试'));
+    } finally {
+      asking.current = false;
+    }
+  };
+  return (
+    <Context.Provider value={{ status, change, available }}>
+      {children}
+      {machines.map(m => (
+        <Enrollment key={pairing(m)} m={m} driver={driver} revision={revision} mark={mark} />
+      ))}
+      {review && <ReviewSheet review={review} close={() => { visit.current++; show(null); }} />}
+    </Context.Provider>
+  );
+}
