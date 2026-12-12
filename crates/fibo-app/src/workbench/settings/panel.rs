@@ -216,6 +216,9 @@ impl SettingsView {
 
 impl Workbench {
     pub(crate) fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.on_shown(cx, |shown, cx| shown.open_settings(window, cx));
+    }
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = &self.settings {
             window.focus(&view.read(cx).focus.clone(), cx);
             return;
@@ -294,7 +297,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_settings(window, cx);
+        self.open_settings(window, cx);
         if let Some(view) = &self.settings {
             view.update(cx, |v, cx| {
                 v.page = page;

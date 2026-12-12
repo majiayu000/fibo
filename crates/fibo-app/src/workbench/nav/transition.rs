@@ -213,6 +213,9 @@ impl Workbench {
             self.overview.card_menu = None;
         }
         self.nav.overview = next.surface != Surface::Tab;
+        if !self.nav.overview() {
+            self.hosts.behind_board = None;
+        }
         if matches!(next.panes, Panes::Focus | Panes::SyncAndFocus) {
             self.nav.pending_focus = true;
         }

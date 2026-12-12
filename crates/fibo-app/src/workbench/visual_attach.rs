@@ -16,6 +16,8 @@ impl Workbench {
     ) -> bool {
         use crate::keymap::Action;
         let action = match id {
+            "search" => Action::Search,
+            "overview" => Action::Overview,
             "new_tab" => Action::NewTab,
             "split_right" => Action::SplitRight,
             "split_down" => Action::SplitDown,
@@ -24,6 +26,12 @@ impl Workbench {
             _ => return false,
         };
         self.shortcut(action, window, cx)
+    }
+    pub fn visual_sidebar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_search(window, cx);
+    }
+    pub fn visual_search_open(&self) -> bool {
+        self.search.is_open()
     }
     /// 运行 <first Agent> on the empty tab: a new terminal with the Agent started in it.
     pub fn visual_run_first_agent(&mut self, cx: &mut Context<Self>) -> String {

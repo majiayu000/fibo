@@ -29,6 +29,22 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> bool {
         use crate::keymap::Action;
+        match action {
+            Action::Close => self.close_key(cx),
+            Action::NextWaiting => self.next_waiting(window, cx),
+            Action::Back => self.go_back(window, cx),
+            Action::ToggleSidebar => self.toggle_sidebar(cx),
+            _ => return self.on_shown(cx, |shown, cx| shown.page_shortcut(action, window, cx)),
+        }
+        true
+    }
+    fn page_shortcut(
+        &mut self,
+        action: crate::keymap::Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::keymap::Action;
         let row: Vec<_> = self
             .workspace
             .tabs
@@ -44,10 +60,6 @@ impl Workbench {
         let target = match action {
             Action::NewTab => {
                 self.launch(false, None, cx);
-                return true;
-            }
-            Action::Close => {
-                self.close_key(cx);
                 return true;
             }
             Action::SplitRight | Action::SplitDown => {
@@ -82,18 +94,6 @@ impl Workbench {
             }
             Action::Settings => {
                 self.show_settings(window, cx);
-                return true;
-            }
-            Action::NextWaiting => {
-                self.next_waiting(window, cx);
-                return true;
-            }
-            Action::Back => {
-                self.go_back(window, cx);
-                return true;
-            }
-            Action::ToggleSidebar => {
-                self.toggle_sidebar(cx);
                 return true;
             }
             Action::Overview => {

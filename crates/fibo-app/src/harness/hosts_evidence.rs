@@ -50,7 +50,10 @@ pub(super) fn start(
         for _ in 0..120 * slow {
             wait(250).await;
             reached = handle.update(cx, |v, _, _| v.visual_reached(&host)).unwrap();
-            if reached {
+            // Reaching the view and receiving its first online snapshot are separate events.
+            if reached && handle.update(cx, |v, _, _| {
+                v.visual_machine_rows(&host).is_some_and(|(online, _)| online)
+            }).unwrap() {
                 break;
             }
         }
@@ -196,13 +199,23 @@ pub(super) fn start(
             assert!(pane.read_with(cx, |p, _| p.visual_vt_ready() && !p.is_read_only()),
                 "new work on an SSH host must be writable in the window that launched it");
             let socket = far.read_with(cx, |w, _| w.visual_socket()).canonicalize().unwrap();
-            let local_window = |takeover| {
+            let local_window = async |takeover| {
                 let (tx, _) = futures::channel::mpsc::unbounded();
-                crate::connection::Connection::new(&socket, &terminal, takeover, tx)
+                let local = crate::connection::Connection::new(&socket, &terminal, takeover, tx);
+                // A connecting window is not a read-only one. Wait for its actual screen
+                // and input grant, including the initial takeover before remaking the pane.
+                for _ in 0..80 {
+                    if local.state.lock().is_ok_and(|s| s.vt.is_some() && s.writable) {
+                        return local;
+                    }
+                    wait(50).await;
+                }
+                let state = local.state.lock().unwrap();
+                panic!("local writer unavailable: takeover={takeover}, screen={}, error={:?}",
+                    state.vt.is_some(), state.error);
             };
             drop(pane);
-            let local = local_window(true);
-            wait(350).await;
+            let local = local_window(true).await;
             far.update(cx, |w, a| w.visual_remake_shown_pane(a));
             let pane = far.read_with(cx, |w, _| w.visual_shown_pane());
             wait(500).await;
@@ -210,9 +223,7 @@ pub(super) fn start(
             drop(local);
             wait(350).await;
             assert!(pane.read_with(cx, |p, _| p.is_read_only()), "a passive SSH pane inherited input");
-            let local = local_window(false);
-            wait(350).await;
-            assert!(local.state.lock().unwrap().writable, "the host's local window returned read-only");
+            let _local = local_window(false).await;
             let before = handle.update(cx, |v, _, _| v.visual_wants()).unwrap();
             let (mut original, revision) = far.read_with(cx, |w, _| w.visual_recognition());
             original.workspace_revision = revision;
@@ -350,6 +361,11 @@ pub(super) fn start(
         );
         shoot("hosts-6-board.png", cx);
         if fake {
+            handle.update(cx, |v, window, cx| assert!(v.visual_shortcut("overview", window, cx))).unwrap();
+            wait(300).await;
+            let back = handle.update(cx, |v, _, cx| v.visual_shown_space(cx)).unwrap();
+            assert_eq!(back, Some((host.clone(), picked.clone())), "board lost its originating host");
+            handle.update(cx, |v, _, cx| v.visual_show_board(cx)).unwrap();
             // A history drawer can leave the embedded workbench on its own board.
             // A new space must start at the agent picker, not filter that old board.
             for peek in [false, true] {
@@ -378,6 +394,29 @@ pub(super) fn start(
                     assert_eq!(w.visual_attach_state().2, 0);
                 });
                 assert_eq!(handle.update(cx, |v, _, _| v.visual_tab_ids()).unwrap(), home_tabs);
+                if !peek {
+                    // The sidebar itself belongs to the window. Its commands target the
+                    // workbench beside it, including when the sidebar still has focus.
+                    handle.update(cx, |v, window, cx| {
+                        v.visual_sidebar_search(window, cx);
+                        assert!(!v.visual_search_open());
+                        assert!(far.read(cx).visual_search_open());
+                        assert!(v.visual_shortcut("search", window, cx));
+                        assert!(!far.read(cx).visual_search_open());
+                        assert!(v.visual_shortcut("search", window, cx));
+                        far.update(cx, |w, cx| w.visual_palette_new_session(window, cx));
+                    }).unwrap();
+                    let mut new_tab = None;
+                    for _ in 0..40 {
+                        wait(100).await;
+                        new_tab = far.read_with(cx, |w, _| w.visual_tab_ids().into_iter()
+                            .find(|id| w.visual_tab_space(id).as_ref() == Some(&created)));
+                        if new_tab.is_some() { break; }
+                    }
+                    let tab = new_tab.expect("sidebar command did not reach the new space on far");
+                    assert_eq!(handle.update(cx, |v, _, _| v.visual_tab_ids()).unwrap(), home_tabs);
+                    far.update(cx, |w, cx| w.visual_close_tab_id(&tab, cx));
+                }
                 handle.update(cx, |v, _, cx| {
                     crate::ui::peek::choose(false, cx).unwrap();
                     v.visual_scope_machine(None, cx);
