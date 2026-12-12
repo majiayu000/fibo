@@ -154,9 +154,25 @@ fn rename(dir: &File, from: &CStr, target: &File, to: &CStr, exchange: bool) -> 
     }
 }
 
-fn discard_temp(dir: &File, name: &CStr) {
-    // SAFETY: only called on this operation's own disposable temporary.
-    unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) };
+fn verified(dir: &File, name: &CStr, expected: &State) -> bool {
+    let limit = expected
+        .image
+        .as_ref()
+        .map_or(0, |s| s.contents.bytes.len());
+    state(dir, name, limit).as_ref().ok() == Some(expected)
+}
+
+fn discard_verified(dir: &File, name: &CStr, expected: &State) -> io::Result<()> {
+    // A swap can put a concurrent writer's *real* file at this temporary
+    // name. Never infer ownership from the name, even after a rollback.
+    if expected.image.is_none() || !verified(dir, name, expected) {
+        return Err(retained(name));
+    }
+    // SAFETY: both the directory descriptor and terminated component are live.
+    if unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) } != 0 {
+        return Err(retained(name));
+    }
+    Ok(())
 }
 
 fn unique() -> String {
@@ -182,7 +198,7 @@ pub fn replace(
     next: Option<&Contents>,
     trash: Option<&Path>,
 ) -> io::Result<State> {
-    replace_checked(root, relative, expected, next, trash, || {})
+    replace_checked(root, relative, expected, next, trash, || {}, || {})
 }
 
 fn replace_checked(
@@ -192,6 +208,7 @@ fn replace_checked(
     next: Option<&Contents>,
     trash: Option<&Path>,
     before_rename: impl FnOnce(),
+    before_rollback: impl FnOnce(),
 ) -> io::Result<State> {
     let (dir, name) = entry(root, relative)?;
     let old = expected.image.as_ref();
@@ -225,40 +242,60 @@ fn replace_checked(
         return Err(invalid());
     }
     let mut file = open(&dir, &temp, libc::O_RDWR | libc::O_CREAT | libc::O_EXCL)?;
-    let prepared = (|| {
+    let staged = (|| {
         file.write_all(&next.bytes)?;
         file.set_permissions(Permissions::from_mode(next.mode))?;
         file.sync_all()?;
-        let image = Image {
-            contents: next.clone(),
-            id: open_file_id(&file)?,
-            modified: file.metadata()?.modified()?,
-        };
-        if &state(&dir, &name, limit)? != expected {
-            return Err(changed());
-        }
-        before_rename();
-        rename(&dir, &temp, &dir, &name, old.is_some())?;
-        Ok(State {
+        Ok::<_, io::Error>(State {
             parent: expected.parent,
-            image: Some(image),
+            image: Some(Image {
+                contents: next.clone(),
+                id: open_file_id(&file)?,
+                modified: file.metadata()?.modified()?,
+            }),
         })
-    })();
-    if let (Ok(installed), Some(_)) = (&prepared, old)
-        && state(&dir, &temp, limit).as_ref().ok() != Some(expected)
-    {
-        if state(&dir, &name, next.bytes.len()).as_ref().ok() != Some(installed)
-            || rename(&dir, &temp, &dir, &name, true).is_err()
-        {
-            return Err(retained(&temp));
-        }
-        discard_temp(&dir, &temp);
+    })()
+    .map_err(|error| {
+        // No complete trusted image exists for a partial write. Leave it alone.
+        io::Error::new(
+            error.kind(),
+            format!("{error} (temporary file: {})", temp.to_string_lossy()),
+        )
+    })?;
+    if !verified(&dir, &name, expected) {
+        discard_verified(&dir, &temp, &staged)?;
         return Err(changed());
     }
-    if prepared.is_err() || old.is_some() {
-        discard_temp(&dir, &temp);
+    before_rename();
+    if let Err(error) = rename(&dir, &temp, &dir, &name, old.is_some()) {
+        discard_verified(&dir, &temp, &staged)?;
+        return Err(error);
     }
-    prepared
+    if !verified(&dir, &name, &staged) {
+        // A competing arrival must not be overwritten to put the old file back.
+        return Err(if old.is_some() {
+            retained(&temp)
+        } else {
+            changed()
+        });
+    }
+    if old.is_none() {
+        return Ok(staged);
+    }
+    if verified(&dir, &temp, expected) {
+        discard_verified(&dir, &temp, expected)?;
+        return Ok(staged);
+    }
+    // The user changed the file just before the first exchange. Reverse
+    // it only while our own image is still installed. A second arrival
+    // during this swap winds up at temp and must survive there.
+    if !verified(&dir, &name, &staged) {
+        return Err(retained(&temp));
+    }
+    before_rollback();
+    rename(&dir, &temp, &dir, &name, true).map_err(|_| retained(&temp))?;
+    discard_verified(&dir, &temp, &staged)?;
+    Err(changed())
 }
 
 fn retained(temp: &CStr) -> io::Error {
@@ -519,9 +556,15 @@ mod tests {
             let incoming = d.0.join("incoming");
             fs::write(&incoming, "manual").unwrap();
             let before = fs::metadata(&incoming).unwrap();
-            let result = replace_checked(&d.0, "src/a", &seen, replacement, Some(&trash), || {
-                fs::rename(&incoming, &path).unwrap()
-            });
+            let result = replace_checked(
+                &d.0,
+                "src/a",
+                &seen,
+                replacement,
+                Some(&trash),
+                || fs::rename(&incoming, &path).unwrap(),
+                || {},
+            );
             let kind = if existing {
                 io::ErrorKind::Other
             } else {
@@ -545,6 +588,74 @@ mod tests {
             );
             fs::remove_file(&path).unwrap();
         }
+    }
+
+    #[test]
+    fn competing_replacements_before_exchange_and_rollback_both_survive() {
+        use std::collections::BTreeMap;
+        let d = Fixture::new();
+        let src = d.0.join("src");
+        fs::create_dir(&src).unwrap();
+        let path = src.join("a");
+        fs::write(&path, "reviewed").unwrap();
+        let seen = inspect(&d.0, "src/a", 32).unwrap();
+        let incoming = |name: &str, bytes: &str| {
+            let from = d.0.join(name);
+            fs::write(&from, bytes).unwrap();
+            let meta = fs::metadata(&from).unwrap();
+            (from, meta.ino(), meta.modified().unwrap())
+        };
+        let (first, a, time_a) = incoming("first", "writer A");
+        let (second, b, time_b) = incoming("second", "writer B");
+        let next = Contents {
+            bytes: b"proposed".to_vec(),
+            mode: 0o600,
+        };
+        let error = replace_checked(
+            &d.0,
+            "src/a",
+            &seen,
+            Some(&next),
+            None,
+            || fs::rename(&first, &path).unwrap(),
+            || fs::rename(&second, &path).unwrap(),
+        )
+        .unwrap_err();
+        let files: BTreeMap<_, _> = fs::read_dir(&src)
+            .unwrap()
+            .map(|item| {
+                let e = item.unwrap();
+                let meta = e.metadata().unwrap();
+                (
+                    meta.ino(),
+                    (
+                        meta.modified().unwrap(),
+                        fs::read_to_string(e.path()).unwrap(),
+                    ),
+                )
+            })
+            .collect();
+        assert_eq!(
+            files,
+            BTreeMap::from([
+                (a, (time_a, "writer A".to_owned())),
+                (b, (time_b, "writer B".to_owned()))
+            ])
+        );
+        assert_eq!(fs::metadata(&path).unwrap().ino(), a);
+        let retained = fs::read_dir(&src)
+            .unwrap()
+            .map(Result::unwrap)
+            .find(|entry| entry.metadata().unwrap().ino() == b)
+            .unwrap()
+            .file_name();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "a concurrent change was retained beside the file as {}",
+                retained.to_string_lossy()
+            )
+        );
     }
 
     #[test]
