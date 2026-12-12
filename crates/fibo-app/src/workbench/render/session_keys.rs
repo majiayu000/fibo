@@ -11,6 +11,11 @@ pub(in crate::workbench) fn focus_ring(style: gpui::StyleRefinement) -> gpui::St
     }])
 }
 
+/// The state mark is not text. Keep the same wording in the history grid, board and sidebar.
+pub(in crate::workbench) fn session_name(title: &str, status: Status) -> String {
+    format!("{title} · {}", status.label())
+}
+
 pub(in crate::workbench) fn session_control(
     element: gpui::Stateful<gpui::Div>,
     title: &str,
@@ -18,7 +23,7 @@ pub(in crate::workbench) fn session_control(
 ) -> gpui::Stateful<gpui::Div> {
     element
         .role(gpui::accesskit::Role::Button)
-        .aria_label(format!("{title} · {}", status.label()))
+        .aria_label(session_name(title, status))
         .tab_index(0)
         .focus_visible(focus_ring)
 }
@@ -104,6 +109,15 @@ mod tests {
         Element,
         accesskit::{Node, Role},
     };
+
+    #[test]
+    fn spoken_names_keep_the_full_title_and_each_core_status() {
+        let title = "Build · fix/window";
+        assert_eq!(
+            Status::ALL.map(|state| session_name(title, state)),
+            Status::ALL.map(|state| format!("Build · fix/window · {}", state.label())),
+        );
+    }
 
     #[test]
     fn a_session_control_exposes_its_title_and_every_session_status() {
