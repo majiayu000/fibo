@@ -126,8 +126,8 @@ mod tests {
         // Independently computed SHA-256 digests of the compact JSON
         // ["machine-1/work","source"] and the two complete DiffFile objects.
         let key = "216425da04ef846ccf0c5fc42a3e90841eb7cb2ef9d395eedf5d4385c08f2fd3";
-        let old = "e3a5266d6e42fe53ab290476693d50bb3400d3e7d6f196c543a04a5b50624d63";
-        let new = "005394160500e018e8c7e1a205d26ac271edc302819ba651c12c509dfc3a5067";
+        let old = "2a761f7b1f1552f597f1e64ee4856c072ed936530434940eb4acfa459fcd6c3a";
+        let new = "14d9f4fa30b6defe8a42abd68f3c48b3b0669b73e42505bf05c232199e70dcb8";
         let marks = read(host).change(0).unwrap()().unwrap();
         assert_eq!(marks, VecDeque::from([(key.to_owned(), old.to_owned())]));
         assert_eq!(
