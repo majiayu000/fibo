@@ -1,7 +1,7 @@
 //! Like the phone's review marks, these are local to the reviewing device.
 //! Persist only digests, bounded in number, never patches, paths or host names.
 use fibo_core::protocol::revert::review_id;
-use fibo_remote::protocol::DiffFile;
+use fibo_remote::protocol::{Diff, DiffFile};
 use std::collections::VecDeque;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,6 +9,21 @@ use std::path::{Path, PathBuf};
 const LIMIT: usize = 500;
 type Mark = (String, String);
 type Marks = VecDeque<Mark>;
+
+/// Markers and undo receipts must both stay with the displayed branch.
+pub(super) struct Scope(String);
+
+impl Scope {
+    pub fn new(machine: &str, diff: &Diff) -> Self {
+        // The old three-field scope had no branch evidence. Leave those
+        // marks on disk but never attribute them to the current branch.
+        Self(review_id(&("git", machine, &diff.cwd, &diff.branch)))
+    }
+
+    pub fn id(&self) -> &str {
+        &self.0
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Reviews {
@@ -18,19 +33,19 @@ pub(super) struct Reviews {
 }
 
 impl Reviews {
-    pub fn load(scope: &str, files: &[DiffFile]) -> io::Result<Self> {
+    pub fn load(scope: &Scope, files: &[DiffFile]) -> io::Result<Self> {
         let path = crate::ui::status_colors::config_dir()
             .ok_or_else(|| io::Error::other(t!("找不到配置目录")))?
             .join("git-reviewed.json");
         Self::from(&path, scope, files)
     }
 
-    fn from(path: &Path, scope: &str, files: &[DiffFile]) -> io::Result<Self> {
+    fn from(path: &Path, scope: &Scope, files: &[DiffFile]) -> io::Result<Self> {
         let entries = files
             .iter()
             .map(|file| {
                 (!file.truncated && !file.patch.is_empty())
-                    .then(|| (review_id(&(scope, &file.path)), review_id(file)))
+                    .then(|| (review_id(&(scope.id(), &file.path)), review_id(file)))
             })
             .collect();
         Ok(Self {
@@ -107,6 +122,81 @@ mod tests {
     }
 
     #[test]
+    fn branch_switches_reload_only_that_branch_and_ignore_legacy_marks() {
+        let dir = std::env::temp_dir().join(format!(
+            "fibo-branch-review-{}",
+            fibo_core::protocol::RequestId::fresh().client
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("marks.json");
+        let read = |branch: &str, patch: &str| {
+            let diff = Diff {
+                cwd: "/fixture/work".into(),
+                branch: branch.into(),
+                files: vec![file(patch)],
+                added: 1,
+                removed: 1,
+                truncated: false,
+                checks: vec![],
+                summary: false,
+            };
+            Reviews::from(&path, &Scope::new("host-1", &diff), &diff.files).unwrap()
+        };
+        let patch = "-old\n+agent\n";
+        let later = "-old\n+later\n";
+        let reload = || {
+            [
+                read("main", patch).at(0),
+                read("feature/one", patch).at(0),
+                read("main", later).at(0),
+                read("", patch).at(0),
+            ]
+        };
+        // Independent SHA-256 of the compact JSON tuples and DiffFile values.
+        let main = "8ec6b156cef324be424c1db3c1cd0e4cab5e66a0221642d8660424b239f4e5a3";
+        let feature = "76f61f3679eda0e07adf3ba3c873a07aff825ede1a40b9ae329cb3f5a3bba865";
+        let legacy = "944caf136cd462f5263adc75f202b93d83be8df664667b96fae484b6f529acec";
+        let old = "2a761f7b1f1552f597f1e64ee4856c072ed936530434940eb4acfa459fcd6c3a";
+        let new = "14d9f4fa30b6defe8a42abd68f3c48b3b0669b73e42505bf05c232199e70dcb8";
+        read("main", patch).change(0).unwrap()().unwrap();
+        assert_eq!(
+            reload(),
+            [Some(true), Some(false), Some(false), Some(false)]
+        );
+        let stale_clear = read("main", patch).change(0).unwrap();
+        read("feature/one", patch).change(0).unwrap()().unwrap();
+        assert_eq!(reload(), [Some(true), Some(true), Some(false), Some(false)]);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!(r#"[["{main}","{old}"],["{feature}","{old}"]]"#)
+        );
+        read("main", later).change(0).unwrap()().unwrap();
+        assert_eq!(
+            stale_clear().unwrap(),
+            VecDeque::from([
+                (feature.to_owned(), old.to_owned()),
+                (main.to_owned(), new.to_owned())
+            ])
+        );
+        assert_eq!(reload(), [Some(false), Some(true), Some(true), Some(false)]);
+        read("feature/one", patch).change(0).unwrap()().unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!(r#"[["{main}","{new}"]]"#)
+        );
+        assert_eq!(
+            reload(),
+            [Some(false), Some(false), Some(true), Some(false)]
+        );
+
+        let old_file = format!(r#"[["{legacy}","{old}"]]"#);
+        fs::write(&path, &old_file).unwrap();
+        assert_eq!(reload(), [Some(false); 4]);
+        assert_eq!(fs::read_to_string(&path).unwrap(), old_file);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn reviewed_files_are_local_to_a_host_worktree_and_exact_patch() {
         let dir = std::env::temp_dir().join(format!(
             "fibo-review-{}",
@@ -118,7 +208,7 @@ mod tests {
         let mut truncated = first.clone();
         truncated.truncated = true;
         let files = [first.clone(), file("-old\n+later\n"), truncated, file("")];
-        let read = |scope| Reviews::from(&path, scope, &files).unwrap();
+        let read = |scope: &str| Reviews::from(&path, &Scope(scope.to_owned()), &files).unwrap();
         let state = |seen: Reviews| [seen.at(0), seen.at(1), seen.at(2), seen.at(3)];
         let host = "machine-1/work";
         let initial = [Some(false), Some(false), None, None];

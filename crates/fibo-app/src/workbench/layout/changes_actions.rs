@@ -166,8 +166,8 @@ impl ChangesPanel {
                 self.actions.key = key;
             }
             Source::Git(Some(diff)) => {
-                let scope = review_id(&("git", machine, &diff.cwd));
-                self.actions.scope = scope.clone();
+                let scope = reviewed::Scope::new(&machine, diff);
+                self.actions.scope = scope.id().to_owned();
                 let generation = self.actions.generation;
                 let files = diff.files.clone();
                 let read = cx.background_spawn(async move { Reviews::load(&scope, &files) });
