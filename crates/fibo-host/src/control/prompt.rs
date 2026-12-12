@@ -48,8 +48,9 @@ pub(super) fn prompt(a: Args) -> io::Result<()> {
     {
         w.content
             .get(&session.id)
+            .filter(|c| !c.asks.iter().any(|q| q.text == text))
             .and_then(|c| c.asks.last())
-            .map(|q| (text.clone(), &q.source))
+            .map(|q| (text.clone(), q))
     } else {
         None
     };
@@ -106,31 +107,39 @@ struct BeforePrompt<'a> {
     session: &'a str,
     prior_turn: Option<&'a str>,
     phase: Phase,
-    steer: Option<(String, &'a fibo_core::content::Source)>,
+    steer: Option<(String, &'a fibo_core::content::Quote)>,
     waiting_episode: u32,
 }
 
 impl BeforePrompt<'_> {
-    fn finished_steer(&self, w: &Workspace) -> bool {
+    fn finished_steer(&self, w: &Workspace, id: &str) -> bool {
         let Some((sent, previous)) = &self.steer else {
             return false;
         };
-        if self.prior_turn.is_none() || w.current_turn(self.session) != self.prior_turn {
+        if self.prior_turn.is_none()
+            || w.current_turn(self.session) != self.prior_turn
+            || !matches!(status(w, id), Some(Status::Review | Status::Background))
+        {
             return false;
         }
-        // The old step may finish before Enter reaches the terminal. Require a
-        // matching user record later in the same log, not merely a newer timestamp.
-        w.content
+        // Idle alone also covers interruptions. An ended review or background
+        // turn must have exactly one new ask after the one we observed.
+        let Some(c) = w
+            .content
             .get(self.session)
-            .filter(|c| c.turn == fibo_core::content::Turn::Completed)
-            .and_then(|c| c.asks.last())
-            .is_some_and(|q| {
-                !previous.path.is_empty()
-                    && q.source.path == previous.path
-                    && q.source.inode == previous.inode
-                    && q.source.offset > previous.offset
-                    && q.text == *sent
-            })
+            .filter(|c| c.ended_turn().is_some())
+        else {
+            return false;
+        };
+        let [.., prior, latest] = c.asks.as_slice() else {
+            return false;
+        };
+        prior == *previous
+            && !prior.source.path.is_empty()
+            && latest.source.path == prior.source.path
+            && latest.source.inode == prior.source.inode
+            && latest.source.offset > prior.source.offset
+            && latest.text == *sent
     }
 
     fn progressed(&self, w: &Workspace, id: &str, now: Phase) -> io::Result<bool> {
@@ -154,7 +163,9 @@ impl BeforePrompt<'_> {
             }
             // The Agent may have been busy when we sent the message. A
             // question that appeared since then still needs attention.
-            Phase::Working => now == Phase::Waiting || now == Phase::Idle && self.finished_steer(w),
+            Phase::Working => {
+                now == Phase::Waiting || now == Phase::Idle && self.finished_steer(w, id)
+            }
             Phase::None => false,
         })
     }
