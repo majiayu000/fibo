@@ -130,6 +130,7 @@
 "等待中的对话已离开这个终端" = "The conversation being waited for has left this terminal"
 "这个终端里没有可识别的 Agent 对话；等 shell 里的命令请用 fibo read 看画面" = "no recognized Agent session in this terminal; use `fibo read` to inspect shell output"
 "等待超时，当前 {phase}" = "timed out waiting; current phase is {phase}"
+"等待超时，当前 {phase}。输入已写入终端，但无法确认 Agent 是否已处理。请先查看对话，不要直接重发。" = "timed out waiting; current phase is {phase}. The input reached the terminal, but it's unclear whether the Agent processed it. Check the conversation before resending."
 "不认识的 Agent：{key}；可选：{known}" = "unknown Agent: {key}; available: {known}"
 "任务是空的" = "task prompt is empty"
 "OpenCode 恢复会话时不能附带消息；请先留空恢复，再在聊天中发送" = "OpenCode cannot accept a message while resuming; resume with an empty message, then send it in chat"

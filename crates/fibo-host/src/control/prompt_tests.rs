@@ -238,3 +238,34 @@ fn prompt_wait_observes_a_new_question_when_the_agent_was_busy() {
     )
     .unwrap();
 }
+
+#[test]
+fn prompt_wait_warns_before_resending_only_after_a_busy_same_turn_goes_idle() {
+    let timeout = |before, after| {
+        let error =
+            prompt_with_snapshots(vec![before, after], &["send", "--wait", "--timeout", "0"])
+                .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        error.to_string()
+    };
+    let busy = state(Turn::Running, "same", 1);
+    let idle = state(Turn::Completed, "same", 2);
+    assert_eq!(
+        timeout(busy.clone(), idle.clone()),
+        t!("等待超时，当前 {phase}。输入已写入终端，但无法确认 Agent 是否已处理。请先查看对话，不要直接重发。", phase = "idle")
+    );
+    let generic = t!("等待超时，当前 {phase}", phase = "idle");
+    assert_eq!(timeout(idle.clone(), idle), generic);
+    assert_eq!(
+        timeout(busy.clone(), state(Turn::Completed, "", 2)),
+        generic
+    );
+    assert_eq!(
+        timeout(state(Turn::Running, "", 1), state(Turn::Completed, "", 2)),
+        generic
+    );
+    assert_eq!(
+        timeout(busy.clone(), busy),
+        t!("等待超时，当前 {phase}", phase = "working")
+    );
+}
