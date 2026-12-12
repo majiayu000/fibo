@@ -4,7 +4,7 @@
 //! go with them (`Adapter::background_registry`); this looks at its file names and the jobs'
 //! pids every few seconds and asks the CLI (`Adapter::background_jobs`) only when they
 //! changed, so nothing runs while nothing changes.
-use super::{lock, Shared};
+use super::{lock, HostWorker, Shared, WorkerHealth};
 use fibo_core::model::{Agent, BackgroundJob};
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc, thread, time::Duration};
 
@@ -21,6 +21,7 @@ pub(super) fn start(shared: &Shared, roots: &[(Agent, PathBuf)]) {
         return;
     }
     let weak = Arc::downgrade(shared);
+    let mut health = WorkerHealth::new(shared, HostWorker::BackgroundJobs);
     thread::spawn(move || {
         let mut seen: Option<BTreeSet<(usize, String)>> = None;
         let mut pids: Vec<u32> = vec![];
@@ -31,15 +32,13 @@ pub(super) fn start(shared: &Shared, roots: &[(Agent, PathBuf)]) {
                 let Some(shared) = weak.upgrade() else {
                     return;
                 };
-                match ask(&registries) {
-                    Ok((jobs, live)) => {
-                        pids = live;
-                        if let Err(e) = publish(&shared, jobs) {
-                            eprintln!("background jobs: {e}");
-                        }
-                    }
-                    // Waits for the next change rather than asking again every few seconds.
-                    Err(e) => eprintln!("background jobs: {e}"),
+                let result = ask(&registries).and_then(|(jobs, live)| {
+                    pids = live;
+                    publish(&shared, jobs)
+                });
+                // Waits for the next change rather than asking again every few seconds.
+                if let Err(e) = health.observe(result) {
+                    eprintln!("background jobs: {e}");
                 }
                 seen = Some(listing);
             } else if weak.strong_count() == 0 {

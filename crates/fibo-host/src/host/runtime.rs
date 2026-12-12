@@ -6,9 +6,10 @@ pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
     let (tx, rx) = sync_channel(1);
     lock(shared)?.deadlines = Some(tx);
     let weak = Arc::downgrade(shared);
+    let mut writes = WorkerHealth::new(shared, HostWorker::ExitWrites);
     thread::spawn(move || {
         let mut child_dialogs_at = 0;
-        let mut run = || -> io::Result<()> {
+        let mut run = |writes: &mut WorkerHealth| -> io::Result<()> {
             loop {
                 let Some(shared) = weak.upgrade() else {
                     return Ok(());
@@ -37,6 +38,9 @@ pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
                     exit_writes.and(agent_exits)?;
                     (outcome, check.into_iter().chain(outcome).min())
                 };
+                // A successful pass has drained both retry queues. Don't wait
+                // for another event (there might never be one) to tell windows.
+                writes.recovered();
                 drop(shared);
                 let (outcome, deadline) = deadline;
                 let result = match deadline {
@@ -72,7 +76,8 @@ pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
         let mut retry = SUBSCRIPTION_RETRY_MIN;
         loop {
             let started = Instant::now();
-            let Err(e) = run() else { return };
+            let Err(e) = run(&mut writes) else { return };
+            writes.failed();
             if started.elapsed() > SUBSCRIPTION_RETRY_MAX {
                 retry = SUBSCRIPTION_RETRY_MIN;
             }
@@ -551,12 +556,14 @@ fn spawn_accept_loop(
     connections: Arc<std::sync::atomic::AtomicU64>,
     role: SocketRole,
 ) {
+    let mut listener_health = WorkerHealth::new(&host, HostWorker::HookListener);
     if let Err(e) = thread::Builder::new()
         .name("fibo-hook-accept".into())
         .spawn(move || {
             let _ = accept_loop(listener, host, connections, role);
         })
     {
+        listener_health.stopped();
         eprintln!("start hook socket listener: {e}");
     }
 }
@@ -567,11 +574,17 @@ fn accept_loop(
     connections: Arc<std::sync::atomic::AtomicU64>,
     role: SocketRole,
 ) -> io::Result<()> {
+    let (listening, dispatch) = match role {
+        SocketRole::Admin => (HostWorker::ClientListener, HostWorker::ClientDispatch),
+        SocketRole::Hook => (HostWorker::HookListener, HostWorker::HookDispatch),
+    };
+    let mut listening = WorkerHealth::new(&host, listening);
+    let mut dispatch = WorkerHealth::new(&host, dispatch);
     loop {
         let index = connections.fetch_add(1, Ordering::Relaxed) + 1;
         let stream = retry_runtime(
             "accept client",
-            || listener.accept(),
+            || listening.observe(listener.accept()),
             Duration::from_millis(100),
         );
         let host = Arc::clone(&host);
@@ -588,7 +601,7 @@ fn accept_loop(
             }
         });
         // No thread for this client drops only its connection, not the host.
-        if let Err(e) = served {
+        if let Err(e) = dispatch.observe(served) {
             eprintln!("serve client: {e}");
         }
     }

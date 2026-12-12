@@ -62,6 +62,7 @@ impl Host {
 }
 
 pub(super) fn start_archiving(shared: &Shared) {
+    let mut archive = WorkerHealth::new(shared, HostWorker::Archive);
     let weak = Arc::downgrade(shared);
     thread::spawn(move || loop {
         thread::sleep(EVERY);
@@ -69,7 +70,7 @@ pub(super) fn start_archiving(shared: &Shared) {
             return;
         };
         let result = lock(&shared).and_then(|mut host| host.archive_idle());
-        if let Err(e) = result {
+        if let Err(e) = archive.observe(result) {
             eprintln!("archiving idle conversations: {e}");
         }
     });

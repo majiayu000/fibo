@@ -3,11 +3,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 mod frame;
+mod host_worker;
 mod input;
 mod large_reply;
 mod plugins;
 mod request;
 pub use frame::*;
+pub use host_worker::HostWorker;
 pub use input::{
     AgentControl, ApprovalAnswer, ControlTarget, PictureInput, TrustPrompt, TurnInput, UpdatePrompt,
 };
@@ -558,6 +560,9 @@ pub struct RecognitionStatus {
     /// a later successful write does not prove the interrupted operation finished.
     #[serde(default)]
     pub host_state_interrupted: bool,
+    /// Repeated worker failures, independent of the log subscription and transport.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub failed_workers: std::collections::BTreeSet<HostWorker>,
     /// Why saving the workspace failed. Cleared after the next successful commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_write_error: Option<String>,
@@ -597,6 +602,7 @@ impl Default for RecognitionStatus {
             terminal_modes: Default::default(),
             workspace_revision: 0,
             host_state_interrupted: false,
+            failed_workers: Default::default(),
             workspace_write_error: None,
             brief: false,
             brief_all: false,
