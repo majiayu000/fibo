@@ -10,11 +10,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.nav.tab = Some(id.to_owned());
-        if self.overview_active() {
-            self.leave_for_one();
-            self.leave_overview(cx);
-        }
-        self.sync_panes(cx);
+        self.go(Navigate::ChooseTab, cx);
         if let Some(p) = self
             .nav
             .focused
@@ -23,7 +19,6 @@ impl Workbench {
         {
             window.focus(&p.focus_handle(cx), cx);
         }
-        cx.notify();
     }
     /// The workbench's keymap actions (crate::keymap); true when one ran. The focused
     /// terminal runs its own (查找、清屏、字号) before this sees them.

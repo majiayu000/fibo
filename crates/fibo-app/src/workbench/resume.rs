@@ -51,9 +51,8 @@ impl Workbench {
     ) {
         // From outside 逐个清理 / 逐个验收 (a sidebar row, ⌘J, ⌘P), the queue's page would
         // cover the session and a resume would start behind it: leave it as 继续 does (#614).
-        self.leave_for_one();
+        self.go(Navigate::Session, cx);
         self.search.hide();
-        self.nav.task_detail = None;
         self.overview.here = None;
         self.nav.zoomed = None;
         let live = live_terminal(&self.workspace, session);
@@ -106,7 +105,8 @@ impl Workbench {
             };
             self.nav.space = tab.space.clone();
             self.nav.tab = Some(tab.id.clone());
-            self.nav.overview = false;
+            // The tab is only present once the host acknowledges CreateTab.
+            self.go(Navigate::CreateTab, cx);
             self.edit(Edit::CreateTab { tab }, cx);
         }
         if continuing

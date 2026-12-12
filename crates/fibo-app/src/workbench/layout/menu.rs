@@ -251,8 +251,7 @@ impl Workbench {
                 entry("task-detail", t!("待办详情"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.layout.menu = None;
-                        this.nav.task_detail = Some(tid.clone());
-                        cx.notify();
+                        this.go(Navigate::Task(tid.clone()), cx);
                     }))
                     .into_any_element(),
             );

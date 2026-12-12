@@ -103,7 +103,7 @@ impl Workbench {
                         error: this.error.clone(),
                     });
                 }
-                this.form_settled(id, confirmed);
+                this.form_settled(id, confirmed, cx);
                 if let Some(view) = &this.settings {
                     view.update(cx, |v, cx| {
                         v.values = this.workspace.settings.clone();
@@ -218,7 +218,7 @@ impl Workbench {
     }
     /// The open form's save got its receipt: it closes once confirmed and stays, with
     /// what was typed, when refused or unknown.
-    fn form_settled(&mut self, id: Option<RequestId>, confirmed: bool) {
+    fn form_settled(&mut self, id: Option<RequestId>, confirmed: bool, cx: &mut Context<Self>) {
         let Some(form) = &mut self.tasks.form else {
             return;
         };
@@ -227,13 +227,12 @@ impl Workbench {
         }
         form.sending = None;
         if confirmed {
-            self.close_form();
+            self.close_form(cx);
         }
     }
-    pub(super) fn close_form(&mut self) {
-        if self.tasks.form.take().is_some() && !self.overview.cleanup.is_empty() {
-            self.nav.overview = true;
-            self.nav.pending_focus = true;
+    pub(super) fn close_form(&mut self, cx: &mut Context<Self>) {
+        if self.tasks.form.is_some() {
+            self.go(Navigate::CloseForm, cx);
         }
     }
     /// The last request's error; when its outcome is unknown, a button sends it again

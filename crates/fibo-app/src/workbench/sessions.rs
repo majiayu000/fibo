@@ -40,11 +40,7 @@ impl Workbench {
         self.nav.space = tab.space.clone();
         self.nav.tab = Some(tab.id.clone());
         self.leave_host(cx);
-        // The queue's page covers the panes and comes back each frame: showing one leaves
-        // the queue, as its 继续 does (#614).
-        self.leave_for_one();
-        self.nav.overview = false;
-        self.sync_panes(cx);
+        self.go(Navigate::Terminal, cx);
         if let Some(pane) = self.layout.panes.get(terminal_id) {
             window.focus(&pane.focus_handle(cx), cx);
         }
@@ -193,9 +189,7 @@ impl Workbench {
             self.open_session(s, window, cx);
         } else {
             // The board's 你在这里 card, which the queue's page would cover (#614).
-            self.leave_for_one();
-            self.nav.overview = true;
-            self.sync_panes(cx);
+            self.go(Navigate::HereCard, cx);
             self.overview.here = Some(s.id.clone());
             cx.notify();
         }
@@ -276,8 +270,7 @@ impl Workbench {
         menu
     }
     pub fn navigate_to(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.overview.cleanup.clear();
-        self.tasks.form = None;
+        self.go(Navigate::Notification, cx);
         self.search.hide();
         if let Some(session) = self
             .workspace
@@ -292,7 +285,7 @@ impl Workbench {
             self.enter_card(&session, window, cx);
             self.note_landed();
             // Report actual selected layout and focused pane, not a queued route intent.
-            if !self.nav.overview
+            if !self.nav.overview()
                 && let Some(terminal) = live_terminal(&self.workspace, &session)
                 && self.nav.focused.as_deref() == Some(terminal.id.as_str())
                 && let Some(tab) = self.workspace.terminal_tab(&terminal.id)

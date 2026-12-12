@@ -382,7 +382,7 @@ impl Workbench {
     /// Over the panes while you look at a space put aside: what you read here is not counted
     /// and will not call you, and the way back is right here.
     pub(in crate::workbench) fn quiet_space_strip(&self, cx: &Context<Self>) -> Option<gpui::Div> {
-        if self.nav.overview || !self.workspace.space_quiet(&self.nav.space) {
+        if self.nav.overview() || !self.workspace.space_quiet(&self.nav.space) {
             return None;
         }
         let id = self.nav.space.clone();
@@ -514,7 +514,7 @@ impl Workbench {
         (self.nav.space.clone(), self.quiet_space_strip_shown())
     }
     fn quiet_space_strip_shown(&self) -> bool {
-        !self.nav.overview && self.workspace.space_quiet(&self.nav.space)
+        !self.nav.overview() && self.workspace.space_quiet(&self.nav.space)
     }
     /// What ⌘P lists for spaces on `query`, and picks the first as a click would.
     pub fn visual_space_hit(&mut self, query: &str, cx: &mut Context<Self>) -> Option<String> {

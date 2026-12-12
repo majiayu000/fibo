@@ -481,7 +481,7 @@ impl Workbench {
         self.redraw(cx);
         self.begin_turning_frame();
         // Drop board motion marks once the board is no longer the active view.
-        let showing_board = self.nav.overview
+        let showing_board = self.nav.overview()
             && self.tasks.form.is_none()
             && self.overview.cleanup.is_empty()
             && self.nav.task_detail.is_none()

@@ -98,7 +98,7 @@ impl Workbench {
         } else {
             Region::Main
         };
-        let board = self.nav.overview
+        let board = self.nav.overview()
             && !self.overview.closed_only
             && !self.overview.show_closed
             && !self.overview.show_hidden

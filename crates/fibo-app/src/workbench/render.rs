@@ -37,14 +37,10 @@ impl Render for Workbench {
         self.settle_board_transients(cx);
         // The overview and 逐个清理 take the main area beside the sidebar; the top bar,
         // sidebar and tab strip stay, so leaving is a click in the same place or Esc.
-        let page = if self.tasks.form.is_some() {
-            None
-        } else if !self.overview.cleanup.is_empty() {
-            Some(self.cleanup_view(cx))
-        } else if self.nav.overview {
-            Some(self.overview_view(window, cx))
-        } else {
-            None
+        let page = match self.current_page().visible_overview() {
+            Some(nav::Surface::Queue) => Some(self.cleanup_view(cx)),
+            Some(nav::Surface::Board) => Some(self.overview_view(window, cx)),
+            Some(nav::Surface::Tab) | None => None,
         };
         let empty_workspace = page.is_none()
             && self.tasks.form.is_none()
@@ -295,7 +291,7 @@ impl Render for Workbench {
             main = main.relative().child(self.peek_view(peek, cx));
         }
         // The board draws its own toasts; elsewhere they sit over the main area.
-        if !self.nav.overview {
+        if !self.nav.overview() {
             main = main.relative().children(self.toast_view(cx));
         }
         // Beside 会话优先's column the status bar belongs to the main column, so the

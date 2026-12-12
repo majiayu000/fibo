@@ -560,7 +560,7 @@ impl Workbench {
         Some(title)
     }
     pub fn visual_leave_board(&mut self, cx: &mut Context<Self>) {
-        self.nav.overview = false;
+        self.go(Navigate::Fixture(false), cx);
         self.sync_panes(cx);
         cx.notify();
     }

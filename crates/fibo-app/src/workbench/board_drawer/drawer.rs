@@ -182,8 +182,7 @@ impl Workbench {
                             .child(t!("待办 · {title} ›", title = task.title))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.overview.drawer = None;
-                                this.nav.task_detail = Some(id.clone());
-                                cx.notify();
+                                this.go(Navigate::Task(id.clone()), cx);
                             }))
                     }),
             )

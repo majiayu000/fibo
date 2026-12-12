@@ -66,7 +66,7 @@ impl Workbench {
     /// Shows `tab`, as a click on it does.
     pub fn visual_show_tab(&mut self, tab: &str, cx: &mut Context<Self>) {
         self.nav.tab = Some(tab.to_owned());
-        self.nav.overview = false;
+        self.go(Navigate::Fixture(false), cx);
         self.nav.pending_focus = true;
         self.sync_panes(cx);
         cx.notify();

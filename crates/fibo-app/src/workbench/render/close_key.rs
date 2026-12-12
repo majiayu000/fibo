@@ -80,7 +80,7 @@ impl Workbench {
             CloseTarget::Menu => self.dismiss_top_layer(cx),
             CloseTarget::Peek => self.dismiss_peek(cx),
             CloseTarget::Form => {
-                self.close_form();
+                self.close_form(cx);
                 self.nav.pending_focus = true;
             }
             CloseTarget::ReviewChanges => self.close_review_changes(cx),

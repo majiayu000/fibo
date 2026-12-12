@@ -216,10 +216,7 @@ impl Workbench {
         // Draw the form in the workbench that opened it, including from the window's sidebar.
         self.leave_host(cx);
         // A form owns the keyboard while the queue remains underneath it.
-        if self.overview.cleanup.is_empty() {
-            self.nav.overview = false;
-        }
-        self.sync_panes(cx);
+        self.go(Navigate::OpenForm, cx);
         let fields = match kind {
             FormKind::Defer | FormKind::TaskDefer => vec![
                 cx.new(|cx| Field::new(t!("为什么稍后再看（必填）"), "", cx)),
@@ -546,14 +543,14 @@ impl Workbench {
                     )
                     .child(
                         button("cancel", t!("取消")).on_click(cx.listener(|this, _, _, cx| {
-                            this.close_form();
+                            this.close_form(cx);
                             cx.notify();
                         })),
                     ),
             )
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, _, cx| {
                 if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
-                    this.close_form();
+                    this.close_form(cx);
                     cx.stop_propagation();
                     cx.notify();
                 }

@@ -32,7 +32,7 @@ pub struct Workbench {
     unsure: Option<Request>,
     /// A session a notification asked for before it was loaded, and the page the user was
     /// on then: opened once it loads, unless the user has moved on.
-    pending_route: Option<(String, nav::Page)>,
+    pending_route: Option<(String, nav::SavedPage)>,
     /// The older host is being stopped; the app quits and reopens once it is gone.
     restarting: bool,
     /// 「重新连接」 is checking for the host and starting one if it is gone.
@@ -274,7 +274,7 @@ pub use layout::ChangesProbe;
 use layout::LayoutState;
 pub(crate) use menu_bar::install as install_menu_bar;
 mod nav;
-use nav::Nav;
+use nav::{Nav, Navigate};
 mod overview;
 mod pace;
 mod pane_menu;
@@ -439,11 +439,8 @@ impl Workbench {
                 if let Some(left) = this.away.take() {
                     if show_on_return(left, now(), this.workspace.settings.away_minutes) {
                         this.overview.since = left;
-                        this.overview.cleanup.clear();
                         this.overview.welcome = true;
-                        this.nav.overview = true;
-                        this.nav.pending_focus = true;
-                        this.sync_panes(cx);
+                        this.go(Navigate::Welcome, cx);
                     }
                     cx.notify();
                 }
@@ -493,16 +490,7 @@ impl Workbench {
             pending_route: None,
             restarting: false,
             reconnecting: false,
-            nav: Nav {
-                space,
-                tab,
-                overview,
-                task_detail: None,
-                focused: None,
-                pending_focus: true,
-                zoomed: None,
-                trail: Default::default(),
-            },
+            nav: Nav::new(space, tab, overview),
             overview: OverviewState {
                 filter_space: None,
                 changed_only: false,
@@ -615,7 +603,7 @@ impl Workbench {
         // A fresh install is greeted where the empty tab is, instead of with a bare shell.
         if this.first_run.on {
             this.start_first_run(cx);
-        } else if this.workspace.terminals.is_empty() && !this.nav.overview {
+        } else if this.workspace.terminals.is_empty() && !this.nav.overview() {
             this.launch(false, None, cx);
         }
         this

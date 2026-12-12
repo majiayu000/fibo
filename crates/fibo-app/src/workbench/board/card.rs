@@ -92,8 +92,7 @@ impl Workbench {
             .on_hover(cx.listener(move |this, on: &bool, _, cx| this.hover_task(&hover, *on, cx)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.overview.drawer = None;
-                this.nav.task_detail = Some(open.clone());
-                cx.notify();
+                this.go(Navigate::Task(open.clone()), cx);
             }))
             .on_drag(
                 super::board_drawer::DraggedCard::todo(self, task),

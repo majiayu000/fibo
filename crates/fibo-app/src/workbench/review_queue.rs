@@ -164,7 +164,7 @@ impl Workbench {
             .collect();
         format!(
             "overview={} queue={} index={} review={} rest={} current={:?} here={:?} blocked={:?} defer_form={} review_changes={} button={} sessions={sessions:?}",
-            self.nav.overview,
+            self.nav.overview(),
             self.overview.cleanup.len(),
             self.overview.cleanup_index,
             self.overview.cleanup_review,

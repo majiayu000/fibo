@@ -3,7 +3,7 @@ use super::*;
 
 impl Workbench {
     pub fn visual_open_task(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.nav.overview = false;
+        self.go(Navigate::Fixture(false), cx);
         self.nav.task_detail = Some(id.into());
         cx.notify();
     }
@@ -20,7 +20,7 @@ impl Workbench {
         self.tasks.form.as_ref().expect("form shown").fields[0].clone()
     }
     pub fn visual_close_form(&mut self, cx: &mut Context<Self>) {
-        self.tasks.form = None;
+        self.close_form(cx);
         cx.notify();
     }
 }

@@ -266,8 +266,7 @@ impl Workbench {
                                 .into()
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.nav.task_detail = Some(tid.clone());
-                            cx.notify();
+                            this.go(Navigate::Task(tid.clone()), cx);
                         })),
                 );
         }

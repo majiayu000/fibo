@@ -1,6 +1,14 @@
 # 窗口导航收成一个入口：当前是哪一页只有一个答案
 
-状态：方案，待用户拍板，未改代码。对应 [#615](https://github.com/majiayu000/fibo/issues/615)；它是 [#614](https://github.com/majiayu000/fibo/issues/614)（逐个验收页吞掉点击和 ⌘J）的根因（11-26 窗口层审查，汇总在 #621）。
+## 当前实现
+
+[只允许一个入口改页（#615）](https://github.com/majiayu000/fibo/issues/615)涵盖正式窗口和可视化夹具。`Nav` 将 `overview` 设为私有，初始化后只有 `Workbench::go` 写入。`workbench/nav/transition.rs` 根据已有的队列、表单、待办和鸟瞰状态即时算出当前页。表单在最上面，下面的队列还保留着验收位置。渲染不会把已离开的队列拉回来。
+
+点击会话、按 ⌘J、选标签、从搜索进入待办时，正在验收的项目及其后续项目保留给「接着验收」。明确退出鸟瞰则结束当前队列。普通启动回执到达时保留其间打开的待办。标签菜单、设置和偷看仍是覆盖层。另一台电脑使用自己的工作台，回到刚才和延迟通知仍比较原有位置快照。
+
+纯函数测试覆盖页面的显示顺序和每个入口的队列、待办、表单、焦点及窗格处理。`fibo-core` 的 `only_go_writes_the_overview_flag` 同时检查可视化夹具。原生回归用 `MOORING_REVIEW_QUEUE_EVIDENCE=1` 和 `navigation` 跑 `scripts/todo-demo.py`，另验收焦点跳转、鸟瞰、延迟通知以及模拟远端的两种打开方式。
+
+以下保留 2026-11-28 的原始方案，关联 [逐个验收时打开会话（#614）](https://github.com/majiayu000/fibo/issues/614)。
 
 ## 要支撑的决定
 

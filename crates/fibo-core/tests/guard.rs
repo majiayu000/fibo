@@ -350,3 +350,32 @@ fn no_new_second_owner() {
         changes.join("\n")
     );
 }
+
+/// Include visual fixtures: they exercise the same page selection as the window.
+/// The field is private, so another writer cannot use a Nav alias outside nav/.
+#[test]
+fn only_go_writes_the_overview_flag() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fibo-app/src");
+    let mut paths = Vec::new();
+    files(&src, "", &mut paths);
+    let write = Regex::new(r"\bnav\s*\.\s*overview\s*(?:[|&^]?=)[^=>]").unwrap();
+    let function = Regex::new(r"\bfn\s+(\w+)\s*\(").unwrap();
+    let mut writers = vec![];
+    for path in paths {
+        let text = std::fs::read_to_string(&path).unwrap();
+        for hit in write.find_iter(&text) {
+            let owner = function.captures_iter(&text[..hit.start()]).last().unwrap();
+            writers.push((
+                path.strip_prefix(&src).unwrap().to_owned(),
+                owner[1].to_owned(),
+            ));
+        }
+    }
+    assert_eq!(
+        writers,
+        [(
+            PathBuf::from("workbench/nav/transition.rs"),
+            "go".to_owned()
+        )]
+    );
+}
