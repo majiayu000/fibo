@@ -454,6 +454,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Text(text))
         }
         Request::TurnChanges { session } => turn_changes::read(shared, &session),
+        Request::GitReview { terminal } => revert::git_review::read(shared, terminal),
         Request::Revert(action) => revert::run(shared, action).map(Reply::Revert),
         Request::TurnFile {
             session,

@@ -331,6 +331,10 @@ pub enum Request {
     GitChanges {
         terminal: String,
     },
+    /// The same native worktree view plus evidence for verified restores.
+    GitReview {
+        terminal: String,
+    },
     /// Preview a worktree operation or spend a ticket previously issued by this host.
     /// An older host rejects the request and can still show its read-only diffs.
     Revert(revert::Action),

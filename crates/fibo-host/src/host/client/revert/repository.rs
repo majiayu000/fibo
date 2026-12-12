@@ -126,6 +126,19 @@ impl Repository {
         if index != format!("{mode} {id} 0\t{path}\0").as_bytes() {
             return Err(Status::Staged);
         }
+        // Writing a blob directly is only equivalent to restoring a worktree
+        // file when there is no line-ending or encoding conversion. Never
+        // invoke user-defined clean/smudge filters to guess the mapping.
+        let autocrlf = command(&self.root)
+            .args(["config", "--bool", "--get", "core.autocrlf"])
+            .output()
+            .map_err(|error| Status::Failed(error.to_string()))?;
+        if !matches!(
+            (autocrlf.status.code(), autocrlf.stdout.as_slice()),
+            (Some(1), b"") | (Some(0), b"false\n")
+        ) {
+            return Err(Status::Unsupported);
+        }
         let attrs = self.query(&[
             "check-attr",
             "-z",
@@ -133,12 +146,14 @@ impl Repository {
             "working-tree-encoding",
             "ident",
             "eol",
+            "text",
+            "crlf",
             "--",
             path,
         ])?;
         let fields: Vec<_> = attrs.split(|b| *b == 0).collect();
         let (groups, tail) = fields.as_chunks::<3>();
-        if groups.len() != 4
+        if groups.len() != 6
             || tail != [b""]
             || groups.iter().any(|field| {
                 field[0] != path.as_bytes() || !matches!(field[2], b"unspecified" | b"unset")

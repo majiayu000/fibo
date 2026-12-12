@@ -89,3 +89,92 @@ fn backup_verification_rejects_wrong_bytes_and_wider_permissions() {
     disk::set_permissions(&path, disk::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(check(), refused);
 }
+
+#[test]
+fn a_display_equivalent_newline_rewrite_invalidates_the_original_git_view() {
+    let r = Repo::new();
+    let index = r.index();
+    let displayed = || {
+        let reply = dispatch(
+            &r.shared,
+            Request::GitChanges {
+                terminal: "term".into(),
+            },
+        )
+        .unwrap();
+        serde_json::to_value(reply).unwrap()
+    };
+    let expected = json!({"GitChanges":{"cwd":r.root,"branch":"fixture","files":[{
+        "path":"new","status":"?","added":1,"removed":0,"patch":"@@ -0,0 +1,1 @@\n+new\n","truncated":false}],
+        "added":1,"removed":0,"truncated":false,"checks":[]}});
+    r.write("new", "new\r\n");
+    let old = r.target("new");
+    assert_eq!(displayed(), expected);
+    let original = r.state("new").image.unwrap();
+    for text in ["new\n", "new"] {
+        r.write("new", text);
+        disk::File::open(r.root.join("new"))
+            .unwrap()
+            .set_times(disk::FileTimes::new().set_modified(original.modified))
+            .unwrap();
+        let actual = r.state("new");
+        let mut wanted = original.clone();
+        wanted.contents.bytes = text.as_bytes().to_vec();
+        assert_eq!(actual.image.as_ref(), Some(&wanted));
+        assert_eq!(displayed(), expected);
+        assert_eq!(
+            r.preview(old.clone()).unwrap_err().to_string(),
+            t!("会话、目录或文件已变化，请重新打开改动面板")
+        );
+        assert_eq!((r.state("new"), r.index()), (actual, index.clone()));
+    }
+}
+
+#[test]
+fn a_literal_crlf_file_round_trips_and_converted_worktrees_refuse_writes() {
+    let r = Repo::new();
+    let before = "old\r\nunchanged\r\n";
+    let after = "agent\r\nunchanged\r\n";
+    r.write("a", before);
+    r.git(&["add", "a"]);
+    r.git(&["commit", "-qm", "literal CRLF"]);
+    let index = r.index();
+    r.write("a", after);
+    let turn = r.codex(json!({"a":update()}));
+    let id = ticket(r.preview(turn).unwrap(), &[("a", Status::Restore)]);
+    let undo = ticket(r.apply(&id, false).unwrap(), &[("a", Status::Restored)]);
+    r.verify(&[("a", before), ("b", BEFORE), ("c", BEFORE)], "", &index);
+    assert_eq!(
+        r.apply(&undo, true).unwrap(),
+        done(&[("a", Status::Undone)])
+    );
+    r.verify(
+        &[("a", after), ("b", BEFORE), ("c", BEFORE)],
+        " M a\0",
+        &index,
+    );
+    r.write("b", after);
+    let manual = r.state("b");
+    let id = ticket(r.preview(r.target("b")).unwrap(), &[("b", Status::Restore)]);
+    r.git(&["config", "core.autocrlf", "true"]);
+    assert_eq!(
+        r.apply(&id, false).unwrap(),
+        done(&[("b", Status::Unsupported)])
+    );
+    for setting in ["true", "input"] {
+        r.git(&["config", "core.autocrlf", setting]);
+        assert_eq!(
+            r.preview(r.target("b")).unwrap(),
+            done(&[("b", Status::Unsupported)])
+        );
+    }
+    r.git(&["config", "core.autocrlf", "false"]);
+    for attr in ["text", "text=auto", "eol=crlf", "crlf"] {
+        r.write(".gitattributes", &format!("b {attr}\n"));
+        assert_eq!(
+            r.preview(r.target("b")).unwrap(),
+            done(&[("b", Status::Unsupported)])
+        );
+    }
+    assert_eq!((r.state("b"), r.index()), (manual, index));
+}

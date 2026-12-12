@@ -47,6 +47,7 @@ impl Repo {
             trash,
         };
         repo.git(&["init", "-q", "-b", "fixture"]);
+        repo.git(&["config", "core.autocrlf", "false"]);
         for path in ["a", "b", "c"] {
             repo.write(path, BEFORE);
         }
@@ -119,21 +120,25 @@ impl Repo {
     }
 
     fn target(&self, path: &str) -> Target {
-        let Reply::GitChanges(Some(diff)) = dispatch(
+        let Reply::GitReview { diff, proofs } = dispatch(
             &self.shared,
-            Request::GitChanges {
+            Request::GitReview {
                 terminal: "term".into(),
             },
         )
         .unwrap() else {
             panic!("wrong reply")
         };
-        let file = diff.files.iter().find(|file| file.path == path).unwrap();
+        let index = diff
+            .files
+            .iter()
+            .position(|file| file.path == path)
+            .unwrap();
         Target::Git {
             terminal: "term".into(),
             root: diff.cwd,
             path: path.into(),
-            review: review_id(&(&diff.branch, file)),
+            review: proofs[index].clone().unwrap(),
         }
     }
 

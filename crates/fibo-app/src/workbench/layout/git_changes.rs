@@ -47,7 +47,7 @@ impl Workbench {
         };
         let below = pane.read(cx).cursor_depth().is_some_and(|d| d < COVERS);
         let workbench = cx.entity().downgrade();
-        let asked = self.store.send(Request::GitChanges {
+        let asked = self.store.send(Request::GitReview {
             terminal: terminal.to_owned(),
         });
         let view = cx.new(|cx| {

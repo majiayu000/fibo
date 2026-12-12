@@ -128,7 +128,7 @@ impl ChangesPanel {
             Source::Turn(session) => Request::TurnChanges {
                 session: session.clone(),
             },
-            Source::Git(_) => Request::GitChanges {
+            Source::Git(_) => Request::GitReview {
                 terminal: self.terminal.clone(),
             },
         };
@@ -174,6 +174,7 @@ impl ChangesPanel {
     }
 
     pub(super) fn loaded(&mut self, reply: std::io::Result<Reply>, cx: &mut Context<Self>) {
+        let reply = self.actions.take_git_proofs(reply);
         let changes = match (&mut self.source, reply) {
             (Source::Turn(_), Ok(Reply::TurnChanges(changes))) => changes,
             (Source::Git(snapshot), Ok(Reply::GitChanges(Some(diff)))) => {

@@ -18,6 +18,7 @@ pub(super) struct Actions {
     scope: String,
     key: Option<String>,
     reviews: Reviews,
+    proofs: Option<Vec<Option<String>>>,
     saving: bool,
     note: Option<String>,
     undo: Option<String>,
@@ -32,6 +33,21 @@ enum Dialog {
 }
 
 impl Actions {
+    pub fn take_git_proofs(&mut self, reply: std::io::Result<Reply>) -> std::io::Result<Reply> {
+        self.proofs = None;
+        match reply {
+            Ok(Reply::GitReview { diff, proofs }) => {
+                self.proofs = (proofs.len() == diff.files.len()).then_some(proofs);
+                Ok(Reply::GitChanges(Some(diff)))
+            }
+            other => other,
+        }
+    }
+
+    fn proof(&self, index: usize) -> Option<&String> {
+        self.proofs.as_ref()?.get(index)?.as_ref()
+    }
+
     pub fn seen(&self, index: usize) -> bool {
         self.reviews.at(index) == Some(true)
     }
@@ -218,6 +234,10 @@ impl ChangesPanel {
             Some(t!("已暂存或重命名，请在终端中处理"))
         } else if file.status == "M" && file.patch.is_empty() {
             Some(t!("没有可还原的文本差异，请在终端中处理"))
+        } else if self.actions.proofs.is_none() {
+            Some(t!("更新后台后才能还原文件"))
+        } else if self.actions.proof(self.selected).is_none() {
+            Some(t!("文件未通过完整核对，请在终端中处理"))
         } else {
             None
         }
@@ -238,7 +258,7 @@ impl ChangesPanel {
                     terminal: self.terminal.clone(),
                     root: diff.cwd.clone(),
                     path: file.path.clone(),
-                    review: review_id(&(&diff.branch, file)),
+                    review: self.actions.proof(self.selected)?.clone(),
                 })
             }
             Source::Turn(session) => {
@@ -349,6 +369,34 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_git_and_turn_replies_are_viewable_but_carry_no_write_proof() {
+        let old = serde_json::json!({"GitChanges":{"cwd":"test","branch":"main","files":[{
+            "path":"a","added":1,"removed":0,"status":"M","patch":"+added","truncated":false
+        }],"added":1,"removed":0,"truncated":false,"checks":[]}});
+        let mut actions = Actions {
+            proofs: Some(vec![Some("previous".into())]),
+            ..Default::default()
+        };
+        let shown = actions
+            .take_git_proofs(Ok(serde_json::from_value(old.clone()).unwrap()))
+            .unwrap();
+        assert_eq!(
+            (serde_json::to_value(shown).unwrap(), actions.proofs),
+            (old, None)
+        );
+        let old = serde_json::json!({"log":4,"files":[]});
+        let changes: fibo_core::turn_diff::TurnChanges =
+            serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(
+            (
+                serde_json::to_value(&changes).unwrap(),
+                changes.record_digest
+            ),
+            (old, None)
+        );
+    }
 
     #[test]
     fn only_a_confirmed_matching_undo_consumes_its_ticket() {

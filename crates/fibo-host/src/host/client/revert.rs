@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 mod backup;
+pub(super) mod git_review;
 mod repository;
 mod transcript;
 use repository::{Blob, Repository};
@@ -270,7 +271,7 @@ impl Plan {
                     return Err(stale());
                 }
                 let change = Change::plan(&plan.repo, path, None);
-                if change.is_ok() {
+                if let Ok(candidate) = &change {
                     let diff = crate::git_changes::read(&plan.repo.root)?.ok_or_else(stale)?;
                     let file = diff
                         .files
@@ -278,7 +279,8 @@ impl Plan {
                         .find(|file| file.path == *path)
                         .ok_or_else(stale)?;
                     if Path::new(&diff.cwd) != plan.repo.root
-                        || review_id(&(&diff.branch, file)) != *review
+                        || git_review::fingerprint(&diff.branch, file, &candidate.expected)
+                            != *review
                         || file.truncated
                         || !matches!(file.status.as_str(), "?" | "M" | "D")
                     {
