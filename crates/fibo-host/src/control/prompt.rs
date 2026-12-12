@@ -157,6 +157,20 @@ fn wait(
             )));
         }
         if since.elapsed() >= timeout {
+            // The host acknowledged the terminal write, not which input the
+            // busy Agent handled. Keep the timeout and avoid a blind resend.
+            if now == Phase::Idle
+                && before_prompt.as_ref().is_some_and(|before| {
+                    before.phase == Phase::Working
+                        && before.prior_turn.is_some()
+                        && before.prior_turn == w.current_turn(before.session)
+                })
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    t!("等待超时，当前 {phase}。输入已写入终端，但无法确认 Agent 是否已处理。请先查看对话，不要直接重发。", phase = now.name()),
+                ));
+            }
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 t!("等待超时，当前 {phase}", phase = now.name()),
