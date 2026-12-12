@@ -51,8 +51,8 @@ impl Reviews {
     ) -> Option<impl FnOnce() -> io::Result<Marks> + Send + 'static> {
         let mark = self.entries.get(index)?.clone()?;
         let path = self.path.clone();
-        let checked = !self.marks.contains(&mark);
-        Some(move || save(&path, mark, checked))
+        let prior = self.marks.iter().find(|(key, _)| *key == mark.0).cloned();
+        Some(move || save(&path, mark, prior))
     }
 
     pub fn saved(&mut self, marks: Marks) {
@@ -68,14 +68,19 @@ fn read(path: &Path) -> io::Result<Marks> {
     }
 }
 
-fn save(path: &Path, mark: Mark, checked: bool) -> io::Result<Marks> {
+fn save(path: &Path, mark: Mark, prior: Option<Mark>) -> io::Result<Marks> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fibo_platform::fs::create_private_dir(parent)?;
     let lock = fibo_platform::fs::lock_file(&path.with_extension("lock"))?;
     lock.lock()?;
     let mut marks = read(path)?;
+    // The path may have acquired a new review in another panel while
+    // this panel still shows the original patch. Never clear that mark.
+    if marks.iter().find(|(key, _)| *key == mark.0) != prior.as_ref() {
+        return Ok(marks);
+    }
     marks.retain(|(key, _)| key != &mark.0);
-    if checked {
+    if prior.as_ref() != Some(&mark) {
         marks.push_back(mark);
         while marks.len() > LIMIT {
             marks.pop_front();
@@ -118,15 +123,29 @@ mod tests {
         let host = "machine-1/work";
         let initial = [Some(false), Some(false), None, None];
         assert_eq!(state(read(host)), initial);
+        // Independently computed SHA-256 digests of the compact JSON
+        // ["machine-1/work","source"] and the two complete DiffFile objects.
+        let key = "216425da04ef846ccf0c5fc42a3e90841eb7cb2ef9d395eedf5d4385c08f2fd3";
+        let old = "e3a5266d6e42fe53ab290476693d50bb3400d3e7d6f196c543a04a5b50624d63";
+        let new = "005394160500e018e8c7e1a205d26ac271edc302819ba651c12c509dfc3a5067";
         let marks = read(host).change(0).unwrap()().unwrap();
+        assert_eq!(marks, VecDeque::from([(key.to_owned(), old.to_owned())]));
         assert_eq!(
-            marks,
-            VecDeque::from([(review_id(&(host, "source")), review_id(&first))])
+            fs::read_to_string(&path).unwrap(),
+            format!(r#"[["{key}","{old}"]]"#)
         );
         assert_eq!(state(read(host)), [Some(true), Some(false), None, None]);
         assert_eq!(state(read("machine-2/work")), initial);
         assert_eq!(state(read("machine-1/other")), initial);
+        let clear_old = read(host).change(0).unwrap();
         read(host).change(1).unwrap()().unwrap();
+        let replacement = format!(r#"[["{key}","{new}"]]"#);
+        assert_eq!(fs::read_to_string(&path).unwrap(), replacement);
+        assert_eq!(
+            clear_old().unwrap(),
+            VecDeque::from([(key.to_owned(), new.to_owned())])
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), replacement);
         assert_eq!(state(read(host)), [Some(false), Some(true), None, None]);
         read(host).change(1).unwrap()().unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"[]");
