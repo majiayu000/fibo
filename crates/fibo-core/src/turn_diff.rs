@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use similar::{Algorithm, DiffOp, capture_diff_slices_deadline, group_diff_ops};
 use std::time::{Duration, Instant};
 
+pub mod restore;
+
 /// Lines of unchanged text kept around a change.
 const CONTEXT: usize = 3;
 /// Lines one file sends to the window; its counts still cover all of it.

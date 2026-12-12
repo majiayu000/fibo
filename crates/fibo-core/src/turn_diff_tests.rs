@@ -250,6 +250,17 @@ fn any_series_of_edits_sums_to_the_file_it_ended_as() {
         let mut sum = Composer::default();
         edits.iter().cloned().for_each(|e| sum.apply(e));
         let listed = sum.summary("f", Vec::new(), true);
+        let original = join(&v0);
+        let expected = if v0 == now {
+            restore::Restore::Unchanged
+        } else {
+            restore::Restore::Replace(&original)
+        };
+        assert_eq!(
+            restore::reverse(Some(&original), &edits, &join(&now)),
+            Some(expected),
+            "round {round}"
+        );
         let f = compose(edits, &now);
         assert_eq!(
             (listed.added, listed.removed),
