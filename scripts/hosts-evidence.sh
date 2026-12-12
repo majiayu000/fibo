@@ -21,7 +21,8 @@ cleanup() {
   pkill -f "serve --runtime $R/rt" 2>/dev/null || true
 }
 trap cleanup EXIT
-rm -rf "$R"; mkdir -p "$R/home/.config/fibo" "$R/bin" "$R/shots" "$R/farhome/code"
+rm -rf "$R"; mkdir -p "$R/home/.config/fibo" "$R/bin" "$R/shots"
+mkdir -p "$R/farhome/code/api" "$R/farhome/code/a-api-old" "$R/farhome/api"
 mkdir -m 700 "$R/far" "$R/rt"
 cat > "$R/bin/ssh" <<SH
 #!/bin/bash

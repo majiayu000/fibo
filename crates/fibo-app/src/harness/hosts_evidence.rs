@@ -535,6 +535,19 @@ pub(super) fn start(
                 }
             }
             assert!(seen.as_ref().is_some_and(|s| s.0.contains(&code)), "far listed {seen:?}");
+            // Enter before the next listing has even started. The previous parent
+            // also contains "api", and a substring sorts before the exact name.
+            typed("~/code/api", cx);
+            far.update(cx, |w, cx| w.visual_choose_remote_folder(false, cx));
+            let exact = farhome.join("code/api").to_string_lossy().into_owned();
+            for _ in 0..40 {
+                wait(100).await;
+                if far.read_with(cx, |w, _| w.visual_space_folder(&picked)).as_ref() == Some(&exact) {
+                    break;
+                }
+            }
+            assert_eq!(far.read_with(cx, |w, _| w.visual_space_folder(&picked)), Some(exact),
+                "Enter did not wait for the exact folder in the typed parent");
             typed("~/code/new-proj", cx);
             wait(800).await;
             let seen = offered(cx);

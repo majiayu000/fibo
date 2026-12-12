@@ -18,10 +18,21 @@ pub(super) struct FolderField {
     _watch: [gpui::Subscription; 2],
     text: String,
     /// The folders in the typed path's folder, by full path, as its host listed them.
-    listed: Vec<String>,
+    listed: Option<Vec<String>>,
     error: Option<String>,
-    /// Which question the next listing must answer: a later one makes it stale.
-    asked: u64,
+    /// Dropping the field or changing its text cancels the old reply, even across spaces.
+    request: Option<gpui::Task<()>>,
+    submit: bool,
+}
+
+impl FolderField {
+    fn matches(&self) -> Vec<&String> {
+        matching(self.listed.as_deref().unwrap_or_default(), &self.text)
+    }
+
+    fn to_make(&self) -> Option<String> {
+        to_make(self.listed.as_deref()?, &self.text)
+    }
 }
 
 /// A path as typed splits into the folder to list and what to look for in it.
@@ -37,9 +48,17 @@ fn leaf(path: &str) -> &str {
 }
 /// The listed folders whose name holds what follows the last `/`.
 fn matching<'a>(listed: &'a [String], text: &str) -> Vec<&'a String> {
-    let want = split(text).1.to_lowercase();
-    (listed.iter())
-        .filter(|p| leaf(p).to_lowercase().contains(&want))
+    let name = split(text).1;
+    let want = name.to_lowercase();
+    listed
+        .iter()
+        .find(|p| leaf(p) == name)
+        .into_iter()
+        .chain(
+            listed
+                .iter()
+                .filter(|p| leaf(p) != name && leaf(p).to_lowercase().contains(&want)),
+        )
         .take(SHOWN)
         .collect()
 }
@@ -84,7 +103,6 @@ impl Workbench {
             };
             if typing.text != text {
                 typing.text = text;
-                typing.error = None;
                 this.list_folders(true, cx);
                 cx.notify();
             }
@@ -95,9 +113,10 @@ impl Workbench {
             field,
             _watch: [events, changes],
             text,
-            listed: Vec::new(),
+            listed: None,
             error: None,
-            asked: 0,
+            request: None,
+            submit: false,
         });
         self.list_folders(false, cx);
         cx.notify();
@@ -107,48 +126,49 @@ impl Workbench {
         let Some(typing) = &mut self.layout.folder_field else {
             return;
         };
-        typing.asked += 1;
-        let asked = typing.asked;
-        let path = split(&typing.text).0.to_owned();
-        let timer = cx.background_executor().clone();
-        let sent = cx.background_spawn(async move {
+        typing.listed = None;
+        typing.error = None;
+        typing.submit = false;
+        let (path, query) = split(&typing.text);
+        let request = Request::ListDirs {
+            path: path.to_owned(),
+            query: query.to_owned(),
+        };
+        typing.request = Some(cx.spawn(async move |this, cx| {
             if settle {
-                timer.timer(SETTLE).await;
+                cx.background_executor().timer(SETTLE).await;
             }
-            rpc(&socket, &Request::ListDirs { path })
-        });
-        cx.spawn(async move |this, cx| {
-            let reply = sent.await;
+            let reply = cx
+                .background_spawn(async move { rpc(&socket, &request) })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 let Some(typing) = &mut this.layout.folder_field else {
                     return;
                 };
-                if typing.asked != asked {
-                    return;
-                }
-                // A folder that is not there lists nothing; only a host that can't list says so.
                 match reply {
-                    Ok(Reply::Dirs(dirs)) => typing.listed = dirs,
-                    Ok(_) => typing.listed.clear(),
-                    Err(e) => {
-                        typing.listed.clear();
-                        let why = refusal(&e.to_string());
-                        if why != e.to_string() {
-                            typing.error = Some(why);
+                    Ok(Reply::Dirs(dirs)) => {
+                        typing.listed = Some(dirs);
+                        if typing.submit {
+                            this.submit_folder_field(cx);
                         }
                     }
+                    Ok(r) => typing.error = Some(format!("unexpected reply: {r:?}")),
+                    Err(e) => typing.error = Some(refusal(&e.to_string())),
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
     /// Enter: the first folder offered.
     fn submit_folder_field(&mut self, cx: &mut Context<Self>) {
         let Some(typing) = &mut self.layout.folder_field else {
             return;
         };
-        match matching(&typing.listed, &typing.text).first() {
+        if typing.listed.is_none() {
+            typing.submit = true;
+            return;
+        }
+        match typing.matches().first() {
             Some(path) => {
                 let path = (*path).clone();
                 self.folder_chosen(&path, cx);
@@ -179,9 +199,12 @@ impl Workbench {
     }
     /// Makes `path` there, then makes it the space's folder.
     fn make_folder(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(typing) = &mut self.layout.folder_field else {
+            return;
+        };
         let socket = self.store.socket().to_owned();
         let made = cx.background_spawn(async move { rpc(&socket, &Request::MakeDir { path }) });
-        cx.spawn(async move |this, cx| {
+        typing.request = Some(cx.spawn(async move |this, cx| {
             let made = made.await;
             let _ = this.update(cx, |this, cx| match made {
                 Ok(Reply::Text(path)) => this.folder_chosen(&path, cx),
@@ -196,8 +219,7 @@ impl Workbench {
                     cx.notify();
                 }
             });
-        })
-        .detach();
+        }));
     }
 
     /// Under 「换目录」 on another computer: the button that starts typing a path there, or
@@ -245,10 +267,7 @@ impl Workbench {
                 .child(typing.field.clone())
                 .into_any_element(),
         ];
-        for (n, path) in matching(&typing.listed, &typing.text)
-            .into_iter()
-            .enumerate()
-        {
+        for (n, path) in typing.matches().into_iter().enumerate() {
             let chosen = path.clone();
             rows.push(
                 row(
@@ -259,7 +278,7 @@ impl Workbench {
                 .into_any_element(),
             );
         }
-        if let Some(path) = to_make(&typing.listed, &typing.text) {
+        if let Some(path) = typing.to_make() {
             rows.push(
                 row(
                     "empty-tab-dir-make".into(),
@@ -306,8 +325,8 @@ impl Workbench {
     /// What the field offers: the folders found, the one it would make, and what it says.
     pub fn visual_remote_folder(&self) -> Option<(Vec<String>, Option<String>, Option<String>)> {
         let t = self.layout.folder_field.as_ref()?;
-        let found = matching(&t.listed, &t.text).into_iter().cloned().collect();
-        Some((found, to_make(&t.listed, &t.text), t.error.clone()))
+        let found = t.matches().into_iter().cloned().collect();
+        Some((found, t.to_make(), t.error.clone()))
     }
     /// The folder space `id` has.
     pub fn visual_space_folder(&self, id: &str) -> Option<String> {
@@ -315,7 +334,11 @@ impl Workbench {
     }
     /// Enter, or a press on 「新建文件夹」.
     pub fn visual_choose_remote_folder(&mut self, make: bool, cx: &mut Context<Self>) {
-        let made = (self.layout.folder_field.as_ref()).and_then(|t| to_make(&t.listed, &t.text));
+        let made = self
+            .layout
+            .folder_field
+            .as_ref()
+            .and_then(FolderField::to_make);
         match made.filter(|_| make) {
             Some(path) => self.make_folder(path, cx),
             None => self.submit_folder_field(cx),
@@ -326,6 +349,16 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_complete_folder_name_wins_before_the_rows_are_cut() {
+        let mut listed: Vec<_> = (0..SHOWN).map(|n| format!("/h/{n}-api-old")).collect();
+        listed.push("/h/api".to_owned());
+        let found = matching(&listed, "~/api");
+        assert_eq!(found[0], "/h/api");
+        assert_eq!(found.len(), SHOWN);
+        assert_eq!(found[1], "/h/0-api-old");
+    }
 
     #[test]
     fn what_is_typed_lists_its_folder_and_offers_to_make_a_new_one_there() {
