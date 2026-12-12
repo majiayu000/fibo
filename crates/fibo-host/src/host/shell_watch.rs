@@ -258,6 +258,7 @@ fn look_for_commands(
     shared: &Shared,
     looking: &[found_shells::Looking],
     claimed: &mut HashMap<(String, u32), bool>,
+    health: &mut WorkerHealth,
 ) {
     if looking.is_empty() {
         claimed.clear();
@@ -309,7 +310,7 @@ fn look_for_commands(
         found.push((&target.session, mine));
     }
     // Share the socket scan, while each session sees only the roots its own log claimed.
-    let seen = match shells::look_at(&pids) {
+    let seen = match health.observe(shells::look_at(&pids)) {
         Ok(seen) => seen,
         Err(e) => {
             eprintln!("background shells: {e}");
@@ -347,6 +348,8 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
     let weak = Arc::downgrade(shared);
     let mut screens_read = false;
     let mut claimed = HashMap::new();
+    let mut commands = WorkerHealth::new(shared, HostWorker::CommandLookup);
+    let mut shell_scan = WorkerHealth::new(shared, HostWorker::ShellScan);
     thread::spawn(move || loop {
         let Some(shared) = weak.upgrade() else {
             return;
@@ -388,7 +391,7 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
         else {
             return;
         };
-        look_for_commands(&shared, &looking, &mut claimed);
+        look_for_commands(&shared, &looking, &mut claimed, &mut commands);
         drop(shared);
         if targets.is_empty() && looking.is_empty() {
             // Not forever: an agent recognized after a restart announces itself to no one.
@@ -402,7 +405,7 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
             .iter()
             .map(|(_, pid, tasks)| (*pid, tasks.clone()))
             .collect();
-        match shells::look(&looks) {
+        match shell_scan.observe(shells::look(&looks)) {
             Ok(seen) => {
                 let Some(shared) = weak.upgrade() else {
                     return;

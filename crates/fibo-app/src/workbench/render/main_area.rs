@@ -71,6 +71,15 @@ impl Workbench {
                 cx,
             ));
         }
+        if let Some(details) = self.store.worker_warnings() {
+            main = main.child(self.notice_strip(
+                "host-worker-notice",
+                t!("部分后台任务异常"),
+                details,
+                false,
+                cx,
+            ));
+        }
         if !self.store.link_down()
             && let Some(error) = &self.store.recognition().workspace_write_error
         {

@@ -707,6 +707,7 @@ impl Workbench {
             || previous.phase != status.phase
             || previous.detail != status.detail
             || previous.host_state_interrupted != status.host_state_interrupted
+            || previous.failed_workers != status.failed_workers
             || previous.workspace_write_error != status.workspace_write_error
             || previous.terminal_hints != status.terminal_hints
             || previous.terminal_notes != status.terminal_notes

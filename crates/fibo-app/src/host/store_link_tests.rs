@@ -3,6 +3,43 @@ use crate::connection::StatusLink;
 use fibo_core::protocol::{RecognitionPhase, RecognitionStatus};
 use std::time::Instant;
 
+#[test]
+fn a_worker_warning_follows_the_live_status_even_without_a_new_revision() {
+    use fibo_core::protocol::HostWorker;
+    let (tx, _rx) = futures::channel::mpsc::unbounded();
+    let mut store = Store::new("/nonexistent/mooring.sock".into(), tx);
+    let mut live = RecognitionStatus {
+        phase: RecognitionPhase::Healthy,
+        failed_workers: [HostWorker::Archive, HostWorker::RegistryWatch].into(),
+        ..RecognitionStatus::default()
+    };
+    store.set_recognition(live.clone(), 0);
+    let active = store.host_degraded();
+    assert_eq!(
+        store.worker_warnings(),
+        Some(vec![
+            t!("无法监听 Agent 注册目录，正在重试。").to_owned(),
+            t!("无法归档旧会话。").to_owned(),
+        ])
+    );
+    store.take_link(StatusLink::Lost("fixture".into()), 0);
+    let stale = store.host_degraded();
+    assert_eq!(store.worker_warnings(), None);
+    live.failed_workers.remove(&HostWorker::RegistryWatch);
+    store.set_recognition(live, 0);
+    let partial = store.host_degraded();
+    assert_eq!(
+        store.worker_warnings(),
+        Some(vec![t!("无法归档旧会话。").to_owned()])
+    );
+    store.set_recognition(RecognitionStatus::default(), 0);
+    assert_eq!(store.worker_warnings(), None);
+    assert_eq!(
+        [active, stale, partial, store.host_degraded()],
+        [true, false, true, false]
+    );
+}
+
 /// A host that died stayed gone behind 「后台连接断开，正在重新连接…」: the status link only
 /// retried the old socket, and a new host came only from the small 「重新连接」 (11-25). Once
 /// cut off the window starts one, once per outage; a failed start stops the strip promising.

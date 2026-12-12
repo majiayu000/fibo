@@ -2,6 +2,21 @@
 
 "后台处理意外中断" = "A host operation was interrupted"
 "后台仍在运行。请核对刚才的操作是否完成。" = "The host is still running. Check whether your last operation completed."
+"部分后台任务异常" = "Some host tasks are failing"
+"后台仍在运行，部分功能异常。请查看窗口上方的提示。" = "The host is running with some features unavailable. Check the warning at the top of the window."
+"无法监听 Agent 注册目录，正在重试。" = "Cannot watch the Agent registry. Retrying."
+"Agent 注册事件接收中断，等待新的事件。" = "Agent registry events were interrupted. Waiting for new events."
+"无法更新 Agent 注册信息，部分会话可能尚未关联。" = "Cannot refresh the Agent registry. Some sessions may be unlinked."
+"无法接收新的工作台连接，正在重试。" = "Cannot accept new workbench connections. Retrying."
+"无法接收新的 Hook 连接，部分会话状态可能过时。" = "Cannot accept new hook connections. Some session states may be out of date."
+"无法处理新的工作台连接。" = "Cannot handle new workbench connections."
+"无法处理新的 Hook 连接，部分会话状态可能过时。" = "Cannot handle new hook connections. Some session states may be out of date."
+"无法更新退出或到期状态，正在重试。" = "Cannot save exit or expiration updates. Retrying."
+"无法更新后台会话列表。" = "Cannot refresh the list of background sessions."
+"无法归档旧会话。" = "Cannot archive old sessions."
+"无法识别 Agent 留下的后台命令。" = "Cannot identify background commands left by an Agent."
+"无法更新后台命令的运行状态。" = "Cannot refresh the status of background commands."
+"后台报告了当前版本无法识别的故障。" = "The host reported a failure this version cannot identify."
 
 # Forms & to-do editor
 "为什么稍后再看（必填）" = "Why snooze it (required)"

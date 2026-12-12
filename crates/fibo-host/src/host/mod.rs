@@ -43,6 +43,7 @@ mod snapshot;
 mod start_dir;
 mod status;
 mod wait_log;
+mod worker_health;
 use association::*;
 use client::*;
 use input::Input;
@@ -50,6 +51,7 @@ use live::*;
 use lock::lock;
 use runtime::serve_runtime;
 use status::*;
+use worker_health::WorkerHealth;
 type Shared = Arc<Mutex<Host>>;
 type LiveTerminal = Arc<Mutex<Live>>;
 /// Captured at startup: rebuilding the binary later must not hide that this host is old.

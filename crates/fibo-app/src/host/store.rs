@@ -112,6 +112,19 @@ impl Store {
     pub fn recognition(&self) -> &RecognitionStatus {
         &self.recognition
     }
+    /// A disconnected window still holds its last status. Do not present it as live.
+    pub fn host_degraded(&self) -> bool {
+        !self.link_down() && self.recognition.host_degraded()
+    }
+    pub fn worker_warnings(&self) -> Option<Vec<String>> {
+        let workers = &self.recognition.failed_workers;
+        (self.host_degraded() && !workers.is_empty()).then(|| {
+            workers
+                .iter()
+                .map(|worker| worker.warning().to_owned())
+                .collect()
+        })
+    }
     /// A status from the host: the link is up, whatever phase it reports. A host can
     /// say recognition is Interrupted while every connection works; that is not a cut.
     pub fn set_recognition(&mut self, status: RecognitionStatus, have: u64) {

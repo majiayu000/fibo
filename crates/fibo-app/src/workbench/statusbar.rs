@@ -26,6 +26,7 @@ impl Workbench {
         let fit = Fit::of(width);
         let open = self.statusbar;
         let cut = self.store.cut_off();
+        let degraded = self.store.host_degraded();
         let pressure = if self.host.attached() {
             None
         } else {
@@ -51,6 +52,8 @@ impl Workbench {
             .on_click(cx.listener(|this, _, _, cx| this.toggle_status(StatusPop::Sessions, cx)))
             .child(div().size(px(T::DOT)).rounded_full().bg(if cut {
                 Tone::Danger.dot()
+            } else if degraded {
+                Tone::Warn.dot()
             } else {
                 Tone::Ok.dot()
             }))
@@ -88,6 +91,8 @@ impl Workbench {
             .tooltip(super::diagnostics::tip(vec![
                 if cut {
                     t!("和后台 Fibo 的连接断了，侧栏和鸟瞰停在断开那一刻").into()
+                } else if degraded {
+                    t!("后台仍在运行，部分功能异常。请查看窗口上方的提示。").into()
                 } else {
                     t!("后台 Fibo 在运行，按事件更新，不定时轮询").into()
                 },

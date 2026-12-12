@@ -229,18 +229,23 @@ pub(super) fn watch_registries(shared: &Shared, roots: &[(Agent, std::path::Path
     if paths.is_empty() {
         return;
     }
+    // Reopening a watcher does not prove it delivered an event, and receiving
+    // an event does not prove the corresponding identification succeeded.
+    let mut opening = WorkerHealth::new(shared, HostWorker::RegistryWatch);
+    let mut events = WorkerHealth::new(shared, HostWorker::RegistryEvents);
+    let mut refresh = WorkerHealth::new(shared, HostWorker::RegistryRefresh);
     let shared = shared.clone();
     thread::spawn(move || {
         let mut retry = SUBSCRIPTION_RETRY_MIN;
         loop {
             let started = Instant::now();
             let result = (|| -> io::Result<()> {
-                let watch = fibo_platform::file_watch::Watch::start(
+                let watch = opening.observe(fibo_platform::file_watch::Watch::start(
                     &paths,
                     fibo_platform::file_watch::Watch::current_id(),
-                )?;
+                ))?;
                 loop {
-                    watch.rx.recv().map_err(io::Error::other)?;
+                    events.observe(watch.rx.recv().map_err(io::Error::other))?;
                     // One identification per burst; a continuous writer cannot extend it.
                     let deadline = std::time::Instant::now() + Duration::from_millis(200);
                     for _ in 0..63 {
@@ -251,7 +256,7 @@ pub(super) fn watch_registries(shared: &Shared, roots: &[(Agent, std::path::Path
                     }
                     // A failed identification waits for the next registry change; only a
                     // broken watch restarts this thread's loop.
-                    if let Err(error) = refresh_registered(&shared) {
+                    if let Err(error) = refresh.observe(refresh_registered(&shared)) {
                         eprintln!("Agent registry refresh failed: {error}");
                     }
                 }
