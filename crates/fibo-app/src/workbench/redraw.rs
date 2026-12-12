@@ -68,13 +68,15 @@ pub(super) fn context_fills(
     now: u64,
     attached: bool,
 ) -> Rc<fibo_core::context_fill::Fills> {
-    type Seen = Option<(usize, u64, u64, u64, Rc<fibo_core::context_fill::Fills>)>;
+    type Seen = Option<(
+        usize,
+        u64,
+        u64,
+        Option<u64>,
+        Rc<fibo_core::context_fill::Fills>,
+    )>;
     thread_local!(static SEEN: std::cell::RefCell<Seen> = const { std::cell::RefCell::new(None) });
-    let generation = if attached {
-        0
-    } else {
-        async_cache::saved_fills_generation()
-    };
+    let generation = (!attached).then(async_cache::saved_fills_generation);
     SEEN.with_borrow_mut(|seen| match seen {
         Some((at, r, t, g, f))
             if *at == at_of(w) && *r == w.revision && *t == now && *g == generation =>
@@ -84,10 +86,7 @@ pub(super) fn context_fills(
         _ => {
             // In-memory readings are immediate; disk-backed Claude status files come from
             // the background-refreshed cache.
-            let fills = Rc::new(match attached {
-                true => Default::default(),
-                false => async_cache::merge_context_fills(w),
-            });
+            let fills = Rc::new(async_cache::merge_context_fills(w, attached));
             *seen = Some((at_of(w), w.revision, now, generation, fills.clone()));
             fills
         }
@@ -646,6 +645,33 @@ mod tests {
     use fibo_core::content::Content;
     use fibo_core::model::{AgentSession, Outcome, Workspace};
     use fibo_core::quota::{Quota, Window};
+
+    #[test]
+    fn attached_panes_use_their_own_logged_context() {
+        use fibo_core::context_fill::Fill;
+        let mut here = super::super::tests::fixture();
+        here.agent_sessions[0].current = true;
+        let mut there = here.clone();
+        let log = |used| {
+            std::sync::Arc::new(Content {
+                context: Some(Fill { used, window: 100 }),
+                ..Default::default()
+            })
+        };
+        here.content.insert("history".into(), log(51));
+        there.content.insert("history".into(), log(84));
+        assert_eq!(
+            super::context_fills(&here, 10, false)["history"].percent(),
+            51
+        );
+        assert_eq!(
+            super::context_fills(&there, 10, true)["history"].percent(),
+            84
+        );
+        there.content.clear();
+        there.revision += 1;
+        assert!(super::context_fills(&there, 10, true).is_empty());
+    }
 
     #[test]
     fn tab_names_follow_the_title_and_revision() {
