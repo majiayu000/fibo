@@ -175,11 +175,7 @@ impl Host {
             .filter(|s| s.terminal.is_some() || self.index.recent(s.updated))
             .cloned()
             .collect();
-        let content = agent_sessions
-            .iter()
-            .filter_map(|session| content.get_key_value(&session.id))
-            .map(|(id, c)| (id.clone(), std::sync::Arc::clone(c)))
-            .collect();
+        let content = content.for_sessions(&agent_sessions);
         Workspace {
             revision: *revision,
             last_left: *last_left,

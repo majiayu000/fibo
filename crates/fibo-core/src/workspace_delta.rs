@@ -41,7 +41,7 @@ pub struct Index {
     pub stamp: u64,
     order: u64,
     sessions: FxHashMap<String, u64>,
-    content: FxHashMap<String, u64>,
+    content: FxHashMap<SharedRow<String>, u64>,
     rest: FxHashMap<String, u64>,
 }
 
@@ -117,11 +117,11 @@ pub fn diff_with(
         hashes.sessions.retain(|id, _| ids.contains(id.as_str()));
     }
     let order = hash(&sessions.iter().map(|s| &s.id).collect::<Vec<_>>());
-    let mut content_hashes: Vec<(&String, u64)> = (content.iter())
+    let mut content_hashes: Vec<(&SharedRow<String>, u64)> = (content.shared())
         .map(|(id, c)| (id, hashes.content(id, c)))
         .collect();
     hashes.content.retain(|id, _| content.contains_key(id));
-    content_hashes.sort_unstable();
+    content_hashes.sort_unstable_by(|(a, _), (b, _)| a.as_str().cmp(b.as_str()));
     let mut stamp = std::hash::DefaultHasher::new();
     (order, &session_hashes, &content_hashes, &rest_hashes).hash(&mut stamp);
     let index = Index {
@@ -143,7 +143,7 @@ pub fn diff_with(
             fields: false,
             sessions,
             order: None,
-            content,
+            content: content.into_delta(|_| true),
             gone: vec![],
         };
         return Ok((delta, index));
@@ -159,11 +159,9 @@ pub fn diff_with(
             .collect(),
         gone: (base.content.keys())
             .filter(|id| !index.content.contains_key(*id))
-            .cloned()
+            .map(|id| id.as_ref().clone())
             .collect(),
-        content: (content.into_iter())
-            .filter(|(id, _)| base.content.get(id) != index.content.get(id))
-            .collect(),
+        content: content.into_delta(|id| base.content.get(id) != index.content.get(id)),
     };
     Ok((delta, index))
 }
@@ -192,7 +190,7 @@ pub fn apply(delta: Delta, base: Option<&Kept>) -> Result<Kept, String> {
     };
     let Some(Kept { workspace: base }) = base else {
         w.agent_sessions = sessions;
-        w.content = content;
+        w.content = content.into_iter().collect();
         return Ok(Kept { workspace: w });
     };
     let mut changed: FxHashMap<String, SharedRow<AgentSession>> =

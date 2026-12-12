@@ -250,3 +250,21 @@ fn the_window_reads_only_the_fields_that_changed() {
     let applied = apply(delta, Some(&held)).unwrap();
     assert!(same(&applied.workspace, &next));
 }
+
+#[test]
+fn snapshots_and_indexes_share_the_same_content_key() {
+    let mut workspace = every_state();
+    let session = workspace.agent_sessions[1].clone();
+    let id = session.id.clone();
+    let (key, card) = workspace.content.get_key_value(&id).unwrap();
+    let expected = (key.clone(), card.clone());
+    workspace.content = workspace.content.for_sessions(&[session]);
+    let (whole, index) = diff(workspace, None, false).unwrap();
+    let stored = index
+        .content
+        .iter()
+        .map(|(key, value)| (key.as_str(), SharedRow::same(key, &expected.0), *value))
+        .collect::<Vec<_>>();
+    assert_eq!(stored, vec![(id.as_str(), true, hash(&expected.1))]);
+    assert_eq!(whole.content, FxHashMap::from_iter([(id, expected.1)]));
+}

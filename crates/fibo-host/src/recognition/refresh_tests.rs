@@ -11,6 +11,75 @@ fn log(cli_id: &str, updated: u64) -> Transcript {
     }
 }
 
+#[test]
+fn a_continuation_needs_a_current_owner_its_terminal_and_a_matching_card() {
+    for (current, terminal, target) in [
+        (false, Some("previous"), Some("next")),
+        (false, None, Some("next")),
+        (true, None, Some("next")),
+        (true, Some("missing"), None),
+        (true, Some("missing"), Some("unknown")),
+    ] {
+        let mut workspace = Workspace::default();
+        let mut from = observation(&log("from", 10), terminal.map(str::to_owned));
+        from.current = current;
+        if let Some(to) = target {
+            workspace.content.insert(
+                from.id.clone(),
+                fibo_core::content::Content {
+                    continued_in: to.into(),
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
+        workspace.agent_sessions.push(from.into());
+        let before = serde_json::to_value(&workspace).unwrap();
+        follow_continued(&mut workspace, &[log("next", 20)]).unwrap();
+        assert_eq!(serde_json::to_value(&workspace).unwrap(), before);
+    }
+}
+
+#[test]
+fn a_continuation_can_bind_an_existing_external_conversation() {
+    let mut workspace = Workspace::default();
+    workspace.terminals.push(fibo_core::model::Terminal {
+        id: "pane".into(),
+        space: "space".into(),
+        argv: vec!["shell".into()],
+        cwd: "/w".into(),
+        pid: Some(100),
+        state: ProcessState::Running,
+        exit_code: None,
+        error: None,
+    });
+    let mut owner = bound(&log("owner", 10), "pane".into(), Binding::Hook);
+    owner.task = Some("todo".into());
+    let target = log("next", 20);
+    let external = observation(&target, None);
+    workspace.content.insert(
+        owner.id.clone(),
+        fibo_core::content::Content {
+            continued_in: target.cli_id.clone(),
+            ..Default::default()
+        }
+        .into(),
+    );
+    workspace.agent_sessions = vec![owner.into(), external.into()];
+    let mut expected = workspace.clone();
+    expected.agent_sessions[0].current = false;
+    expected.agent_sessions[1].binding = Some(Binding::Continued);
+    expected.agent_sessions[1].terminal = Some("pane".into());
+    expected.agent_sessions[1].current = true;
+    expected.agent_sessions[1].task = Some("todo".into());
+    expected.revision += 1;
+    follow_continued(&mut workspace, &[target]).unwrap();
+    assert_eq!(
+        serde_json::to_value(workspace).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
+}
+
 /// Undoing the skip in `reconcile` observes every known log on each refresh again: 42 ms
 /// under the host lock on a long-used install (4478 sessions, 9648 logs).
 #[test]

@@ -31,6 +31,60 @@ fn stored(host: &mut Host) {
 }
 
 #[test]
+fn a_terminal_continuation_readopts_the_archived_target() {
+    let (mut host, root) = fixture();
+    stored(&mut host);
+    let archived = host.workspace.agent_sessions[0].clone().into_inner();
+    host.archive_idle().unwrap();
+    assert_eq!(
+        host.workspace.agent_sessions,
+        Vec::<SharedRow<AgentSession>>::new()
+    );
+    let mut next = host.workspace.clone();
+    next.terminals.push(Terminal {
+        id: "pane".into(),
+        space: "sp".into(),
+        argv: vec!["shell".into()],
+        cwd: "/tmp".into(),
+        pid: Some(123),
+        state: ProcessState::Running,
+        exit_code: None,
+        error: None,
+    });
+    let mut owner = session("owner", 10, Some("pane"), true);
+    next.agent_sessions.push(owner.clone().into());
+    next.content.insert(
+        owner.id.clone(),
+        Content {
+            continued_in: archived.cli_session_id.clone(),
+            ..Default::default()
+        }
+        .into(),
+    );
+    let target = crate::recognition::Transcript {
+        runtime: archived.runtime,
+        cli_id: archived.cli_session_id.clone(),
+        path: "/logs/continued.jsonl".into(),
+        cwd: "/tmp".into(),
+        updated: 20,
+    };
+    crate::recognition::follow_continued(&mut next, std::slice::from_ref(&target)).unwrap();
+    host.commit(next).unwrap();
+    owner.current = false;
+    let restored = AgentSession {
+        updated: target.updated,
+        transcript: target.path,
+        current: true,
+        terminal: Some("pane".into()),
+        binding: Some(Binding::Continued),
+        ..archived
+    };
+    assert_eq!(host.workspace.agent_sessions, vec![owner, restored]);
+    drop(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn an_archived_conversation_comes_back_as_itself() {
     let (mut host, root) = fixture();
     stored(&mut host);

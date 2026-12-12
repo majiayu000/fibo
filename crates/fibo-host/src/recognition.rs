@@ -350,14 +350,16 @@ pub fn continued_terminal(workspace: &Workspace, runtime: Agent, cli_id: &str) -
 pub fn follow_continued(workspace: &mut Workspace, transcripts: &[Transcript]) -> io::Result<()> {
     loop {
         let next = workspace.agent_sessions.iter().find_map(|s| {
+            // Only the source needs a current terminal. Most retained sessions
+            // have none; don't touch their cards on both passes of a log update.
+            let terminal = s.terminal.as_ref().filter(|_| s.current)?;
             let card = workspace.content.get(&s.id)?;
-            let terminal = s.terminal.clone().filter(|_| s.current)?;
             let t = transcripts.iter().find(|t| {
                 t.runtime == s.runtime
                     && card.continues_in(&t.cli_id)
                     && t.cli_id != s.cli_session_id
             })?;
-            Some((terminal, t.clone(), s.task.clone()))
+            Some((terminal.clone(), t.clone(), s.task.clone()))
         });
         let Some((terminal, transcript, task)) = next else {
             return Ok(());
