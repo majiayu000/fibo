@@ -181,6 +181,7 @@ impl Change {
                     Some(Restore::Replace(text)) => Some(Contents {
                         bytes: text.as_bytes().to_vec(),
                         mode: bytes.mode,
+                        attributes: bytes.attributes.clone(),
                     }),
                     Some(Restore::Trash) if baseline.is_none() => None,
                     Some(Restore::Unchanged) => return Err(Status::Unchanged),
@@ -195,10 +196,12 @@ impl Change {
                     Some(Contents {
                         bytes,
                         mode: c.mode,
+                        attributes: c.attributes.clone(),
                     })
                 }
                 (Some(bytes), None) => Some(Contents {
                     bytes,
+                    attributes: None,
                     mode: if baseline.as_ref().is_some_and(|b| b.executable) {
                         0o755
                     } else {

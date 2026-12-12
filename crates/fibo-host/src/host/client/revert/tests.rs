@@ -287,6 +287,7 @@ fn a_shell_edit_can_be_reviewed_reverted_and_undone_without_touching_the_index()
         Contents {
             bytes: BEFORE.as_bytes().to_vec(),
             mode: before.image.as_ref().unwrap().contents.mode,
+            attributes: before.image.as_ref().unwrap().contents.attributes.clone(),
         }
     );
     r.verify(&[("a", BEFORE), ("b", BEFORE), ("c", BEFORE)], "", &index);

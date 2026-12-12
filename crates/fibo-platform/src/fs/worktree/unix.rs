@@ -81,17 +81,26 @@ fn read_image(file: &mut File, limit: usize) -> io::Result<Image> {
     {
         return Err(invalid());
     }
+    let attributes = super::metadata::read(file, &meta)?;
     let id = open_file_id(file)?;
     let modified = meta.modified()?;
     let mut bytes = Vec::new();
     file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 != meta.len() || file.metadata()?.modified()? != modified {
+    let after = file.metadata()?;
+    if bytes.len() as u64 != meta.len()
+        || after.modified()? != modified
+        || after.mode() != meta.mode()
+        || after.nlink() != 1
+        || after.uid() != meta.uid()
+        || super::metadata::read(file, &after)? != attributes
+    {
         return Err(changed());
     }
     Ok(Image {
         contents: Contents {
             bytes,
             mode: meta.mode() & 0o777,
+            attributes: Some(attributes),
         },
         id,
         modified,
@@ -243,13 +252,18 @@ fn replace_checked(
     }
     let mut file = open(&dir, &temp, libc::O_RDWR | libc::O_CREAT | libc::O_EXCL)?;
     let staged = (|| {
+        // Check for an inherited ACL before writing any sensitive bytes.
+        let attributes = super::metadata::read(&file, &file.metadata()?)?;
         file.write_all(&next.bytes)?;
         file.set_permissions(Permissions::from_mode(next.mode))?;
         file.sync_all()?;
         Ok::<_, io::Error>(State {
             parent: expected.parent,
             image: Some(Image {
-                contents: next.clone(),
+                contents: Contents {
+                    attributes: Some(attributes),
+                    ..next.clone()
+                },
                 id: open_file_id(&file)?,
                 modified: file.metadata()?.modified()?,
             }),
@@ -262,6 +276,21 @@ fn replace_checked(
             format!("{error} (temporary file: {})", temp.to_string_lossy()),
         )
     })?;
+    let actual = staged
+        .image
+        .as_ref()
+        .and_then(|s| s.contents.attributes.as_ref());
+    let required = next
+        .attributes
+        .as_ref()
+        .or_else(|| old.and_then(|s| s.contents.attributes.as_ref()));
+    if required.is_some() && required != actual {
+        discard_verified(&dir, &temp, &staged)?;
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    if !verified(&dir, &temp, &staged) {
+        return Err(retained(&temp));
+    }
     if !verified(&dir, &name, expected) {
         discard_verified(&dir, &temp, &staged)?;
         return Err(changed());
@@ -423,6 +452,7 @@ mod tests {
         let after = Contents {
             bytes: b"after!".to_vec(),
             mode: 0o751,
+            attributes: before.image.as_ref().unwrap().contents.attributes.clone(),
         };
         fs::write(dir.join("new"), "before").unwrap();
         fs::set_permissions(dir.join("new"), Permissions::from_mode(0o751)).unwrap();
@@ -547,6 +577,7 @@ mod tests {
         let after = Contents {
             bytes: b"after".to_vec(),
             mode: 0o600,
+            attributes: None,
         };
         for (existing, replacement) in [(true, Some(&after)), (true, None), (false, Some(&after))] {
             if existing {
@@ -610,6 +641,7 @@ mod tests {
         let next = Contents {
             bytes: b"proposed".to_vec(),
             mode: 0o600,
+            attributes: None,
         };
         let error = replace_checked(
             &d.0,

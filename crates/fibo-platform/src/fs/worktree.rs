@@ -4,10 +4,21 @@ use super::FileId;
 use std::path::Path;
 use std::time::SystemTime;
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod metadata;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attributes {
+    group: u32,
+    provenance: Vec<u8>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Contents {
     pub bytes: Vec<u8>,
     pub mode: u32,
+    /// None only for a missing file recreated from a plain Git blob.
+    pub attributes: Option<Attributes>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
