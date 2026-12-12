@@ -7,6 +7,7 @@ mod input;
 mod large_reply;
 mod plugins;
 mod request;
+pub mod revert;
 pub use frame::*;
 pub use input::{
     AgentControl, ApprovalAnswer, ControlTarget, PictureInput, TrustPrompt, TurnInput, UpdatePrompt,
@@ -276,6 +277,7 @@ pub enum Reply {
     /// `None` when the terminal's folder is outside a Git worktree.
     GitChanges(Option<fibo_core_types::Diff>),
     TurnFile(crate::turn_diff::TurnFile),
+    Revert(revert::Report),
     /// A terminal size in cells: what a split's new pane starts at (`SplitRoom`).
     Size {
         cols: u16,

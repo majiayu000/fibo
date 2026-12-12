@@ -42,6 +42,7 @@ pub mod mirror;
 mod permission;
 mod pi;
 mod qoder;
+pub(crate) mod revert;
 mod tool_lines;
 mod trust;
 mod turn_edits;

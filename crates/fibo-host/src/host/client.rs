@@ -14,6 +14,7 @@ mod pictures;
 mod plugins;
 mod pr_status;
 mod recover_terminal;
+mod revert;
 mod stop;
 mod suggestion;
 mod tool_rows;
@@ -453,6 +454,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Text(text))
         }
         Request::TurnChanges { session } => turn_changes::read(shared, &session),
+        Request::Revert(action) => revert::run(shared, action).map(Reply::Revert),
         Request::TurnFile {
             session,
             log,
