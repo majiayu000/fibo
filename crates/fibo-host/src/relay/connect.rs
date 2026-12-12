@@ -363,7 +363,7 @@ async fn connect_with_cache(
                         .cloned();
                     // Verify the Noise handshake before checking kick cooldown so an
                     // unauthenticated caller cannot probe cooling status.
-                    let answered = known.as_ref().and_then(|d| {
+                    let answered = known.and_then(|d| {
                         let key = d.key()?;
                         secure::respond_split(&key, payload).ok().map(|r| (d, r))
                     });
@@ -417,7 +417,7 @@ async fn connect_with_cache(
                             Some(Session::AwaitingProof {
                                 send,
                                 recv,
-                                device: d.clone(),
+                                device: Box::new(d),
                                 since: devices::now_ms(),
                                 deadline: tokio::time::Instant::now() + HANDSHAKE_LIMIT,
                                 initial_credit,
@@ -701,7 +701,7 @@ enum Session {
     AwaitingProof {
         send: SendHalf,
         recv: RecvHalf,
-        device: Device,
+        device: Box<Device>,
         since: u64,
         deadline: tokio::time::Instant,
         initial_credit: u64,
