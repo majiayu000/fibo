@@ -3,7 +3,7 @@
 #[path = "remote_v2/common.rs"]
 mod common;
 use common::*;
-use fibo_core::protocol::{Reply, Request, rpc};
+use fibo_core::protocol::{rpc, Reply, Request};
 
 #[test]
 fn another_computers_window_lists_folders_here_and_makes_one() {

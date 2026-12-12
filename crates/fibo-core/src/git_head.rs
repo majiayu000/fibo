@@ -6,7 +6,7 @@ use std::path::Path;
 /// never end up reporting the branch of the process's own working directory.
 pub fn read_branches(dirs: &[String]) -> Vec<Option<String>> {
     dirs.iter()
-        .map(|dir| Path::new(dir))
+        .map(Path::new)
         .map(|dir| {
             if dir.is_absolute() {
                 read_branch(dir)

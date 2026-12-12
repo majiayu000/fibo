@@ -86,10 +86,14 @@ impl Workbench {
         cx.spawn_in(window, async move |this, cx| {
             for _ in 0..40 {
                 let added = this.update_in(cx, |this, window, cx| {
-                    let found = this.workspace.spaces.iter().find(|s| s.id == space.id);
-                    if this.nav.space != space.id || this.hosted_view().is_some() {
+                    if this.nav.space != space.id
+                        || this.front_remote_route().is_some()
+                        || this.nav.overview()
+                        || this.nav.tab.is_some()
+                    {
                         return true;
                     }
+                    let found = this.workspace.spaces.iter().find(|s| s.id == space.id);
                     if let Some(found) = found.cloned() {
                         this.start_space_rename(found, window, cx);
                         return true;
