@@ -39,6 +39,14 @@ impl Workbench {
                         key,
                     )
                 }
+                Hit::NewWorktree => (
+                    glyph(not_ui!("＋")),
+                    t!("在新 worktree 里新建终端").into(),
+                    t!("新分支 fibo/…，从当前 HEAD 开，放在仓库旁边的 <仓库名>-worktrees 里")
+                        .into(),
+                    String::new(),
+                    String::new(),
+                ),
                 Hit::NextWaiting => (
                     glyph("→"),
                     t!("跳到下一个等你的会话").into(),

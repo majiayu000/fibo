@@ -90,7 +90,9 @@ impl Workbench {
     /// The cached branch for `dir`; a missing or old entry is read in the background and
     /// redraws the window only if it changed.
     pub(in crate::workbench) fn git_branch(&self, dir: &str, cx: &Context<Self>) -> Option<String> {
-        if dir.is_empty() {
+        // An attached host can have the same absolute paths as this computer.
+        // Neither a local HEAD nor the local branch cache describes its checkout.
+        if self.host.attached() || dir.is_empty() {
             return None;
         }
         let mut map = BRANCHES.lock().ok()?;
@@ -134,6 +136,8 @@ impl Workbench {
                 .flex_shrink_0()
                 .max_w(px(T::SIDEBAR_BRANCH_WIDTH))
                 .truncate()
+                // Fibo disambiguates parallel sessions with a trailing -2, -3, …
+                .text_ellipsis_middle()
                 .font_family(T::mono(cx).family)
                 .text_size(px(T::CHIP_SIZE))
                 .text_color(T::color(T::muted()))

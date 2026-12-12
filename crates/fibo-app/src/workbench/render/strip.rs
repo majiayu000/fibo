@@ -308,18 +308,26 @@ impl Workbench {
                 )
             });
         let right = right.map(|hint| self.tab_edge(hint, true, terminal_style, cx));
+        let worktree = self.worktree_possible(&self.nav.space, cx);
         let new_tab = button("new", not_ui!("＋"))
             .aria_label(t!("新建终端标签"))
             .flex_shrink_0()
             .border_0()
             .text_color(T::color(T::link()))
-            .on_click(cx.listener(|this, _, _, cx| this.launch(false, None, cx)))
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                if worktree && event.modifiers().alt {
+                    this.open_worktree_tab(cx);
+                } else {
+                    this.launch(false, None, cx);
+                }
+            }))
             .tooltip(super::bars::keyed_tip(
                 t!("新建终端标签"),
                 crate::keymap::Action::NewTab,
                 cx,
             ))
             .map(|d| self.new_tab_landing(d, cx));
+        let isolated_tab = worktree.then(|| self.worktree_tab_button(cx));
         // Terminal style puts the tabs in a status line under the panes, tmux-like:
         // the space, the tabs, then what needs you on the right.
         if terminal_style {
@@ -336,6 +344,7 @@ impl Workbench {
                 .child(strip.flex_1())
                 .children(right)
                 .child(new_tab)
+                .children(isolated_tab)
                 .child(self.status_glyphs(cx))
         } else {
             // Standard: the tabs share the title row, T3 Code style. The strip keeps its
@@ -349,6 +358,7 @@ impl Workbench {
                 .child(strip)
                 .children(right)
                 .child(new_tab)
+                .children(isolated_tab)
         }
     }
 }

@@ -37,6 +37,8 @@ MOORING_FIXTURE_UNLINKED=1 at prepare adds a tab of Agents no conversation is ti
 SidebarUnlinked-* pages.
 MOORING_FIXTURE_PR=1 at prepare turns on 查 PR 和 CI 状态 and puts a `gh` first on the host's
 PATH that answers from recorded output by project: passed, failed, running, a draft, none.
+MOORING_FIXTURE_WORKTREES=1 gives the first two sessions long, nearly identical branches
+in linked worktrees. The third stays on the space's own branch.
 """
 import json, os, pathlib, shlex, socket, struct, subprocess, sys, tempfile, time
 
@@ -88,6 +90,22 @@ TASKS = [
     ('健身', '', []),
     ('睡觉', '', []),
 ]
+
+
+def session_worktrees(root):
+    repo = root / 'projects' / names[0]
+    repo.mkdir(parents=True, exist_ok=True)
+    def git(*args):
+        subprocess.run(['git', '-C', str(repo), '-c', 'user.name=Fixture',
+                        '-c', 'user.email=fixture@example.invalid', *args], check=True)
+    git('init', '-q', '-b', 'main')
+    git('commit', '--no-gpg-sign', '--allow-empty', '-qm', 'first')
+    paths = {}
+    for i, suffix in enumerate(['', '-2']):
+        name = 'consolidate-local-sessions' + suffix
+        paths[i] = root / 'project-worktrees' / name
+        git('worktree', 'add', '-q', '-b', 'fibo/' + name, str(paths[i]), 'HEAD')
+    return paths
 
 
 def fake_gh(root, home, names):
@@ -231,8 +249,9 @@ if sys.argv[1] == 'prepare':
         import visual_quota_fixture
         visual_quota_fixture.prepare(home, BIN, now, os.environ['MOORING_FIXTURE_CLAUDE_QUOTA'])
     image_prompt = os.environ.get('MOORING_FIXTURE_IMAGE_PROMPT')
+    worktrees = session_worktrees(root) if os.environ.get('MOORING_FIXTURE_WORKTREES') else {}
     for n in range(0 if image_prompt else 40):
-        project = root / 'projects' / names[n // 8]; project.mkdir(parents=True, exist_ok=True)
+        project = worktrees.get(n, root / 'projects' / names[n // 8]); project.mkdir(parents=True, exist_ok=True)
         stamp = now - (6 * 86400 if n % 8 == 5 else 60 * (n + 1)); cid = f'visual-{n}'
         records = [(stamp - 3600, 'session_meta', {'id': cid, 'cwd': str(project), 'source': 'cli', 'originator': 'codex-tui', 'thread_source': 'user'}),
                    (stamp - 3600, 'event_msg', {'type': 'user_message', 'message': (LONG_TITLES.get(n) if os.environ.get('MOORING_FIXTURE_BOARD') else None) or titles[n % 8] + ('' if n < 8 else ' · ' + names[n // 8])}),
@@ -349,7 +368,7 @@ if sys.argv[1] == 'prepare':
     for n in range(3):
         lines = ['› ' + titles[n], '', '• 已读取项目上下文', '• 修改标签命名', '', '此处为隔离视觉测试输出，未调用模型。']
         script = 'exec 3<' + shlex.quote(str(logs / f'visual-{n}.jsonl')) + '; printf "%s\\n" ' + ' '.join(shlex.quote(s) for s in lines) + '; while IFS= read -r line; do printf "%s\\n" "$line"; done'
-        r = rpc(root, {'Launch': {'id': f'p{n}', 'space': 's0', 'argv': [str(root / 'codex'), '-c', script], 'cwd': str(root / 'projects/工作空间'), 'cols': 90, 'rows': 35}}); assert 'Error' not in r, r
+        r = rpc(root, {'Launch': {'id': f'p{n}', 'space': 's0', 'argv': [str(root / 'codex'), '-c', script], 'cwd': str(worktrees.get(n, root / 'projects/工作空间')), 'cols': 90, 'rows': 35}}); assert 'Error' not in r, r
     if child_sources:
         visual_child_fixture.launch(root, child_sources, rpc)
     start = ['/bin/zsh', '-f']
@@ -410,6 +429,7 @@ if sys.argv[1] == 'prepare':
         edit(root, {'AddTask': {'id': 'long0', 'space': 's0', 'title': 'Eval 建立 agent的评估 质量、费用、效率 每个方面都需要单独打分并写回结果', 'description': '', 'acceptance': [], 'agent': 'Claude'}})
         edit(root, {'AddTask': {'id': 'long1', 'space': 's0', 'title': '周报 + cli 的消费统计等', 'description': '', 'acceptance': [{'id': f'long1-c{i}', 'description': '验收', 'evidence': []} for i in range(5)], 'agent': 'Claude'}})
         for project in (root / 'projects').iterdir():
+            if worktrees and project.name == names[0]: continue
             subprocess.run(['git', '-C', str(project), 'init', '-q', '-b', 'feat/consolidate-local-sessions-and-more'], check=True)
         # A turn with no end, held by a live terminal: only that reaches the running column.
         script = 'exec 3<' + shlex.quote(str(logs / 'visual-4.jsonl')) + '; while IFS= read -r line; do printf "%s\\n" "$line"; done'

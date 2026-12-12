@@ -1,6 +1,8 @@
 # 会话开在独立的 worktree 里
 
-状态：12-06 用户拍板四个问题都取推荐（见 [决定](../decisions/2026-12-06-session-worktrees.md)）；桌面和 CLI 已支持独立 worktree。桌面侧栏显示与空间不同的分支，诊断按 `fibo/` 前缀标记会话 worktree。第 4 步手机入口待做。对应 [#600](https://github.com/majiayu000/fibo/issues/600)（11-26 竞品对照，汇总在 #621）。
+状态（12-12）：桌面、CLI 和手机新任务（#805）已支持独立 worktree。桌面侧栏显示与空间不同的分支，诊断按 `fibo/` 前缀标记会话 worktree。见 [12-06 决定](../decisions/2026-12-06-session-worktrees.md) 和 [#600](https://github.com/majiayu000/fibo/issues/600)。
+
+在本机 Git 空间，点标签栏「＋」旁的分支按钮、按住 Option（Alt）点「＋」，或在 ⌘P 搜 `worktree`，都能从空间仓库的 HEAD 新建独立终端。普通「＋」照常跟随当前窗格。空标签和待办的 Agent 选择器另有「在新 worktree 里」开关，本次运行内记住。
 
 ## 要支撑的决定
 
@@ -79,7 +81,7 @@ A。分步，每步一个 PR：
 - 同一空间并行起两个 Agent（窗口一个、`fibo run` 一个），各在自己的 worktree 和分支，改同一个文件互不覆盖。
 - 侧栏行看得出各自的分支；这两个终端的 `terminal_cwd` 是各自的 worktree；看改动只列本 worktree 的改动。
 - 非 git 目录、旧 host、分支已存在：开关不可用或给出清楚的错误，磁盘上不留半建的目录和分支。
-- 会话标完成后，它的 worktree 出现在诊断的可回收清单里，标「Fibo 为会话建的」。
+- 会话标完成后，关闭仍占用它的终端，确认没有其他进程在用、目录干净、提交已合入本地可验证的 `origin/HEAD`。在本机诊断点「扫描工作区」，可回收清单里显示该 worktree 和「Fibo 为会话建的」。标完成不会替代上述检查。
 - 换包验证：旧 host 不认得新请求时，窗口给出提示而不是卡住。
 
 ## 放弃条件

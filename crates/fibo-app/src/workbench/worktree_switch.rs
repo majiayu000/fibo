@@ -1,4 +1,4 @@
-//! 「在新 worktree 里」 where new work starts: the empty tab and a to-do's Agent picker
+//! 「在新 worktree 里」 on the tab strip, in ⌘P, the empty tab and a to-do's Agent picker
 //! (#600, docs/worktree-sessions/spec.md). The host makes the worktree (`NewWorktree`);
 //! here is only whether to ask.
 use super::*;
@@ -7,9 +7,43 @@ use crate::workbench::render::TextTip;
 impl Workbench {
     /// The space's folder is in a git repository, as this machine reads it. Another
     /// machine's folders aren't here to read, so the switch isn't offered for them yet.
-    fn worktree_possible(&self, space: &str, cx: &Context<Self>) -> bool {
+    pub(super) fn worktree_possible(&self, space: &str, cx: &Context<Self>) -> bool {
         let dir = self.workspace.space_start_dir(space);
         !self.host.attached() && self.git_branch(dir, cx).is_some()
+    }
+
+    /// The branch button beside ＋ and the corresponding palette command opt in
+    /// only for this launch. Neither changes the Agent picker's remembered switch.
+    pub(super) fn open_worktree_tab(&mut self, cx: &mut Context<Self>) {
+        if !self.worktree_possible(&self.nav.space, cx) {
+            self.error = Some(t!("当前目录不是 Git 工作树").into());
+            cx.notify();
+            return;
+        }
+        self.launch_in_slot(
+            Launch {
+                worktree: true,
+                ..Launch::default()
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn worktree_tab_button(&self, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let title = t!("在新 worktree 里新建终端");
+        let button = icon_button("new-worktree", "icons/worktree.svg", title)
+            .tooltip(move |_, cx| cx.new(|_| TextTip(title.into())).into())
+            .on_click(cx.listener(|this, _, _, cx| this.open_worktree_tab(cx)));
+        #[cfg(feature = "visual-test")]
+        let button = button.relative().child(
+            gpui::canvas(
+                |_, _, _| (),
+                |bounds, _, _, _| TAB_BUTTON.set(Some(bounds.center())),
+            )
+            .absolute()
+            .size_full(),
+        );
+        button
     }
 
     fn worktree_wanted(&self, space: &str, cx: &Context<Self>) -> bool {
@@ -90,7 +124,33 @@ impl Workbench {
 }
 
 #[cfg(feature = "visual-test")]
+thread_local! {
+    static TAB_BUTTON: std::cell::Cell<Option<gpui::Point<gpui::Pixels>>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(feature = "visual-test")]
 impl Workbench {
+    pub fn visual_take_worktree_button() -> Option<gpui::Point<gpui::Pixels>> {
+        TAB_BUTTON.take()
+    }
+
+    pub fn visual_worktree_terminals(&self) -> Vec<(String, String)> {
+        self.workspace
+            .terminals
+            .iter()
+            .filter(|t| t.space == self.nav.space)
+            .map(|t| {
+                (
+                    self.workspace
+                        .terminal_home(&t.id)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    self.workspace.terminal_cwd(t),
+                )
+            })
+            .collect()
+    }
+
     pub fn visual_worktree_offered(&self, cx: &Context<Self>) -> bool {
         self.worktree_possible(&self.nav.space, cx)
     }

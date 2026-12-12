@@ -288,10 +288,6 @@ impl Workbench {
                     .or_else(|| inherited.map(|t| t.cwd.clone()))
                     .unwrap_or_else(|| space_dir.clone())
             });
-        let cwd = match &branch {
-            Some(branch) => branch.cwd.clone(),
-            None => usable_cwd(&self.host, [cwd, space_dir]),
-        };
         // Its own worktree only for new work, named after the to-do or the Agent and time.
         let worktree = (worktree && new_work && pending_cwd.is_none()).then(|| match task {
             Some(t) => t.title.clone(),
@@ -301,7 +297,16 @@ impl Workbench {
                 fibo_core::time::clock(now())
             ),
         });
+        // The worktree action is offered for this space's repository. A shell in
+        // another checkout (or one which has since run cd) must not redirect the
+        // Git write. A vanished repository should fail, not fall back to home.
+        let cwd = match &branch {
+            Some(branch) => branch.cwd.clone(),
+            None if worktree.is_some() => self.workspace.space_start_dir(&space.id).to_owned(),
+            None => usable_cwd(&self.host, [cwd, space_dir]),
+        };
         let cwd_source = inherited
+            .filter(|_| worktree.is_none())
             .filter(|t| t.state == ProcessState::Running)
             .filter(|_| branch.is_none() && task_id.is_none() && resuming.is_none())
             .map(|t| t.id.clone());
