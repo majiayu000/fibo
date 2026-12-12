@@ -39,7 +39,7 @@ Fibo 以前叫 Mooring：旧的 `mooring` 命令还能用。新写的命令一�
 | `fibo explain <终端> [--json]` | 画面规则怎么读这块屏：状态、命中的规则、看到的行。`--file <画面.txt> --agent <claude\|codex>` 读存下来的画面 |
 | `fibo split <终端> [--down] [--size 0.5] [--tab\|--here] [--cwd 目录] [--json] [-- 命令…]` | 在这个终端右边开一块新分屏，对半分；`--down` 开在下面，`--size` 是新分屏占的比例。只往右或往下开，用户原来那块一直在左上角。这个标签已经有 4 块、或切开后一边少于 20 列 / 5 行（跑 Agent 的新分屏少于 40 列 / 20 行）时，自动开到旁屏标签，按里面跑的东西起名（「Codex 的旁屏」「终端的旁屏」，每个终端一个，满了再开「旁屏 2」），stderr 说明原因和标签名；`--here` 改为直接拒绝，`--tab` 不在当前标签切、直接开到旁屏。都不切换用户的画面和键盘焦点。目录默认跟那个 shell 现在所在的目录。stdout 只打印新终端编号（`--json` 还有 `tab` `tab_title` `beside` `overflow`）。给了命令就在新分屏的 shell 里跑，跑完留在 shell；一个参数当整行命令（可带 `&&`、管道），多个参数逐个转义；`--` 后面全算命令，选项都写在它前面 |
 | `fibo close <终端>` | 关掉这块分屏并结束里面的程序，标签里只剩它时连标签一起关；`events` 会报 `terminal_exited` |
-| `fibo run <agent> <任务\|-> [--split] [--cwd 目录] [--worktree[=名字]] [--no-report] [--from <终端>] [--timeout 秒] [--json]` | 派一个 Agent（`claude`、`codex`……）去做一件事：在你的旁屏标签里启动它（`--split` 开在你旁边），等它出现输入框再把任务交给它，stdout 打印它的终端编号。它每结束一轮（做完、提问、出错），结果自动发回你的输入框，见下面「派出去的 Agent」；`--no-report` 不发回。`--timeout` 是等输入框的秒数，默认 90。不在 Fibo 终端里（没有 `MOORING_TERMINAL`）时用 `--from <终端>` 说开在谁旁边、汇报给谁。`--worktree` 新建 Git worktree，`--worktree=名字` 指定名称，`--json` 返回路径 |
+| `fibo run <agent> <任务\|-> [--split] [--cwd 目录] [--worktree[=名字]] [--no-report] [--from <终端>] [--timeout 秒] [--json]` | 派一个 Agent（`claude`、`codex`……）去做一件事：在你的旁屏标签里启动它（`--split` 开在你旁边），等它出现输入框再把任务交给它，stdout 打印它的终端编号。自动汇报设置成功后，Fibo 会尝试把每轮结果发回父会话，见下面「派出去的 Agent」；`--no-report` 关闭汇报。`--timeout` 是等输入框的秒数，默认 90。不在 Fibo 终端里（没有 `MOORING_TERMINAL`）时用 `--from <终端>` 说开在谁旁边、汇报给谁。`--worktree` 新建 Git worktree，`--worktree=名字` 指定名称，`--json` 返回路径 |
 
 ### 待办
 
@@ -85,7 +85,7 @@ Fibo 以前叫 Mooring：旧的 `mooring` 命令还能用。新写的命令一�
 ## 派出去的 Agent
 
 - 用户让你把一件事交给另一个 Agent 时用 `fibo run`，比如「让 codex 审一下这个改动」。任务要写完整：它看不到你们的对话。
-- 派出去以后不用 `wait`、不用反复 `read`：它每结束一轮，Fibo 会在你闲下来时把结果打进你的输入框，样子是：
+- `fibo run` 成功不代表已设置自动汇报。用了 `--no-report`、看到「自动汇报未设置」，或 `--json` 返回的 `report_to` 为 `null` 时，不要等通知或重新派任务。用 `fibo read <子终端编号>` 查看画面，子终端编号取自返回的 `id`。`report_to` 是父终端编号时，Fibo 会在父会话空闲时尝试送回汇报，无需轮询。示例：
 
   ```
   <fibo from="<终端>" agent="Codex" event="done">
