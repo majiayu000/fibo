@@ -111,6 +111,20 @@ describe('rows', () => {
     expect(rows.map((r) => (r.kind === 'line' ? r.text : '')).join('')).toBe(line);
     expect(columns(rows)).toBe(MOST_COLUMNS);
   });
+  test.each(['🙂', '𠮷'])('each wrapped row is valid UTF-8 on its own: %s', (glyph) => {
+    const line = '+' + 'x'.repeat(MOST_COLUMNS - 2) + glyph + 'end';
+    const size = utf8(line);
+    const tool = viewRows(loaded({ total: size, head: line, tail: '', tail_at: size }), size, 'diff');
+    for (const rows of [tool, textRows(line)]) {
+      const parts = rows.map((r) => (r.kind === 'line' ? r.text : ''));
+      for (const part of parts) {
+        expect(new TextDecoder().decode(new TextEncoder().encode(part))).toBe(part);
+        expect(part.length).toBeLessThanOrEqual(MOST_COLUMNS);
+      }
+      expect(parts.join('')).toBe(line);
+    }
+    expect(tool.every((r) => r.kind === 'line' && r.tone === 'add')).toBe(true);
+  });
   test('CJK takes two columns, tabs four', () => {
     expect(columns([{ kind: 'line', text: '中文a' }])).toBe(5);
     const rows = viewRows(loaded({ total: 2, head: '\tx', tail: '', tail_at: 2 }), 2, 'text');

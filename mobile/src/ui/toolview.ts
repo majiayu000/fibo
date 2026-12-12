@@ -164,7 +164,13 @@ function pushLines(rows: ViewRow[], text: string, diff: boolean) {
       rows.push({ kind: 'line', text: line, tone });
       continue;
     }
-    for (let at = 0; at < line.length; at += MOST_COLUMNS) rows.push({ kind: 'line', text: line.slice(at, at + MOST_COLUMNS), tone });
+    for (let at = 0; at < line.length; ) {
+      let end = Math.min(at + MOST_COLUMNS, line.length);
+      // Each row is rendered separately, so keep both halves of a surrogate pair together.
+      if (end < line.length && (line.codePointAt(end - 1) ?? 0) > 0xffff) end--;
+      rows.push({ kind: 'line', text: line.slice(at, end), tone });
+      at = end;
+    }
   }
 }
 
