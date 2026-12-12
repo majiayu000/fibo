@@ -12,6 +12,8 @@ fn status_text(status: &FileStatus) -> String {
         FileStatus::Staged => t!("有暂存改动，已跳过"),
         FileStatus::Unsupported => t!("无法安全核对，已跳过"),
         FileStatus::Unchanged => t!("内容未变"),
+        FileStatus::RestoredWithWarning(note) => return t!("已还原，{note}", note),
+        FileStatus::UndoneWithWarning(note) => return t!("已撤回还原，{note}", note),
         FileStatus::Restored => t!("已还原"),
         FileStatus::Trashed => t!("已移到废纸篓"),
         FileStatus::Undone => t!("已撤回还原"),

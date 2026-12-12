@@ -74,7 +74,10 @@ fn space(root: &Path, mut needed: u64, limit: u64) -> io::Result<()> {
 }
 
 impl Plan {
-    pub(super) fn backup(&self) -> io::Result<()> {
+    pub(super) fn backup(
+        &self,
+        after_write: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
         private_location(&self.binding.runtime, &self.repo.root)?;
         let root = self.binding.runtime.join("reverted");
         fs::secure_dir(&root)?;
@@ -107,6 +110,7 @@ impl Plan {
             }
         }
         fs::write_private(&dir.join("manifest.json"), &manifest)?;
+        after_write(&dir)?;
         // Once every file is on disk, reopen all images and the manifest
         // independently. No worktree write is allowed before this succeeds.
         verify(&dir, "manifest.json", &manifest)?;

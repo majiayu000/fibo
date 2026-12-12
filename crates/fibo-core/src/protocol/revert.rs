@@ -51,8 +51,10 @@ pub enum Status {
     Staged,
     Unsupported,
     Restored,
+    RestoredWithWarning(String),
     Trashed,
     Undone,
+    UndoneWithWarning(String),
     Failed(String),
 }
 

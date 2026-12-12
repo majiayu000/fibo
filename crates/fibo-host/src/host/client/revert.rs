@@ -366,10 +366,21 @@ impl Plan {
         Ok(())
     }
 
-    fn apply(mut self, shared: &Shared, undo: bool, trash: Option<&Path>) -> io::Result<Report> {
+    fn apply(self, shared: &Shared, undo: bool, trash: Option<&Path>) -> io::Result<Report> {
+        self.apply_checked(shared, undo, trash, |_| Ok(()), || Ok(()))
+    }
+
+    fn apply_checked(
+        mut self,
+        shared: &Shared,
+        undo: bool,
+        trash: Option<&Path>,
+        after_backup: impl FnOnce(&Path) -> io::Result<()>,
+        before_discard: impl Fn() -> io::Result<()>,
+    ) -> io::Result<Report> {
         self.check(shared, true)?;
         if !undo {
-            self.backup()?;
+            self.backup(after_backup)?;
         }
         let mut reverse = Vec::new();
         for change in std::mem::take(&mut self.changes) {
@@ -377,29 +388,43 @@ impl Plan {
                 .live(&self.repo)
                 .and_then(|()| self.check(shared, false).map_err(|_| Status::Conflict));
             let result = check.and_then(|()| {
-                worktree::replace(
+                worktree::install(
                     &self.repo.root,
                     &change.path,
                     &change.expected,
                     change.next.as_ref(),
                     trash,
+                    &before_discard,
                 )
                 .map_err(|error| Status::Failed(error.to_string()))
             });
             let status = match result {
-                Ok(_) if undo => Status::Undone,
-                Ok(now) => {
-                    let trashed = change.next.is_none();
-                    reverse.push(Change {
-                        path: change.path.clone(),
-                        baseline: change.baseline,
-                        expected: now,
-                        next: change.expected.image.map(|s| s.contents),
-                    });
-                    if trashed {
-                        Status::Trashed
+                Ok(installed) => {
+                    // A verified replacement remains undoable even if disposal
+                    // of the displaced file or final mode persistence failed.
+                    let mut notes = Vec::new();
+                    if let Some(path) = installed.retained {
+                        notes.push(t!("原件保留在 {path}", path = path.display()));
+                    }
+                    if let Some(error) = installed.permission_error {
+                        notes.push(t!("请检查文件权限（{error}）", error));
+                    }
+                    let warning = (!notes.is_empty()).then(|| notes.join(" · "));
+                    if undo {
+                        warning.map_or(Status::Undone, Status::UndoneWithWarning)
                     } else {
-                        Status::Restored
+                        let trashed = change.next.is_none();
+                        reverse.push(Change {
+                            path: change.path.clone(),
+                            baseline: change.baseline,
+                            expected: installed.state,
+                            next: change.expected.image.map(|s| s.contents),
+                        });
+                        if trashed {
+                            Status::Trashed
+                        } else {
+                            warning.map_or(Status::Restored, Status::RestoredWithWarning)
+                        }
                     }
                 }
                 Err(status) => status,
@@ -410,8 +435,12 @@ impl Plan {
         }
         let files = self.files.clone();
         self.changes = reverse;
-        self.files
-            .retain(|row| matches!(row.status, Status::Restored | Status::Trashed));
+        self.files.retain(|row| {
+            matches!(
+                row.status,
+                Status::Restored | Status::Trashed | Status::RestoredWithWarning(_)
+            )
+        });
         Ok(Report {
             files,
             ticket: keep(self, true),

@@ -178,3 +178,61 @@ fn a_literal_crlf_file_round_trips_and_converted_worktrees_refuse_writes() {
     }
     assert_eq!((r.state("b"), r.index()), (manual, index));
 }
+
+#[test]
+fn a_failed_disposal_reports_the_retained_original_and_preserves_the_undo() {
+    let r = Repo::new();
+    r.write("a", AFTER);
+    let index = r.index();
+    let original = r.state("a");
+    let plan = Plan::preview(&r.shared, r.target("a")).unwrap();
+    let result = plan
+        .apply_checked(
+            &r.shared,
+            false,
+            Some(&r.trash),
+            |_| Ok(()),
+            || Err(io::ErrorKind::PermissionDenied.into()),
+        )
+        .unwrap();
+    let survivor = disk::read_dir(&r.root)
+        .unwrap()
+        .map(Result::unwrap)
+        .find(|entry| entry.file_name().to_string_lossy().starts_with(".fibo-"))
+        .unwrap()
+        .file_name()
+        .into_string()
+        .unwrap();
+    let [_, _, time, serial]: [&str; 4] =
+        survivor.split('-').collect::<Vec<_>>().try_into().unwrap();
+    let name = format!(
+        ".fibo-{}-{}-{}",
+        std::process::id(),
+        time.parse::<u128>().unwrap(),
+        serial.parse::<u64>().unwrap()
+    );
+    assert_eq!(survivor, name);
+    let undo = ticket(
+        result,
+        &[(
+            "a",
+            Status::RestoredWithWarning(t!("原件保留在 {path}", path = name)),
+        )],
+    );
+    assert_eq!(r.state(&name), original);
+    r.verify(
+        &[("a", BEFORE), ("b", BEFORE), ("c", BEFORE), (&name, AFTER)],
+        &format!("?? {name}\0"),
+        &index,
+    );
+    assert_eq!(
+        r.apply(&undo, true).unwrap(),
+        done(&[("a", Status::Undone)])
+    );
+    assert_eq!(r.state(&name), original);
+    r.verify(
+        &[("a", AFTER), ("b", BEFORE), ("c", BEFORE), (&name, AFTER)],
+        &format!(" M a\0?? {name}\0"),
+        &index,
+    );
+}

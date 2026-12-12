@@ -8,7 +8,15 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
 
 pub(super) fn read(file: &File, meta: &Metadata) -> io::Result<Attributes> {
+    if meta.uid() != unsafe { libc::geteuid() }
+        || !meta.is_file()
+        || meta.nlink() != 1
+        || meta.mode() & 0o7000 != 0
+    {
+        return Err(unsupported());
+    }
     Ok(Attributes {
+        owner: meta.uid(),
         group: meta.gid(),
         provenance: provenance(file, meta)?,
     })

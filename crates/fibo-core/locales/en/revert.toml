@@ -7,3 +7,7 @@
 "还原备份已满，请先检查运行目录下的 reverted 文件夹" = "Restore backups are full. Check the reverted folder in the runtime directory."
 "备份目录可能被 Git 收录，请先检查运行目录" = "Git could include these backups. Check the runtime directory first."
 "无法核对还原备份，文件未改动" = "Could not verify the restore backup. Files were left untouched."
+"原件保留在 {path}" = "Original retained at {path}"
+"请检查文件权限（{error}）" = "Check file permissions ({error})"
+"已还原，{note}" = "Restored. {note}"
+"已撤回还原，{note}" = "Restore undone. {note}"

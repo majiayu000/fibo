@@ -1,11 +1,13 @@
 use super::{Contents, Image, Path, State, valid_path};
 use crate::fs::open_file_id;
 use std::ffi::{CStr, CString};
-use std::fs::{File, Permissions};
-use std::io::{self, Read, Write};
+use std::fs::File;
+#[cfg(target_os = "linux")]
+use std::io::Write;
+use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::Component;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -197,135 +199,13 @@ fn unique() -> String {
     )
 }
 
-/// Write under a fresh name first. On an exchange, verify the displaced file
-/// *again* before discarding our backed-up copy. If a different file won the
-/// race, put it back without overwriting any newer arrival.
-pub fn replace(
-    root: &Path,
-    relative: &str,
-    expected: &State,
-    next: Option<&Contents>,
-    trash: Option<&Path>,
-) -> io::Result<State> {
-    replace_checked(root, relative, expected, next, trash, || {}, || {})
-}
-
-fn replace_checked(
-    root: &Path,
-    relative: &str,
-    expected: &State,
-    next: Option<&Contents>,
-    trash: Option<&Path>,
-    before_rename: impl FnOnce(),
-    before_rollback: impl FnOnce(),
-) -> io::Result<State> {
-    let (dir, name) = entry(root, relative)?;
-    let old = expected.image.as_ref();
-    let limit = old.map_or(0, |s| s.contents.bytes.len());
-    if &state(&dir, &name, limit)? != expected {
-        return Err(changed());
-    }
-    let temp = CString::new(format!(".{}", unique()))?;
-    let Some(next) = next else {
-        if old.is_none() {
-            return Err(invalid());
-        }
-        before_rename();
-        rename(&dir, &name, &dir, &temp, false)?;
-        let moved = (|| {
-            if &state(&dir, &temp, limit)? != expected {
-                return Err(changed());
-            }
-            into_trash(&dir, &temp, &root.join(relative), trash)
-        })();
-        if let Err(e) = moved {
-            rename(&dir, &temp, &dir, &name, false).map_err(|_| retained(&temp))?;
-            return Err(e);
-        }
-        return Ok(State {
-            parent: expected.parent,
-            image: None,
-        });
-    };
-    if next.mode & !0o777 != 0 {
-        return Err(invalid());
-    }
-    let mut file = open(&dir, &temp, libc::O_RDWR | libc::O_CREAT | libc::O_EXCL)?;
-    let staged = (|| {
-        // Check for an inherited ACL before writing any sensitive bytes.
-        let attributes = super::metadata::read(&file, &file.metadata()?)?;
-        file.write_all(&next.bytes)?;
-        file.set_permissions(Permissions::from_mode(next.mode))?;
-        file.sync_all()?;
-        Ok::<_, io::Error>(State {
-            parent: expected.parent,
-            image: Some(Image {
-                contents: Contents {
-                    attributes: Some(attributes),
-                    ..next.clone()
-                },
-                id: open_file_id(&file)?,
-                modified: file.metadata()?.modified()?,
-            }),
-        })
-    })()
-    .map_err(|error| {
-        // No complete trusted image exists for a partial write. Leave it alone.
-        io::Error::new(
-            error.kind(),
-            format!("{error} (temporary file: {})", temp.to_string_lossy()),
-        )
-    })?;
-    let actual = staged
-        .image
-        .as_ref()
-        .and_then(|s| s.contents.attributes.as_ref());
-    let required = next
-        .attributes
-        .as_ref()
-        .or_else(|| old.and_then(|s| s.contents.attributes.as_ref()));
-    if required.is_some() && required != actual {
-        discard_verified(&dir, &temp, &staged)?;
-        return Err(io::ErrorKind::Unsupported.into());
-    }
-    if !verified(&dir, &temp, &staged) {
-        return Err(retained(&temp));
-    }
-    if !verified(&dir, &name, expected) {
-        discard_verified(&dir, &temp, &staged)?;
-        return Err(changed());
-    }
-    before_rename();
-    if let Err(error) = rename(&dir, &temp, &dir, &name, old.is_some()) {
-        discard_verified(&dir, &temp, &staged)?;
-        return Err(error);
-    }
-    if !verified(&dir, &name, &staged) {
-        // A competing arrival must not be overwritten to put the old file back.
-        return Err(if old.is_some() {
-            retained(&temp)
-        } else {
-            changed()
-        });
-    }
-    if old.is_none() {
-        return Ok(staged);
-    }
-    if verified(&dir, &temp, expected) {
-        discard_verified(&dir, &temp, expected)?;
-        return Ok(staged);
-    }
-    // The user changed the file just before the first exchange. Reverse
-    // it only while our own image is still installed. A second arrival
-    // during this swap winds up at temp and must survive there.
-    if !verified(&dir, &name, &staged) {
-        return Err(retained(&temp));
-    }
-    before_rollback();
-    rename(&dir, &temp, &dir, &name, true).map_err(|_| retained(&temp))?;
-    discard_verified(&dir, &temp, &staged)?;
-    Err(changed())
-}
+#[path = "publish.rs"]
+mod publish;
+pub use publish::install;
+#[cfg(test)]
+pub(super) use publish::replace;
+#[cfg(test)]
+use publish::replace_checked;
 
 fn retained(temp: &CStr) -> io::Error {
     io::Error::other(format!(
@@ -408,8 +288,8 @@ fn trash_info(files: &Path, name: &CStr, original: &Path) -> io::Result<std::pat
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::os::unix::fs::symlink;
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::PathBuf;
 
     struct Fixture(PathBuf);
