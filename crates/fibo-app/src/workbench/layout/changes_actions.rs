@@ -2,6 +2,7 @@
 //! selected host, including when another machine is drawn in this window.
 use super::changes_panel::{ChangesPanel, Load, Source};
 use super::*;
+use fibo_core::delivery::Settled;
 use fibo_core::protocol::revert::{Action, Report, Target, review_id};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
@@ -44,12 +45,28 @@ impl Actions {
 /// including an empty Git view. No paths, file contents or tickets go to disk.
 static UNDO: Mutex<VecDeque<(String, Instant, String)>> = Mutex::new(VecDeque::new());
 
-fn remember(scope: &str, ticket: Option<&str>) {
-    let mut entries = UNDO.lock().unwrap_or_else(|e| e.into_inner());
-    entries.retain(|(known, _, _)| known != scope);
-    if let Some(ticket) = ticket {
-        entries.push_front((scope.to_owned(), Instant::now(), ticket.to_owned()));
-        entries.truncate(32);
+fn remember(
+    entries: &mut VecDeque<(String, Instant, String)>,
+    scope: &str,
+    action: &Action,
+    result: &Settled,
+    now: Instant,
+) {
+    let Settled::Confirmed(Reply::Revert(report)) = result else {
+        return;
+    };
+    match action {
+        Action::Undo(spent) => {
+            entries.retain(|(known, _, id)| known != scope || id != spent);
+        }
+        Action::Confirm(_) => {
+            if let Some(ticket) = &report.ticket {
+                entries.retain(|(known, _, _)| known != scope);
+                entries.push_front((scope.to_owned(), now, ticket.clone()));
+                entries.truncate(32);
+            }
+        }
+        Action::Preview(_) => {}
     }
 }
 
@@ -244,38 +261,41 @@ impl ChangesPanel {
             return;
         }
         let preview = matches!(action, Action::Preview(_));
-        let undo = matches!(action, Action::Undo(_));
         let scope = self.actions.scope.clone();
         let Ok(asked) = self
             .workbench
-            .read_with(cx, |w, _| w.store.send(Request::Revert(action)))
+            .read_with(cx, |w, _| w.store.revert(action.clone()))
         else {
             return;
         };
         self.actions.dialog = Some(Dialog::Busy);
         let read = cx.background_spawn(asked);
         cx.spawn(async move |this, cx| {
-            let result = read.await;
-            if undo {
-                remember(&scope, None);
-            } else if !preview
-                && let Ok(Reply::Revert(report)) = &result
-                && report.ticket.is_some()
-            {
-                remember(&scope, report.ticket.as_deref());
-            }
+            let delivery = read.await;
+            remember(
+                &mut UNDO.lock().unwrap_or_else(|e| e.into_inner()),
+                &scope,
+                &action,
+                &delivery,
+                Instant::now(),
+            );
+            let refresh = !preview && !matches!(delivery, Settled::Unknown { sent: false, .. });
+            let result = match delivery {
+                Settled::Confirmed(reply) => Ok(reply),
+                error => Err(error.words().unwrap_or_default()),
+            };
             this.update(cx, |this, cx| {
                 let dialog = match result {
                     Ok(Reply::Revert(report)) if preview => Dialog::Preview(report),
                     Ok(Reply::Revert(report)) => Dialog::Results(report),
-                    Err(e) if !e.to_string().contains("unknown variant") => {
-                        Dialog::Error(e.to_string())
-                    }
+                    Err(e) if !e.contains("unknown variant") => Dialog::Error(e),
                     _ => Dialog::Error(t!("请更新这台电脑的后台后再试，仍可查看改动").to_owned()),
                 };
                 this.actions.dialog = Some(dialog);
-                if !preview {
+                if refresh {
                     this.read_again(cx);
+                } else if !preview {
+                    this.actions.undo = last_undo(&scope);
                 }
                 cx.notify();
             })
@@ -323,5 +343,53 @@ impl Workbench {
             }),
             None => json!({"turn":panel.actions.key, "note":panel.actions.note}),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_confirmed_matching_undo_consumes_its_ticket() {
+        let now = Instant::now();
+        let entry = |id: &str| ("repo".to_owned(), now, id.to_owned());
+        let other = ("elsewhere".to_owned(), now, "A".to_owned());
+        let old = VecDeque::from([entry("A"), other.clone()]);
+        let newer = VecDeque::from([entry("B"), other.clone()]);
+        let mut receipts = old.clone();
+        let undo_a = Action::Undo("A".to_owned());
+        for sent in [false, true] {
+            let unknown = Settled::Unknown {
+                sent,
+                error: std::io::ErrorKind::TimedOut.into(),
+            };
+            remember(&mut receipts, "repo", &undo_a, &unknown, now);
+            assert_eq!(receipts, old);
+        }
+        let applied = |id: Option<&str>| {
+            Settled::Confirmed(Reply::Revert(Report {
+                ticket: id.map(str::to_owned),
+                files: Vec::new(),
+            }))
+        };
+        remember(
+            &mut receipts,
+            "repo",
+            &Action::Confirm("preview".into()),
+            &applied(Some("B")),
+            now,
+        );
+        assert_eq!(receipts, newer);
+        remember(&mut receipts, "repo", &undo_a, &applied(None), now);
+        assert_eq!(receipts, newer);
+        remember(
+            &mut receipts,
+            "repo",
+            &Action::Undo("B".into()),
+            &applied(None),
+            now,
+        );
+        assert_eq!(receipts, VecDeque::from([other]));
     }
 }
