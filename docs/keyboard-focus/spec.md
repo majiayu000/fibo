@@ -1,6 +1,18 @@
 # 不用鼠标也能走遍窗口：区域焦点和键盘光标
 
-状态：本机侧栏和看板的会话已接入键盘焦点。终端用 Ctrl+Tab 进入侧栏；用 Tab、Shift+Tab 或方向键移动焦点，回车打开。设置、状态栏和标签栏的焦点链待做。对应 [#611](https://github.com/majiayu000/fibo/issues/611)（11-26 窗口层审查，汇总在 #621）。
+## 当前操作
+
+对应 [#611](https://github.com/majiayu000/fibo/issues/611)。Ctrl+Tab 从主区去侧栏，再去窗口底部，最后回主区。Ctrl+Shift+Tab 反向移动。侧栏收起时跳过侧栏。终端里的普通 Tab 仍然交给终端。
+
+侧栏和看板用 Tab、Shift+Tab 或上下键移动，回车打开会话。底部从侧栏的设置齿轮开始，用左右键或 Tab 移到状态栏的各项，按空格或回车执行。Esc 回到主区。有面板或菜单时先关闭它。
+
+设置里用 Tab 走到分类，空格选中，再用 Tab 走到开关，按空格切换。插件页中也能进入「已安装」、插件详情和自画动画编辑器。焦点落到可视范围外时，设置页会滚到那个控件。标签栏仍使用已有的切换标签快捷键。
+
+## 原生复测
+
+用带 `fibo-app/visual-test` 的构建。让 `scripts/visual-fixture.py` 的 `prepare` 和 `capture` 都使用 `MOORING_PAGE_LIST=KeyboardWalk`。场景让测试终端读入一个字节，再从终端进入侧栏、状态栏和设置，逐个切换并还原开关。通知和中继使用本地测试接收器。结束后运行夹具的 `stop`。
+
+截图场景为 `Settings-Keyboard-Plugins-light`、`Settings-Keyboard-Plugins-dark`、`Settings-Keyboard-Sound-light`、`Settings-Keyboard-Sound-dark`。macOS 的 `AXSidebar` 和 `AXHistory` 还会写出测试窗口的 AppKit 辅助功能角色、可访问名称和屏幕位置。
 
 ## 要支撑的决定
 

@@ -256,6 +256,7 @@ impl SettingsView {
     fn face_tile(&self, cx: &Context<Self>) -> impl IntoElement {
         div()
             .id("complete-draw")
+            .map(|view| self.keyboard_button(view, cx))
             .role(gpui::accesskit::Role::Button)
             .aria_label(if face_editor::has_draft() {
                 t!("接着画")
@@ -274,7 +275,10 @@ impl SettingsView {
             .border(px(T::BORDER_WIDTH))
             .border_color(T::color(T::control()))
             .hover(|s| s.bg(T::color(T::chip())))
-            .on_click(cx.listener(|this, _, _, cx| this.face_open(None, cx)))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.face_open(None, cx);
+                this.focus_control("face-scramble", window, cx);
+            }))
             .child(
                 div()
                     .text_size(px(T::BODY_SIZE))
@@ -342,6 +346,7 @@ impl SettingsView {
         let hover_id = item.id.clone();
         div()
             .id(gpui::SharedString::from(format!("plugin-row-{}", item.id)))
+            .map(|view| self.keyboard_button(view, cx))
             .role(gpui::accesskit::Role::Button)
             .aria_label(gpui::SharedString::from(item.name.clone()))
             .px(px(T::S12))
@@ -369,7 +374,10 @@ impl SettingsView {
                     this.sync_player(cx);
                 }
             }))
-            .on_click(cx.listener(move |this, _, _, cx| this.open_item(opened.clone(), cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_item(opened.clone(), cx);
+                this.focus_control("plugin-back", window, cx);
+            }))
             .map(|d| match item.complete {
                 Some(complete) => d.child(
                     div()

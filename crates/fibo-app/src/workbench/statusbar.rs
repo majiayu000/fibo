@@ -91,6 +91,9 @@ impl Workbench {
             ]));
         div()
             .id("statusbar")
+            .track_focus(&self.regions.status)
+            .tab_group()
+            .focus_visible(super::render::session_keys::focus_ring)
             .h(px(T::STATUSBAR))
             .flex_shrink_0()
             .flex()
@@ -103,7 +106,11 @@ impl Workbench {
             .text_size(px(T::CHIP_SIZE))
             .font_features(T::tabular())
             .whitespace_nowrap()
-            .children(self.home_button(cx))
+            .children(self.home_button(cx).map(|button| {
+                button
+                    .tab_index(0)
+                    .focus_visible(super::render::session_keys::focus_ring)
+            }))
             .child(host)
             .child(div().flex_1())
             .children(self.update_item(cx))
@@ -671,6 +678,8 @@ impl Fit {
 pub(super) fn item(id: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .tab_index(0)
+        .focus_visible(super::render::session_keys::focus_ring)
         .role(gpui::accesskit::Role::Button)
         .h(px(T::STATUSBAR - T::S6))
         .px(px(T::S8))

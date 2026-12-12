@@ -12,6 +12,7 @@ credentials or user data. Needs a debug build with visual tests:
 
 Pages are the harness's names, e.g. MOORING_PAGE_LIST=Dense-first-standard-light,Main.
 MOORING_VISUAL_BIN picks the build directory (default target/debug).
+MOORING_PAGE_LIST=KeyboardWalk at prepare and capture adds a local plugin and a Tab byte probe.
 MOORING_FIXTURE_BOARD=1 at prepare fills the board's worst cases: a live running turn, three
 done sessions, and a long branch on every project.
 MOORING_FIXTURE_QUOTA_SPARE=1 at prepare has the week's usage window renew in five hours, for
@@ -163,6 +164,19 @@ if sys.argv[1] == 'prepare':
     parent = STATE.parent; parent.mkdir(parents=True, exist_ok=True)
     root = pathlib.Path(tempfile.mkdtemp(prefix='todo-', dir=parent)); home = pathlib.Path(tempfile.mkdtemp(prefix='kltodo-home-', dir='/tmp'))
     logs = home / '.codex/sessions'; logs.mkdir(parents=True); (home / '.claude/projects').mkdir(parents=True)
+    keyboard_walk = 'KeyboardWalk' in os.environ.get('MOORING_PAGE_LIST', '').split(',')
+    if keyboard_walk:
+        plugin = home / '.config/fibo/plugins/keyboard-fixture'
+        plugin.mkdir(parents=True)
+        (plugin / 'plugin.json').write_text(json.dumps({
+            'api': 1, 'id': 'keyboard-fixture', 'name': 'Keyboard fixture', 'version': '1.0.0',
+            'provides': ['actions'], 'mooring': 3, 'network': False,
+            'options': [{'key': 'enabled', 'title': 'Fixture option', 'type': 'boolean', 'default': False}],
+        }))
+        (plugin / 'actions.json').write_text(json.dumps({
+            'api': 1, 'actions': [{'id': 'keyboard-action', 'title': 'Fixture action',
+                                  'command': 'echo fixture', 'run': 'paste'}],
+        }))
     if pin := os.environ.get('MOORING_FIXTURE_QUOTA_PIN'):
         config = home / '.config/fibo'
         config.mkdir(parents=True)
@@ -349,6 +363,8 @@ if sys.argv[1] == 'prepare':
     for n in range(3):
         lines = ['› ' + titles[n], '', '• 已读取项目上下文', '• 修改标签命名', '', '此处为隔离视觉测试输出，未调用模型。']
         script = 'exec 3<' + shlex.quote(str(logs / f'visual-{n}.jsonl')) + '; printf "%s\\n" ' + ' '.join(shlex.quote(s) for s in lines) + '; while IFS= read -r line; do printf "%s\\n" "$line"; done'
+        if keyboard_walk and n == 0:
+            script = 'stty raw -echo; dd bs=1 count=1 of="$HOME/fixture-tab"; stty sane; ' + script
         r = rpc(root, {'Launch': {'id': f'p{n}', 'space': 's0', 'argv': [str(root / 'codex'), '-c', script], 'cwd': str(root / 'projects/工作空间'), 'cols': 90, 'rows': 35}}); assert 'Error' not in r, r
     if child_sources:
         visual_child_fixture.launch(root, child_sources, rpc)
@@ -456,6 +472,8 @@ else:
         # MOORING_LANG=en|zh renders the window in that language; without it the private HOME
         # has no choice saved and the window follows this Mac's language.
         if os.environ.get('MOORING_LANG'): env['MOORING_LANG'] = os.environ['MOORING_LANG']
+        if 'KeyboardWalk' in env['MOORING_PAGE_LIST'].split(','):
+            env['MOORING_PLUGIN_CATALOG'] = str(BASE / 'plugins')
         if os.environ.get('MOORING_FIXTURE_CHILD_ADAPTERS'): env['MOORING_FIXTURE_CHILD_ADAPTERS'] = os.environ['MOORING_FIXTURE_CHILD_ADAPTERS']
         # The Search page types this instead of its default query (反馈).
         if os.environ.get('MOORING_SEARCH_QUERY'): env['MOORING_SEARCH_QUERY'] = os.environ['MOORING_SEARCH_QUERY']

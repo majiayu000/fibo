@@ -1,5 +1,6 @@
 use super::*;
 mod accessibility;
+mod keyboard_walk;
 
 pub(super) fn start(
     handle: Option<WindowHandle<workbench::Workbench>>,
@@ -42,7 +43,7 @@ pub(super) fn start(
                         } else if page.starts_with("Settings-Keyboard-") {
                             view.visual_settings_close(cx);
                             "Settings-General"
-                        } else if page == "AXSidebar" {
+                        } else if matches!(page, "AXSidebar" | "KeyboardWalk") {
                             "Main"
                         } else if page == "AXHistory" {
                             "OverviewList"
@@ -54,6 +55,9 @@ pub(super) fn start(
                     .unwrap();
                 if let Some(scene) = page.strip_prefix("Settings-Keyboard-") {
                     accessibility::settings(handle, scene, cx);
+                }
+                if page == "KeyboardWalk" {
+                    keyboard_walk::run(handle, &directory, cx).await;
                 }
                 #[cfg(target_os = "macos")]
                 if matches!(page, "AXSidebar" | "AXHistory") {

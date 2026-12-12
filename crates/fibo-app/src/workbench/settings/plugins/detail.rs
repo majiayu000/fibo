@@ -262,6 +262,7 @@ impl SettingsView {
                     format!("plugin-switch-{}", p.id),
                     if on { t!("停用") } else { t!("启用") },
                 )
+                .map(|view| self.keyboard_button(view, cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if this.market.working.is_none() {
                         this.switch_plugin(id.clone(), !on, false, cx);
@@ -399,7 +400,18 @@ impl SettingsView {
                             Tab::Discover => t!("← 发现"),
                         },
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.close_item(cx))),
+                    .map(|view| self.keyboard_button(view, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_item(cx);
+                        this.focus_control(
+                            match tab {
+                                Tab::Installed => "plugin-tab-installed",
+                                Tab::Discover => "plugin-tab-discover",
+                            },
+                            window,
+                            cx,
+                        );
+                    })),
                 ),
             )
             .child(

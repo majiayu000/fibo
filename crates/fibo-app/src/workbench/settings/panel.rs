@@ -7,6 +7,10 @@ static DRAWS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::n
 impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(feature = "visual-test")]
+        if let Some(states) = &self.keyboard_switches {
+            states.borrow_mut().clear();
+        }
+        #[cfg(feature = "visual-test")]
         DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let searching = !self.query(cx).is_empty();
         if !self.market.loaded()
@@ -205,7 +209,8 @@ impl SettingsView {
                 window.focus_next(cx);
             }
         }
-        *self.reveal_switch.borrow_mut() = window.focused(cx);
+        *self.reveal_control.borrow_mut() = window.focused(cx);
+        cx.notify();
     }
 }
 
@@ -455,7 +460,7 @@ mod keyboard_tests {
         fixture.update_in(cx, |fixture, window, cx| {
             let settings = fixture.settings.read(cx);
             assert!(
-                settings.switch_focus.borrow()[&"notifications-toggle".into()].is_focused(window)
+                settings.control_focus.borrow()[&"notifications-toggle".into()].is_focused(window)
             );
         });
 
@@ -463,7 +468,7 @@ mod keyboard_tests {
         cx.simulate_keystrokes("tab");
         fixture.update_in(cx, |fixture, window, cx| {
             let settings = fixture.settings.read(cx);
-            assert!(settings.switch_focus.borrow()[&"sound-toggle".into()].is_focused(window));
+            assert!(settings.control_focus.borrow()[&"sound-toggle".into()].is_focused(window));
             assert!(
                 settings.market.scroll.offset().y < px(0.),
                 "keyboard focus reveals the sound switch in a short settings viewport"

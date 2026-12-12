@@ -48,7 +48,7 @@ pub struct Workbench {
     diagnostics_away: Option<Entity<diagnostics::DiagnosticView>>,
     settings: Option<Entity<settings::SettingsView>>,
     sidebar: sidebar_list::SidebarPrefs,
-    sidebar_focus: gpui::FocusHandle,
+    regions: render::session_keys::Regions,
     /// A session's live screen floated over the current tab from the sidebar.
     peek: Option<peek::Peek>,
     /// The machine this window's host runs on: this one, or another through its forward.
@@ -470,7 +470,7 @@ impl Workbench {
             diagnostics_away: None,
             settings: None,
             sidebar: sidebar_list::SidebarPrefs::load(),
-            sidebar_focus: cx.focus_handle(),
+            regions: render::session_keys::Regions::new(cx),
             peek: None,
             host: host.clone(),
             hosts: Default::default(),

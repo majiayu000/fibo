@@ -119,6 +119,75 @@ fn switch_body(on: bool) -> gpui::Div {
         )
 }
 impl SettingsView {
+    pub(super) fn control_handle(&self, id: gpui::ElementId, cx: &gpui::App) -> gpui::FocusHandle {
+        self.control_focus
+            .borrow_mut()
+            .entry(id)
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
+    /// When a plugin opens a different page the old click target disappears.
+    /// Give the new page a real focus target before the next key arrives.
+    pub(super) fn focus_control(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focus = self.control_handle(id.into(), cx);
+        window.focus(&focus, cx);
+        *self.reveal_control.borrow_mut() = Some(focus);
+        cx.notify();
+    }
+
+    pub(super) fn keyboard_button(
+        &self,
+        view: gpui::Stateful<gpui::Div>,
+        cx: &gpui::App,
+    ) -> gpui::Stateful<gpui::Div> {
+        self.keyboard_control(view, cx).focus_visible(focus_ring)
+    }
+
+    fn keyboard_control(
+        &self,
+        view: gpui::Stateful<gpui::Div>,
+        cx: &gpui::App,
+    ) -> gpui::Stateful<gpui::Div> {
+        let id = gpui::Element::id(&view).expect("settings control id");
+        let focus = self.control_handle(id, cx);
+        let view = view.track_focus(&focus);
+        if self.reveal_control.borrow().as_ref() != Some(&focus) {
+            return view;
+        }
+        self.reveal_control.take();
+        // Only the newly focused control needs measuring. A button or an entire
+        // plugin row can be the target, even when it starts outside the viewport.
+        let scroll = self.market.scroll.clone();
+        view.relative().child(
+            gpui::canvas(
+                move |bounds, window, _| {
+                    let viewport = scroll.bounds();
+                    let inset = px(T::S4);
+                    let delta = if bounds.top() - inset < viewport.top() {
+                        viewport.top() - bounds.top() + inset
+                    } else if bounds.bottom() + inset > viewport.bottom() {
+                        viewport.bottom() - bounds.bottom() - inset
+                    } else {
+                        return;
+                    };
+                    let mut offset = scroll.offset();
+                    offset.y += delta;
+                    scroll.set_offset(offset);
+                    window.on_next_frame(|window, _| window.refresh());
+                },
+                |_, _, _, _| (),
+            )
+            .absolute()
+            .inset_0(),
+        )
+    }
+
     pub(super) fn switch(
         &self,
         id: impl Into<gpui::ElementId>,
@@ -126,49 +195,24 @@ impl SettingsView {
         cx: &gpui::App,
     ) -> gpui::Stateful<gpui::Div> {
         let id = id.into();
-        let focus = self
-            .switch_focus
-            .borrow_mut()
-            .entry(id.clone())
-            .or_insert_with(|| cx.focus_handle().tab_stop(true))
-            .clone();
-        let focused_switch = focus.clone();
-        let reveal = self.reveal_switch.clone();
-        let scroll = self.market.scroll.clone();
-        let view = switch_body(on)
-            .on_children_prepainted(move |children, window, _| {
-                if reveal.borrow().as_ref() != Some(&focused_switch) {
-                    return;
-                }
-                *reveal.borrow_mut() = None;
-                // This switch's knob is inset inside its keyboard-focus outline.
-                let knob = children[0];
-                let viewport = scroll.bounds();
-                let inset = px(T::S4);
-                let delta = if knob.top() - inset < viewport.top() {
-                    viewport.top() - knob.top() + inset
-                } else if knob.bottom() + inset > viewport.bottom() {
-                    viewport.bottom() - knob.bottom() - inset
-                } else {
-                    return;
-                };
-                let mut offset = scroll.offset();
-                offset.y += delta;
-                scroll.set_offset(offset);
-                window.on_next_frame(|window, _| window.refresh());
-            })
-            .id(id);
-        switch_label(view, on)
-            .track_focus(&focus)
+        #[cfg(feature = "visual-test")]
+        if let Some(states) = &self.keyboard_switches {
+            states.borrow_mut().insert(id.to_string(), on);
+        }
+        self.keyboard_control(switch(id, on), cx)
             .focus_visible(|style| {
-                // The active track has the same tone as the ring. Draw on the card instead.
-                style.shadow(vec![gpui::BoxShadow {
-                    color: T::color(T::link()),
+                // Leave a gap even when the active track and the ring share a tone.
+                let outline = |color, spread| gpui::BoxShadow {
+                    color: T::color(color),
                     offset: gpui::point(px(0.), px(0.)),
                     blur_radius: px(0.),
-                    spread_radius: px(T::BORDER_WIDTH * 2.),
+                    spread_radius: px(spread),
                     inset: false,
-                }])
+                };
+                style.shadow(vec![
+                    outline(T::link(), T::S4),
+                    outline(T::popover(), T::S2),
+                ])
             })
     }
 }

@@ -246,16 +246,17 @@ impl SettingsView {
             for (id, name, field) in ways {
                 let mut on = chosen;
                 let selected = *field(&mut on);
-                choices = choices.child(segment(id, name, selected).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        let mut next = pinned_ask::current(cx);
-                        let f = field(&mut next);
-                        *f = !*f;
-                        this.text_error = pinned_ask::choose(next, cx).err();
-                        cx.refresh_windows();
-                        cx.notify();
-                    },
-                )));
+                choices = choices.child(
+                    self.keyboard_button(segment(id, name, selected), cx)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let mut next = pinned_ask::current(cx);
+                            let f = field(&mut next);
+                            *f = !*f;
+                            this.text_error = pinned_ask::choose(next, cx).err();
+                            cx.refresh_windows();
+                            cx.notify();
+                        })),
+                );
             }
             let note = if !chosen.any() {
                 t!("都没选：回答再长也不钉提问")
