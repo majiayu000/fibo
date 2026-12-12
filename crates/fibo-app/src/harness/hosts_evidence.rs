@@ -214,11 +214,22 @@ pub(super) fn start(
                 panic!("local writer unavailable: takeover={takeover}, screen={}, error={:?}",
                     state.vt.is_some(), state.error);
             };
+            let original_pane = pane.downgrade();
             drop(pane);
             let local = local_window(true).await;
             far.update(cx, |w, a| w.visual_remake_shown_pane(a));
             let pane = far.read_with(cx, |w, _| w.visual_shown_pane());
-            wait(500).await;
+            // The previous frame can still hold the launching connection. Retire
+            // it before closing the writer, or it can legitimately inherit input.
+            for _ in 0..80 {
+                cx.update_window(handle.into(), |_, w, a| { w.refresh(); w.draw(a).clear(a); }).unwrap();
+                wait(50).await;
+                if original_pane.upgrade().is_none() && pane.read_with(cx, |p, _| p.visual_vt_ready()) {
+                    break;
+                }
+            }
+            assert!(original_pane.upgrade().is_none(), "the old writable pane is still held");
+            assert!(pane.read_with(cx, |p, _| p.visual_vt_ready()), "the new pane never connected");
             assert!(pane.read_with(cx, |p, _| p.is_read_only()), "reopening the SSH pane took input");
             drop(local);
             wait(350).await;
