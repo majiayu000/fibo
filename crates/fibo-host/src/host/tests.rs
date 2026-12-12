@@ -311,3 +311,77 @@ fn a_terminal_that_moves_to_another_conversation_says_so_once() {
     );
     assert!(switched(&tracker.changes(&w)).is_empty(), "said once");
 }
+
+#[test]
+fn a_permission_wait_reaches_the_first_banner_without_enabling_terminal_answers() {
+    use crate::screen_rules::{explain, Rules, Source};
+    use fibo_core::content::Turn;
+    use serde_json::json;
+
+    let (mut host, root) = fixture();
+    host.workspace.settings.notifications = true;
+    host.workspace.agent_sessions = vec![session("live", 0, Some("t"), true).into()];
+    let waiting = Content {
+        turn: Turn::Waiting,
+        turn_key: "turn".into(),
+        turn_started: 7,
+        waiting_episode: 1,
+        waiting: "Permission required".into(),
+        ..Default::default()
+    };
+    host.workspace
+        .content
+        .insert("live".into(), Arc::new(waiting.clone()));
+    let declaration: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../plugins/opencode/agent.json")).unwrap();
+    let rules =
+        Arc::new(Rules::parse(&declaration["screen_rules"].to_string(), Source::Bundled).unwrap());
+    for buttons in [
+        "Allow once   Allow always   Reject",
+        "Allow once   Always allow   Reject",
+    ] {
+        let tail = format!("┃  △ Permission required\n┃  → Read src/main.rs\n┃  {buttons}\n");
+        host.screen_waits
+            .insert("t".into(), explain(rules.clone(), &tail));
+        let expected = Content {
+            permission_prompt: true,
+            ..waiting.clone()
+        };
+        let snapshot = host.snapshot();
+        assert_eq!(snapshot.content["live"].as_ref(), &expected);
+        assert_eq!(host.workspace.content["live"].as_ref(), &waiting);
+
+        let mut old = serde_json::to_value(&expected).unwrap();
+        assert_eq!(
+            old.as_object_mut().unwrap().remove("permission_prompt"),
+            Some(json!(true))
+        );
+        assert_eq!(serde_json::from_value::<Content>(old).unwrap(), waiting);
+    }
+
+    let shared = Arc::new(Mutex::new(host));
+    let claim = Request::ClaimNotification {
+        session: "live".into(),
+        key: "waiting:turn:7:1".into(),
+        approval: true,
+    };
+    // No authenticated provider. The first claim can open, the next is a duplicate.
+    for expected in [true, false] {
+        let reply = client::dispatch(&shared, claim.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(reply).unwrap(),
+            json!({"NotificationClaimed":expected})
+        );
+    }
+    let mut host = lock(&shared).unwrap();
+    let question = explain(
+        crate::screen_rules::default_rules(),
+        "Which option?\n❯ 1. First\n  2. Second\nEnter to select · Esc to cancel",
+    );
+    assert_eq!(question.question(), Some("Which option?"));
+    host.screen_waits.insert("t".into(), question);
+    assert_eq!(host.snapshot().content["live"].as_ref(), &waiting);
+    drop(host);
+    drop(shared);
+    fs::remove_dir_all(root).unwrap();
+}

@@ -101,6 +101,7 @@ fn banner_title(agent: &str, group: State) -> String {
     }
 }
 /// A banner to post: session, dedupe key, title, body, and whether it may sound.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) struct Banner {
     pub session: String,
     pub key: String,
@@ -153,7 +154,8 @@ fn entered(before: &Workspace, after: &Workspace, watching: Option<&str>) -> Vec
                 title: banner_title(s.runtime.name(), group),
                 body,
                 urgent: group.blocked(),
-                approval: group == State::Waiting && !c.approval.is_empty(),
+                approval: group == State::Waiting
+                    && (c.permission_prompt || !c.approval.is_empty()),
             })
         })
         .collect()

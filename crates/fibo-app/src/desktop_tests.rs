@@ -473,3 +473,47 @@ fn the_panel_refreshes_for_a_newer_revision_and_asks_the_host_when_unsure() {
     assert_eq!(wanted(3, 8, true, true), Some(None));
     assert_eq!(wanted(8, 8, true, true), Some(None));
 }
+
+#[test]
+fn the_first_permission_banner_claims_an_action_before_the_http_overlay() {
+    use fibo_core::content::Turn;
+    let mut w = Workspace::default();
+    w.settings.notifications = true;
+    session(&mut w, "test", Turn::Waiting, 0);
+    let c = std::sync::Arc::make_mut(w.content.get_mut("test").unwrap());
+    c.turn_key = "turn".into();
+    c.turn_started = 7;
+    c.waiting_episode = 1;
+    c.waiting = "Permission required".into();
+    let before = Workspace::default();
+    let expected = |key: &str, approval| {
+        vec![Banner {
+            session: "test".into(),
+            key: key.into(),
+            title: "Claude Code 有话问你".into(),
+            body: "工作空间 · Permission required".into(),
+            urgent: true,
+            approval,
+        }]
+    };
+    // Identical words from a normal question must not offer even an explicit Open.
+    let key = "waiting:turn:7:1";
+    assert_eq!(entered(&before, &w, None), expected(key, false));
+    std::sync::Arc::make_mut(w.content.get_mut("test").unwrap()).permission_prompt = true;
+    assert_eq!(entered(&before, &w, None), expected(key, true));
+
+    let mut detailed = w.clone();
+    let c = std::sync::Arc::make_mut(detailed.content.get_mut("test").unwrap());
+    c.approval = "src/main.rs".into();
+    c.approval_kind = "read".into();
+    assert_eq!(entered(&w, &detailed, None), Vec::<Banner>::new());
+
+    let mut next = detailed.clone();
+    std::sync::Arc::make_mut(next.content.get_mut("test").unwrap()).approval_notification =
+        Some("second".into());
+    assert_eq!(
+        entered(&detailed, &next, None),
+        expected("provider-approval:turn:7:second", true)
+    );
+    assert_eq!(entered(&next, &next, None), Vec::<Banner>::new());
+}
