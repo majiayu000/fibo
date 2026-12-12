@@ -1,6 +1,6 @@
 # 看改动加上「未提交的改动」视图
 
-状态：方案，待用户拍板，未改代码。对应 [#601](https://github.com/majiayu000/fibo/issues/601)（11-26 竞品对照，汇总在 #621）。
+状态：已按方案 A 实现查看、桌面看过标记、逐文件还原及撤回。支持范围和备份位置见 [12-12 决定](../decisions/2026-12-12-guarded-file-restore.md)。下文保留最初方案。对应 [#601](https://github.com/majiayu000/fibo/issues/601)。
 
 ## 要支撑的决定
 

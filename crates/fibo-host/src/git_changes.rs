@@ -47,7 +47,10 @@ pub fn read(cwd: &Path) -> io::Result<Option<rp::Diff>> {
     let base = if head { "HEAD" } else { EMPTY_TREE };
     let diff = |extra: &[&str]| {
         let mut c = git(&top);
-        c.args(["diff", "-M", "--no-color", "--no-ext-diff", "--no-textconv"])
+        // Even with optional locks off, diff can rewrite the index stat cache
+        // when an atomic replacement restored the same bytes as HEAD.
+        c.args(["-c", "diff.autoRefreshIndex=false"])
+            .args(["diff", "-M", "--no-color", "--no-ext-diff", "--no-textconv"])
             .args(extra)
             .args([base, "--"]);
         c
@@ -79,9 +82,11 @@ pub fn read(cwd: &Path) -> io::Result<Option<rp::Diff>> {
     }))
 }
 
-/// Files `--name-status -z` names, with `--numstat -z`'s counts (same order, same options).
+/// With index refresh off, --name-status can include a stat-only change after
+/// restoring a file. --numstat and the patch omit those files. Match names,
+/// otherwise the next file's patch would be shown under the restored path.
 fn tracked(status: &[u8], numstat: &[u8]) -> Vec<rp::DiffFile> {
-    let mut files = Vec::new();
+    let mut statuses = std::collections::HashMap::new();
     let mut s = fields(status).into_iter();
     while let Some(code) = s.next() {
         let renamed = code.starts_with('R') || code.starts_with('C');
@@ -93,26 +98,31 @@ fn tracked(status: &[u8], numstat: &[u8]) -> Vec<rp::DiffFile> {
             Some('R') => "R",
             _ => "M",
         };
+        statuses.insert(path, status);
+    }
+    // `added\tremoved\tpath`, or for a rename `added\tremoved\t` then old and new apart.
+    let mut files = Vec::new();
+    let mut n = fields(numstat).into_iter();
+    while let Some(line) = n.next() {
+        let mut parts = line.splitn(3, '\t');
+        let added = parts.next().and_then(|a| a.parse().ok()).unwrap_or(0);
+        let removed = parts.next().and_then(|r| r.parse().ok()).unwrap_or(0);
+        let path = match parts.next() {
+            Some("") => match n.nth(1) {
+                Some(path) => path,
+                None => break,
+            },
+            Some(path) => path.to_owned(),
+            None => break,
+        };
         files.push(rp::DiffFile {
+            status: statuses.remove(&path).unwrap_or("M").into(),
             path,
-            added: 0,
-            removed: 0,
-            status: status.into(),
+            added,
+            removed,
             patch: String::new(),
             truncated: false,
         });
-    }
-    // `added\tremoved\tpath`, or for a rename `added\tremoved\t` then old and new apart.
-    let mut n = numstat.split(|b| *b == 0).filter(|f| !f.is_empty());
-    for file in &mut files {
-        let Some(line) = n.next() else { break };
-        let line = String::from_utf8_lossy(line);
-        let mut parts = line.splitn(3, '\t');
-        file.added = parts.next().and_then(|a| a.parse().ok()).unwrap_or(0);
-        file.removed = parts.next().and_then(|r| r.parse().ok()).unwrap_or(0);
-        if parts.next().is_some_and(str::is_empty) {
-            n.nth(1);
-        }
     }
     files
 }
@@ -212,4 +222,53 @@ fn new_file(top: &Path, path: String, budget: &mut usize) -> rp::DiffFile {
         file.truncated = true;
     }
     file
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stat_only_path_cannot_steal_the_next_files_counts_or_patch() {
+        let status = b"M\0restored\0M\0real\tchange\0R100\0old\0new\0D\0binary\0";
+        let counts = b"2\t1\treal\tchange\x000\t0\t\0old\0new\0-\t-\tbinary\0";
+        let file = |path: &str, status: &str, added, removed| rp::DiffFile {
+            path: path.into(),
+            status: status.into(),
+            added,
+            removed,
+            patch: String::new(),
+            truncated: false,
+        };
+        assert_eq!(
+            tracked(status, counts),
+            [
+                file("real\tchange", "M", 2, 1),
+                file("new", "R", 0, 0),
+                file("binary", "D", 0, 0),
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_utf8_names_are_display_only_and_do_not_collide_with_another_path() {
+        let files = tracked(b"M\0bad-\xff\0D\0good\0", b"4\t2\tbad-\xff\x000\t1\tgood\0");
+        let expected = serde_json::json!([
+            {"path":"bad-\u{fffd}", "added":4, "removed":2, "status":"M","patch":"","truncated":false},
+            {"path":"good", "added":0, "removed":1, "status":"D","patch":"","truncated":false}
+        ]);
+        let writable: Vec<_> = files
+            .iter()
+            .map(|f| fibo_platform::fs::worktree::valid_path(&f.path))
+            .collect();
+        assert_eq!(
+            (serde_json::to_value(files).unwrap(), writable),
+            (expected, vec![false, true])
+        );
+    }
 }

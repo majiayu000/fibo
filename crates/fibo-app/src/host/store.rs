@@ -74,6 +74,27 @@ pub struct Store {
     _recognition_connection: RecognitionConnection,
 }
 
+/// Only an explicit refusal of the new read operation allows falling back
+/// to the original worktree view. Never replay a mutation or a transport error.
+fn read_compatible(
+    request: &Request,
+    mut ask: impl FnMut(&Request) -> io::Result<Reply>,
+) -> io::Result<Reply> {
+    let result = ask(request);
+    if let Request::GitReview { terminal } = request
+        && result.as_ref().is_err_and(|error| {
+            error
+                .to_string()
+                .starts_with("unsupported or invalid request: unknown variant")
+        })
+    {
+        return ask(&Request::GitChanges {
+            terminal: terminal.clone(),
+        });
+    }
+    result
+}
+
 impl Store {
     pub fn new(socket: PathBuf, status: UnboundedSender<StatusLink>) -> Self {
         let recognition_connection = RecognitionConnection::new(&socket, status);
@@ -321,8 +342,22 @@ impl Store {
     }
     pub fn send(&self, request: Request) -> impl Future<Output = io::Result<Reply>> + use<> {
         let socket = self.socket.clone();
-        async move { rpc(&socket, &request) }
+        async move { read_compatible(&request, |ask| rpc(&socket, ask)) }
     }
+
+    /// Keep the delivery evidence for a restore. The window must distinguish
+    /// an unsent action from lost confirmation and never automatically retry.
+    pub fn revert(&self, action: revert::Action) -> impl Future<Output = Settled> + use<> {
+        let socket = self.socket.clone();
+        async move {
+            fibo_core::delivery::attempt_with_timeout(
+                &socket,
+                &Request::Revert(action),
+                Duration::from_secs(120),
+            )
+        }
+    }
+
     /// A user's request: resent with the same id while the host is away, until it is
     /// confirmed, refused, or `PATIENCE` says its outcome is unknown.
     pub fn deliver(
@@ -511,5 +546,63 @@ fn worktree_refusal(error: io::Error) -> io::Error {
         io::Error::other(t!("后台版本太旧，建不了 worktree；重启后台后再试"))
     } else {
         error
+    }
+}
+
+#[cfg(test)]
+mod git_review_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_an_unsupported_git_review_retries_as_the_old_read_only_request() {
+        let request = Request::GitReview {
+            terminal: "pane-1".to_owned(),
+        };
+        let mut calls = Vec::new();
+        let old = "unsupported or invalid request: unknown variant `GitReview`";
+        let answer = read_compatible(&request, |ask| {
+            calls.push(serde_json::to_value(ask).unwrap());
+            if matches!(ask, Request::GitReview { .. }) {
+                Err(io::Error::other(old))
+            } else {
+                Ok(Reply::GitChanges(None))
+            }
+        })
+        .unwrap();
+        assert_eq!(
+            (calls, serde_json::to_value(answer).unwrap()),
+            (
+                vec![
+                    json!({"GitReview":{"terminal":"pane-1"}}),
+                    json!({"GitChanges":{"terminal":"pane-1"}})
+                ],
+                json!({"GitChanges":null})
+            )
+        );
+
+        let scenarios = [
+            (
+                request,
+                "input unavailable",
+                json!({"GitReview":{"terminal":"pane-1"}}),
+            ),
+            (
+                Request::Revert(revert::Action::Undo("one".into())),
+                old,
+                json!({"Revert":{"Undo":"one"}}),
+            ),
+        ];
+        for (request, error, expected) in scenarios {
+            let mut calls = Vec::new();
+            let result = read_compatible(&request, |ask| {
+                calls.push(serde_json::to_value(ask).unwrap());
+                Err(io::Error::other(error))
+            });
+            assert_eq!(
+                (calls, result.unwrap_err().to_string()),
+                (vec![expected], error.to_owned())
+            );
+        }
     }
 }

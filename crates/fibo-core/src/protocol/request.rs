@@ -331,6 +331,13 @@ pub enum Request {
     GitChanges {
         terminal: String,
     },
+    /// The same native worktree view plus evidence for verified restores.
+    GitReview {
+        terminal: String,
+    },
+    /// Preview a worktree operation or spend a ticket previously issued by this host.
+    /// An older host rejects the request and can still show its read-only diffs.
+    Revert(revert::Action),
     /// `fibo run`, just before it types its task in: `start`'s first message is the one the
     /// terminal's Agent gets now, kept as `Workspace::agent_starts` the way a `Launch`'s start
     /// is. Not at launch: a run that never hands its task over has started nothing. Ignored

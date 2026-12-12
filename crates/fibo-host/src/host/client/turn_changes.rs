@@ -6,6 +6,7 @@
 use super::*;
 use fibo_core::model::Agent;
 use fibo_core::turn_diff::{unrecorded, Composer, Disk, TurnChanges};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -21,7 +22,7 @@ const MOST_COMPARED: u64 = 16 << 20;
 /// The current turn's files of `session`, newest change first. Each is summed to get its net
 /// counts, but what it changed is only read when `read_file` asks.
 pub(super) fn read(shared: &Shared, session: &str) -> io::Result<Reply> {
-    let (log, agent, cwd, since, touched, index) = {
+    let (log, agent, cwd, since, touched, index, source) = {
         let host = lock(shared)?;
         let s = (host.workspace.agent_sessions.iter())
             .find(|s| s.id == session)
@@ -38,13 +39,27 @@ pub(super) fn read(shared: &Shared, session: &str) -> io::Result<Reply> {
             content.map_or(0, |c| c.turn_key().0),
             touched,
             host.index.forker()?,
+            content
+                .filter(|c| !c.partial_history && c.ended_turn().is_some())
+                .and_then(|c| c.turn_start_source.clone()),
         )
     };
     let index = index.open()?;
     let start = index.turn_start(&log, since)?;
     let until = Instant::now() + READ_FOR;
     let log_id = fibo_platform::fs::file_id(Path::new(&log), &std::fs::metadata(&log)?)?.inode;
-    let sums = read_edits(agent, Path::new(&log), &cwd, start, since, until)?;
+    let Scan {
+        sums,
+        record_digest,
+    } = scan(
+        agent,
+        Path::new(&log),
+        &cwd,
+        start,
+        since,
+        until,
+        source.as_ref(),
+    )?;
     let mut sums: Vec<_> = sums.into_iter().collect();
     sums.sort_by_key(|(_, (_, lines))| std::cmp::Reverse(lines.last().copied()));
     let mut files = Vec::with_capacity(sums.len());
@@ -59,7 +74,11 @@ pub(super) fn read(shared: &Shared, session: &str) -> io::Result<Reply> {
             files.push(unrecorded(&full, added, removed));
         }
     }
-    Ok(Reply::TurnChanges(TurnChanges { log: log_id, files }))
+    Ok(Reply::TurnChanges(TurnChanges {
+        log: log_id,
+        files,
+        record_digest,
+    }))
 }
 
 /// What the current turn did to `path`, from the log lines `read` named.
@@ -131,9 +150,12 @@ fn finish(sum: Composer, path: &str) -> fibo_core::turn_diff::TurnFile {
     }
 }
 
-/// Every file's edits logged at or after `since`, summed, with where in the log they are.
-/// `start` is the log and offset of the turn's opening message; another log there, or none,
-/// means from the top.
+struct Scan {
+    sums: HashMap<String, (Composer, Vec<u64>)>,
+    record_digest: Option<[u8; 32]>,
+}
+
+#[cfg(test)]
 fn read_edits(
     agent: Agent,
     log: &Path,
@@ -142,15 +164,44 @@ fn read_edits(
     since: u64,
     until: Instant,
 ) -> io::Result<HashMap<String, (Composer, Vec<u64>)>> {
+    Ok(scan(agent, log, cwd, start, since, until, None)?.sums)
+}
+
+/// Every file's edits logged at or after `since`, summed, with where in the log they are.
+/// `start` is the log and offset of the turn's opening message; another log there, or none,
+/// means from the top.
+fn scan(
+    agent: Agent,
+    log: &Path,
+    cwd: &str,
+    start: Option<(u64, u64)>,
+    since: u64,
+    until: Instant,
+    source: Option<&fibo_core::content::Source>,
+) -> io::Result<Scan> {
     let mut sums: HashMap<String, (Composer, Vec<u64>)> = HashMap::new();
     let Some(marker) = crate::agents::edit_marker(agent) else {
-        return Ok(sums);
+        return Ok(Scan {
+            sums,
+            record_digest: None,
+        });
     };
     let file = std::fs::File::open(log)?;
     let inode = fibo_platform::fs::open_file_id(&file)?.inode;
+    let len = file.metadata()?.len();
+    let start_of_proof = source
+        .filter(|s| {
+            s.inode == inode
+                && Path::new(&s.path) == log
+                && s.offset < len
+                && len - s.offset <= MOST_LINE
+        })
+        .map(|s| s.offset);
+    let mut hash: Option<Sha256> = None;
     let mut lines = BufReader::with_capacity(1 << 16, file);
     let mut at = 0;
     if let Some((_, offset)) = start.filter(|(i, _)| *i == inode) {
+        let offset = start_of_proof.map_or(offset, |here| offset.min(here));
         lines.seek(SeekFrom::Start(offset))?;
         at = offset;
     }
@@ -159,16 +210,36 @@ fn read_edits(
         line.clear();
         let read = (&mut lines).take(MOST_LINE).read_until(b'\n', &mut line)?;
         if read == 0 {
-            return Ok(sums);
+            let record_digest = hash
+                .filter(|_| at == len && Instant::now() < until)
+                .map(|hash| hash.finalize().into());
+            return Ok(Scan {
+                sums,
+                record_digest,
+            });
         }
         let here = at;
         at += read as u64;
+        // Hash exactly what produced the file list. Re-reading only when
+        // previewing would silently trust a same-inode rewrite in between.
+        if Some(here) == start_of_proof {
+            hash = Some(Sha256::new());
+        }
+        if !line.ends_with(b"\n") {
+            hash = None;
+        }
+        if let Some(hash) = &mut hash {
+            hash.update(&line);
+        }
         if line.len() as u64 == MOST_LINE && !line.ends_with(b"\n") {
             at += lines.skip_until(b'\n')? as u64;
             continue;
         }
         if Instant::now() > until {
-            return Ok(sums);
+            return Ok(Scan {
+                sums,
+                record_digest: None,
+            });
         }
         if !holds(&line, marker) {
             continue;

@@ -38,6 +38,9 @@ impl ChangesPanel {
                         .when(on, |d| d.bg(T::color(T::selection())))
                         .hover(|d| d.bg(T::color(T::button_hover())))
                         .on_click(cx.listener(move |this, _, _, cx| this.show(i, cx)))
+                        .when(self.actions.seen(i), |d| {
+                            d.child(div().text_color(T::color(T::link())).child("✓"))
+                        })
                         .child(
                             div()
                                 .flex_1()

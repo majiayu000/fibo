@@ -1,4 +1,4 @@
-//! Show the worktree's Git changes in the same read-only panel as the turn's log.
+//! Show the worktree's Git changes in the same panel as the turn's log.
 use super::changes_panel::{COVERS, ChangesPanel, Source};
 use super::*;
 use fibo_core::turn_diff::{
@@ -47,7 +47,7 @@ impl Workbench {
         };
         let below = pane.read(cx).cursor_depth().is_some_and(|d| d < COVERS);
         let workbench = cx.entity().downgrade();
-        let asked = self.store.send(Request::GitChanges {
+        let asked = self.store.send(Request::GitReview {
             terminal: terminal.to_owned(),
         });
         let view = cx.new(|cx| {
@@ -126,6 +126,7 @@ fn created(file: &DiffFile) -> bool {
 pub(super) fn summaries(diff: &Diff) -> TurnChanges {
     TurnChanges {
         log: 0,
+        record_digest: None,
         files: diff
             .files
             .iter()
@@ -187,12 +188,15 @@ thread_local! {
 }
 
 #[cfg(feature = "visual-test")]
-fn record_test_button(
+pub(super) fn record_test_button(
     button: gpui::Stateful<gpui::Div>,
     terminal: &str,
 ) -> gpui::Stateful<gpui::Div> {
     static RECORD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        std::env::var("MOORING_REVIEW_QUEUE_EVIDENCE").as_deref() == Ok("git-changes")
+        matches!(
+            std::env::var("MOORING_REVIEW_QUEUE_EVIDENCE").as_deref(),
+            Ok("git-changes" | "git-revert")
+        )
     });
     button.when(*RECORD, |button| {
         let terminal = terminal.to_owned();

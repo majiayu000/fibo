@@ -10,6 +10,9 @@ in its terminals are a script that writes a Codex log, so every card shows Codex
 """
 import json, os, pathlib, shutil, socket, struct, subprocess, sys, tempfile, time
 STATE = pathlib.Path.home() / 'Library/Caches/MooringTodoDemo/state.json'
+REVERT = os.environ.get('MOORING_REVIEW_QUEUE_EVIDENCE') == 'git-revert'
+if REVERT:
+    STATE = pathlib.Path(__file__).resolve().parents[1] / 'target/r/state.json'
 def read(s, n):
     b = b''
     while len(b) < n:
@@ -107,11 +110,37 @@ def git_changes_fixture(root, env):
         }}})
 
 
+def revert_fixture(project, home):
+    """One shell edit and one three-file tool edit, with an extra human change."""
+    env = {'HOME': str(home), 'PATH': '/usr/bin:/bin', 'GIT_CONFIG_NOSYSTEM': '1'}
+    def git(*args):
+        subprocess.run(['git', '-C', str(project), '-c', 'user.name=Fixture',
+                        '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false',
+                        *args], env=env, check=True)
+    git('init', '-q', '-b', 'fixture')
+    for name in ('00-script.txt', 'alpha.txt', 'beta.txt'):
+        (project / name).write_text('before\nuntouched\n')
+    git('add', '.')
+    git('commit', '-qm', 'fixture')
+    source = project / '00-script.txt'
+    source.write_bytes(subprocess.check_output(['sed', 's/before/script/', str(source)], env=env))
+    (project / 'alpha.txt').write_text('after\nuntouched\n')
+    (project / 'beta.txt').write_text('after\nmanual change\n')
+    (project / 'new.txt').write_text('created\n')
+    patch = {'type': 'update', 'unified_diff': '@@ -1 +1 @@\n-before\n+after\n'}
+    return {'type': 'item_completed', 'item': {'type': 'FileChange', 'id': 'edit',
+            'status': 'completed', 'changes': {
+                str(project / 'alpha.txt'): patch, str(project / 'beta.txt'): patch,
+                str(project / 'new.txt'): {'type': 'add', 'content': 'created\n'}}}}
+
+
 cmd = sys.argv[1]
 if cmd == 'start':
     bindir = pathlib.Path(sys.argv[2]).resolve()
     STATE.parent.mkdir(parents=True, exist_ok=True)
-    root = pathlib.Path(tempfile.mkdtemp(prefix='d-', dir=STATE.parent)); home = pathlib.Path(tempfile.mkdtemp(prefix='mtd-', dir='/tmp'))
+    if REVERT and STATE.exists():
+        sys.exit('Stop the previous git-revert fixture first.')
+    root = pathlib.Path(tempfile.mkdtemp(prefix='d-', dir=STATE.parent)); home = pathlib.Path(tempfile.mkdtemp(prefix='mtd-', dir=STATE.parent if REVERT else '/tmp'))
     logs = home / '.codex/sessions'; logs.mkdir(parents=True); (home / '.claude/projects').mkdir(parents=True)
     tools = root / 'bin'; tools.mkdir()
     for name in ('claude', 'codex', 'grok'):
@@ -131,6 +160,8 @@ if cmd == 'start':
                (at - 600, 'event_msg', {'type': 'task_started', 'turn_id': cid + '-t'})]
         if state == 'ask': rec.append((at, 'event_msg', {'type': 'request_user_input', 'message': '要不要继续？', 'questions': [{'question': '要不要继续？', 'options': [{'label': '继续'}, {'label': '停'}]}]}))
         elif state == 'done':
+            if n == 9 and REVERT:
+                rec.append((at-4, 'event_msg', revert_fixture(project, home)))
             if n == 9 and walk == 'changes':
                 path = project / 'review-example.txt'
                 path.write_text('after review\n')
@@ -185,6 +216,10 @@ if cmd == 'start':
         STATE.write_text(json.dumps({'root': str(root), 'home': str(home), 'host': host.pid, 'app': 0})); print('host only', root); sys.exit()
     evidence = sys.argv[3:] and ['--visual-evidence', str(pathlib.Path(sys.argv[3]).resolve())]
     if evidence:
+        if REVERT:
+            token = os.urandom(16).hex()
+            (root / 'revert-fixture').write_text(token)
+            env['FIBO_REVERT_FIXTURE'] = token
         walk = os.environ.get('MOORING_REVIEW_QUEUE_EVIDENCE')
         if walk:
             env['MOORING_REVIEW_QUEUE_EVIDENCE'] = walk

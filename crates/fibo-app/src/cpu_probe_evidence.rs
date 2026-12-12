@@ -638,7 +638,10 @@ async fn changes_frames(
             file
         })
         .collect();
-    let changes = TurnChanges { log: 0, files };
+    let changes = TurnChanges {
+        files,
+        ..Default::default()
+    };
     let terminal = handle
         .update(cx, |v, _, _| v.visual_shown_terminal())
         .unwrap();

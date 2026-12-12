@@ -9,6 +9,7 @@ mod tab_lift;
 use drag::DropState;
 use resize::SplitDrag;
 pub(super) use tab_lift::{DraggedTab, veil};
+mod changes_actions;
 mod changes_files;
 mod changes_panel;
 mod changes_rows;
