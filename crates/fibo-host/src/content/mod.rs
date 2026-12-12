@@ -23,7 +23,7 @@ mod rules;
 pub use children::{children, link_child, Children, CHILD_SIGNAL};
 pub use db::{card, load, save, save_records, save_state, schema};
 use rules::*;
-pub(crate) use rules::{claims_done, re, user_text};
+pub(crate) use rules::{claims_done, preview_ports, re, user_text};
 // A session_meta line may exceed the 16 KiB head budget because of base_instructions.
 // Decode only complete top-level metadata values in its prefix, never scan its body.
 pub fn header_value(runtime: Agent, bytes: &[u8]) -> Option<Value> {
@@ -292,6 +292,15 @@ pub struct Record {
     pub code: Option<i32>,
 }
 impl Parser {
+    pub(crate) fn remember_reply_ports(&mut self, full: &str) {
+        let ports = &mut self.card.long_reply_ports;
+        ports.clear();
+        if full != self.card.last_reply && full.contains("://") {
+            ports.extend(preview_ports(full));
+            ports.sort_unstable();
+            ports.dedup();
+        }
+    }
     pub fn observe_header(&mut self, runtime: Agent, line: &[u8]) {
         if let Some(v) = header_value(runtime, line) {
             self.metadata(runtime, &v);
@@ -389,6 +398,7 @@ impl Parser {
         } else {
             self.record("assistant", s.clone(), "", None, at, source);
             self.card.last_reply = short(&s, 1400);
+            self.remember_reply_ports(&s);
             if final_answer {
                 self.card.completed_claim = claims_done(&s);
             }

@@ -5,12 +5,13 @@
 //! ends: a turn that left only servers behind is over. A shell whose processes listen
 //! on a chosen TCP port is a server; so is one running longer than [`JOB_LIMIT`], which
 //! covers what listens on nothing (`tail -f`, a watcher). A port the system handed out
-//! (bound to 0, so in the ephemeral range) does not count: that is a tool talking to its
-//! own helper, like a renderer serving a page to its headless browser. Neither does a
-//! port another process of the same tree connects to: that server is a part of the
-//! script, and ends with it. Shells are found among the agent's child processes by the
-//! command the Stop hook listed, or after a host restart by what the agent's log says it
-//! ran. The rules and the real cases behind them:
+//! (bound to 0, so in the ephemeral range) usually belongs to a tool talking to its
+//! own helper. A lone listener on the exact local URL given in the reply is a preview.
+//! A renderer serving its own browser is still a job. So is a script connecting to
+//! a server within its process tree: the server is part of the script and ends with it.
+//! Shells are found among the agent's child processes by the command the Stop hook
+//! listed, or after a host restart by what the agent's log says it ran. The rules
+//! and the real cases behind them:
 //! docs/decisions/2026-11-04-background-shell-own-client.md.
 use crate::shell_match::runs;
 use fibo_platform::inspect;
@@ -32,8 +33,27 @@ pub struct Seen {
     pub own_client: bool,
     pub worker: bool,
     pub age: u64,
-    /// The lowest chosen port the tree listens on, to tell you which one is left running.
+    /// The chosen or confirmed preview port, to tell you which one is left running.
     pub port: Option<u16>,
+    /// Only a lone process listening on one temporary port can be a shared preview.
+    pub ephemeral: Option<u16>,
+}
+
+impl Seen {
+    /// Match a loopback URL in this session's reply, never the command, a log excerpt
+    /// or another session's reply. Neither an unverified URL nor a socket alone suffices.
+    pub fn for_reply(mut self, reply: &str, long_reply_ports: &[u16]) -> Self {
+        if let Some(port) = self.ephemeral {
+            if long_reply_ports.contains(&port)
+                || crate::content::preview_ports(reply).any(|p| p == port)
+            {
+                self.listening = true;
+                self.port = Some(port);
+                self.worker = false;
+            }
+        }
+        self
+    }
 }
 
 /// Which rule a judgment came from, for `fibo explain` and the host log.
@@ -41,6 +61,7 @@ pub struct Seen {
 pub enum Why {
     NoPort,
     Listening,
+    Preview,
     ListeningOnce,
     OwnClient,
     TooOld,
@@ -53,7 +74,8 @@ impl Why {
         match self {
             Self::NoPort => "进程在，没有固定端口",
             Self::Listening => "监听固定端口",
-            Self::ListeningOnce => "刚看到固定端口，连续两次才算服务",
+            Self::Preview => t!("正在监听回复中给出的本机预览端口"),
+            Self::ListeningOnce => t!("刚看到监听端口，连续两次才算服务"),
             Self::OwnClient => "脚本自己连自己的端口",
             Self::TooOld => "已跑满 2 小时",
             Self::Ended => "进程已结束，等 Agent 醒来",
@@ -139,6 +161,7 @@ fn verdict(before: Option<Judged>, seen: Option<Seen>) -> Judged {
         None => Why::Ended,
         Some(s) if s.listening && own_client && s.worker => Why::OwnClient,
         Some(s) if s.listening && job => Why::ListeningOnce,
+        Some(s) if s.listening && s.ephemeral.is_some() => Why::Preview,
         Some(s) if s.listening => Why::Listening,
         Some(_) => Why::NoPort,
     };
@@ -193,6 +216,7 @@ fn seen_all(found: Vec<(String, u32, Vec<u32>)>, now: u64) -> io::Result<HashMap
         .map(|(id, pid, tree)| {
             let seen = Seen {
                 listening: tree.iter().any(|p| sockets.listening.contains_key(p)),
+                ephemeral: sockets.preview_candidate(&tree),
                 own_client: sockets.own_client(&tree),
                 worker: tree
                     .iter()
@@ -233,10 +257,19 @@ fn tree(root: u32) -> Vec<u32> {
 struct Sockets {
     /// Pid -> the chosen (not ephemeral) ports it listens on.
     listening: HashMap<u32, HashSet<u16>>,
+    ephemeral: HashMap<u32, HashSet<u16>>,
     /// (pid, port): a connection from that pid to a port on this machine.
     dialing: Vec<(u32, u16)>,
 }
 impl Sockets {
+    fn preview_candidate(&self, tree: &[u32]) -> Option<u16> {
+        let [pid] = tree else { return None };
+        let ports = self.ephemeral.get(pid)?;
+        if ports.len() != 1 || self.listening.contains_key(pid) {
+            return None;
+        }
+        ports.iter().next().copied()
+    }
     /// Whether a process of `tree` is connected to a port another process of it listens on.
     fn own_client(&self, tree: &[u32]) -> bool {
         self.dialing.iter().any(|(client, port)| {
@@ -258,9 +291,9 @@ fn sockets(pids: &[u32]) -> io::Result<Sockets> {
     crate::recognition::LSOF_SPAWNS.fetch_add(1, Ordering::Relaxed);
     Ok(chosen(inspect::tcp_sockets(pids)?))
 }
-/// Leaves out the ports the system handed out: only a chosen one says "server".
+/// Only a chosen port says "server" by itself. Keep temporary ports separate
+/// until the session that owns a command is known.
 fn chosen(found: inspect::TcpSockets) -> Sockets {
-    // A server meant to be visited is put on a port below what the system hands out.
     let handed_out = inspect::first_handed_out_port();
     let mut out = Sockets {
         dialing: found.connected,
@@ -269,6 +302,8 @@ fn chosen(found: inspect::TcpSockets) -> Sockets {
     for (pid, port) in found.listening {
         if port < handed_out {
             out.listening.entry(pid).or_default().insert(port);
+        } else {
+            out.ephemeral.entry(pid).or_default().insert(port);
         }
     }
     out
@@ -291,6 +326,7 @@ mod tests {
         worker: true,
         age: 60,
         port: None,
+        ephemeral: None,
     };
     const SERVER: Seen = Seen {
         listening: true,
@@ -298,6 +334,7 @@ mod tests {
         worker: false,
         age: 60,
         port: None,
+        ephemeral: None,
     };
     /// A script's own server with its client connected at this look.
     const OWN: Seen = Seen {
@@ -306,6 +343,7 @@ mod tests {
         worker: true,
         age: 60,
         port: None,
+        ephemeral: None,
     };
     /// The same script between requests: not connected, but a worker is alive.
     const BETWEEN: Seen = Seen {
@@ -314,6 +352,7 @@ mod tests {
         worker: true,
         age: 60,
         port: None,
+        ephemeral: None,
     };
     const OLD: Seen = Seen {
         listening: false,
@@ -321,6 +360,7 @@ mod tests {
         worker: true,
         age: JOB_LIMIT,
         port: None,
+        ephemeral: None,
     };
     /// The judgment after these looks, in order.
     fn after(looks: &[Option<Seen>]) -> Judged {
@@ -334,7 +374,22 @@ mod tests {
     /// A new mistake gets a row here and in the decision record this module names.
     #[test]
     fn known_cases() {
+        let temporary = Seen {
+            ephemeral: Some(54651),
+            ..YOUNG
+        };
+        let preview = temporary.for_reply("[打开网页](http://127.0.0.1:54651/)", &[]);
         let cases: &[(&str, &[Option<Seen>], bool)] = &[
+            (
+                "a link to the one live temporary port, 2026-12-12 (#828)",
+                &[Some(temporary), Some(preview), Some(preview)],
+                false,
+            ),
+            (
+                "a renderer's temporary port was not given to the user",
+                &[Some(temporary), Some(temporary)],
+                true,
+            ),
             (
                 "tests or a build: no port",
                 &[Some(YOUNG), Some(YOUNG)],
@@ -409,6 +464,54 @@ mod tests {
         ];
         for (name, looks, job) in cases {
             assert_eq!(after(looks).job, *job, "{name}");
+        }
+    }
+    #[test]
+    fn only_the_exact_local_preview_of_a_lone_listener_counts() {
+        let sockets = chosen(inspect::TcpSockets {
+            listening: vec![
+                (1, 54651),
+                (1, 54651),
+                (2, 54652),
+                (2, 54653),
+                (3, 8000),
+                (3, 54651),
+            ],
+            connected: vec![(4, 54651)],
+        });
+        let seen = Seen {
+            ephemeral: sockets.preview_candidate(&[1]),
+            ..YOUNG
+        };
+        for reply in [
+            "[打开](http://127.0.0.1:54651/)",
+            "预览：https://LOCALHOST:54651",
+            "http://[::1]:54651?check=true",
+            "Preview: http://localhost:54651.",
+            "**http://localhost:54651**",
+            "Try ~~http://localhost:54651~~, then continue.",
+            "预览在http://localhost:54651。",
+        ] {
+            let preview = judge(None, Some(seen.for_reply(reply, &[])));
+            assert!(!preview.job, "{reply}");
+            assert_eq!(preview.port, Some(54651));
+            assert_eq!(preview.why, Why::Preview);
+        }
+        for reply in [
+            "54651",
+            "http://localhost:54652/",
+            "http://localhost:546510/",
+            "http://localhost:54651@example.com/",
+            "http://localhost:54651.example.com/",
+            "http://localhost:54651.foo@example.com/",
+            "http://example.com/path/http://localhost:54651",
+            "http://example.com:54651/",
+        ] {
+            let job = judge(None, Some(seen.for_reply(reply, &[])));
+            assert!(job.job && job.port.is_none(), "{reply}");
+        }
+        for tree in [&[1, 4][..], &[2], &[3], &[4]] {
+            assert_eq!(sockets.preview_candidate(tree), None, "{tree:?}");
         }
     }
     #[test]

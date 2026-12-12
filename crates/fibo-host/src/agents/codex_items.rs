@@ -50,6 +50,8 @@ pub(super) fn response_said(parser: &mut Parser, s: String, at: u64, source: &So
 pub(super) fn final_said(parser: &mut Parser, s: String, at: u64, source: &Source) {
     let s = spoken(s);
     if short(&s, 1400) == parser.card.last_reply {
+        // The final item's prefix can match while the link at its end changed.
+        parser.remember_reply_ports(&s);
         parser.card.completed_claim = claims_done(&s);
         parser.card.updated = parser.card.updated.max(at);
         return;
@@ -211,6 +213,25 @@ mod tests {
             .collect()
     }
     use said_in as said;
+
+    #[test]
+    fn a_link_beyond_the_excerpt_tracks_only_the_latest_reply() {
+        let mut p = Parser::default();
+        let prefix = "字".repeat(1500);
+        feed(
+            &mut p,
+            &[response(&format!("{prefix} http://localhost:51001"))],
+        );
+        assert_eq!(p.card.long_reply_ports, [51001]);
+        feed(
+            &mut p,
+            &[done(&format!("{prefix} http://localhost:51002/"))],
+        );
+        assert_eq!(p.card.long_reply_ports, [51002]);
+        assert!(!p.card.last_reply.contains("51002"));
+        feed(&mut p, &[response("short reply")]);
+        assert!(p.card.long_reply_ports.is_empty());
+    }
 
     /// Every shape the last 30 real rollouts show gives one record per message.
     #[test]

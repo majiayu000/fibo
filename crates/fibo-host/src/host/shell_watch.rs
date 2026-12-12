@@ -65,13 +65,14 @@ impl ShellWatch {
         &mut self,
         session: &str,
         pids: Vec<String>,
+        workspace: &Workspace,
         seen: &HashMap<String, Seen>,
     ) -> bool {
         self.judged
             .retain(|(s, id), _| s != session || pids.contains(id));
         let tasks = pids.iter().map(|p| (p.clone(), String::new())).collect();
         let targets = [(session.to_owned(), 0, tasks)];
-        let changed = self.judge(&targets, seen);
+        let changed = self.judge(&targets, workspace, seen);
         let before = self.found.insert(session.to_owned(), pids);
         changed || before != self.found.get(session).cloned()
     }
@@ -88,13 +89,24 @@ impl ShellWatch {
         }
     }
     /// One look's verdicts; whether any shell changed sides.
-    fn judge(&mut self, targets: &[(String, u32, Tasks)], seen: &HashMap<String, Seen>) -> bool {
+    fn judge(
+        &mut self,
+        targets: &[(String, u32, Tasks)],
+        workspace: &Workspace,
+        seen: &HashMap<String, Seen>,
+    ) -> bool {
         let mut changed = false;
         for (session, _, tasks) in targets {
+            let (reply, ports) = workspace
+                .content
+                .get(session)
+                .map(|c| (c.last_reply.as_str(), c.long_reply_ports.as_slice()))
+                .unwrap_or_default();
             for (task, _) in tasks {
                 let key = (session.clone(), task.clone());
                 let before = self.judged.get(&key).copied();
-                let now = shells::judge(before, seen.get(task).copied());
+                let seen = seen.get(task).map(|s| s.for_reply(reply, ports));
+                let now = shells::judge(before, seen);
                 changed |= before.map(|b| (b.job, b.port, b.why == shells::Why::Ended))
                     != Some((now.job, now.port, now.why == shells::Why::Ended));
                 // Ids only: a command line may hold a secret.
@@ -244,7 +256,7 @@ fn read_screens(shared: &Shared) {
 /// a process, since reading a log is the slow part; a young one may not be logged yet.
 fn look_for_commands(
     shared: &Shared,
-    looking: &found_shells::Looking,
+    looking: &[found_shells::Looking],
     claimed: &mut HashMap<(String, u32), bool>,
 ) {
     if looking.is_empty() {
@@ -253,33 +265,48 @@ fn look_for_commands(
     }
     // Each CLI's processes once per look, whatever number of its sessions are looked for.
     let mut of_cli: HashMap<&'static str, Vec<(u32, String)>> = HashMap::new();
+    let mut owners = HashMap::new();
     let mut found = Vec::with_capacity(looking.len());
     let mut pids = HashSet::new();
     // The system names a process by its file; a test's fake CLI is a link to the shell.
     let fake = std::env::var("MOORING_CLI_PROCESS").ok();
-    for (session, agent, log) in looking {
-        let commands = of_cli.entry(agent.executable()).or_insert_with_key(|name| {
-            crate::cli_commands::commands_of(fake.as_deref().unwrap_or(name))
-        });
+    for target in looking {
+        let owner_key = crate::agents::adapter(target.agent).conversation_env();
+        let commands = of_cli
+            .entry(target.agent.executable())
+            .or_insert_with_key(|name| {
+                crate::cli_commands::commands_of(fake.as_deref().unwrap_or(name))
+            });
         let mine = commands
             .iter()
             .filter(|(pid, command)| {
-                let key = (session.clone(), *pid);
+                let key = (target.session.clone(), *pid);
                 if let Some(known) = claimed.get(&key) {
                     return *known;
                 }
-                let ran = crate::cli_commands::log_ran(log, command).unwrap_or(false);
+                let ran = crate::cli_commands::log_ran(&target.log, command).unwrap_or(false);
                 if ran || shells::age(*pid) > 60 {
                     claimed.insert(key, ran);
                 }
                 ran
+            })
+            // Check even cached log hits: the child of a shell may only appear
+            // after the first look. Never use an environment id to grant a match.
+            .filter(|(pid, _)| {
+                owner_key.is_none_or(|key| {
+                    owners
+                        .entry((*pid, key))
+                        .or_insert_with(|| crate::cli_commands::conversation(*pid, key))
+                        .as_ref()
+                        .is_none_or(|owner| *owner == target.cli_id)
+                })
             })
             .map(|(pid, _)| {
                 pids.insert(*pid);
                 pid.to_string()
             })
             .collect();
-        found.push((session, mine));
+        found.push((&target.session, mine));
     }
     // Share the socket scan, while each session sees only the roots its own log claimed.
     let seen = match shells::look_at(&pids) {
@@ -293,11 +320,14 @@ fn look_for_commands(
         return;
     };
     // Log and socket reads run outside the lock. Ignore sessions that moved on meanwhile.
-    let still_looking: HashSet<_> = host.looking().into_iter().map(|(id, _, _)| id).collect();
+    let still_looking: HashSet<_> = host.looking().into_iter().map(|s| s.session).collect();
     let mut changed = false;
     for (session, mine) in found {
         if still_looking.contains(session) {
-            changed |= host.shell_watch.found_now(session, mine, &seen);
+            let host = &mut *host;
+            changed |= host
+                .shell_watch
+                .found_now(session, mine, &host.workspace, &seen);
         }
     }
     if changed {
@@ -380,7 +410,8 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
                 let Ok(mut host) = lock(&shared) else {
                     return;
                 };
-                let changed = host.shell_watch.judge(&targets, &seen);
+                let host = &mut *host;
+                let changed = host.shell_watch.judge(&targets, &host.workspace, &seen);
                 // Nothing to store; a new revision makes clients fetch the overlaid snapshot.
                 if changed {
                     let next = host.workspace.clone();
@@ -466,13 +497,18 @@ mod tests {
             worker: false,
             age: 60,
             port: None,
+            ephemeral: None,
         };
         let targets = vec![(
             "s".to_owned(),
             1,
             vec![("b1".to_owned(), "python3 -m http.server".to_owned())],
         )];
-        judged.judge(&targets, &HashMap::from([("b1".to_owned(), server)]));
+        judged.judge(
+            &targets,
+            &Workspace::default(),
+            &HashMap::from([("b1".to_owned(), server)]),
+        );
         assert!(!judged.job("s", "b1"));
     }
     /// v0.1.6 acceptance `st.bgshell`: Codex reports `done` (OSC 7501) as its turn ends,
@@ -501,13 +537,14 @@ mod tests {
             worker: false,
             age: 5,
             port,
+            ephemeral: None,
         };
         let both = HashMap::from([
             ("10".to_owned(), seen(false, None)),
             ("11".to_owned(), seen(true, Some(18767))),
         ]);
         host.shell_watch
-            .found_now("s", vec!["10".into(), "11".into()], &both);
+            .found_now("s", vec!["10".into(), "11".into()], &host.workspace, &both);
         let said = Said {
             state: "done".into(),
             kind: None,
@@ -525,7 +562,8 @@ mod tests {
         assert_eq!(w.content["s"].turn, Turn::Completed);
         // The job ended: only the server is found, and the row says it was left.
         let server = HashMap::from([("11".to_owned(), seen(true, Some(18767)))]);
-        host.shell_watch.found_now("s", vec!["11".into()], &server);
+        host.shell_watch
+            .found_now("s", vec!["11".into()], &host.workspace, &server);
         let w = host.snapshot();
         let b = w.content["s"].background.unwrap();
         assert_eq!((b.shells, b.jobs), (1, 0));
@@ -604,7 +642,7 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         let _ = fs::remove_dir_all(&root);
-        assert!(host.shell_watch.judge(&targets, &seen));
+        assert!(host.shell_watch.judge(&targets, &host.workspace, &seen));
         assert_eq!(jobs(&host), 1);
     }
     /// The same restart, for a shell a subagent started: Claude Code lists it with the
@@ -664,7 +702,7 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         let _ = fs::remove_dir_all(&root);
-        host.shell_watch.judge(&targets, &seen);
+        host.shell_watch.judge(&targets, &host.workspace, &seen);
         let mut w = host.workspace.clone();
         host.overlay_shells(&mut w);
         assert_eq!(w.content["s"].background.unwrap().jobs, 1);

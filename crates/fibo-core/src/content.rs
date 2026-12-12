@@ -100,6 +100,10 @@ pub struct Content {
     pub asks: Vec<Quote>,
     pub evidence: Vec<Evidence>,
     pub last_reply: String,
+    /// Local HTTP(S) ports from a reply too long for the card. Keep only numbers,
+    /// so a host takeover can still check the listener without enlarging the excerpt.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub long_reply_ports: Vec<u16>,
     pub turn: Turn,
     pub turn_started: u64,
     /// The log record that began this turn, when the parser saw it.

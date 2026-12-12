@@ -1,5 +1,9 @@
 # `fibo` CLI (`crates/fibo-host`): usage, skills, hooks, remote, themes, and plugins.
 
+# background_shells.rs
+"正在监听回复中给出的本机预览端口" = "Listening on the local preview port shared in the reply"
+"刚看到监听端口，连续两次才算服务" = "New listener. Two consecutive observations identify a service."
+
 # agents/hooks.rs
 "{agent} 不需要 Hook：它的进程或文件已能说明对话" = "{agent} does not need hooks: its process or transcript already tracks sessions"
 "settings 不是 JSON 对象，未改动" = "settings is not a JSON object; left unchanged"

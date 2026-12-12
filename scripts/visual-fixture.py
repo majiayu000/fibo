@@ -28,6 +28,8 @@ MOORING_SETTINGS_QUERY at capture types into the settings search, for a card bel
 MOORING_FIXTURE_EMPTY=1 at prepare makes one space with no sessions, for Main or EmptyTab.
 MOORING_FIXTURE_EXITED_TERMINAL=1 at prepare keeps an exited shell's tab across a host
 handoff, for Main.
+MOORING_FIXTURE_PREVIEW=1 shows a finished Codex turn with a real local HTTP server
+on an ephemeral port, for Main and PaneMenu on macOS.
 MOORING_FIXTURE_FRESH=1 with MOORING_FIXTURE_BOARD adds a Codex just opened, not spoken to yet.
 MOORING_FIXTURE_UNLINKED=1 at prepare adds a tab of Agents no conversation is tied to, for the
 SidebarUnlinked-* pages.
@@ -116,6 +118,45 @@ def patch(path):
     return ('Success. Updated the following files:\nM ' + path, f'*** Begin Patch\n*** Update File: {path}\n@@\n{body}*** End Patch')
 
 
+def preview(root, project, logs, deadline):
+    """Use a real listener and the CLI footer so both builds judge the same evidence."""
+    (root / 'codex').symlink_to('/bin/sh')
+    output, ready = root / 'banner', root / 'ready'
+    command = f'{shlex.quote(sys.executable)} -u -m http.server 0 --bind 127.0.0.1'
+    script = (f'CODEX_THREAD_ID=visual-0 {command} >{shlex.quote(str(output))} </dev/null & '
+              f'while [ ! -e {shlex.quote(str(ready))} ]; do sleep 0.1; done; '
+              'cat reply; printf "\\n1 background terminal running · /ps to view · /stop to close\\n"; read -r line')
+    launch = {'id': 'p0', 'space': 's0', 'argv': [str(root / 'codex'), '-c', script],
+              'cwd': str(project), 'cols': 100, 'rows': 30}
+    assert 'Error' not in rpc(root, {'Launch': launch})
+    edit(root, {'CreateTab': {'tab': {'id': 'feedback', 'space': 's0', 'title': '网页预览',
+                                     'default_task': None, 'layout': {'Leaf': 'p0'}}}})
+    while not output.exists() or ' port ' not in output.read_text():
+        assert time.monotonic() < deadline, 'no listener'
+        time.sleep(.05)
+    port = int(output.read_text().split(' port ')[1].split()[0])
+    reply = f'网页已生成，预览地址为 http://127.0.0.1:{port}/'
+    (project / 'reply').write_text(reply + '\n')
+    log = logs / 'visual-0.jsonl'
+    now = int(time.time())
+    rows = [(now - 10, 'session_meta', {'id': 'visual-0', 'cwd': str(project), 'source': 'cli'}),
+            (now - 9, 'event_msg', {'type': 'task_started', 'turn_id': 't1'}),
+            (now - 8, 'event_msg', {'type': 'user_message', 'message': '打开网页预览'}),
+            *call('visual-0', 1, command, 'running', now - 5),
+            (now, 'event_msg', {'type': 'task_complete', 'last_agent_message': reply})]
+    log.write_text(''.join(json.dumps({'timestamp': at, 'type': t, 'payload': p}) + '\n' for at, t, p in rows))
+    pid = rpc(root, 'Workspace')['Workspace']['terminals'][0]['pid']
+    assert 'Error' not in rpc(root, {'Hook': {'runtime': 'Codex', 'pid': pid, 'cli_session_id': 'visual-0',
+                                              'transcript': str(log), 'ended': False, 'event': None}})
+    ready.touch()
+    while True:
+        content = rpc(root, 'Workspace')['Workspace']['content']
+        if any(s['id'].isdigit() for c in content.values() for s in c.get('shells', [])):
+            break
+        assert time.monotonic() < deadline, 'no preview process matched'
+        time.sleep(.1)
+
+
 if sys.argv[1] == 'prepare':
     parent = STATE.parent; parent.mkdir(parents=True, exist_ok=True)
     root = pathlib.Path(tempfile.mkdtemp(prefix='todo-', dir=parent)); home = pathlib.Path(tempfile.mkdtemp(prefix='kltodo-home-', dir='/tmp'))
@@ -128,15 +169,19 @@ if sys.argv[1] == 'prepare':
         config = home / '.config/fibo'; config.mkdir(parents=True, exist_ok=True)
         (config / 'machines.json').write_text('[{"host": "agentos.invalid", "auto": true}, {"host": "mini.invalid"}]')
     exited_terminal = os.environ.get('MOORING_FIXTURE_EXITED_TERMINAL')
-    if os.environ.get('MOORING_FIXTURE_EMPTY') or exited_terminal:
-        project = root / 'projects/Resize regression'; project.mkdir(parents=True)
+    with_preview = os.environ.get('MOORING_FIXTURE_PREVIEW')
+    if os.environ.get('MOORING_FIXTURE_EMPTY') or exited_terminal or with_preview:
+        name = '网页预览' if with_preview else 'Resize regression'
+        project = root / 'projects' / name; project.mkdir(parents=True)
         env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': str(home), 'CODEX_HOME': str(home / '.codex'), 'CLAUDE_CONFIG_DIR': str(home / '.claude'), 'LANG': 'en_US.UTF-8'}
+        if with_preview: env['MOORING_CLI_PROCESS'] = 'bash'  # /bin/sh on macOS
         host = subprocess.Popen([str(BIN / 'fibo'), 'serve', '--runtime', str(root / 'runtime')], env=env, stdout=subprocess.DEVNULL, stderr=open(root / 'host.log', 'w'), start_new_session=True)
         STATE.write_text(json.dumps({'root': str(root), 'home': str(home), 'host': host.pid}))
         deadline = time.monotonic() + 30
         while not (root / 'runtime/workbench.sock').exists():
             assert host.poll() is None and time.monotonic() < deadline; time.sleep(.05)
-        edit(root, {'AddSpace': {'id': 's0', 'name': 'Resize regression', 'cwd': str(project)}})
+        edit(root, {'AddSpace': {'id': 's0', 'name': name, 'cwd': str(project)}})
+        if with_preview: preview(root, project, logs, deadline)
         if exited_terminal:
             launch = {'id': 'exited', 'space': 's0', 'argv': ['/bin/sh', '-c', 'exit 0'],
                       'cwd': str(project), 'cols': 80, 'rows': 24}

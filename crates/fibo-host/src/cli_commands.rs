@@ -4,6 +4,18 @@ use crate::background_shells::{children, contains};
 use fibo_platform::inspect;
 use std::io;
 
+/// A shared daemon may start the same command in unrelated conversations. A
+/// readable owner can veto a log match. Older clients leave no marker, so keep
+/// the log check in that case. macOS can hide a system shell's environment even
+/// when the one program it is waiting for still has the marker.
+pub fn conversation(pid: u32, key: &str) -> Option<String> {
+    let read = |p| inspect::env_var(p, key).filter(|v| !v.is_empty());
+    read(pid).or_else(|| match children(pid).as_slice() {
+        [child] => read(*child),
+        _ => None,
+    })
+}
+
 /// Commands a CLI named `executable` runs, wherever it runs them: `(pid, command line)`
 /// for the children of every such process, in a terminal or a shared daemon. Not its MCP
 /// servers and helpers, which talk to it over stdin, and not more of the CLI itself.
