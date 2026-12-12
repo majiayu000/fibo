@@ -619,6 +619,9 @@ impl Workbench {
             .map(|s| s.name.clone())
     }
     pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.on_shown(cx, |shown, cx| shown.open_palette(window, cx));
+    }
+    fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.hide();
         self.search.open = true;
         self.search.worktree_space = self
@@ -643,7 +646,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_search(window, cx);
+        self.open_palette(window, cx);
         self.search.branch_parent = Some(parent.into());
         self.search.index = 0;
         self.search.scroll.scroll_to_item(0);
@@ -653,6 +656,11 @@ impl Workbench {
         self.search.hide();
         self.restore_shown_focus(cx);
         cx.notify();
+    }
+    #[cfg(feature = "visual-test")]
+    pub fn visual_palette_new_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        assert!(self.search.is_open());
+        self.open_hit(Hit::NewSession, window, cx);
     }
 }
 

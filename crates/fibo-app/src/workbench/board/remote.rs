@@ -33,6 +33,13 @@ enum Target {
 }
 
 impl RemoteCard {
+    pub(in crate::workbench) fn session(&self) -> Option<&str> {
+        match &self.target {
+            Target::Terminal(card) => card.session.as_deref(),
+            Target::Session(s) => Some(&s.id),
+        }
+    }
+
     /// Session ID for the owner's host, folder only for its own cache.
     fn pr_source(&self, snapshot: Option<&str>, owner: Option<&str>) -> Option<(&str, &str)> {
         if !self.online || snapshot? != owner? {
@@ -238,18 +245,50 @@ impl Workbench {
         out.extend(self.quiet_space_board_lines(cx));
         out
     }
-    /// Every other machine's card the board shows now. A filter for this machine's
-    /// spaces, changes or closed sessions shows none of them; the Agent filter applies.
-    pub(in crate::workbench) fn remote_cards(&self) -> Vec<RemoteCard> {
+    /// A space and its closed list belong to this machine. Changes use the
+    /// window's cutoff against each owner's parsed content, just like local rows.
+    pub(in crate::workbench) fn remote_cards(
+        &self,
+        cx: &App,
+        mut count: impl FnMut(Agent),
+    ) -> Vec<RemoteCard> {
         let o = &self.overview;
-        if o.filter_space.is_some() || o.changed_only || o.closed_only {
+        if o.filter_space.is_some() || o.closed_only {
             return Vec::new();
         }
-        (0..self.machines.len())
-            .filter(|index| !self.machine_quiet(*index))
-            .flat_map(|index| self.machine_cards(index))
-            .filter(|r| o.agent.is_none_or(|a| Some(a) == r.agent()))
-            .collect()
+        let mut out = Vec::new();
+        for index in (0..self.machines.len()).filter(|i| !self.machine_quiet(*i)) {
+            let owner = self.machine_view(index);
+            let changed = o.changed_only.then(|| {
+                let mut ids = FxHashSet::default();
+                if let Some(owner) = &owner {
+                    let w = &owner.read(cx).workspace;
+                    for s in &w.agent_sessions {
+                        if changed_since(w, s, o.since) {
+                            ids.insert(s.id.as_str());
+                        }
+                    }
+                }
+                ids
+            });
+            for r in self.machine_cards(index) {
+                let agent = r.agent();
+                if r.online
+                    && r.column != Column::Done
+                    && let Some(a) = agent
+                {
+                    count(a);
+                }
+                if o.agent.is_none_or(|a| Some(a) == agent)
+                    && changed
+                        .as_ref()
+                        .is_none_or(|ids| r.session().is_some_and(|id| ids.contains(id)))
+                {
+                    out.push(r);
+                }
+            }
+        }
+        out
     }
     fn machine_cards(&self, index: usize) -> Vec<RemoteCard> {
         let view = self.machines[index].view.lock().unwrap();
@@ -402,6 +441,11 @@ impl Workbench {
         let (word, state) = remote_badge(r.online, r.column, status, word.as_deref()).unzip();
         let frame = remote_frame(format!("card-{id}").into(), &r.machine, &title, word);
         let mut frame = frame
+            .tab_stop(false)
+            .focus_visible(super::super::render::session_keys::focus_ring)
+            .when(self.overview.keyboard_card.as_ref() == Some(&id), |d| {
+                d.track_focus(&self.overview.card_focus)
+            })
             .when(!r.online, |d| d.opacity(T::BOARD_REFUSED_OPACITY))
             .on_click(cx.listener(move |this, _, window, cx| {
                 let Some(route) = route.upgrade() else { return };

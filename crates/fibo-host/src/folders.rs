@@ -25,15 +25,17 @@ pub fn expand_exact(path: &str) -> io::Result<PathBuf> {
 }
 
 /// The folders in `path`, by name, hidden ones and build trees left out.
-pub fn list(path: &str) -> io::Result<Vec<String>> {
+pub fn list(path: &str, query: &str) -> io::Result<Vec<String>> {
     let dir = expand_exact(path.trim())?;
+    let part = query.to_lowercase();
     let mut found: Vec<String> = std::fs::read_dir(&dir)?
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| !n.starts_with('.') && !SKIPPED.contains(&n.as_str()))
+        .filter(|n| part.is_empty() || n.to_lowercase().contains(&part))
         .collect();
-    found.sort_by_key(|n| n.to_lowercase());
+    found.sort_by_cached_key(|n| (n != query, n.to_lowercase()));
     found.truncate(LISTED);
     Ok(found
         .into_iter()
@@ -75,13 +77,16 @@ mod tests {
         std::fs::write(base.join("file"), "").unwrap();
         let s = |p: PathBuf| p.to_string_lossy().into_owned();
         let root = s(base.clone());
-        assert_eq!(list(&root).unwrap(), [s(base.join("A")), s(base.join("b"))]);
+        assert_eq!(
+            list(&root, "").unwrap(),
+            [s(base.join("A")), s(base.join("b"))]
+        );
         let new = s(base.join("new"));
         assert_eq!(s(make_dir(&new).unwrap()), new);
         assert!(make_dir(&new).is_ok(), "made twice");
         assert!(make_dir(&s(base.join("file"))).is_err());
         assert!(make_dir(&s(base.join("no/deeper"))).is_err());
-        assert!(list("relative").is_err());
+        assert!(list("relative", "").is_err());
         let _ = std::fs::remove_dir_all(base);
     }
 }

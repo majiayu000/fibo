@@ -327,7 +327,7 @@ impl Workbench {
         self.sort_column(c, &mut list);
         list
     }
-    fn sort_column(&self, c: Column, list: &mut [&AgentSession]) {
+    pub(super) fn sort_column(&self, c: Column, list: &mut [&AgentSession]) {
         // An Agent holding a live terminal for you comes first, then what has waited
         // longest; elsewhere the latest comes first.
         if c == Column::Needs {
@@ -380,6 +380,10 @@ impl Workbench {
         // One pass over all sessions collects both the header's Agent filter counts and
         // each board column's local sessions without rescanning 2000 sessions twice.
         let mut agent_counts: Vec<(Agent, usize)> = Vec::new();
+        let mut count_agent = |agent| match agent_counts.iter_mut().find(|(a, _)| *a == agent) {
+            Some((_, n)) => *n += 1,
+            None => agent_counts.push((agent, 1)),
+        };
         let mut sessions: Vec<(Column, &AgentSession)> = Vec::new();
         let mut grouped: HashMap<Column, Vec<(usize, &AgentSession)>> = HashMap::new();
         let mut stale = 0usize;
@@ -389,10 +393,7 @@ impl Workbench {
                 continue;
             }
             if s.outcome.needs_review(at) {
-                match agent_counts.iter_mut().find(|(a, _)| *a == s.runtime) {
-                    Some((_, n)) => *n += 1,
-                    None => agent_counts.push((s.runtime, 1)),
-                }
+                count_agent(s.runtime);
             }
             if self.matches_filter(s)
                 && self.overview.agent.is_none_or(|a| a == s.runtime)
@@ -406,7 +407,7 @@ impl Workbench {
             }
         }
         let todos = self.board_todos();
-        let remote = self.remote_cards();
+        let remote = self.remote_cards(cx, count_agent);
         let open = heading::unfinished_on(&sessions, &remote);
         stale += remote.iter().filter(|r| r.column == Column::Stale).count();
         let empty = sessions.is_empty()
@@ -430,7 +431,7 @@ impl Workbench {
                 Column::Todo,
                 todo_ids.len(),
                 self.card_list(Column::Todo, todo_ids, todo_indices, cx),
-                false,
+                None,
                 window.is_window_active(),
                 cx,
             )
@@ -475,8 +476,12 @@ impl Workbench {
                 indices = next_indices;
             }
             // Only this column's own sessions are read, on frames that already draw them.
-            let reviewable =
-                c == Column::Needs && list.iter().any(|(_, s)| self.session_reviewable(s));
+            let review = (c == Column::Needs).then(|| {
+                (
+                    list.iter().any(|(_, s)| self.session_reviewable(s)),
+                    remote.as_slice(),
+                )
+            });
             let count = match c {
                 Column::Running | Column::Needs => active,
                 _ => ids.len(),
@@ -485,7 +490,7 @@ impl Workbench {
                 c,
                 count,
                 self.card_list(c, ids, indices, cx),
-                reviewable,
+                review,
                 window.is_window_active(),
                 cx,
             );

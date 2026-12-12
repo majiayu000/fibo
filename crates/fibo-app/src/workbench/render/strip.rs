@@ -314,7 +314,7 @@ impl Workbench {
             .border_0()
             .text_color(T::color(T::link()))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                if worktree && event.modifiers().alt {
+                if event.modifiers().alt {
                     this.open_worktree_tab(cx);
                 } else {
                     this.launch(false, None, cx);

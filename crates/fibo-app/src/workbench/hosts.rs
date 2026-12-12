@@ -16,6 +16,8 @@ pub(super) struct Hosts {
     pub(super) closing: Option<(RequestId, String)>,
     /// The one drawn in this window's place; None draws this workbench.
     pub(super) showing: Option<String>,
+    /// The global board temporarily replaced this machine's main area.
+    pub(super) behind_board: Option<String>,
     /// Being reached: their forwards and first workspaces come in the background.
     opening: Vec<(String, Arc<crate::attach::Attempt>)>,
     /// The machine last picked before it was reached, and where to go there: drawn once
@@ -89,16 +91,24 @@ impl Workbench {
             .find(|(h, _)| h == host)
             .map(|(_, v)| v.clone())
     }
+    /// The sidebar stays in this window, but commands for the main area belong
+    /// to the workbench on screen, including its workspace and host connection.
+    pub(super) fn on_shown<R>(
+        &mut self,
+        cx: &mut Context<Self>,
+        run: impl FnOnce(&mut Self, &mut Context<Self>) -> R,
+    ) -> R {
+        match self.hosted_view() {
+            Some(view) => view.update(cx, run),
+            None => run(self, cx),
+        }
+    }
     /// Restore focus after a window layer closes over the currently shown workbench.
     pub(super) fn restore_shown_focus(&mut self, cx: &mut Context<Self>) {
-        if let Some(view) = self.hosted_view() {
-            view.update(cx, |shown, cx| {
-                shown.nav.pending_focus = true;
-                cx.notify();
-            });
-        } else {
-            self.nav.pending_focus = true;
-        }
+        self.on_shown(cx, |shown, cx| {
+            shown.nav.pending_focus = true;
+            cx.notify();
+        });
     }
     /// `host`'s own workbench in this window's place, at `go`; reached the first time.
     pub(super) fn show_host(
@@ -176,6 +186,9 @@ impl Workbench {
             }
             self.cancel_machine_space_for(&host, cx);
             self.nav.trail.retire_host(&host);
+            if self.hosts.behind_board.as_ref() == Some(&host) {
+                self.hosts.behind_board = None;
+            }
             if self.sidebar.machine_scope.as_deref() == Some(&host) {
                 self.sidebar.machine_scope = None;
             }
@@ -515,7 +528,8 @@ impl Workbench {
         self.hosts.embedded && !self.hosts.shown
     }
     /// `host`'s workbench is the one drawn from now on; the one drawn before is put away.
-    fn draw_host(&mut self, host: String, cx: &mut Context<Self>) {
+    pub(super) fn draw_host(&mut self, host: String, cx: &mut Context<Self>) {
+        self.hosts.behind_board = None;
         self.cancel_host_pick();
         if self.hosts.showing.as_ref() != Some(&host) {
             self.put_away(cx);

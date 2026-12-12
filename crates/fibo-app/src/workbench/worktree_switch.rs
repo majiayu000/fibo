@@ -5,17 +5,18 @@ use super::*;
 use crate::workbench::render::TextTip;
 
 impl Workbench {
-    /// The space's folder is in a git repository, as this machine reads it. Another
-    /// machine's folders aren't here to read, so the switch isn't offered for them yet.
+    /// The space's folder is in a git repository, as its own host reads it.
     pub(super) fn worktree_possible(&self, space: &str, cx: &Context<Self>) -> bool {
         let dir = self.workspace.space_start_dir(space);
-        !self.host.attached() && self.git_branch(dir, cx).is_some()
+        self.git_branch(dir, cx).is_some()
     }
 
     /// The branch button beside ＋ and the corresponding palette command opt in
     /// only for this launch. Neither changes the Agent picker's remembered switch.
     pub(super) fn open_worktree_tab(&mut self, cx: &mut Context<Self>) {
-        if !self.worktree_possible(&self.nav.space, cx) {
+        // Option-＋ can arrive before branch discovery. The host doing the
+        // creation decides whether the folder is a repository.
+        if self.workspace.space_start_dir(&self.nav.space).is_empty() {
             self.error = Some(t!("当前目录不是 Git 工作树").into());
             cx.notify();
             return;

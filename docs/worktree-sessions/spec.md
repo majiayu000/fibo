@@ -2,7 +2,9 @@
 
 状态（12-12）：桌面、CLI 和手机新任务（#805）已支持独立 worktree。桌面侧栏显示与空间不同的分支，诊断按 `fibo/` 前缀标记会话 worktree。见 [12-06 决定](../decisions/2026-12-06-session-worktrees.md) 和 [#600](https://github.com/majiayu000/fibo/issues/600)。
 
-在本机 Git 空间，点标签栏「＋」旁的分支按钮、按住 Option（Alt）点「＋」，或在 ⌘P 搜 `worktree`，都能从空间仓库的 HEAD 新建独立终端。普通「＋」照常跟随当前窗格。空标签和待办的 Agent 选择器另有「在新 worktree 里」开关，本次运行内记住。
+在本机或另一台电脑的 Git 空间，点标签栏「＋」旁的分支按钮、按住 Option（Alt）点「＋」，或在 ⌘P 搜 `worktree`，都能从空间仓库的 HEAD 新建独立终端。普通「＋」照常跟随当前窗格。空标签和待办的 Agent 选择器另有「在新 worktree 里」开关，本次运行内记住。
+
+另一台电脑由自己的后台回答 `GitBranches`。后台还不支持查询时，依赖分支的入口不会显示。按住 Option 点「＋」会直接请求创建工作树，失败时报告原因，不会改开普通终端。
 
 ## 要支撑的决定
 

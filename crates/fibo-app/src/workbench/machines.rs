@@ -553,8 +553,8 @@ impl Workbench {
         true
     }
     /// Other machines' cards on the board now: terminal or session id and column.
-    pub fn visual_remote_columns(&self) -> Vec<(String, &'static str)> {
-        (self.remote_cards().into_iter())
+    pub fn visual_remote_columns(&self, cx: &gpui::App) -> Vec<(String, &'static str)> {
+        (self.remote_cards(cx, |_| {}).into_iter())
             .map(|r| (r.target_id().to_owned(), r.column.key()))
             .collect()
     }
@@ -572,7 +572,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let Some(r) = self
-            .remote_cards()
+            .remote_cards(cx, |_| {})
             .into_iter()
             .find(|r| r.index == index && r.target_id() == terminal)
         else {

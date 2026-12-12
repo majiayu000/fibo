@@ -539,6 +539,7 @@ impl Workbench {
             },
             tasks: TaskUi::default(),
             layout: LayoutState {
+                branches: Default::default(),
                 panes: HashMap::new(),
                 reading: HashMap::new(),
                 landing: None,
