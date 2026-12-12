@@ -337,6 +337,10 @@ pub enum Request {
     PrStatus {
         session: String,
     },
+    /// Branches for the visible folders on this host, in the order requested.
+    GitBranches {
+        dirs: Vec<String>,
+    },
     /// The net Git worktree changes in the given terminal's current folder:
     /// [`Reply::GitChanges`].
     GitChanges {

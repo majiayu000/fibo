@@ -523,7 +523,38 @@ pub(super) fn start(
             handle
                 .update(cx, |v, window, cx| v.visual_show_host(&host, Some(&picked), window, cx))
                 .unwrap();
-            wait(800).await;
+            // The same switch as on this computer creates a Git checkout on the
+            // owner. An ordinary shell in the original folder would be unsafe.
+            for _ in 0..40 {
+                if far.update(cx, |w, a| w.visual_worktree_offered(a)) { break; }
+                wait(100).await;
+            }
+            assert!(far.update(cx, |w, a| w.visual_worktree_offered(a)), "far's Git switch is missing");
+            far.update(cx, |w, a| {
+                w.visual_worktree_toggle(a);
+                w.visual_start_from_empty_tab(a);
+                w.visual_worktree_toggle(a);
+            });
+            let mut started = (None, None);
+            for _ in 0..80 {
+                wait(100).await;
+                started = far.read_with(cx, |w, _| w.visual_started_in());
+                if started.0.is_some() { break; }
+            }
+            let cwd = std::path::Path::new(started.0.as_deref().unwrap_or_default());
+            assert!(cwd.is_dir() && cwd.starts_with(farhome.canonicalize().unwrap().join("code-worktrees")),
+                "remote worktree launch went to {started:?}");
+            assert!(fibo_core::git_head::read_branch(cwd).is_some_and(|b| b.starts_with("fibo/")));
+            assert_eq!(handle.update(cx, |v, _, _| v.visual_tab_ids()).unwrap(), home_tabs);
+            shoot("far-worktree.png", cx);
+            let tab = far.read_with(cx, |w, _| w.visual_tab_ids().pop()).expect("worktree tab");
+            far.update(cx, |w, a| w.visual_close_tab_id(&tab, a));
+            for _ in 0..40 {
+                wait(100).await;
+                if far.read_with(cx, |w, _| w.visual_tab_ids().is_empty()) { break; }
+            }
+            assert!(far.read_with(cx, |w, _| w.visual_tab_ids().is_empty()));
+            eprintln!("hosts Git PASS: separate checkout and branch on {host}, home unchanged");
             typed("~/co", cx);
             let code = farhome.join("code").to_string_lossy().into_owned();
             let mut seen = None;
