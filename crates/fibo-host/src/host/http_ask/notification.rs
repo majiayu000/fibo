@@ -28,11 +28,12 @@ fn scope(host: &Host, terminal: &str) -> Option<(&'static Answers, Scope)> {
     let (api, pid, owner) = host.answers_of(terminal)?;
     if !host.workspace.settings.notifications
         || !owner.managed()
+        || owner.cli_session_id.is_empty()
         || !host.terminals.contains_key(terminal)
         || !host
             .screen_waits
             .get(terminal)
-            .is_some_and(|screen| screen.waiting())
+            .is_some_and(|screen| screen.blocks_chat_input())
     {
         return None;
     }

@@ -144,6 +144,10 @@ pub struct Content {
     /// what 允许一次 / 拒绝 answer. Live only, never stored.
     #[serde(default)]
     pub approval: String,
+    /// A live permission menu with no numbered approval keys. A banner can open
+    /// the session and ask the host for an action. This flag never grants one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub permission_prompt: bool,
     /// Over a CLI's own API: its kind and what 「always」 grants. Live, never stored.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub approval_kind: String,
