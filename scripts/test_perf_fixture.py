@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -30,6 +31,38 @@ BINDIR = Path(sys.argv.pop(1)).resolve()
 
 
 class RefreshTests(unittest.TestCase):
+    def test_initial_reply_has_only_the_visible_cards_and_original_row_order(self):
+        target = dict(id='s1', cli_session_id='perf-1', updated=10)
+        later = dict(id='s2', cli_session_id='perf-2', updated=8)
+        visible = [('s1', 'perf-1'), ('s2', 'perf-2')]
+        full = dict(base=None, sessions=[target, later], content={'s2': {}, 's1': {}}, order=None, gone=[])
+        self.assertEqual(refresh.verify_first(full, visible), target)
+        for extra in [{'s1': {}, 's2': {}, 'old-0': {}}, {'s1': {}, 'old-0': {}}, {'s2': {}}]:
+            with self.assertRaises(RuntimeError) as error:
+                refresh.verify_first({**full, 'content': extra}, visible)
+            self.assertEqual(str(error.exception), 'initial cards do not match the visible session IDs')
+        for invalid in [dict(sessions=[later, target]), dict(sessions=[target, target]),
+                        dict(order=['s1', 'old-0']), dict(gone=['s2']), dict(base=123)]:
+            with self.assertRaises(RuntimeError) as error:
+                refresh.verify_first({**full, **invalid}, visible)
+            self.assertEqual(str(error.exception), 'initial sessions do not match the visible fixture in store order')
+
+    def test_refresh_sends_only_a_changed_row_and_never_reorders_or_replays_the_list(self):
+        target = dict(id='s1', cli_session_id='perf-1', updated=10, current=True)
+        changed = {**target, 'updated': 11}
+        hidden = dict(id='old-0', cli_session_id='perf-old-0', updated=1, current=False)
+        visible = dict(id='s2', cli_session_id='perf-2', updated=8, current=True)
+        self.assertEqual(refresh.verify_sessions(dict(sessions=[], order=None), target, 10), target)
+        self.assertEqual(refresh.verify_sessions(dict(sessions=[changed], order=None), target, 11), changed)
+        for rows, order, stamp in [
+            ([hidden], None, 10), ([changed, hidden], None, 11), ([changed, visible], None, 11),
+            ([target], None, 10), ([], None, 11), ([{**changed, 'current': False}], None, 11),
+            ([changed], ['s1', 'old-0'], 11), ([], ['s1', 's2'], 10), ([], [], 10),
+        ]:
+            with self.assertRaises(RuntimeError) as error:
+                refresh.verify_sessions(dict(sessions=rows, order=order), target, stamp)
+            self.assertEqual(str(error.exception), 'refresh must send only changed target metadata and no reordered list')
+
     def test_only_the_appended_reply_is_a_refresh(self):
         valid = dict(base=123, content={'s1': {'last_reply': '第 2 步'}}, gone=[])
         self.assertEqual(refresh.verify_delta(valid, 123, 's1', '第 2 步'), None)
@@ -75,6 +108,15 @@ class RefreshTests(unittest.TestCase):
             'host-refresh-old: 0.00 M instructions, expected (0, 23.00]'])
         self.assertEqual(failures(0, 115, False), [])
         self.assertEqual(failures(0, 115.01, False), [rss_failure])
+
+    def test_real_host_instructions_are_checked_when_the_window_counter_is_missing(self):
+        base = {'host-refresh-old': 22.39, 'host-refresh-old-rss': 87.97}
+        cost = {'host-refresh-old': 100, 'host-refresh-old-rss': 80}
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gate.refresh_failures(cost, base, False), [
+                'host-refresh-old: 100.00 M instructions, expected (0, 25.75]'])
+            self.assertEqual(gate.refresh_failures(cost, base, False, force_no_counter=True), [])
+            self.assertEqual(gate.refresh_failures({**cost, 'host-refresh-old': 0}, base, False), [])
 
 
 class CleanupTests(unittest.TestCase):
@@ -154,6 +196,47 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(identities(state), identities(expected))
         fixture.stop(root)
         self.assert_gone({int(pid): row for pid, row in expected['processes'].items()})
+
+    def test_refresh_parent_lost_before_recording_cannot_orphan_a_replacement(self):
+        root = self.root()
+        previous = self.prepare(root)
+        owner = self.children[-1]
+        # Exit without running Python cleanup at the instant before the new
+        # identity becomes visible to stop(). Only the pipe can stop the child.
+        crash = """
+import importlib.util, os, sys
+from pathlib import Path
+script, root, bindir = map(Path, sys.argv[1:])
+spec = importlib.util.spec_from_file_location('refresh', script)
+refresh = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(refresh)
+def interrupt(source, target):
+    if (source, target) != (root / 'state.next', root / 'state.json'):
+        raise RuntimeError('unexpected files')
+    os._exit(77)
+Path.replace = interrupt
+refresh.takeover(root, bindir)
+"""
+        runner = self.popen([sys.executable, '-I', '-c', crash, refresh.__file__, str(root), str(BINDIR)],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        out, err = runner.communicate(timeout=20)
+        self.assertEqual((runner.returncode, out, err), (77, b'', b''))
+        pending = json.loads((root / 'state.next').read_text())
+        pid = pending['host']
+        entry = pending['processes'][str(pid)]
+        saved = {pid: entry}
+        try:
+            self.assertEqual((entry[0], entry[1]), (runner.pid, pid))
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                row = fixture.processes().get(pid)
+                if row is None or row[3] != entry[3] or 'Z' in row[2]:
+                    break
+                time.sleep(.05)
+            self.assert_gone(saved)
+            self.assertEqual((json.loads((root / 'state.json').read_text()), owner.poll()), (previous, None))
+        finally:
+            fixture.stop_tree(pid, saved)
 
     def test_cli_prepare_and_stop_use_the_explicit_run_directory(self):
         root = self.root()

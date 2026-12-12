@@ -141,12 +141,12 @@ def refresh_cost(sample):
     return {REFRESH: sample['instructions'] / 40e6, RESIDENT: sample['peak_rss_bytes'] / 2**20}
 
 
-def refresh_failures(cost, base, counted):
-    # Counter availability comes from the existing window probes. An unavailable
-    # host counter on a real machine must not switch off the window budget.
+def refresh_failures(cost, base, counted, force_no_counter=False):
+    # A missing window counter cannot excuse a measured host regression. Zero
+    # host instructions are acceptable only on a VM or in an explicit drill.
     failures = []
     for name, unit in [(REFRESH, 'M instructions'), (RESIDENT, 'MiB RSS')]:
-        if name == REFRESH and not counted:
+        if name == REFRESH and (force_no_counter or (not counted and cost[name] == 0)):
             continue
         value, limit = Decimal(str(cost[name])), Decimal(str(base[name]))
         print(f'perf-gate: {name} {value:.2f} {unit}, baseline {limit:.2f}')
@@ -354,7 +354,7 @@ def main():
         print(f'perf-gate: wrote {BASELINE.relative_to(ROOT)}')
     else:
         base = {k: float(v) for k, v in (l.split() for l in BASELINE.read_text().splitlines() if l.strip())}
-        fails.extend(refresh_failures(refresh, base, counted))
+        fails.extend(refresh_failures(refresh, base, counted, bool(os.environ.get('MOORING_PERF_NO_COUNTER'))))
         s, b = share, base['pane-share']
         print(f'perf-gate: a terminal frame costs {s:.2f} of a full redraw, baseline {b:.2f}')
         if not counted:

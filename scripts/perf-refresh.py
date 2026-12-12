@@ -40,6 +40,15 @@ def usage(pid):
     return data.fields[29], data.fields[6]
 
 
+# The replacement must not take the terminals until stop() can find it. A
+# parent killed before the atomic state update closes the pipe without writing:
+# the waiting child exits. exec keeps the recorded PID and process group.
+AWAIT_OWNER = """import os, sys
+if os.read(0, 1) == b'1':
+    os.execv(sys.argv[1], sys.argv[1:])
+"""
+
+
 def takeover(root, bindir):
     state_file = root / 'state.json'
     state = json.loads(state_file.read_text())
@@ -47,13 +56,15 @@ def takeover(root, bindir):
     started = state['processes'][str(previous)][3]
     if state['root'] != str(root) or pf.processes()[previous][3] != started:
         raise RuntimeError('fixture no longer owns the previous host')
-    with (root / 'host.log').open('a') as log:
-        host = subprocess.Popen(
-            [str(bindir / 'fibo'), 'serve', '--runtime', str(root / 'runtime'), '--takeover'],
-            env=pf.host_environment(root / 'home'), stdout=subprocess.DEVNULL, stderr=log,
-            start_new_session=True,
-        )
+    host = None
     try:
+        with (root / 'host.log').open('a') as log:
+            host = subprocess.Popen(
+                [sys.executable, '-I', '-S', '-c', AWAIT_OWNER, str(bindir / 'fibo'),
+                 'serve', '--runtime', str(root / 'runtime'), '--takeover'],
+                env=pf.host_environment(root / 'home'), stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL, stderr=log, start_new_session=True,
+            )
         # Keep the inherited PTYs and record the replacement before waiting on it.
         # In particular, when both builds use the same path, only this PID counts.
         state['host'] = host.pid
@@ -61,6 +72,8 @@ def takeover(root, bindir):
         pending = state_file.with_suffix('.next')
         pending.write_text(json.dumps(state))
         pending.replace(state_file)
+        host.stdin.write(b'1')
+        host.stdin.close()
         deadline = time.monotonic() + 60
         while host.poll() is None and time.monotonic() < deadline:
             old = pf.processes().get(previous)
@@ -73,9 +86,11 @@ def takeover(root, bindir):
             time.sleep(.1)
         raise RuntimeError(f'fixture takeover failed for pid {host.pid}')
     except BaseException:
-        if host.poll() is None:
-            pf.stop_tree(host.pid)
-        host.wait(timeout=10)
+        if host is not None:
+            host.stdin.close()
+            if host.poll() is None:
+                host.terminate()  # This unreaped child only; the caller still owns the PTYs.
+            host.wait(timeout=10)
         raise
 
 
@@ -86,6 +101,27 @@ def connect(root):
     pf.send(stream, {'Hello': {'major': 3}})
     pf.receive(stream)
     return stream
+
+
+def verify_first(first, visible):
+    # A full reply starts in the store's row order. Every visible synthetic
+    # transcript has one card, including the workflow subagents in SUB runs.
+    rows = [(s['id'], s['cli_session_id']) for s in first['sessions']]
+    if (first['base'], rows, first['order'], first['gone']) != (None, visible, None, []):
+        raise RuntimeError('initial sessions do not match the visible fixture in store order')
+    if set(first['content']) != {session for session, _ in visible}:
+        raise RuntimeError('initial cards do not match the visible session IDs')
+    target, = [s for s in first['sessions'] if s['cli_session_id'] == 'perf-1']
+    return target
+
+
+def verify_sessions(delta, target, updated):
+    # Another reply in the same second need not change session metadata.
+    current = {**target, 'updated': max(target['updated'], updated)}
+    expected = [] if current == target else [current]
+    if (delta['sessions'], delta['order']) != (expected, None):
+        raise RuntimeError('refresh must send only changed target metadata and no reordered list')
+    return current
 
 
 def verify_delta(delta, since, session, message):
@@ -104,6 +140,8 @@ def measure(root, host, count):
         stored, old_stored, bound = db.execute(
             "SELECT count(*), sum(cli_session_id LIKE 'perf-old-%'), sum(terminal_id IS NOT NULL) "
             "FROM agent_sessions").fetchone()
+        visible = db.execute("SELECT id, cli_session_id FROM agent_sessions "
+                             "WHERE cli_session_id NOT LIKE 'perf-old-%' ORDER BY rowid").fetchall()
     with connect(root) as stream, connect(root) as status:
         def brief(since):
             pf.send(stream, {'Brief': [since, 'Workspace']})
@@ -113,15 +151,16 @@ def measure(root, host, count):
         pf.receive(status)
         first = brief(None)
         sessions = first['sessions']
-        target, = [s['id'] for s in sessions if s['cli_session_id'] == 'perf-1']
+        target = verify_first(first, visible)
         since = first['stamp']
         revision = first['rest']['revision']
         start, peak = usage(host.pid)
         t0 = time.monotonic()
         for i in range(count):
             message = f'{host.pid} 第 {i} 步'
+            timestamp = int(time.time())
             with log_file.open('a') as f:
-                f.write(json.dumps({'timestamp': int(time.time()), 'type': 'event_msg',
+                f.write(json.dumps({'timestamp': timestamp, 'type': 'event_msg',
                                     'payload': {'type': 'agent_message', 'message': message}},
                                    ensure_ascii=False) + '\n')
             # Do not poll Brief or treat an empty delta as a cheap refresh.
@@ -130,7 +169,8 @@ def measure(root, host, count):
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f'no workspace change for refresh {i}')
             delta = brief(since)
-            verify_delta(delta, since, target, message)
+            verify_delta(delta, since, target['id'], message)
+            target = verify_sessions(delta, target, max(timestamp, log_file.stat().st_mtime_ns // 10**9))
             since = delta['stamp']
             revision = delta['rest']['revision']
             end, rss = usage(host.pid)

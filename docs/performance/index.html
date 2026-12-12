@@ -78,7 +78,7 @@
 <table>
   <tr><th>工具</th><th>用途</th></tr>
   <tr><td><code>scripts/perf-fixture.py prepare RUN_DIR BIN [N] [T] [SPIN]</code></td><td>在本轮独立的 RUN_DIR 造测试工作区（不调模型、不碰用户数据）。无论成功或失败，最后执行 <code>perf-fixture.py stop RUN_DIR</code>；后台先退出时也会清理已记录的测试进程组。<code>NORUN=1</code> 不留在跑的回合，时钟不会触发侧栏；<code>SUB=K</code> 加 K 个藏起来的子代理（挂在 40 个父会话下）；<code>OLD=K</code> 加 K 条一周前的会话，后台存着但不发给窗口（长期用的安装 5068 条里只发 1540 条）</td></tr>
-  <tr><td><code>scripts/perf-refresh.py RUN_DIR BIN COUNT [OUT.json]</code></td><td>用 BIN 的后台接管夹具，记录新进程和原有终端。每次追加一条消息，等后台发布新版本，再发一次 <code>Brief</code>，核对增量的基准、会话和消息全文。报告平均指令数、末次回复时的常驻内存，以及开始测量和每次回复后采样的最大常驻内存。可在同一夹具上交替测两个版本，结束时务必执行 <code>perf-fixture.py stop RUN_DIR</code>。</td></tr>
+  <tr><td><code>scripts/perf-refresh.py RUN_DIR BIN COUNT [OUT.json]</code></td><td>先登记接管进程，再允许它接手原有终端。首包按库中顺序核对可见会话和卡片编号。每次追加一条消息，等后台发布新版本，再发一次 <code>Brief</code>，核对基准、消息全文和目标行变化。会话顺序不变时不得重发排序表。报告平均指令数、末次回复时的常驻内存，以及开始测量和每次回复后采样的最大常驻内存。可在同一夹具上交替测两个版本，结束时务必执行 <code>perf-fixture.py stop RUN_DIR</code>。</td></tr>
   <tr><td><code>cargo run --release -p fibo-core --example refresh_bench -- WORKSPACE.json [N]</code></td><td>一次刷新在后台（算增量）和窗口（套增量、给界面一份、丢最旧的）各花多少指令。WORKSPACE.json 用 <code>Request::Workspace</code> 的回复存下来；用真实安装的要只放本机、用完删。11-19 内容改共享后，1621 条会话的真实工作区：后台 53 → 39 M，窗口 62 → 41 M</td></tr>
   <tr><td><code>perf-fixture.py probe RUN_DIR BIN OUT 阶段</code></td><td>跑窗口 CPU 探针。需要 <code>cargo build --release -p fibo-host -p fibo-app --features fibo-app/visual-test</code></td></tr>
   <tr><td><code>perf-fixture.py coverage RUN_DIR BIN OUT</code></td><td>#528 的独立真机探针。用其自身的测试配置和插件，退出时自动停测试后台及终端。需要新的短路径 RUN_DIR 和上面相同的 Release 探针构建</td></tr>
