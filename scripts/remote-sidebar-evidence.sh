@@ -98,6 +98,29 @@ if os.environ.get('MOORING_UNLINKED_CLICK_EVIDENCE') == '1':
     far({'Launch': {'id': 'loose', 'space': 's', 'argv': ['/bin/sh', '-c', 'printf "\\033]7501;state=idle\\033\\\\"; while :; do sleep 60; done'], 'cwd': '/tmp', 'cols': 100, 'rows': 30}})
     far({'Edit': {'edit': {'CreateTab': {'tab': {'id': 't2', 'space': 's', 'title': '', 'default_task': None, 'layout': {'Leaf': 'loose'}}}}}})
 PY
+# Keep the first failing window's exit code while still finishing cleanup.
+cleanup_failure() {
+  printf 'remote-sidebar-evidence: %s failed (exit %s)\n' "$1" "$2" >&2
+  if [ "$status" -eq 0 ]; then status=$2; fi
+}
+stop_fixture_hosts() {
+  local pid code
+  for pid in "$FAR" "$HERE"; do
+    # The disconnect test normally stops FAR before the script returns.
+    kill "$pid" 2>/dev/null || {
+      code=$?
+      if kill -0 "$pid" 2>/dev/null; then cleanup_failure "kill $pid" "$code"; fi
+    }
+  done
+}
+stop_fixture_matches() {
+  local code
+  pkill "$@" || {
+    code=$?
+    # A clean shutdown leaves no matching process (pkill exit 1).
+    if [ "$code" -ne 1 ]; then cleanup_failure pkill "$code"; fi
+  }
+}
 if [ "${MOORING_QUIET_RESUME_EVIDENCE:-}" = 1 ]; then
   python3 -I - "$R/home/.config/fibo/machines.json" <<'PYTHON'
 import json, sys
@@ -111,8 +134,8 @@ PYTHON
     perl -e 'alarm 45; exec @ARGV' "$REPO/target/debug/fibo-app" --runtime "$R/rt" --visual-evidence "$R/shots" > "$R/resume.log" 2>&1
   status=$?
   cat "$R/resume.log"
-  kill "$FAR" "$HERE" 2>/dev/null
-  pkill -f "fake-forward-$R" 2>/dev/null
+  stop_fixture_hosts
+  stop_fixture_matches -f "fake-forward-$R"
   exit "$status"
 fi
 if [ "${MOORING_SEEN_VISIBILITY_EVIDENCE:-}" = 1 ] || [ "${MOORING_DELAYED_NAV_EVIDENCE:-}" = 1 ] || [ "${MOORING_UNLINKED_CLICK_EVIDENCE:-}" = 1 ]; then
@@ -120,21 +143,27 @@ if [ "${MOORING_SEEN_VISIBILITY_EVIDENCE:-}" = 1 ] || [ "${MOORING_DELAYED_NAV_E
     perl -e 'alarm 55; exec @ARGV' "$REPO/target/debug/fibo-app" --runtime "$R/rt" --visual-evidence "$R/shots" > "$R/seen.log" 2>&1
   status=$?
   cat "$R/seen.log"
-  kill "$FAR" "$HERE" 2>/dev/null
-  pkill -f "fake-forward-$R" 2>/dev/null
+  stop_fixture_hosts
+  stop_fixture_matches -f "fake-forward-$R"
   exit "$status"
 fi
 # About forty screenshots, each read back from the GPU: minutes on a busy machine.
 PATH=$R/bin:$PATH HOME=$R/home CLAUDE_CONFIG_DIR=$R/claude CODEX_HOME=$R/home/.codex MOORING_REMOTE_SIDEBAR_EVIDENCE=1 MOORING_FAR_PID=$FAR \
   perl -e 'alarm 600; exec @ARGV' $REPO/target/debug/fibo-app --runtime $R/rt --visual-evidence $R/shots > $R/app.log 2>&1
-echo "app exit $?"
+status=$?
+echo "app exit $status"
 grep -E "PASS|panicked|assert|left:|right:" -A1 $R/app.log | head -12
 # A new launch reads 先不管 back from machines.json.
 PATH=$R/bin:$PATH HOME=$R/home CLAUDE_CONFIG_DIR=$R/claude CODEX_HOME=$R/home/.codex MOORING_REMOTE_SIDEBAR_EVIDENCE=1 MOORING_QUIET_RESTART=1 MOORING_FAR_PID=$FAR \
   perl -e 'alarm 60; exec @ARGV' $REPO/target/debug/fibo-app --runtime $R/rt --visual-evidence $R/shots > $R/relaunch.log 2>&1
-echo "relaunch exit $?"
+relaunch=$?
+echo "relaunch exit $relaunch"
+if [ "$status" -eq 0 ]; then status=$relaunch; fi
 grep -E "PASS|panicked|assert|left:|right:" -A1 $R/relaunch.log | head -6
-kill $FAR $HERE 2>/dev/null; sleep 1; pkill -f "$R/" 2>/dev/null
-ls $R/shots
+stop_fixture_hosts
+sleep 1 || cleanup_failure sleep "$?"
+stop_fixture_matches -f "$R/"
+ls "$R/shots" || cleanup_failure ls "$?"
 # The window's children shrug off TERM: the forward it left goes with KILL.
-pkill -9 -f "fake-forward-$R" 2>/dev/null
+stop_fixture_matches -9 -f "fake-forward-$R"
+exit "$status"

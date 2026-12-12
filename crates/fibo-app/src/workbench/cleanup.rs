@@ -114,10 +114,7 @@ impl Workbench {
                 };
                 self.edit(edit, cx);
             }
-            QueueAction::Continue => {
-                self.leave_for_one();
-                self.open_session(s, window, cx);
-            }
+            QueueAction::Continue => self.open_session(s, window, cx),
             QueueAction::InspectChanges => self.open_review_changes(s, window, cx),
             QueueAction::Defer => {
                 self.overview.here = Some(s.id.clone());
@@ -228,9 +225,7 @@ impl Workbench {
                             .px(px(T::S10))
                             .text_color(T::color(T::body()))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.overview.cleanup.clear();
-                                this.nav.overview = true;
-                                cx.notify();
+                                this.go(Navigate::BackToBoard, cx);
                             })),
                     )
                     .child(

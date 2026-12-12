@@ -463,10 +463,7 @@ impl Workbench {
             Hit::Task(id) => {
                 if let Some(task) = self.workspace.tasks.iter().find(|t| t.id == id) {
                     self.nav.space = task.space.clone();
-                    self.leave_for_one();
-                    self.nav.overview = false;
-                    self.nav.task_detail = Some(id);
-                    self.sync_panes(cx);
+                    self.go(Navigate::SearchTask(id), cx);
                 }
             }
             Hit::More { .. } => {}

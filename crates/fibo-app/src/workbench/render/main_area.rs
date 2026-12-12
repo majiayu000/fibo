@@ -105,7 +105,7 @@ impl Workbench {
                     .flex()
                     .flex_col()
                     .track_focus(&self.overview.focus)
-                    .when(self.nav.overview, |area| {
+                    .when(self.nav.overview(), |area| {
                         area.tab_group()
                             .focus_visible(super::session_keys::focus_ring)
                     })
@@ -171,7 +171,7 @@ impl Workbench {
                             || this.nav.task_detail.take().is_some()
                         {
                         } else if !this.overview.cleanup.is_empty() {
-                            this.overview.cleanup.clear();
+                            this.go(Navigate::BackToBoard, cx);
                         } else {
                             this.leave_overview(cx);
                         }

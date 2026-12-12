@@ -46,7 +46,7 @@ impl Workbench {
                             .px_0()
                             .text_color(T::color(T::muted()))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.close_form();
+                                this.close_form(cx);
                                 cx.notify();
                             })),
                     ),
@@ -148,7 +148,7 @@ impl Workbench {
                 )
                 .child(
                     button("cancel", t!("取消")).on_click(cx.listener(|this, _, _, cx| {
-                        this.close_form();
+                        this.close_form(cx);
                         cx.notify();
                     })),
                 )

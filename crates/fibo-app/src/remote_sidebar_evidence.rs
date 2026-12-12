@@ -253,37 +253,68 @@ pub(super) fn start(
                 .update(cx, |v, window, cx| v.visual_next_waiting(window, cx))
                 .unwrap()
         };
+        // The script configures the fixture before starting the app. A remote
+        // selection must reach the same terminal in the requested presentation.
+        let peek_on = std::env::var("MOORING_EVIDENCE_PEEK").as_deref() != Ok("off");
+        let far_key = handle.update(cx, |v, _, a| v.visual_remote_row_key(0, "far", a)).unwrap();
+        let destination = |cx: &mut gpui::AsyncApp| {
+            handle.update(cx, |v, _, a| {
+                let focused = v.visual_hosted().and_then(|h| h.read(a).visual_focused());
+                (crate::ui::peek::enabled(a), v.visual_peek_key(), v.visual_hosts().0, focused)
+            }).unwrap()
+        };
+        let far = if peek_on {
+            (true, Some(far_key), None, None)
+        } else {
+            (false, None, Some("me@far".to_owned()), Some("far".to_owned()))
+        };
         // This machine's session is the one in front, so the first goes across.
         press(cx);
         wait(1000).await;
         assert_eq!(column(cx).1, Some(0), "the first the next-waiting key goes to the other machine");
-        let peek = handle.update(cx, |v, _, _| v.visual_peek_key()).unwrap();
-        assert!(peek.is_some_and(|k| k.ends_with(":far")), "the next-waiting key opened no peek there");
+        assert_eq!(destination(cx), far, "the next-waiting key reaches the remote terminal");
         shoot("b-after-next.png", cx);
         press(cx);
         wait(500).await;
         assert_eq!(column(cx).1, None, "the next the next-waiting key comes back");
-        let peek = handle.update(cx, |v, _, _| v.visual_peek_key()).unwrap();
-        assert!(peek.is_none(), "coming back left the other machine's peek open");
+        assert_eq!(destination(cx), (peek_on, None, None, None), "the next jump returns home");
         // Each machine's space shown alone stays so when the row ⌘J lands on is in it, and
         // lists every space again when it is not; this machine's session is in `s`.
-        let filter = |cx: &mut gpui::AsyncApp| {
-            handle.update(cx, |v, _, _| v.visual_stored_space_filter()).unwrap()
+        let filters = |cx: &mut gpui::AsyncApp| {
+            handle.update(cx, |v, _, _| (v.visual_stored_space_filter(), v.visual_machine_space_filter())).unwrap()
         };
         for (space, kept) in [("empty", None), ("s", Some("s"))] {
             press(cx);
             wait(1000).await;
             assert_eq!(column(cx).1, Some(0), "the next-waiting key did not go across again");
-            handle
-                .update(cx, |v, _, cx| v.visual_narrow_to_space(space, cx))
-                .unwrap();
+            assert_eq!(destination(cx), far);
+            let narrow = |cx: &mut gpui::AsyncApp| {
+                handle.update(cx, |v, _, cx| v.visual_narrow_to_space(space, cx)).unwrap();
+            };
+            narrow(cx);
+            if !peek_on {
+                // A local chip replaces an embedded remote workbench. From the
+                // local terminal in s, the next jump goes OUT, not back. The two
+                // machines deliberately have the same space id.
+                assert_eq!(destination(cx), (false, None, None, None));
+                assert_eq!(filters(cx), (Some(space.to_owned()), None));
+                if space == "s" {
+                    press(cx);
+                    wait(1000).await;
+                    assert_eq!(destination(cx), far);
+                    assert_eq!(filters(cx), (None, None));
+                    narrow(cx);
+                }
+                // Re-establish the remote starting point for the return journey.
+                handle.update(cx, |v, w, a| v.visual_click_remote_row(0, "far", w, a)).unwrap();
+                wait(500).await;
+            }
+            assert_eq!(destination(cx), far);
+            assert_eq!(filters(cx), (Some(space.to_owned()), None));
             press(cx);
             wait(500).await;
-            assert_eq!(
-                filter(cx).as_deref(),
-                kept,
-                "coming back to a session in s with {space} shown alone"
-            );
+            assert_eq!(destination(cx), (peek_on, None, None, None));
+            assert_eq!(filters(cx), (kept.map(str::to_owned), None), "returning from far with local {space} selected");
         }
         handle
             .update(cx, |v, _, cx| v.visual_narrow_to_space("s", cx))
@@ -300,9 +331,11 @@ pub(super) fn start(
             .update(cx, |v, window, cx| v.visual_click_remote_row(0, "far", window, cx))
             .unwrap();
         wait(800).await;
-        let peek = handle.update(cx, |v, _, _| v.visual_peek_key()).unwrap();
-        assert!(peek.is_some_and(|k| k.ends_with(":far")), "a click on the other machine's row opened nothing");
-        handle.update(cx, |v, _, cx| v.visual_close_peek(cx)).unwrap();
+        assert_eq!(destination(cx), far, "clicking a remote row reaches its terminal");
+        eprintln!("remote destination PASS {far:?}");
+        handle.update(cx, |v, w, a| {
+            if peek_on { v.visual_close_peek(a) } else { v.visual_show_home(w, a) }
+        }).unwrap();
         selection::one_row_lit(handle, cx).await;
         // The other machine's session row offers what this machine's rows do, done by its
         // host: 标记完成 there, then 撤销结局. With peek on, 关闭终端 could not ask first.

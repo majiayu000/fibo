@@ -111,35 +111,36 @@ pub(super) fn start(
             let s = state(cx);
             assert!(!s.0, "Esc returns");
             assert_eq!(s.3, "pane", "Esc hands the keyboard back to the pane");
-            // A tab in the strip returns to it.
+            // The strip can share the title row, appear below it, or sit at
+            // the bottom. Click a laid-out tab and the first space's actual chip.
             open(cx);
-            click(
-                cx,
-                gpui::point(
-                    px(theme::Theme::SIDEBAR + 30.),
-                    px(theme::Theme::TOP + theme::Theme::TABS / 2.),
-                ),
-            );
+            let (tab, point) = handle
+                .update(cx, |v, _, _| {
+                    let tab = v
+                        .visual_tab_row()
+                        .0
+                        .into_iter()
+                        .next()
+                        .expect("fixture tab");
+                    let bounds = v.visual_tab_bounds()[0];
+                    (tab, bounds.center())
+                })
+                .unwrap();
+            click(cx, point);
             wait(800).await;
-            let s = state(cx);
-            assert!(!s.0, "a tab returns");
-            assert!(s.1.is_some(), "a tab is shown");
-            // A space in the sidebar filters the overview and keeps it open.
+            assert_eq!(state(cx), (false, Some(tab.clone()), None, "pane"));
             open(cx);
-            let spaces = handle.update(cx, |v, _, _| v.visual_spaces()).unwrap();
-            let mut filtered = None;
-            for y in (0..12).map(|i| theme::Theme::TOP + 30. + i as f32 * 4.) {
-                click(cx, gpui::point(px(60.), px(y)));
-                let s = state(cx);
-                if s.2.is_some() {
-                    filtered = Some((y, s));
-                    break;
-                }
-            }
-            let (y, s) = filtered.expect("a sidebar space sets the filter");
-            eprintln!("sidebar space at y={y}: {s:?}");
-            assert!(s.0, "the overview stays open");
-            assert_eq!(s.2.as_ref(), spaces.first(), "the first space filters it");
+            let (space, (x, y)) = handle
+                .update(cx, |v, _, _| {
+                    let id = v.visual_spaces().into_iter().next().expect("fixture space");
+                    let chip = v.visual_space_chip(&id).expect("first space has a chip");
+                    (id, chip)
+                })
+                .unwrap();
+            click(cx, gpui::point(px(x), px(y)));
+            let s = state(cx);
+            eprintln!("sidebar space at ({x}, {y}): {s:?}");
+            assert_eq!(s, (true, Some(tab), Some(space), "overview"));
             wait(800).await;
             cx.update_window(handle.into(), |_, w, a| shot("4-space-filter", w, a))
                 .unwrap();

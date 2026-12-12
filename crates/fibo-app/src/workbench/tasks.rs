@@ -260,7 +260,7 @@ impl Workbench {
             .pb(px(T::S6))
             .child(
                 // On the board the card it opens on already says which todo.
-                label(if self.nav.overview {
+                label(if self.nav.overview() {
                     t!("用哪个 Agent").to_owned()
                 } else {
                     t!(
@@ -298,7 +298,7 @@ impl Workbench {
         row = row.children(self.worktree_switch_for_task(task, cx));
         let plain = task.to_owned();
         // On the board only: the sidebar's todo list stays as it was.
-        row = row.when(self.nav.overview, |row| {
+        row = row.when(self.nav.overview(), |row| {
             row.child(
                 button(
                     gpui::SharedString::from(format!("pick-plain-{task}")),
@@ -336,7 +336,7 @@ impl Workbench {
     }
     /// Writing a todo happens where you asked: on the board there, in the column here.
     pub(super) fn show_quick_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.nav.overview {
+        if self.nav.overview() {
             self.overview.closed_only = false;
             self.overview.show_closed = false;
             self.overview.show_hidden = false;

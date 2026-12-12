@@ -94,7 +94,7 @@ impl Workbench {
             (self.overview.columns.borrow().get(&Column::Todo))
                 .map_or(0, |c| c.state.logical_scroll_top().item_ix),
             self.overview.fresh_todo.is_some(),
-            self.nav.overview,
+            self.nav.overview(),
             self.nav.task_detail,
             quick.is_some(),
             quick.is_some_and(|q| q.field.focus_handle(cx).is_focused(window)),

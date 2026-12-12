@@ -1,24 +1,41 @@
 //! Where the user is: the space, tab and pane in view, or the overview.
 
 mod back;
+mod transition;
+pub(super) use transition::{Navigate, Surface};
 
 /// Where the user is. Every view reads it; the shell moves it.
+#[derive(Default)]
 pub(super) struct Nav {
     pub(super) space: String,
     pub(super) tab: Option<String>,
     pub(super) focused: Option<String>,
     pub(super) pending_focus: bool,
     pub(super) zoomed: Option<String>,
-    pub(super) overview: bool,
+    overview: bool,
     pub(super) task_detail: Option<String>,
     /// Where ⌘J or a notification jumped from, for 回到刚才.
     pub(super) trail: Trail,
 }
 /// Space, tab, overview, task detail: the page the user chose.
-pub(super) type Page = (String, Option<String>, bool, Option<String>);
+pub(super) type SavedPage = (String, Option<String>, bool, Option<String>);
 impl Nav {
+    pub(super) fn new(space: String, tab: Option<String>, overview: bool) -> Self {
+        Self {
+            space,
+            tab,
+            overview,
+            pending_focus: true,
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn overview(&self) -> bool {
+        self.overview
+    }
+
     /// The page the user chose: a change means they went somewhere themselves.
-    pub(super) fn page(&self) -> Page {
+    pub(super) fn page(&self) -> SavedPage {
         (
             self.space.clone(),
             self.tab.clone(),
@@ -36,7 +53,7 @@ pub(super) struct Spot {
     pub(super) hosted: Option<HostedSpot>,
     /// The route and stable terminal key of a remote peek.
     pub(super) peek: Option<(String, String)>,
-    pub(super) page: Page,
+    pub(super) page: SavedPage,
     pub(super) focused: Option<String>,
     pub(super) here: Option<String>,
 }
@@ -58,7 +75,7 @@ pub(super) struct Trail {
     landed: Option<String>,
     /// The page it landed on: another page since (a to-do's detail over the same pane)
     /// means the user went somewhere themself, and the next jump starts a new trip.
-    landed_page: Option<Page>,
+    landed_page: Option<SavedPage>,
 }
 impl Trail {
     /// A jump from `from` to `to`; `here` is what `from` shows (a session or terminal),
@@ -79,7 +96,7 @@ impl Trail {
         self.landed_page = None;
     }
     /// The last jump has drawn its page: kept to tell the user's own moves from it.
-    pub(super) fn landed_on(&mut self, page: Page) {
+    pub(super) fn landed_on(&mut self, page: SavedPage) {
         if self.landed.is_some() && self.landed_page.is_none() {
             self.landed_page = Some(page);
         }

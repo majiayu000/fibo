@@ -126,7 +126,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<String> {
-        self.nav.overview = false;
+        self.go(Navigate::Fixture(false), cx);
         self.overview.here = None;
         self.workspace.agent_sessions.retain(|s| s.id != id);
         self.navigate_to(id, window, cx);
@@ -146,7 +146,7 @@ impl Workbench {
     /// The overview's open state, the session it centers on, and the error line.
     pub fn visual_route_state(&self) -> (bool, Option<String>, Option<String>) {
         (
-            self.nav.overview,
+            self.nav.overview(),
             self.overview.here.clone(),
             self.error.clone(),
         )
@@ -158,7 +158,7 @@ impl Workbench {
         self.reconnect(cx);
     }
     pub fn visual_layout(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.nav.overview = false;
+        self.go(Navigate::Fixture(false), cx);
         self.nav.zoomed = None;
         self.layout.menu = None;
         if name == "eight" {
@@ -617,7 +617,7 @@ impl Workbench {
         None
     }
     pub fn visual_view(&mut self, overview: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.nav.overview = overview;
+        self.go(Navigate::Fixture(overview), cx);
         self.sync_panes(cx);
         if !overview
             && let Some(pane) = self
@@ -695,7 +695,7 @@ impl Workbench {
             "none"
         };
         (
-            self.nav.overview,
+            self.nav.overview(),
             self.nav.tab.clone(),
             self.overview.filter_space.clone(),
             focus,

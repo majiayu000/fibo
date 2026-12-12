@@ -390,7 +390,6 @@ impl Workbench {
                 move |this, _, window, cx| {
                     fold(this);
                     this.overview.here = Some(sid.clone());
-                    this.nav.overview = false;
                     this.show_form(FormKind::Defer, window, cx);
                 },
             )));

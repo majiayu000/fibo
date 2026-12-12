@@ -58,7 +58,7 @@ impl Workbench {
             panic!("fixture split refused")
         };
         self.workspace = w;
-        self.nav.overview = false;
+        self.go(Navigate::Fixture(false), cx);
         self.nav.zoomed = None;
         self.sync_panes(cx);
         cx.notify();

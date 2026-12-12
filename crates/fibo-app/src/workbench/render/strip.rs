@@ -21,8 +21,7 @@ impl Workbench {
         }
         let terminal_style = crate::ui::style::current(cx) == crate::ui::style::Style::Terminal;
         // Over the overview and 逐个清理 no tab is current, as the main area shows them.
-        let page_open =
-            self.tasks.form.is_none() && (!self.overview.cleanup.is_empty() || self.nav.overview);
+        let page_open = self.current_page().visible_overview().is_some();
         let space_name = (self.workspace.spaces.iter())
             .find(|s| s.id == self.nav.space)
             .map_or(t!("工作空间"), |s| s.name.as_str());

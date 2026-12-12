@@ -61,7 +61,7 @@ pub(in crate::workbench) mod probe {
 impl Workbench {
     /// The panes shown now: the shown tab's, or the zoomed one alone.
     fn shown_leaves(&self) -> Vec<String> {
-        if self.nav.overview {
+        if self.nav.overview() {
             return Vec::new();
         }
         if let Some(zoomed) = &self.nav.zoomed {

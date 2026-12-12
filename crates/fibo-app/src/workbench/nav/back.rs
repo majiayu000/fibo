@@ -124,7 +124,7 @@ impl Workbench {
         {
             self.focus_terminal(&terminal, window, cx);
         } else {
-            if self.nav.overview {
+            if self.nav.overview() {
                 self.leave_overview(cx);
             }
             self.pick_space(&space, cx);

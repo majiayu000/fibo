@@ -648,12 +648,8 @@ impl Workbench {
                 this.nav.space = tab.space.clone();
                 this.nav.tab = Some(tab.id.clone());
                 this.nav.focused = Some(id.clone());
-                this.nav.overview = false;
-                this.nav.task_detail = None;
                 this.nav.zoomed = None;
-                this.tasks.form = None;
-                this.overview.cleanup.clear();
-                this.sync_panes(cx);
+                this.go(Navigate::Diagnostic, cx);
             }
             cx.notify();
         })

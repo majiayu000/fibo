@@ -79,7 +79,7 @@ impl Workbench {
 
     /// Whether a space is the one shown; over the overview the spaces are its filter.
     fn space_active(&self, id: &str) -> bool {
-        if self.nav.overview {
+        if self.nav.overview() {
             self.overview.filter_space.as_deref() == Some(id)
         } else {
             self.nav.space == id
@@ -88,7 +88,7 @@ impl Workbench {
     /// Shows a space: its first tab, or over the overview, its sessions only.
     pub(super) fn pick_space(&mut self, id: &str, cx: &mut Context<Self>) {
         self.leave_host(cx);
-        if self.nav.overview {
+        if self.nav.overview() {
             self.overview.filter_space = Some(id.to_owned());
         }
         self.nav.space = id.to_owned();
@@ -98,7 +98,8 @@ impl Workbench {
             .iter()
             .find(|t| t.space == id)
             .map(|t| t.id.clone());
-        self.sync_panes(cx);
-        cx.notify();
+        // A mouse click moved focus into the sidebar. Return it to the board
+        // (or the selected tab) so the next key acts on the page the user sees.
+        self.go(Navigate::Space, cx);
     }
 }

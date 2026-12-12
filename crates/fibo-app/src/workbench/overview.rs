@@ -87,10 +87,6 @@ pub(super) struct OverviewState {
     pub(super) toggle_at: Option<gpui::Bounds<gpui::Pixels>>,
 }
 impl Workbench {
-    pub(super) fn overview_active(&self) -> bool {
-        self.nav.overview || !self.overview.cleanup.is_empty()
-    }
-
     /// The title row's 鸟瞰: into the board, or out of it when `on`. As another machine's
     /// main area, the window's board, which holds every machine's sessions.
     pub(super) fn toggle_overview(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -107,12 +103,7 @@ impl Workbench {
         self.leave_host(cx);
         self.overview.closed_only = false;
         self.overview.welcome = false;
-        self.overview.cleanup.clear();
-        self.overview.review_changes = None;
-        self.nav.overview = true;
-        self.nav.task_detail = None;
-        self.nav.pending_focus = true;
-        self.sync_panes(cx);
+        self.go(Navigate::Board, cx);
         self.request(Request::Workspace, cx);
     }
     /// 逐个清理 over these sessions, in order.
@@ -129,12 +120,11 @@ impl Workbench {
         self.overview.cleanup_results.clear();
         self.overview.cleanup_review = false;
         self.overview.here = None;
-        if !self.overview.cleanup.is_empty() && !self.nav.overview && self.tasks.form.is_none() {
-            self.nav.overview = true;
-            self.nav.pending_focus = true;
-            self.sync_panes(cx);
+        if self.overview.cleanup.is_empty() {
+            cx.notify();
+        } else {
+            self.go(Navigate::Queue, cx);
         }
-        cx.notify();
     }
     /// Notes where the toggle is drawn so native evidence can press the real button.
     #[cfg(feature = "visual-test")]
@@ -165,17 +155,7 @@ impl Workbench {
     }
     /// Back to the tab that was in view, its focused pane taking the keyboard again.
     pub(super) fn leave_overview(&mut self, cx: &mut Context<Self>) {
-        self.overview.closed_only = false;
-        self.overview.welcome = false;
-        self.overview.cleanup.clear();
-        self.overview.card_menu = None;
-        self.overview.review_output = None;
-        self.overview.review_changes = None;
-        self.nav.overview = false;
-        self.nav.task_detail = None;
-        self.nav.pending_focus = true;
-        self.sync_panes(cx);
-        cx.notify();
+        self.go(Navigate::Leave, cx);
     }
     pub(super) fn overview_view(
         &self,

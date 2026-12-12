@@ -396,7 +396,7 @@ impl Workbench {
             .expect("tab");
         self.nav.space = tab.space.clone();
         self.nav.tab = Some(tab.id.clone());
-        self.nav.overview = false;
+        self.go(Navigate::Fixture(false), cx);
         self.nav.focused = None;
         self.sync_panes(cx);
         cx.notify();

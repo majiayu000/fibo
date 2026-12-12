@@ -254,7 +254,7 @@ impl Workbench {
             })
             .map(|tab| tab.id.clone());
         assert!(self.nav.tab.is_some(), "fixture needs a running tab");
-        self.nav.overview = false;
+        self.go(Navigate::Fixture(false), cx);
         self.sync_panes(cx);
         cx.notify();
     }

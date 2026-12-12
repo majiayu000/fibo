@@ -117,7 +117,7 @@ impl Workbench {
     /// The many ways out of the board (ten places set it aside) all end up here: what
     /// belongs to it doesn't wait open behind whatever took over.
     pub(in crate::workbench) fn settle_board_transients(&mut self, cx: &mut Context<Self>) {
-        let taken_over = !self.nav.overview
+        let taken_over = !self.nav.overview()
             || self.nav.task_detail.is_some()
             || self.tasks.form.is_some()
             || !self.overview.cleanup.is_empty()
@@ -127,10 +127,10 @@ impl Workbench {
         if taken_over {
             self.stash_board_quick(cx);
         }
-        if self.overview.was_shown && !self.nav.overview {
+        if self.overview.was_shown && !self.nav.overview() {
             self.tasks.picking = None;
         }
-        self.overview.was_shown = self.nav.overview;
+        self.overview.was_shown = self.nav.overview();
     }
     /// Closes the card without taking the keyboard, for when something else has it now.
     pub(in crate::workbench) fn stash_board_quick(&mut self, cx: &mut Context<Self>) {

@@ -10,11 +10,10 @@ impl Workbench {
         self.nav.task_detail = None;
         self.tasks.attaching = None;
         self.tasks.expanded.clear();
-        self.overview.cleanup.clear();
         self.overview.here = None;
         self.overview.here_more = None;
         self.search.hide();
-        self.nav.overview = matches!(
+        let overview = matches!(
             name,
             "Overview"
                 | "OverviewEnd"
@@ -26,6 +25,7 @@ impl Workbench {
                 | "BoardDrag"
                 | "BoardRefuseDrag"
         );
+        self.go(Navigate::Fixture(overview), cx);
         self.overview.drawer = None;
         self.overview.toast = None;
         self.overview.closed_only = name == "Closed";
@@ -279,14 +279,14 @@ impl Workbench {
                 });
             }
             "Cleanup" | "CleanupOpen" => {
-                self.overview.cleanup = self
+                let queue = self
                     .workspace
                     .agent_sessions
                     .iter()
                     .filter(|s| status_of(&self.workspace, s) == Status::Stale)
                     .map(|s| s.id.clone())
                     .collect();
-                self.overview.cleanup_index = 0;
+                self.start_cleanup(queue, cx);
                 assert!(!self.overview.cleanup.is_empty());
                 // 逐个清理 under way, a click on p2's sidebar row, which it does not hold
                 // (#614): where it landed, its ring as FocusJump holds it.

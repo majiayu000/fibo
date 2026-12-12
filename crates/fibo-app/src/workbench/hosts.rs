@@ -476,7 +476,7 @@ impl Workbench {
         let route = self.front_remote_route()?;
         let active = self.hosted_view()?;
         let view = active.read(cx);
-        if !view.nav.overview {
+        if !view.nav.overview() {
             return None;
         }
         Some((route, view.overview.drawer.clone()?))
@@ -637,7 +637,7 @@ impl Workbench {
     }
     /// Whether the board shows, and the count the title row shows as the window's own.
     pub fn visual_board_and_wants(&self) -> (bool, Option<usize>) {
-        (self.nav.overview, self.hosts.window_wants.map(|(n, _)| n))
+        (self.nav.overview(), self.hosts.window_wants.map(|(n, _)| n))
     }
     /// Machine `index`'s own workbench here, once reached.
     pub fn visual_machine_workbench(&self, index: usize) -> Option<Entity<Workbench>> {

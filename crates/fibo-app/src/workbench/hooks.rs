@@ -101,7 +101,7 @@ impl Workbench {
                 this.hooks.read = Some(result);
                 if old && this.first_run.on {
                     this.finish_first_run(cx);
-                    if this.workspace.terminals.is_empty() && !this.nav.overview {
+                    if this.workspace.terminals.is_empty() && !this.nav.overview() {
                         this.launch(false, None, cx);
                     }
                 }

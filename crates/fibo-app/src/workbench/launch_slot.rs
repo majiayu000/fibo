@@ -63,13 +63,8 @@ impl Workbench {
             if let Some(tab) = self.workspace.terminal_tab(&id) {
                 self.nav.space = tab.space.clone();
                 self.nav.tab = Some(tab.id.clone());
-                self.leave_for_one();
                 self.nav.focused = Some(id);
-                self.nav.pending_focus = true;
-                self.nav.overview = false;
-                self.nav.task_detail = None;
-                self.sync_panes(cx);
-                cx.notify();
+                self.go(Navigate::Terminal, cx);
                 return;
             }
         }
@@ -353,10 +348,8 @@ impl Workbench {
                             .observe_receipt(sent.as_deref(), instance.as_deref()) =>
                     {
                         this.apply_host_workspace(instance.as_deref(), w, cx);
-                        this.leave_for_one();
                         if branch.is_some() {
                             this.search.hide();
-                            this.nav.task_detail = None;
                             this.overview.here = None;
                         }
                         if let Some(session) = resuming {
@@ -369,9 +362,12 @@ impl Workbench {
                         this.nav.zoomed = None;
                         this.layout.menu = None;
                         this.nav.focused = Some(terminal.clone());
-                        this.nav.pending_focus = true;
-                        this.nav.overview = false;
-                        this.sync_panes(cx);
+                        let route = if branch.is_some() {
+                            Navigate::Terminal
+                        } else {
+                            Navigate::LaunchReceipt
+                        };
+                        this.go(route, cx);
                         // Starting new work here is an explicit use of its new terminal.
                         if new_work
                             && this.host.attached()
