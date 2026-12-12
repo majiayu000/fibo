@@ -169,6 +169,7 @@ mod tests {
         ];
         let history = crate::machines::BoardSession {
             id: "exited-session".into(),
+            cwd: "/project".into(),
             title: "needs a decision".into(),
             agent: fibo_core::agent::Agent::Codex,
             status: Status::Error,

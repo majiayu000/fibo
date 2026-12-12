@@ -35,22 +35,26 @@ fn append_turn(h: &Host, key: &str, finished: bool) {
     }
 }
 
-fn pane(h: &Host, id: &str) {
+fn pane(h: &Host, id: &str, dir: &str) {
     let codex = h.root.join("codex");
     let pid_file = h.root.join(format!("{id}.pid"));
     let script = format!(
         "echo $$ > {}; read -r line",
         shell_quote(&pid_file.to_string_lossy())
     );
-    h.call(h.launch(
+    let mut launch = h.launch(
         id,
         &format!(
             "exec {} -c {}",
             shell_quote(&codex.to_string_lossy()),
             shell_quote(&script)
         ),
-    ))
-    .unwrap();
+    );
+    let Request::Launch { cwd, .. } = &mut launch else {
+        unreachable!()
+    };
+    *cwd = dir.into();
+    h.call(launch).unwrap();
     h.call(Request::Edit {
         request: None,
         edit: Edit::CreateTab {
@@ -75,7 +79,7 @@ fn pane(h: &Host, id: &str) {
         facts: Default::default(),
         terminal: Some(id.into()),
         token: None,
-        cwd: "/tmp".into(),
+        cwd: dir.into(),
     })
     .unwrap();
 }
@@ -83,7 +87,12 @@ fn pane(h: &Host, id: &str) {
 fn fixture() -> Host {
     let h = Host::start();
     h.setup();
-    let log = transcript(&h);
+    review_in(&h, "/tmp");
+    h
+}
+
+fn review_in(h: &Host, dir: &str) {
+    let log = transcript(h);
     fs::create_dir_all(log.parent().unwrap()).unwrap();
     fs::write(
         &log,
@@ -91,16 +100,15 @@ fn fixture() -> Host {
             "{}\n",
             serde_json::json!({
                 "type": "session_meta",
-                "payload": {"id":SESSION,"cwd":"/tmp","source":"cli","originator":"codex-tui"}
+                "payload": {"id":SESSION,"cwd":dir,"source":"cli","originator":"codex-tui"}
             })
         ),
     )
     .unwrap();
-    append_turn(&h, "one", true);
+    append_turn(h, "one", true);
     std::os::unix::fs::symlink("/bin/sh", h.root.join("codex")).unwrap();
-    pane(&h, "first");
-    wait_for_turn(&h, "first", "one", Status::Review);
-    h
+    pane(h, "first", dir);
+    wait_for_turn(h, "first", "one", Status::Review);
 }
 
 fn wait_for_turn(h: &Host, terminal: &str, turn: &str, status: Status) {
@@ -121,6 +129,118 @@ fn completion(w: &Workspace, terminal: &str) -> Request {
             terminal: Some(terminal.into()),
         },
     }
+}
+
+/// Finishing a review releases the pane. It must not stand in for Git's merge
+/// proof, a clean checkout or the last process leaving the directory.
+#[test]
+fn a_completed_session_worktree_is_listed_only_after_it_is_idle_merged_and_clean() {
+    use serde_json::json;
+    use std::path::Path;
+
+    let h = Host::start();
+    let root = h.root.canonicalize().unwrap();
+    let repo = root.join("project");
+    fs::create_dir(&repo).unwrap();
+    let git = |dir: &Path, args: &[&str]| {
+        let out = fibo_core::git::command(dir)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args(args)
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+    };
+    git(&repo, &["init", "-qb", "main"]);
+    let commit = ["commit", "--no-gpg-sign", "--allow-empty", "-qm", "turn"];
+    git(&repo, &commit);
+    let upstream = "refs/remotes/origin/main";
+    git(&repo, &["update-ref", upstream, "HEAD"]);
+    git(
+        &repo,
+        &["symbolic-ref", "refs/remotes/origin/HEAD", upstream],
+    );
+    let from = repo.to_str().unwrap().to_owned();
+    h.call(Request::Edit {
+        request: None,
+        edit: Edit::AddSpace(Space {
+            id: "s".into(),
+            name: "Project".into(),
+            cwd: from.clone(),
+        }),
+    })
+    .unwrap();
+    let Reply::Text(dir) = h
+        .call(Request::NewWorktree {
+            from,
+            name: "Review".into(),
+        })
+        .unwrap()
+    else {
+        panic!("expected a checkout path")
+    };
+    let path = root.join("project-worktrees/review");
+    assert_eq!(Path::new(&dir), path);
+    review_in(&h, &dir);
+    let scan = || {
+        let Reply::ReclaimableWorktrees(rows) = h.call(Request::ScanWorktrees).unwrap() else {
+            panic!("expected the worktree list")
+        };
+        serde_json::to_value(rows).unwrap()
+    };
+    assert_eq!(scan(), json!([]), "still in use");
+    git(&path, &commit);
+    let head = git(&path, &["rev-parse", "HEAD"]);
+    let at: u64 = git(&path, &["log", "-1", "--format=%ct"]).parse().unwrap();
+    let w = h.workspace();
+    let session = w.current_agent("first").unwrap();
+    assert_eq!((w.session_space(session), &session.cwd), (Some("s"), &dir));
+    h.call(completion(&w, "first")).unwrap();
+    wait_for(&h, "the reviewed terminal exits", |w| {
+        !w.terminals
+            .iter()
+            .any(|t| t.id == "first" && t.state == ProcessState::Running)
+    });
+    let ended = h.workspace();
+    assert_eq!(
+        ended
+            .agent_sessions
+            .iter()
+            .map(|s| (&s.id, &s.outcome))
+            .collect::<Vec<_>>(),
+        vec![(&session.id, &Outcome::Completed)]
+    );
+    assert_eq!(scan(), json!([]), "commit not yet merged");
+    git(&repo, &["update-ref", upstream, &head]);
+    let draft = path.join("draft");
+    fs::write(&draft, "not committed").unwrap();
+    assert_eq!(scan(), json!([]), "untracked file");
+    fs::remove_file(draft).unwrap();
+    let size = Command::new("/usr/bin/du")
+        .arg("-skx")
+        .arg(&path)
+        .output()
+        .unwrap();
+    let kib: u64 = std::str::from_utf8(&size.stdout)
+        .unwrap()
+        .split_once('\t')
+        .unwrap()
+        .0
+        .parse()
+        .unwrap();
+    assert_eq!(
+        scan(),
+        json!([{
+            "path": dir, "head": head, "branch": "fibo/review", "committed_at": at,
+            "target_bytes": null, "total_bytes": kib * 1024, "space": null, "can_remove": true
+        }])
+    );
 }
 
 #[test]
@@ -177,7 +297,7 @@ fn an_accepted_review_closes_only_the_seen_pane_and_is_replayable_after_a_lost_r
             .iter()
             .any(|t| t.id == "first" && t.state == ProcessState::Running)
     });
-    pane(&h, "second");
+    pane(&h, "second", "/tmp");
     wait_for_turn(&h, "second", "one", Status::Review);
     assert!(
         h.call(from_first).is_err(),

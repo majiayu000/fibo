@@ -1,5 +1,72 @@
 //! One card on the board: a todo not yet started, or a session.
 use super::*;
+use fibo_core::pr_status::PrStatus;
+
+/// Needs and Stale cards spend their branch space on a status. A connected
+/// workbench may also have a PR without any locally readable branch.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum RepoLabel<'a> {
+    Branch(&'a str, Option<&'a PrStatus>),
+    PullRequest(&'a PrStatus),
+}
+
+impl<'a> RepoLabel<'a> {
+    fn for_card(column: Column, branch: Option<&'a str>, pr: Option<&'a PrStatus>) -> Option<Self> {
+        match (column, branch) {
+            (Column::Needs | Column::Stale, _) | (_, None) => pr.map(Self::PullRequest),
+            (_, Some(branch)) => Some(Self::Branch(branch, pr)),
+        }
+    }
+
+    pub(super) fn render(self, session: &str) -> gpui::Stateful<gpui::Div> {
+        let id = gpui::SharedString::from(format!("card-branch-{session}"));
+        let (label, pr) = match self {
+            Self::Branch(branch, pr) => {
+                let hue = branch_hue(branch).map_or(T::color(T::muted()), T::color);
+                let text = branch.rsplit('/').next().unwrap_or(branch).to_owned();
+                let label = name_pill(text, hue.opacity(0.4), Some(hue), T::color(T::body()));
+                let Some(pr) = pr else {
+                    return label.id(id);
+                };
+                // Let the name give up width before the check result.
+                let (words, tone) = super::pr_status::pr_words(pr);
+                (
+                    label.overflow_hidden().child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(tone.unwrap_or(T::color(T::muted())))
+                            .child(words),
+                    ),
+                    pr,
+                )
+            }
+            Self::PullRequest(pr) => {
+                let (words, tone) = super::pr_status::pr_words(pr);
+                let ink = tone.unwrap_or(T::color(T::secondary()));
+                (pill(words, ink.opacity(0.4), None, ink), pr)
+            }
+        };
+        let url = pr.url.clone();
+        label.id(id).cursor_pointer().on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            cx.open_url(&url);
+        })
+    }
+}
+
+/// A 200 pt card cannot fit the question's age, status, PR and turn count
+/// on one line. The title can wrap while the PR stays readable and clickable.
+pub(super) fn title_with_pr(title: String, pr: Option<gpui::Stateful<gpui::Div>>) -> gpui::Div {
+    let Some(pr) = pr else {
+        return card_title(title);
+    };
+    div()
+        .flex()
+        .items_start()
+        .gap(px(T::S6))
+        .child(card_title(title).flex_1().min_w_0())
+        .child(pr)
+}
 
 impl Workbench {
     pub(in crate::workbench) fn todo_card(
@@ -201,36 +268,8 @@ impl Workbench {
             let (dot, ink, _) = g.colors();
             pill(g.label(), dot.opacity(0.42), Some(dot), ink)
         };
-        // The PR rides at the end of the branch's pill: the name gives way first, so a narrow
-        // card keeps both instead of squeezing a separate branch pill to a sliver.
         let pr = self.pr_status(session, cx);
-        let branch_pill = branch.as_ref().map(|b| {
-            let hue = branch_hue(b).map_or(T::color(T::muted()), T::color);
-            let text = b.rsplit('/').next().unwrap_or(b).to_owned();
-            let (edge, ink) = (hue.opacity(0.4), T::color(T::body()));
-            let id = gpui::SharedString::from(format!("card-branch-{}", session.id));
-            let Some(pr) = &pr else {
-                return name_pill(text, edge, Some(hue), ink).id(id);
-            };
-            // The name truncates first; on a card too narrow even for the PR, the pill clips
-            // it rather than drawing past its own edge.
-            let (words, tone) = super::pr_status::pr_words(pr);
-            let url = pr.url.clone();
-            name_pill(text, edge, Some(hue), ink)
-                .overflow_hidden()
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(tone.unwrap_or(T::color(T::muted())))
-                        .child(words),
-                )
-                .id(id)
-                .cursor_pointer()
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    cx.open_url(&url);
-                })
-        });
+        let repo = RepoLabel::for_card(column, branch.as_deref(), pr.as_deref());
         let mut left: Vec<gpui::AnyElement> = vec![];
         match (column, asks_you) {
             (_, Some(group)) => {
@@ -244,10 +283,17 @@ impl Workbench {
             (Column::Stale, None) => left.push(status_pill(Status::Stale).into_any_element()),
             (Column::Review, None) if state == Status::Paused => {
                 left.push(status_pill(Status::Paused).into_any_element());
-                left.extend(branch_pill.map(|p| p.into_any_element()));
             }
-            _ => left.extend(branch_pill.map(|p| p.into_any_element())),
+            _ => {}
         }
+        let standalone = match repo {
+            Some(label @ RepoLabel::PullRequest(_)) => Some(label.render(&session.id)),
+            Some(label) => {
+                left.push(label.render(&session.id).into_any_element());
+                None
+            }
+            None => None,
+        };
         let title = self.session_title(session);
         let quote = card_quote_in(&self.workspace, session, column, asks_you.is_some(), &title);
 
@@ -318,7 +364,7 @@ impl Workbench {
                             .tooltip(super::diagnostics::tip(vec![space_name.to_owned()])),
                     ),
             )
-            .child(card_title(title.clone()))
+            .child(title_with_pr(title.clone(), standalone))
             .when_some(quote, |d, q| d.child(card_quote(q)))
             .child(
                 div()
@@ -392,5 +438,50 @@ pub(super) fn card_quote_in(
             .filter(|q| !q.trim().is_empty() && q.trim() != title.trim()),
         (false, Column::Running) => super::super::sessions::running_line_in(w, session),
         (false, _) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fibo_core::pr_status::{Checks, PrState};
+
+    #[test]
+    fn every_session_column_keeps_the_pr_even_without_a_local_branch() {
+        let pr = PrStatus {
+            number: 47,
+            url: "https://example.test/pull/47".into(),
+            state: PrState::Open,
+            checks: Checks {
+                failed: 1,
+                pending: 1,
+                passed: 0,
+            },
+        };
+        for column in [
+            Column::Needs,
+            Column::Stale,
+            Column::Review,
+            Column::Running,
+            Column::Done,
+        ] {
+            let render = |branch, pr| RepoLabel::for_card(column, branch, pr);
+            let standalone = Some(RepoLabel::PullRequest(&pr));
+            assert_eq!(render(None, Some(&pr)), standalone);
+            assert_eq!(render(None, None), None);
+            if matches!(column, Column::Needs | Column::Stale) {
+                assert_eq!(render(Some("fibo/task"), Some(&pr)), standalone);
+                assert_eq!(render(Some("fibo/task"), None), None);
+            } else {
+                assert_eq!(
+                    render(Some("fibo/task"), Some(&pr)),
+                    Some(RepoLabel::Branch("fibo/task", Some(&pr)))
+                );
+                assert_eq!(
+                    render(Some("fibo/task"), None),
+                    Some(RepoLabel::Branch("fibo/task", None))
+                );
+            }
+        }
     }
 }

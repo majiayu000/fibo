@@ -1,8 +1,7 @@
 use super::*;
 
-// #600: a space in a git repository offers 「在新 worktree 里」 on its empty tab; turned on,
-// two new terminals each start in their own new worktree on their own `fibo/` branch, beside
-// the repository. The repository is made here under the scene's HOME.
+// #600: use the empty tab, then the tab strip and ⌘P while another pane is live.
+// The repository is made here under the scene's HOME.
 pub(super) fn start(
     handle: Option<WindowHandle<workbench::Workbench>>,
     evidence: Option<PathBuf>,
@@ -32,12 +31,18 @@ pub(super) fn start(
             .args(args)
             .output()
             .unwrap();
-        assert!(out.status.success(), "git {args:?}: {out:?}");
+        assert_eq!(out.status.code(), Some(0), "git {args:?}: {out:?}");
     };
     git(&["init", "-q", "-b", "main"]);
     std::fs::write(repo.join("README"), "app\n").unwrap();
     git(&["add", "."]);
     git(&["commit", "-q", "-m", "first"]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    ]);
     let repo = std::fs::canonicalize(&repo).unwrap();
     cx.spawn(async move |cx| {
         let executor = cx.background_executor().clone();
@@ -85,45 +90,131 @@ pub(super) fn start(
             .unwrap();
         wait(300).await;
         shot("1-switch-on", cx);
-        let mut made = Vec::new();
-        for n in 0..2 {
-            if n > 0 {
-                handle.update(cx, |v, _, cx| v.visual_new_tab(cx)).unwrap();
-                wait(800).await;
+        let mut made = Vec::<(String, String)>::new();
+        for n in 0..3 {
+            match n {
+                0 => handle
+                    .update(cx, |v, _, cx| v.visual_start_from_empty_tab(cx))
+                    .unwrap(),
+                1 => cx
+                    .update_window(handle.into(), |_, w, a| {
+                        let at = workbench::Workbench::visual_take_worktree_button()
+                            .expect("branch button on the strip next to ＋");
+                        native_click(w, a, at, gpui::MouseButton::Left);
+                    })
+                    .unwrap(),
+                _ => {
+                    handle
+                        .update(cx, |v, w, a| v.visual_first_run_palette("worktree", w, a))
+                        .unwrap();
+                    wait(400).await;
+                    shot("palette-worktree", cx);
+                    cx.update_window(handle.into(), |_, w, a| {
+                        w.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), a);
+                    })
+                    .unwrap();
+                }
             }
-            handle
-                .update(cx, |v, _, cx| v.visual_start_from_empty_tab(cx))
-                .unwrap();
             let mut cwd = String::new();
             for _ in 0..60 {
                 wait(250).await;
                 let (shown, error) = handle.update(cx, |v, _, _| v.visual_started_in()).unwrap();
-                if let Some(error) = error {
-                    eprintln!("worktree {n}: window error: {error}");
-                }
-                cwd = shown.unwrap_or_default();
-                if cwd.contains("app-worktrees") {
+                assert_eq!(error, None, "worktree {n}");
+                if let Some(shown) = shown
+                    && !made.iter().any(|(_, dir)| *dir == shown)
+                {
+                    cwd = shown;
                     break;
                 }
             }
             shot(&format!("{}-terminal-{n}", n + 2), cx);
+            let name = Path::new(&cwd).file_name().unwrap().to_str().unwrap();
+            let checkout = repo.with_file_name("app-worktrees").join(name);
+            assert_eq!(Path::new(&cwd), checkout);
             let branch = std::process::Command::new("git")
                 .args(["-C", &cwd, "branch", "--show-current"])
                 .output()
                 .unwrap();
-            let branch = String::from_utf8_lossy(&branch.stdout).trim().to_owned();
-            eprintln!("worktree {n}: cwd={cwd} branch={branch}");
-            assert!(
-                Path::new(&cwd).starts_with(repo.with_file_name("app-worktrees")),
-                "terminal {n} starts beside the repository, not in it: {cwd}"
+            assert_eq!(branch.stdout, format!("fibo/{name}\n").as_bytes());
+            assert_eq!(
+                std::fs::read_to_string(checkout.join("README")).unwrap(),
+                "app\n"
             );
-            assert!(
-                branch.starts_with("fibo/"),
-                "on its own fibo/ branch: {branch}"
+            std::fs::write(checkout.join("README"), format!("session {n}\n")).unwrap();
+            made.push(("app".into(), cwd));
+            assert_eq!(
+                handle
+                    .update(cx, |v, _, _| v.visual_worktree_terminals())
+                    .unwrap(),
+                made
             );
-            made.push((cwd, branch));
         }
-        assert_ne!(made[0], made[1], "two sessions, two worktrees and branches");
+        for (n, (_, cwd)) in made.iter().enumerate() {
+            let body = std::fs::read_to_string(Path::new(cwd).join("README")).unwrap();
+            assert_eq!(body, format!("session {n}\n"));
+        }
+        assert_eq!(
+            std::fs::read_to_string(repo.join("README")).unwrap(),
+            "app\n"
+        );
+        // Leave the first two in use. Release only the final clean checkout,
+        // then inspect the same local scan and marker the diagnostics view renders.
+        let finished = &made.last().unwrap().1;
+        let name = Path::new(finished).file_name().unwrap().to_str().unwrap();
+        std::fs::write(Path::new(finished).join("README"), "app\n").unwrap();
+        let pane = handle.update(cx, |v, _, _| v.visual_shown_pane()).unwrap();
+        pane.update(cx, |pane, a| pane.visual_type("exit\r", a));
+        wait(900).await;
+        handle
+            .update(cx, |v, w, a| {
+                v.visual_open_diagnostics(w, a);
+                v.visual_scan_worktrees(a);
+            })
+            .unwrap();
+        let mut rows = None;
+        for _ in 0..100 {
+            wait(150).await;
+            rows = handle
+                .update(cx, |v, _, a| v.visual_worktree_rows(a))
+                .unwrap();
+            if rows.is_some() {
+                break;
+            }
+        }
+        shot("diagnostics-worktree", cx);
+        assert_eq!(
+            rows,
+            Some(vec![(
+                finished.clone(),
+                format!("fibo/{name}"),
+                true,
+                Some(t!("Fibo 为会话建的"))
+            )])
+        );
+        cx.update_window(handle.into(), |_, w, a| {
+            w.dispatch_keystroke(gpui::Keystroke::parse("escape").unwrap(), a);
+        })
+        .unwrap();
+        let plain = repo.parent().unwrap().to_str().unwrap();
+        handle
+            .update(cx, |v, _, a| v.visual_add_space("plain", plain, a))
+            .unwrap();
+        wait(800).await;
+        handle
+            .update(cx, |v, _, a| v.visual_pick_space("plain", a))
+            .unwrap();
+        wait(500).await;
+        workbench::Workbench::visual_take_worktree_button();
+        shot("plain", cx);
+        assert_eq!(
+            handle
+                .update(cx, |v, _, a| (
+                    v.visual_worktree_offered(a),
+                    workbench::Workbench::visual_take_worktree_button()
+                ))
+                .unwrap(),
+            (false, None)
+        );
         eprintln!("worktree evidence PASS: {made:?}");
         cx.update(|cx| cx.quit());
     })

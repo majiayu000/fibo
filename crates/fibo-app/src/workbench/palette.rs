@@ -21,6 +21,7 @@ use parts::section_heading;
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Hit {
     NewSession,
+    NewWorktree,
     NextWaiting,
     /// A session; `quote` is the latest of the user's own words that matched too.
     Session {
@@ -102,6 +103,9 @@ struct PaletteKey {
 /// The palette's own state: whether it shows, its query field and the selected row.
 pub(super) struct Search {
     open: bool,
+    /// Freeze this action while the picker is open so a late branch read
+    /// cannot put a Git write under an already selected conversation.
+    worktree_space: Option<String>,
     field: Entity<Field>,
     view: Entity<PaletteView>,
     last_key: std::cell::RefCell<PaletteKey>,
@@ -163,6 +167,7 @@ impl Search {
         .detach();
         Self {
             open: false,
+            worktree_space: None,
             field: search,
             view,
             last_key: std::cell::RefCell::new(PaletteKey::default()),
@@ -616,6 +621,9 @@ impl Workbench {
     pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.hide();
         self.search.open = true;
+        self.search.worktree_space = self
+            .worktree_possible(&self.nav.space, cx)
+            .then(|| self.nav.space.clone());
         self.search.observed_query.clear();
         self.search.message_result = None;
         self.search.message_failed = false;

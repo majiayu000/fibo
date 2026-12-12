@@ -3,6 +3,12 @@ use super::charts::heading;
 use super::*;
 use fibo_core::diagnostics::ReclaimableWorktree;
 
+fn session_marker(branch: &str) -> Option<&'static str> {
+    branch
+        .starts_with(fibo_core::new_worktree::BRANCH_PREFIX)
+        .then(|| t!("Fibo 为会话建的"))
+}
+
 #[derive(Default)]
 pub(super) struct WorktreePanel {
     rows: Option<Vec<ReclaimableWorktree>>,
@@ -215,11 +221,9 @@ impl DiagnosticView {
                             row.branch,
                             commit_time(row.committed_at)
                         )))
-                        .when(
-                            row.branch
-                                .starts_with(fibo_core::new_worktree::BRANCH_PREFIX),
-                            |d| d.child(label(t!("Fibo 为会话建的"))),
-                        )
+                        .when_some(session_marker(&row.branch), |d, marker| {
+                            d.child(label(marker))
+                        })
                         .child(label(row.path.clone()))
                         .child(label(t!(
                             "target/ {target} · 整个目录 {total}",
@@ -237,10 +241,64 @@ impl DiagnosticView {
     }
 }
 
+#[cfg(feature = "visual-test")]
+type VisualWorktreeRow = (String, String, bool, Option<&'static str>);
+
+#[cfg(feature = "visual-test")]
+impl Workbench {
+    pub fn visual_scan_worktrees(&self, cx: &mut Context<Self>) {
+        self.diagnostics.as_ref().unwrap().update(cx, |view, cx| {
+            view.run_worktree_request(Request::ScanWorktrees, cx);
+        });
+    }
+
+    pub fn visual_worktree_rows(&self, cx: &gpui::App) -> Option<Vec<VisualWorktreeRow>> {
+        let panel = self.diagnostics.as_ref()?.read(cx).worktrees.as_ref()?;
+        assert_eq!(panel.error, None);
+        let rows = panel.rows.as_ref()?;
+        Some(
+            rows.iter()
+                .map(|row| {
+                    (
+                        row.path.clone(),
+                        row.branch.clone(),
+                        row.can_remove,
+                        session_marker(&row.branch),
+                    )
+                })
+                .collect(),
+        )
+    }
+}
+
 fn commit_time(at: u64) -> String {
     let date = fibo_platform::clock::local(at);
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}",
         date.year, date.month, date.day, date.hour, date.minute
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_session_worktrees_get_the_fibo_marker_in_diagnostics() {
+        assert_eq!(
+            [
+                "fibo/review",
+                "fibo/review-2",
+                "user/fibo/review",
+                "fibo-custom",
+                "main"
+            ]
+            .map(super::session_marker),
+            [
+                Some(t!("Fibo 为会话建的")),
+                Some(t!("Fibo 为会话建的")),
+                None,
+                None,
+                None
+            ]
+        );
+    }
 }

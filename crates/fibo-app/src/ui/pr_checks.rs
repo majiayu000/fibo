@@ -26,6 +26,8 @@ pub fn choose(on: bool, cx: &mut App) -> Result<(), String> {
         })
         .map_err(|e| t!("无法保存 {path}：{e}", path = path.display(), e))?;
     cx.set_global(PrChecks(on));
+    // A board and its sidebar rows can both be cached in another window.
+    cx.refresh_windows();
     Ok(())
 }
 fn path() -> Option<std::path::PathBuf> {

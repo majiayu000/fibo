@@ -238,7 +238,10 @@ def scene(bin_dir, name, value, out):
         env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': str(root / 'home'), 'XDG_CONFIG_HOME': str(root / 'cfg'), 'CLAUDE_CONFIG_DIR': str(root / 'claude'),
                'CODEX_HOME': str(root / 'home/.codex'), 'LANG': 'en_US.UTF-8', 'SHELL': '/bin/zsh', 'GPUI_PAUSE_IDLE_DISPLAY_LINK': '1', f'MOORING_{name}_EVIDENCE': value}
         try:
-            p = subprocess.run([str(bin_dir / 'fibo-app'), '--runtime', str(root / 'rt'), '--visual-evidence', str(out)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', timeout=240)
+            # The first space inherits the launch directory. Keep the diagnostics
+            # scan in WORKTREE away from the checkout running this script.
+            cwd = root / 'home' if name == 'WORKTREE' else None
+            p = subprocess.run([str(bin_dir / 'fibo-app'), '--runtime', str(root / 'rt'), '--visual-evidence', str(out)], cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', timeout=240)
             code, log = p.returncode, p.stdout
         except subprocess.TimeoutExpired as e:
             code, log = 'timeout', (e.stdout or b'').decode(errors='replace')

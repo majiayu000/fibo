@@ -1,6 +1,18 @@
 //! What the palette finds for a query, and moving through and opening the hits.
 use super::*;
 
+fn worktree_hit(available: bool, query: Option<&SearchQuery>) -> Option<Hit> {
+    (available
+        && query.is_none_or(|needle| {
+            needle.matches(&format!(
+                "{} {}",
+                not_ui!("git worktree new terminal 新建终端 独立工作区 分支"),
+                t!("在新 worktree 里新建终端")
+            ))
+        }))
+    .then_some(Hit::NewWorktree)
+}
+
 impl Workbench {
     /// Every session search can show, newest first.
     pub(super) fn searchable(&self) -> Vec<&AgentSession> {
@@ -68,10 +80,12 @@ impl Workbench {
             return vec![self.section(t!("选择支线会话"), hits.len().to_string(), hits)];
         }
         let mut sections = Vec::new();
+        let worktree = self.search.worktree_space.as_ref() == Some(&self.nav.space);
         if query.is_empty() {
             let group = self.search.group;
             if group.is_none() {
                 let mut actions = vec![Hit::NewSession];
+                actions.extend(worktree_hit(worktree, None));
                 if !self.needs_you().is_empty() {
                     actions.push(Hit::NextWaiting);
                 }
@@ -192,7 +206,8 @@ impl Workbench {
             .chain(self.machine_hits(query))
             .chain(self.space_hits(query))
             .collect();
-        let commands: Vec<Hit> = self.command_hits(&needle);
+        let mut commands = self.command_hits(&needle);
+        commands.extend(worktree_hit(worktree, Some(&needle)));
         // Typed queries select the first row without searching just to find its index.
         for (title, hits) in [
             (t!("命令"), commands),
@@ -413,6 +428,7 @@ impl Workbench {
         }
         match hit {
             Hit::NewSession => self.launch(false, None, cx),
+            Hit::NewWorktree => self.open_worktree_tab(cx),
             Hit::NextWaiting => self.next_waiting(window, cx),
             Hit::View(id) => self.choose_sidebar_preset(&id, cx),
             Hit::Machine(index) => self.switch_machine_quiet(index, cx),
@@ -487,6 +503,20 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worktree_command_is_available_by_name_and_on_an_empty_git_palette_only() {
+        for (git, expected) in [(true, Some(Hit::NewWorktree)), (false, None)] {
+            assert_eq!(worktree_hit(git, None), expected);
+            for term in ["worktree", "Git", "独立工作区", "new terminal"] {
+                assert_eq!(worktree_hit(git, Some(&SearchQuery::new(term))), expected);
+            }
+            assert_eq!(
+                worktree_hit(git, Some(&SearchQuery::new("diagnostics"))),
+                None
+            );
+        }
+    }
 
     #[test]
     fn displayed_hit_remains_selectable_after_search_results_shrink() {
