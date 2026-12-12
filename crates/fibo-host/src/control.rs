@@ -133,7 +133,8 @@ fibo split <终端> [--down] [--size 0.5] [--tab|--here] [--cwd 目录] [--json]
         usage: tk!("\
 fibo run <agent> <任务|-> [--split] [--cwd 目录] [--worktree[=名字]] [--no-report] [--from <终端>] [--timeout 秒] [--json]
                                              派一个 Agent 去做事：开在旁屏标签（--split 开在旁边），等它出现输入框
-                                             再交任务；它每结束一轮，结果自动发回你的输入框（<fibo from=…>）；
+                                             再交任务；自动汇报设置成功后，Fibo 会在父会话空闲时尝试送回结果；
+                                             --json 中 report_to 为 null 时不会自动汇报，用 fibo read <子终端编号> 查看；
                                              不在 Fibo 终端里时用 --from 说开在谁旁边、汇报给谁；
                                              --worktree 在新的 Git worktree 里启动，省略名字时取任务第一句"),
     },
@@ -308,7 +309,7 @@ const SUMMARIES: &[(&str, &str)] = &[
     ("explain", tk!("Fibo 怎么读一块屏：状态、命中的规则")),
     ("events", tk!("状态变化一条一行，直到 Ctrl-C")),
     ("split", tk!("在一个终端旁边开新分屏")),
-    ("run", tk!("派另一个 Agent 去做一件事，结果自动发回来")),
+    ("run", tk!("派另一个 Agent 去做一件事，可自动汇报结果")),
     ("close", tk!("关掉一块分屏")),
     ("todo", tk!("待办：看、记一件事、写进展")),
     ("remote", tk!("手机和别的电脑：配对、状态、断开")),
