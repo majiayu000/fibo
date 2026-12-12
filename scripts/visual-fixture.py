@@ -20,6 +20,8 @@ MOORING_FIXTURE_QUOTA_NAMED=1 at prepare adds a plugin giving Codex one model's 
 account's, for StatusQuota; =near has it at 91%, so the bar shows it too.
 MOORING_FIXTURE_QUOTA_PIN at prepare pins the given Agent key for StatusQuota.
 MOORING_FIXTURE_CONTEXT=1 at prepare states how full each session's context window is.
+MOORING_FIXTURE_IMAGE_PROMPT=1 shows a shared-daemon Codex pane whose first message
+contains a large pasted image. The terminal must bind from the prompt alone.
 MOORING_LANG=en (or zh) at capture renders the window in that language; Settings-<Page> pages
 (Settings-General, Settings-Look, …) open the settings window.
 MOORING_FIXTURE_MACHINES=1 at prepare lists two other computers that never connect, for
@@ -228,7 +230,8 @@ if sys.argv[1] == 'prepare':
     if os.environ.get('MOORING_FIXTURE_CLAUDE_QUOTA'):
         import visual_quota_fixture
         visual_quota_fixture.prepare(home, BIN, now, os.environ['MOORING_FIXTURE_CLAUDE_QUOTA'])
-    for n in range(40):
+    image_prompt = os.environ.get('MOORING_FIXTURE_IMAGE_PROMPT')
+    for n in range(0 if image_prompt else 40):
         project = root / 'projects' / names[n // 8]; project.mkdir(parents=True, exist_ok=True)
         stamp = now - (6 * 86400 if n % 8 == 5 else 60 * (n + 1)); cid = f'visual-{n}'
         records = [(stamp - 3600, 'session_meta', {'id': cid, 'cwd': str(project), 'source': 'cli', 'originator': 'codex-tui', 'thread_source': 'user'}),
@@ -299,6 +302,40 @@ if sys.argv[1] == 'prepare':
     deadline = time.monotonic() + 30
     while not (root / 'runtime/workbench.sock').exists():
         assert host.poll() is None and time.monotonic() < deadline; time.sleep(.05)
+    if image_prompt:
+        project = root / 'projects' / '图片提问'
+        project.mkdir(parents=True)
+        edit(root, {'AddSpace': {'id': 's0', 'name': '图片提问', 'cwd': str(project)}})
+        (root / 'codex').symlink_to('/bin/sh')
+        prompt = '看一下 [Image #1] 这个窗格为什么没有完成按钮？'
+        script = f'printf "› %s\\n\\n• 正在检查窗格状态。\\n" {shlex.quote(prompt)}; read -r line'
+        launch = {'id': 'p0', 'space': 's0', 'argv': [str(root / 'codex'), '-c', script],
+                  'cwd': str(project), 'cols': 100, 'rows': 30}
+        assert 'Error' not in rpc(root, {'Launch': launch})
+        edit(root, {'CreateTab': {'tab': {'id': 'feedback', 'space': 's0', 'title': 'Codex',
+                                         'default_task': None, 'layout': {'Leaf': 'p0'}}}})
+        # A separate writer, no Hook, log descriptor or command-line conversation id.
+        # An older log or one created in the same second cannot identify a new pane.
+        time.sleep(1.2)
+        now = int(time.time())
+        rows = [('session_meta', {'id': 'visual-image', 'cwd': str(project), 'source': 'vscode',
+                                  'originator': 'codex-tui', 'thread_source': 'user'}),
+                ('event_msg', {'type': 'task_started', 'turn_id': 't1'}),
+                ('response_item', {'type': 'message', 'role': 'developer', 'content': [
+                    {'type': 'input_text', 'text': 'x' * (133 * 1024)}]}),
+                ('response_item', {'type': 'message', 'role': 'user', 'content': [
+                    {'type': 'input_text', 'text': '<image name=[Image #1] path="/tmp/test.png">'},
+                    {'type': 'input_image', 'image_url': 'data:image/png;base64,' + 'A' * 1072000},
+                    {'type': 'input_text', 'text': '</image>'}, {'type': 'input_text', 'text': prompt}]}),
+                ('response_item', {'type': 'message', 'role': 'assistant', 'content': [
+                    {'type': 'output_text', 'text': '正在检查窗格状态。'}]})]
+        data = ''.join(json.dumps({'timestamp': now, 'type': t, 'payload': p}) + '\n' for t, p in rows)
+        (root / 'turn').write_text(data)
+        (root / 'turn').rename(logs / 'visual-image.jsonl')
+        while not rpc(root, 'Workspace')['Workspace']['agent_sessions']:
+            assert time.monotonic() < deadline, 'image prompt missing from index'
+            time.sleep(.1)
+        sys.exit(0)
     for n, name in enumerate(names): edit(root, {'AddSpace': {'id': f's{n}', 'name': name, 'cwd': str(root / 'projects' / name)}})
     # A space whose folder is gone, as after deleting a worktree.
     edit(root, {'AddSpace': {'id': 's5', 'name': '新空间', 'cwd': str(root / 'projects/gone')}})
