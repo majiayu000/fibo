@@ -279,7 +279,7 @@ pub enum Reply {
     TurnFile(crate::turn_diff::TurnFile),
     Revert(revert::Report),
     GitReview {
-        diff: fibo_remote::protocol::Diff,
+        diff: fibo_core_types::Diff,
         proofs: Vec<Option<String>>,
     },
     /// A terminal size in cells: what a split's new pane starts at (`SplitRoom`).
