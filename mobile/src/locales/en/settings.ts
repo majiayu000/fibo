@@ -26,7 +26,7 @@ export const settings: Record<string, Entry> = {
     'This computer may still send notifications. Revoke this pairing on the computer to stop them.',
   '开启后，所选电脑会收到提醒偏好和推送令牌。中继和 Expo 会收到令牌与通用提醒，不含命令、路径或对话。登记成功后仍可能因系统设置或网络而收不到。':
     'Selected computers receive your notification preferences and push token. The relay and Expo receive the token and generic alerts without commands, paths, or conversations. Device settings or connectivity may prevent delivery after registration.',
-  '可核对的审批带「允许一次」，打开后确认': 'Eligible approvals include “Allow once”. Confirm in the app.',
+  '仅已认证的 OpenCode 单文件读取支持「允许一次」，打开后确认': 'Only authenticated OpenCode reads of one file offer “Allow once”. Confirm in the app.',
   允许一次: 'Allow once',
   确认本次审批: 'Review this approval',
   '允许读取这个文件？': 'Allow reading this file?',
@@ -34,7 +34,7 @@ export const settings: Record<string, Entry> = {
   '没有收到审批回执，请在对话中核对结果。': 'No approval receipt. Check the conversation for the result.',
   '这条提醒已失效或电脑没有连上，请在首页查看。': 'This alert has expired or the computer is offline. Check the home screen.',
   'Agent 问你问题停下来时': 'When an Agent stops to ask you something',
-  '命令失败或 Agent 报错': 'A command fails or an Agent reports an error',
+  'Agent 报告错误时': 'When an Agent reports an error',
   '一轮跑完，等你看结果': 'A turn finished and waits for you',
   免打扰: 'Do not disturb',
   '23:00 – 08:00，审批除外': '23:00 – 08:00, except approvals',

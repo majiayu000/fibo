@@ -45,7 +45,8 @@ impl Role {
                 self == Self::Full
             }
             "toolslast" => true,
-            "answer" | "approvalscope" => self != Self::View,
+            "answer" | "approvalscope" | "pushanswer" => self != Self::View,
+            "push" | "pushopen" => true,
             "hello" | "ping" | "list" | "cards" | "read" | "chat" | "watch" | "events"
             | "close" | "diff" | "quota" | "usage" | "toolcalls" | "toolcall" | "backfill"
             | "suggestion" | "ask" | "relaylearned" => true,
@@ -62,6 +63,7 @@ pub fn acts(op: &str) -> bool {
             | "keys"
             | "input"
             | "answer"
+            | "pushanswer"
             | "open"
             | "end"
             | "outcome"

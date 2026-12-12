@@ -80,13 +80,13 @@ export default function SettingsScreen() {
         </Text>
         <Label>{tr('什么时候提醒我')}</Label>
         <View style={[s.sheet, { backgroundColor: t.card, borderColor: t.line }]}>
-          <Item t={t} title={tr('等你批准')} sub={tr('可核对的审批带「允许一次」，打开后确认')}>
+          <Item t={t} title={tr('等你批准')} sub={tr('仅已认证的 OpenCode 单文件读取支持「允许一次」，打开后确认')}>
             <Switch label={tr('等你批准')} on={v.notify.approval} onChange={notify('approval')} disabled={!registered} />
           </Item>
           <Item t={t} title={tr('等你回答')} sub={tr('Agent 问你问题停下来时')}>
             <Switch label={tr('等你回答')} on={v.notify.waiting} onChange={notify('waiting')} disabled={!registered} />
           </Item>
-          <Item t={t} title={tr('出错了')} sub={tr('命令失败或 Agent 报错')}>
+          <Item t={t} title={tr('出错了')} sub={tr('Agent 报告错误时')}>
             <Switch label={tr('出错了')} on={v.notify.error} onChange={notify('error')} disabled={!registered} />
           </Item>
           <Item t={t} title={tr('等你验收')} sub={tr('一轮跑完，等你看结果')} last>

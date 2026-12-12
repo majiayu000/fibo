@@ -75,6 +75,7 @@ fn checks_quiet_target(op: &str) -> bool {
             | "keys"
             | "input"
             | "answer"
+            | "pushanswer"
             | "modes"
             | "setmode"
             | "trust"

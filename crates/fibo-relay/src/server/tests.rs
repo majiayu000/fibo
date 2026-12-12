@@ -147,3 +147,56 @@ fn zero_byte_frames_trigger_slow_consumer_cutoff() {
         }
     );
 }
+
+#[test]
+fn push_only_accepts_an_active_route_owned_by_the_current_agent() {
+    // A route hash alone or a superseded agent must not grant delivery authority.
+    let relay = Relay {
+        limits: Limits::new(Rules::default()),
+        config: Config::default(),
+        agents: Mutex::default(),
+        routes: Mutex::default(),
+    };
+    let owner = "01".repeat(32);
+    let route = "02".repeat(32);
+    let (first, _rx) = dummy_agent(4);
+    let (next, _new_rx) = dummy_agent(4);
+    let check = || {
+        [
+            relay.owns(&owner, &first, &route),
+            relay.owns(&owner, &next, &route),
+            relay.owns(&owner, &next, &"03".repeat(32)),
+            relay.owns(&"04".repeat(32), &next, &route),
+        ]
+    };
+    relay
+        .register_agent(
+            owner.clone(),
+            first.clone(),
+            4,
+            vec![],
+            (vec![route.clone()], vec![]),
+        )
+        .unwrap();
+    let before = check();
+    relay
+        .register_agent(
+            owner.clone(),
+            next.clone(),
+            4,
+            vec![],
+            (vec![route.clone()], vec![]),
+        )
+        .unwrap();
+    let replaced = check();
+    let revoked = relay.set_routes_if_current(&owner, &next, vec![], vec![route.clone()]);
+    assert_eq!(
+        (before, replaced, revoked, check()),
+        (
+            [true, false, false, false],
+            [false, true, false, false],
+            true,
+            [false; 4]
+        )
+    );
+}

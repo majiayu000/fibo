@@ -45,6 +45,10 @@ async fn main() -> io::Result<()> {
     if check {
         return healthy(&listen);
     }
+    config.configure_push(
+        std::env::var("RELAY_EXPO_PROJECT_ID").ok(),
+        std::env::var("RELAY_EXPO_ACCESS_TOKEN").ok(),
+    )?;
     let listener = tokio::net::TcpListener::bind(&listen).await?;
     let gate = if config.key.is_some() { "key" } else { "open" };
     // Tests and scripts read the bound address from this line.

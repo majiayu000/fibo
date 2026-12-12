@@ -17,7 +17,7 @@ export function ReviewSheet({ review, close }: { review: Review; close: () => vo
   const [busy, setBusy] = useState(false);
   const [expired, setExpired] = useState(false);
   const sending = useRef(false);
-  const settled = useSettled(JSON.stringify([name, card.session, card.turn, ask.subject, ask.detail]));
+  const settled = useSettled(JSON.stringify([name, card.session, review.path, ask.subject, ask.detail]));
   useEffect(() => {
     const timer = setTimeout(() => setExpired(true), Math.max(0, review.expires * 1000 - Date.now()));
     return () => clearTimeout(timer);

@@ -26,7 +26,7 @@ mod diff_summary;
 mod dirs;
 mod file;
 mod guard;
-mod held;
+pub(crate) mod held;
 mod images;
 mod list;
 mod modes;
@@ -64,6 +64,7 @@ pub(super) struct Registry {
 /// Who is on the other end and what it may do. Over ssh it is this user, already trusted.
 #[derive(Clone)]
 pub(crate) struct Access {
+    pub(crate) push: Option<crate::relay::push::Hub>,
     pub(crate) role: Role,
     /// `(id, name)` of a paired device.
     pub(crate) device: Option<(String, String)>,
@@ -87,6 +88,7 @@ impl Access {
     fn trusted() -> Self {
         Self {
             role: Role::Full,
+            push: None,
             device: None,
             relay: None,
             log: None,
@@ -389,6 +391,7 @@ fn hello(socket: &Path, access: &Access) -> io::Result<rp::Hello> {
         machine: machine(socket)?,
         ops: OPS
             .iter()
+            .filter(|op| !op.starts_with("push") || access.push.is_some())
             .filter(|op| role.allows(op) && (**op != "transcribe" || transcribe::available(socket)))
             .map(|op| op.to_string())
             .collect(),
@@ -475,6 +478,7 @@ fn unary(
     let role = access.role;
     let terminal = || text(request, "terminal").map(str::to_owned);
     match request["op"].as_str().unwrap_or_default() {
+        "push" | "pushopen" | "pushanswer" => crate::relay::push::request(socket, access, request),
         "list" => full_list(socket, role),
         "read" => {
             let lines = request["lines"].as_u64().unwrap_or(50).clamp(1, 2000) as usize;
@@ -581,7 +585,7 @@ fn resize(streams: &Streams, request: &Value) -> io::Result<()> {
         },
     )
 }
-fn connect(socket: &Path, request: &Request) -> io::Result<local::Stream> {
+pub(crate) fn connect(socket: &Path, request: &Request) -> io::Result<local::Stream> {
     let mut stream = local::Stream::connect(socket)?;
     send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
     match receive::<Reply>(&mut stream)? {

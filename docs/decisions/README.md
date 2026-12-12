@@ -21,6 +21,7 @@
 | 2026-12-03 | [窗口层关闭时把键盘还给当前显示的工作台](2026-12-03-workbench-focus-owner.md) | 采用 |
 | 2026-12-03 | [手机新会话草稿的目标由宿主及配对共同确定](2026-12-03-new-session-draft-pairing.md) | 采用 |
 | 2026-12-03 | [手机按卡片所属对话和轮次读取审批详情](2026-12-03-phone-approval-read-scope.md) | 采用 |
+| 2026-12-12 | [手机按配对选择提醒，通知中的一次许可须回到前台确认](2026-12-12-phone-push.md) | 采用 |
 | 2026-12-02 | [深色文字也守对比度下限：secondary、muted 用浅色的份额，停着的圈 #64646C](2026-12-02-dark-text-contrast.md) | 采用，推翻「深色保留调过的值」的文字部分 |
 | 2026-12-02 | [Linux、Windows 检查也是必过项；没改到它们路径的 PR 报跳过](2026-12-02-platform-checks-required.md) | 采用，补充 11-06 main-requires-ci |
 | 2026-12-02 | [工作区库记录布局版本](2026-12-02-workspace-schema-version.md) | 采用 |

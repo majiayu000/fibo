@@ -13,6 +13,7 @@
 //! computer; listed only where it can.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+pub mod push;
 
 /// Every entry `hello.ops` may advertise (RPC ops plus capability flags), in order.
 pub const OPS: &[&str] = &[
@@ -25,6 +26,9 @@ pub const OPS: &[&str] = &[
     "input",
     "answer",
     "approvalscope",
+    "push",
+    "pushopen",
+    "pushanswer",
     "ask",
     "trust",
     "update",
@@ -99,6 +103,27 @@ pub struct Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum Op {
+    /// Enabled carries every enrollment field. Disabled takes no token or device ID.
+    Push {
+        enabled: bool,
+        #[serde(flatten)]
+        enrollment: Option<push::Enrollment>,
+    },
+    PushOpen {
+        notice: String,
+        action: push::Action,
+    },
+    PushAnswer {
+        claim: String,
+        request: String,
+        terminal: String,
+        session: String,
+        turn: String,
+        question: String,
+        subject: String,
+        detail: String,
+        path: String,
+    },
     Hello {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         version: Option<u32>,
@@ -483,6 +508,9 @@ impl Op {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Hello { .. } => "hello",
+            Self::Push { .. } => "push",
+            Self::PushOpen { .. } => "pushopen",
+            Self::PushAnswer { .. } => "pushanswer",
             Self::List => "list",
             Self::Read { .. } => "read",
             Self::Send { .. } => "send",

@@ -95,6 +95,7 @@ fn save(root: &Path, config: &Config) -> io::Result<()> {
 }
 
 pub(crate) struct Supervisor {
+    pub(super) push: Mutex<super::http_ask::phone::Offers>,
     root: PathBuf,
     inner: Mutex<Inner>,
     changed: Condvar,
@@ -183,6 +184,7 @@ impl Supervisor {
             ),
         };
         let s = Arc::new(Self {
+            push: Mutex::default(),
             root: root.to_owned(),
             inner: Mutex::new(Inner {
                 finish_startup_move: config.enabled && !config.moving.is_empty(),

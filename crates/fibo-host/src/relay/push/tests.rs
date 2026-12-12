@@ -1,0 +1,348 @@
+use super::*;
+use fibo_remote::role::Role;
+use std::path::PathBuf;
+use tokio::sync::mpsc;
+
+const RELAY: &str = "wss://relay.invalid";
+const PROJECT: &str = "00000000-0000-4000-8000-000000000001";
+const TOKEN: &str = "ExpoPushToken[unit_test_only]";
+
+struct Fixture {
+    socket: PathBuf,
+    access: Access,
+    hub: Hub,
+    phone: String,
+    _tx: UnboundedSender<Message>,
+    rx: mpsc::UnboundedReceiver<Message>,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("push-{}", random_id()));
+        std::fs::create_dir(&root).unwrap();
+        let socket = root.join("workbench.sock");
+        let phone = devices::add(&socket, "fixture", Role::Answer).unwrap().0.id;
+        devices::confirm_pairing(&socket, &phone).unwrap();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let hub = Hub::default();
+        hub.0.lock().unwrap().paths.insert(
+            RELAY.into(),
+            Tunnel {
+                project: PROJECT.into(),
+                sender: tx.downgrade(),
+            },
+        );
+        let access = Access {
+            push: Some(hub.clone()),
+            role: Role::Answer,
+            device: Some((phone.clone(), "fixture".into())),
+            relay: Some(RELAY.into()),
+            log: None,
+            observer: None,
+        };
+        Self {
+            socket,
+            access,
+            hub,
+            phone,
+            _tx: tx,
+            rx,
+        }
+    }
+
+    fn send(&self, raw: Value) -> Result<Value, String> {
+        request(&self.socket, &self.access, &raw).map_err(|e| e.to_string())
+    }
+
+    fn phone(&self) -> Device {
+        devices::load_for_update(&self.socket)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.id == self.phone)
+            .unwrap()
+    }
+
+    fn register(&self) -> Device {
+        assert_eq!(self.send(register()), Ok(json!({"enabled":true})));
+        self.phone()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(self.socket.parent().unwrap()).unwrap();
+    }
+}
+
+fn register() -> Value {
+    json!({"op":"push","id":7,"enabled":true,"project":PROJECT,"token":TOKEN,
+        "notify":{"approval":true,"waiting":true,"error":false,"done":true,"quiet":false},
+        "utc_offset":480,"language":"zh"})
+}
+
+fn alert(device: &Device, kind: Kind, eligible: bool) -> Pending {
+    Pending {
+        device: device.id.clone(),
+        revision: device.push.as_ref().unwrap().revision.clone(),
+        event: Event {
+            terminal: "t".into(),
+            target: ControlTarget {
+                session: "s".into(),
+                turn: "turn-1".into(),
+            },
+            episode: "wait-1".into(),
+            kind,
+            question: (kind == Kind::Approval).then(|| "src/lib.rs".into()),
+        },
+        expires: 1300,
+        offer: eligible.then(|| Offer {
+            token: "local-only".into(),
+            path: "/fixture/src/lib.rs".into(),
+        }),
+        opened: false,
+        claim: None,
+    }
+}
+
+#[test]
+fn only_the_authenticated_phone_can_enroll_on_its_own_configured_project() {
+    // Ignoring unknown fields, trusting caller device IDs or missing the project check
+    // would mutate the otherwise byte-identical pairing file.
+    let mut f = Fixture::new();
+    let before = std::fs::read(f.socket.with_file_name("remote-devices.json")).unwrap();
+    for (field, bad) in [
+        ("project", json!("00000000-0000-4000-8000-000000000002")),
+        ("device", json!("foreign")),
+        ("relay", json!("https://arbitrary.invalid")),
+        ("url", json!("https://arbitrary.invalid")),
+        ("utc_offset", json!(2000)),
+        ("enabled", json!(false)),
+        ("token", json!("invalid")),
+        ("notify", json!({})),
+    ] {
+        let mut raw = register();
+        raw[field] = bad;
+        assert_eq!(f.send(raw), Err("push notice unavailable".into()));
+    }
+    f.access.push = None;
+    assert_eq!(f.send(register()), Err("push notice unavailable".into()));
+    f.access.push = Some(f.hub.clone());
+    f.access.device = None;
+    assert_eq!(f.send(register()), Err("push notice unavailable".into()));
+    assert_eq!(
+        std::fs::read(f.socket.with_file_name("remote-devices.json")).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn a_repeat_is_idempotent_and_reenrollment_does_not_reactivate_old_offers_or_receipts() {
+    // Rotating a revision on every refresh breaks cold-start actions. Keeping the
+    // revision on opt-out would let a stale receipt cancel the new subscription.
+    let f = Fixture::new();
+    let first = f.register().push.unwrap();
+    let again = f.register().push.unwrap();
+    assert_eq!(again, first);
+    assert_eq!(
+        f.send(json!({"id":8,"op":"push","enabled":false})),
+        Ok(json!({"enabled":false}))
+    );
+    assert_eq!(f.phone().push, None);
+    let second = f.register().push.unwrap();
+    let stale = subscriptions::lookup(&f.socket, &f.phone, &first.revision)
+        .err()
+        .map(|e| e.kind());
+    assert_eq!(stale, Some(io::ErrorKind::PermissionDenied));
+    subscriptions::invalidate(&f.socket, &f.phone, &first.revision).unwrap();
+    assert_eq!(f.phone().push, Some(second.clone()));
+    subscriptions::invalidate(&f.socket, &f.phone, &second.revision).unwrap();
+    assert_eq!(f.phone().push, None);
+}
+
+#[test]
+fn the_right_route_and_revision_are_required_to_consume_an_invalid_token_receipt() {
+    // A forged notice ID or another configured relay must not be able to unsubscribe this phone.
+    let f = Fixture::new();
+    let expected = f.register().push.unwrap();
+    let notice = random_id();
+    f.hub.0.lock().unwrap().receipts.insert(
+        notice.clone(),
+        Receipt {
+            relay: RELAY.into(),
+            device: f.phone.clone(),
+            revision: expected.revision.clone(),
+            expires: devices::now() + 600,
+        },
+    );
+    f.hub.invalid(&f.socket, "wss://wrong.invalid", &notice);
+    f.hub.invalid(&f.socket, RELAY, "unknown");
+    assert_eq!(f.phone().push, Some(expected));
+    f.hub.invalid(&f.socket, RELAY, &notice);
+    assert_eq!(f.phone().push, None);
+    assert_eq!(
+        f.hub.0.lock().unwrap().receipts.keys().collect::<Vec<_>>(),
+        Vec::<&String>::new()
+    );
+}
+
+#[test]
+fn old_device_files_and_role_revocation_start_without_any_subscription() {
+    // Treating missing consent as true, or not clearing it on downgrade, would fail.
+    let f = Fixture::new();
+    assert_eq!(f.phone().push, None);
+    f.register();
+    devices::set_role(&f.socket, &f.phone, Role::View).unwrap();
+    let changed = f.phone();
+    assert_eq!((changed.role, changed.push), (Role::View, None));
+    assert_eq!(f.send(register()), Err("push pairing unavailable".into()));
+    devices::remove(&f.socket, &f.phone).unwrap();
+    assert_eq!(
+        serde_json::to_value(devices::load_for_update(&f.socket).unwrap()).unwrap(),
+        json!([])
+    );
+}
+
+#[test]
+fn waiting_can_upgrade_once_to_an_authenticated_approval_without_disclosing_its_target() {
+    // Combining by session alone would lose the later ready approval. Never coalescing
+    // would dispatch four frames instead of two. Only the known active tunnel may receive them.
+    let mut f = Fixture::new();
+    let d = f.register();
+    let mut state = f.hub.0.lock().unwrap();
+    let wait = alert(&d, Kind::Waiting, false);
+    let approve = alert(&d, Kind::Approval, true);
+    assert_eq!(
+        [
+            state.send(&d, wait.clone(), 1000),
+            state.send(&d, wait, 1000),
+            state.send(&d, approve.clone(), 1000),
+            state.send(&d, approve, 1000),
+        ],
+        [Some(()), None, Some(()), None]
+    );
+    for (kind, allow_once) in [(Kind::Waiting, false), (Kind::Approval, true)] {
+        let text = f.rx.try_recv().unwrap().into_text().unwrap();
+        let parsed: Value = serde_json::from_str(&text).unwrap();
+        let notice = parsed["delivery"]["notice"].as_str().unwrap();
+        let nonce = uuid::Uuid::parse_str(notice).unwrap();
+        assert_eq!(
+            (nonce.get_version_num(), nonce.simple().to_string()),
+            (4, notice.to_owned())
+        );
+        assert_eq!(
+            parsed,
+            json!({"t":"push","delivery":{
+                "route":d.route_hash().unwrap(),"token":TOKEN,"project":PROJECT,"language":"zh",
+                "kind":kind,"allow_once":allow_once,"notice":notice,"expires":1300,
+                "proof":proof(&d.key().unwrap().bytes(),notice),
+            }})
+        );
+    }
+    assert_eq!(
+        f.rx.try_recv().unwrap_err(),
+        mpsc::error::TryRecvError::Empty
+    );
+    assert_eq!(
+        state
+            .pending
+            .values()
+            .map(|p| p.event.kind)
+            .collect::<Vec<_>>(),
+        [Kind::Approval]
+    );
+    // Calculated independently by the mobile fixture using Node crypto.
+    assert_eq!(
+        proof(&[7; 32], &"01".repeat(16)),
+        "53d6ff8c044691ce72bd40407f13290c8be09b0bda9bad92c4b72edc876098f6"
+    );
+}
+
+#[test]
+fn untrusted_replayed_expired_and_unscoped_opens_have_no_claim() {
+    // A guessed ID cannot consume another pairing's notice. A plain wait cannot be upgraded by its caller.
+    let f = Fixture::new();
+    let d = f.register();
+    let mut state = f.hub.0.lock().unwrap();
+    let notice = random_id();
+    state
+        .pending
+        .insert(notice.clone(), alert(&d, Kind::Waiting, false));
+    let mut open = |device: &str, action, at| {
+        state
+            .open(device, &notice, action, at)
+            .map(|p| p.opened(&notice))
+            .map_err(|e| e.to_string())
+    };
+    let denied = || Err("push notice unavailable".to_owned());
+    assert_eq!(
+        [
+            open("wrong", Action::Open, 1000),
+            open(&f.phone, Action::AllowOnce, 1000),
+            open(&f.phone, Action::Open, 1300),
+            open(&f.phone, Action::Open, 1100),
+            open(&f.phone, Action::Open, 1101),
+        ],
+        [
+            denied(),
+            denied(),
+            denied(),
+            Ok(json!({
+                "device":f.phone,"notice":notice,"terminal":"t","session":"s","turn":"turn-1","kind":"waiting","expires":1300,
+            })),
+            denied()
+        ]
+    );
+}
+
+#[test]
+fn a_phone_claim_converts_only_the_exact_same_read_into_a_local_named_approval() {
+    // Changing device, display text, path, target, or claim must never create a local answer.
+    let f = Fixture::new();
+    let d = f.register();
+    let notice = "01".repeat(16);
+    let mut state = f.hub.0.lock().unwrap();
+    state
+        .pending
+        .insert(notice.clone(), alert(&d, Kind::Approval, true));
+    let p = state
+        .open(&f.phone, &notice, Action::AllowOnce, 1000)
+        .unwrap();
+    let claim = p.claim.as_ref().unwrap();
+    assert_eq!(
+        p.opened(&notice),
+        json!({
+            "device":f.phone,"notice":notice,"terminal":"t","session":"s","turn":"turn-1","kind":"approval","expires":1300,
+            "approval":{"claim":claim,"kind":"read","question":"src/lib.rs","subject":"src/lib.rs","detail":"","path":"/fixture/src/lib.rs"}
+        })
+    );
+    let raw = json!({"op":"pushanswer","claim":claim,"request":format!("push-{notice}"),"terminal":"t",
+        "session":"s","turn":"turn-1","question":"src/lib.rs","subject":"src/lib.rs","detail":"","path":"/fixture/src/lib.rs"});
+    let answer = |device: &str, wire: Value| {
+        let op = serde_json::from_value(wire).unwrap();
+        p.answer(device, &op)
+            .map(|req| serde_json::to_value(req).unwrap())
+            .map_err(|e| e.to_string())
+    };
+    for field in [
+        "terminal", "session", "turn", "claim", "question", "subject", "detail", "path",
+    ] {
+        let mut altered = raw.clone();
+        altered[field] = json!("different");
+        assert_eq!(
+            answer(&f.phone, altered),
+            Err("push notice unavailable".into())
+        );
+    }
+    assert_eq!(
+        answer("another", raw.clone()),
+        Err("push notice unavailable".into())
+    );
+    assert_eq!(
+        answer(&f.phone, raw),
+        Ok(json!({"Once":{
+            "request":{"client":format!("push:{}",f.phone),"id":format!("push-{notice}")},
+            "inner":{"PhoneApproval":{"id":"t","target":{"session":"s","turn":"turn-1"},"device":f.phone,
+                "revision":p.revision,"question":"src/lib.rs","expires":1300,"token":"local-only"}}
+        }}))
+    );
+}

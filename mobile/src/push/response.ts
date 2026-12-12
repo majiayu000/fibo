@@ -70,9 +70,13 @@ function canAnswer(machine: Machine) {
     && ['ask', 'answer', 'approvalscope', 'pushanswer'].every(op => machine.ops.includes(op));
 }
 
+function sameScope({ session, turn }: Target, { session: owner, turn: round }: { session?: unknown; turn?: unknown }) {
+  return session === owner && turn === round;
+}
+
 async function verifyAsk(peer: Peer, target: Target, approval: Approval) {
   const current = await peer.request('ask', { ...target });
-  return record(current) && current.session === target.session && current.turn === target.turn
+  return record(current) && sameScope(target, current)
     && current.question === approval.question && current.kind === approval.kind
     && current.subject === approval.subject && (current.detail ?? '') === approval.detail && !current.truncated;
 }
@@ -104,7 +108,7 @@ export async function openNotice(tap: Tap, read: ReadCurrent, now: () => number)
     const seconds = now();
     if (!state || state.settings.notify?.[kind] !== true || expires <= seconds || expires > seconds + 300) return null;
     const card = state.machine.cards.find(c => c.id === terminal);
-    if (!card || card.session !== session || (card.turn ?? '') !== turn || card.trust || card.update) return null;
+    if (!card || !sameScope(target, { turn: '', ...card }) || card.trust || card.update) return null;
     if (kind === 'approval' ? !card.approval : !!card.approval) return null;
     if ((kind === 'waiting' || kind === 'error') && card.status !== kind) return null;
     if (kind === 'done' && !['review', 'background', 'paused'].includes(card.status ?? '')) return null;

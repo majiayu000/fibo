@@ -22,6 +22,7 @@ struct Now {
 /// [`Live::scoped`] copy: session ids are the relay's, so two relays may hand out the same.
 #[derive(Clone)]
 pub(super) struct Live {
+    pub(super) push: super::push::Hub,
     inner: Arc<Mutex<Now>>,
     report: Option<(PathBuf, Option<String>, std_mpsc::Sender<()>)>,
     scope: String,
@@ -45,6 +46,7 @@ impl Live {
             (socket, worker, wake)
         });
         Self {
+            push: Default::default(),
             inner,
             report,
             scope: String::new(),

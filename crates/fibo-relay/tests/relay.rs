@@ -670,3 +670,52 @@ async fn graceful_shutdown_notifies_connected_peers_with_1012() {
         .unwrap()
         .unwrap();
 }
+
+#[tokio::test]
+async fn push_negotiation_is_silent_for_existing_v3_and_unconfigured_relays() {
+    // Advertising on any v3 connection would put PushReady in front of Wopen.
+    // Advertising without operator configuration gives the same incorrect trace.
+    const PROJECT: &str = "00000000-0000-4000-8000-000000000001";
+    for (proto, configured) in [(3, true), (4, false), (4, true)] {
+        let mut config = Config {
+            key: Some("fixture-registration".into()),
+            ..Config::default()
+        };
+        if configured {
+            config
+                .configure_push(Some(PROJECT.into()), Some("fixture-service".into()))
+                .unwrap();
+        }
+        let base = relay(config).await;
+        let (mut machine, _) = connect_async(format!("{base}/agent")).await.unwrap();
+        let register = Frame::Register {
+            token_hash: wire::token_hash("machine"),
+            key: Some("fixture-registration".into()),
+            name: None,
+            ver: None,
+            proto: Some(proto),
+            retired: vec![],
+            routes: vec![wire::token_hash(TOKEN)],
+            revoked: vec![],
+        };
+        machine
+            .send(Message::text(register.to_text()))
+            .await
+            .unwrap();
+        let mut actual = vec![frame(&mut machine).await];
+        let _phone = phone(&base, TOKEN).await;
+        let mut expected = vec![Frame::Registered { proto: Some(proto) }];
+        if configured && proto == 4 {
+            actual.push(frame(&mut machine).await);
+            expected.push(Frame::PushReady {
+                project: PROJECT.into(),
+            });
+        }
+        actual.push(frame(&mut machine).await);
+        expected.push(Frame::Wopen {
+            id: "w1".into(),
+            path: "/keepline".into(),
+        });
+        assert_eq!(actual, expected);
+    }
+}

@@ -45,12 +45,15 @@ use tokio::{
 
 mod agent;
 mod phone;
+mod push;
 mod routes;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone)]
 pub struct Config {
+    /// Configured by configure_push. No secrets are exposed by the service's Debug.
+    pub push: Option<Arc<push::Service>>,
     /// When set, a machine must register with this key.
     pub key: Option<String>,
     pub max_agents: usize,
@@ -76,6 +79,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            push: None,
             key: None,
             max_agents: 10_000,
             max_sockets_per_agent: 256,
