@@ -38,7 +38,11 @@ impl Workbench {
         // the board's heading and the sidebar's foot say too (#520). What needs you is the
         // title row's 要你处理 alone; a click here still lists what works or waits.
         let unfinished = self.facts().unfinished;
+        let home = self.home_button(cx);
         let host = item("status-host", open == Some(StatusPop::Sessions))
+            .when(home.is_none(), |button| {
+                button.track_focus(&self.regions.status.first)
+            })
             .aria_label(t!(
                 "{name}，{unfinished} 个没收尾",
                 name = self.host.name(),
@@ -91,9 +95,7 @@ impl Workbench {
             ]));
         div()
             .id("statusbar")
-            .track_focus(&self.regions.status)
-            .tab_group()
-            .focus_visible(super::render::session_keys::focus_ring)
+            .map(|bar| self.regions.status.bar(bar))
             .h(px(T::STATUSBAR))
             .flex_shrink_0()
             .flex()
@@ -106,9 +108,9 @@ impl Workbench {
             .text_size(px(T::CHIP_SIZE))
             .font_features(T::tabular())
             .whitespace_nowrap()
-            .children(self.home_button(cx).map(|button| {
+            .children(home.map(|button| {
                 button
-                    .tab_index(0)
+                    .track_focus(&self.regions.status.first)
                     .focus_visible(super::render::session_keys::focus_ring)
             }))
             .child(host)

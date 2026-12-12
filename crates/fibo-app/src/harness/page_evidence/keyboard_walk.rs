@@ -162,6 +162,50 @@ impl Walk<'_> {
     }
 }
 
+/// Space verifies the action at each end, including when the gear is hidden.
+pub(super) fn footer(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut gpui::AsyncApp) {
+    let walk = Walk(handle, directory);
+    handle
+        .update(cx, |view, window, app| {
+            view.visual_focus_terminal("p0", window, app)
+        })
+        .unwrap();
+    for folded in [false, true] {
+        if folded {
+            walk.key("cmd-b", cx);
+        }
+        for (back, forward) in [("left", "right"), ("shift-tab", "tab")] {
+            let entry = if folded { "status-container" } else { "gear" };
+            let front = if folded { "status" } else { "gear" };
+            let mut route = Vec::new();
+            for key in ["ctrl-shift-tab", back, forward, back, "space", "escape"] {
+                walk.key(key, cx);
+                route.push(handle.update(cx, |v, w, a| v.visual_region(w, a)).unwrap());
+            }
+            assert_eq!(
+                route,
+                [entry, "status", front, "status", "palette", "terminal"],
+                "folded={folded}, {back}"
+            );
+            let mut route = Vec::new();
+            for key in ["ctrl-shift-tab", forward, "space", "escape", "escape"] {
+                walk.key(key, cx);
+                route.push(handle.update(cx, |v, w, a| v.visual_region(w, a)).unwrap());
+            }
+            assert_eq!(
+                route,
+                [entry, "status", "sessions", "status", "terminal"],
+                "folded={folded}, {forward}"
+            );
+            eprintln!(
+                "FooterWalk folded={folded}: {back} and {forward} opened the palette and session list"
+            );
+        }
+    }
+    walk.key("cmd-b", cx);
+    eprintln!("FooterWalk PASS");
+}
+
 pub(super) async fn run(
     handle: WindowHandle<Workbench>,
     directory: &Path,

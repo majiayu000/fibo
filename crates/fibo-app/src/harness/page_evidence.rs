@@ -43,7 +43,7 @@ pub(super) fn start(
                         } else if page.starts_with("Settings-Keyboard-") {
                             view.visual_settings_close(cx);
                             "Settings-General"
-                        } else if matches!(page, "AXSidebar" | "KeyboardWalk") {
+                        } else if matches!(page, "AXSidebar" | "KeyboardWalk" | "FooterWalk") {
                             "Main"
                         } else if page == "AXHistory" {
                             "OverviewList"
@@ -58,6 +58,9 @@ pub(super) fn start(
                 }
                 if page == "KeyboardWalk" {
                     keyboard_walk::run(handle, &directory, cx).await;
+                }
+                if page == "FooterWalk" {
+                    keyboard_walk::footer(handle, &directory, cx);
                 }
                 #[cfg(target_os = "macos")]
                 if matches!(page, "AXSidebar" | "AXHistory") {

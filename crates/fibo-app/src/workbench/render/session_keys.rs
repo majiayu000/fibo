@@ -1,10 +1,11 @@
 //! Keyboard focus and the accessible name of a conversation's existing click target.
 use super::*;
+mod footer;
 
 pub(in crate::workbench) struct Regions {
     pub(in crate::workbench) sidebar: gpui::FocusHandle,
     pub(in crate::workbench) settings: gpui::FocusHandle,
-    pub(in crate::workbench) status: gpui::FocusHandle,
+    pub(in crate::workbench) status: footer::Footer,
 }
 
 impl Regions {
@@ -12,7 +13,7 @@ impl Regions {
         Self {
             sidebar: cx.focus_handle(),
             settings: cx.focus_handle().tab_stop(true),
-            status: cx.focus_handle(),
+            status: footer::Footer::new(cx),
         }
     }
 }
@@ -90,7 +91,7 @@ impl Workbench {
             |shown| shown.read(cx).regions.status.clone(),
         );
         let gear = self.regions.settings.is_focused(window);
-        let region = if gear || status.contains_focused(window, cx) {
+        let region = if gear || status.group.contains_focused(window, cx) {
             Region::Footer
         } else if self.regions.sidebar.contains_focused(window, cx) {
             Region::Sidebar
@@ -110,7 +111,7 @@ impl Workbench {
             match region.step(modifiers.shift, folded) {
                 Region::Main => self.restore_shown_focus(cx),
                 Region::Sidebar => window.focus(&self.regions.sidebar, cx),
-                Region::Footer if folded => window.focus(&status, cx),
+                Region::Footer if folded => window.focus(&status.group, cx),
                 Region::Footer => window.focus(&self.regions.settings, cx),
             }
         } else {
@@ -121,24 +122,12 @@ impl Workbench {
                 "tab" | "left" | "right"
                     if region == Region::Footer && (!modifiers.shift || key.key == "tab") =>
                 {
-                    if modifiers.shift || key.key == "left" {
-                        window.focus_prev(cx);
-                    } else {
-                        if gear {
-                            window.focus(&status, cx);
-                        }
-                        window.focus_next(cx);
-                    }
-                    if !status.contains_focused(window, cx) {
-                        window.focus(
-                            if self.sidebar_folded() {
-                                &status
-                            } else {
-                                &self.regions.settings
-                            },
-                            cx,
-                        );
-                    }
+                    status.step(
+                        (!self.sidebar_folded()).then_some(&self.regions.settings),
+                        modifiers.shift || key.key == "left",
+                        window,
+                        cx,
+                    );
                 }
                 "tab" | "up" | "down"
                     if (region == Region::Sidebar || board)

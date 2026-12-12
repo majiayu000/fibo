@@ -8,9 +8,13 @@ impl Workbench {
     pub(crate) fn visual_region(&self, window: &Window, cx: &gpui::App) -> &'static str {
         if self.settings.is_some() {
             "settings"
+        } else if self.search.is_open() {
+            "palette"
         } else if self.regions.settings.is_focused(window) {
             "gear"
-        } else if self.regions.status.contains_focused(window, cx) {
+        } else if self.regions.status.group.is_focused(window) {
+            "status-container"
+        } else if self.regions.status.group.contains_focused(window, cx) {
             if self.statusbar == Some(super::super::statusbar::StatusPop::Sessions) {
                 "sessions"
             } else {
