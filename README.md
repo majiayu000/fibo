@@ -93,7 +93,7 @@ printf '\033]7501;state=working:app=deploy:progress=30\033\\'
 
 ### 04 · Agents drive Fibo, and each other
 
-Inside a Fibo terminal, an agent can read and drive the others with the `fibo` command. `fibo run` starts another agent with a task; each turn it ends comes back into the caller's input as a `<fibo from=…>` report, so nobody polls.
+Inside a Fibo terminal, an agent can read and drive the others with the `fibo` command. `fibo run` starts another agent with a task. When automatic reporting is set up, Fibo tries to deliver `<fibo from=…>` reports once the parent is idle. If `--json` returns `null` for `report_to`, use `fibo read <child-id>` to check the existing task.
 
 Automatic delivery goes only to the original parent terminal and conversation. Queued reports can continue when a live host takeover preserves both. Resuming after a cold restart opens a new terminal. Check the child conversation’s history for any replies already written to its log.
 
