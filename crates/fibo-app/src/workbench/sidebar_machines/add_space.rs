@@ -32,10 +32,11 @@ impl Workbench {
         (0..self.machines.len()).find(|i| self.machine_host(*i).as_deref() == Some(host))
     }
     /// Whether a space can be made there now: connected, through its own workbench here.
-    fn machine_adds_spaces(&self, index: usize) -> bool {
-        let online =
-            (self.machines.get(index)).is_some_and(|m| m.view.lock().unwrap().link == Link::Online);
-        online && self.machine_manages(index)
+    fn space_owner(&self, index: usize) -> Option<Entity<Workbench>> {
+        if self.machines.get(index)?.view.lock().unwrap().link != Link::Online {
+            return None;
+        }
+        self.machine_view(index)
     }
     /// The space this machine's rows are narrowed to; one that has since gone narrows
     /// nothing.
@@ -51,7 +52,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(host), Some(view)) = (self.machine_host(index), self.machine_view(index)) else {
+        let (Some(host), Some(view)) = (self.machine_host(index), self.space_owner(index)) else {
             return;
         };
         // 「新空间」, or 「新空间 2」 when that machine has one by that name.
@@ -109,10 +110,10 @@ impl Workbench {
         let host = adding.host.clone();
         let made = named_space(&adding.field.read(cx).text);
         let index = self.machine_index(&host);
-        let view = index.and_then(|i| self.machine_view(i));
-        let space = match (made, index, view) {
+        let view = index.and_then(|i| self.space_owner(i));
+        let (space, index) = match (made, index, view) {
             (Ok(space), Some(index), Some(view)) => {
-                view.update(cx, |w, cx| w.edit(Edit::AddSpace(space.clone()), cx));
+                view.update(cx, |w, cx| w.create_and_open_space(space.clone(), cx));
                 (space, index)
             }
             (made, ..) => {
@@ -127,7 +128,6 @@ impl Workbench {
                 return;
             }
         };
-        let (space, index) = space;
         // Its host's next list says so too; until then the chip is already there.
         if let Some(remote) = self.machines.get(index) {
             let mut v = remote.view.lock().unwrap();
@@ -140,13 +140,11 @@ impl Workbench {
             }
         }
         self.layout.adding_machine_space = None;
-        self.sidebar.machine_space = Some((host, space.id.clone()));
+        self.sidebar.machine_space = Some((host.clone(), space.id));
         self.sidebar.space_filter = None;
-        let go = super::super::hosts::Go::Space(space.id);
-        if !self.open_on_host(index, go, window, cx) {
-            self.nav.pending_focus = true;
-        }
-        cx.notify();
+        // A new space has no terminal to peek at. Show the tab its owner just selected.
+        self.close_peek(cx);
+        self.show_host(host, None, window, cx);
     }
 
     /// What follows a machine's heading: its chips, the panel while one is being made, and
@@ -163,7 +161,7 @@ impl Workbench {
             return Vec::new();
         };
         let spaces = self.machines[index].view.lock().unwrap().spaces.len();
-        let can_add = self.machine_adds_spaces(index);
+        let can_add = self.space_owner(index).is_some();
         let mut out = Vec::new();
         if !sections || spaces >= 2 {
             out.push(
@@ -404,7 +402,7 @@ impl Workbench {
             .map(|(_, id)| id.clone())
     }
     pub fn visual_machine_adds_spaces(&self, index: usize) -> bool {
-        self.machine_adds_spaces(index)
+        self.space_owner(index).is_some()
     }
     /// Space `id` there, as its host lists it: its name and folder.
     pub fn visual_machine_space_named(&self, index: usize, id: &str) -> Option<(String, String)> {

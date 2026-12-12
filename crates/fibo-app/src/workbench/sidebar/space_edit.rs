@@ -53,6 +53,24 @@ impl Workbench {
         }
         cx.notify();
     }
+    /// Creating a space selects its empty tab, even when this workbench last showed
+    /// the board. Picking an existing space there is a filter instead.
+    pub(in crate::workbench) fn create_and_open_space(
+        &mut self,
+        space: Space,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_peek(cx);
+        self.leave_host(cx);
+        self.nav.space = space.id.clone();
+        self.nav.tab = None;
+        self.sidebar.machine_space = None;
+        self.sidebar.space_filter = Some(space.id.clone());
+        self.set_machine_scope(None);
+        self.edit(Edit::AddSpace(space), cx);
+        self.go(Navigate::ChooseTab, cx);
+    }
+
     /// Starts a space with no folder and shows it with its name in a field once the host
     /// has it, so it can be named at once. Its terminals start in `$HOME` until 设置目录… in its menu picks one.
     pub(in crate::workbench) fn new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -62,16 +80,16 @@ impl Workbench {
             name: super::sidebar_spaces::new_space_name(&self.workspace.spaces),
             cwd: String::new(),
         };
-        self.edit(Edit::AddSpace(space.clone()), cx);
-        self.nav.space = space.id.clone();
-        self.nav.tab = None;
-        self.sync_panes(cx);
+        self.create_and_open_space(space.clone(), cx);
         // The field lives in the space's sidebar row, which is drawn once the host's
         // reply carries the space; focused before that, it would blur and close at once.
         cx.spawn_in(window, async move |this, cx| {
             for _ in 0..40 {
                 let added = this.update_in(cx, |this, window, cx| {
                     let found = this.workspace.spaces.iter().find(|s| s.id == space.id);
+                    if this.nav.space != space.id || this.hosted_view().is_some() {
+                        return true;
+                    }
                     if let Some(found) = found.cloned() {
                         this.start_space_rename(found, window, cx);
                         return true;
@@ -140,10 +158,7 @@ impl Workbench {
                         .map_or_else(|| cwd.clone(), |n| n.to_string_lossy().into_owned()),
                     cwd,
                 };
-                this.edit(Edit::AddSpace(space.clone()), cx);
-                this.nav.space = space.id.clone();
-                this.nav.tab = None;
-                this.sync_panes(cx);
+                this.create_and_open_space(space, cx);
             });
         })
         .detach();

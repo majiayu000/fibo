@@ -350,6 +350,41 @@ pub(super) fn start(
         );
         shoot("hosts-6-board.png", cx);
         if fake {
+            // A history drawer can leave the embedded workbench on its own board.
+            // A new space must start at the agent picker, not filter that old board.
+            for peek in [false, true] {
+                let created = handle
+                    .update(cx, |v, window, cx| {
+                        crate::ui::peek::choose(peek, cx).unwrap();
+                        v.visual_scope_machine(Some(0), cx);
+                        far.update(cx, |w, cx| w.visual_show_board(cx));
+                        v.visual_begin_add_machine_space(0, window, cx);
+                        v.visual_submit_machine_space(window, cx);
+                        v.visual_machine_space_chosen().unwrap()
+                    })
+                    .unwrap();
+                for _ in 0..40 {
+                    wait(100).await;
+                    if far.read_with(cx, |w, _| w.visual_spaces().contains(&created)) {
+                        break;
+                    }
+                }
+                shoot(if peek { "far-new-space-peek.png" } else { "far-new-space.png" }, cx);
+                let shown = handle.update(cx, |v, _, cx| v.visual_shown_space(cx)).unwrap();
+                assert_eq!(shown, Some((host.clone(), created.clone())));
+                far.read_with(cx, |w, _| {
+                    assert!(w.visual_spaces().contains(&created));
+                    assert!(!w.visual_board_and_wants().0, "new space stayed on far's board");
+                    assert_eq!(w.visual_attach_state().2, 0);
+                });
+                assert_eq!(handle.update(cx, |v, _, _| v.visual_tab_ids()).unwrap(), home_tabs);
+                handle.update(cx, |v, _, cx| {
+                    crate::ui::peek::choose(false, cx).unwrap();
+                    v.visual_scope_machine(None, cx);
+                    v.visual_show_board(cx);
+                }).unwrap();
+            }
+            eprintln!("hosts new space PASS: empty tab in the new space on {host}, peek on and off");
             handle.update(cx, |_, _, cx| far.update(cx, |w, cx| w.visual_failed_host_request(cx))).unwrap();
             let mut error = String::new();
             for _ in 0..40 {
