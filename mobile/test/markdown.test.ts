@@ -49,6 +49,17 @@ test('Codex citations are neither drawn nor copied', () => {
   expect(readable('`<oai-mem-citation>` 是个标签')).toBe('`<oai-mem-citation>` 是个标签');
 });
 
+test('a standalone Markdown rule works without other markup to trigger parsing', () => {
+  expect(kinds('第一段\n\n---\n\n第二段')).toEqual(['paragraph', 'thematicBreak', 'paragraph']);
+  expect(kinds('  -- -')).toEqual(['thematicBreak']);
+});
+
+test('underlined headings work without other markup', () => {
+  expect(first('结论\n===')).toMatchObject({ type: 'heading', depth: 1 });
+  expect(first('Details\r\n---')).toMatchObject({ type: 'heading', depth: 2 });
+  expect(first('--help').children?.[0].value).toBe('--help');
+});
+
 test('text with no markup skips the parser and keeps its paragraphs', () => {
   expect(kinds('第一段\n\n第二段')).toEqual(['paragraph', 'paragraph']);
   expect(parsed('同一句')).toBe(parsed('同一句'));
