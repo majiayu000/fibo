@@ -200,3 +200,79 @@ fn push_only_accepts_an_active_route_owned_by_the_current_agent() {
         )
     );
 }
+
+#[test]
+fn invalid_push_receipts_cross_reconnect_only_for_the_same_registered_route_owner() {
+    // Retaining a Weak to the first connection loses the receipt. Looking up a route
+    // alone would send a previous owner's report to a replacement with a different identity.
+    let mut config = Config {
+        key: Some("fixture".into()),
+        route_lease_ttl: Duration::ZERO,
+        ..Config::default()
+    };
+    config
+        .configure_push(
+            Some("00000000-0000-4000-8000-000000000001".into()),
+            Some("fixture-access".into()),
+        )
+        .unwrap();
+    let relay = Relay {
+        config,
+        limits: Limits::new(Rules::default()),
+        agents: Mutex::default(),
+        routes: Mutex::default(),
+    };
+    let owner = "01".repeat(32);
+    let route = "02".repeat(32);
+    let (first, mut original) = dummy_agent(4);
+    let (next, mut reconnected) = dummy_agent(4);
+    let (other, mut foreign) = dummy_agent(4);
+    relay
+        .register_agent(
+            owner.clone(),
+            first.clone(),
+            4,
+            vec![],
+            (vec![route.clone()], vec![]),
+        )
+        .unwrap();
+    relay
+        .register_agent(
+            owner.clone(),
+            next.clone(),
+            4,
+            vec![],
+            (vec![route.clone()], vec![]),
+        )
+        .unwrap();
+    relay.invalidate_destination(&owner, &route, "03".repeat(16));
+    let Out::Msg(Message::Text(data), None) = reconnected.try_recv().unwrap() else {
+        panic!("expected invalid receipt")
+    };
+    assert_eq!(
+        serde_json::from_str::<Frame>(&data).unwrap(),
+        Frame::PushInvalid {
+            notice: "03".repeat(16)
+        }
+    );
+    relay.disconnect_agent(&owner, &next);
+    relay
+        .register_agent(
+            "04".repeat(32),
+            other.clone(),
+            4,
+            vec![],
+            (vec![route.clone()], vec![]),
+        )
+        .unwrap();
+    relay.invalidate_destination(&owner, &route, "05".repeat(16));
+    let pending = |out: &mut mpsc::UnboundedReceiver<Out>| out.try_recv().err();
+    assert_eq!(
+        [
+            pending(&mut original),
+            pending(&mut reconnected),
+            pending(&mut foreign)
+        ],
+        [Some(mpsc::error::TryRecvError::Empty); 3]
+    );
+}

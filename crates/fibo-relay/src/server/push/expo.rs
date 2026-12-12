@@ -24,6 +24,9 @@ pub(super) enum Result {
     Ticket(String),
     Accepted,
     Invalid,
+    /// Explicit refusal, such as an HTTP 429. A connection error is ambiguous.
+    RefusedBusy,
+    Pending,
     Failed,
 }
 
@@ -54,11 +57,19 @@ pub(super) fn parse(value: &Value, receipt: Option<&str>) -> Result {
         return Result::Failed;
     }
     let data = match receipt {
+        Some(id)
+            if value["data"]
+                .as_object()
+                .is_some_and(|m| !m.contains_key(id)) =>
+        {
+            return Result::Pending
+        }
         Some(id) => &value["data"][id],
         None => &value["data"],
     };
     match data["status"].as_str() {
         Some("error") if data["details"]["error"] == "DeviceNotRegistered" => Result::Invalid,
+        Some("error") if data["details"]["error"] == "MessageRateExceeded" => Result::RefusedBusy,
         Some("ok") if receipt.is_some() => Result::Accepted,
         Some("ok") => data["id"]
             .as_str()
@@ -69,6 +80,15 @@ pub(super) fn parse(value: &Value, receipt: Option<&str>) -> Result {
             })
             .map_or(Result::Failed, |id| Result::Ticket(id.to_owned())),
         _ => Result::Failed,
+    }
+}
+
+pub(super) fn rejection(status: hyper::StatusCode, receipt: bool) -> Option<Result> {
+    match status {
+        hyper::StatusCode::TOO_MANY_REQUESTS => Some(Result::RefusedBusy),
+        s if s.is_server_error() && receipt => Some(Result::Pending),
+        s if s.is_success() => None,
+        _ => Some(Result::Failed),
     }
 }
 
@@ -119,8 +139,8 @@ impl Client {
                 .ok()?;
             let exchange = async {
                 let response = sender.send_request(request).await.ok()?;
-                if !response.status().is_success() {
-                    return None;
+                if let Some(result) = rejection(response.status(), receipt.is_some()) {
+                    return Some(result);
                 }
                 let bytes = Limited::new(response.into_body(), 32 * 1024)
                     .collect()

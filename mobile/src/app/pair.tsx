@@ -5,6 +5,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { type ComponentRef, useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { tr } from '@/i18n';
+import { usePush } from '@/push/provider';
 import { pair } from '@/remote/hub';
 import { escape, type Link, parseLink } from '@/remote/link';
 import { whatFailed } from '@/remote/close';
@@ -12,6 +13,7 @@ import { Nav, TITLE_WEIGHT, Wide, useBottom } from '@/ui/kit';
 import { useTheme } from '@/ui/theme';
 
 export default function Pair() {
+  const { detach } = usePush();
   const t = useTheme();
   const bottom = useBottom();
   const [pasting, setPasting] = useState(Platform.OS === 'web');
@@ -57,7 +59,7 @@ export default function Pair() {
     done.current = true;
     setBusy(true);
     try {
-      const paired = await pair(link);
+      const paired = await pair(link, m => detach(m, true));
       if (paired && visit.current === started) router.dismissTo('/');
       else {
         done.current = false;

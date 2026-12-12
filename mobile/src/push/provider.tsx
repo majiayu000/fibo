@@ -3,12 +3,12 @@
 import { router } from 'expo-router';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { oops } from '../actions';
+import { confirm, oops } from '../actions';
 import { tr, useLang } from '../i18n';
 import { type Machine, getMachine, refresh, remote, useHub } from '../remote/hub';
 import { settings, useSettings } from '../store/settings';
 import { type NativePush, nativePush } from './native';
-import { type Status, choice, pairing, supported, sync } from './registration';
+import { type Status, beforeDetach, canDisable, choice, pairing, registrationAllowed, supported, sync } from './registration';
 import { type Review, type Tap, matches, openNotice } from './response';
 import { ReviewSheet } from './review';
 
@@ -16,8 +16,9 @@ type State = {
   status: (m: Machine) => Status;
   change: (m: Machine, enabled: boolean) => void;
   available: (m: Machine) => boolean;
+  detach: (m: Machine, replacing?: boolean) => Promise<boolean>;
 };
-const Context = createContext<State>({ status: () => 'build', change: () => {}, available: () => false });
+const Context = createContext<State>({ status: () => 'build', change: () => {}, available: () => false, detach: async () => false });
 export const usePush = () => useContext(Context);
 const seconds = () => Math.floor(Date.now() / 1000);
 const active = () => AppState.currentState === 'active';
@@ -31,7 +32,7 @@ function Enrollment({ m, driver, revision, mark }: { m: Machine; driver: NativeP
   const enabled = config.push?.[key];
   const id = m.id;
   const peer = remote(id);
-  const ready = supported(m, peer);
+  const ready = enabled === false ? canDisable(m, peer) : supported(m, peer);
   const notify = config.notify;
   useEffect(() => {
     if (!ready || typeof enabled !== 'boolean' || (enabled && !driver)) return;
@@ -39,7 +40,7 @@ function Enrollment({ m, driver, revision, mark }: { m: Machine; driver: NativeP
     const current = () => {
       const machine = getMachine(id);
       const prefs = settings.get();
-      return live && !!machine && pairing(machine) === key && supported(machine, peer) && remote(id) === peer
+      return live && !!machine && pairing(machine) === key && (enabled ? supported(machine, peer) : canDisable(machine, peer)) && remote(id) === peer
         && prefs.push?.[key] === enabled && prefs.notify === notify;
     };
     const machine = getMachine(id);
@@ -78,7 +79,7 @@ export function PushProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const sdk = nativePush();
+    const sdk = nativePush(() => owners.current.some(m => settings.get().push?.[pairing(m)] === true));
     if (!sdk) return;
     const renew = () => setRevision(n => n + 1);
     const observe = sdk.observe(
@@ -90,7 +91,10 @@ export function PushProvider({ children }: { children: ReactNode }) {
       },
       renew,
     );
-    if (!observe) return;
+    if (!observe) {
+      void sdk.clearUnused().catch(() => undefined);
+      return;
+    }
     setDriver(sdk);
     const sub = AppState.addEventListener('change', state => {
       if (state === 'active') renew();
@@ -105,6 +109,12 @@ export function PushProvider({ children }: { children: ReactNode }) {
       observe();
     };
   }, [invalidate]);
+
+  // Reconcile persisted Expo registration even when there is no online push relay.
+  const wanted = machines.some(m => prefs.push?.[pairing(m)] === true);
+  useEffect(() => {
+    void driver?.reconcile().catch(() => oops(tr('无法确认系统推送登记已关闭，请检查通知权限。')));
+  }, [driver, wanted, revision]);
 
   // Do not keep consent for a deleted or replaced pairing, even if its link is scanned again.
   useEffect(() => {
@@ -165,11 +175,15 @@ export function PushProvider({ children }: { children: ReactNode }) {
     if (!driver) return 'build';
     if (m.status !== 'online') return 'offline';
     if (!available(m)) return 'unsupported';
+    if (prefs.push?.[key] !== true && statuses[key] === 'registered') return 'off';
     return statuses[key] ?? (prefs.push?.[key] === true ? 'syncing' : 'off');
   };
+  const clearUnused = () => driver?.clearUnused().catch(() => oops(tr('无法确认系统推送登记已关闭，请检查通知权限。')));
   const change = async (m: Machine, enabled: boolean) => {
     if (asking.current || (enabled && !available(m))) return;
     const key = pairing(m);
+    const allowed = registrationAllowed(key);
+    if (!allowed()) return;
     asking.current = true;
     try {
       if (enabled && driver) {
@@ -178,9 +192,10 @@ export function PushProvider({ children }: { children: ReactNode }) {
         if (access !== 'ok') return mark(key, access);
       }
       const current = getMachine(m.id);
-      if (!current || pairing(current) !== key || (enabled && !available(current))) return mark(key, 'failed');
-      await settings.set(v => choice(v, key, enabled));
+      if (!allowed() || !current || pairing(current) !== key || (enabled && !available(current))) return mark(key, 'failed');
+      await settings.set(v => allowed() ? choice(v, key, enabled) : v);
       if (enabled) setRevision(n => n + 1);
+      else await clearUnused();
     } catch {
       mark(key, 'failed');
       oops(tr('设置没有保存，请重试'));
@@ -188,8 +203,29 @@ export function PushProvider({ children }: { children: ReactNode }) {
       asking.current = false;
     }
   };
+  const detach = async (m: Machine, replacing = false) => {
+    const key = pairing(m);
+    const existed = settings.get().push?.[key] !== undefined;
+    if (!existed && m.status === 'online' && !canDisable(m, remote(m.id))) return true;
+    return beforeDetach(m, {
+      current: () => getMachine(m.id),
+      connection: () => remote(m.id),
+      save: async enabled => {
+        // Queue after any in-progress grant and inspect the committed value, since
+        // reading before saving can miss the first opt-in finishing at the same time.
+        await settings.set(v => v.push?.[key] === undefined ? v : choice(v, key, enabled));
+        if (enabled === false) await clearUnused();
+      },
+      confirmLocal: () => confirm(
+        tr('还没有确认「{name}」已停发提醒', { name: m.name || tr('电脑') }),
+        tr('这台电脑还可能发来提醒。请在电脑上撤销这次配对以停止推送。'),
+        replacing ? tr('仍然更换配对') : tr('仅从手机移除'),
+        true,
+      ),
+    });
+  };
   return (
-    <Context.Provider value={{ status, change, available }}>
+    <Context.Provider value={{ status, change, available, detach }}>
       {children}
       {machines.map(m => (
         <Enrollment key={pairing(m)} m={m} driver={driver} revision={revision} mark={mark} />

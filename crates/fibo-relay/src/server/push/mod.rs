@@ -7,6 +7,7 @@ use fibo_remote::{
 };
 use std::{
     collections::VecDeque,
+    future::Future,
     io,
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -25,7 +26,9 @@ pub struct Service {
     client: expo::Client,
     recent: Mutex<VecDeque<Sent>>,
     pending: Arc<Semaphore>,
-    sending: Arc<Semaphore>,
+    sending: Semaphore,
+    receipts: Semaphore,
+    checking: Semaphore,
 }
 
 impl std::fmt::Debug for Service {
@@ -62,13 +65,16 @@ impl Config {
             client,
             recent: Mutex::default(),
             pending: Arc::new(Semaphore::new(MAX_PENDING)),
-            sending: Arc::new(Semaphore::new(16)),
+            sending: Semaphore::new(16),
+            // Several admission windows can coexist during Expo's recommended 15-minute delay.
+            receipts: Semaphore::new(8 * MAX_PENDING),
+            checking: Semaphore::new(4),
         }));
         Ok(())
     }
 
     pub(super) fn service(&self, proto: u32) -> Option<&Arc<Service>> {
-        if proto < PUSH_PROTOCOL || self.key.as_deref().is_none_or(|k| k.trim().is_empty()) {
+        if proto != PUSH_PROTOCOL || self.key.as_deref().is_none_or(|k| k.trim().is_empty()) {
             return None;
         }
         self.push.as_ref()
@@ -90,6 +96,22 @@ fn now() -> u64 {
 }
 
 impl Relay {
+    /// Receipts outlive a socket. The currently authenticated connection must still own
+    /// the original route. Its worker checks the notice's enrollment revision in turn.
+    pub(super) fn invalidate_destination(&self, owner: &str, route: &str, notice: String) {
+        let agents = self.agents.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(current) = agents.get(owner) else {
+            return;
+        };
+        if self.config.service(current.proto).is_none() {
+            return;
+        }
+        let routes = self.routes.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(routes.lookup(route), RouteHit::Active(active) if active == owner) {
+            current.send(&Frame::PushInvalid { notice });
+        }
+    }
+
     pub(super) fn owns(&self, owner: &str, agent: &Arc<Agent>, route: &str) -> bool {
         let agents = self.agents.lock().unwrap_or_else(|e| e.into_inner());
         if !agents
@@ -135,6 +157,63 @@ impl Service {
         true
     }
 
+    /// A definite refusal can be retried within the remaining TTL. A lost HTTP reply
+    /// could hide a successful send, so never repeat that notification.
+    async fn send<F: Future<Output = expo::Result>>(
+        &self,
+        d: &Delivery,
+        current: impl Fn() -> bool,
+        clock: impl Fn() -> u64,
+        mut post: impl FnMut(serde_json::Value) -> F,
+    ) -> expo::Result {
+        for delay in [0, 2, 8, 32] {
+            if clock().saturating_add(delay) >= d.expires {
+                return expo::Result::Failed;
+            }
+            if delay != 0 {
+                tokio::time::sleep(Duration::from_secs(delay)).await;
+            }
+            let Ok(_permit) = self.sending.acquire().await else {
+                return expo::Result::Failed;
+            };
+            let at = clock();
+            if !current() || !d.valid(&self.project, at) {
+                return expo::Result::Failed;
+            }
+            let result = post(expo::message(d, at)).await;
+            if result != expo::Result::RefusedBusy {
+                return result;
+            }
+        }
+        expo::Result::Failed
+    }
+
+    async fn check<F: Future<Output = expo::Result>>(
+        &self,
+        mut receipt: impl FnMut() -> F,
+    ) -> expo::Result {
+        let Ok(_slot) = self.receipts.try_acquire() else {
+            eprintln!("fibo-relay: push receipt capacity reached");
+            return expo::Result::Failed;
+        };
+        for delay in [
+            RECEIPT_DELAY,
+            Duration::from_secs(30),
+            Duration::from_secs(120),
+            Duration::from_secs(300),
+        ] {
+            tokio::time::sleep(delay).await;
+            let Ok(_permit) = self.checking.acquire().await else {
+                return expo::Result::Failed;
+            };
+            match receipt().await {
+                expo::Result::Pending | expo::Result::RefusedBusy => (),
+                other => return other,
+            }
+        }
+        expo::Result::Failed
+    }
+
     pub(super) fn dispatch(
         self: &Arc<Self>,
         relay: &Arc<Relay>,
@@ -153,38 +232,24 @@ impl Service {
         let agent = Arc::downgrade(agent);
         let owner = owner.to_owned();
         tokio::spawn(async move {
-            let _slot = slot;
-            let current = |route: &str| {
-                let agent = agent.upgrade()?;
-                relay
-                    .upgrade()?
-                    .owns(&owner, &agent, route)
-                    .then_some(agent)
+            let current = || match (agent.upgrade(), relay.upgrade()) {
+                (Some(agent), Some(relay)) => relay.owns(&owner, &agent, &d.route),
+                _ => false,
             };
-            let Ok(permit) = service.sending.acquire().await else {
-                return;
-            };
-            let at = now();
-            if current(&d.route).is_none() || !d.valid(&service.project, at) {
-                return;
-            }
-            let payload = expo::message(&d, at);
-            let Delivery { route, notice, .. } = d;
-            let result = service.client.send(payload).await;
-            drop(permit);
+            let result = service
+                .send(&d, current, now, |body| service.client.send(body))
+                .await;
+            drop(slot);
+            let route = d.route.clone();
+            let notice = d.notice.clone();
+            drop(d); // Never retain a delivery token during the receipt delay.
             let result = match result {
-                expo::Result::Ticket(id) => {
-                    tokio::time::sleep(RECEIPT_DELAY).await;
-                    let Ok(_permit) = service.sending.acquire().await else {
-                        return;
-                    };
-                    service.client.receipt(&id).await
-                }
+                expo::Result::Ticket(id) => service.check(|| service.client.receipt(&id)).await,
                 other => other,
             };
             if result == expo::Result::Invalid {
-                if let Some(agent) = current(&route) {
-                    agent.send(&Frame::PushInvalid { notice });
+                if let Some(relay) = relay.upgrade() {
+                    relay.invalidate_destination(&owner, &route, notice);
                 }
             }
         });

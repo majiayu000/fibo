@@ -74,9 +74,13 @@ pub(super) async fn run_agent(relay: Arc<Relay>, socket: WebSocket) {
                 .collect();
             (
                 token_hash,
-                proto
-                    .filter(|&p| p >= 2)
-                    .map_or(1, |p| p.min(wire::PROTOCOL)),
+                proto.filter(|&p| p >= 2).map_or(1, |p| {
+                    if p > wire::PROTOCOL {
+                        wire::MIN_RELAY
+                    } else {
+                        p
+                    }
+                }),
                 retired,
                 (routes, revoked),
             )

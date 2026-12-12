@@ -29,6 +29,21 @@ mod watch;
 #[derive(Default, Clone)]
 pub(crate) struct Hub(Arc<Mutex<State>>);
 
+#[derive(Clone)]
+pub(crate) struct Session {
+    hub: Hub,
+    delivery: bool,
+    epoch: Arc<Mutex<String>>,
+}
+
+pub(crate) fn advertised(access: &Access, op: &str) -> bool {
+    match op {
+        "pushdisable" => access.device.is_some() && access.push.is_some(),
+        "push" | "pushopen" | "pushanswer" => access.push.as_ref().is_some_and(|s| s.delivery),
+        _ => true,
+    }
+}
+
 struct Tunnel {
     project: String,
     sender: WeakUnboundedSender<Message>,
@@ -93,6 +108,14 @@ fn proof(key: &[u8; 32], notice: &str) -> String {
 }
 
 impl Hub {
+    pub(super) fn session(&self, phone: &Device, delivery: bool) -> Session {
+        Session {
+            hub: self.clone(),
+            delivery,
+            epoch: Arc::new(Mutex::new(phone.push_epoch.clone())),
+        }
+    }
+
     pub(super) fn attach(
         &self,
         socket: &Path,
@@ -314,7 +337,8 @@ impl Pending {
 /// Decode only the documented request and refuse extra fields such as device, relay,
 /// URL or always. The connection's paired identity is the only device selector.
 pub(crate) fn request(socket: &Path, access: &Access, raw: &Value) -> io::Result<Value> {
-    let (Some(hub), Some((device, _)), Some(relay)) = (&access.push, &access.device, &access.relay)
+    let (Some(session), Some((device, _)), Some(relay)) =
+        (&access.push, &access.device, &access.relay)
     else {
         return Err(expired());
     };
@@ -325,7 +349,18 @@ pub(crate) fn request(socket: &Path, access: &Access, raw: &Value) -> io::Result
     {
         return Err(expired());
     }
-    let lock = || hub.0.lock().map_err(|_| expired());
+    if !session.delivery
+        && !matches!(
+            request.op,
+            Op::Push {
+                enabled: false,
+                enrollment: None
+            }
+        )
+    {
+        return Err(expired());
+    }
+    let lock = || session.hub.0.lock().map_err(|_| expired());
     match request.op {
         Op::Push {
             enabled,
@@ -343,6 +378,7 @@ pub(crate) fn request(socket: &Path, access: &Access, raw: &Value) -> io::Result
                 socket,
                 device,
                 access.role,
+                &mut *session.epoch.lock().map_err(|_| expired())?,
                 enrollment.map(|c| (c, relay.as_str())),
             )?;
             if !enabled {

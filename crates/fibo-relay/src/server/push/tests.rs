@@ -54,13 +54,14 @@ fn setup_requires_an_authenticated_relay_and_a_v4_tunnel() {
     }
     let mut config = configured();
     assert_eq!(
-        [2, 3, 4].map(|p| config.service(p).map(|s| s.ready())),
+        [2, 3, 4, 5].map(|p| config.service(p).map(|s| s.ready())),
         [
             None,
             None,
             Some(Frame::PushReady {
                 project: PROJECT.into()
-            })
+            }),
+            None
         ]
     );
     assert_eq!(format!("{:?}", config.push), "Some(PushService(..))");
@@ -195,7 +196,125 @@ fn tickets_are_not_receipts_and_only_a_matching_invalid_token_is_retired() {
             Invalid,
             Accepted,
             Failed,
-            Failed
+            expo::Result::Pending
         ]
+    );
+}
+
+#[test]
+fn delivery_and_receipt_retries_have_different_failure_boundaries() {
+    // Retrying an ambiguous 5xx send can duplicate a notification. A receipt query is safe to repeat.
+    use expo::Result::{Pending, RefusedBusy};
+    use hyper::StatusCode;
+    let statuses = [
+        StatusCode::OK,
+        StatusCode::TOO_MANY_REQUESTS,
+        StatusCode::BAD_GATEWAY,
+        StatusCode::UNAUTHORIZED,
+    ];
+    assert_eq!(
+        statuses.map(|status| expo::rejection(status, false)),
+        [None, Some(RefusedBusy), Some(Failed), Some(Failed)]
+    );
+    assert_eq!(
+        statuses.map(|status| expo::rejection(status, true)),
+        [None, Some(RefusedBusy), Some(Pending), Some(Failed)]
+    );
+    assert_eq!(
+        expo::parse(
+            &json!({"data":{"status":"error","details":{"error":"MessageRateExceeded"}}}),
+            None
+        ),
+        RefusedBusy
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn temporary_refusal_recomputes_ttl_but_ambiguous_or_expired_sends_are_never_replayed() {
+    // Skipping the TTL check or retrying Failed would emit a second request in the last two cases.
+    use expo::Result::RefusedBusy;
+    for (lifetime, first, expected, ttls) in [
+        (300, RefusedBusy, Ticket("accepted".into()), vec![300, 298]),
+        (2, RefusedBusy, Failed, vec![2]),
+        (300, Failed, Failed, vec![300]),
+    ] {
+        let config = configured();
+        let service = config.service(4).unwrap();
+        let started = tokio::time::Instant::now();
+        let mut submitted = vec![];
+        let d = Delivery {
+            expires: 1000 + lifetime,
+            ..delivery()
+        };
+        let mut replies = VecDeque::from([first, Ticket("accepted".into())]);
+        let outcome = service
+            .send(
+                &d,
+                || true,
+                || 1000 + started.elapsed().as_secs(),
+                |body| {
+                    submitted.push(body);
+                    std::future::ready(replies.pop_front().unwrap())
+                },
+            )
+            .await;
+        let sent = ttls
+            .into_iter()
+            .map(|ttl| {
+                json!({
+                    "to":"ExpoPushToken[unit_test_only]","title":"Fibo","body":"有一项审批在等你",
+                    "sound":"default","channelId":"fibo","ttl":ttl,"categoryId":"fiboApproval",
+                    "data":{"fibo":1,"notice":"01".repeat(16),"proof":"02".repeat(32)}
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!((outcome, submitted), (expected, sent));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn pending_receipts_use_a_separate_budget_and_recheck_after_transient_failures() {
+    // Holding a sender permit or treating the first missing receipt as failure changes this trace.
+    let config = configured();
+    let service = config.service(4).unwrap();
+    let start = tokio::time::Instant::now();
+    let mut calls = vec![];
+    let mut results = VecDeque::from([expo::Result::Pending, expo::Result::RefusedBusy, Invalid]);
+    let (outcome, permits) = {
+        let task = service.check(|| {
+            calls.push((
+                start.elapsed().as_secs(),
+                service.checking.available_permits(),
+                service.sending.available_permits(),
+            ));
+            std::future::ready(results.pop_front().unwrap())
+        });
+        tokio::pin!(task);
+        tokio::select! {
+            biased;
+            _= &mut task => panic!("receipt finished without its delay"),
+            _=tokio::task::yield_now()=>(),
+        }
+        let permits = (
+            service.pending.available_permits(),
+            service.sending.available_permits(),
+            service.receipts.available_permits(),
+            service.checking.available_permits(),
+        );
+        (task.await, permits)
+    };
+    assert_eq!(
+        (
+            outcome,
+            permits,
+            calls,
+            service.receipts.available_permits()
+        ),
+        (
+            Invalid,
+            (1024, 16, 8191, 4),
+            vec![(900, 3, 16), (930, 3, 16), (1050, 3, 16)],
+            8192
+        )
     );
 }

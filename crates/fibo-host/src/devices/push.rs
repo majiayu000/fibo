@@ -29,6 +29,7 @@ pub fn update(
     socket: &Path,
     device: &str,
     role: Role,
+    session_epoch: &mut String,
     enable: Option<(Enrollment, &str)>,
 ) -> io::Result<()> {
     let _held = lock(socket)?;
@@ -39,17 +40,19 @@ pub fn update(
         .ok_or_else(denied)?;
     phone.push = match enable {
         Some((preferences, relay)) => {
-            if !preferences.valid()
+            if phone.push_epoch != *session_epoch
+                || !preferences.valid()
                 || !fibo_remote::link::Link::websocket_base(relay)
                     .is_ok_and(|base| base.starts_with("wss://"))
             {
                 return Err(denied());
             }
-            if phone
-                .push
-                .as_ref()
-                .is_some_and(|p| p.preferences == preferences && p.relay == relay)
-            {
+            if let Some(p) = phone.push.as_mut().filter(|p| p.preferences == preferences) {
+                if p.relay != relay {
+                    // A new path alone does not invalidate an alert or claim on this pairing.
+                    p.relay = relay.to_owned();
+                    save(socket, &devices)?;
+                }
                 return Ok(());
             }
             Some(Subscription {
@@ -58,10 +61,17 @@ pub fn update(
                 revision: uuid::Uuid::new_v4().simple().to_string(),
             })
         }
-        None if phone.push.is_none() => return Ok(()),
-        None => None,
+        None => {
+            // Fence writes already in transit from another socket even when its first
+            // enrollment has not arrived yet. Only this socket learns the new epoch.
+            phone.push_epoch = uuid::Uuid::new_v4().simple().to_string();
+            None
+        }
     };
-    save(socket, &devices)
+    let next = phone.push_epoch.clone();
+    save(socket, &devices)?;
+    *session_epoch = next;
+    Ok(())
 }
 
 pub fn lookup(socket: &Path, device: &str, revision: &str) -> io::Result<Device> {

@@ -27,6 +27,7 @@ pub const OPS: &[&str] = &[
     "answer",
     "approvalscope",
     "push",
+    "pushdisable",
     "pushopen",
     "pushanswer",
     "ask",
@@ -74,6 +75,8 @@ pub const OPS: &[&str] = &[
 /// Capability markers advertised inside `hello.ops` for older-client feature detection;
 /// these are not callable RPC operations.
 pub const CAPABILITIES: &[&str] = &[
+    // A paired Noise session may stop its own alerts even without a delivery relay.
+    "pushdisable",
     "approvalscope",
     "steer",
     "effort",

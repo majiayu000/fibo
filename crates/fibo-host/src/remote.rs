@@ -64,7 +64,7 @@ pub(super) struct Registry {
 /// Who is on the other end and what it may do. Over ssh it is this user, already trusted.
 #[derive(Clone)]
 pub(crate) struct Access {
-    pub(crate) push: Option<crate::relay::push::Hub>,
+    pub(crate) push: Option<crate::relay::push::Session>,
     pub(crate) role: Role,
     /// `(id, name)` of a paired device.
     pub(crate) device: Option<(String, String)>,
@@ -391,7 +391,7 @@ fn hello(socket: &Path, access: &Access) -> io::Result<rp::Hello> {
         machine: machine(socket)?,
         ops: OPS
             .iter()
-            .filter(|op| !op.starts_with("push") || access.push.is_some())
+            .filter(|op| crate::relay::push::advertised(access, op))
             .filter(|op| role.allows(op) && (**op != "transcribe" || transcribe::available(socket)))
             .map(|op| op.to_string())
             .collect(),

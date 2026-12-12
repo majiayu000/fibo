@@ -24,6 +24,10 @@ export const settings: Record<string, Entry> = {
   '关闭尚未同步，仍可能收到提醒': 'Turn-off pending. Alerts may still arrive.',
   '这台电脑还可能发来提醒。请在电脑上撤销这次配对以停止推送。':
     'This computer may still send notifications. Revoke this pairing on the computer to stop them.',
+  '无法确认系统推送登记已关闭，请检查通知权限。': 'Could not verify that automatic push registration stopped. Check notification permissions.',
+  '还没有确认「{name}」已停发提醒': '“{name}” has not confirmed it stopped sending alerts',
+  仍然更换配对: 'Replace pairing anyway',
+  仅从手机移除: 'Remove from phone only',
   '开启后，所选电脑会收到提醒偏好和推送令牌。中继和 Expo 会收到令牌与通用提醒，不含命令、路径或对话。登记成功后仍可能因系统设置或网络而收不到。':
     'Selected computers receive your notification preferences and push token. The relay and Expo receive the token and generic alerts without commands, paths, or conversations. Device settings or connectivity may prevent delivery after registration.',
   '仅已认证的 OpenCode 单文件读取支持「允许一次」，打开后确认': 'Only authenticated OpenCode reads of one file offer “Allow once”. Confirm in the app.',

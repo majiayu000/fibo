@@ -721,3 +721,39 @@ for (const replace of [false, true]) {
     }
   });
 }
+
+test('re-pairing waits for the original opt-out decision and a stale removal cannot forget a replacement', async () => {
+  // Saving before the opt-out callback, ignoring cancellation or trusting the machine ID
+  // instead of the confirmed pairing would change the link trace.
+  const id = 'push-detach';
+  const first = linkFor(id, 'first');
+  const next = linkFor(id, 'next');
+  const old = await paired(first);
+  const previous = hub.getMachine(id)!;
+  const decision = Promise.withResolvers<boolean>();
+  const started = Promise.withResolvers<void>();
+  const checks: unknown[] = [];
+  const verify = async (m: typeof previous) => {
+    checks.push(m.link);
+    started.resolve();
+    return decision.promise;
+  };
+  const candidate = hub.pair(next, verify);
+  const newSocket = answer(dials.length - 1);
+  await started.promise;
+  const savedWhilePending = saved.filter(l => l.machine === id);
+  const oldWhilePending = old.closed;
+  decision.resolve(false);
+  const cancelled = await candidate;
+  const savedAfterCancel = saved.filter(l => l.machine === id);
+  const accepted = hub.pair(next, async m => { checks.push(m.link); return true; });
+  answer(dials.length - 1);
+  const confirmed = await accepted;
+  const stale = await hub.forget(id, previous).then(() => 'deleted', e => e.message);
+  expect({ checks, savedWhilePending, oldWhilePending, cancelled, closed: newSocket.closed,
+    savedAfterCancel, confirmed, stale, saved: saved.filter(l => l.machine === id), current: hub.getMachine(id)?.link })
+    .toEqual({ checks: [first, first], savedWhilePending: [first], oldWhilePending: false,
+      cancelled: false, closed: true, savedAfterCancel: [first], confirmed: true,
+      stale: '未能移除这台电脑，请重试', saved: [first, next], current: next });
+  await hub.forget(id);
+});

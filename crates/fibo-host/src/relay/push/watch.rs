@@ -207,11 +207,10 @@ fn publish(
             });
         }
     }
-    // Pairing, role or preferences could have changed while looking up the CLI.
+    // Serialize the final pairing read and enqueue against the opt-out acknowledgement.
+    let mut state = hub.lock().map_err(|_| expired())?;
     if let Ok(current) = subscriptions::lookup(socket, &alert.device, &alert.revision) {
-        hub.lock()
-            .map_err(|_| expired())?
-            .send(&current, alert, devices::now());
+        state.send(&current, alert, devices::now());
     }
     Ok(())
 }

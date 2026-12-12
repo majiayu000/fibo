@@ -33,7 +33,7 @@ impl Fixture {
             },
         );
         let access = Access {
-            push: Some(hub.clone()),
+            push: Some(hub.session(&devices::load_for_update(&socket).unwrap()[0], true)),
             role: Role::Answer,
             device: Some((phone.clone(), "fixture".into())),
             relay: Some(RELAY.into()),
@@ -126,7 +126,7 @@ fn only_the_authenticated_phone_can_enroll_on_its_own_configured_project() {
     }
     f.access.push = None;
     assert_eq!(f.send(register()), Err("push notice unavailable".into()));
-    f.access.push = Some(f.hub.clone());
+    f.access.push = Some(f.hub.session(&f.phone(), true));
     f.access.device = None;
     assert_eq!(f.send(register()), Err("push notice unavailable".into()));
     assert_eq!(
@@ -345,4 +345,58 @@ fn a_phone_claim_converts_only_the_exact_same_read_into_a_local_named_approval()
                 "revision":p.revision,"question":"src/lib.rs","expires":1300,"token":"local-only"}}
         }}))
     );
+}
+
+#[test]
+fn a_paired_alternate_route_can_only_disable_and_fences_old_enrollments() {
+    // Advertising delivery here would disclose tokens. Removing the epoch check
+    // would let an old socket register again after the off acknowledgement.
+    let f = Fixture::new();
+    let d = f.register();
+    let mut alternate = f.access.clone();
+    alternate.relay = Some("ws://alternate.invalid".into());
+    alternate.push = Some(f.hub.session(&d, false));
+    let ops = ["pushdisable", "push", "pushopen", "pushanswer"];
+    assert_eq!(
+        ops.map(|op| advertised(&alternate, op)),
+        [true, false, false, false]
+    );
+    assert_eq!(
+        ops.map(|op| advertised(&f.access, op)),
+        [true, true, true, true]
+    );
+    let rpc = |v| request(&f.socket, &alternate, &v).map_err(|e| e.to_string());
+    assert_eq!(rpc(register()), Err("push notice unavailable".into()));
+    assert_eq!(
+        rpc(json!({"op":"push","enabled":false,"id":1})),
+        Ok(json!({"enabled":false}))
+    );
+    assert_eq!(f.send(register()), Err("push pairing unavailable".into()));
+    let mut current = f.access.clone();
+    let after = f.phone();
+    assert_eq!(after.push, None);
+    current.push = Some(f.hub.session(&after, true));
+    assert_eq!(
+        request(&f.socket, &current, &register()).map_err(|e| e.to_string()),
+        Ok(json!({"enabled":true}))
+    );
+}
+
+#[test]
+fn changing_only_the_delivery_route_keeps_the_original_notice_revision() {
+    // Rotating on a relay race would make an otherwise active cold-start tap stale.
+    let mut f = Fixture::new();
+    let d = f.register();
+    let mut expected = d.push.unwrap();
+    let route = "wss://other.invalid";
+    f.hub.0.lock().unwrap().paths.insert(
+        route.into(),
+        Tunnel {
+            project: PROJECT.into(),
+            sender: f._tx.downgrade(),
+        },
+    );
+    f.access.relay = Some(route.into());
+    expected.relay = route.into();
+    assert_eq!(f.register().push, Some(expected));
 }

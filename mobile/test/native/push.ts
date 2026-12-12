@@ -32,7 +32,12 @@ mock.module('../../src/remote/hub', () => ({
 mock.module('../../src/store/settings', () => ({
   readSettings: async () => { actions.push(['readSettings']); return { confirmDanger: true }; },
 }));
-mock.module('expo-notifications', () => ({}));
+mock.module('expo-notifications', () => ({
+  AndroidImportance: { HIGH: 6, NONE: 2 },
+  AndroidNotificationVisibility: { PRIVATE: 2 },
+  async setNotificationChannelAsync(...args: unknown[]) { environment.push(['channel', ...args]); return { importance: 6 }; },
+  async getPermissionsAsync(...args: unknown[]) { environment.push(['check', ...args]); return { granted: true }; },
+}));
 const { nativePush, NativePush } = await import('../../src/push/native');
 const { approveNotification, deny } = await import('../../src/actions');
 setLanguage('zh');
@@ -49,6 +54,7 @@ const category = ['category', 'fiboApproval', [{
 function fixture(ios = false) {
   const calls: unknown[] = [];
   const state = {
+    remaining: 1, pending: null as Promise<void> | null, tokenCalled: () => {},
     granted: true, canAskAgain: true, accept: true, failure: false, token, importance: 6,
     listen: (_response: NotificationResponse) => {},
     device: (_device: DevicePushToken) => {},
@@ -71,8 +77,11 @@ function fixture(ios = false) {
       return { granted: state.accept };
     },
     async setNotificationCategoryAsync(...args: unknown[]) { calls.push(['category', ...args]); },
+    async setAutoServerRegistrationEnabledAsync(...args: unknown[]) { calls.push(['auto', ...args]); },
     async getExpoPushTokenAsync(...args: unknown[]) {
       calls.push(['token', ...args]);
+      state.tokenCalled();
+      if (state.pending) await state.pending;
       if (state.failure) throw new Error('SDK error containing ' + token);
       return { type: 'expo', data: state.token };
     },
@@ -93,26 +102,29 @@ function fixture(ios = false) {
     getLastNotificationResponse(...args: unknown[]) { calls.push(['initial', ...args]); return response; },
     clearLastNotificationResponse(...args: unknown[]) { calls.push(['clear', ...args]); },
   };
-  return { calls, state, client: new NativePush(sdk as unknown as typeof import('expo-notifications'), projectId, ios ? 'ios' : 'android') };
+  return { calls, state, client: new NativePush(sdk as unknown as typeof import('expo-notifications'), projectId, ios ? 'ios' : 'android', () => state.remaining > 0) };
 }
 
-test('web, missing build metadata, Expo Go and a missing module never load the adapter', () => {
+test('web, missing build metadata, Expo Go and a missing module never load the adapter', async () => {
   // Skipping the project or FCM check would probe a module before it is safe to do so.
-  const results = [nativePush()];
+  const results = [nativePush(() => true)];
   extra.eas.projectId = projectId;
-  results.push(nativePush());
+  results.push(nativePush(() => true));
   extra.fiboPushAndroid = true;
   platform.OS = 'web';
-  results.push(nativePush());
+  results.push(nativePush(() => true));
   platform.OS = 'android';
   go = true;
-  results.push(nativePush());
+  results.push(nativePush(() => true));
   go = false;
-  results.push(nativePush());
+  results.push(nativePush(() => true));
   installed = true;
-  expect({ results, environment }).toEqual({
+  // A stub which always returns null would also pass the five negative cases.
+  const success = await nativePush(() => true)?.permission(false);
+  expect({ results, success, environment }).toEqual({
+    success: 'ok',
     results: [null, null, null, null, null],
-    environment: [['go'], ['go'], ['module', 'ExpoPushTokenManager']],
+    environment: [['go'], ['go'], ['module', 'ExpoPushTokenManager'], ['go'], ['module', 'ExpoPushTokenManager'], channel, ['check']],
   });
 });
 
@@ -129,7 +141,8 @@ test('Android checks the channel before permissions and only an explicit opt-in 
   // A passive permission request, or a channel created after a token read, changes this trace.
   expect({ automatic, requested, permanentlyDenied, blocked, calls }).toEqual({
     automatic: 'permission', requested: 'permission', permanentlyDenied: 'permission', blocked: 'permission',
-    calls: [channel, ['check'], channel, ['check'], ['request'], channel, ['check'], channel],
+    calls: [channel, ['check'], ['auto', false], channel, ['check'], ['request'], ['auto', false],
+      channel, ['check'], ['auto', false], channel, ['auto', false]],
   });
 });
 
@@ -203,4 +216,46 @@ test('notification review shares the ordinary approval lock and cannot bypass da
     before: [['readSettings'], alert], denied: false, result: true,
     actions: [['readSettings'], alert, ['once'], ['refresh', 'mac']],
   });
+});
+
+test('cold start and last opt-out clear persistent Expo registration, a second owner keeps it', async () => {
+  // An unconditional disable leaks the last registration or breaks another opted-in pairing.
+  const { client, state, calls } = fixture(true);
+  state.remaining = 0;
+  await client.reconcile();
+  const cold = await client.obtain();
+  state.remaining = 2;
+  await client.reconcile();
+  state.remaining = 1;
+  await client.clearUnused();
+  const oneLeft = [...calls];
+  state.remaining = 0;
+  await client.clearUnused();
+  expect({ cold, oneLeft, calls }).toEqual({
+    cold: 'permission',
+    oneLeft: [['auto', false], ['auto', false], ['check']],
+    calls: [['auto', false], ['auto', false], ['check'], ['auto', false]],
+  });
+});
+
+test('a late Expo token acquisition cannot re-enable registration after opt-out or permission loss', async () => {
+  // Omitting cleanup after getExpoPushTokenAsync resolves leaves its automatic true in place.
+  for (const revoked of ['permission', 'opt-out']) {
+    const { client, state, calls } = fixture(true);
+    const queried = Promise.withResolvers<void>();
+    const complete = Promise.withResolvers<void>();
+    state.tokenCalled = () => queried.resolve();
+    state.pending = complete.promise;
+    const getting = client.obtain();
+    await queried.promise;
+    if (revoked === 'permission') state.granted = false;
+    else state.remaining = 0;
+    await client.reconcile();
+    const before = [...calls];
+    complete.resolve();
+    const current = [['check'], category, ['token', { projectId }], ...(revoked === 'permission' ? [['check']] : []), ['auto', false]];
+    expect({ result: await getting, before, calls }).toEqual({
+      result: 'permission', before: current, calls: [...current, ['auto', false]],
+    });
+  }
 });

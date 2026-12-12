@@ -2,7 +2,7 @@
 import { expect, test } from 'bun:test';
 import { createHmac } from 'node:crypto';
 import { join } from 'node:path';
-import { type Peer, type Token, choice, pairing, sync } from '../src/push/registration';
+import { type Peer, type Token, beforeDetach, choice, pairing, registrationAllowed, sync } from '../src/push/registration';
 import { type Tap, openNotice, parseTap } from '../src/push/response';
 import type { Card, Machine } from '../src/remote/types';
 import type { Settings } from '../src/store/settings';
@@ -301,6 +301,113 @@ test('source builds explicitly suppress automatic APNs, and opted-in builds keep
     names.forEach((name, index) => {
       if (before[index] === undefined) delete process.env[name];
       else process.env[name] = before[index];
+    });
+  }
+});
+
+test('an authenticated alternate relay can stop a subscription without a push token or delivery capability', async () => {
+  // Requiring a delivery-ready relay on the stop path would leave the registration intact.
+  const prefs = { ...settings, push: { [consent]: false } };
+  const input = { machine: { ...machine, ops: ['pushdisable'] }, relay: 'ws://relay.invalid' };
+  expect(await Promise.all([
+    enroll({ ...input, prefs, reply: { enabled: false } }),
+    enroll(input), enroll({ ...input, prefs, machine: { ...machine, ops: [] } }),
+  ])).toEqual([
+    { status: 'off', calls: [['push', { enabled: false }]] },
+    { status: 'unsupported', calls: [] }, { status: 'revoking', calls: [] },
+  ]);
+});
+
+test('removal freezes permission and token renewals until the original host confirms its opt-out', async () => {
+  // Allowing either a pending permission or a late token to continue would send an extra enable.
+  const calls: unknown[] = [];
+  const pending = Promise.withResolvers<Token>();
+  const off = Promise.withResolvers<unknown>();
+  const disabling = Promise.withResolvers<void>();
+  const peer: Peer = {
+    relay: 'wss://relay.invalid', ended: false,
+    async request(...args) { calls.push(args); disabling.resolve(); return off.promise; },
+  };
+  const allowed = registrationAllowed(consent);
+  const tokenRead = sync(machine, peer, settings, 'zh', 480, () => {
+    calls.push(['obtain']);
+    return pending.promise;
+  }, () => true);
+  const ops = {
+    current: () => machine, connection: () => peer,
+    save: async (flag: false | undefined) => { calls.push(['save', flag]); },
+    confirmLocal: async () => { calls.push(['warn']); return true; },
+  };
+  const removing = beforeDetach(machine, ops).then(value => { calls.push(['remove', value]); });
+  await disabling.promise;
+  const duplicate = await beforeDetach(machine, ops);
+  const before = [...calls];
+  off.resolve({ enabled: false });
+  await removing;
+  pending.resolve({ token, project });
+  expect({ before, calls, duplicate, late: await tokenRead, allowed: allowed() }).toEqual({
+    before: [['obtain'], ['save', false], ['push', { enabled: false }]],
+    calls: [['obtain'], ['save', false], ['push', { enabled: false }], ['save', undefined], ['remove', true]],
+    duplicate: false, late: 'failed', allowed: false,
+  });
+});
+
+test('a sent registration settles before removal, including after an authenticated route change', async () => {
+  // Sending an opt-out ahead of the first in-flight register could leave that register last.
+  const calls: unknown[] = [];
+  const sent = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<unknown>();
+  const old: Peer = {
+    relay: 'wss://first.invalid', ended: false,
+    async request(...args) { calls.push(['old', ...args]); sent.resolve(); return answer.promise; },
+  };
+  const alternate: Peer = {
+    relay: 'ws://alternate.invalid', ended: false,
+    async request(...args) { calls.push(['alternate', ...args]); return { enabled: false }; },
+  };
+  const renewal = sync(machine, old, settings, 'zh', 480, async () => ({ token, project }), () => true);
+  await sent.promise;
+  const removing = beforeDetach(machine, {
+    current: () => ({ ...machine, ops: ['pushdisable'] }), connection: () => alternate,
+    save: async flag => { calls.push(['save', flag]); },
+    confirmLocal: async () => { calls.push(['warn']); return false; },
+  });
+  await Promise.resolve();
+  const before = [...calls];
+  answer.resolve({ enabled: true });
+  const registered = ['old', 'push', { enabled: true, token, project, notify, language: 'zh', utc_offset: 480 }];
+  expect({ before, allowed: await removing, renewal: await renewal, calls }).toEqual({
+    before: [registered, ['save', false]], allowed: true, renewal: 'failed',
+    calls: [registered, ['save', false], ['alternate', 'push', { enabled: false }], ['save', undefined]],
+  });
+});
+
+test('offline and unacknowledged removal require a second decision and never transfer it to a replacement', async () => {
+  // Treating errors, mismatched ACKs or a user rejection as confirmation would forget a live pairing.
+  for (const reason of ['offline', 'lost', 'wrong', 'replaced', 'explicit']) {
+    let current = machine;
+    const calls: unknown[] = [];
+    const peer: Peer = {
+      relay: 'wss://relay.invalid', ended: false,
+      async request(...args) {
+        calls.push(args);
+        if (reason === 'lost') throw new Error('disconnected');
+        return { enabled: true };
+      },
+    };
+    const result = await beforeDetach(machine, {
+      current: () => current,
+      connection: () => reason === 'offline' ? null : peer,
+      save: async flag => { calls.push(['save', flag]); },
+      confirmLocal: async () => {
+        calls.push(['warn']);
+        if (reason === 'replaced') current = { ...machine, link: { ...machine.link, device: 'other' } };
+        return reason === 'explicit' || reason === 'replaced';
+      },
+    });
+    expect({ result, calls }).toEqual({
+      result: reason === 'explicit',
+      calls: [['save', false], ...(reason === 'offline' ? [] : [['push', { enabled: false }]]), ['warn']],
     });
   }
 });

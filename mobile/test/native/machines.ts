@@ -1,6 +1,8 @@
 // Keep the real machine store separate from hub.test.ts's process-wide module mock.
 import { mock } from 'bun:test';
 import { rn } from '../rn';
+import { setLanguage } from '../../src/i18n';
+setLanguage('zh');
 mock.module('react-native', () => rn());
 mock.module('expo-secure-store', () => ({}));
 const saved = new Map([
@@ -47,6 +49,9 @@ await Promise.all([
   machines.saveMachineRelays({ ...other, alts: ['wss://obsolete.test'] }),
 ]);
 const fresh = (await machines.loadMachines()).find(m => m.machine === other.machine)!;
+// A queued removal for the old credential must not delete a completed replacement.
+const staleRemoval = await machines.forgetMachine(other.machine, other).then(() => 'deleted', e => e.message);
+const retained = (await machines.loadMachines()).map(m => [m.machine, m.device]);
 await machines.saveMachineRelays({ ...freshPairing, alts: ['wss://second.test'] });
 const learned = (await machines.loadMachines()).find(m => m.machine === other.machine)!.alts;
 await Promise.all([
@@ -67,7 +72,7 @@ await machines.forgetMachine(other.machine);
 const removedDespiteCleanupError = (await machines.loadMachines()).every(m => m.machine !== other.machine);
 const result = JSON.stringify({
   rejectedForget, stillPaired, rejectedPair, cleaned, removedDespiteCleanupError,
-  ...broken, paired, afterForget, freshDevice: fresh.device, learned, afterLateHello,
+  ...broken, paired, afterForget, freshDevice: fresh.device, learned, afterLateHello, staleRemoval, retained,
   finalIndex: JSON.parse(saved.get('mooring.machines')!),
 });
 if (process.argv[2]) await Bun.write(process.argv[2], result);

@@ -486,7 +486,7 @@ async fn connect_with_cache(
                         }
                         let serve = match device.kind {
                             Kind::Phone => Serve::Phone(Access {
-                                push: push_ready.then(|| live.push.clone()),
+                                push: Some(live.push.session(&device, push_ready)),
                                 role: device.role,
                                 device: Some((device.id.clone(), device.name.clone())),
                                 relay: Some(live.relay().to_owned()),
@@ -565,7 +565,7 @@ async fn connect_with_cache(
             Message::Text(t) => match serde_json::from_str::<Frame>(&t) {
                 Ok(Frame::PushReady { project })
                     if !push_ready
-                        && proto >= wire::PUSH_PROTOCOL
+                        && proto == wire::PUSH_PROTOCOL
                         && base.starts_with("wss://")
                         && key.is_some_and(|value| !value.trim().is_empty()) =>
                 {

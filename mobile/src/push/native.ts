@@ -10,7 +10,7 @@ import { ALLOW, CATEGORY, type Tap, parseTap } from './response';
 
 type SDK = typeof import('expo-notifications');
 
-export function nativePush() {
+export function nativePush(wanted: () => boolean) {
   const extra = Constants.expoConfig?.extra;
   const project = extra?.eas?.projectId ?? Constants.easConfig?.projectId;
   if (Platform.OS !== 'ios' && Platform.OS !== 'android') return null;
@@ -19,7 +19,7 @@ export function nativePush() {
   try {
     if (!requireOptionalNativeModule('ExpoPushTokenManager')) return null;
     const sdk: SDK = require('expo-notifications');
-    return new NativePush(sdk, project, Platform.OS);
+    return new NativePush(sdk, project, Platform.OS, wanted);
   } catch {
     return null;
   }
@@ -29,8 +29,27 @@ export class NativePush {
   private getting?: Promise<Token>;
   private device?: DevicePushToken;
   private seen = new Set<string>();
+  private denied = false;
+  private clearing?: Promise<void>;
 
-  constructor(private sdk: SDK, private projectId: string, private platform: 'android' | 'ios') {}
+  constructor(private sdk: SDK, private projectId: string, private platform: 'android' | 'ios', private wanted: () => boolean) {}
+
+  /** Expo persists automatic registration across launches. A late getExpoPushTokenAsync
+   * can enable it again, so both consent changes and every completed acquisition check it. */
+  async clearUnused(): Promise<void> {
+    if (this.wanted() && !this.denied) return;
+    this.device = undefined;
+    if (!this.clearing) {
+      this.clearing = this.sdk.setAutoServerRegistrationEnabledAsync(false)
+        .finally(() => { this.clearing = undefined; });
+    }
+    await this.clearing;
+  }
+
+  async reconcile(): Promise<void> {
+    if (!this.wanted()) return this.clearUnused();
+    await this.permission(false);
+  }
 
   /** Only a user turning on a specific computer is allowed to request permission. */
   async permission(prompt: boolean): Promise<'ok' | 'permission' | 'build'> {
@@ -41,10 +60,16 @@ export class NativePush {
           name: 'Fibo', importance: sdk.AndroidImportance.HIGH,
           lockscreenVisibility: sdk.AndroidNotificationVisibility.PRIVATE,
         });
-        if (channel?.importance === sdk.AndroidImportance.NONE) return 'permission';
+        if (channel?.importance === sdk.AndroidImportance.NONE) {
+          this.denied = true;
+          await this.clearUnused();
+          return 'permission';
+        }
       }
       let permission = await sdk.getPermissionsAsync();
       if (prompt && !permission.granted && permission.canAskAgain) permission = await sdk.requestPermissionsAsync();
+      this.denied = !permission.granted;
+      if (this.denied) await this.clearUnused();
       return permission.granted ? 'ok' : 'permission';
     } catch {
       return 'build';
@@ -62,6 +87,10 @@ export class NativePush {
   }
 
   private async getToken(): Promise<Token> {
+    if (!this.wanted()) {
+      await this.clearUnused().catch(() => undefined);
+      return 'permission';
+    }
     const permission = await this.permission(false);
     if (permission !== 'ok') return permission;
     try {
@@ -73,12 +102,19 @@ export class NativePush {
       return 'build';
     }
     try {
+      await this.clearing;
+      if (!this.wanted() || this.denied) return 'permission';
       const result = await this.sdk.getExpoPushTokenAsync({
         projectId: this.projectId, ...(this.device && { devicePushToken: this.device }),
       });
+      if (!this.wanted() || this.denied) return 'permission';
       return result.type === 'expo' && validToken(result.data) ? { token: result.data, project: this.projectId } : 'token';
     } catch {
       return 'token';
+    } finally {
+      // A cleanup already writing before Expo enabled auto-registration is not sufficient.
+      await this.clearing?.catch(() => undefined);
+      await this.clearUnused().catch(() => undefined);
     }
   }
 

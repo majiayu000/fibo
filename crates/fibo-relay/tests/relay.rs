@@ -676,7 +676,8 @@ async fn push_negotiation_is_silent_for_existing_v3_and_unconfigured_relays() {
     // Advertising on any v3 connection would put PushReady in front of Wopen.
     // Advertising without operator configuration gives the same incorrect trace.
     const PROJECT: &str = "00000000-0000-4000-8000-000000000001";
-    for (proto, configured) in [(3, true), (4, false), (4, true)] {
+    for (proto, configured, negotiated) in [(3, true, 3), (4, false, 4), (4, true, 4), (5, true, 3)]
+    {
         let mut config = Config {
             key: Some("fixture-registration".into()),
             ..Config::default()
@@ -704,7 +705,9 @@ async fn push_negotiation_is_silent_for_existing_v3_and_unconfigured_relays() {
             .unwrap();
         let mut actual = vec![frame(&mut machine).await];
         let _phone = phone(&base, TOKEN).await;
-        let mut expected = vec![Frame::Registered { proto: Some(proto) }];
+        let mut expected = vec![Frame::Registered {
+            proto: Some(negotiated),
+        }];
         if configured && proto == 4 {
             actual.push(frame(&mut machine).await);
             expected.push(Frame::PushReady {
