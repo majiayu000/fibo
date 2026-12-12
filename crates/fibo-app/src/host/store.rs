@@ -308,7 +308,25 @@ impl Store {
     }
     pub fn send(&self, request: Request) -> impl Future<Output = io::Result<Reply>> + use<> {
         let socket = self.socket.clone();
-        async move { rpc(&socket, &request) }
+        async move {
+            if matches!(request, Request::Revert(_)) {
+                // A remote turn can require many checked file writes. Never retry a
+                // write after losing its reply, or say a timeout means it failed.
+                let result = fibo_core::delivery::attempt_with_timeout(
+                    &socket,
+                    &request,
+                    Duration::from_secs(120),
+                );
+                if let Settled::Unknown { ref error, .. } = result {
+                    return Err(io::Error::new(
+                        error.kind(),
+                        result.words().unwrap_or_default(),
+                    ));
+                }
+                return result.into_result();
+            }
+            rpc(&socket, &request)
+        }
     }
     /// A user's request: resent with the same id while the host is away, until it is
     /// confirmed, refused, or `PATIENCE` says its outcome is unknown.

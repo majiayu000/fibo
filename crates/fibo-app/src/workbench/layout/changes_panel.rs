@@ -1,4 +1,4 @@
-//! 看改动: this turn's net changes, read only, over part of the terminal. It covers the
+//! 看改动: this turn's net changes or the Git worktree, over part of the terminal. It covers the
 //! terminal rather than pushing it down, so the program under it is not resized, and leaves
 //! the Agent's last words and the input line showing, so you can answer as you read.
 //!
@@ -71,6 +71,7 @@ pub(in crate::workbench) struct ChangesPanel {
     pub(super) pane: Option<Entity<Pane>>,
     pub(super) focus: gpui::FocusHandle,
     pub(super) load: Load,
+    pub(super) actions: super::changes_actions::Actions,
     /// An index into the files, whatever the filter hides.
     pub(super) selected: usize,
     pub(super) details: HashMap<usize, Detail>,
@@ -100,6 +101,7 @@ impl ChangesPanel {
             pane,
             focus: cx.focus_handle(),
             load: Load::Reading { say: false },
+            actions: Default::default(),
             selected: 0,
             details: HashMap::new(),
             recent: VecDeque::new(),
@@ -120,8 +122,8 @@ impl ChangesPanel {
         }
     }
 
-    /// Asks again, after a failure.
-    fn read_again(&mut self, cx: &mut Context<Self>) {
+    /// Asks again after a failure or a workspace change made by this panel.
+    pub(super) fn read_again(&mut self, cx: &mut Context<Self>) {
         let request = match &self.source {
             Source::Turn(session) => Request::TurnChanges {
                 session: session.clone(),
@@ -143,11 +145,17 @@ impl ChangesPanel {
         asked: impl std::future::Future<Output = std::io::Result<Reply>> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
+        let generation = self.begin_changes_read();
         self.load = Load::Reading { say: false };
         let read = cx.background_spawn(asked);
         cx.spawn(async move |this, cx| {
             let reply = read.await;
-            this.update(cx, |this, cx| this.loaded(reply, cx)).ok();
+            this.update(cx, |this, cx| {
+                if this.actions.generation == generation {
+                    this.loaded(reply, cx);
+                }
+            })
+            .ok();
         })
         .detach();
         let wait = cx.background_executor().timer(READING_AFTER);
@@ -187,6 +195,7 @@ impl ChangesPanel {
         self.matches = Arc::new((0..changes.files.len()).collect());
         let many = changes.files.len() > FILTER_FROM;
         self.load = Load::Ready(Arc::new(changes));
+        self.prepare_actions(cx);
         if many {
             self.make_filter(cx);
         }
@@ -250,6 +259,7 @@ impl ChangesPanel {
     }
 
     fn read_file(&mut self, file: usize, summary: FileSummary, cx: &mut Context<Self>) {
+        let generation = self.actions.generation;
         let git = self.git_file(file).cloned();
         let asked = if let Source::Turn(session) = &self.source {
             let Some(log) = self.changes().map(|c| c.log) else {
@@ -285,6 +295,9 @@ impl ChangesPanel {
             let read = read.await;
             this.update(cx, |this, cx| {
                 // It may have been let go while being read.
+                if this.actions.generation != generation {
+                    return;
+                }
                 if !this.recent.contains(&file) {
                     this.details.remove(&file);
                     return;
@@ -382,6 +395,13 @@ impl ChangesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.actions.modal() {
+            if event.keystroke.key == "escape" {
+                self.cancel_action(cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         let Some(field) = self.filter.clone() else {
             return;
         };
@@ -711,7 +731,7 @@ impl Render for ChangesPanel {
             .child(hint("↑↓", t!("滚动")))
             .child(hint("Esc", t!("关闭")));
         let focus = self.focus.clone();
-        let pane = self.pane.clone();
+        let pane = self.pane.clone().filter(|_| !self.actions.modal());
         div()
             .id("changes-panel")
             .track_focus(&self.focus)
@@ -749,6 +769,7 @@ impl Render for ChangesPanel {
                 .size_full()
             }))
             .child(self.title(summary, cx))
+            .children(self.action_bar(cx))
             .when(self.git_snapshot().is_some_and(|g| g.truncated), |d| {
                 d.child(notice(t!("部分 Git 改动未完整显示").into()))
             })
@@ -756,6 +777,7 @@ impl Render for ChangesPanel {
             .children(cut)
             .child(body)
             .child(foot)
+            .children(self.action_overlay(cx))
             .when(focused, |d| {
                 d.child(
                     div()

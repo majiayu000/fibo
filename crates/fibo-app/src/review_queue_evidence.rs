@@ -17,6 +17,10 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
         Workbench::visual_git_changes_evidence(handle, directory, native_click, cx);
         return true;
     }
+    if walk == "git-revert" {
+        Workbench::visual_revert_evidence(handle, directory, native_click, cx);
+        return true;
+    }
     let directory = directory.to_owned();
     cx.spawn(async move |cx| {
         let executor = cx.background_executor().clone();
