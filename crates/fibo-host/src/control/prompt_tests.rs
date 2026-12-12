@@ -238,3 +238,60 @@ fn prompt_wait_observes_a_new_question_when_the_agent_was_busy() {
     )
     .unwrap();
 }
+
+#[test]
+fn prompt_wait_accepts_a_logged_steer_but_not_just_the_old_turn_ending() {
+    use fibo_core::content::{Quote, Source};
+    let ask = |text: &str, offset, inode| Quote {
+        text: text.into(),
+        at: 1,
+        source: Source {
+            path: "test.log".into(),
+            inode,
+            offset,
+        },
+    };
+    let snapshot = |runtime, turn, asks| {
+        let mut w = state(turn, "original-turn", 1);
+        w.agent_sessions
+            .iter_mut()
+            .find(|s| s.id == "review")
+            .unwrap()
+            .runtime = runtime;
+        std::sync::Arc::make_mut(w.content.get_mut("review").unwrap()).asks = asks;
+        w
+    };
+    let wait = |runtime, turn, prior: Vec<Quote>, later: Vec<Quote>| {
+        let busy = snapshot(runtime, Turn::Running, prior);
+        let done = snapshot(runtime, turn, later);
+        prompt_with_snapshots(vec![busy, done], &["send", "--wait", "--timeout", "0"])
+    };
+    let prior = || vec![ask("before", 20, 7)];
+    let later = || vec![ask("before", 20, 7), ask("send", 30, 7)];
+    let completed = |asks| wait(Agent::Codex, Turn::Completed, prior(), asks);
+    completed(later()).unwrap();
+    for result in [
+        wait(Agent::Claude, Turn::Completed, prior(), later()),
+        wait(Agent::Codex, Turn::Interrupted, prior(), later()),
+        completed(prior()),
+        completed(vec![ask("before", 20, 7), ask("other", 30, 7)]),
+        completed(vec![ask("before", 20, 7), ask("send", 20, 7)]),
+        completed(vec![ask("before", 20, 7), ask("send", 30, 8)]),
+        // The expected text alone cannot disambiguate replay, missing prior
+        // context or a second sender who submitted a different ask in between.
+        completed(vec![ask("send", 30, 7)]),
+        completed(vec![
+            ask("before", 20, 7),
+            ask("other", 25, 7),
+            ask("send", 30, 7),
+        ]),
+        wait(
+            Agent::Codex,
+            Turn::Completed,
+            vec![ask("send", 20, 7)],
+            vec![ask("send", 20, 7), ask("send", 30, 7)],
+        ),
+    ] {
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    }
+}
