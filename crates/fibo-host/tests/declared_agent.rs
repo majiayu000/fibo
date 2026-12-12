@@ -731,7 +731,13 @@ fn a_resume_start_handed_over_while_its_cli_loads_binds_once_it_shows_its_input(
     )
     .unwrap();
     h.wait("the host never found the CLI it started", |h| {
-        h.recognition().terminal_agents.contains_key("resumed")
+        // A bound CLI leaves terminal_agents. Do not mistake an early bind for a missing CLI.
+        let unbound = h.recognition().terminal_agents.contains_key("resumed");
+        assert!(
+            h.workspace().current_agent("resumed").is_none(),
+            "tied before takeover while its CLI loads"
+        );
+        unbound
     });
     h.take_over();
     assert!(h.workspace().agent_starts.contains_key("resumed"));
