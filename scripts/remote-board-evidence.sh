@@ -4,6 +4,7 @@
 # Needs a debug build with visual tests:
 #   cargo build -p fibo-host -p fibo-app --features fibo-app/visual-test
 # Prints PASS, what the other machine recorded, and saves the board to $R/shots.
+# MOORING_FIXTURE_PR=1 also checks that only the other machine's fake gh runs.
 set -u
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 R=${MOORING_EVIDENCE_TMP:-/private/tmp/mooring-rb}
@@ -36,12 +37,33 @@ printf '[{"host":"far","path":"%s/far-fibo"}]' "$R" > $R/home/.config/fibo/machi
 # unless peek is turned on in settings.
 echo on > $R/home/.config/fibo/peek
 ln -s /bin/sh $R/codex
-env -i PATH=/usr/bin:/bin HOME=$R/farhome CODEX_HOME=$R/farhome/.codex CLAUDE_CONFIG_DIR=$R/farhome/.claude LANG=en_US.UTF-8 \
+project=/tmp
+far_path=/usr/bin:/bin
+if [ "${MOORING_FIXTURE_PR:-}" = 1 ]; then
+  project="$R/project"
+  mkdir -p "$project/.git" "$R/far-bin"
+  echo 'ref: refs/heads/from-far' > "$project/.git/HEAD"
+  echo 'Build Mac' > "$R/far/machine-name"
+  echo 'Desk Mac' > "$R/rt/machine-name"
+  echo on > "$R/home/.config/fibo/pr-status"
+  cat > "$R/far-bin/gh" <<'SH'
+#!/bin/sh
+printf '%s\n' "$PWD" "$@" >> "$0.calls"
+echo '{"number":807,"url":"https://github.com/example/fixture/pull/807","state":"OPEN","statusCheckRollup":[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"}]}'
+SH
+  cp "$R/far-bin/gh" "$R/bin/gh"
+  chmod +x "$R/far-bin/gh" "$R/bin/gh"
+  : > "$R/far-bin/gh.calls"
+  : > "$R/bin/gh.calls"
+  far_path="$R/far-bin:$far_path"
+fi
+env -i PATH="$far_path" HOME=$R/farhome CODEX_HOME=$R/farhome/.codex CLAUDE_CONFIG_DIR=$R/farhome/.claude LANG=en_US.UTF-8 \
   $REPO/target/debug/fibo serve --runtime $R/far > $R/far.log 2>&1 &
 FAR=$!
-python3 -I - "$R" <<'PY'
+python3 -I - "$R" "$project" <<'PY'
 import json, socket, struct, sys, time
 R = sys.argv[1]; SOCK = R + '/far/workbench.sock'
+project = sys.argv[2]
 def read(s, n):
     b = b''
     while len(b) < n:
@@ -57,14 +79,14 @@ for _ in range(100):
     try: rpc('Workspace'); break
     except Exception: time.sleep(0.1)
 now = int(time.time()); log = R + '/farhome/.codex/sessions/far-codex.jsonl'
-records = [(now - 600, 'session_meta', {'id': 'far-codex', 'cwd': '/tmp', 'source': 'cli', 'originator': 'codex-tui', 'thread_source': 'user'}),
+records = [(now - 600, 'session_meta', {'id': 'far-codex', 'cwd': project, 'source': 'cli', 'originator': 'codex-tui', 'thread_source': 'user'}),
            (now - 600, 'event_msg', {'type': 'user_message', 'message': '整理远程看板的验收清单'}),
            (now - 600, 'event_msg', {'type': 'task_started', 'turn_id': 'far-turn'}),
            (now - 60, 'event_msg', {'type': 'task_complete', 'last_agent_message': '清单已整理好，请核对。'})]
 open(log, 'w').write(''.join(json.dumps({'timestamp': at, 'type': t, 'payload': p}, ensure_ascii=False) + '\n' for at, t, p in records))
-print(list(rpc({'Edit': {'edit': {'AddSpace': {'id': 's', 'name': 'far', 'cwd': '/tmp'}}}})))
+print(list(rpc({'Edit': {'edit': {'AddSpace': {'id': 's', 'name': 'far', 'cwd': project}}}})))
 script = 'exec 3<' + log + '; printf "%s\\n" "› 整理远程看板的验收清单" "清单已整理好，请核对。"; while IFS= read -r l; do :; done'
-print(list(rpc({'Launch': {'id': 'far', 'space': 's', 'argv': [R + '/codex', '-c', script], 'cwd': '/tmp', 'cols': 100, 'rows': 30}})))
+print(list(rpc({'Launch': {'id': 'far', 'space': 's', 'argv': [R + '/codex', '-c', script], 'cwd': project, 'cols': 100, 'rows': 30}})))
 print(list(rpc({'Edit': {'edit': {'CreateTab': {'tab': {'id': 't', 'space': 's', 'title': '', 'default_task': None, 'layout': {'Leaf': 'far'}}}}}})))
 deadline = time.time() + 30
 while not rpc('Workspace')['Workspace']['agent_sessions']:
@@ -74,7 +96,8 @@ print(list(rpc({'Hook': {'runtime': 'Codex', 'pid': pid, 'cli_session_id': 'far-
 PY
 PATH=$R/bin:$PATH HOME=$R/home CLAUDE_CONFIG_DIR=$R/claude CODEX_HOME=$R/home/.codex MOORING_REMOTE_BOARD_EVIDENCE=1 \
   perl -e 'alarm 120; exec @ARGV' $REPO/target/debug/fibo-app --runtime $R/rt --visual-evidence $R/shots > $R/app.log 2>&1
-echo "app exit $?"
+app_exit=$?
+echo "app exit $app_exit"
 grep -E "PASS|panicked|assert" -A2 $R/app.log | head
 python3 -I - "$R" <<'PY'
 import json, socket, struct, sys
@@ -98,3 +121,16 @@ kill $FAR 2>/dev/null; sleep 1; pkill -f "$R/far" 2>/dev/null
 ls $R/shots
 # The window's children shrug off TERM: the forward it left goes with KILL.
 pkill -9 -f "fake-forward-$R" 2>/dev/null
+stopped=$?
+if [ "${MOORING_FIXTURE_PR:-}" != 1 ]; then exit "$stopped"; fi
+python3 -I - "$R" "$app_exit" <<'PY'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1]).resolve()
+assert int(sys.argv[2]) == 0, 'the board walkthrough failed'
+local = (root / 'bin/gh.calls').read_text()
+far = (root / 'far-bin/gh.calls').read_text()
+expected = f"{root}/project\npr\nview\n--json\nnumber,url,state,isDraft,reviewDecision,statusCheckRollup\n"
+assert (local, far) == ('', expected), (local, far)
+print('remote PR PASS: one lookup on the session owner, none locally')
+PY

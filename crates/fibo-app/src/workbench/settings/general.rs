@@ -103,7 +103,7 @@ impl SettingsView {
                 self.row(
                     true,
                     t!("查 PR 和 CI 状态"),
-                    t!("用这台电脑的 gh 查会话所在分支的 PR，显示在看板卡片上；只在你看看板时查，每个目录每分钟最多一次"),
+                    t!("查看看板卡片、打开详情或悬停在侧栏会话上时，用会话所在电脑的 gh 查询 GitHub。每台电脑的每个目录每分钟最多查一次。"),
                     toggle,
                 )
                 .into_any_element(),

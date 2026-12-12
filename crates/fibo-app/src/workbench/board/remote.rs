@@ -33,6 +33,17 @@ enum Target {
 }
 
 impl RemoteCard {
+    /// Session ID for the owner's host, folder only for its own cache.
+    fn pr_source(&self, snapshot: Option<&str>, owner: Option<&str>) -> Option<(&str, &str)> {
+        if !self.online || snapshot? != owner? {
+            return None;
+        }
+        Some(match &self.target {
+            Target::Terminal(card) => (card.session.as_deref()?, card.cwd.as_str()),
+            Target::Session(s) => (s.id.as_str(), s.cwd.as_str()),
+        })
+    }
+
     #[cfg(feature = "visual-test")]
     pub(in crate::workbench) fn target_id(&self) -> &str {
         match &self.target {
@@ -167,6 +178,7 @@ pub(in crate::workbench) fn board_history(
             let column = column_of(w, s, now).filter(|c| *c != Column::Stale)?;
             Some(BoardSession {
                 id: s.id.clone(),
+                cwd: s.cwd.clone(),
                 title: w.session_title(s),
                 agent: s.runtime,
                 status: fibo_core::status::of(w, s, now),
@@ -334,6 +346,25 @@ impl Workbench {
     ) -> Option<gpui::Stateful<gpui::Div>> {
         Some(self.remote_card_view(self.remote_card_at(id)?, cx))
     }
+    fn remote_pr_label(
+        &self,
+        card: &RemoteCard,
+        instance: Option<&str>,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        if !crate::ui::pr_checks::enabled(cx) || !card.online || self.machine_quiet(card.index) {
+            return None;
+        }
+        let view = self.machine_view(card.index)?;
+        let owner = view.read(cx);
+        if !owner.host.attached() {
+            return None;
+        }
+        let (session, cwd) = card.pr_source(instance, owner.store.workspace_instance())?;
+        let pr = owner.pr_for_card(session, cwd, cx)?;
+        Some(super::card::RepoLabel::PullRequest(&pr).render(&card.board_id()))
+    }
+
     fn remote_card_view(&self, r: RemoteCard, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
         let title = r.title();
         let (status, word, quote, when) = match &r.target {
@@ -366,6 +397,7 @@ impl Workbench {
             .snapshot
             .as_ref()
             .map(|(id, _)| id.clone());
+        let pr = self.remote_pr_label(&r, instance.as_deref(), cx);
         let link = T::color(T::link());
         let (word, state) = remote_badge(r.online, r.column, status, word.as_deref()).unzip();
         let frame = remote_frame(format!("card-{id}").into(), &r.machine, &title, word);
@@ -423,7 +455,7 @@ impl Workbench {
                         .child(when)
                     }),
             )
-            .child(card_title(title))
+            .child(super::card::title_with_pr(title, pr))
             .when_some(quote, |d, q| d.child(card_quote(q)))
             .child(div().flex().items_center().gap(px(T::S6)).children(state))
     }
@@ -575,6 +607,29 @@ mod tests {
             "session": "s1", "status": "review", "column": column,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_remote_pr_needs_a_session_and_the_online_snapshot_owner() {
+        let mut terminal = card(Some("review"));
+        terminal.cwd = "/same/path".into();
+        let mut row = RemoteCard {
+            index: 0,
+            machine: "Build Mac".into(),
+            online: true,
+            target: Target::Terminal(Box::new(terminal.clone())),
+            column: Column::Review,
+        };
+        let host = Some("owner");
+        assert_eq!(row.pr_source(host, host), Some(("s1", "/same/path")));
+        assert_eq!(row.pr_source(host, Some("other")), None);
+        assert_eq!(row.pr_source(None, None), None);
+        row.online = false;
+        assert_eq!(row.pr_source(host, host), None);
+        row.online = true;
+        terminal.session = None;
+        row.target = Target::Terminal(Box::new(terminal));
+        assert_eq!(row.pr_source(host, host), None);
     }
 
     #[test]

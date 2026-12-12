@@ -37,6 +37,8 @@ MOORING_FIXTURE_UNLINKED=1 at prepare adds a tab of Agents no conversation is ti
 SidebarUnlinked-* pages.
 MOORING_FIXTURE_PR=1 at prepare turns on 查 PR 和 CI 状态 and puts a `gh` first on the host's
 PATH that answers from recorded output by project: passed, failed, running, a draft, none.
+Use =matrix with MOORING_FIXTURE_BOARD to put the three Needs cards on different projects,
+or =off to install the same recorder with the setting off.
 MOORING_FIXTURE_WORKTREES=1 gives the first two sessions long, nearly identical branches
 in linked worktrees. The third stays on the space's own branch.
 """
@@ -111,18 +113,21 @@ def session_worktrees(root):
 def fake_gh(root, home, names):
     """A `gh` that prints a recorded `gh pr view --json` by project, with the setting on."""
     config = home / '.config/fibo'; config.mkdir(parents=True, exist_ok=True)
-    (config / 'pr-status').write_text('on\n')
+    enabled = os.environ.get('MOORING_FIXTURE_PR') != 'off'
+    (config / 'pr-status').write_text('on\n' if enabled else 'off\n')
     run = lambda status, conclusion: {'__typename': 'CheckRun', 'status': status, 'conclusion': conclusion}
     answers = [(602, 'OPEN', False, [run('COMPLETED', 'SUCCESS')] * 3),
                (611, 'OPEN', False, [run('COMPLETED', 'SUCCESS'), run('COMPLETED', 'FAILURE')]),
                (640, 'OPEN', False, [run('COMPLETED', 'SUCCESS'), run('IN_PROGRESS', '')]),
                (655, 'OPEN', True, [])]
-    lines = ['#!/bin/sh', 'case "$(basename "$PWD")" in']
+    lines = ['#!/bin/sh', '''printf '%s|%s|%s|%s|%s|%s\\n' "$PWD" "$#" "$@" >> "$0.calls"''',
+             'case "$(basename "$PWD")" in']
     for name, (number, state, draft, checks) in zip(names, answers):
         out = json.dumps({'number': number, 'url': f'https://github.com/example/fixture/pull/{number}', 'state': state, 'isDraft': draft, 'reviewDecision': '', 'statusCheckRollup': checks})
         lines.append(f'  {shlex.quote(name)}) printf %s {shlex.quote(out)} ;;')
     lines += ['  *) echo "no pull requests found" >&2; exit 1 ;;', 'esac']
     bin_dir = root / 'fake-gh'; bin_dir.mkdir(exist_ok=True)
+    (bin_dir / 'gh.calls').write_text('')
     (bin_dir / 'gh').write_text('\n'.join(lines) + '\n'); (bin_dir / 'gh').chmod(0o755)
     return str(bin_dir)
 
@@ -250,8 +255,10 @@ if sys.argv[1] == 'prepare':
         visual_quota_fixture.prepare(home, BIN, now, os.environ['MOORING_FIXTURE_CLAUDE_QUOTA'])
     image_prompt = os.environ.get('MOORING_FIXTURE_IMAGE_PROMPT')
     worktrees = session_worktrees(root) if os.environ.get('MOORING_FIXTURE_WORKTREES') else {}
+    session_dirs = ({i: root / 'projects' / names[i + 1] for i in range(3)}
+                    if os.environ.get('MOORING_FIXTURE_PR') == 'matrix' else worktrees)
     for n in range(0 if image_prompt else 40):
-        project = worktrees.get(n, root / 'projects' / names[n // 8]); project.mkdir(parents=True, exist_ok=True)
+        project = session_dirs.get(n, root / 'projects' / names[n // 8]); project.mkdir(parents=True, exist_ok=True)
         stamp = now - (6 * 86400 if n % 8 == 5 else 60 * (n + 1)); cid = f'visual-{n}'
         records = [(stamp - 3600, 'session_meta', {'id': cid, 'cwd': str(project), 'source': 'cli', 'originator': 'codex-tui', 'thread_source': 'user'}),
                    (stamp - 3600, 'event_msg', {'type': 'user_message', 'message': (LONG_TITLES.get(n) if os.environ.get('MOORING_FIXTURE_BOARD') else None) or titles[n % 8] + ('' if n < 8 else ' · ' + names[n // 8])}),
@@ -368,7 +375,7 @@ if sys.argv[1] == 'prepare':
     for n in range(3):
         lines = ['› ' + titles[n], '', '• 已读取项目上下文', '• 修改标签命名', '', '此处为隔离视觉测试输出，未调用模型。']
         script = 'exec 3<' + shlex.quote(str(logs / f'visual-{n}.jsonl')) + '; printf "%s\\n" ' + ' '.join(shlex.quote(s) for s in lines) + '; while IFS= read -r line; do printf "%s\\n" "$line"; done'
-        r = rpc(root, {'Launch': {'id': f'p{n}', 'space': 's0', 'argv': [str(root / 'codex'), '-c', script], 'cwd': str(worktrees.get(n, root / 'projects/工作空间')), 'cols': 90, 'rows': 35}}); assert 'Error' not in r, r
+        r = rpc(root, {'Launch': {'id': f'p{n}', 'space': 's0', 'argv': [str(root / 'codex'), '-c', script], 'cwd': str(root / 'projects/工作空间'), 'cols': 90, 'rows': 35}}); assert 'Error' not in r, r
     if child_sources:
         visual_child_fixture.launch(root, child_sources, rpc)
     start = ['/bin/zsh', '-f']
@@ -481,6 +488,8 @@ else:
         if os.environ.get('MOORING_SEARCH_QUERY'): env['MOORING_SEARCH_QUERY'] = os.environ['MOORING_SEARCH_QUERY']
         if os.environ.get('MOORING_SETTINGS_QUERY'): env['MOORING_SETTINGS_QUERY'] = os.environ['MOORING_SETTINGS_QUERY']
         result = subprocess.run([str(BIN / 'fibo-app'), '--runtime', str(root / 'runtime'), '--visual-evidence', str(directory)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+        if (root / 'fake-gh/gh.calls').is_file():
+            (directory / 'gh.calls').write_bytes((root / 'fake-gh/gh.calls').read_bytes())
         (directory / 'native-render.log').write_bytes(result.stdout); assert result.returncode == 0, result.stdout.decode()[-4000:]
         print('native captures', sorted(p.name for p in directory.glob('*-native.png')))
     elif sys.argv[1] == 'readback':

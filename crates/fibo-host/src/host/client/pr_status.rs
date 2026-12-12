@@ -20,20 +20,31 @@ pub(super) fn read(shared: &Shared, session: &str) -> io::Result<Reply> {
             .map(|s| s.cwd.clone())
             .ok_or_else(|| io::Error::other(t!("会话不存在")))?
     };
-    Ok(Reply::PrStatus(gh_pr_view(Path::new(&cwd))))
+    Ok(Reply::PrStatus(gh_pr_view(
+        Path::new(&cwd),
+        crate::programs::find,
+    )))
 }
 
-fn gh_pr_view(dir: &Path) -> Option<PrStatus> {
-    if !dir.is_dir() {
+fn gh_pr_view(
+    dir: &Path,
+    find: impl FnOnce(&str) -> Option<std::path::PathBuf>,
+) -> Option<PrStatus> {
+    if !dir.is_dir() || fibo_core::git_head::read_branch(dir).is_none() {
         return None;
     }
-    let gh = crate::programs::find("gh")?;
-    eprintln!("pr status: gh pr view in {}", dir.display());
+    let gh = find("gh")?;
     let mut command = Command::new(gh);
     fibo_platform::process::no_console(&mut command);
     let mut child = command
         .args(["pr", "view", "--json", GH_FIELDS])
         .current_dir(dir)
+        // The selected session owns the checkout, even if the host's launcher
+        // had an explicit repository or worktree in its environment.
+        .env_remove("GH_REPO")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
         .env("PATH", crate::programs::path())
         .env("GH_PROMPT_DISABLED", "1")
         .env("NO_COLOR", "1")
@@ -62,4 +73,58 @@ fn gh_pr_view(dir: &Path) -> Option<PrStatus> {
     };
     let text = reading.join().ok()?.ok()?;
     ok.then(|| parse(&text)).flatten()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use fibo_core::pr_status::{Checks, PrState};
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn only_a_successful_gh_in_the_session_checkout_can_supply_a_pr() {
+        let root = std::env::temp_dir().join(format!("fibo-pr-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let gh = root.join("gh");
+        let calls = root.join("calls");
+        fs::write(&gh, r#"#!/bin/sh
+printf '%s\n' "$PWD" "$GH_PROMPT_DISABLED" "$NO_COLOR" "$@" >> ../calls
+case "${PWD##*/}" in
+  signed-out) echo 'login required' >&2; exit 4 ;;
+  offline) echo 'connection failed' >&2; echo '{"number":73,"url":"u","state":"OPEN"}'; exit 1 ;;
+  malformed) echo 'not JSON'; exit 0 ;;
+esac
+echo '{"number":91,"url":"https://github.com/example/repo/pull/91","state":"OPEN","statusCheckRollup":[]}'
+"#).unwrap();
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+        let lookup = |name: &str| {
+            assert_eq!(name, "gh");
+            Some(gh.clone())
+        };
+        let repo = root.join("project");
+        fs::create_dir(&repo).unwrap();
+        assert_eq!(gh_pr_view(&repo, |_| panic!("non-Git folder")), None);
+        let mut expected = String::new();
+        for case in ["missing", "signed-out", "offline", "malformed", "no-checks"] {
+            let dir = root.join(case);
+            fs::create_dir_all(dir.join(".git")).unwrap();
+            fs::write(dir.join(".git/HEAD"), "ref: refs/heads/feature\n").unwrap();
+            if case == "missing" {
+                assert_eq!(gh_pr_view(&dir, |_| None), None);
+                assert_eq!(gh_pr_view(&dir, |_| Some(root.join("missing-gh"))), None);
+                continue;
+            }
+            let pr = (case == "no-checks").then(|| PrStatus {
+                number: 91,
+                url: "https://github.com/example/repo/pull/91".into(),
+                state: PrState::Open,
+                checks: Checks::default(),
+            });
+            assert_eq!(gh_pr_view(&dir, lookup), pr, "{case}");
+            expected.push_str(&format!("{}\n1\n1\npr\nview\n--json\nnumber,url,state,isDraft,reviewDecision,statusCheckRollup\n", dir.display()));
+        }
+        assert_eq!(fs::read_to_string(calls).unwrap(), expected);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

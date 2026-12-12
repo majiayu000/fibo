@@ -39,7 +39,7 @@
 "peek 浮层 预览 侧栏 点开 会话 审批" = "peek overlay preview sidebar open session approval"
 "查 PR 和 CI 状态" = "Check PR and CI status"
 "github gh pull request pr ci checks 分支 看板 联网" = "github gh pull request pr ci checks branch board network"
-"用这台电脑的 gh 查会话所在分支的 PR，显示在看板卡片上；只在你看看板时查，每个目录每分钟最多一次" = "Uses this computer's gh to look up the pull request of each session's branch and shows it on board cards. Asked only while you look at the board, at most once a minute per folder"
+"查看看板卡片、打开详情或悬停在侧栏会话上时，用会话所在电脑的 gh 查询 GitHub。每台电脑的每个目录每分钟最多查一次。" = "When you view a board card, open its details or hover over a sidebar session, Fibo queries GitHub using gh on the session’s computer. At most once a minute per folder on each computer."
 "主题" = "Theme"
 "跟随系统 亮色 暗色 明暗 dark light 曜黑 纸白 蓝灰 石墨 暖灰 松绿 紫灰 配色 导入 itermcolors 编辑器" = "system light dark colors import itermcolors editor"
 "界面样式" = "Interface style"
