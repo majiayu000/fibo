@@ -110,8 +110,13 @@ pub(super) fn saved_fills_generation() -> u64 {
 
 /// Merges in-memory logged context fills with the cached disk-backed fills, flagging a
 /// background refresh if any current session relies on plugin files and the cache expired.
-pub(super) fn merge_context_fills(w: &Workspace) -> Fills {
+pub(super) fn merge_context_fills(w: &Workspace, attached: bool) -> Fills {
     let mut fills = fibo_core::context_fill::of_in(w, None);
+    // Only the workspace crossed the connection. A local plugin file may describe
+    // a different conversation with exactly the same id.
+    if attached {
+        return fills;
+    }
     let mut needs_disk = false;
     {
         let mut cache = SAVED_FILLS.lock().unwrap_or_else(|e| e.into_inner());

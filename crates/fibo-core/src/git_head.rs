@@ -2,6 +2,21 @@
 //! so it is cheap enough for the window's title and the phone's `list`.
 use std::path::Path;
 
+/// A window asks once for the folders in a frame. An unbound folder must
+/// never end up reporting the branch of the process's own working directory.
+pub fn read_branches(dirs: &[String]) -> Vec<Option<String>> {
+    dirs.iter()
+        .map(Path::new)
+        .map(|dir| {
+            if dir.is_absolute() {
+                read_branch(dir)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 /// The branch checked out where `dir` sits, from `.git/HEAD` (a linked worktree's `.git`
 /// file points at its own HEAD); a detached HEAD shows its short commit.
 pub fn read_branch(dir: &Path) -> Option<String> {

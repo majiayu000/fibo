@@ -276,6 +276,8 @@ pub enum Reply {
     TurnChanges(crate::turn_diff::TurnChanges),
     /// `None`: no `gh`, not signed in, not on GitHub, offline or no pull request.
     PrStatus(Option<crate::pr_status::PrStatus>),
+    /// One entry per folder in [`Request::GitBranches`].
+    GitBranches(Vec<Option<String>>),
     /// `None` when the terminal's folder is outside a Git worktree.
     GitChanges(Option<fibo_core_types::Diff>),
     TurnFile(crate::turn_diff::TurnFile),

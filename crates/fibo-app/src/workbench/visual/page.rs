@@ -16,6 +16,7 @@ impl Workbench {
         let overview = matches!(
             name,
             "Overview"
+                | "SpaceFromBoard"
                 | "OverviewEnd"
                 | "OverviewList"
                 | "Closed"
@@ -60,6 +61,7 @@ impl Workbench {
             }
         }
         match name {
+            "SpaceFromBoard" => self.new_space(window, cx),
             // The status bar's 工作中 popover beside the sidebar: one session, one color.
             "StatusSessions" => self.statusbar = Some(super::statusbar::StatusPop::Sessions),
             // 额度's popover, with MOORING_FIXTURE_QUOTA_SPARE a week about to go unused.

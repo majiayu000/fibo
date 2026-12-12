@@ -578,7 +578,7 @@ pub(super) fn start(
             "its line lost count of what waits"
         );
         assert!(
-            handle.update(cx, |v, _, _| v.visual_remote_columns()).unwrap().iter().all(|(id, _)| id != "far"),
+            handle.update(cx, |v, _, a| v.visual_remote_columns(a)).unwrap().iter().all(|(id, _)| id != "far"),
             "a quiet machine's card stayed on the board"
         );
         shoot("quiet-a.png", cx);

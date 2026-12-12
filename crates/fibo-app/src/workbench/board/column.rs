@@ -7,7 +7,7 @@ impl Workbench {
         column: Column,
         count: usize,
         cards: impl IntoElement,
-        reviewable: bool,
+        review: Option<(bool, &[remote::RemoteCard])>,
         active: bool,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -138,22 +138,15 @@ impl Workbench {
                             )
                         },
                     )
-                    .when(reviewable, |d| {
+                    .when(review.is_some_and(|(here, _)| here), |d| {
                         d.child(
-                            button(
-                                "review-queue",
-                                if self.overview.review_rest.is_empty() {
-                                    t!("逐个验收 →")
-                                } else {
-                                    t!("接着验收 →")
-                                },
-                            )
-                            .h(px(T::SEGMENT_HEIGHT))
-                            .px(px(T::S8))
-                            .text_color(T::color(T::link()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.start_review(now(), cx);
-                            })),
+                            button("review-queue", self.review_label())
+                                .h(px(T::SEGMENT_HEIGHT))
+                                .px(px(T::S8))
+                                .text_color(T::color(T::link()))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.start_review(now(), cx);
+                                })),
                         )
                     })
                     .when(column == Column::Stale && count > 0, |d| {
@@ -175,6 +168,9 @@ impl Workbench {
                         )
                     }),
             )
+            .when_some(review, |d, (_, cards)| {
+                d.children(self.remote_reviews(cards, cx))
+            })
             .children(slot)
             .when(column == Column::Todo, |d| {
                 d.children(self.board_quick_view(cx))
@@ -203,12 +199,7 @@ impl Workbench {
             .flat_map(|(column_index, column)| {
                 columns.get(&column).into_iter().flat_map(move |list| {
                     list.ids.iter().enumerate().filter_map(move |(index, id)| {
-                        (!id.starts_with("todo:") && !remote::is_remote(id)).then_some((
-                            column_index,
-                            &list.state,
-                            index,
-                            id,
-                        ))
+                        (!id.starts_with("todo:")).then_some((column_index, &list.state, index, id))
                     })
                 })
             })
@@ -338,6 +329,19 @@ impl Workbench {
         })
         .size_full()
         .pb(px(T::S20 * 2.))
+    }
+}
+
+#[cfg(feature = "visual-test")]
+impl Workbench {
+    pub fn visual_step_board(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        self.step_board_keyboard(false, window, cx);
+        cx.notify();
+        self.overview.keyboard_card.clone()
     }
 }
 

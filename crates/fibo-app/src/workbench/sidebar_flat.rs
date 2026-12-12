@@ -385,12 +385,7 @@ impl Workbench {
             .items_center()
             .gap(px(T::S8))
             .child(title)
-            .children(
-                there
-                    .is_none()
-                    .then(|| from.sidebar_session_branch(session, session_space, cx))
-                    .flatten(),
-            )
+            .children(from.sidebar_session_branch(session, session_space, cx))
             .children(there.and_then(|r| self.there_mark(r)))
             .children(space)
             .child(

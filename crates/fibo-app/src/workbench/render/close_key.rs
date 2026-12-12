@@ -13,6 +13,7 @@ pub(in crate::workbench) enum CloseTarget {
     Nothing,
     Menu,
     Peek,
+    Hosted,
     Form,
     ReviewChanges,
     Overview,
@@ -29,6 +30,7 @@ pub(in crate::workbench) struct Over {
     pub confirm: bool,
     pub menu: bool,
     pub peek: bool,
+    pub hosted: bool,
     pub form: bool,
     pub review_changes: bool,
     pub overview: bool,
@@ -45,6 +47,7 @@ pub(in crate::workbench) fn close_target(over: &Over) -> CloseTarget {
         (over.confirm, CloseTarget::Nothing),
         (over.menu, CloseTarget::Menu),
         (over.peek, CloseTarget::Peek),
+        (over.hosted, CloseTarget::Hosted),
         (over.form, CloseTarget::Form),
         (over.review_changes, CloseTarget::ReviewChanges),
         (over.overview, CloseTarget::Overview),
@@ -64,6 +67,7 @@ impl Workbench {
             confirm: self.layout.confirm_close.is_some(),
             menu: self.menu_open(),
             peek: self.peek.is_some(),
+            hosted: self.hosts.showing.is_some(),
             form: self.tasks.form.is_some(),
             review_changes: self.review_changes_view().is_some(),
             overview: self.overview_active(),
@@ -79,6 +83,11 @@ impl Workbench {
             CloseTarget::Nothing => {}
             CloseTarget::Menu => self.dismiss_top_layer(cx),
             CloseTarget::Peek => self.dismiss_peek(cx),
+            CloseTarget::Hosted => {
+                if let Some(view) = self.hosted_view() {
+                    view.update(cx, |shown, cx| shown.close_key(cx));
+                }
+            }
             CloseTarget::Form => {
                 self.close_form(cx);
                 self.nav.pending_focus = true;
@@ -133,12 +142,21 @@ mod tests {
             confirm: true,
             menu: true,
             peek: true,
+            hosted: true,
             form: true,
             review_changes: true,
             overview: true,
             task_detail: true,
         };
         assert_eq!(close_target(&all), CloseTarget::Settings);
+        let mut hosted = Over {
+            overview: true,
+            hosted: true,
+            ..Over::default()
+        };
+        assert_eq!(close_target(&hosted), CloseTarget::Hosted);
+        hosted.peek = true;
+        assert_eq!(close_target(&hosted), CloseTarget::Peek);
         let palette_over_board = Over {
             search: true,
             overview: true,

@@ -25,6 +25,7 @@ mod turn_bar;
 
 /// The visible panes and what is open over them: menus, drags and pending closes.
 pub(super) struct LayoutState {
+    pub(super) branches: std::rc::Rc<std::cell::RefCell<turn_bar::Branches>>,
     pub(super) panes: HashMap<String, Entity<Pane>>,
     pub(super) reading: HashMap<String, crate::terminal::pane::ReadingBookmark>,
     /// The pane a jump last landed on, ringing while it fades (`landing`).

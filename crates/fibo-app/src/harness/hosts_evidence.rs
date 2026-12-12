@@ -50,7 +50,10 @@ pub(super) fn start(
         for _ in 0..120 * slow {
             wait(250).await;
             reached = handle.update(cx, |v, _, _| v.visual_reached(&host)).unwrap();
-            if reached {
+            // Reaching the view and receiving its first online snapshot are separate events.
+            if reached && handle.update(cx, |v, _, _| {
+                v.visual_machine_rows(&host).is_some_and(|(online, _)| online)
+            }).unwrap() {
                 break;
             }
         }
@@ -196,23 +199,42 @@ pub(super) fn start(
             assert!(pane.read_with(cx, |p, _| p.visual_vt_ready() && !p.is_read_only()),
                 "new work on an SSH host must be writable in the window that launched it");
             let socket = far.read_with(cx, |w, _| w.visual_socket()).canonicalize().unwrap();
-            let local_window = |takeover| {
+            let local_window = async |takeover| {
                 let (tx, _) = futures::channel::mpsc::unbounded();
-                crate::connection::Connection::new(&socket, &terminal, takeover, tx)
+                let local = crate::connection::Connection::new(&socket, &terminal, takeover, tx);
+                // A connecting window is not a read-only one. Wait for its actual screen
+                // and input grant, including the initial takeover before remaking the pane.
+                for _ in 0..80 {
+                    if local.state.lock().is_ok_and(|s| s.vt.is_some() && s.writable) {
+                        return local;
+                    }
+                    wait(50).await;
+                }
+                let state = local.state.lock().unwrap();
+                panic!("local writer unavailable: takeover={takeover}, screen={}, error={:?}",
+                    state.vt.is_some(), state.error);
             };
+            let original_pane = pane.downgrade();
             drop(pane);
-            let local = local_window(true);
-            wait(350).await;
+            let local = local_window(true).await;
             far.update(cx, |w, a| w.visual_remake_shown_pane(a));
             let pane = far.read_with(cx, |w, _| w.visual_shown_pane());
-            wait(500).await;
+            // The previous frame can still hold the launching connection. Retire
+            // it before closing the writer, or it can legitimately inherit input.
+            for _ in 0..80 {
+                cx.update_window(handle.into(), |_, w, a| { w.refresh(); w.draw(a).clear(a); }).unwrap();
+                wait(50).await;
+                if original_pane.upgrade().is_none() && pane.read_with(cx, |p, _| p.visual_vt_ready()) {
+                    break;
+                }
+            }
+            assert!(original_pane.upgrade().is_none(), "the old writable pane is still held");
+            assert!(pane.read_with(cx, |p, _| p.visual_vt_ready()), "the new pane never connected");
             assert!(pane.read_with(cx, |p, _| p.is_read_only()), "reopening the SSH pane took input");
             drop(local);
             wait(350).await;
             assert!(pane.read_with(cx, |p, _| p.is_read_only()), "a passive SSH pane inherited input");
-            let local = local_window(false);
-            wait(350).await;
-            assert!(local.state.lock().unwrap().writable, "the host's local window returned read-only");
+            let _local = local_window(false).await;
             let before = handle.update(cx, |v, _, _| v.visual_wants()).unwrap();
             let (mut original, revision) = far.read_with(cx, |w, _| w.visual_recognition());
             original.workspace_revision = revision;
@@ -350,6 +372,69 @@ pub(super) fn start(
         );
         shoot("hosts-6-board.png", cx);
         if fake {
+            handle.update(cx, |v, window, cx| assert!(v.visual_shortcut("overview", window, cx))).unwrap();
+            wait(300).await;
+            let back = handle.update(cx, |v, _, cx| v.visual_shown_space(cx)).unwrap();
+            assert_eq!(back, Some((host.clone(), picked.clone())), "board lost its originating host");
+            handle.update(cx, |v, _, cx| v.visual_show_board(cx)).unwrap();
+            // A history drawer can leave the embedded workbench on its own board.
+            // A new space must start at the agent picker, not filter that old board.
+            for peek in [false, true] {
+                let created = handle
+                    .update(cx, |v, window, cx| {
+                        crate::ui::peek::choose(peek, cx).unwrap();
+                        v.visual_scope_machine(Some(0), cx);
+                        far.update(cx, |w, cx| w.visual_show_board(cx));
+                        v.visual_begin_add_machine_space(0, window, cx);
+                        v.visual_submit_machine_space(window, cx);
+                        v.visual_machine_space_chosen().unwrap()
+                    })
+                    .unwrap();
+                for _ in 0..40 {
+                    wait(100).await;
+                    if far.read_with(cx, |w, _| w.visual_spaces().contains(&created)) {
+                        break;
+                    }
+                }
+                shoot(if peek { "far-new-space-peek.png" } else { "far-new-space.png" }, cx);
+                let shown = handle.update(cx, |v, _, cx| v.visual_shown_space(cx)).unwrap();
+                assert_eq!(shown, Some((host.clone(), created.clone())));
+                far.read_with(cx, |w, _| {
+                    assert!(w.visual_spaces().contains(&created));
+                    assert!(!w.visual_board_and_wants().0, "new space stayed on far's board");
+                    assert_eq!(w.visual_attach_state().2, 0);
+                });
+                assert_eq!(handle.update(cx, |v, _, _| v.visual_tab_ids()).unwrap(), home_tabs);
+                if !peek {
+                    // The sidebar itself belongs to the window. Its commands target the
+                    // workbench beside it, including when the sidebar still has focus.
+                    handle.update(cx, |v, window, cx| {
+                        v.visual_sidebar_search(window, cx);
+                        assert!(!v.visual_search_open());
+                        assert!(far.read(cx).visual_search_open());
+                        assert!(v.visual_shortcut("search", window, cx));
+                        assert!(!far.read(cx).visual_search_open());
+                        assert!(v.visual_shortcut("search", window, cx));
+                        far.update(cx, |w, cx| w.visual_palette_new_session(window, cx));
+                    }).unwrap();
+                    let mut new_tab = None;
+                    for _ in 0..40 {
+                        wait(100).await;
+                        new_tab = far.read_with(cx, |w, _| w.visual_tab_ids().into_iter()
+                            .find(|id| w.visual_tab_space(id).as_ref() == Some(&created)));
+                        if new_tab.is_some() { break; }
+                    }
+                    let tab = new_tab.expect("sidebar command did not reach the new space on far");
+                    assert_eq!(handle.update(cx, |v, _, _| v.visual_tab_ids()).unwrap(), home_tabs);
+                    far.update(cx, |w, cx| w.visual_close_tab_id(&tab, cx));
+                }
+                handle.update(cx, |v, _, cx| {
+                    crate::ui::peek::choose(false, cx).unwrap();
+                    v.visual_scope_machine(None, cx);
+                    v.visual_show_board(cx);
+                }).unwrap();
+            }
+            eprintln!("hosts new space PASS: empty tab in the new space on {host}, peek on and off");
             handle.update(cx, |_, _, cx| far.update(cx, |w, cx| w.visual_failed_host_request(cx))).unwrap();
             let mut error = String::new();
             for _ in 0..40 {
@@ -438,7 +523,38 @@ pub(super) fn start(
             handle
                 .update(cx, |v, window, cx| v.visual_show_host(&host, Some(&picked), window, cx))
                 .unwrap();
-            wait(800).await;
+            // The same switch as on this computer creates a Git checkout on the
+            // owner. An ordinary shell in the original folder would be unsafe.
+            for _ in 0..40 {
+                if far.update(cx, |w, a| w.visual_worktree_offered(a)) { break; }
+                wait(100).await;
+            }
+            assert!(far.update(cx, |w, a| w.visual_worktree_offered(a)), "far's Git switch is missing");
+            far.update(cx, |w, a| {
+                w.visual_worktree_toggle(a);
+                w.visual_start_from_empty_tab(a);
+                w.visual_worktree_toggle(a);
+            });
+            let mut started = (None, None);
+            for _ in 0..80 {
+                wait(100).await;
+                started = far.read_with(cx, |w, _| w.visual_started_in());
+                if started.0.is_some() { break; }
+            }
+            let cwd = std::path::Path::new(started.0.as_deref().unwrap_or_default());
+            assert!(cwd.is_dir() && cwd.starts_with(farhome.canonicalize().unwrap().join("code-worktrees")),
+                "remote worktree launch went to {started:?}");
+            assert!(fibo_core::git_head::read_branch(cwd).is_some_and(|b| b.starts_with("fibo/")));
+            assert_eq!(handle.update(cx, |v, _, _| v.visual_tab_ids()).unwrap(), home_tabs);
+            shoot("far-worktree.png", cx);
+            let tab = far.read_with(cx, |w, _| w.visual_tab_ids().pop()).expect("worktree tab");
+            far.update(cx, |w, a| w.visual_close_tab_id(&tab, a));
+            for _ in 0..40 {
+                wait(100).await;
+                if far.read_with(cx, |w, _| w.visual_tab_ids().is_empty()) { break; }
+            }
+            assert!(far.read_with(cx, |w, _| w.visual_tab_ids().is_empty()));
+            eprintln!("hosts Git PASS: separate checkout and branch on {host}, home unchanged");
             typed("~/co", cx);
             let code = farhome.join("code").to_string_lossy().into_owned();
             let mut seen = None;
@@ -450,6 +566,19 @@ pub(super) fn start(
                 }
             }
             assert!(seen.as_ref().is_some_and(|s| s.0.contains(&code)), "far listed {seen:?}");
+            // Enter before the next listing has even started. The previous parent
+            // also contains "api", and a substring sorts before the exact name.
+            typed("~/code/api", cx);
+            far.update(cx, |w, cx| w.visual_choose_remote_folder(false, cx));
+            let exact = farhome.join("code/api").to_string_lossy().into_owned();
+            for _ in 0..40 {
+                wait(100).await;
+                if far.read_with(cx, |w, _| w.visual_space_folder(&picked)).as_ref() == Some(&exact) {
+                    break;
+                }
+            }
+            assert_eq!(far.read_with(cx, |w, _| w.visual_space_folder(&picked)), Some(exact),
+                "Enter did not wait for the exact folder in the typed parent");
             typed("~/code/new-proj", cx);
             wait(800).await;
             let seen = offered(cx);

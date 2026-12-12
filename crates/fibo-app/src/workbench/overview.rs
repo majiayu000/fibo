@@ -100,6 +100,7 @@ impl Workbench {
     }
     /// Swaps the panes for the overview in the same window: top bar, sidebar and tabs stay.
     pub(super) fn show_overview(&mut self, cx: &mut Context<Self>) {
+        self.hosts.behind_board = self.hosts.showing.clone();
         self.leave_host(cx);
         self.overview.closed_only = false;
         self.overview.welcome = false;
@@ -155,7 +156,12 @@ impl Workbench {
     }
     /// Back to the tab that was in view, its focused pane taking the keyboard again.
     pub(super) fn leave_overview(&mut self, cx: &mut Context<Self>) {
+        let from = self.hosts.behind_board.take();
         self.go(Navigate::Leave, cx);
+        if let Some(host) = from {
+            self.draw_host(host, cx);
+            self.restore_shown_focus(cx);
+        }
     }
     pub(super) fn overview_view(
         &self,

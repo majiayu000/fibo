@@ -34,12 +34,15 @@ impl Workbench {
             self.shortcut(action, window, cx);
             return;
         }
-        let pane = self
-            .nav
-            .focused
-            .as_ref()
-            .and_then(|id| self.layout.panes.get(id));
-        if let Some(pane) = pane.cloned() {
+        let pane = self.on_shown(cx, |shown, _| {
+            shown
+                .nav
+                .focused
+                .as_ref()
+                .and_then(|id| shown.layout.panes.get(id))
+                .cloned()
+        });
+        if let Some(pane) = pane {
             pane.update(cx, |pane, cx| pane.run_key(action, window, cx));
         }
     }

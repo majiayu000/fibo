@@ -337,6 +337,10 @@ pub enum Request {
     PrStatus {
         session: String,
     },
+    /// Branches for the visible folders on this host, in the order requested.
+    GitBranches {
+        dirs: Vec<String>,
+    },
     /// The net Git worktree changes in the given terminal's current folder:
     /// [`Reply::GitChanges`].
     GitChanges {
@@ -381,6 +385,9 @@ pub enum Request {
     /// window choosing a space's folder: `Dirs`. Hosts before it refuse it.
     ListDirs {
         path: String,
+        /// Part of the child name, applied before the host limits its reply.
+        #[serde(default)]
+        query: String,
     },
     /// One new folder there, in an existing one: `Text`, its full path. Hosts before it
     /// refuse it.

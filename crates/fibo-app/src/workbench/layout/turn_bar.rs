@@ -1,17 +1,33 @@
 //! The pane header's details: its state, clock, place and branch, and the turn bar.
 use super::*;
-use fibo_core::git_head::read_branch;
 
 /// A running turn's clock is redrawn once a second while one is on screen, and not at all
 /// otherwise; one pending redraw serves every pane.
 static TURN_TICK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const TURN_TICK_EVERY: Duration = Duration::from_secs(1);
-/// Each directory's branch with when it was read.
-type Branches = HashMap<String, (std::time::Instant, Option<String>)>;
-/// Branches by directory, read off the render path and reread at most this often.
-static BRANCHES: std::sync::LazyLock<std::sync::Mutex<Branches>> =
-    std::sync::LazyLock::new(Default::default);
+/// Belongs to the workbench being read, including when its rows are drawn by
+/// the outer window. The same path on two hosts can name different checkouts.
+#[derive(Default)]
+pub(in crate::workbench) struct Branches {
+    known: HashMap<String, (std::time::Instant, Option<String>)>,
+    pending: Vec<String>,
+}
 const BRANCH_TTL: Duration = Duration::from_secs(10);
+
+fn read_branches(socket: Option<&Path>, dirs: &[String]) -> Vec<Option<String>> {
+    let Some(socket) = socket else {
+        return fibo_core::git_head::read_branches(dirs);
+    };
+    match rpc(
+        socket,
+        &Request::GitBranches {
+            dirs: dirs.to_vec(),
+        },
+    ) {
+        Ok(Reply::GitBranches(read)) => read,
+        _ => Vec::new(),
+    }
+}
 
 fn session_branch_label(
     session_dir: &str,
@@ -90,28 +106,44 @@ impl Workbench {
     /// The cached branch for `dir`; a missing or old entry is read in the background and
     /// redraws the window only if it changed.
     pub(in crate::workbench) fn git_branch(&self, dir: &str, cx: &Context<Self>) -> Option<String> {
-        // An attached host can have the same absolute paths as this computer.
-        // Neither a local HEAD nor the local branch cache describes its checkout.
-        if self.host.attached() || dir.is_empty() {
+        if dir.is_empty() {
             return None;
         }
-        let mut map = BRANCHES.lock().ok()?;
-        let old = match map.get(dir) {
+        let mut cache = self.layout.branches.borrow_mut();
+        let old = match cache.known.get(dir) {
             Some((at, branch)) if at.elapsed() < BRANCH_TTL => return branch.clone(),
             Some((_, branch)) => branch.clone(),
             None => None,
         };
         // Marked as read now, so the redraws before the read lands do not read again.
-        map.insert(dir.to_owned(), (std::time::Instant::now(), old.clone()));
-        drop(map);
-        let dir = dir.to_owned();
+        cache
+            .known
+            .insert(dir.to_owned(), (std::time::Instant::now(), old.clone()));
+        cache.pending.push(dir.to_owned());
+        if cache.pending.len() > 1 {
+            return old;
+        }
+        // The spawned task starts after rendering, so one round trip covers all rows.
+        let branches = self.layout.branches.clone();
+        let socket = self.host.attached().then(|| self.store.socket().to_owned());
         cx.spawn(async move |this, cx| {
-            let at = PathBuf::from(&dir);
-            let branch = cx.background_spawn(async move { read_branch(&at) }).await;
-            let changed = BRANCHES.lock().is_ok_and(|mut map| {
-                let before = map.insert(dir, (std::time::Instant::now(), branch.clone()));
-                before.and_then(|(_, b)| b) != branch
-            });
+            let dirs = std::mem::take(&mut branches.borrow_mut().pending);
+            let (dirs, mut read) = cx
+                .background_spawn(async move {
+                    let read = read_branches(socket.as_deref(), &dirs);
+                    (dirs, read.into_iter())
+                })
+                .await;
+            let mut cache = branches.borrow_mut();
+            let mut changed = false;
+            for dir in dirs {
+                let branch = read.next().flatten();
+                let before = cache
+                    .known
+                    .insert(dir, (std::time::Instant::now(), branch.clone()));
+                changed |= before.and_then(|(_, b)| b) != branch;
+            }
+            drop(cache);
             if changed {
                 let _ = this.update(cx, |_, cx| cx.notify());
             }
@@ -125,9 +157,6 @@ impl Workbench {
         space: Option<&str>,
         cx: &Context<Self>,
     ) -> Option<gpui::Div> {
-        if self.host.attached() {
-            return None;
-        }
         let base = space
             .and_then(|id| self.workspace.spaces.iter().find(|s| s.id == id))
             .map(|s| s.cwd.as_str());
@@ -413,6 +442,20 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::session_branch_label;
+
+    #[test]
+    fn an_unreachable_host_never_shows_a_local_branch_at_the_same_path() {
+        let dir = std::env::temp_dir().join(format!("branch-source-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/here\n").unwrap();
+        let paths = [dir.to_string_lossy().to_string(), String::new()];
+        assert_eq!(
+            super::read_branches(None, &paths),
+            [Some("here".into()), None]
+        );
+        assert!(super::read_branches(Some(&dir.join("missing.sock")), &paths).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn sidebar_shows_a_session_branch_unless_the_space_already_shows_it() {
