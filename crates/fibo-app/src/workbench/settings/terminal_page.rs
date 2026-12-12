@@ -19,13 +19,17 @@ impl SettingsView {
     ) -> gpui::Div {
         let mut choices = segments();
         for (i, &(value, name)) in options.iter().enumerate() {
-            choices = choices.child(segment(format!("{id}-{i}"), name, on(value)).on_click(
-                cx.listener(move |this, _, _, cx| {
-                    let mut text = terminal_text::current();
-                    pick(&mut text, value);
-                    this.set_text(text, cx);
-                }),
-            ));
+            choices = choices.child(
+                segment(format!("{id}-{i}"), name, on(value))
+                    .when(options.len() == 2, |button| {
+                        self.keyboard_button(button, cx)
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let mut text = terminal_text::current();
+                        pick(&mut text, value);
+                        this.set_text(text, cx);
+                    })),
+            );
         }
         choices
     }

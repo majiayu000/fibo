@@ -476,6 +476,41 @@ void kl_set_dock_icon(const unsigned char *png, size_t length) {
 }
 
 #ifdef MOORING_VISUAL_TEST
+// Read the actual AppKit objects for this fixture's own window. Do not request
+// permission to inspect other processes or collect any text input values.
+static void visual_accessibility_nodes(id node, NSMutableArray *rows) {
+    if ([node respondsToSelector:@selector(accessibilityRole)]) {
+        NSString *role = [node accessibilityRole];
+        NSString *label = [node respondsToSelector:@selector(accessibilityLabel)] ? [node accessibilityLabel] : nil;
+        NSString *title = [node respondsToSelector:@selector(accessibilityTitle)] ? [node accessibilityTitle] : nil;
+        if (role && (label.length || title.length)) {
+            NSRect frame = [node accessibilityFrame];
+            [rows addObject:@{@"role": role, @"label": label ?: @"", @"title": title ?: @"",
+                @"frame": @[@(frame.origin.x), @(frame.origin.y), @(frame.size.width), @(frame.size.height)]}];
+        }
+    }
+    if ([node respondsToSelector:@selector(accessibilityChildren)]) {
+        for (id child in [node accessibilityChildren]) visual_accessibility_nodes(child, rows);
+    }
+}
+bool kl_visual_accessibility(const char *path) {
+    // An offscreen capture may not have a key or main window.
+    NSView *view = nil;
+    for (NSWindow *window in NSApp.windows) {
+        NSView *candidate = window.contentView;
+        if (candidate && (!view || NSWidth(candidate.bounds) > NSWidth(view.bounds))) {
+            view = candidate;
+        }
+    }
+    if (!view) return false;
+    NSMutableArray *rows = [NSMutableArray array];
+    visual_accessibility_nodes(view, rows);
+    fprintf(stderr, "AppKit %s %s: %lu nodes\n", path ? "snapshot" : "activation", view.className.UTF8String, (unsigned long)rows.count);
+    if (!path) return true;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:rows options:NSJSONWritingPrettyPrinted error:nil];
+    return rows.count && [data writeToFile:[NSString stringWithUTF8String:path] atomically:YES];
+}
+
 // Called only by the visual-test feature: draw the actual AppKit panel, not an HTML copy.
 bool kl_desktop_snapshot(const char *path) {
     [desktop rebuild];

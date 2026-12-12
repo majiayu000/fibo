@@ -1,4 +1,6 @@
 use super::*;
+mod accessibility;
+mod keyboard_walk;
 
 pub(super) fn start(
     handle: Option<WindowHandle<workbench::Workbench>>,
@@ -38,12 +40,33 @@ pub(super) fn start(
                         window.bounds_changed(cx);
                         let setup = if page.starts_with("SearchHistory") {
                             "Search"
+                        } else if page.starts_with("Settings-Keyboard-") {
+                            view.visual_settings_close(cx);
+                            "Settings-General"
+                        } else if matches!(page, "AXSidebar" | "KeyboardWalk" | "FooterWalk") {
+                            "Main"
+                        } else if page == "AXHistory" {
+                            "OverviewList"
                         } else {
                             page
                         };
                         view.visual_page(setup, window, cx);
                     })
                     .unwrap();
+                if let Some(scene) = page.strip_prefix("Settings-Keyboard-") {
+                    accessibility::settings(handle, scene, cx);
+                }
+                if page == "KeyboardWalk" {
+                    keyboard_walk::run(handle, &directory, cx).await;
+                }
+                if page == "FooterWalk" {
+                    keyboard_walk::footer(handle, &directory, cx);
+                }
+                #[cfg(target_os = "macos")]
+                if matches!(page, "AXSidebar" | "AXHistory") {
+                    // The first AppKit query activates AccessKit. Let the next frame publish.
+                    accessibility::snapshot(None);
+                }
                 if name == "HereTyped" {
                     use gpui::InputEvent;
                     // A plain keystroke into the terminal folds the card over it.
@@ -254,6 +277,10 @@ pub(super) fn start(
                     window.refresh();
                     window.draw(app).clear(app);
                     let path = directory.join(format!("{}-native.png", name.to_lowercase()));
+                    #[cfg(target_os = "macos")]
+                    if matches!(page, "AXSidebar" | "AXHistory") {
+                        accessibility::snapshot(Some(path.with_extension("json")));
+                    }
                     if name == "Menubar" {
                         desktop::snapshot(&path);
                     } else {

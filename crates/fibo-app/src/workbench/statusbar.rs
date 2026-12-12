@@ -38,7 +38,11 @@ impl Workbench {
         // the board's heading and the sidebar's foot say too (#520). What needs you is the
         // title row's 要你处理 alone; a click here still lists what works or waits.
         let unfinished = self.facts().unfinished;
+        let home = self.home_button(cx);
         let host = item("status-host", open == Some(StatusPop::Sessions))
+            .when(home.is_none(), |button| {
+                button.track_focus(&self.regions.status.first)
+            })
             .aria_label(t!(
                 "{name}，{unfinished} 个没收尾",
                 name = self.host.name(),
@@ -91,6 +95,7 @@ impl Workbench {
             ]));
         div()
             .id("statusbar")
+            .map(|bar| self.regions.status.bar(bar))
             .h(px(T::STATUSBAR))
             .flex_shrink_0()
             .flex()
@@ -103,7 +108,11 @@ impl Workbench {
             .text_size(px(T::CHIP_SIZE))
             .font_features(T::tabular())
             .whitespace_nowrap()
-            .children(self.home_button(cx))
+            .children(home.map(|button| {
+                button
+                    .track_focus(&self.regions.status.first)
+                    .focus_visible(super::render::session_keys::focus_ring)
+            }))
             .child(host)
             .child(div().flex_1())
             .children(self.update_item(cx))
@@ -671,6 +680,8 @@ impl Fit {
 pub(super) fn item(id: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .tab_index(0)
+        .focus_visible(super::render::session_keys::focus_ring)
         .role(gpui::accesskit::Role::Button)
         .h(px(T::STATUSBAR - T::S6))
         .px(px(T::S8))

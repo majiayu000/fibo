@@ -151,13 +151,14 @@ impl SettingsView {
     ) -> gpui::Div {
         let tab = self.market.tab;
         let choose = |id: &'static str, text: String, which: Tab, cx: &Context<Self>| {
-            segment(id, text, tab == which).on_click(cx.listener(move |this, _, _, cx| {
-                this.market.tab = which;
-                this.market.open = None;
-                this.sync_player(cx);
-                this.market.scroll.set_offset(gpui::Point::default());
-                cx.notify();
-            }))
+            self.keyboard_button(segment(id, text, tab == which), cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.market.tab = which;
+                    this.market.open = None;
+                    this.sync_player(cx);
+                    this.market.scroll.set_offset(gpui::Point::default());
+                    cx.notify();
+                }))
         };
         div()
             .pt(px(T::S8))
@@ -206,7 +207,8 @@ impl SettingsView {
         } else {
             secondary(id, text)
         };
-        chip.h(px(CHIP_HEIGHT))
+        self.keyboard_button(chip, cx)
+            .h(px(CHIP_HEIGHT))
             .rounded_full()
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.market.category = which;
@@ -321,6 +323,7 @@ impl SettingsView {
         let (control, button) = self.next_step(item, false, cx);
         let card = div()
             .id(gpui::SharedString::from(format!("plugin-card-{id}")))
+            .map(|view| self.keyboard_button(view, cx))
             .role(gpui::accesskit::Role::Button)
             .aria_label(gpui::SharedString::from(item.name.clone()))
             .min_w_0()
@@ -351,7 +354,10 @@ impl SettingsView {
                     this.sync_player(cx);
                 }
             }))
-            .on_click(cx.listener(move |this, _, _, cx| this.open_item(id.clone(), cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_item(id.clone(), cx);
+                this.focus_control("plugin-back", window, cx);
+            }))
             .when_some(item.complete, |d, complete| {
                 d.child(
                     div()

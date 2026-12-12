@@ -298,8 +298,12 @@ impl SettingsView {
         } else {
             (t!("自己画一个"), t!("一帧一帧改眼睛和嘴，存成插件"))
         };
-        let draw = secondary("complete-draw", text)
-            .on_click(cx.listener(|this, _, _, cx| this.face_open(None, cx)));
+        let draw = self
+            .keyboard_button(secondary("complete-draw", text), cx)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.face_open(None, cx);
+                this.focus_control("face-scramble", window, cx);
+            }));
         self.row(true, text, note, draw).into_any_element()
     }
     /// 改一改 on a face animation's row: one's own is changed in place, a shipped one copied.
@@ -324,11 +328,11 @@ impl SettingsView {
             complete.drawn_sheet(),
         );
         Some(
-            secondary(format!("complete-edit-{id}"), t!("改一改")).on_click(cx.listener(
-                move |this, _, _, cx| {
+            self.keyboard_button(secondary(format!("complete-edit-{id}"), t!("改一改")), cx)
+                .on_click(cx.listener(move |this, _, window, cx| {
                     this.face_open(Some(start.clone()), cx);
-                },
-            )),
+                    this.focus_control("face-scramble", window, cx);
+                })),
         )
     }
 
@@ -565,11 +569,20 @@ impl SettingsView {
                     .on_click(cx.listener(|this, _, _, cx| this.face_save(cx))),
             )
             .child(
-                edit("cancel", t!("取消")).on_click(cx.listener(|this, _, _, cx| {
-                    this.market.face = None;
-                    *draft() = None;
-                    cx.notify();
-                })),
+                self.keyboard_button(edit("cancel", t!("取消")), cx)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.market.face = None;
+                        *draft() = None;
+                        this.focus_control(
+                            if this.market.open.is_some() {
+                                "plugin-back"
+                            } else {
+                                "plugin-tab-discover"
+                            },
+                            window,
+                            cx,
+                        );
+                    })),
             );
 
         div()

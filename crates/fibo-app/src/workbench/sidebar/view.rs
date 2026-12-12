@@ -550,6 +550,8 @@ impl Workbench {
             )
             .child(
                 icon("sidebar-settings", "icons/gear.svg", t!("设置"))
+                    .track_focus(&self.regions.settings)
+                    .focus_visible(super::super::render::session_keys::focus_ring)
                     .on_click(cx.listener(|this, _, window, cx| this.show_settings(window, cx))),
             )
     }

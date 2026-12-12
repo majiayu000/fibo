@@ -16,6 +16,8 @@ use std::path::PathBuf;
 mod about;
 mod general;
 mod hooks;
+#[cfg(feature = "visual-test")]
+mod keyboard_evidence;
 mod keys;
 mod look;
 mod notifications;
@@ -360,8 +362,11 @@ pub(super) enum SettingsAction {
 pub(super) struct SettingsView {
     pub(super) focus: gpui::FocusHandle,
     close_focus: gpui::FocusHandle,
-    switch_focus: std::cell::RefCell<std::collections::HashMap<gpui::ElementId, gpui::FocusHandle>>,
-    reveal_switch: std::rc::Rc<std::cell::RefCell<Option<gpui::FocusHandle>>>,
+    control_focus:
+        std::cell::RefCell<std::collections::HashMap<gpui::ElementId, gpui::FocusHandle>>,
+    reveal_control: std::cell::RefCell<Option<gpui::FocusHandle>>,
+    #[cfg(feature = "visual-test")]
+    keyboard_switches: Option<std::cell::RefCell<std::collections::BTreeMap<String, bool>>>,
     pub(super) page: Page,
     pub(super) values: Settings,
     pub(super) busy: bool,
@@ -455,8 +460,10 @@ impl SettingsView {
         Self {
             focus: cx.focus_handle(),
             close_focus: cx.focus_handle().tab_index(1).tab_stop(true),
-            switch_focus: Default::default(),
-            reveal_switch: Default::default(),
+            control_focus: Default::default(),
+            reveal_control: Default::default(),
+            #[cfg(feature = "visual-test")]
+            keyboard_switches: None,
             page: Page::General,
             values,
             busy,
@@ -498,7 +505,7 @@ impl SettingsView {
             .id(page.label())
             .role(gpui::accesskit::Role::Tab)
             .aria_label(page.label())
-            .tab_index(0)
+            .track_focus(&self.control_handle(page.label().into(), cx))
             .focus_visible(focus_ring)
             .h(px(T::ROW + T::S2))
             .px(px(T::S8))

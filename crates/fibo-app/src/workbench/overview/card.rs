@@ -127,13 +127,13 @@ impl Workbench {
         };
         let primary_continue =
             closed_only || matches!(group, Status::Waiting | Status::Error | Status::Paused);
+        let title = self.session_title(&session);
         div()
             .id(gpui::SharedString::from(format!("card-{}", session.id)))
             .role(gpui::accesskit::Role::Button)
-            .aria_label(gpui::SharedString::from(t!(
-                "会话：{title}",
-                title = self.session_title(&session)
-            )))
+            .aria_label(super::super::render::session_keys::session_name(
+                &title, group,
+            ))
             .relative()
             .w(px(width))
             .min_w(px(T::CARD_MIN))
@@ -164,7 +164,7 @@ impl Workbench {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(T::color(T::primary()))
                             .truncate()
-                            .child(self.session_title(&session)),
+                            .child(title),
                     )
                     .child(
                         button(

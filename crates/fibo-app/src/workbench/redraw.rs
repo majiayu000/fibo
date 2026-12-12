@@ -223,7 +223,7 @@ impl Render for SidebarView {
                 w.sidebar_view(&name, cx).map(|sidebar| {
                     sidebar
                         .id("sidebar-focus")
-                        .track_focus(&w.sidebar_focus)
+                        .track_focus(&w.regions.sidebar)
                         .tab_group()
                         .focus_visible(super::render::session_keys::focus_ring)
                         .into_any_element()
