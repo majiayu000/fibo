@@ -26,7 +26,7 @@ pub(super) fn start(
         };
         let columns = |cx: &mut gpui::AsyncApp| {
             handle
-                .update(cx, |v, _, _| v.visual_remote_columns())
+                .update(cx, |v, _, a| v.visual_remote_columns(a))
                 .unwrap()
         };
         let mut seen = vec![];
@@ -46,6 +46,32 @@ pub(super) fn start(
             .unwrap();
         wait(800).await;
         shoot("remote-board.png", cx);
+        let selected = handle.update(cx, |v, window, cx| v.visual_step_board(window, cx)).unwrap();
+        assert_eq!(selected.as_deref(), Some("remote:0:far"), "keyboard skipped far");
+        let since = fibo_core::content::now();
+        handle.update(cx, |v, _, a| v.visual_board_changes(Some(since - 3600), a)).unwrap();
+        assert!(columns(cx).iter().any(|(t, _)| t == "far"), "a changed remote turn was hidden");
+        shoot("remote-board-changed.png", cx);
+        handle.update(cx, |v, _, a| v.visual_board_changes(Some(since + 1), a)).unwrap();
+        assert!(columns(cx).is_empty(), "an unchanged remote turn was counted");
+        assert!(!handle.update(cx, |v, w, a| v.visual_remote_review(w, a)).unwrap());
+        handle.update(cx, |v, _, a| v.visual_board_changes(None, a)).unwrap();
+        let far = handle
+            .update(cx, |v, _, _| v.visual_machine_workbench(0))
+            .unwrap()
+            .expect("the other machine was never reached");
+        assert!(handle.update(cx, |v, w, a| v.visual_remote_review(w, a)).unwrap(),
+            "the visible review did not open on its own machine");
+        assert!(far.read_with(cx, |w, _| w.visual_review_log())
+            .is_some_and(|log| log.ends_with("far-codex.jsonl")));
+        shoot("remote-review.png", cx);
+        handle.update(cx, |_, window, cx| {
+            far.update(cx, |w, a| w.visual_review("back", window, a));
+        }).unwrap();
+        wait(300).await;
+        assert!(handle.update(cx, |v, _, _| v.visual_board_and_wants().0 && v.visual_hosts().0.is_none()).unwrap(),
+            "leaving the queue did not restore the global board");
+        assert!(!far.read_with(cx, |w, _| w.visual_board_and_wants().0), "far was left on its own board");
 
         handle
             .update(cx, |v, _, cx| v.visual_settle_remote(0, "far", true, cx))
@@ -60,10 +86,6 @@ pub(super) fn start(
         shoot("remote-board-done.png", cx);
 
         // 「＋」: a shell in a new tab there, that machine drawn here.
-        let far = handle
-            .update(cx, |v, _, _| v.visual_machine_workbench(0))
-            .unwrap()
-            .expect("the other machine was never reached");
         let before = far.read_with(cx, |w, _| w.visual_tab_ids());
         handle
             .update(cx, |v, window, cx| {

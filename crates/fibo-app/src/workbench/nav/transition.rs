@@ -189,6 +189,14 @@ impl Workbench {
 
     /// Apply a route once, at the input event or receipt. Rendering only projects it.
     pub(in crate::workbench) fn go(&mut self, event: Navigate, cx: &mut Context<Self>) {
+        // An embedded queue uses its host's sessions, but the board it returns
+        // to belongs to the window. Leave the embedded workbench on its tab.
+        let event = if self.hosts.embedded && matches!(event, Navigate::BackToBoard) {
+            cx.emit(hosts::HostEvent::Overview);
+            Navigate::Leave
+        } else {
+            event
+        };
         let next = self.current_page().transition(event);
         match next.queue {
             QueueChange::Keep => {}

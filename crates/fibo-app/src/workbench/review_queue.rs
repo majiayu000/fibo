@@ -5,18 +5,121 @@
 //! not skip an answer or end a server. A session that leaves 等你验收 while queued stays in the queue, can only be
 //! opened or skipped, and is never marked.
 use super::board::Column;
+use super::board::remote::RemoteCard;
 use super::*;
+
+/// A button keeps the host and the session ids seen together on this board.
+struct HostReview {
+    host: String,
+    instance: String,
+    label: String,
+    queue: Vec<String>,
+}
 
 impl Workbench {
     /// What 逐个验收 may mark and queue, of this workspace's sessions.
     pub(super) fn session_reviewable(&self, s: &AgentSession) -> bool {
         fibo_core::status::can_complete_review(&self.workspace, s, now())
     }
+    pub(super) fn review_label(&self) -> &'static str {
+        if self.overview.review_rest.is_empty() {
+            t!("逐个验收 →")
+        } else {
+            t!("接着验收 →")
+        }
+    }
+
+    /// Cards arrive grouped by machine and already filtered by the window.
+    /// Keep transcripts, Git changes and completion edits on their owner.
+    fn host_reviews(&self, cards: &[RemoteCard], cx: &gpui::App) -> Vec<HostReview> {
+        cards
+            .chunk_by(|a, b| a.index == b.index)
+            .filter_map(|group| {
+                let first = &group[0];
+                if !first.online {
+                    return None;
+                }
+                let visible: HashSet<_> = group
+                    .iter()
+                    .filter(|r| r.column == Column::Needs)
+                    .filter_map(RemoteCard::session)
+                    .collect();
+                if visible.is_empty() {
+                    return None;
+                }
+                let host = self.machine_host(first.index)?;
+                let view = self.machine_view_by_host(&host)?;
+                let owner = view.read(cx);
+                let mut sessions: Vec<_> = owner
+                    .workspace
+                    .agent_sessions
+                    .iter()
+                    .filter(|s| visible.contains(s.id.as_str()) && owner.session_reviewable(s))
+                    .map(|s| &**s)
+                    .collect();
+                if sessions.is_empty() {
+                    return None;
+                }
+                owner.sort_column(Column::Needs, &mut sessions);
+                Some(HostReview {
+                    host,
+                    instance: owner.store.workspace_instance()?.to_owned(),
+                    label: format!("{} · {}", first.machine, owner.review_label()),
+                    queue: sessions.into_iter().map(|s| s.id.clone()).collect(),
+                })
+            })
+            .collect()
+    }
+    pub(super) fn remote_reviews(
+        &self,
+        cards: &[RemoteCard],
+        cx: &Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        self.host_reviews(cards, cx)
+            .into_iter()
+            .map(|review| {
+                button(format!("review-{}", review.host), review.label.clone())
+                    .h(px(T::SEGMENT_HEIGHT))
+                    .mb(px(T::S6))
+                    .px(px(T::S8))
+                    .max_w_full()
+                    .truncate()
+                    .text_color(T::color(T::link()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_host_review(&review, window, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect()
+    }
+    fn open_host_review(
+        &mut self,
+        review: &HostReview,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(view) = self.machine_view_by_host(&review.host) else {
+            return;
+        };
+        let owner = view.read(cx);
+        if owner.store.workspace_instance() != Some(&review.instance)
+            || super::hosts::embedded_link(&owner.store) != crate::machines::Link::Online
+        {
+            return;
+        }
+        view.update(cx, |w, cx| w.start_review_queue(review.queue.clone(), cx));
+        self.close_peek(cx);
+        self.show_host(review.host.clone(), None, window, cx);
+    }
+
     pub(super) fn start_review(&mut self, at: u64, cx: &mut Context<Self>) {
         let queue: Vec<String> = (self.column_sessions(Column::Needs, at).into_iter())
             .filter(|s| self.session_reviewable(s))
             .map(|s| s.id.clone())
             .collect();
+        self.start_review_queue(queue, cx);
+    }
+    fn start_review_queue(&mut self, queue: Vec<String>, cx: &mut Context<Self>) {
         // 接着验收: what was left when 继续 opened one comes first, in its order, as far
         // as it is still to check; the rest of 要你处理 after it.
         let rest = std::mem::take(&mut self.overview.review_rest);
@@ -100,6 +203,15 @@ impl Workbench {
 
 #[cfg(feature = "visual-test")]
 impl Workbench {
+    pub fn visual_remote_review(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let cards = self.remote_cards(cx, |_| {});
+        let Some(review) = self.host_reviews(&cards, cx).into_iter().next() else {
+            return false;
+        };
+        self.open_host_review(&review, window, cx);
+        self.hosted_view().is_some() && self.overview.cleanup.is_empty()
+    }
+
     /// For review_queue_evidence: what the table of states checks after each key.
     /// `open:<title>` and `enter:<title>` reach a session from outside the queue, as a
     /// sidebar row and ⌘J do.
@@ -113,6 +225,7 @@ impl Workbench {
         match step {
             "board" => self.show_overview(cx),
             "start" => self.start_review(now(), cx),
+            "back" => self.go(Navigate::BackToBoard, cx),
             "skip" => self.skip_cleanup(),
             "query" => self.set_query(title, cx),
             "workspace-update" => {

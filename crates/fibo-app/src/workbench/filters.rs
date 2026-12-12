@@ -12,6 +12,13 @@ pub(super) fn matches_session_scope(
 }
 
 impl Workbench {
+    #[cfg(feature = "visual-test")]
+    pub fn visual_board_changes(&mut self, since: Option<u64>, cx: &mut Context<Self>) {
+        self.overview.changed_only = since.is_some();
+        self.overview.since = since.unwrap_or_default();
+        cx.notify();
+    }
+
     pub(super) fn matches_filter(&self, s: &AgentSession) -> bool {
         matches_session_scope(
             &self.workspace,
