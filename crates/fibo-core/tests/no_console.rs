@@ -28,8 +28,6 @@ const UNIX_ONLY: &[&str] = &[
     "crates/fibo-remote/src/client.rs",
     // curl for the Linux update check (app_bundle::PAGE_ONLY).
     "crates/fibo-platform/src/app_bundle/linux.rs",
-    // /usr/bin/security, the macOS keychain.
-    "crates/fibo-core/src/secret.rs",
     // screencapture, in the macOS screenshot harness.
     "crates/fibo-app/src/settings_evidence/icons.rs",
     // Inside the relay's test module.
@@ -93,4 +91,38 @@ fn every_windows_child_process_starts_without_a_console() {
         "these start a process without process::no_console, so on Windows each one flashes a \
          terminal window; call it on the Command, or list the file in UNIX_ONLY with why: {missing:#?}"
     );
+}
+
+/// Core describes plugin work and reports its outcome. Launching a tool, including
+/// the login shell and the keychain helper, belongs to the platform (#524).
+#[test]
+fn core_leaves_tool_invocation_to_the_platform() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    sources(&root.join("src"), &mut files);
+    let direct =
+        regex::Regex::new(r"\b(?:Command::new|Group::spawn|keychain::(?:fetch|store|remove))\s*\(")
+            .unwrap();
+    let mut calls = Vec::new();
+    for path in files {
+        if path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with("tests.rs")
+        {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        // A test-only helper can precede production code, e.g. in plugin_command.rs.
+        for (n, line) in text.lines().enumerate() {
+            if line.trim() == "mod tests {" {
+                break;
+            }
+            if !line.trim_start().starts_with("//") && direct.is_match(line) {
+                calls.push((path.strip_prefix(root).unwrap().to_owned(), n + 1));
+            }
+        }
+    }
+    assert_eq!(calls, Vec::<(PathBuf, usize)>::new());
 }

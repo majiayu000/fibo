@@ -37,3 +37,30 @@ fn recognition_from_an_older_host_does_not_report_a_panic() {
     let status: RecognitionStatus = serde_json::from_value(old).unwrap();
     assert!(!status.host_state_interrupted);
 }
+
+#[test]
+fn native_approval_and_git_replies_preserve_older_hosts_fields() {
+    use super::Reply;
+    use serde_json::json;
+
+    let older = json!({"Approval":{"question":"Proceed?", "kind":"Edit", "subject":"a.rs"}});
+    let approval: Reply = serde_json::from_value(older.clone()).unwrap();
+    assert_eq!(serde_json::to_value(approval).unwrap(), older);
+
+    let mut before_checks = json!({"GitChanges":{
+        "cwd":"repo", "branch":"main", "added":2, "removed":1, "truncated":false,
+        "files":[{"path":"a.rs", "status":"M", "added":2, "removed":1,
+                  "patch":"-a\n+b\n+c\n", "truncated":false}]
+    }});
+    let changes: Reply = serde_json::from_value(before_checks.clone()).unwrap();
+    before_checks["GitChanges"]["checks"] = json!([]);
+    assert_eq!(serde_json::to_value(changes).unwrap(), before_checks);
+
+    let summary = json!({"GitChanges":{
+        "cwd":"repo", "branch":"", "files":[], "added":0, "removed":0,
+        "truncated":false, "summary":true,
+        "checks":[{"command":"test", "ok":true, "counts":"2 passed", "at":8, "stale":true}]
+    }});
+    let changes: Reply = serde_json::from_value(summary.clone()).unwrap();
+    assert_eq!(serde_json::to_value(changes).unwrap(), summary);
+}

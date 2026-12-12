@@ -542,29 +542,19 @@ pub fn remote_url() -> String {
         .unwrap_or_else(|| DEFAULT_REMOTE.to_owned())
 }
 
-fn curl(url: &str) -> Result<Vec<u8>, String> {
-    let mut command = std::process::Command::new("curl");
-    fibo_platform::process::no_console(&mut command);
-    let out = command
-        .args(["-fsSL", "--max-time", "20", "--max-filesize"])
-        .arg(MAX_FILE.to_string())
-        .arg("--proto")
-        .arg("=https,file")
-        .args(["--proto-redir", "=https"])
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| t!("运行 curl 失败：{e}", e))?;
-    if !out.status.success() {
-        let why = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-        let code = format!("{:?}", out.status.code());
-        return Err(if why.is_empty() {
-            t!("下载 {url} 失败（curl 退出码 {code}）", url, code)
-        } else {
-            t!("下载 {url} 失败：{why}", url, why)
-        });
-    }
-    Ok(out.stdout)
+fn download(url: &str) -> Result<Vec<u8>, String> {
+    use fibo_platform::process::catalog::{self, Error};
+    catalog::fetch(url, MAX_FILE).map_err(|error| match error {
+        Error::Start(e) => t!("运行 curl 失败：{e}", e),
+        Error::Exit { code, reason } if reason.is_empty() => {
+            t!(
+                "下载 {url} 失败（curl 退出码 {code}）",
+                url,
+                code = format!("{code:?}")
+            )
+        }
+        Error::Exit { reason, .. } => t!("下载 {url} 失败：{why}", url, why = reason),
+    })
 }
 
 /// Fetches the remote index. Only `https://` and `file://` URLs are followed.
@@ -573,10 +563,10 @@ pub fn fetch_remote(url: &str) -> Result<Vec<Offer>, String> {
         .rsplit_once('/')
         .map(|(b, _)| b.to_owned())
         .ok_or_else(|| t!("{url} 不是一个地址", url))?;
-    let bytes = curl(url)?;
+    let bytes = download(url)?;
     // Any failure to get a signature is no signature; this repository's address and the
     // pin on what is installed are what make that matter.
-    let signature = curl(&format!("{base}/index.sig")).ok();
+    let signature = download(&format!("{base}/index.sig")).ok();
     let publisher = publisher_of(url, &bytes, signature.as_deref())?;
     let index = parse(&bytes)?;
     Ok(index
@@ -624,7 +614,7 @@ impl Offer {
             }
             Source::Remote(base) => {
                 let id = &self.entry.id;
-                curl(&match &self.entry.dir {
+                download(&match &self.entry.dir {
                     Some(dir) => format!("{base}/{id}/{dir}/{path}"),
                     None => format!("{base}/{id}/{path}"),
                 })

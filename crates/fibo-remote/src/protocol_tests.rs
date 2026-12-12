@@ -334,3 +334,55 @@ fn wait_kind_serializes_as_stable_snake_case() {
         );
     }
 }
+
+#[test]
+fn cards_keep_the_old_host_defaults_and_nested_workflow_shape() {
+    let before_subagents = json!({
+        "id":"t1", "space":"space", "tab":"tab", "cwd":"repo", "phase":"shell"
+    });
+    let mut card: Card = serde_json::from_value(before_subagents).unwrap();
+    let mut expected = json!({
+        "id":"t1", "space":"space", "tab":"tab", "cwd":"repo", "phase":"shell",
+        "agent_name":"", "controls":null, "agent":null, "session":null, "title":null,
+        "approval":null, "waiting":null, "status":null, "status_label":null,
+        "needs_you":false, "permission_full":null
+    });
+    assert_eq!(serde_json::to_value(&card).unwrap(), expected);
+
+    // A host may know a workflow while some child records still predate task ids.
+    use crate::subagent::{Subagent, Workflow, WorkflowStep};
+    let child: Subagent = serde_json::from_value(json!({"name":"check","started":12})).unwrap();
+    card.phase = Phase::Working;
+    card.subagents = vec![Subagent {
+        id: "s1".into(),
+        name: "review".into(),
+        started: 11,
+        workflow: Some(Workflow {
+            run: "r".into(),
+            phase: "tests".into(),
+            phases: vec!["tests".into()],
+            steps: vec![WorkflowStep {
+                key: "first".into(),
+                phase: "tests".into(),
+                agent: child,
+            }],
+            detailed: true,
+            journal: true,
+            total: 1,
+        }),
+        ..Default::default()
+    }];
+    expected["phase"] = json!("working");
+    expected["subagents"] = json!([{
+        "id":"s1", "name":"review", "started":11, "ended":null, "foreground":false, "stopped":false,
+        "workflow":{
+            "run":"r", "phase":"tests", "phases":["tests"], "detailed":true,
+            "journal":true, "total":1, "steps":[{
+                "key":"first", "phase":"tests",
+                "agent":{"id":"", "name":"check", "started":12, "ended":null, "foreground":false, "stopped":false}
+            }]
+        }
+    }]);
+    assert_eq!(serde_json::to_value(&card).unwrap(), expected);
+    assert_eq!(serde_json::from_value::<Card>(expected).unwrap(), card);
+}

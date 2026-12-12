@@ -4,10 +4,11 @@
 FROM rust:1.99.1-slim-bookworm AS build
 WORKDIR /src
 COPY Cargo.lock ./
+COPY crates/fibo-core/types crates/fibo-core/types
 COPY crates/fibo-remote crates/fibo-remote
 COPY crates/fibo-relay crates/fibo-relay
-# Only the two crates the relay needs; the rest of the workspace is the desktop app.
-RUN printf '[workspace]\nresolver = "2"\nmembers = ["crates/fibo-remote", "crates/fibo-relay"]\n' > Cargo.toml \
+# Only the crates the relay needs; the rest of the workspace is the desktop app.
+RUN printf '[workspace]\nresolver = "2"\nmembers = ["crates/fibo-core/types", "crates/fibo-remote", "crates/fibo-relay"]\n' > Cargo.toml \
  && cargo build --release -p fibo-relay \
  && strip target/release/fibo-relay
 

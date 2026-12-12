@@ -3,6 +3,8 @@
 #[cfg_attr(not(target_os = "macos"), path = "other.rs")]
 mod imp;
 
+pub mod plugin;
+
 pub use imp::{AVAILABLE, fetch, remove, store};
 
 /// Why storing a value failed, before the caller presents a localized message.

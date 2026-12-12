@@ -8,6 +8,7 @@
 
 | 日期 | 决定 | 状态 |
 |---|---|---|
+| 2026-12-12 | [原生和远端协议共用 Core 数据类型，外部工具交给平台](2026-12-12-core-types-and-platform-tools.md) | 采用 |
 | 2026-12-11 | [继续对话等到原会话可输入才撤销结局](2026-12-11-resumed-conversation-outcome.md) | 采用 |
 | 2026-12-11 | [外部日志历史与「没收尾」分开](2026-12-11-log-history-and-unfinished.md) | 采用 |
 | 2026-12-10 | [挂接窗口里装插件，装到窗口看的那台电脑](2026-12-10-install-plugin-where-window-shows.md) | 采用，推翻 #785 否掉的「在那台装」 |

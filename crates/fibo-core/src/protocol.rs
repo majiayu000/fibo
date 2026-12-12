@@ -217,7 +217,7 @@ pub enum Reply {
     },
     Ok,
     Text(String),
-    Approval(fibo_remote::protocol::Ask),
+    Approval(fibo_core_types::Ask),
     /// Folders by full path (`ListDirs`).
     Dirs(Vec<String>),
     /// [`Request::AssociateScreen`]: the conversation that terminal now holds; None when
@@ -274,7 +274,7 @@ pub enum Reply {
     /// `None`: no `gh`, not signed in, not on GitHub, offline or no pull request.
     PrStatus(Option<crate::pr_status::PrStatus>),
     /// `None` when the terminal's folder is outside a Git worktree.
-    GitChanges(Option<fibo_remote::protocol::Diff>),
+    GitChanges(Option<fibo_core_types::Diff>),
     TurnFile(crate::turn_diff::TurnFile),
     /// A terminal size in cells: what a split's new pane starts at (`SplitRoom`).
     Size {

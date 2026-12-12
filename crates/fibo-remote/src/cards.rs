@@ -1,5 +1,6 @@
 //! The replies of `cards` and `modes`.
 use crate::protocol::{Card, Machine, Space};
+pub use fibo_core_types::{AgentControls, WaitKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -44,37 +45,6 @@ pub struct Cards {
     /// The cards that differ, whole.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<Card>,
-}
-
-/// Machine-readable category of a `Card::waiting` prompt so clients never have to
-/// regex-match localized host text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WaitKind {
-    /// Only the computer's browser can finish this (e.g. MCP browser handoff).
-    Browser,
-    /// Only the computer can fill this form (e.g. MCP form elicitation).
-    Form,
-    /// Free-form text prompt: whatever the user types is the reply.
-    FreeInput,
-    /// Numbered choices presented on screen (`1. …`, `2. …`).
-    Choices,
-    /// Interactive terminal menu / dialog whose options aren't parsed into buttons.
-    Menu,
-    /// Claude's menu to start on a plan: `2` starts and asks before each edit, `1` starts in
-    /// auto mode, `3` takes words on what to change. Phones from before it read it as `Menu`.
-    Plan,
-}
-
-/// Capabilities of the actual host adapter; old hosts leave them absent.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct AgentControls {
-    pub steer: bool,
-    pub send_now: bool,
-    pub effort: bool,
-    #[serde(default)]
-    pub suggestion: bool,
-    pub busy_input: Option<String>,
 }
 
 /// A todo you have not closed. Hosts before 11-08 sent only those no conversation worked
