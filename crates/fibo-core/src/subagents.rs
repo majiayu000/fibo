@@ -2,7 +2,7 @@
 //! session keeps, and which ones did not finish.
 use crate::content::{Content, Turn};
 
-pub use fibo_remote::subagent::{Subagent, Workflow, WorkflowStep};
+pub use fibo_core_types::subagent::{Subagent, Workflow, WorkflowStep};
 
 /// What core says about a workflow run: its one-line summary and how a stop registry
 /// or the run's end closes its steps.

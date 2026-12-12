@@ -7,7 +7,7 @@ use crate::modes::TerminalModes;
 use crate::protocol::RecognitionStatus;
 use crate::subagents::WorkflowRun;
 use crate::{status, status_group};
-use fibo_remote::protocol as rp;
+use fibo_core_types as rp;
 
 /// The spaces listed, and those put aside, as the cards name them.
 pub fn spaces(w: &Workspace) -> (Vec<rp::Space>, Vec<rp::Space>) {

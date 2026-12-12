@@ -18,7 +18,7 @@ regex.workspace = true
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 unicode-segmentation = "1"
 fibo-platform = { path = "../fibo-platform" }
-fibo-remote = { path = "../fibo-remote" }
+fibo-core-types = { path = "types" }
 sha2.workspace = true
 rustc-hash.workspace = true
 ed25519-dalek = "2"

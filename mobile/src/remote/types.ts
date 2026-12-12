@@ -1,5 +1,5 @@
-// Shared types for the remote protocol (`crates/fibo-remote/src/{protocol,cards,subagent}.rs`)
-// and the hub's view of each paired computer.
+// Remote protocol and paired computers: `crates/fibo-remote/src/{protocol,cards}.rs`
+// and `crates/fibo-core/types/src/{asks,cards,diff,subagent}.rs`.
 import type { Link } from './link';
 import type { Outcome } from './outcome';
 import type { Space } from '../ui/spaces';

@@ -2183,8 +2183,8 @@ dependencies = [
  "base64",
  "ed25519-dalek",
  "fibo-core",
+ "fibo-core-types",
  "fibo-platform",
- "fibo-remote",
  "getrandom 0.3.4",
  "icu_normalizer",
  "libghostty-vt",
@@ -2196,6 +2196,14 @@ dependencies = [
  "similar",
  "unicode-segmentation",
  "uuid",
+]
+
+[[package]]
+name = "fibo-core-types"
+version = "0.1.2"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2262,6 +2270,7 @@ name = "fibo-remote"
 version = "0.1.2"
 dependencies = [
  "base64",
+ "fibo-core-types",
  "getrandom 0.3.4",
  "serde",
  "serde_json",
