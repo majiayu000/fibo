@@ -1,6 +1,6 @@
 # 撤销这一轮
 
-状态：方案，待用户拍板，未改代码。对应 [#603](https://github.com/majiayu000/fibo/issues/603)（11-26 竞品对照，汇总在 #621）。
+状态：已按方案 A 实现 Git 工作树里的预览、还原和撤回。遇到无法核对的文件会跳过，详见 [12-12 决定](../decisions/2026-12-12-guarded-file-restore.md)。下文保留最初方案。对应 [#603](https://github.com/majiayu000/fibo/issues/603)。
 
 ## 要支撑的决定
 
