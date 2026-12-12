@@ -280,23 +280,41 @@ pub(super) fn start(
         assert_eq!(destination(cx), (peek_on, None, None, None), "the next jump returns home");
         // Each machine's space shown alone stays so when the row ⌘J lands on is in it, and
         // lists every space again when it is not; this machine's session is in `s`.
-        let filter = |cx: &mut gpui::AsyncApp| {
-            handle.update(cx, |v, _, _| v.visual_stored_space_filter()).unwrap()
+        let filters = |cx: &mut gpui::AsyncApp| {
+            handle.update(cx, |v, _, _| (v.visual_stored_space_filter(), v.visual_machine_space_filter())).unwrap()
         };
         for (space, kept) in [("empty", None), ("s", Some("s"))] {
             press(cx);
             wait(1000).await;
             assert_eq!(column(cx).1, Some(0), "the next-waiting key did not go across again");
-            handle
-                .update(cx, |v, _, cx| v.visual_narrow_to_space(space, cx))
-                .unwrap();
+            assert_eq!(destination(cx), far);
+            let narrow = |cx: &mut gpui::AsyncApp| {
+                handle.update(cx, |v, _, cx| v.visual_narrow_to_space(space, cx)).unwrap();
+            };
+            narrow(cx);
+            if !peek_on {
+                // A local chip replaces an embedded remote workbench. From the
+                // local terminal in s, the next jump goes OUT, not back. The two
+                // machines deliberately have the same space id.
+                assert_eq!(destination(cx), (false, None, None, None));
+                assert_eq!(filters(cx), (Some(space.to_owned()), None));
+                if space == "s" {
+                    press(cx);
+                    wait(1000).await;
+                    assert_eq!(destination(cx), far);
+                    assert_eq!(filters(cx), (None, None));
+                    narrow(cx);
+                }
+                // Re-establish the remote starting point for the return journey.
+                handle.update(cx, |v, w, a| v.visual_click_remote_row(0, "far", w, a)).unwrap();
+                wait(500).await;
+            }
+            assert_eq!(destination(cx), far);
+            assert_eq!(filters(cx), (Some(space.to_owned()), None));
             press(cx);
             wait(500).await;
-            assert_eq!(
-                filter(cx).as_deref(),
-                kept,
-                "coming back to a session in s with {space} shown alone"
-            );
+            assert_eq!(destination(cx), (peek_on, None, None, None));
+            assert_eq!(filters(cx), (kept.map(str::to_owned), None), "returning from far with local {space} selected");
         }
         handle
             .update(cx, |v, _, cx| v.visual_narrow_to_space("s", cx))
