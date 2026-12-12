@@ -180,6 +180,45 @@ fn a_literal_crlf_file_round_trips_and_converted_worktrees_refuse_writes() {
 }
 
 #[test]
+fn damage_after_persistence_prevents_the_first_file_and_index_write() {
+    let r = Repo::new();
+    r.write("a", AFTER);
+    r.write("b", AFTER);
+    let index = r.index();
+    let original = [r.state("a"), r.state("b"), r.state("c")];
+    let target = r.codex(json!({"a":update(),"b":update()}));
+    for name in ["manifest.json", "0", "1"] {
+        let plan = Plan::preview(&r.shared, target.clone()).unwrap();
+        let result = plan.apply_checked(
+            &r.shared,
+            false,
+            Some(&r.trash),
+            |dir| {
+                let path = dir.join(name);
+                if name == "1" {
+                    disk::set_permissions(path, disk::Permissions::from_mode(0o644))
+                } else {
+                    let mut bytes = disk::read(&path)?;
+                    bytes[0] ^= 1;
+                    disk::write(path, &bytes)
+                }
+            },
+            || Ok(()),
+        );
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            t!("无法核对还原备份，文件未改动")
+        );
+        assert_eq!([r.state("a"), r.state("b"), r.state("c")], original);
+        r.verify(
+            &[("a", AFTER), ("b", AFTER), ("c", BEFORE)],
+            " M a\0 M b\0",
+            &index,
+        );
+    }
+}
+
+#[test]
 fn a_failed_disposal_reports_the_retained_original_and_preserves_the_undo() {
     let r = Repo::new();
     r.write("a", AFTER);
