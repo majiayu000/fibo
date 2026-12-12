@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { createHmac } from 'node:crypto';
 import { join } from 'node:path';
 import { type Peer, type Token, beforeDetach, choice, pairing, registrationAllowed, sync } from '../src/push/registration';
-import { type Tap, openNotice, parseTap } from '../src/push/response';
+import { type ShownReview, type Tap, closeReview, openNotice, parseTap } from '../src/push/response';
 import type { Card, Machine } from '../src/remote/types';
 import type { Settings } from '../src/store/settings';
 
@@ -175,6 +175,31 @@ test('an authenticated tap only prepares a review, then one explicit foreground 
   });
   expect({ results: await Promise.all([confirm(), confirm()]), calls })
     .toEqual({ results: ['sent', 'expired'], calls: [opened, checked, checked, answered] });
+});
+
+test('a late receipt only closes its own sheet and never invalidates another open', async () => {
+  const result = await fixture().open();
+  if (!result || !('review' in result)) throw new Error('No review');
+  const first = { at: 1, value: result.review };
+  const second = { at: 2, value: result.review };
+  const visit = { current: first.at };
+  let shown: ShownReview | null = first;
+  const show = (update: (current: ShownReview | null) => ShownReview | null) => { shown = update(shown); };
+  const snapshot = () => [shown?.at ?? null, visit.current];
+  const receipt = Promise.withResolvers<void>();
+  const late = receipt.promise.then(() => closeReview(first, visit, show));
+  visit.current = second.at;
+  shown = second;
+  receipt.resolve();
+  await late;
+  expect(snapshot()).toEqual([2, 2]);
+  closeReview(second, visit, show);
+  expect(snapshot()).toEqual([null, 3]);
+
+  // A newer tap may still be opening, or fail. The visible sheet must remain dismissible.
+  shown = second;
+  closeReview(second, visit, show);
+  expect(snapshot()).toEqual([null, 3]);
 });
 
 test('default taps can only open the matching live conversation for each supported event', async () => {

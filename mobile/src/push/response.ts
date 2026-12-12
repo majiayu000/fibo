@@ -47,6 +47,18 @@ export type Review = {
 };
 type Opened = { chat: { machine: string; terminal: string } } | { review: Review };
 
+export type ShownReview = { at: number; value: Review };
+
+/** Closing a sheet and cancelling an in-flight open are separate decisions.
+ * A late receipt belongs to its own sheet, never to the next notification. */
+export function closeReview(
+  sheet: ShownReview, visit: { current: number },
+  show: (update: (current: ShownReview | null) => ShownReview | null) => void,
+) {
+  if (visit.current === sheet.at) visit.current++;
+  show(current => current === sheet ? null : current);
+}
+
 function eventFrom(value: unknown, notice: string, device: string): Event | null {
   if (!record(value) || value.notice !== notice || value.device !== device) return null;
   const { kind, expires, terminal, session, turn } = value;
