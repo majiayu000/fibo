@@ -190,6 +190,7 @@ impl Repo {
             session: "s".into(),
             key: "key".into(),
             log: turn.log,
+            record_digest: turn.record_digest.unwrap(),
             shown: review_id(&shown),
         }
     }
@@ -733,4 +734,40 @@ fn modes_renames_and_later_text_diffs_keep_their_exact_paths_and_index() {
         (r.git(&["ls-files", "--stage", "-z"]), r.index()),
         (stages, index)
     );
+}
+
+#[test]
+fn same_inode_rewrite_of_a_claude_original_cannot_change_the_presented_turn() {
+    let r = Repo::new();
+    r.write("a", AFTER);
+    let events = |old: &str| {
+        [
+            json!({"type":"user","timestamp":10,"uuid":"key","message":{"content":"go"}}),
+            json!({"type":"user","timestamp":11,"toolUseResult":{"filePath":"a",
+            "originalFile":format!("{old}\nunchanged\n"),
+            "structuredPatch":[{"oldStart":1,"oldLines":1,"newStart":1,"newLines":1,
+                "lines":[format!("-{old}"),"+agent"]}]}}),
+            json!({"type":"system","timestamp":20,"subtype":"stop"}),
+        ]
+    };
+    let old = r.attach(Agent::Claude, &events("old"));
+    let log = r.runtime.join("transcript.jsonl");
+    let before = disk::metadata(&log).unwrap();
+    let file = r.state("a");
+    let rewritten: String = events("bad").iter().map(|e| format!("{e}\n")).collect();
+    disk::write(&log, &rewritten).unwrap();
+    let after = disk::metadata(&log).unwrap();
+    assert_eq!(
+        (
+            fs::file_id(&log, &after).unwrap(),
+            after.len(),
+            disk::read_to_string(&log).unwrap()
+        ),
+        (fs::file_id(&log, &before).unwrap(), before.len(), rewritten)
+    );
+    assert_eq!(
+        r.preview(old).unwrap_err().to_string(),
+        t!("会话、目录或文件已变化，请重新打开改动面板")
+    );
+    assert_eq!(r.state("a"), file);
 }

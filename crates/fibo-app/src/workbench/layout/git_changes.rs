@@ -126,6 +126,7 @@ fn created(file: &DiffFile) -> bool {
 pub(super) fn summaries(diff: &Diff) -> TurnChanges {
     TurnChanges {
         log: 0,
+        record_digest: None,
         files: diff
             .files
             .iter()

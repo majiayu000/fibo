@@ -16,6 +16,7 @@ pub enum Target {
         session: String,
         key: String,
         log: u64,
+        record_digest: [u8; 32],
         /// Digest of the path-to-record offsets displayed in this panel.
         shown: String,
     },

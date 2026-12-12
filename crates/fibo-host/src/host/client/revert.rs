@@ -79,6 +79,7 @@ impl Binding {
                 session,
                 key,
                 log,
+                record_digest,
                 shown,
             } => {
                 // Include live screen overlays: a new prompt may already be running
@@ -122,6 +123,7 @@ impl Binding {
                         source,
                         key: key.clone(),
                         shown: shown.clone(),
+                        record_digest: *record_digest,
                     }),
                 })
             }

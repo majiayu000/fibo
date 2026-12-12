@@ -22,6 +22,7 @@ pub(super) struct TurnLog {
     pub source: Source,
     pub key: String,
     pub shown: String,
+    pub record_digest: [u8; 32],
 }
 
 #[derive(Default, Debug)]
@@ -90,6 +91,9 @@ pub(super) fn read(log: &TurnLog, cwd: &Path) -> io::Result<(Stamp, BTreeMap<Str
         modified: metadata.modified()?,
         digest: Sha256::digest(&bytes).into(),
     };
+    if stamp.digest != log.record_digest {
+        return Err(stale());
+    }
     let records = parse(log, cwd, &bytes, until)?;
     if !unchanged(log, &stamp, false) {
         return Err(stale());

@@ -103,6 +103,10 @@ pub struct FileSummary {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnChanges {
     pub log: u64,
+    /// Exact transcript bytes from the indexed opening through EOF, hashed
+    /// during the read that produced this list. Older readers have no proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record_digest: Option<[u8; 32]>,
     pub files: Vec<FileSummary>,
 }
 

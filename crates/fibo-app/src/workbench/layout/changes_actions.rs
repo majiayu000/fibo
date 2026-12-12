@@ -119,7 +119,8 @@ impl ChangesPanel {
                 if changes.files.is_empty() {
                     return;
                 }
-                if key.is_none()
+                if changes.record_digest.is_none()
+                    || key.is_none()
                     || changes
                         .files
                         .iter()
@@ -231,6 +232,7 @@ impl ChangesPanel {
                     session: session.clone(),
                     key: self.actions.key.clone()?,
                     log: changes.log,
+                    record_digest: changes.record_digest?,
                     shown: review_id(&shown),
                 })
             }
