@@ -55,17 +55,29 @@ function answerFields(card: Card, ask: Ask) {
  */
 export async function approve(machine: string, card: Card, ask: Ask, always = false): Promise<boolean> {
   const shown = answerFields(card, ask);
-  const done = await answerOnce(machine, card.id, async () => {
-    if ((await readSettings()).confirmDanger && asksTwice(ask)) {
-      const what = ask.known ? ask.subject : tr('电脑没读出它要做什么，打开终端看一眼更稳妥。');
-      const sure = await confirm(tr('确定允许？'), always ? `${what}\n\n${ask.always}` : what, tr('允许'));
-      if (!sure) return false;
-    }
+  return allow(machine, card.id, ask, always, async () => {
     await write(machine, 'answer', {
       ...shown,
       allow: true,
       ...(always ? { always: true, always_label: ask.always } : {}),
     }, { capability: 'approvalscope' });
+  });
+}
+
+/** Foreground review has its own single-use, host-checked write. It still shares the
+ * card's lock and danger confirmation, and never falls through to an ordinary answer. */
+export function approveNotification(machine: string, terminal: string, ask: Ask, once: () => Promise<void>) {
+  return allow(machine, terminal, ask, false, once);
+}
+
+async function allow(machine: string, terminal: string, ask: Ask, always: boolean, send: () => Promise<void>) {
+  const done = await answerOnce(machine, terminal, async () => {
+    if ((await readSettings()).confirmDanger && asksTwice(ask)) {
+      const what = ask.known ? ask.subject : tr('电脑没读出它要做什么，打开终端看一眼更稳妥。');
+      const sure = await confirm(tr('确定允许？'), always ? `${what}\n\n${ask.always}` : what, tr('允许'));
+      if (!sure) return false;
+    }
+    await send();
     setTimeout(() => refresh(machine), 300);
     return true;
   });

@@ -1,6 +1,6 @@
 # Host your own relay
 
-The relay lets your phone reach your computer from any network. The computer and the phone both connect outward to the relay, which only forwards traffic. Everything between them is end-to-end encrypted; the relay can't decrypt it.
+The relay lets your phone reach your computer from any network. Both connect outward to the relay. Conversation content is end-to-end encrypted. Phone push delivery is a separate opt-in service.
 
 You need three things: a machine with a public IP, a domain pointing at it, and Docker.
 
@@ -83,6 +83,17 @@ This version of Fibo needs a relay speaking protocol 3 or newer. With an older r
 
 - It can't see: terminal screens, what you type, or approvals. These are encrypted between the computer and the phone; if the handshake fails, the connection is dropped rather than falling back to plain text.
 - It can see: the IPs of computers and phones, a hash of each phone's routing code, connection times and traffic volume.
+- If a phone opts in to push, the relay also receives an Expo delivery token, project ID, language, event category, short-lived random notice ID and authentication tag. It sends fixed generic messages via Expo. Notifications contain no command, path, conversation name or approval credential.
+
+## Optional phone push delivery
+
+Self-hosted and managed relays can both opt in. Give the registration key only to trusted computers. Use an HTTPS reverse proxy, enable [enhanced push security](https://docs.expo.dev/push-notifications/sending-notifications/#additional-security) for the Expo project, and configure APNs or FCM for the [native phone build](../../mobile/README.md#optional-phone-notifications).
+
+Supply `RELAY_REGISTRATION_KEY`, `RELAY_EXPO_PROJECT_ID` and `RELAY_EXPO_ACCESS_TOKEN` through the deployment's secret manager. Match the project ID in the native build. Keep the access token out of client apps, images and logs. Incomplete push configuration fails startup. Remove both Expo variables and restart to return to normal relay operation.
+
+The computer and relay negotiate tunnel protocol 4 for push. Protocol 3 remains usable for normal phone sessions. In **Me → Notifications**, opt in per computer. Each selected computer keeps the token and preferences in its private pairing record. Unpairing deletes both. An opt-out can use any supported connection to the paired computer, including a relay that cannot deliver push. Before removal or pairing replacement, the app requests a stop acknowledgement. If the result is uncertain, keep the pairing to retry on reconnect, or explicitly remove it from the phone and revoke the old pairing on the computer.
+
+The computer must stay online. Each notice uses one secure relay, the one used for registration. Quiet hours use the phone's last synchronized UTC offset and allow only approval alerts from 23:00 through 07:59. Notices expire within five minutes. The relay checks Expo receipts and reports an unregistered token to the original computer if connected. The relay cancels queued retries when it receives the computer’s cancellation for that notice. A notification already in flight or handed to Expo or the OS may still arrive after opt-out. Neither registration nor Expo acceptance confirms delivery to a device.
 
 ## Default limits
 

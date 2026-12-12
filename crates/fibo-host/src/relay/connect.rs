@@ -264,6 +264,7 @@ async fn connect_with_cache(
     let log = devices::log_file(socket);
     let mut recheck = tokio::time::interval(RECHECK);
     let mut deadline = tokio::time::Instant::now() + SILENCE;
+    let mut push_ready = false;
     let ended = loop {
         let m = tokio::select! {
             m = tokio::time::timeout_at(deadline, stream.next()) => m,
@@ -362,7 +363,7 @@ async fn connect_with_cache(
                         .cloned();
                     // Verify the Noise handshake before checking kick cooldown so an
                     // unauthenticated caller cannot probe cooling status.
-                    let answered = known.as_ref().and_then(|d| {
+                    let answered = known.and_then(|d| {
                         let key = d.key()?;
                         secure::respond_split(&key, payload).ok().map(|r| (d, r))
                     });
@@ -416,7 +417,7 @@ async fn connect_with_cache(
                             Some(Session::AwaitingProof {
                                 send,
                                 recv,
-                                device: d.clone(),
+                                device: Box::new(d),
                                 since: devices::now_ms(),
                                 deadline: tokio::time::Instant::now() + HANDSHAKE_LIMIT,
                                 initial_credit,
@@ -485,6 +486,7 @@ async fn connect_with_cache(
                         }
                         let serve = match device.kind {
                             Kind::Phone => Serve::Phone(Access {
+                                push: Some(live.push.session(&device, push_ready)),
                                 role: device.role,
                                 device: Some((device.id.clone(), device.name.clone())),
                                 relay: Some(live.relay().to_owned()),
@@ -561,6 +563,17 @@ async fn connect_with_cache(
         }
         match m {
             Message::Text(t) => match serde_json::from_str::<Frame>(&t) {
+                Ok(Frame::PushReady { project })
+                    if !push_ready
+                        && proto == wire::PUSH_PROTOCOL
+                        && base.starts_with("wss://")
+                        && key.is_some_and(|value| !value.trim().is_empty()) =>
+                {
+                    push_ready = live.push.attach(socket, live.relay(), project, &ctrl_tx);
+                }
+                Ok(Frame::PushInvalid { notice }) if push_ready => {
+                    live.push.invalid(socket, live.relay(), &notice);
+                }
                 Ok(Frame::Wopen { id, path }) => {
                     let ours = path.split('?').next() == Some(wire::MOORING_PATH);
                     // The relay picks the id. Every message to this phone carries it in a
@@ -688,7 +701,7 @@ enum Session {
     AwaitingProof {
         send: SendHalf,
         recv: RecvHalf,
-        device: Device,
+        device: Box<Device>,
         since: u64,
         deadline: tokio::time::Instant,
         initial_credit: u64,

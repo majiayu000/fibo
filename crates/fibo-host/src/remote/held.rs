@@ -34,7 +34,7 @@ pub(super) fn note(status: &RecognitionStatus) {
 }
 
 /// The whole workspace as the host has it now.
-pub(super) fn workspace(socket: &Path) -> io::Result<Workspace> {
+pub(crate) fn workspace(socket: &Path) -> io::Result<Workspace> {
     if UNDERSTOOD.load(Ordering::Relaxed) == UNKNOWN {
         if let Ok(Reply::Recognition(status)) = rpc(socket, &Request::RecognitionStatus) {
             note(&status);

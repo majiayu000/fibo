@@ -18,6 +18,8 @@ zstd = "0.13"
 memchr = "2"
 shlex = "1"
 sha2.workspace = true
+# Pairing-specific authentication of opaque push notice IDs.
+hmac = "0.12"
 # `/usage` names the zone a window resets in. The system's zone database, and a bundled one only
 # on Windows, which has none.
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }

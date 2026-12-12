@@ -18,6 +18,7 @@ pub use fibo_remote::role::{acts, Role};
 
 mod last_seen;
 mod lock;
+pub mod push;
 mod relay_receipts;
 mod revocation;
 pub use last_seen::last_seen;
@@ -92,6 +93,12 @@ pub struct Device {
     pub relay_migration: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     relay_migration_routes: Vec<String>,
+    /// Absent on old and unregistered phones. Never included in device listings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push: Option<push::Subscription>,
+    /// Disconnects in-flight registration writes from a later opt-out, across relay paths.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub push_epoch: String,
 }
 
 /// How long a phone "disconnected" from the computer stays out (plan stage 4).
@@ -271,6 +278,8 @@ fn add_kind(socket: &Path, name: &str, role: Role, kind: Kind) -> io::Result<(De
         kind,
         relay_migration: None,
         relay_migration_routes: vec![],
+        push: None,
+        push_epoch: String::new(),
     };
     let _held = lock(socket)?;
     let mut devices = load_for_update(socket)?;
@@ -328,7 +337,11 @@ pub fn set_role(socket: &Path, needle: &str, role: Role) -> io::Result<Device> {
     let _held = lock(socket)?;
     let mut devices = load_for_update(socket)?;
     let i = find(&devices, needle)?;
-    devices[i].role = role;
+    if devices[i].role != role {
+        devices[i].push = None;
+        devices[i].push_epoch = uuid::Uuid::new_v4().simple().to_string();
+        devices[i].role = role;
+    }
     save(socket, &devices)?;
     Ok(devices[i].clone())
 }

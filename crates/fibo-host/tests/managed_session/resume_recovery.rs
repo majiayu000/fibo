@@ -184,6 +184,8 @@ fn recovering_the_nested_codex_keeps_the_original_resume_reserved() {
         serde_json::json!({"type":"session_meta","payload":{"id":nested,"cwd":canonical,"source":"cli","originator":"codex-tui"}}),
         serde_json::json!({"timestamp":log_time,"type":"event_msg","payload":{"type":"task_started","turn_id":"nested"}}),
         serde_json::json!({"timestamp":log_time,"type":"event_msg","payload":{"type":"user_message","message":prompt}}),
+        // Put the prompt before the initial 128 KiB tail so registry recovery can backfill it.
+        serde_json::json!({"timestamp":log_time,"type":"event_msg","payload":{"type":"agent_message","message":"x".repeat(129 * 1024)}}),
     ];
     fs::write(
         &transcript,
@@ -211,10 +213,20 @@ fn recovering_the_nested_codex_keeps_the_original_resume_reserved() {
     );
     h.child = fixture_command(&h.root).spawn_tied().unwrap();
     let until = Instant::now() + Duration::from_secs(20);
-    while h.call(Request::Workspace).is_err() {
+    while h.call(Request::Workspace).is_err() || recognition(&h).phase != RecognitionPhase::Healthy
+    {
         assert!(Instant::now() < until, "cannot reopen the seeded workspace");
         std::thread::sleep(Duration::from_millis(50));
     }
+    // Model an older partial index missing the user record, as in codex_first_turn_tests.
+    // A queued file event can otherwise match the screen even after Healthy. Keep the
+    // actual transcript and any indexed history; the registry restores the missing row.
+    durable
+        .execute(
+            "DELETE FROM session_records WHERE path=?1 AND kind='user' AND text=?2",
+            rusqlite::params![transcript.to_string_lossy(), prompt],
+        )
+        .unwrap();
 
     let cli = h.root.join("codex");
     std::os::unix::fs::symlink("/bin/sh", &cli).unwrap();
@@ -241,6 +253,15 @@ fn recovering_the_nested_codex_keeps_the_original_resume_reserved() {
     let a_pid: i32 = wait_file(&h.root.join("original-pid")).parse().unwrap();
     let b_pid: i32 = wait_file(&h.root.join("nested-pid")).parse().unwrap();
     assert_ne!(a_pid, b_pid);
+    let shown = format!("› {prompt}");
+    wait_for(&h, "the nested process drew its prompt", |_| {
+        matches!(h.call(Request::ReadScreen { id: "initial-a".into(), rows: 24 }),
+            Ok(Reply::Text(text)) if text.trim_end() == shown)
+    });
+    assert_eq!(
+        [a_pid, b_pid].map(fibo_platform::process::exists),
+        [true, true]
+    );
     let retried = format!(
         "{} -c {} resume {}",
         q("codex"),

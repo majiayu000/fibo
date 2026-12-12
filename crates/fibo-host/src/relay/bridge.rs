@@ -268,6 +268,7 @@ mod tests {
             Path::new("/unused.sock"),
             2,
             Serve::Phone(Access {
+                push: None,
                 role: fibo_remote::role::Role::Full,
                 device: None,
                 relay: None,

@@ -1,5 +1,4 @@
-// What this phone remembers about how it should behave; none of it reaches the computer.
-// Notifications are switches only: push is not wired yet (docs/phone-app/v2-plan.md).
+// Push preferences go only to the paired computers this phone opted into.
 import { useSyncExternalStore } from 'react';
 import { notUi } from '../i18n';
 import { persistedFile } from './fileKv';
@@ -11,6 +10,10 @@ export type Settings = {
   /** Ask once more before allowing a push, rm, deploy and the like. */
   confirmDanger: boolean;
   notify: { approval: boolean; waiting: boolean; error: boolean; done: boolean; quiet: boolean };
+  /** Pairing-specific consent. False means an unsubscribe still needs acknowledgement. */
+  push: Record<string, boolean>;
+  /** The SDK still needs to acknowledge stopping automatic token registration. */
+  pushCleanupPending?: boolean;
 };
 
 export const settings = persistedFile<Settings>('mooring.settings', {
@@ -18,6 +21,7 @@ export const settings = persistedFile<Settings>('mooring.settings', {
   language: 'auto',
   confirmDanger: true,
   notify: { approval: true, waiting: true, error: true, done: false, quiet: false },
+  push: {},
 });
 
 export const useSettings = () => useSyncExternalStore(settings.subscribe, settings.get);

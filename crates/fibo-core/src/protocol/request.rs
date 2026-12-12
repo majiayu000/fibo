@@ -57,6 +57,17 @@ pub enum Request {
     AllowNotification {
         token: String,
     },
+    /// Local-only. Resolve one phone's authenticated read, then consume that exact offer.
+    /// Its token is never exposed to the relay or included in an OS notification.
+    PhoneApproval {
+        id: String,
+        target: ControlTarget,
+        question: String,
+        device: String,
+        revision: String,
+        expires: u64,
+        token: Option<String>,
+    },
     RefreshAgents,
     /// Plugins were installed, removed or switched: read them again. The host swaps its
     /// rules and hooks; agents stay as registered at its start.

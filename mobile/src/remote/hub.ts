@@ -532,7 +532,7 @@ export async function start() {
 }
 
 /** Pairs with `link`: saved once the host accepts the mobile protocol. */
-export async function pair(link: Link): Promise<boolean> {
+export async function pair(link: Link, beforeReplace?: (previous: Machine) => Promise<boolean>): Promise<boolean> {
   const id = machineId(link);
   const attempt = new AbortController();
   cancelPairAttempt(id);
@@ -541,6 +541,11 @@ export async function pair(link: Link): Promise<boolean> {
   try {
     confirmed = await dialConnection({ id, link, name: link.name }, attempt.signal, true);
     if (pairingAttempts.get(id) !== attempt) return false;
+    const current = get(id);
+    if (beforeReplace && current && (current.link.device !== link.device || !deepEqual(current.link.key, link.key))) {
+      if (!await beforeReplace(current) || pairingAttempts.get(id) !== attempt) return false;
+      if (!samePairing(get(id), current)) return false;
+    }
     // A verified attempt already saving completes in storage order. A later
     // verified attempt can then replace it without splitting live and saved state.
     await saveMachine(link);
@@ -575,11 +580,16 @@ export async function pair(link: Link): Promise<boolean> {
   }
 }
 
-export async function forget(id: string) {
+function samePairing(m: Machine | undefined, expected: Machine) {
+  return m?.id === expected.id && m.link.device === expected.link.device && deepEqual(m.link.key, expected.link.key);
+}
+
+export async function forget(id: string, expected?: Machine) {
+  if (expected && !samePairing(get(id), expected)) throw new Error(tr('未能移除这台电脑，请重试'));
   // An incomplete confirmation must not recreate a forgotten machine.
   cancelPairAttempt(id);
   // Keep the live machine usable until removing its saved identity succeeds.
-  await forgetMachine(id);
+  await forgetMachine(id, expected?.link);
   const previous = get(id);
   const old = remotes.get(id);
   remotes.delete(id);

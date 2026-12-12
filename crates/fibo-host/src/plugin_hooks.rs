@@ -123,6 +123,11 @@ pub(crate) fn event(status: Status, turn: Turn) -> Option<Event> {
     }
 }
 
+/// The event of this card for both plugin subscribers and the phone relay worker.
+pub fn content_event(status: Status, content: &fibo_core::content::Content) -> Option<Event> {
+    event(status, content.turn)
+}
+
 impl Hooks {
     /// Every session's hookable state now, as if each had just entered it.
     pub fn current(w: &Workspace) -> Vec<Payload> {
@@ -158,7 +163,7 @@ impl Hooks {
             if c.hidden_for(s).is_some() {
                 continue;
             }
-            let Some(e) = event(status::of(w, s, at), c.turn) else {
+            let Some(e) = content_event(status::of(w, s, at), c) else {
                 continue;
             };
             // One turn is one start and one finish; one dialog is one wait however often

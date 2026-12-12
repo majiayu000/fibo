@@ -7,6 +7,7 @@ use fibo_core::agent_answers::Answers;
 use fibo_core::content::Content;
 
 mod notification;
+pub(super) mod phone;
 pub(super) use notification::{allow_notification, notification};
 
 /// A process found just after a restart may not be tied to its session yet.

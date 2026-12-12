@@ -5,7 +5,9 @@ use sha2::{Digest, Sha256};
 
 /// The newest tunnel protocol spoken here. From 3 a machine's phones reach it only by
 /// their own route tokens (`routes`), never by the token it registers with.
-pub const PROTOCOL: u32 = 3;
+/// Protocol 4 can negotiate optional push. Protocol 3 remains fully usable without it.
+pub const PROTOCOL: u32 = 4;
+pub const PUSH_PROTOCOL: u32 = 4;
 /// The oldest relay a machine stays on: an older one routes phones by the machine's
 /// token, which pairing links no longer carry, so no phone could reach it.
 pub const MIN_RELAY: u32 = 3;
@@ -76,6 +78,21 @@ pub enum Frame {
     Registered {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proto: Option<u32>,
+    },
+    /// Sent only on an authenticated and explicitly configured v4 tunnel.
+    PushReady {
+        project: String,
+    },
+    Push {
+        delivery: crate::ops::push::Delivery,
+    },
+    /// Stop a queued retry. A request already handed to the provider cannot be recalled.
+    PushCancel {
+        notice: String,
+    },
+    /// Expo rejected this particular destination. Never echo a delivery token.
+    PushInvalid {
+        notice: String,
     },
     Error {
         message: String,

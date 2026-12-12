@@ -3,6 +3,7 @@
 // ~2 KB some iOS versions accept per value. On web, used only to try the UI in a browser,
 // it falls back to localStorage.
 import { type Link, linkText, parseLink } from '../remote/link';
+import { deepEqual } from '../remote/equal';
 import { kv as store } from './kv';
 import { tr } from '../i18n';
 
@@ -74,9 +75,15 @@ export function saveMachineRelays(link: Link): Promise<boolean> {
   });
 }
 
-export function forgetMachine(id: string): Promise<void> {
+export function forgetMachine(id: string, expected?: Link): Promise<void> {
   return inOrder(async () => {
     const all = await ids();
+    if (expected) {
+      const current = parseLink((await store.get(entry(id))) ?? '');
+      if (current.device !== expected.device || !deepEqual(current.key, expected.key)) {
+        throw new Error(tr('未能移除这台电脑，请重试'));
+      }
+    }
     await store.set(INDEX, JSON.stringify(all.filter((x) => x !== id)));
     // The index controls what is restored. A cleanup failure cannot undo that removal
     // or leave the live machine usable after the phone has logically forgotten it.

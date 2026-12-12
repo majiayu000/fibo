@@ -74,9 +74,13 @@ pub(super) async fn run_agent(relay: Arc<Relay>, socket: WebSocket) {
                 .collect();
             (
                 token_hash,
-                proto
-                    .filter(|&p| p >= 2)
-                    .map_or(1, |p| p.min(wire::PROTOCOL)),
+                proto.filter(|&p| p >= 2).map_or(1, |p| {
+                    if p > wire::PROTOCOL {
+                        wire::MIN_RELAY
+                    } else {
+                        p
+                    }
+                }),
                 retired,
                 (routes, revoked),
             )
@@ -102,6 +106,9 @@ pub(super) async fn run_agent(relay: Arc<Relay>, socket: WebSocket) {
         return;
     }
     agent.send(&Frame::Registered { proto: Some(proto) });
+    if let Some(push) = config.service(proto) {
+        agent.send(&push.ready());
+    }
 
     let meter = config.usage.meter(&token_hash);
     let seen = Arc::new(Mutex::new(Instant::now()));
@@ -228,6 +235,16 @@ pub(super) async fn run_agent(relay: Arc<Relay>, socket: WebSocket) {
                     if !relay.set_routes_if_current(&token_hash, &agent, routes, revoked) {
                         cut_ended = true;
                         break;
+                    }
+                }
+                Ok(Frame::Push { delivery }) => {
+                    if let Some(push) = config.service(proto) {
+                        push.dispatch(&relay, &agent, &token_hash, delivery);
+                    }
+                }
+                Ok(Frame::PushCancel { notice }) => {
+                    if let Some(push) = config.service(proto) {
+                        push.cancel(&relay, &agent, &token_hash, &notice);
                     }
                 }
                 Ok(Frame::Werr { id, .. }) => {

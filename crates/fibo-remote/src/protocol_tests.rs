@@ -90,6 +90,25 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
             client: Some("dev-1".into()),
         },
         Op::List,
+        Op::Push {
+            enabled: false,
+            enrollment: None,
+        },
+        Op::PushOpen {
+            notice: "01".repeat(16),
+            action: crate::ops::push::Action::Open,
+        },
+        Op::PushAnswer {
+            claim: "02".repeat(16),
+            request: format!("push-{}", "01".repeat(16)),
+            terminal: "t".into(),
+            session: "s".into(),
+            turn: "1".into(),
+            question: "example".into(),
+            subject: "example".into(),
+            detail: String::new(),
+            path: "/repo/example".into(),
+        },
         Op::Cards { since: Some(3) },
         Op::Read {
             terminal: "t".into(),

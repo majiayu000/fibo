@@ -388,6 +388,9 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             super::http_ask::allow_notification(shared, &token)?;
             Ok(Reply::Ok)
         }
+        request @ Request::PhoneApproval { .. } => {
+            super::http_ask::phone::handle(shared, &supervisor(shared)?, request)
+        }
         Request::ReloadPlugins => {
             plugins::reload(shared)?;
             Ok(Reply::Ok)

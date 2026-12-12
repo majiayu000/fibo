@@ -5,6 +5,7 @@ import { router } from 'expo-router';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { confirm, oops } from '@/actions';
 import { tk, tr } from '@/i18n';
+import { usePush } from '@/push/provider';
 import { type Machine, forget, reconnect, relayFor, useHub, useLatency } from '@/remote/hub';
 import { Btn, Label, Nav, Round, Wide, useBottom } from '@/ui/kit';
 import { relayPlace } from '@/ui/parse';
@@ -13,14 +14,20 @@ import { type Theme, ago, useTheme } from '@/ui/theme';
 const ROLE = { view: tk('只看'), answer: tk('能答审批'), full: tk('完全控制') } as const;
 const OS: Record<string, string> = { macos: 'macOS', linux: 'Linux', windows: 'Windows' };
 
-async function remove(m: Machine) {
+async function remove(m: Machine, detach: (m: Machine) => Promise<boolean>) {
   const ok = await confirm(
     tr('从手机上移除「{name}」？', { name: m.name || tr('电脑') }),
     tr('要再连这台电脑得重新扫码配对。电脑那边的配对记录不受影响。这台电脑在手机上的未发送消息会一并删除。'),
     tr('移除'),
     true,
   );
-  if (ok) await forget(m.id).catch(() => oops(tr('未能移除这台电脑，请重试')));
+  if (ok) {
+    try {
+      if (await detach(m)) await forget(m.id, m);
+    } catch {
+      oops(tr('未能移除这台电脑，请重试'));
+    }
+  }
 }
 
 function Stat({ k, v, unit, t }: { k: string; v: string; unit?: string; t: Theme }) {
@@ -36,6 +43,7 @@ function Stat({ k, v, unit, t }: { k: string; v: string; unit?: string; t: Theme
 }
 
 function MachineCard({ m, t }: { m: Machine; t: Theme }) {
+  const { detach } = usePush();
   const latency = useLatency(m.id);
   const place = relayPlace(relayFor(m));
   const online = m.status === 'online';
@@ -68,6 +76,7 @@ function MachineCard({ m, t }: { m: Machine; t: Theme }) {
           <Text style={{ fontSize: 13, color: t.dim }} numberOfLines={2}>
             {[...facts, tr('经 {host}', { host: place.host })].join(' · ')}
           </Text>
+          <Wide kind="danger" height={40} label={tr('移除')} onPress={() => remove(m, detach)} textStyle={{ fontSize: 15 }} />
         </>
       ) : (
         <>
@@ -79,7 +88,7 @@ function MachineCard({ m, t }: { m: Machine; t: Theme }) {
               <View style={{ flex: 1 }}>
                 <Wide kind="grey" height={40} label={tr('重试')} onPress={() => reconnect(m.id)} textStyle={{ fontSize: 15 }} />
               </View>
-              <Wide kind="danger" height={40} label={tr('移除')} onPress={() => remove(m)} textStyle={{ fontSize: 15 }} />
+              <Wide kind="danger" height={40} label={tr('移除')} onPress={() => remove(m, detach)} textStyle={{ fontSize: 15 }} />
             </View>
           )}
         </>
