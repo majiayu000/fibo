@@ -772,3 +772,6 @@ fn same_inode_rewrite_of_a_claude_original_cannot_change_the_presented_turn() {
     );
     assert_eq!(r.state("a"), file);
 }
+
+#[path = "recovery_tests.rs"]
+mod recovery;

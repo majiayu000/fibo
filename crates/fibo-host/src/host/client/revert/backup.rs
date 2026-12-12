@@ -106,8 +106,27 @@ impl Plan {
                 fs::write_private(&dir.join(number.to_string()), &image.contents.bytes)?;
             }
         }
-        fs::write_private(&dir.join("manifest.json"), &manifest)
+        fs::write_private(&dir.join("manifest.json"), &manifest)?;
+        // Once every file is on disk, reopen all images and the manifest
+        // independently. No worktree write is allowed before this succeeds.
+        verify(&dir, "manifest.json", &manifest)?;
+        for (number, change) in self.changes.iter().enumerate() {
+            if let Some(image) = &change.expected.image {
+                verify(&dir, &number.to_string(), &image.contents.bytes)?;
+            }
+        }
+        Ok(())
     }
+}
+
+pub(super) fn verify(dir: &Path, name: &str, expected: &[u8]) -> io::Result<()> {
+    if fs::worktree::inspect(dir, name, expected.len())?
+        .image
+        .is_none_or(|s| s.contents.bytes != expected || s.contents.mode != 0o600)
+    {
+        return Err(io::Error::other(t!("无法核对还原备份，文件未改动")));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -6,3 +6,4 @@
 "改动太大，无法安全备份，请在终端中处理" = "These changes are too large to back up safely. Use the terminal."
 "还原备份已满，请先检查运行目录下的 reverted 文件夹" = "Restore backups are full. Check the reverted folder in the runtime directory."
 "备份目录可能被 Git 收录，请先检查运行目录" = "Git could include these backups. Check the runtime directory first."
+"无法核对还原备份，文件未改动" = "Could not verify the restore backup. Files were left untouched."

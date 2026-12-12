@@ -1,0 +1,91 @@
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+
+#[test]
+fn successful_restore_writes_a_complete_private_recovery_set_without_conflict_files() {
+    let r = Repo::new();
+    r.write("a", AFTER);
+    r.write("b", "agent\nmanual\n");
+    r.write("new", "new bytes\n");
+    disk::set_permissions(r.root.join("a"), disk::Permissions::from_mode(0o640)).unwrap();
+    disk::set_permissions(r.root.join("new"), disk::Permissions::from_mode(0o600)).unwrap();
+    let target =
+        r.codex(json!({"a": update(),"b": update(),"new":{"type":"add","content":"new bytes\n"}}));
+    let preview = ticket(
+        r.preview(target).unwrap(),
+        &[
+            ("a", Status::Restore),
+            ("b", Status::Conflict),
+            ("new", Status::Trash),
+        ],
+    );
+    let undo = ticket(
+        r.apply(&preview, false).unwrap(),
+        &[
+            ("a", Status::Restored),
+            ("b", Status::Conflict),
+            ("new", Status::Trashed),
+        ],
+    );
+    let root = r.runtime.join("reverted");
+    let mode = |path: &Path| disk::symlink_metadata(path).unwrap().permissions().mode() & 0o7777;
+    let sets: Vec<_> = disk::read_dir(&root)
+        .unwrap()
+        .map(|entry| {
+            let dir = entry.unwrap().path();
+            let name = dir.file_name().unwrap().to_str().unwrap();
+            let uuid = Uuid::parse_str(name).unwrap();
+            assert_eq!(
+                (uuid.to_string(), uuid.get_version_num(), uuid.get_variant()),
+                (name.to_owned(), 4, uuid::Variant::RFC4122)
+            );
+            let images: BTreeMap<_, _> = disk::read_dir(&dir)
+                .unwrap()
+                .map(|entry| {
+                    let e = entry.unwrap();
+                    (
+                        e.file_name().into_string().unwrap(),
+                        (mode(&e.path()), disk::read(e.path()).unwrap()),
+                    )
+                })
+                .collect();
+            (mode(&dir), images)
+        })
+        .collect();
+    let expected =
+        json!({"root":r.root,"files":[{"path":"a","mode":416},{"path":"new","mode":384}]});
+    let images = BTreeMap::from([
+        ("0".to_owned(), (0o600, AFTER.as_bytes().to_vec())),
+        ("1".to_owned(), (0o600, b"new bytes\n".to_vec())),
+        (
+            "manifest.json".to_owned(),
+            (0o600, serde_json::to_vec(&expected).unwrap()),
+        ),
+    ]);
+    assert_eq!((mode(&root), sets), (0o700, vec![(0o700, images)]));
+    assert_eq!(
+        r.apply(&undo, true).unwrap(),
+        done(&[("a", Status::Undone), ("new", Status::Undone)])
+    );
+    assert_eq!(
+        (mode(&r.root.join("a")), mode(&r.root.join("new"))),
+        (0o640, 0o600)
+    );
+}
+
+#[test]
+fn backup_verification_rejects_wrong_bytes_and_wider_permissions() {
+    let r = Repo::new();
+    let path = r.runtime.join("manifest.json");
+    let check = || {
+        super::super::backup::verify(&r.runtime, "manifest.json", b"safe")
+            .map_err(|e| e.to_string())
+    };
+    let refused = Err(t!("无法核对还原备份，文件未改动").to_owned());
+    fs::write_private(&path, b"oops").unwrap();
+    assert_eq!(check(), refused);
+    fs::write_private(&path, b"safe").unwrap();
+    assert_eq!(check(), Ok(()));
+    disk::set_permissions(&path, disk::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(check(), refused);
+}
