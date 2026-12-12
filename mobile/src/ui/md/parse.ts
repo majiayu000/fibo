@@ -11,7 +11,7 @@ export function readable(text: string): string {
 }
 
 /** Nothing here can mean Markdown, so the parser has nothing to add: half of all replies. */
-const MARKUP = /[*_`~[\]<>|#&\\!@]|^\s*(?:\d+[.)]|[-+=])(?:\s|$)|https?:|www\./m;
+const MARKUP = /[*_`~[\]<>|#&\\!@]|^\s*(?:\d+[.)]|-+|=+|\+)(?:\s|$)|https?:|www\./m;
 
 type Parser = { parse: (text: string) => Root };
 let parser: Parser | null = null;
