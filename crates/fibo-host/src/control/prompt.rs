@@ -38,6 +38,21 @@ pub(super) fn prompt(a: Args) -> io::Result<()> {
             "Agent 正在等你回答，没有发送；请先处理审批，普通问题可用 --force 代答"
         )));
     }
+    // Enter can steer the current turn or queue input for the next one. Only
+    // the former can finish this prompt without a different turn key.
+    let steer = if a.has("wait")
+        && phase_before == Phase::Working
+        && fibo_host::agent_adapter(session.runtime)
+            .turn_keys()
+            .is_some_and(|k| k.steer == b"\r")
+    {
+        w.content
+            .get(&session.id)
+            .and_then(|c| c.asks.last())
+            .map(|q| (text.clone(), &q.source))
+    } else {
+        None
+    };
     expect_ok(rpc(
         &a.socket,
         &Request::SendText {
@@ -53,6 +68,7 @@ pub(super) fn prompt(a: Args) -> io::Result<()> {
             session: &session.id,
             prior_turn: w.current_turn(&session.id),
             phase: phase_before,
+            steer,
             waiting_episode: w.content.get(&session.id).map_or(0, |c| c.waiting_episode),
         };
         let done = wait(
@@ -90,10 +106,33 @@ struct BeforePrompt<'a> {
     session: &'a str,
     prior_turn: Option<&'a str>,
     phase: Phase,
+    steer: Option<(String, &'a fibo_core::content::Source)>,
     waiting_episode: u32,
 }
 
 impl BeforePrompt<'_> {
+    fn finished_steer(&self, w: &Workspace) -> bool {
+        let Some((sent, previous)) = &self.steer else {
+            return false;
+        };
+        if self.prior_turn.is_none() || w.current_turn(self.session) != self.prior_turn {
+            return false;
+        }
+        // The old step may finish before Enter reaches the terminal. Require a
+        // matching user record later in the same log, not merely a newer timestamp.
+        w.content
+            .get(self.session)
+            .filter(|c| c.turn == fibo_core::content::Turn::Completed)
+            .and_then(|c| c.asks.last())
+            .is_some_and(|q| {
+                !previous.path.is_empty()
+                    && q.source.path == previous.path
+                    && q.source.inode == previous.inode
+                    && q.source.offset > previous.offset
+                    && q.text == *sent
+            })
+    }
+
     fn progressed(&self, w: &Workspace, id: &str, now: Phase) -> io::Result<bool> {
         if w.current_agent(id).map(|s| s.id.as_str()) != Some(self.session) {
             return Err(io::Error::other(t!("等待中的对话已离开这个终端")));
@@ -115,7 +154,7 @@ impl BeforePrompt<'_> {
             }
             // The Agent may have been busy when we sent the message. A
             // question that appeared since then still needs attention.
-            Phase::Working => now == Phase::Waiting,
+            Phase::Working => now == Phase::Waiting || now == Phase::Idle && self.finished_steer(w),
             Phase::None => false,
         })
     }

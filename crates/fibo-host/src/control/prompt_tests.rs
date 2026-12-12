@@ -238,3 +238,42 @@ fn prompt_wait_observes_a_new_question_when_the_agent_was_busy() {
     )
     .unwrap();
 }
+
+#[test]
+fn prompt_wait_accepts_a_logged_steer_but_not_just_the_old_turn_ending() {
+    use fibo_core::content::{Quote, Source};
+    let snapshot = |runtime, turn, text: &str, offset, inode| {
+        let mut w = state(turn, "original-turn", 1);
+        w.agent_sessions
+            .iter_mut()
+            .find(|s| s.id == "review")
+            .unwrap()
+            .runtime = runtime;
+        let c = std::sync::Arc::make_mut(w.content.get_mut("review").unwrap());
+        c.asks.push(Quote {
+            text: text.into(),
+            at: 1,
+            source: Source {
+                path: "test.log".into(),
+                inode,
+                offset,
+            },
+        });
+        w
+    };
+    let wait = |runtime, text: &str, offset, inode| {
+        let busy = snapshot(runtime, Turn::Running, "before", 20, 7);
+        let done = snapshot(runtime, Turn::Completed, text, offset, inode);
+        prompt_with_snapshots(vec![busy, done], &["send", "--wait", "--timeout", "0"])
+    };
+    wait(Agent::Codex, "send", 30, 7).unwrap();
+    for result in [
+        wait(Agent::Claude, "send", 30, 7),
+        wait(Agent::Codex, "before", 20, 7),
+        wait(Agent::Codex, "other", 30, 7),
+        wait(Agent::Codex, "send", 20, 7),
+        wait(Agent::Codex, "send", 30, 8),
+    ] {
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    }
+}
