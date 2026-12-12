@@ -139,7 +139,7 @@ export async function sync(
       }
     };
     if (typeof result === 'string') {
-      if (result === 'permission') await send({ enabled: false });
+      if (result === 'permission' && !await disable(peer)) return 'revoking';
       return result;
     }
     if (!validToken(result.token)) return 'token';

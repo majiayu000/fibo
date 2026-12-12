@@ -3,14 +3,15 @@
 import { isRunningInExpoGo, requireOptionalNativeModule } from 'expo';
 import Constants from 'expo-constants';
 import type { DevicePushToken, Notification, NotificationResponse } from 'expo-notifications';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { tr } from '../i18n';
 import { type Token, validToken } from './registration';
 import { ALLOW, CATEGORY, type Tap, parseTap } from './response';
+import type { Policy } from './policy';
 
 type SDK = typeof import('expo-notifications');
 
-export function nativePush(wanted: () => boolean) {
+export function nativePush(wanted: () => boolean, policy: Policy) {
   const extra = Constants.expoConfig?.extra;
   const project = extra?.eas?.projectId ?? Constants.easConfig?.projectId;
   if (Platform.OS !== 'ios' && Platform.OS !== 'android') return null;
@@ -19,7 +20,7 @@ export function nativePush(wanted: () => boolean) {
   try {
     if (!requireOptionalNativeModule('ExpoPushTokenManager')) return null;
     const sdk: SDK = require('expo-notifications');
-    return new NativePush(sdk, project, Platform.OS, wanted);
+    return new NativePush(sdk, project, Platform.OS, wanted, policy);
   } catch {
     return null;
   }
@@ -32,7 +33,8 @@ export class NativePush {
   private denied = false;
   private clearing?: Promise<void>;
 
-  constructor(private sdk: SDK, private projectId: string, private platform: 'android' | 'ios', private wanted: () => boolean) {}
+  constructor(private sdk: SDK, private projectId: string, private platform: 'android' | 'ios',
+    private wanted: () => boolean, private policy: Policy) {}
 
   /** Expo persists automatic registration across launches. A late getExpoPushTokenAsync
    * can enable it again, so both consent changes and every completed acquisition check it. */
@@ -40,40 +42,49 @@ export class NativePush {
     if (this.wanted() && !this.denied) return;
     this.device = undefined;
     if (!this.clearing) {
-      this.clearing = this.sdk.setAutoServerRegistrationEnabledAsync(false)
+      this.clearing = Promise.resolve().then(() => this.sdk.setAutoServerRegistrationEnabledAsync(false))
+        .then(() => this.policy.cleanup(false), () => this.policy.cleanup(true))
         .finally(() => { this.clearing = undefined; });
     }
     await this.clearing;
   }
 
   async reconcile(): Promise<void> {
+    await this.policy.retry();
     if (!this.wanted()) return this.clearUnused();
     await this.permission(false);
+  }
+
+  private async revoked(): Promise<'permission'> {
+    this.denied = true;
+    // Stop every paired host even when Expo refuses to clear its native state.
+    // The provider sends these per-pairing pending writes on any paired channel.
+    await this.policy.denied();
+    await this.clearUnused();
+    return 'permission';
   }
 
   /** Only a user turning on a specific computer is allowed to request permission. */
   async permission(prompt: boolean): Promise<'ok' | 'permission' | 'build'> {
     const sdk = this.sdk;
+    let allowed: boolean;
     try {
       if (this.platform === 'android') {
         const channel = await sdk.setNotificationChannelAsync('fibo', {
           name: 'Fibo', importance: sdk.AndroidImportance.HIGH,
           lockscreenVisibility: sdk.AndroidNotificationVisibility.PRIVATE,
         });
-        if (channel?.importance === sdk.AndroidImportance.NONE) {
-          this.denied = true;
-          await this.clearUnused();
-          return 'permission';
-        }
+        if (channel?.importance === sdk.AndroidImportance.NONE) return this.revoked();
       }
       let permission = await sdk.getPermissionsAsync();
       if (prompt && !permission.granted && permission.canAskAgain) permission = await sdk.requestPermissionsAsync();
-      this.denied = !permission.granted;
-      if (this.denied) await this.clearUnused();
-      return permission.granted ? 'ok' : 'permission';
+      allowed = permission.granted;
     } catch {
       return 'build';
     }
+    if (!allowed) return this.revoked();
+    this.denied = false;
+    return 'ok';
   }
 
   /** Concurrent pairings share one token acquisition. Never store it in a settings file. */
@@ -88,7 +99,7 @@ export class NativePush {
 
   private async getToken(): Promise<Token> {
     if (!this.wanted()) {
-      await this.clearUnused().catch(() => undefined);
+      await this.clearUnused();
       return 'permission';
     }
     const permission = await this.permission(false);
@@ -108,13 +119,15 @@ export class NativePush {
         projectId: this.projectId, ...(this.device && { devicePushToken: this.device }),
       });
       if (!this.wanted() || this.denied) return 'permission';
-      return result.type === 'expo' && validToken(result.data) ? { token: result.data, project: this.projectId } : 'token';
+      if (result.type !== 'expo' || !validToken(result.data)) return 'token';
+      await this.policy.cleanup(false);
+      return { token: result.data, project: this.projectId };
     } catch {
       return 'token';
     } finally {
       // A cleanup already writing before Expo enabled auto-registration is not sufficient.
-      await this.clearing?.catch(() => undefined);
-      await this.clearUnused().catch(() => undefined);
+      await this.clearing;
+      await this.clearUnused();
     }
   }
 
@@ -140,8 +153,11 @@ export class NativePush {
     };
     const subs: { remove(): void }[] = [];
     const stop = () => {
-      for (const sub of subs) sub.remove();
-      sdk.setNotificationHandler(null);
+      // A partially installed native adapter can also throw while unwinding.
+      for (const sub of subs) {
+        try { sub.remove(); } catch { /* already gone */ }
+      }
+      try { sdk.setNotificationHandler(null); } catch { /* no handler installed */ }
     };
     try {
       sdk.setNotificationHandler({
@@ -167,4 +183,32 @@ export class NativePush {
       return null;
     }
   }
+}
+
+/** A missing response listener disables new registrations, not permission checks
+ * and cleanup for an existing installation. Keep the latter for every foreground. */
+export function attachNative(
+  sdk: NativePush,
+  accept: (tap: Tap) => boolean,
+  receive: (tap: Tap) => void,
+  renew: () => void,
+  inactive: () => void,
+) {
+  const observe = sdk.observe(accept, receive, renew);
+  const subscription = AppState.addEventListener('change', async state => {
+    if (state !== 'active') {
+      inactive();
+      return;
+    }
+    await sdk.reconcile();
+    if (observe) renew();
+  });
+  return {
+    driver: observe ? sdk : null,
+    cleanup: sdk,
+    stop() {
+      subscription.remove();
+      observe?.();
+    },
+  };
 }

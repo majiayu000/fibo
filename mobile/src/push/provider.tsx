@@ -7,7 +7,8 @@ import { confirm, oops } from '../actions';
 import { tr, useLang } from '../i18n';
 import { type Machine, getMachine, refresh, remote, useHub } from '../remote/hub';
 import { settings, useSettings } from '../store/settings';
-import { type NativePush, nativePush } from './native';
+import { type NativePush, attachNative, nativePush } from './native';
+import { type Policy, registrationPolicy } from './policy';
 import { type Status, beforeDetach, canDisable, choice, pairing, registrationAllowed, supported, sync } from './registration';
 import { type Review, type Tap, matches, openNotice } from './response';
 import { ReviewSheet } from './review';
@@ -25,8 +26,10 @@ const active = () => AppState.currentState === 'active';
 const stale = () => oops(tr('这条提醒已失效或电脑没有连上，请在首页查看。'));
 
 type Mark = (key: string, status: Status) => void;
-function Enrollment({ m, driver, revision, mark }: { m: Machine; driver: NativePush | null; revision: number; mark: Mark }) {
-  const config = useSettings();
+function Enrollment({ m, driver, revision, mark, policy }: {
+  m: Machine; driver: NativePush | null; revision: number; mark: Mark; policy: Policy;
+}) {
+  const config = policy.effective(useSettings());
   const language = useLang();
   const key = pairing(m);
   const enabled = config.push?.[key];
@@ -39,7 +42,7 @@ function Enrollment({ m, driver, revision, mark }: { m: Machine; driver: NativeP
     let live = true;
     const current = () => {
       const machine = getMachine(id);
-      const prefs = settings.get();
+      const prefs = policy.effective();
       return live && !!machine && pairing(machine) === key && (enabled ? supported(machine, peer) : canDisable(machine, peer)) && remote(id) === peer
         && prefs.push?.[key] === enabled && prefs.notify === notify;
     };
@@ -47,26 +50,30 @@ function Enrollment({ m, driver, revision, mark }: { m: Machine; driver: NativeP
     if (!machine || !current()) return;
     mark(key, enabled ? 'syncing' : 'revoking');
     const obtain = () => driver?.obtain() ?? Promise.resolve('build' as const);
-    void sync(machine, peer, settings.get(), language, -new Date().getTimezoneOffset(), obtain, current)
+    void sync(machine, peer, policy.effective(), language, -new Date().getTimezoneOffset(), obtain, current)
       .then(async status => {
         if (!current()) return;
         mark(key, status);
         if (status === 'off') {
           // Remove the pending unsubscribe only after the device's host acknowledged it.
-          await settings.set(v => v.push?.[key] === false ? choice(v, key, undefined) : v);
+          await settings.set(v => policy.effective(v).push?.[key] === false ? choice(v, key, undefined) : v);
         }
       }).catch(() => { if (current()) mark(key, enabled ? 'failed' : 'revoking'); });
     return () => { live = false; };
-  }, [enabled, id, key, ready, peer, driver, revision, language, notify, mark]);
+  }, [enabled, id, key, ready, peer, driver, revision, language, notify, mark, policy]);
   return null;
 }
 
 export function PushProvider({ children }: { children: ReactNode }) {
   const { machines } = useHub();
-  const prefs = useSettings();
-  const [driver, setDriver] = useState<NativePush | null>(null);
+  const [native, setNative] = useState<ReturnType<typeof attachNative> | null>(null);
+  const driver = native?.driver ?? null;
   const [statuses, setStatuses] = useState<Record<string, Status>>({});
   const [revision, setRevision] = useState(0);
+  const [policy] = useState(() => registrationPolicy(settings, kind => oops(kind === 'storage'
+    ? tr('设置没有保存，请重试') : tr('无法确认系统推送登记已关闭，请检查通知权限。')),
+  () => setRevision(n => n + 1)));
+  const prefs = policy.effective(useSettings());
   const [pending, setPending] = useState<Tap | null>(null);
   const [review, show] = useState<Review | null>(null);
   const visit = useRef(0);
@@ -79,42 +86,38 @@ export function PushProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const sdk = nativePush(() => owners.current.some(m => settings.get().push?.[pairing(m)] === true));
-    if (!sdk) return;
+    const sdk = nativePush(() => owners.current.some(m => policy.effective().push?.[pairing(m)] === true), policy);
+    if (!sdk) {
+      if (settings.get().pushCleanupPending) oops(tr('无法确认系统推送登记已关闭，请检查通知权限。'));
+      return;
+    }
     const renew = () => setRevision(n => n + 1);
-    const observe = sdk.observe(
-      tap => owners.current.some(m => settings.get().push?.[pairing(m)] === true && matches(tap, m)),
+    const runtime = attachNative(
+      sdk,
+      tap => owners.current.some(m => policy.effective().push?.[pairing(m)] === true && matches(tap, m)),
       tap => {
         invalidate();
         show(null);
         setPending(tap);
       },
       renew,
-    );
-    if (!observe) {
-      void sdk.clearUnused().catch(() => undefined);
-      return;
-    }
-    setDriver(sdk);
-    const sub = AppState.addEventListener('change', state => {
-      if (state === 'active') renew();
-      else {
+      () => {
         invalidate();
         show(null);
-      }
-    });
+      },
+    );
+    setNative(runtime);
     return () => {
       invalidate();
-      sub.remove();
-      observe();
+      runtime.stop();
     };
-  }, [invalidate]);
+  }, [invalidate, policy]);
 
   // Reconcile persisted Expo registration even when there is no online push relay.
   const wanted = machines.some(m => prefs.push?.[pairing(m)] === true);
   useEffect(() => {
-    void driver?.reconcile().catch(() => oops(tr('无法确认系统推送登记已关闭，请检查通知权限。')));
-  }, [driver, wanted, revision]);
+    void native?.cleanup.reconcile();
+  }, [native, wanted]);
 
   // Do not keep consent for a deleted or replaced pairing, even if its link is scanned again.
   useEffect(() => {
@@ -153,7 +156,7 @@ export function PushProvider({ children }: { children: ReactNode }) {
     const read = () => {
       const machine = getMachine(owner.id);
       if (!machine || !active() || visit.current !== at || remote(owner.id) !== peer) return null;
-      return { machine, peer, settings: settings.get() };
+      return { machine, peer, settings: policy.effective() };
     };
     const open = async () => {
       if (await driver.permission(false) !== 'ok') return null;
@@ -166,9 +169,9 @@ export function PushProvider({ children }: { children: ReactNode }) {
       else if ('chat' in value) router.push({ pathname: '/chat', params: value.chat });
       else if (value.review.current()) show(value.review);
     });
-  }, [pending, revision, driver, machines, prefs.push]);
+  }, [pending, revision, driver, machines, prefs.push, policy]);
 
-  const available = (m: Machine) => !!driver && supported(m, remote(m.id));
+  const available = (m: Machine) => !!driver && !policy.blocked(pairing(m)) && supported(m, remote(m.id));
   const status = (m: Machine): Status => {
     const key = pairing(m);
     if (prefs.push?.[key] === false) return 'revoking';
@@ -178,7 +181,6 @@ export function PushProvider({ children }: { children: ReactNode }) {
     if (prefs.push?.[key] !== true && statuses[key] === 'registered') return 'off';
     return statuses[key] ?? (prefs.push?.[key] === true ? 'syncing' : 'off');
   };
-  const clearUnused = () => driver?.clearUnused().catch(() => oops(tr('无法确认系统推送登记已关闭，请检查通知权限。')));
   const change = async (m: Machine, enabled: boolean) => {
     if (asking.current || (enabled && !available(m))) return;
     const key = pairing(m);
@@ -195,7 +197,7 @@ export function PushProvider({ children }: { children: ReactNode }) {
       if (!allowed() || !current || pairing(current) !== key || (enabled && !available(current))) return mark(key, 'failed');
       await settings.set(v => allowed() ? choice(v, key, enabled) : v);
       if (enabled) setRevision(n => n + 1);
-      else await clearUnused();
+      else await native?.cleanup.clearUnused();
     } catch {
       mark(key, 'failed');
       oops(tr('设置没有保存，请重试'));
@@ -214,7 +216,7 @@ export function PushProvider({ children }: { children: ReactNode }) {
         // Queue after any in-progress grant and inspect the committed value, since
         // reading before saving can miss the first opt-in finishing at the same time.
         await settings.set(v => v.push?.[key] === undefined ? v : choice(v, key, enabled));
-        if (enabled === false) await clearUnused();
+        if (enabled === false) await native?.cleanup.clearUnused();
       },
       confirmLocal: () => confirm(
         tr('还没有确认「{name}」已停发提醒', { name: m.name || tr('电脑') }),
@@ -228,7 +230,7 @@ export function PushProvider({ children }: { children: ReactNode }) {
     <Context.Provider value={{ status, change, available, detach }}>
       {children}
       {machines.map(m => (
-        <Enrollment key={pairing(m)} m={m} driver={driver} revision={revision} mark={mark} />
+        <Enrollment key={pairing(m)} m={m} driver={driver} revision={revision} mark={mark} policy={policy} />
       ))}
       {review && <ReviewSheet review={review} close={() => { visit.current++; show(null); }} />}
     </Context.Provider>

@@ -12,6 +12,8 @@ export type Settings = {
   notify: { approval: boolean; waiting: boolean; error: boolean; done: boolean; quiet: boolean };
   /** Pairing-specific consent. False means an unsubscribe still needs acknowledgement. */
   push: Record<string, boolean>;
+  /** The SDK still needs to acknowledge stopping automatic token registration. */
+  pushCleanupPending?: boolean;
 };
 
 export const settings = persistedFile<Settings>('mooring.settings', {

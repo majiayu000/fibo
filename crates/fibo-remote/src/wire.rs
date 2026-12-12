@@ -86,6 +86,10 @@ pub enum Frame {
     Push {
         delivery: crate::ops::push::Delivery,
     },
+    /// Stop a queued retry. A request already handed to the provider cannot be recalled.
+    PushCancel {
+        notice: String,
+    },
     /// Expo rejected this particular destination. Never echo a delivery token.
     PushInvalid {
         notice: String,

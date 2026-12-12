@@ -17,6 +17,14 @@ const RECEIPTS: &str = "/--/api/v2/push/getReceipts";
 pub(super) struct Client {
     authorization: header::HeaderValue,
     tls: TlsConnector,
+    #[cfg(test)]
+    pub(super) simulated: std::sync::Mutex<Option<Simulation>>,
+}
+
+#[cfg(test)]
+pub(super) struct Simulation {
+    pub(super) calls: Vec<(String, Value)>,
+    pub(super) replies: std::collections::VecDeque<Result>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -111,6 +119,8 @@ impl Client {
         Some(Self {
             authorization,
             tls: TlsConnector::from(Arc::new(config)),
+            #[cfg(test)]
+            simulated: std::sync::Mutex::default(),
         })
     }
 
@@ -123,13 +133,19 @@ impl Client {
     }
 
     async fn post(&self, value: Value, receipt: Option<&str>) -> Result {
+        let endpoint = if receipt.is_some() { RECEIPTS } else { SEND };
+        #[cfg(test)]
+        if let Some(script) = self.simulated.lock().unwrap().as_mut() {
+            script.calls.push((endpoint.into(), value));
+            return script.replies.pop_front().expect("unexpected Expo request");
+        }
         let task = async {
             let tcp = TcpStream::connect((HOST, 443)).await.ok()?;
             let tls = self.tls.connect(HOST.try_into().ok()?, tcp).await.ok()?;
             let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
                 .await
                 .ok()?;
-            let request = Request::post(if receipt.is_some() { RECEIPTS } else { SEND })
+            let request = Request::post(endpoint)
                 .header(header::HOST, HOST)
                 .header(header::AUTHORIZATION, self.authorization.clone())
                 .header(header::ACCEPT, "application/json")

@@ -22,6 +22,7 @@ const MAX_PENDING: usize = 1024;
 const RECEIPT_DELAY: Duration = Duration::from_secs(15 * 60);
 
 pub struct Service {
+    clock: fn() -> u64,
     project: String,
     client: expo::Client,
     recent: Mutex<VecDeque<Sent>>,
@@ -61,6 +62,7 @@ impl Config {
             .and_then(expo::Client::new)
             .ok_or_else(invalid)?;
         self.push = Some(Arc::new(Service {
+            clock: now,
             project,
             client,
             recent: Mutex::default(),
@@ -86,6 +88,7 @@ struct Sent {
     owner: String,
     route: String,
     id: String,
+    cancelled: bool,
 }
 
 fn now() -> u64 {
@@ -149,12 +152,35 @@ impl Service {
             return false;
         }
         recent.push_back(Sent {
+            cancelled: false,
             at,
             owner: owner.into(),
             route: d.route.clone(),
             id: d.notice.clone(),
         });
         true
+    }
+
+    pub(super) fn cancel(&self, relay: &Relay, agent: &Arc<Agent>, owner: &str, notice: &str) {
+        let Ok(mut recent) = self.recent.lock() else {
+            return;
+        };
+        if let Some(item) = recent
+            .iter_mut()
+            .find(|item| item.id == notice && item.owner == owner)
+        {
+            if relay.owns(owner, agent, &item.route) {
+                item.cancelled = true;
+            }
+        }
+    }
+
+    fn active(&self, owner: &str, notice: &str) -> bool {
+        self.recent.lock().is_ok_and(|recent| {
+            recent
+                .iter()
+                .any(|item| item.id == notice && item.owner == owner && !item.cancelled)
+        })
     }
 
     /// A definite refusal can be retried within the remaining TTL. A lost HTTP reply
@@ -224,7 +250,7 @@ impl Service {
         let Ok(slot) = self.pending.clone().try_acquire_owned() else {
             return;
         };
-        if !relay.owns(owner, agent, &d.route) || !self.admit(owner, &d, now()) {
+        if !relay.owns(owner, agent, &d.route) || !self.admit(owner, &d, (self.clock)()) {
             return;
         }
         let service = self.clone();
@@ -233,11 +259,13 @@ impl Service {
         let owner = owner.to_owned();
         tokio::spawn(async move {
             let current = || match (agent.upgrade(), relay.upgrade()) {
-                (Some(agent), Some(relay)) => relay.owns(&owner, &agent, &d.route),
+                (Some(agent), Some(relay)) => {
+                    service.active(&owner, &d.notice) && relay.owns(&owner, &agent, &d.route)
+                }
                 _ => false,
             };
             let result = service
-                .send(&d, current, now, |body| service.client.send(body))
+                .send(&d, current, service.clock, |body| service.client.send(body))
                 .await;
             drop(slot);
             let route = d.route.clone();

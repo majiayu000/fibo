@@ -25,6 +25,8 @@ export const settings: Record<string, Entry> = {
   '这台电脑还可能发来提醒。请在电脑上撤销这次配对以停止推送。':
     'This computer may still send notifications. Revoke this pairing on the computer to stop them.',
   '无法确认系统推送登记已关闭，请检查通知权限。': 'Could not verify that automatic push registration stopped. Check notification permissions.',
+  '系统自动推送登记未能关闭。请检查通知权限，回到 App 时会重试。':
+    'Automatic push registration has not stopped. Check notification permissions. Fibo will retry when you return.',
   '还没有确认「{name}」已停发提醒': '“{name}” has not confirmed it stopped sending alerts',
   仍然更换配对: 'Replace pairing anyway',
   仅从手机移除: 'Remove from phone only',

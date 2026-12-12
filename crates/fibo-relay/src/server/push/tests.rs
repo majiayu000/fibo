@@ -318,3 +318,152 @@ async fn pending_receipts_use_a_separate_budget_and_recheck_after_transient_fail
         )
     );
 }
+
+fn simulated(replies: VecDeque<expo::Result>) -> (Arc<Relay>, Arc<Service>, Arc<Agent>) {
+    use crate::limit::{Limits, Rules};
+    let mut config = configured();
+    let service = Arc::get_mut(config.push.as_mut().unwrap()).unwrap();
+    service.clock = || 1000;
+    *service.client.simulated.lock().unwrap() = Some(expo::Simulation {
+        calls: vec![],
+        replies,
+    });
+    let service = config.push.clone().unwrap();
+    let relay = Arc::new(Relay {
+        config,
+        limits: Limits::new(Rules::default()),
+        agents: Mutex::default(),
+        routes: Mutex::default(),
+    });
+    let (agent, _rx) = super::super::tests::dummy_agent(4);
+    relay
+        .register_agent(
+            "owner".into(),
+            agent.clone(),
+            4,
+            vec![],
+            (vec![delivery().route], vec![]),
+        )
+        .unwrap();
+    (relay, service, agent)
+}
+
+fn expected_payload() -> (String, serde_json::Value) {
+    (
+        "/--/api/v2/push/send".into(),
+        json!({
+            "to":"ExpoPushToken[unit_test_only]","title":"Fibo","body":"有一项审批在等你",
+            "sound":"default","channelId":"fibo","ttl":300,"categoryId":"fiboApproval",
+            "data":{"fibo":1,"notice":"01".repeat(16),"proof":"02".repeat(32)}
+        }),
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn dispatch_frees_send_capacity_before_its_receipt_and_reports_to_the_reconnected_owner() {
+    // Moving drop(slot) past check() holds the send backlog for 15 minutes. A stale
+    // Weak<Agent> recipient loses the invalidation after the authorized reconnect.
+    use super::super::Out;
+    use axum::extract::ws::Message;
+    let (relay, service, first) = simulated(VecDeque::from([Ticket("accepted".into()), Invalid]));
+    service.dispatch(&relay, &first, "owner", delivery());
+    tokio::task::yield_now().await;
+    let calls = || {
+        service
+            .client
+            .simulated
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .calls
+            .clone()
+    };
+    let budgets = || {
+        (
+            service.pending.available_permits(),
+            service.sending.available_permits(),
+            service.receipts.available_permits(),
+            service.checking.available_permits(),
+        )
+    };
+    assert_eq!(
+        (calls(), budgets()),
+        (vec![expected_payload()], (1024, 16, 8191, 4))
+    );
+    let (next, mut rx) = super::super::tests::dummy_agent(4);
+    relay
+        .register_agent(
+            "owner".into(),
+            next,
+            4,
+            vec![],
+            (vec![delivery().route], vec![]),
+        )
+        .unwrap();
+    drop(first);
+    tokio::time::advance(RECEIPT_DELAY).await;
+    tokio::task::yield_now().await;
+    let Out::Msg(Message::Text(t), None) = rx.try_recv().unwrap() else {
+        panic!("missing invalidation")
+    };
+    assert_eq!(
+        (
+            calls(),
+            budgets(),
+            serde_json::from_str::<Frame>(&t).unwrap(),
+            rx.try_recv().err()
+        ),
+        (
+            vec![
+                expected_payload(),
+                (
+                    "/--/api/v2/push/getReceipts".into(),
+                    json!({"ids":["accepted"]})
+                )
+            ],
+            (1024, 16, 8192, 4),
+            Frame::PushInvalid {
+                notice: "01".repeat(16)
+            },
+            Some(tokio::sync::mpsc::error::TryRecvError::Empty)
+        )
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_current_owner_can_cancel_a_rejected_delivery_before_the_next_attempt() {
+    // Skipping the cancellation check issues a second HTTP call after an acknowledged stop.
+    let (relay, service, agent) = simulated(VecDeque::from([expo::Result::RefusedBusy, Accepted]));
+    service.dispatch(&relay, &agent, "owner", delivery());
+    tokio::task::yield_now().await;
+    let notice = "01".repeat(16);
+    service.cancel(&relay, &agent, "other", &notice);
+    let untouched = service.active("owner", &notice);
+    let (stale, _rx) = super::super::tests::dummy_agent(4);
+    service.cancel(&relay, &stale, "owner", &notice);
+    let still_active = service.active("owner", &notice);
+    service.cancel(&relay, &agent, "owner", &notice);
+    tokio::time::advance(Duration::from_secs(2)).await;
+    tokio::task::yield_now().await;
+    let trace = service.client.simulated.lock().unwrap();
+    let trace = trace.as_ref().unwrap();
+    assert_eq!(
+        (
+            untouched,
+            still_active,
+            service.active("owner", &notice),
+            &trace.calls,
+            &trace.replies,
+            service.pending.available_permits()
+        ),
+        (
+            true,
+            true,
+            false,
+            &vec![expected_payload()],
+            &VecDeque::from([Accepted]),
+            1024
+        )
+    );
+}

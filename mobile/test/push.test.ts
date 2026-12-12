@@ -109,9 +109,11 @@ test('revocation works without a token and a lost acknowledgement stays pending'
   expect(await Promise.all([
     enroll({ prefs, reply: { enabled: false } }), enroll({ prefs, reply: new Error('offline') }),
     enroll({ prefs, machine: { ...machine, status: 'offline' } }), enroll({ token: 'permission', reply: { enabled: false } }),
+    enroll({ token: 'permission', reply: { enabled: true } }), enroll({ token: 'permission', reply: new Error('lost') }),
   ])).toEqual([
     { status: 'off', calls: [off] }, { status: 'revoking', calls: [off] },
     { status: 'revoking', calls: [] }, { status: 'permission', calls: [['obtain'], off] },
+    { status: 'revoking', calls: [['obtain'], off] }, { status: 'revoking', calls: [['obtain'], off] },
   ]);
 });
 

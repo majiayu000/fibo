@@ -242,6 +242,11 @@ pub(super) async fn run_agent(relay: Arc<Relay>, socket: WebSocket) {
                         push.dispatch(&relay, &agent, &token_hash, delivery);
                     }
                 }
+                Ok(Frame::PushCancel { notice }) => {
+                    if let Some(push) = config.service(proto) {
+                        push.cancel(&relay, &agent, &token_hash, &notice);
+                    }
+                }
                 Ok(Frame::Werr { id, .. }) => {
                     agent.close_phone(&id, 1011, "Machine could not open the socket".into())
                 }

@@ -25,23 +25,34 @@ pub fn eligible(d: &Device, at_ms: u64) -> bool {
         && d.route_hash().is_some()
 }
 
+/// Return the exact retired registration so canceling its queued deliveries cannot
+/// accidentally cancel a later grant for the same device on another connection.
 pub fn update(
     socket: &Path,
     device: &str,
     role: Role,
     session_epoch: &mut String,
     enable: Option<(Enrollment, &str)>,
-) -> io::Result<()> {
+) -> io::Result<Option<String>> {
     let _held = lock(socket)?;
     let mut devices = load_for_update(socket)?;
     let phone = devices
         .iter_mut()
         .find(|d| d.id == device && d.role == role && eligible(d, now_ms()))
         .ok_or_else(denied)?;
+    // An older channel must not revive a stopped subscription or delete a newer
+    // grant. It may still observe that the requested stop is already complete.
+    if phone.push_epoch != *session_epoch {
+        return if enable.is_none() && phone.push.is_none() {
+            Ok(None)
+        } else {
+            Err(denied())
+        };
+    }
+    let previous = phone.push.as_ref().map(|p| p.revision.clone());
     phone.push = match enable {
         Some((preferences, relay)) => {
-            if phone.push_epoch != *session_epoch
-                || !preferences.valid()
+            if !preferences.valid()
                 || !fibo_remote::link::Link::websocket_base(relay)
                     .is_ok_and(|base| base.starts_with("wss://"))
             {
@@ -53,7 +64,7 @@ pub fn update(
                     p.relay = relay.to_owned();
                     save(socket, &devices)?;
                 }
-                return Ok(());
+                return Ok(None);
             }
             Some(Subscription {
                 preferences,
@@ -61,17 +72,14 @@ pub fn update(
                 revision: uuid::Uuid::new_v4().simple().to_string(),
             })
         }
-        None => {
-            // Fence writes already in transit from another socket even when its first
-            // enrollment has not arrived yet. Only this socket learns the new epoch.
-            phone.push_epoch = uuid::Uuid::new_v4().simple().to_string();
-            None
-        }
+        None => None,
     };
-    let next = phone.push_epoch.clone();
+    // Fence queued writes from the old connection, even before the first enrollment.
+    let next = uuid::Uuid::new_v4().simple().to_string();
+    phone.push_epoch.clone_from(&next);
     save(socket, &devices)?;
     *session_epoch = next;
-    Ok(())
+    Ok(previous)
 }
 
 pub fn lookup(socket: &Path, device: &str, revision: &str) -> io::Result<Device> {

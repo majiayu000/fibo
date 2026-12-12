@@ -400,3 +400,74 @@ fn changing_only_the_delivery_route_keeps_the_original_notice_revision() {
     expected.relay = route.into();
     assert_eq!(f.register().push, Some(expected));
 }
+
+#[test]
+fn an_older_disable_cannot_delete_a_reenabled_subscription() {
+    // Checking only renewals would let the old relay clear the second explicit grant.
+    let f = Fixture::new();
+    let d = f.register();
+    let mut earlier = f.access.clone();
+    earlier.push = Some(f.hub.session(&d, false));
+    let off = json!({"op":"push","enabled":false,"id":1});
+    let stale_off = || request(&f.socket, &earlier, &off).map_err(|e| e.to_string());
+    assert_eq!(f.send(off.clone()), Ok(json!({"enabled":false})));
+    assert_eq!(stale_off(), Ok(json!({"enabled":false})));
+    let mut interim = f.access.clone();
+    interim.push = Some(f.hub.session(&f.phone(), false));
+    let expected = f.register().push;
+    assert_eq!(stale_off(), Err("push pairing unavailable".into()));
+    assert_eq!(
+        request(&f.socket, &interim, &off).map_err(|e| e.to_string()),
+        Err("push pairing unavailable".into())
+    );
+    assert_eq!(f.phone().push, expected);
+    assert_eq!(f.send(off.clone()), Ok(json!({"enabled":false})));
+    assert_eq!(f.phone().push, None);
+}
+
+#[test]
+fn opting_out_cancels_only_this_phones_queued_deliveries_on_the_original_path() {
+    // Clearing local state without a cancel frame would leave the relay free to retry.
+    let mut f = Fixture::new();
+    let phone = f.register();
+    let revision = phone.push.unwrap().revision;
+    let notice = "ab".repeat(16);
+    for (id, device) in [
+        (notice.clone(), f.phone.clone()),
+        ("cd".repeat(16), "other".into()),
+    ] {
+        f.hub.0.lock().unwrap().receipts.insert(
+            id,
+            Receipt {
+                relay: RELAY.into(),
+                device,
+                revision: revision.clone(),
+                expires: devices::now() + 3600,
+            },
+        );
+    }
+    assert_eq!(
+        f.send(json!({"id":2,"op":"push","enabled":false})),
+        Ok(json!({"enabled":false}))
+    );
+    let cancel = f.rx.try_recv().unwrap().into_text().unwrap();
+    assert_eq!(
+        (
+            serde_json::from_str::<Frame>(&cancel).unwrap(),
+            f.rx.try_recv().err(),
+            f.hub
+                .0
+                .lock()
+                .unwrap()
+                .receipts
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+        ),
+        (
+            Frame::PushCancel { notice },
+            Some(mpsc::error::TryRecvError::Empty),
+            vec!["cd".repeat(16)]
+        )
+    );
+}

@@ -1,6 +1,6 @@
 use super::*;
 
-fn dummy_agent(proto: u32) -> (Arc<Agent>, mpsc::UnboundedReceiver<Out>) {
+pub(super) fn dummy_agent(proto: u32) -> (Arc<Agent>, mpsc::UnboundedReceiver<Out>) {
     let (out, rx) = mpsc::unbounded_channel();
     let (cut, _cut_rx) = watch::channel(None);
     let agent = Arc::new(Agent {

@@ -160,6 +160,29 @@ impl Hub {
 }
 
 impl State {
+    fn cancel(&mut self, device: &str, revision: &str, now: u64) {
+        self.pending
+            .retain(|_, p| p.device != device || p.revision != revision);
+        self.receipts.retain(|notice, receipt| {
+            if receipt.device != device || receipt.revision != revision {
+                return true;
+            }
+            if now < receipt.expires.saturating_sub(3600 - push::TTL) {
+                if let Some(tx) = self
+                    .paths
+                    .get(&receipt.relay)
+                    .and_then(|p| p.sender.upgrade())
+                {
+                    let frame = Frame::PushCancel {
+                        notice: notice.clone(),
+                    };
+                    let _ = tx.send(Message::text(frame.to_text()));
+                }
+            }
+            false
+        });
+    }
+
     fn path(&self, relay: &str, project: &str) -> Option<UnboundedSender<Message>> {
         let path = self.paths.get(relay)?;
         if path.project != project {
@@ -374,15 +397,14 @@ pub(crate) fn request(socket: &Path, access: &Access, raw: &Value) -> io::Result
                     return Err(expired());
                 }
             }
-            subscriptions::update(
+            if let Some(retired) = subscriptions::update(
                 socket,
                 device,
                 access.role,
                 &mut *session.epoch.lock().map_err(|_| expired())?,
                 enrollment.map(|c| (c, relay.as_str())),
-            )?;
-            if !enabled {
-                lock()?.pending.retain(|_, p| p.device != *device);
+            )? {
+                lock()?.cancel(device, &retired, devices::now());
             }
             Ok(json!({ "enabled": enabled }))
         }

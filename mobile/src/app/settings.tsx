@@ -58,13 +58,16 @@ export default function SettingsScreen() {
       <Nav big title={tr('通知与设置')} />
       <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 8, gap: 12, paddingBottom: bottom + 16 }}>
         <Label>{tr('接收哪些电脑的提醒')}</Label>
+        {v.pushCleanupPending && <Text accessibilityRole="alert" style={{ color: t.err, lineHeight: 19 }}>
+          {tr('系统自动推送登记未能关闭。请检查通知权限，回到 App 时会重试。')}
+        </Text>}
         {machines.length === 0 ? (
           <Text style={{ color: t.dim }}>{tr('还没有配对电脑')}</Text>
         ) : (
           <View style={[s.sheet, { backgroundColor: t.card, borderColor: t.line }]}>
             {machines.map((m, i) => {
               const status = push.status(m);
-              const wanted = v.push?.[pairing(m)] === true;
+              const wanted = v.push?.[pairing(m)] === true && status !== 'revoking';
               const name = m.name || tr('电脑');
               return (
                 <Item key={m.id} t={t} title={name} sub={statusWords(status)} last={i === machines.length - 1}>
