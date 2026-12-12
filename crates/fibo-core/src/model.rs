@@ -62,7 +62,7 @@ pub struct Workspace {
     pub terminals: Vec<Terminal>,
     /// Shared row by row between copies of the workspace; see `SharedRow`.
     pub agent_sessions: Vec<SharedRow<AgentSession>>,
-    pub content: rustc_hash::FxHashMap<String, std::sync::Arc<crate::content::Content>>,
+    pub content: ContentMap,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -611,9 +611,11 @@ impl Workspace {
 }
 
 mod agent_start;
+mod content_map;
 mod history;
 mod outcome_versions;
 pub use agent_start::AgentStart;
+pub use content_map::ContentMap;
 pub use history::History;
 pub use outcome_versions::OutcomeVersions;
 mod edit;

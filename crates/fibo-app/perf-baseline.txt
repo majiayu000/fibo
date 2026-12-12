@@ -19,8 +19,8 @@ frames-themeglass 4.13
 frames-themeimage 4.20
 frames-themepaper 4.45
 frames-turning 4.08
-host-refresh-old 27.04
-host-refresh-old-rss 92.06
+host-refresh-old 22.39
+host-refresh-old-rss 87.97
 pane-share 0.12
 settings-open 0.06
 settings-plugins-first-frame 268.97
