@@ -78,7 +78,7 @@
 <table>
   <tr><th>工具</th><th>用途</th></tr>
   <tr><td><code>scripts/perf-fixture.py prepare RUN_DIR BIN [N] [T] [SPIN]</code></td><td>在本轮独立的 RUN_DIR 造测试工作区（不调模型、不碰用户数据）。无论成功或失败，最后执行 <code>perf-fixture.py stop RUN_DIR</code>；后台先退出时也会清理已记录的测试进程组。<code>NORUN=1</code> 不留在跑的回合，时钟不会触发侧栏；<code>SUB=K</code> 加 K 个藏起来的子代理（挂在 40 个父会话下）；<code>OLD=K</code> 加 K 条一周前的会话，后台存着但不发给窗口（长期用的安装 5068 条里只发 1540 条）</td></tr>
-  <tr><td><code>scripts/perf-refresh.py RUN_DIR BIN COUNT</code></td><td>后台每次刷新的指令数：用 BIN 里的版本接管测试工作区的后台，写一行日志、像窗口一样要一次增量，重复 COUNT 次。不经窗口，窗口忙时合并刷新也不影响数字。11-19 量过：1541 条会话 73 M → 42 M，再加 3500 条老会话 116 M → 63 M</td></tr>
+  <tr><td><code>scripts/perf-refresh.py RUN_DIR BIN COUNT [OUT.json]</code></td><td>用 BIN 的后台接管夹具，记录新进程和原有终端。每次追加一条消息，等后台发布新版本，再发一次 <code>Brief</code>，核对增量的基准、会话和消息全文。报告平均指令数、末次回复时的常驻内存，以及开始测量和每次回复后采样的最大常驻内存。可在同一夹具上交替测两个版本，结束时务必执行 <code>perf-fixture.py stop RUN_DIR</code>。</td></tr>
   <tr><td><code>cargo run --release -p fibo-core --example refresh_bench -- WORKSPACE.json [N]</code></td><td>一次刷新在后台（算增量）和窗口（套增量、给界面一份、丢最旧的）各花多少指令。WORKSPACE.json 用 <code>Request::Workspace</code> 的回复存下来；用真实安装的要只放本机、用完删。11-19 内容改共享后，1621 条会话的真实工作区：后台 53 → 39 M，窗口 62 → 41 M</td></tr>
   <tr><td><code>perf-fixture.py probe RUN_DIR BIN OUT 阶段</code></td><td>跑窗口 CPU 探针。需要 <code>cargo build --release -p fibo-host -p fibo-app --features fibo-app/visual-test</code></td></tr>
   <tr><td><code>perf-fixture.py coverage RUN_DIR BIN OUT</code></td><td>#528 的独立真机探针。用其自身的测试配置和插件，退出时自动停测试后台及终端。需要新的短路径 RUN_DIR 和上面相同的 Release 探针构建</td></tr>
@@ -127,6 +127,7 @@
 <p>性能门禁在独立工作区运行 <code>coverage</code>，证据保存在 <code>target/perf-gate/coverage</code>。后台用正常的 <code>SetOutcome</code> 为 100 个会话写入 300 条结局变化，读回 SQLite 和 <code>RefreshAgents</code> 的快照，并检查日志索引有 7700 条。窗口在同一工作区运行真实的 shell 命令，让 <code>command_done</code> 插件留下事件。装饰插件刷新标题时，探针保存前后截图，并检查侧栏和标签栏的绘制计数。鸟瞰每帧指令数用独立的 <code>frames-overview-coverage</code> 基线，取真机两轮的较高值 44.16 M，沿用 15% 预算。读不到指令数时仍检查夹具、事件和绘制。<code>host.txt</code> 记录 <code>RefreshAgents</code> 的墙钟时间供排查。</p>
 <table>
   <tr><th>检查</th><th>失败条件</th><th>拦的是什么</th></tr>
+  <tr><td>后台刷新（<code>OLD=5000</code>）</td><td>每次指令数（M）或采样最大常驻内存（MiB）超各自基线 15%，或任意一次增量不符。无指令计数的虚拟机仍检查内存与增量。</td><td>在独立夹具中存 7000 条、发送 2000 条，60 个终端，逐次验证 40 次日志更新。原始指标见 <code>target/perf-gate/refresh/host.json</code>。旧会话不应反复分配，也不能漏测。</td></tr>
   <tr><td>终端帧、整窗重画的指令数</td><td>超基线 15%</td><td>任何变慢（真机）</td></tr>
   <tr><td>pane-share：终端帧 CPU ÷ 整窗 CPU</td><td>超基线 2 倍（仅在读不到指令数时）</td><td>CI 虚拟机上的退路。两个数同一进程前后量，机器快慢基本抵消：本机 0.14（11-16 整窗重画减半后，之前 0.11；frame_facts 之前 0.17，那时 CI 约 0.2），侧栏每帧重画时 0.96</td></tr>
   <tr><td>启动到首帧（<code>startup</code>）：从 main 第一行到 <code>open_window</code> 画完第一帧，2000 个会话的工作区已读入</td><td>指令数超基线 15%（整个进程都算，旁边的线程也算；同一版本三次差 2% 内）</td><td>启动路径上加了同步的读文件、全量计算或排版</td></tr>

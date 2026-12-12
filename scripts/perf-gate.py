@@ -5,6 +5,8 @@
   python3 scripts/perf-gate.py BIN_DIR [OUT]
 
 A host-only takeover of 24 PTYs records lock-to-ACK time with 7700 stored sessions.
+With 5000 older sessions out of view, 40 log appends must each reach one incremental
+reply. Gate the host's resident memory, and its instructions when available.
 
 On the 2000-session workspace of scripts/perf-fixture.py, with no turn running:
 - a frame that only a terminal asked for, and a full redraw, must stay within BUDGET of
@@ -51,7 +53,7 @@ On the 2000-session workspace of scripts/perf-fixture.py, with no turn running:
 - with nothing happening, one catch-up must not schedule the next (a loop drew the whole
   window several times a second).
 """
-import fcntl, os, pathlib, re, signal, subprocess, sys, tempfile
+import fcntl, json, os, pathlib, re, signal, subprocess, sys, tempfile
 from decimal import Decimal
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -109,6 +111,50 @@ def coverage_probe(bindir, out):
     return float(match[1]) if match else None
 
 
+REFRESH = 'host-refresh-old'
+RESIDENT = 'host-refresh-old-rss'
+
+
+def refresh_probe(bindir, out):
+    out.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, 'OLD': '5000', 'SUB': '0', 'NORUN': '', 'FEWNEED': '', 'MACHINE': ''}
+    script = ROOT / 'scripts/perf-refresh.py'
+    with tempfile.TemporaryDirectory(prefix='fibo-refresh-', dir='/tmp') as root:
+        evidence = pathlib.Path(root) / 'refresh.json'
+        try:
+            subprocess.run(FIXTURE + ['prepare', root, str(bindir)], env=env, check=True)
+            subprocess.run([sys.executable, str(script), root, str(bindir), '40', str(evidence)],
+                           check=True, timeout=240)
+            (out / 'host.json').write_bytes(evidence.read_bytes())
+        finally:
+            subprocess.run(FIXTURE + ['stop', root], check=True)
+    return refresh_cost(json.loads((out / 'host.json').read_text()))
+
+
+def refresh_cost(sample):
+    shape = {key: sample[key] for key in
+             ('indexed', 'stored', 'old_stored', 'bound', 'sent', 'old_sent', 'refreshes')}
+    if shape != dict(indexed=7000, stored=7000, old_stored=5000, bound=60, sent=2000, old_sent=0, refreshes=40):
+        raise ValueError(f'wrong OLD=5000 refresh fixture: {shape}')
+    if not 0 < sample['rss_bytes'] <= sample['peak_rss_bytes'] or sample['instructions'] < 0:
+        raise ValueError('invalid host usage sample')
+    return {REFRESH: sample['instructions'] / 40e6, RESIDENT: sample['peak_rss_bytes'] / 2**20}
+
+
+def refresh_failures(cost, base, counted):
+    # Counter availability comes from the existing window probes. An unavailable
+    # host counter on a real machine must not switch off the window budget.
+    failures = []
+    for name, unit in [(REFRESH, 'M instructions'), (RESIDENT, 'MiB RSS')]:
+        if name == REFRESH and not counted:
+            continue
+        value, limit = Decimal(str(cost[name])), Decimal(str(base[name]))
+        print(f'perf-gate: {name} {value:.2f} {unit}, baseline {limit:.2f}')
+        if value <= 0 or value > limit * (1 + BUDGET):
+            failures.append(f'{name}: {value:.2f} {unit}, expected (0, {limit * (1 + BUDGET):.2f}]')
+    return failures
+
+
 def plugin_shares(ms, text):
     """Costs a machine without a counter can compare: within one process, against a frame
     the same process drew, so the machine's speed cancels out. A theme's share is the probe's
@@ -124,6 +170,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='fibo-handoff-', dir='/tmp') as root:
         subprocess.run(FIXTURE + ['handoff', root, str(bindir), str(out / 'handoff')], check=True)
     coverage_cost = coverage_probe(bindir, out / 'coverage')
+    refresh = refresh_probe(bindir, out / 'refresh')
     fails = []
     text = probe(bindir, out / 'frames', 'startup,title-check,frames-pane,frames-changes,frames-main,frames-motion,frames-arrive,redraw-check,recognition-check,typing-check,history-check', catch_up=False)
     if 'history-check:' not in text:
@@ -300,15 +347,18 @@ def main():
 
     if os.environ.get('MOORING_PERF_UPDATE'):
         assert counted, 'no instruction counter here: update the baseline on real hardware'
+        if not refresh[REFRESH]:
+            raise ValueError('no host instruction counter: cannot update the baseline')
         shares = plugin_shares(plugin_ms, plugin_text)
-        BASELINE.write_text(''.join(f'{k} {v:.2f}\n' for k, v in sorted({**measured, 'pane-share': share, **shares}.items())))
+        BASELINE.write_text(''.join(f'{k} {v:.2f}\n' for k, v in sorted({**measured, 'pane-share': share, **shares, **refresh}.items())))
         print(f'perf-gate: wrote {BASELINE.relative_to(ROOT)}')
     else:
         base = {k: float(v) for k, v in (l.split() for l in BASELINE.read_text().splitlines() if l.strip())}
+        fails.extend(refresh_failures(refresh, base, counted))
         s, b = share, base['pane-share']
         print(f'perf-gate: a terminal frame costs {s:.2f} of a full redraw, baseline {b:.2f}')
         if not counted:
-            print('perf-gate: no instruction counter (virtual machine): gating the share only')
+            print('perf-gate: no instruction counter (virtual machine): gating CPU shares and host RSS')
             if s > b * SHARE_BUDGET:
                 fails.append(f'pane-share: {s:.2f}, over {SHARE_BUDGET}x the baseline {b:.2f}')
             for k, v in plugin_shares(plugin_ms, plugin_text).items():

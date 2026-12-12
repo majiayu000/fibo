@@ -1,6 +1,6 @@
 """Run against a built host: python3 -I scripts/test_perf_fixture.py BIN_DIR.
 
-No window or model is opened. Every assertion checks actual fixture processes.
+No window or model is opened. Check fixture ownership and refresh evidence.
 """
 import contextlib
 import importlib.util
@@ -25,7 +25,56 @@ def load(name, filename):
 
 fixture = load('perf_fixture', 'perf-fixture.py')
 gate = load('perf_gate', 'perf-gate.py')
+refresh = load('perf_refresh', 'perf-refresh.py')
 BINDIR = Path(sys.argv.pop(1)).resolve()
+
+
+class RefreshTests(unittest.TestCase):
+    def test_only_the_appended_reply_is_a_refresh(self):
+        valid = dict(base=123, content={'s1': {'last_reply': '第 2 步'}}, gone=[])
+        self.assertEqual(refresh.verify_delta(valid, 123, 's1', '第 2 步'), None)
+        for change, received in [
+            (dict(base=None), (None, {'s1': '第 2 步'}, [])),
+            (dict(content={}), (123, {}, [])),
+            (dict(content={'s2': {'last_reply': '第 2 步'}}), (123, {'s2': '第 2 步'}, [])),
+            (dict(content={'s1': {'last_reply': '第 1 步'}}), (123, {'s1': '第 1 步'}, [])),
+            (dict(gone=['s2']), (123, {'s1': '第 2 步'}, ['s2'])),
+        ]:
+            with self.assertRaises(RuntimeError) as error:
+                refresh.verify_delta({**valid, **change}, 123, 's1', '第 2 步')
+            self.assertEqual(str(error.exception),
+                             f"wrong refresh: expected (123, {{'s1': '第 2 步'}}, []), got {received}")
+
+    def test_hidden_history_is_present_but_never_sent(self):
+        shape = dict(indexed=7000, stored=7000, old_stored=5000, bound=60, sent=2000, old_sent=0, refreshes=40)
+        cost = dict(instructions=1200000000, rss_bytes=95 * 2**20, peak_rss_bytes=100 * 2**20)
+        self.assertEqual(gate.refresh_cost({**shape, **cost}),
+                         {'host-refresh-old': 30, 'host-refresh-old-rss': 100})
+        for key in shape:
+            changed = {**shape, key: shape[key] + 1}
+            with self.assertRaises(ValueError) as error:
+                gate.refresh_cost({**changed, **cost})
+            self.assertEqual(str(error.exception), f'wrong OLD=5000 refresh fixture: {changed}')
+        for invalid in [dict(instructions=-1), dict(rss_bytes=0), dict(peak_rss_bytes=90 * 2**20)]:
+            with self.assertRaises(ValueError) as error:
+                gate.refresh_cost({**shape, **cost, **invalid})
+            self.assertEqual(str(error.exception), 'invalid host usage sample')
+
+    def test_vm_still_gates_memory_and_a_missing_host_counter_does_not_disable_budgets(self):
+        base = {'host-refresh-old': 20, 'host-refresh-old-rss': 100}
+        def failures(instructions, rss, counted):
+            values = {'host-refresh-old': instructions, 'host-refresh-old-rss': rss}
+            with contextlib.redirect_stdout(io.StringIO()):
+                return gate.refresh_failures(values, base, counted)
+
+        self.assertEqual(failures(23, 115, True), [])
+        rss_failure = 'host-refresh-old-rss: 115.01 MiB RSS, expected (0, 115.00]'
+        self.assertEqual(failures(23.01, 115.01, True), [
+            'host-refresh-old: 23.01 M instructions, expected (0, 23.00]', rss_failure])
+        self.assertEqual(failures(0, 100, True), [
+            'host-refresh-old: 0.00 M instructions, expected (0, 23.00]'])
+        self.assertEqual(failures(0, 115, False), [])
+        self.assertEqual(failures(0, 115.01, False), [rss_failure])
 
 
 class CleanupTests(unittest.TestCase):
@@ -88,6 +137,23 @@ class CleanupTests(unittest.TestCase):
         self.assert_gone(self.saved)
         self.assertFalse((root / 'state.json').exists())
         fixture.stop(root)  # a caller's finally can repeat cleanup
+
+    def test_refresh_replaces_the_same_build_and_stop_reaps_both_generations(self):
+        root = self.root()
+        previous = self.prepare(root)
+        new = refresh.takeover(root, BINDIR)
+        self.children.append(new)
+        current = fixture.processes()
+        state = json.loads((root / 'state.json').read_text())
+        expected = {**previous, 'host': new.pid,
+                    'processes': {**previous['processes'], str(new.pid): list(current[new.pid])}}
+        # Scheduling state can vary between process table reads; the identity cannot.
+        def identities(record):
+            return {**record, 'processes': {pid: (parent, group, started)
+                    for pid, (parent, group, _, started) in record['processes'].items()}}
+        self.assertEqual(identities(state), identities(expected))
+        fixture.stop(root)
+        self.assert_gone({int(pid): row for pid, row in expected['processes'].items()})
 
     def test_cli_prepare_and_stop_use_the_explicit_run_directory(self):
         root = self.root()

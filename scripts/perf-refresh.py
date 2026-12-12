@@ -1,55 +1,167 @@
-"""Host cost of a window's refresh, without a window: take a perf-fixture.py host over with
-BINDIR's build, then COUNT times write a log line and ask Brief(since, Workspace) as a
-window does. Counts the host's retired instructions, so a window's pace (it merges
-refreshes when the machine is busy) does not move the number.
-usage: perf-refresh.py RUN_DIR BINDIR COUNT"""
-import ctypes, importlib.util, json, pathlib, socket, subprocess, sys, time
+"""Host cost of a window's refresh without a window.
+usage: perf-refresh.py RUN_DIR BINDIR COUNT [EVIDENCE.json]
+
+Take over a perf-fixture.py host, then for each log line wait for a publication
+and read one Brief(since, Workspace). The caller owns the fixture and must run
+perf-fixture.py stop RUN_DIR even after a failure.
+"""
+import contextlib
+import ctypes
+import functools
+import importlib.util
+import json
+import pathlib
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import time
 
 spec = importlib.util.spec_from_file_location('pf', pathlib.Path(__file__).with_name('perf-fixture.py'))
-pf = importlib.util.module_from_spec(spec); spec.loader.exec_module(pf)
-lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib')
-class V4(ctypes.Structure):
-    _fields_ = [('uuid', ctypes.c_uint8 * 16), ('f', ctypes.c_uint64 * 40)]
-def instructions(pid):
-    v = V4(); assert lib.proc_pid_rusage(pid, 4, ctypes.byref(v)) == 0; return v.f[29]
+pf = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pf)
 
-root = pathlib.Path(sys.argv[1]).resolve(); bindir = pathlib.Path(sys.argv[2]).resolve(); count = int(sys.argv[3])
-s = json.loads((root / 'state.json').read_text()); home = pathlib.Path(s['home'])
-env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': str(home), 'CODEX_HOME': str(home / '.codex'),
-       'CLAUDE_CONFIG_DIR': str(home / '.claude'), 'LANG': 'en_US.UTF-8'}
-runtime = root / 'runtime'
-def hosts():
-    out = subprocess.run(['ps', '-axo', 'pid=,command='], capture_output=True, text=True).stdout.splitlines()
-    return [(l.split()[0], l.split()[1]) for l in out if f'serve --runtime {runtime}' in l and l.split()[1].endswith('/fibo')]
-with (root / 'host.log').open('a') as log:
-    subprocess.Popen([str(bindir / 'fibo'), 'serve', '--runtime', str(runtime), '--takeover'], env=env,
-                     stdout=subprocess.DEVNULL, stderr=log, start_new_session=True)
-deadline = time.monotonic() + 60
-while True:
-    h = hosts(); exe = [e for _, e in h]
-    if len(h) == 1 and exe[0].startswith(str(bindir)):
-        try:
-            if 'Workspace' in pf.rpc(root, 'Workspace'): break
-        except Exception:
-            pass
-    assert time.monotonic() < deadline, (h, exe); time.sleep(0.5)
-host = int(h[0][0]); print('host', host, flush=True); time.sleep(5)
-w = pf.rpc(root, 'Workspace')['Workspace']
-log_file = home / '.codex/sessions/perf-1.jsonl'
-with socket.socket(socket.AF_UNIX) as c:
-    c.settimeout(60); c.connect(str(runtime / 'workbench.sock'))
-    pf.send(c, {'Hello': {'major': 3}}); pf.receive(c)
-    def brief(since):
-        pf.send(c, {'Brief': [since, 'Workspace']}); r = pf.receive(c)['WorkspaceDelta']
-        return r['stamp'], len(r['sessions']), len(r['content'])
-    since, n0, _ = brief(None)
-    i0 = instructions(host); t0 = time.monotonic(); changed = 0
-    for i in range(count):
-        with log_file.open('a') as f:
-            f.write(json.dumps({'timestamp': int(time.time()), 'type': 'event_msg',
-                                'payload': {'type': 'agent_message', 'message': f'第 {i} 步'}}, ensure_ascii=False) + '\n')
-        time.sleep(0.25)
-        since, _, k = brief(since); changed += k
-    i1 = instructions(host); dt = time.monotonic() - t0
-print(f'{bindir.name} host {host}: {(i1 - i0) / count / 1e6:.1f} M instr per refresh, {(i1 - i0) / dt / 1e6:.0f} M/s; '
-      f'{n0} sessions sent whole, {len(w["agent_sessions"])} in snapshot, content changed in {changed} of {count} refreshes')
+
+class V4(ctypes.Structure):
+    # rusage_info_v4: ri_resident_size and ri_instructions, after ri_uuid.
+    _fields_ = [('uuid', ctypes.c_uint8 * 16), ('fields', ctypes.c_uint64 * 40)]
+
+
+@functools.lru_cache(maxsize=1)
+def system():
+    return ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
+
+
+def usage(pid):
+    data = V4()
+    if system().proc_pid_rusage(pid, 4, ctypes.byref(data)) != 0:
+        raise OSError(ctypes.get_errno(), f'could not sample fixture host {pid}')
+    return data.fields[29], data.fields[6]
+
+
+def takeover(root, bindir):
+    state_file = root / 'state.json'
+    state = json.loads(state_file.read_text())
+    previous = state['host']
+    started = state['processes'][str(previous)][3]
+    if state['root'] != str(root) or pf.processes()[previous][3] != started:
+        raise RuntimeError('fixture no longer owns the previous host')
+    with (root / 'host.log').open('a') as log:
+        host = subprocess.Popen(
+            [str(bindir / 'fibo'), 'serve', '--runtime', str(root / 'runtime'), '--takeover'],
+            env=pf.host_environment(root / 'home'), stdout=subprocess.DEVNULL, stderr=log,
+            start_new_session=True,
+        )
+    try:
+        # Keep the inherited PTYs and record the replacement before waiting on it.
+        # In particular, when both builds use the same path, only this PID counts.
+        state['host'] = host.pid
+        state['processes'][str(host.pid)] = pf.processes()[host.pid]
+        pending = state_file.with_suffix('.next')
+        pending.write_text(json.dumps(state))
+        pending.replace(state_file)
+        deadline = time.monotonic() + 60
+        while host.poll() is None and time.monotonic() < deadline:
+            old = pf.processes().get(previous)
+            if old is None or old[3] != started or 'Z' in old[2]:
+                try:
+                    if pf.rpc(root, 'RecognitionStatus', timeout=2)['Recognition']['phase'] == 'Healthy':
+                        return host
+                except (OSError, AssertionError):
+                    pass  # The new listener may not have been published yet.
+            time.sleep(.1)
+        raise RuntimeError(f'fixture takeover failed for pid {host.pid}')
+    except BaseException:
+        if host.poll() is None:
+            pf.stop_tree(host.pid)
+        host.wait(timeout=10)
+        raise
+
+
+def connect(root):
+    stream = socket.socket(socket.AF_UNIX)
+    stream.settimeout(30)
+    stream.connect(str(root / 'runtime/workbench.sock'))
+    pf.send(stream, {'Hello': {'major': 3}})
+    pf.receive(stream)
+    return stream
+
+
+def verify_delta(delta, since, session, message):
+    received = (delta['base'], {k: v['last_reply'] for k, v in delta['content'].items()}, delta['gone'])
+    expected = (since, {session: message}, [])
+    if received != expected:
+        raise RuntimeError(f'wrong refresh: expected {expected}, got {received}')
+
+
+def measure(root, host, count):
+    if count <= 0:
+        raise ValueError('a refresh probe needs a positive count')
+    log_file = root / 'home/.codex/sessions/perf-1.jsonl'
+    with contextlib.closing(sqlite3.connect(root / 'runtime/workbench.sqlite')) as db:
+        indexed = db.execute('SELECT count(*) FROM log_files').fetchone()[0]
+        stored, old_stored, bound = db.execute(
+            "SELECT count(*), sum(cli_session_id LIKE 'perf-old-%'), sum(terminal_id IS NOT NULL) "
+            "FROM agent_sessions").fetchone()
+    with connect(root) as stream, connect(root) as status:
+        def brief(since):
+            pf.send(stream, {'Brief': [since, 'Workspace']})
+            return pf.receive(stream)['WorkspaceDelta']
+
+        pf.send(status, 'WatchRecognition')
+        pf.receive(status)
+        first = brief(None)
+        sessions = first['sessions']
+        target, = [s['id'] for s in sessions if s['cli_session_id'] == 'perf-1']
+        since = first['stamp']
+        revision = first['rest']['revision']
+        start, peak = usage(host.pid)
+        t0 = time.monotonic()
+        for i in range(count):
+            message = f'{host.pid} 第 {i} 步'
+            with log_file.open('a') as f:
+                f.write(json.dumps({'timestamp': int(time.time()), 'type': 'event_msg',
+                                    'payload': {'type': 'agent_message', 'message': message}},
+                                   ensure_ascii=False) + '\n')
+            # Do not poll Brief or treat an empty delta as a cheap refresh.
+            deadline = time.monotonic() + 30
+            while pf.receive(status)['Recognition']['workspace_revision'] <= revision:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f'no workspace change for refresh {i}')
+            delta = brief(since)
+            verify_delta(delta, since, target, message)
+            since = delta['stamp']
+            revision = delta['rest']['revision']
+            end, rss = usage(host.pid)
+            peak = max(peak, rss)
+        elapsed = time.monotonic() - t0
+    if host.poll() is not None or end < start or rss <= 0:
+        raise RuntimeError('invalid host usage sample')
+    return dict(indexed=indexed, stored=stored, old_stored=old_stored, bound=bound, sent=len(sessions),
+                old_sent=sum(s['cli_session_id'].startswith('perf-old-') for s in sessions),
+                refreshes=count, instructions=end - start, rss_bytes=rss, peak_rss_bytes=peak,
+                seconds=elapsed)
+
+
+def main():
+    signal.signal(signal.SIGTERM, pf.interrupted)
+    root = pathlib.Path(sys.argv[1]).resolve()
+    bindir = pathlib.Path(sys.argv[2]).resolve()
+    count = int(sys.argv[3])
+    host = takeover(root, bindir)
+    print('host', host.pid, flush=True)
+    time.sleep(5)  # Let startup work settle outside the measured interval.
+    result = measure(root, host, count)
+    millions = result['instructions'] / 1e6
+    print(f'{bindir.name} host {host.pid}: {millions / count:.2f} M instr per refresh, '
+          f'{millions / result["seconds"]:.0f} M/s, {result["rss_bytes"] / 2**20:.2f} MiB RSS; '
+          f'{result["peak_rss_bytes"] / 2**20:.2f} MiB max sampled RSS; '
+          f'{result["indexed"]} logs, {result["stored"]} stored, {result["sent"]} sent, '
+          f'{result["old_sent"]} old sent, verified {count} of {count} refreshes')
+    if len(sys.argv) > 4:
+        pathlib.Path(sys.argv[4]).write_text(json.dumps(result, indent=2) + '\n')
+
+
+if __name__ == '__main__':
+    main()
