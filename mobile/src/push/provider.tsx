@@ -10,7 +10,7 @@ import { settings, useSettings } from '../store/settings';
 import { type NativePush, attachNative, nativePush } from './native';
 import { type Policy, registrationPolicy } from './policy';
 import { type Status, beforeDetach, canDisable, choice, pairing, registrationAllowed, supported, sync } from './registration';
-import { type Review, type Tap, matches, openNotice } from './response';
+import { type ShownReview, type Tap, closeReview, matches, openNotice } from './response';
 import { ReviewSheet } from './review';
 
 type State = {
@@ -75,7 +75,7 @@ export function PushProvider({ children }: { children: ReactNode }) {
   () => setRevision(n => n + 1)));
   const prefs = policy.effective(useSettings());
   const [pending, setPending] = useState<Tap | null>(null);
-  const [review, show] = useState<Review | null>(null);
+  const [review, show] = useState<ShownReview | null>(null);
   const visit = useRef(0);
   const invalidate = useCallback(() => { visit.current++; }, []);
   const asking = useRef(false);
@@ -167,7 +167,7 @@ export function PushProvider({ children }: { children: ReactNode }) {
       if (visit.current !== at || !active()) return;
       if (!value || !read()) stale();
       else if ('chat' in value) router.push({ pathname: '/chat', params: value.chat });
-      else if (value.review.current()) show(value.review);
+      else if (value.review.current()) show({ value: value.review, at });
     });
   }, [pending, revision, driver, machines, prefs.push, policy]);
 
@@ -232,7 +232,7 @@ export function PushProvider({ children }: { children: ReactNode }) {
       {machines.map(m => (
         <Enrollment key={pairing(m)} m={m} driver={driver} revision={revision} mark={mark} policy={policy} />
       ))}
-      {review && <ReviewSheet review={review} close={() => { visit.current++; show(null); }} />}
+      {review && <ReviewSheet key={review.at} review={review.value} close={() => closeReview(review, visit, show)} />}
     </Context.Provider>
   );
 }
