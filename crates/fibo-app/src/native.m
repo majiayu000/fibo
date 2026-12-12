@@ -494,10 +494,18 @@ static void visual_accessibility_nodes(id node, NSMutableArray *rows) {
     }
 }
 bool kl_visual_accessibility(const char *path) {
-    NSView *view = (NSApp.keyWindow ?: NSApp.mainWindow).contentView;
+    // An offscreen capture may not have a key or main window.
+    NSView *view = nil;
+    for (NSWindow *window in NSApp.windows) {
+        NSView *candidate = window.contentView;
+        if (candidate && (!view || NSWidth(candidate.bounds) > NSWidth(view.bounds))) {
+            view = candidate;
+        }
+    }
     if (!view) return false;
     NSMutableArray *rows = [NSMutableArray array];
     visual_accessibility_nodes(view, rows);
+    fprintf(stderr, "AppKit %s %s: %lu nodes\n", path ? "snapshot" : "activation", view.className.UTF8String, (unsigned long)rows.count);
     if (!path) return true;
     NSData *data = [NSJSONSerialization dataWithJSONObject:rows options:NSJSONWritingPrettyPrinted error:nil];
     return rows.count && [data writeToFile:[NSString stringWithUTF8String:path] atomically:YES];
