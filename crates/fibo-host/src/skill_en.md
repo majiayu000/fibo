@@ -76,7 +76,7 @@ Phases (`phase`): `working` (running a turn), `waiting` (waiting on user approva
 
 - `prompt` only targets agents: it refuses when no recognized agent session is running in the terminal (use `send` for a shell).
 - When an agent is `waiting`, `prompt` refuses because typing would answer its prompt. `read` the screen first and relay the question to the user; use `--force` for an ordinary question only when the user asks you to answer. Approval and folder-trust menus always reject chat input, including `--force`; ask the user to handle them in Fibo's approval card or terminal.
-- `prompt --wait` blocks until the agent reaches `idle` or `waiting` and prints the final phase. Right after sending, it waits up to 20s for the new turn to begin so the previous `idle` does not return immediately.
+- `prompt --wait` prints the observed phase (`idle` or `waiting`). Neither confirms that the agent processed this message. After 20 seconds of waiting, it can return `idle` even if no new turn was observed. On timeout or an uncertain result, inspect the screen with `fibo read <terminal>`. Do not resend automatically.
 - Timeouts exit non-zero and print the current phase; terminal exit also errors.
 - Always `read` the output after `wait` finishes and summarize the findings — do not just report the phase.
 - Use `split` beside yourself for tests, dev servers, or log tailing (`--tab` for long-lived servers), `read` to inspect output, and `close` when finished.
