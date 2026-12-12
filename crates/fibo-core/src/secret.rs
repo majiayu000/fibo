@@ -1,7 +1,5 @@
 //! A plugin setting too sensitive for a file (`"secret": true`), kept in the login keychain.
 use fibo_platform::keychain::{self, StoreError};
-#[cfg(not(test))]
-use std::path::PathBuf;
 
 /// Only macOS has the keychain this goes through. Elsewhere a secret reads as unset (#509).
 pub const SUPPORTED: bool = keychain::AVAILABLE;
@@ -17,17 +15,6 @@ fn store_error(error: StoreError) -> String {
             t!("写不进钥匙串：{e}", e = crate::content::short(&said, 200))
         }
     }
-}
-
-#[cfg(not(test))]
-fn service(plugin: &str) -> String {
-    format!("mooring.plugin.{plugin}")
-}
-
-/// A keychain other than the login one: an isolated run's, set with `MOORING_KEYCHAIN`.
-#[cfg(not(test))]
-fn configured_keychain() -> Option<PathBuf> {
-    std::env::var_os("MOORING_KEYCHAIN").map(PathBuf::from)
 }
 
 /// Tests of everything above this module use a table: they must not touch a real keychain.
@@ -49,13 +36,7 @@ pub fn set(plugin: &str, key: &str, value: &str) -> Result<(), String> {
         Ok(())
     }
     #[cfg(not(test))]
-    keychain::store(
-        configured_keychain().as_deref(),
-        &service(plugin),
-        key,
-        value,
-    )
-    .map_err(store_error)
+    keychain::plugin::set(plugin, key, value).map_err(store_error)
 }
 pub fn get(plugin: &str, key: &str) -> Option<String> {
     #[cfg(test)]
@@ -63,7 +44,7 @@ pub fn get(plugin: &str, key: &str) -> Option<String> {
         fake::with(|t| t.get(&(plugin.to_owned(), key.to_owned())).cloned())
     }
     #[cfg(not(test))]
-    keychain::fetch(configured_keychain().as_deref(), &service(plugin), key)
+    keychain::plugin::get(plugin, key)
 }
 pub fn delete(plugin: &str, key: &str) {
     #[cfg(test)]
@@ -71,7 +52,7 @@ pub fn delete(plugin: &str, key: &str) {
         t.remove(&(plugin.to_owned(), key.to_owned()));
     });
     #[cfg(not(test))]
-    keychain::remove(configured_keychain().as_deref(), &service(plugin), key)
+    keychain::plugin::delete(plugin, key)
 }
 
 #[cfg(test)]

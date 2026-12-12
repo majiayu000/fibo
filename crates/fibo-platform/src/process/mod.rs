@@ -9,6 +9,10 @@ use std::process::{Child, Command};
 #[cfg_attr(windows, path = "windows.rs")]
 mod imp;
 
+pub mod catalog;
+pub mod git;
+pub mod plugin;
+
 /// What a command started: everything in it ends with `kill`. Dropping this ends nothing.
 pub struct Group(imp::Group);
 
