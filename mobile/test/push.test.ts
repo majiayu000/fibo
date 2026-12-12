@@ -202,6 +202,22 @@ test('a late receipt only closes its own sheet and never invalidates another ope
   expect(snapshot()).toEqual([null, 3]);
 });
 
+test('closing a review invalidates its visit before the queued update runs', async () => {
+  const result = await fixture().open();
+  if (!result || !('review' in result)) throw new Error('No review');
+  const sheet = { at: 1, value: result.review };
+  const visit = { current: sheet.at };
+  const queued: Array<(current: ShownReview | null) => ShownReview | null> = [];
+  closeReview(sheet, visit, update => queued.push(update));
+  expect(visit.current).toBe(2);
+
+  // A new tap clears the old sheet before opening its own. Replaying a state update must be pure.
+  const next = { at: ++visit.current, value: result.review };
+  expect(queued[0](null)).toBeNull();
+  expect(queued[0](next)).toBe(next);
+  expect(visit.current).toBe(3);
+});
+
 test('default taps can only open the matching live conversation for each supported event', async () => {
   // A generic open-to-approve fallback would produce another request or a review in this loop.
   for (const [kind, status] of [['approval', 'waiting'], ['waiting', 'waiting'], ['error', 'error'], ['done', 'review']]) {
