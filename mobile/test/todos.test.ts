@@ -40,6 +40,27 @@ describe('the 待办 tab', () => {
     expect(shelveTodos([m], 'gone').filter).toBeNull();
     expect(shelveTodos([machine([todo('x', 'a')])], null).chips).toEqual([]);
   });
+  test('All stays reachable when another space loses its last todo but still has a stale conversation', () => {
+    const a = todo('x', 'a');
+    const cards = [{ id: 'old', agent: 'claude', column: 'stale', space: 'b', cwd: '/y' }];
+    const selected = shelveTodos([machine([a, todo('y', 'b')], cards)], 'alpha');
+    const m = machine([a], cards);
+    const s = shelveTodos([m], selected.filter);
+    expect(s.filter).toBe('alpha');
+    expect(s.stale).toEqual([]);
+    expect(s.chips).toEqual([{ space: null, count: 1 }, { space: 'alpha', count: 1 }]);
+    const all = shelveTodos([m], s.chips[0].space);
+    expect(all.stale.map((i) => i.c.id)).toEqual(['old']);
+    expect(all.chips).toEqual([]);
+  });
+  test('one remaining todo space needs no chips when the filter hides nothing', () => {
+    const m = machine([todo('x', 'a')], [
+      { id: 'a-old', agent: 'claude', column: 'stale', space: 'a', cwd: '/x' },
+      { id: 'running', agent: 'claude', column: 'running', space: 'b', cwd: '/y' },
+      { id: 'shell', agent: null, column: 'stale', space: 'b', cwd: '/y' },
+    ]);
+    expect(shelveTodos([m], 'alpha').chips).toEqual([]);
+  });
   test('an old computer sends four fields: listed as not started, nothing more', () => {
     const t = todo('old', 'a');
     expect(todoTone(t)).toBe('dim');
