@@ -101,6 +101,8 @@ export const settings: Record<string, Entry> = {
   '还在读日志…': 'Still reading logs…',
   '另有缓存读取 {n}': 'plus {n} cache reads',
   今天还没有用量: 'No usage today yet',
+  '正在读取今天的 token 用量…': "Reading today's token usage…",
+  '未能读取今天的 token 用量，点此重试': "Couldn't read today's token usage. Tap to retry.",
 
   // To-dos
   这个待办不在了: 'This to-do is gone',
