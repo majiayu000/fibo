@@ -108,6 +108,42 @@ fn todo_commands_write_back_and_cannot_complete() {
     assert!(listed.contains("沙箱起不来"), "{listed}");
 }
 
+#[test]
+fn todo_blank_task_cannot_read_or_update_the_only_todo() {
+    let h = Host::start();
+    h.setup();
+    let title = "Export Draft";
+    let (ok, short, err) = cli(&h, &["todo", "add", title]);
+    assert!(ok, "{err}");
+    let id = task_id(&h, short.trim());
+    let before = h.workspace();
+    assert_eq!(before.tasks.len(), 1);
+
+    // A failed lookup can leave a script with --task "$id" and an empty id.
+    for key in ["", "   ", "\t", "\u{3000}"] {
+        let show = cli(&h, &["todo", "show", "--task", key, "--json"]);
+        let note = cli(&h, &["todo", "note", "Ready", "--done", "--task", key]);
+        let after = h.workspace();
+        assert_eq!(after.task_logs, before.task_logs, "{show:?} {note:?}");
+        assert_eq!(after.tasks, before.tasks);
+        for (ok, out, err) in [show, note] {
+            assert!(!ok && out.is_empty(), "{out} {err}");
+            assert!(err.contains("--task"), "{err}");
+        }
+    }
+
+    // Do not trim or case-fold real selectors, including titles containing spaces.
+    for key in ["export draft", " Export Draft", "Export Draft "] {
+        let (ok, out, err) = cli(&h, &["todo", "show", "--task", key]);
+        let missing = err.contains("没有这个待办") || err.contains("no todo matching");
+        assert!(!ok && out.is_empty() && missing, "{out} {err}");
+    }
+    for key in [id.as_str(), short.trim(), title] {
+        let (ok, out, err) = cli(&h, &["todo", "show", "--task", key, "--json"]);
+        assert!(ok && out.contains(&id), "{out} {err}");
+    }
+}
+
 fn add_todo_space(h: &Host, id: &str, name: &str) {
     h.call(Request::Edit {
         request: None,
