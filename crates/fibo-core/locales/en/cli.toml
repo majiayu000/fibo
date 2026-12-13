@@ -149,6 +149,7 @@
 "没有这个待办：{needle}" = "no todo matching {needle}"
 "有 {n} 个待办对得上「{needle}」，多写几位编号" = "{n} todos match \"{needle}\"; specify a longer ID prefix"
 "没有这个空间：{needle}" = "no space matching {needle}"
+"空间「{needle}」重名，请用 --space 指定一个编号：{ids}" = "multiple spaces are named \"{needle}\"; pass one of these IDs to --space: {ids}"
 "不在 Fibo 终端里，用 --space <空间> 说记到哪：{spaces}" = "not inside a Fibo terminal; pass `--space <space>` ({spaces})"
 "没有待办" = "no todos"
 "用户写的：" = "User prompt:"
