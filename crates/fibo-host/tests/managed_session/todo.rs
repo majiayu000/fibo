@@ -22,6 +22,15 @@ fn cli(h: &Host, args: &[&str]) -> (bool, String, String) {
 fn todo_commands_write_back_and_cannot_complete() {
     let h = Host::start();
     h.setup();
+    // No session can take the assignment. A retry without --work must not duplicate the todo.
+    let before = h.workspace();
+    let (ok, id, err) = cli(&h, &["todo", "add", "沙箱起不来", "--work", "--json"]);
+    assert!(!ok && err.contains("--work"), "{err}");
+    assert!(id.is_empty(), "{id}");
+    let after = h.workspace();
+    assert_eq!(after.tasks, before.tasks);
+    assert_eq!(after.task_logs, before.task_logs);
+
     let (ok, id, err) = cli(
         &h,
         &["todo", "add", "沙箱起不来", "--said", "同时开 3 个就失败"],
