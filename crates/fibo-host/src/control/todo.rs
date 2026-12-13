@@ -229,6 +229,16 @@ fn add(a: Args) -> io::Result<()> {
     let title = a.text(1)?;
     let space = pick_space(&w, &a)?;
     let session = own_session(&w);
+    // Resolve --work before writing: on error the caller gets no id and may retry.
+    let worker = match (a.has("work"), &session) {
+        (false, _) => None,
+        (true, Some(id)) => Some(id.clone()),
+        (true, None) => {
+            return Err(io::Error::other(t!(
+                "这个终端里没有会话，--work 没有东西可关联"
+            )));
+        }
+    };
     let task = Task {
         id: uuid::Uuid::new_v4().to_string(),
         space,
@@ -246,17 +256,9 @@ fn add(a: Args) -> io::Result<()> {
         agent: w.settings.default_agent,
     };
     let id = task.id.clone();
-    deliver_edit(
-        &a,
-        Edit::AddTaskFrom {
-            task,
-            session: session.clone(),
-        },
-    )?;
+    deliver_edit(&a, Edit::AddTaskFrom { task, session })?;
     // Only when asked: most things noted mid-conversation are not what it is working on.
-    if a.has("work") {
-        let session = session
-            .ok_or_else(|| io::Error::other(t!("这个终端里没有会话，--work 没有东西可关联")))?;
+    if let Some(session) = worker {
         deliver_edit(
             &a,
             Edit::AssignTask {
