@@ -37,8 +37,16 @@ export function SpaceChips({ chips, filter, onPick }: { chips: Chip[]; filter: s
     const x = c ? revealX(c, view.current.x, view.current.width, 18) : null;
     if (x !== null) row.current?.scrollTo({ x, animated: true });
   }, [filter]);
-  useEffect(reveal, [reveal]);
-  if (!chips.length) return null;
+  const visible = chips.length > 0;
+  useEffect(() => {
+    if (visible) reveal();
+    else {
+      // A fresh ScrollView starts at zero, regardless of where the old one stopped.
+      at.current.clear();
+      view.current = { x: 0, width: 0 };
+    }
+  }, [visible, reveal]);
+  if (!visible) return null;
   return (
     <ScrollView
       ref={row}
@@ -47,7 +55,13 @@ export function SpaceChips({ chips, filter, onPick }: { chips: Chip[]; filter: s
       showsHorizontalScrollIndicator={false}
       style={{ flexGrow: 0 }}
       contentContainerStyle={s.chips}
-      onLayout={(e) => (view.current.width = e.nativeEvent.layout.width)}
+      onLayout={(e) => {
+        // The selected chip can report its position before the row, or only the row can resize.
+        const width = e.nativeEvent.layout.width;
+        if (view.current.width === width) return;
+        view.current.width = width;
+        if (filter !== null) reveal();
+      }}
       onScroll={(e) => (view.current.x = e.nativeEvent.contentOffset.x)}
       scrollEventThrottle={64}
     >
@@ -59,7 +73,11 @@ export function SpaceChips({ chips, filter, onPick }: { chips: Chip[]; filter: s
           t={t}
           onPress={() => onPick(chip.name)}
           onLayout={(e) => {
-            at.current.set(chip.name ?? '', { x: e.nativeEvent.layout.x, width: e.nativeEvent.layout.width });
+            const key = chip.name ?? '';
+            const { x, width } = e.nativeEvent.layout;
+            const last = at.current.get(key);
+            if (last && last.x === x && last.width === width) return;
+            at.current.set(key, { x, width });
             if (chip.name === filter) reveal();
           }}
         />
