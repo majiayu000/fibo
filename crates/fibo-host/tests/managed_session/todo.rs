@@ -107,6 +107,54 @@ fn todo_commands_write_back_and_cannot_complete() {
     let (_, listed, _) = cli(&h, &["todo", "list", "--all"]);
     assert!(listed.contains("沙箱起不来"), "{listed}");
 }
+
+#[test]
+fn todo_json_shows_only_criterion_descriptions_in_order() {
+    use serde_json::{json, Value};
+
+    let h = Host::start();
+    h.setup();
+    let json_cli = |args: &[&str]| -> Value {
+        let (ok, output, err) = cli(&h, args);
+        assert!(ok, "{err}");
+        serde_json::from_str(&output).unwrap()
+    };
+    let first = "Z: keep the original";
+    let added = json_cli(&["todo", "add", "Export", "--done-when", first, "--json"]);
+    let id = added["id"].as_str().unwrap();
+    let show = || json_cli(&["todo", "show", "--task", id, "--json"]);
+    let (ok, text, err) = cli(&h, &["todo", "show", "--task", id]);
+    assert!(ok && text.contains(first), "{text} {err}");
+    assert_eq!(show()["acceptance"], json!([first]));
+
+    // An edit from the window can add more criteria than the CLI accepts.
+    let tasks = h.workspace().tasks;
+    let before = tasks.into_iter().find(|t| t.id == id).unwrap();
+    let mut after = before.clone();
+    let second = "A: 验证导出";
+    after.acceptance.push(AcceptanceCriterion {
+        id: "second".into(),
+        description: second.into(),
+        evidence: vec![],
+    });
+    h.call(Request::Edit {
+        request: None,
+        edit: Edit::EditTask {
+            before: Box::new(before),
+            after,
+        },
+    })
+    .unwrap();
+    edit_task(&h, "empty");
+    let listed = json_cli(&["todo", "list", "--json"]);
+    let rows = listed.as_array().unwrap();
+    let row = rows.iter().find(|r| r["id"] == id).unwrap();
+    let empty = rows.iter().find(|r| r["id"] == "empty").unwrap();
+    assert_eq!(row["acceptance"], json!([first, second]));
+    assert_eq!(row["acceptance"], show()["acceptance"]);
+    assert_eq!(empty["acceptance"], json!([]));
+}
+
 fn edit_task(h: &Host, id: &str) {
     let space = h.workspace().spaces[0].id.clone();
     h.call(Request::Edit {
