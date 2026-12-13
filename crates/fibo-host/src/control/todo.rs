@@ -62,6 +62,10 @@ fn pick<'a>(w: &'a Workspace, a: &Args) -> io::Result<&'a Task> {
                 ))
             });
     };
+    // A blank --task is not an omitted flag or a prefix for the only todo.
+    if needle.trim().is_empty() {
+        return Err(io::Error::other(t!("--{name} 需要一个值", name = "task")));
+    }
     let found: Vec<&Task> = w
         .tasks
         .iter()
