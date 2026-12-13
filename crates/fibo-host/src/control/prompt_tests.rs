@@ -127,6 +127,34 @@ fn plain_wait_returns_an_already_idle_phase_without_waiting_for_a_turn() {
 }
 
 #[test]
+fn prompt_rejects_invalid_timeouts_before_sending() {
+    let old = state(Turn::Completed, "original-turn", 1);
+    for options in [
+        &["send", "--wait", "--timeout", "bad"][..],
+        &["send", "--timeout", "--wait"],
+    ] {
+        let mut sent = false;
+        let result = with_host(
+            |request| match request {
+                Request::Workspace => Reply::Workspace(old.clone()),
+                Request::ReadScreen { .. } => Reply::Text("Ready".into()),
+                Request::SendText { .. } => {
+                    sent = true;
+                    Reply::Ok
+                }
+                request => panic!("unexpected request: {request:?}"),
+            },
+            |dir| cli(dir, "prompt", options),
+        );
+        assert!(!sent, "{options:?}");
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            t!("--{name} 需要数字", name = "timeout")
+        );
+    }
+}
+
+#[test]
 fn prompt_sends_the_original_conversation_id_for_the_host_to_validate() {
     let workspace = state(Turn::Completed, "original-turn", 1);
     let error = with_host(

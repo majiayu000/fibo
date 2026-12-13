@@ -19,6 +19,8 @@ pub(super) fn send(a: Args) -> io::Result<()> {
     )?)
 }
 pub(super) fn prompt(a: Args) -> io::Result<()> {
+    // A bad timeout must not report failure after the prompt was sent.
+    let timeout = Duration::from_secs(a.number("timeout", 1800)?);
     let w = workspace(&a.socket)?;
     let id = resolve(&w, a.arg(0, t!("终端"))?)?;
     let text = a.text(1)?;
@@ -48,7 +50,6 @@ pub(super) fn prompt(a: Args) -> io::Result<()> {
         },
     )?)?;
     if a.has("wait") {
-        let timeout = Duration::from_secs(a.number("timeout", 1800)?);
         let before = BeforePrompt {
             session: &session.id,
             prior_turn: w.current_turn(&session.id),
