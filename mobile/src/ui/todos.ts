@@ -30,7 +30,7 @@ export type TodoChip = { space: string | null; count: number };
 export type TodoShelf = {
   /** The space shown, null for all; a saved one that has gone reads as all. */
   filter: string | null;
-  /** Empty with fewer than two spaces. By name, so a chip never moves under a finger. */
+  /** By name. Keep All available while the filter hides stale conversations. */
   chips: TodoChip[];
   /** By space name, each newest-moved first within its order. */
   groups: { space: string; items: TodoItem[] }[];
@@ -43,17 +43,20 @@ export function shelveTodos(machines: Machine[], selected: string | null): TodoS
   const all: TodoItem[] = machines.flatMap((m) => (m.todos ?? []).map((todo) => ({ m, todo })));
   const name = (i: TodoItem) => todoSpace(i.m, i.todo);
   const names = [...new Set(all.map(name))].sort((a, b) => a.localeCompare(b));
-  const chips = names.length < 2 ? [] : [{ space: null, count: all.length }, ...names.map((n) => ({ space: n, count: all.filter((i) => name(i) === n).length }))];
   const filter = selected !== null && names.includes(selected) ? selected : null;
   const shown = all
     .filter((i) => filter === null || name(i) === filter)
     .sort((a, b) => order(a.todo) - order(b.todo) || touched(b.todo) - touched(a.todo));
   const groups = new Map<string, TodoItem[]>();
   for (const i of shown) groups.set(name(i), [...(groups.get(name(i)) ?? []), i]);
-  const stale = machines
-    .flatMap((m) => m.cards.filter((c) => c.column === 'stale' && !!c.agent).map((c) => ({ m, c })))
+  const allStale = machines.flatMap((m) => m.cards.filter((c) => c.column === 'stale' && !!c.agent).map((c) => ({ m, c })));
+  const stale = allStale
     .filter((i) => filter === null || spaceName(i.m, i.c) === filter)
     .sort((a, b) => (b.c.updated ?? 0) - (a.c.updated ?? 0));
+  // The last todo in another space can close while its stale conversations are still filtered out.
+  const chips = names.length > 1 || stale.length < allStale.length
+    ? [{ space: null, count: all.length }, ...names.map((n) => ({ space: n, count: all.filter((i) => name(i) === n).length }))]
+    : [];
   return { filter, chips, groups: [...groups].map(([n, items]) => ({ space: n, items })), total: all.length, stale };
 }
 
