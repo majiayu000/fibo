@@ -5,6 +5,8 @@
 mod install_here;
 #[path = "declared_agent/reload.rs"]
 mod reload;
+#[path = "declared_agent/resume_gate.rs"]
+mod resume_gate;
 #[path = "support/tied.rs"]
 mod tied;
 use fibo_core::{model::*, protocol::*};
@@ -494,7 +496,7 @@ fn a_declared_extension_keeps_indexing_after_initial_import() {
 /// before the CLI shows its input: OpenCode 1.19.5 hides the cursor, turns on the alternate
 /// screen and loads, and drops what is typed until its prompt is focused and shows the cursor;
 /// tied earlier, the phone's first message was accepted and lost (#403 review). Each step
-/// waits on a file and nothing else looks at the terminal meanwhile, so undoing the start
+/// waits on a pipe and nothing else looks at the terminal meanwhile, so undoing the start
 /// evidence, the wait for the input or the host's watch for it fails this every time.
 #[test]
 fn a_declared_cli_the_host_resumed_binds_once_it_shows_its_input() {
@@ -510,17 +512,14 @@ fn a_declared_cli_the_host_resumed_binds_once_it_shows_its_input() {
     // Whatever that log's write sets off is over before the terminal starts.
     std::thread::sleep(Duration::from_secs(3));
     let fake = Agent::from_key("fake");
-    let (loading, focused) = (h.root.join("loading"), h.root.join("focused"));
-    let wait = |f: &Path| {
-        format!(
-            "while [ ! -e {} ]; do sleep 0.05; done; ",
-            shell_quote(&f.to_string_lossy())
-        )
-    };
+    // The scanner looks for the innermost CLI. A polling shell forks a child for each sleep,
+    // and between fork and exec that child can still look like the CLI itself.
+    let mut loading = resume_gate::Gate::new(h.root.join("loading"));
+    let mut focused = resume_gate::Gate::new(h.root.join("focused"));
     let script = format!(
         "{}printf '\\033[?25l\\033[?1049hRESUMING'; {}printf '\\033[2J\\033[HRESUMED\\033[?25h'; read -r line",
-        wait(&loading),
-        wait(&focused)
+        loading.wait(),
+        focused.wait()
     );
     h.run_resuming(
         "resumed",
@@ -542,9 +541,9 @@ fn a_declared_cli_the_host_resumed_binds_once_it_shows_its_input() {
         }
     };
     untied("tied before its CLI drew anything");
-    fs::write(&loading, "").unwrap();
+    loading.advance();
     untied("tied while its CLI loads with no input focused");
-    fs::write(&focused, "").unwrap();
+    focused.advance();
     h.wait("never tied once its CLI showed its input", |h| {
         h.workspace()
             .current_agent("resumed")
