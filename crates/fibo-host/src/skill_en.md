@@ -52,6 +52,8 @@ When the user says "note this down" or you spot follow-up work out of scope for 
 | `fibo todo show [--task <todo>] [--json]` | Inspect a todo: user's words, acceptance criteria, and progress notes |
 | `fibo todo list [--all] [--json]` | Open todos; `--all` includes closed ones |
 
+`fibo todo show --json` and `fibo todo list --json` include `acceptance` on each todo: an ordered array of criterion descriptions, or `[]` when there are none. Older CLIs may omit the field.
+
 `<todo>` accepts a unique ID prefix or exact title. Always check `fibo todo list` first; if an entry already exists, add a `note` instead of creating a duplicate.
 
 ### Other commands
