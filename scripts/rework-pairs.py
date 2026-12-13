@@ -8,7 +8,9 @@ kind of mistake is still a reader's call.
     python3 scripts/rework-pairs.py --since 2026-11-01 [--days 5]
 """
 import argparse
+import codecs
 import collections
+import os
 import re
 import subprocess
 
@@ -22,15 +24,27 @@ MOST_HUNKS = 40
 
 def git(*args):
     done = subprocess.run(["git", *args], capture_output=True, text=True, errors="replace")
+    if done.returncode:
+        raise SystemExit(done.stderr.strip() or f"git {args[0]} failed ({done.returncode})")
     return done.stdout
 
 
 def removed_lines(sha):
     """{file: [(first line, count)]} in the fix's parent."""
     hunks, path = collections.defaultdict(list), None
-    for line in git("diff", "-U0", "-w", f"{sha}^", sha, "--", *CODE).splitlines():
-        if line.startswith("--- "):
-            path = line[6:] if line.startswith("--- a/") else None
+    # diff-tree emits no patch for a root commit: there is no parent to blame.
+    patch = git("-c", "core.quotePath=true", "diff-tree", "-r", "-M", "--no-commit-id",
+                "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "-U0", "-w", sha, "--", *CODE)
+    for line in patch.split("\n"):
+        if line.startswith("diff --git "):
+            path = None
+        elif path is None and line.startswith("--- "):
+            # Git adds a tab after a space-containing path and C-quotes special bytes.
+            name = line[4:].removesuffix("\t")
+            if name.startswith('"'):
+                name = os.fsdecode(codecs.escape_decode(name[1:-1].encode())[0])
+            if name.startswith("a/"):
+                path = name[2:]
         match = HUNK.match(line)
         if match and path and int(match.group(2) or 1):
             hunks[path].append((int(match.group(1)), int(match.group(2) or 1)))
@@ -41,15 +55,14 @@ def sources(sha, known):
     found = collections.Counter()
     total = 0
     for path, hunks in removed_lines(sha).items():
-        args = ["blame", "-w", "-s", "--abbrev=7", f"{sha}^"]
+        args = ["blame", "-w", "-s", "-l", "--root", f"{sha}^"]
         for first, count in hunks[:MOST_HUNKS]:
             args += ["-L", f"{first},{first + count - 1}"]
         for line in git(*args, "--", path).splitlines():
             total += 1
-            source = line.split()[0].lstrip("^")[:7]
-            full = next((k for k in known if k.startswith(source)), None)
-            if full:
-                found[full] += 1
+            source = line.partition(" ")[0]
+            if source in known:
+                found[source] += 1
     return found, total
 
 
@@ -59,14 +72,16 @@ def main():
     parser.add_argument("--days", type=int, default=5, help="how old a repaired commit may be")
     parser.add_argument("--rev", default="origin/main")
     opts = parser.parse_args()
-    log = "--format=%h|%ct|%s"
-    known = {}
-    for row in git("log", opts.rev, "--no-merges", log).splitlines():
-        sha, at, subject = row.split("|", 2)
+    # Match full object names from blame; the configured abbreviation is for display only.
+    log = "--format=%H|%h|%ct|%s"
+    known, short = {}, {}
+    for row in git("log", opts.rev, "--no-merges", log, "--").splitlines():
+        sha, display, at, subject = row.split("|", 3)
+        short[sha] = display
         known[sha] = (int(at), subject)
-    fixes = git("log", opts.rev, "--no-merges", f"--since={opts.since}", log).splitlines()
-    fixes = [row.split("|", 2) for row in fixes]
-    fixes = [(s, int(a), t) for s, a, t in fixes if FIX.match(t)]
+    fixes = git("log", opts.rev, "--no-merges", f"--since={opts.since}", log, "--").splitlines()
+    fixes = [row.split("|", 3) for row in fixes]
+    fixes = [(s, int(a), t) for s, _, a, t in fixes if FIX.match(t)]
     pairs = []
     for sha, at, subject in fixes:
         found, total = sources(sha, known)
@@ -86,7 +101,7 @@ def main():
     print(f"{same_day} within 24 hours, {of_fix} repair an earlier fix")
     for source, sha, hours, lines, total, subject in sorted(pairs):
         print(
-            f"{source} {known[source][1][:50]} => {sha} {hours:5.1f}h "
+            f"{short[source]} {known[source][1][:50]} => {short[sha]} {hours:5.1f}h "
             f"{lines}/{total} {subject[:60]}"
         )
 
