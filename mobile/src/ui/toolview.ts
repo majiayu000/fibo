@@ -179,9 +179,14 @@ export function viewRows(l: Loaded, end: number, kind: string): ViewRow[] {
   const rows: ViewRow[] = [];
   const diff = kind === 'diff';
   const shown = (t: string) => (kind === 'command' ? commandSteps(t) : t);
-  pushLines(rows, shown(l.head), diff);
-  if (missing(l, end) > 0) rows.push({ kind: 'gap' });
-  pushLines(rows, shown(l.tail), diff);
+  if (missing(l, end) > 0) {
+    pushLines(rows, shown(l.head), diff);
+    rows.push({ kind: 'gap' });
+    pushLines(rows, shown(l.tail), diff);
+  } else {
+    // The saved tail can start mid-line, even inside a quoted command or a diff line.
+    pushLines(rows, shown(allText(l)), diff);
+  }
   return rows;
 }
 

@@ -88,6 +88,21 @@ describe('a long text in pieces', () => {
     expect(byteLength(fetched.head)).toBe(text.tailAt);
     expect(missing(fetched, utf8(head) + utf8(chunk))).toBe(0);
   });
+  for (const { kind, head, middle, tail } of [
+    { kind: 'text', head: 'start ', middle: '中文🙂', tail: ' end\n' },
+    { kind: 'diff', head: '+value', middle: ' = 3 ', tail: '- 1\n' },
+    { kind: 'command', head: "echo 'a", middle: ' and ', tail: "b && c' | cat" },
+  ]) {
+    test(`fully fetched ${kind} renders like a single reply when the tail starts mid-line`, () => {
+      const whole = head + middle + tail;
+      const total = utf8(whole);
+      const l = loaded({ total, head, tail, tail_at: utf8(head + middle) });
+      expect(viewRows(l, utf8(head), kind).some((r) => r.kind === 'gap')).toBe(true);
+      const full = loaded({ total, head: whole, tail: '', tail_at: total });
+      // The final fetch reaches into the tail. The screen uses its next offset.
+      expect(viewRows(extend(l, middle + tail), total, kind)).toEqual(viewRows(full, total, kind));
+    });
+  }
   test('a whole short text has no gap and no extra empty row', () => {
     const l = loaded({ total: 4, head: 'a\nb\n', tail: '', tail_at: 4 });
     expect(viewRows(l, 4, 'text')).toEqual([
