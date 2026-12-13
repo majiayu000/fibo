@@ -35,11 +35,11 @@ def git(*args, cwd=BASE):
 # --- What a Rust file says, whatever file it says it in ---
 
 def strip_comments(s):
-    """Comments gone; returns the code and a mask of it with string contents blanked."""
+    """Comments gone; returns the code and a mask with one NUL per literal character."""
     code, mask, i, n = [], [], 0, len(s)
     def keep(text, blank=False):
         code.append(text)
-        mask.append(re.sub(r'[^\n]', ' ', text) if blank else text)
+        mask.append('\0' * len(text) if blank else text)
     while i < n:
         if s.startswith('//', i):
             j = s.find('\n', i)
@@ -76,6 +76,16 @@ FN = re.compile(r'\bfn\s+([A-Za-z_][A-Za-z0-9_]*)')
 HEAD = re.compile(r'(?:[ \t]*#!?\[[^\n]*\]\s*\n)*[ \t]*(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern(?:\s+"[^"]*")?)\s+)*$')
 
 
+def fingerprint(code, mask):
+    # Keep formatting rules out of literals: a space in a message or a comma in a
+    # raw string is data. The mask and code have the same character offsets.
+    def literal(m):
+        return '"' + code[m.start():m.end()].encode().hex() + '"'
+    body = re.sub(r'\0+', literal, mask)
+    body = VISIBILITY.sub('', body, count=1)
+    return hashlib.sha1(squash(body).encode()).hexdigest()[:12]
+
+
 def parse(source):
     """Outermost functions as (name, fingerprint), and the other code as squashed lines."""
     code, mask = strip_comments(source)
@@ -101,8 +111,7 @@ def parse(source):
                 begin = start
                 break
         rest.append(code[cursor:begin])
-        body = VISIBILITY.sub('', code[begin:j], count=1)
-        fns.append((m.group(1), hashlib.sha1(squash(body).encode()).hexdigest()[:12]))
+        fns.append((m.group(1), fingerprint(code[begin:j], mask[begin:j])))
         cursor = at = j
     rest.append(code[cursor:])
     lines = [squash(VISIBILITY.sub('', l)) for l in ''.join(rest).split('\n')]
@@ -566,6 +575,7 @@ pub(super) const LIMIT: u8 = 3;
 /// Doc.
 #[cfg(feature = "visual-test")]
 pub fn one(a: u8, b: u8) -> u8 {
+    let _ = ("two words", r#"a,)"#);
     let c = a - b;
     let d = c + 1;
     if d < LIMIT { d } else { 0 }
@@ -580,6 +590,7 @@ pub(crate) fn one(
     a: u8,
     b: u8,
 ) -> u8 {
+    let _ = ("two words", r#"a,)"#);
     let c = a - b;
     let d = c + 1;
     if d < LIMIT { d } else { 0 }
@@ -596,7 +607,9 @@ fn two() { assert_eq!(one(3, 1), 3); }
         'operands swapped': ('a - b', 'b - a'),
         'an attribute dropped': ('#[cfg(feature = "visual-test")]\n', ''),
         'a test deleted': ('#[test]\nfn two() { assert_eq!(one(3, 1), 3); }\n', ''),
-        'a string': ('assert_eq!(one(3, 1), 3)', 'assert_eq!(one(3, 1), 4)'),
+        'an assertion argument': ('assert_eq!(one(3, 1), 3)', 'assert_eq!(one(3, 1), 4)'),
+        'a space inside a string': ('"two words"', '"twowords"'),
+        'a comma inside a raw string': ('r#"a,)"#', 'r#"a)"#'),
         'a constant': ('LIMIT: u8 = 3', 'LIMIT: u8 = 4'),
     }
     for name, (old, new) in cases.items():
