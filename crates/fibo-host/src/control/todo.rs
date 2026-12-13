@@ -94,12 +94,29 @@ fn space_at<'a>(w: &'a Workspace, cwd: &Path) -> Option<&'a Space> {
 /// only space there is.
 fn pick_space(w: &Workspace, a: &Args) -> io::Result<String> {
     if let Some(needle) = a.value("space") {
-        return w
+        let not_found = || io::Error::other(t!("没有这个空间：{needle}", needle));
+        if needle.trim().is_empty() {
+            return Err(not_found());
+        }
+        // A display name can also be another space's ID.
+        if w.spaces.iter().any(|s| s.id == needle) {
+            return Ok(needle.to_owned());
+        }
+        let ids: Vec<&str> = w
             .spaces
             .iter()
-            .find(|s| s.id == needle || s.name == needle)
-            .map(|s| s.id.clone())
-            .ok_or_else(|| io::Error::other(t!("没有这个空间：{needle}", needle)));
+            .filter(|s| s.name == needle)
+            .map(|s| s.id.as_str())
+            .collect();
+        return match ids.as_slice() {
+            [] => Err(not_found()),
+            [id] => Ok((*id).to_owned()),
+            many => Err(io::Error::other(t!(
+                "空间「{needle}」重名，请用 --space 指定一个编号：{ids}",
+                needle,
+                ids = many.join(t!("、"))
+            ))),
+        };
     }
     if let Some(tab) = own_terminal(w).and_then(|term| w.terminal_tab(&term).cloned()) {
         return Ok(tab.space);

@@ -108,6 +108,71 @@ fn todo_commands_write_back_and_cannot_complete() {
     assert!(listed.contains("沙箱起不来"), "{listed}");
 }
 
+fn add_todo_space(h: &Host, id: &str, name: &str) {
+    h.call(Request::Edit {
+        request: None,
+        edit: Edit::AddSpace(Space {
+            id: id.into(),
+            name: name.into(),
+            cwd: format!("/fixtures/{id}/{name}"),
+        }),
+    })
+    .unwrap();
+}
+
+fn assert_added_in(h: &Host, selector: &str, expected: &str) {
+    let (ok, short, err) = cli(h, &["todo", "add", "Check", "--space", selector]);
+    assert!(ok && !short.trim().is_empty(), "{err}");
+    let key = task_id(h, short.trim());
+    let tasks = h.workspace().tasks;
+    let added = tasks.iter().find(|t| t.id == key).unwrap();
+    assert_eq!(added.space, expected, "--space {selector}");
+}
+
+#[test]
+fn todo_add_rejects_ambiguous_spaces_before_writing() {
+    for (first, second) in [("east-id", "west-id"), ("west-id", "east-id")] {
+        let h = Host::start();
+        add_todo_space(&h, first, "app");
+        add_todo_space(&h, second, "app");
+        add_todo_space(&h, "other-id", "app2");
+        let before = h.workspace();
+        let (ok, out, err) = cli(&h, &["todo", "add", "Check", "--space", "app", "--json"]);
+        let after = h.workspace();
+        assert_eq!(after.tasks, before.tasks);
+        assert_eq!(after.task_logs, before.task_logs);
+        assert!(!ok && out.is_empty(), "{out} {err}");
+        for choice in ["--space", "app", first, second] {
+            assert!(err.contains(choice), "{err}");
+        }
+        assert!(!err.contains("other-id"), "{err}");
+        assert!(!err.contains("/fixtures/"), "{err}");
+
+        // Either suggested ID can be used, regardless of the order in the sidebar.
+        assert_added_in(&h, first, first);
+        assert_added_in(&h, second, second);
+    }
+}
+
+#[test]
+fn todo_add_prefers_an_exact_space_id_to_an_earlier_name() {
+    let h = Host::start();
+    add_todo_space(&h, "shadow", "target-id");
+    add_todo_space(&h, "target-id", "Mobile app");
+
+    for missing in ["", "   ", "target", "missing", "Mobile app "] {
+        let (ok, out, err) = cli(&h, &["todo", "add", "Check", "--space", missing]);
+        assert!(!ok && out.is_empty(), "{out} {err}");
+        let not_found = err.contains("没有这个空间") || err.contains("no space matching");
+        assert!(not_found && err.contains(missing.trim()), "{err}");
+    }
+    let before = h.workspace();
+    assert!(before.tasks.is_empty() && before.task_logs.is_empty());
+
+    assert_added_in(&h, "Mobile app", "target-id");
+    assert_added_in(&h, "target-id", "target-id");
+}
+
 #[test]
 fn todo_json_shows_only_criterion_descriptions_in_order() {
     use serde_json::{json, Value};
