@@ -52,6 +52,8 @@ Fibo 以前叫 Mooring：旧的 `mooring` 命令还能用。新写的命令一�
 | `fibo todo show [--task <待办>] [--json]` | 看一条待办：用户写的、验收标准、进展 |
 | `fibo todo list [--all] [--json]` | 没做完的待办；`--all` 连已收尾的 |
 
+`fibo todo show --json` 和 `fibo todo list --json` 的每条待办都有 `acceptance`，按原顺序列出验收标准的文字；没有标准时为 `[]`。旧版命令可能没有这个字段。
+
 `<待办>` 可以是编号的前几位或完整标题。记之前先 `list`，已经有同一件事就写进展，不要再加一条。
 
 ### 其他命令

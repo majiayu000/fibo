@@ -144,6 +144,7 @@ fn task_json(w: &Workspace, task: &Task, now: u64) -> serde_json::Value {
         "id": task.id,
         "title": task.title,
         "said": task.description,
+        "acceptance": task.acceptance.iter().map(|c| &c.description).collect::<Vec<_>>(),
         "space": space_name(w, &task.space),
         "state": state.label(),
         "closed": state.closed(),
