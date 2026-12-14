@@ -2,9 +2,10 @@ use super::*;
 use crate::machines::{Remote, Spec};
 use fibo_core::content::{Content, Turn};
 
-fn card() -> (Workspace, SessionTarget) {
+pub(super) fn card() -> (Workspace, SessionTarget) {
     let now = now();
     let workspace = Workspace {
+        outcome_versions: OutcomeVersions::begin("original".into()),
         terminals: vec![Terminal {
             id: "terminal".into(),
             space: "space".into(),
@@ -46,7 +47,9 @@ fn card() -> (Workspace, SessionTarget) {
         ..Workspace::default()
     };
     let target = SessionTarget {
+        remote: None,
         id: "session".into(),
+        version: workspace.session_outcome_version("session"),
         seen: SeenSession {
             turn: "first".into(),
             outcome: Outcome::Open,

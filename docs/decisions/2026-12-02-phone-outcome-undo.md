@@ -14,3 +14,9 @@ decision-makers: Fibo 维护审计
 手机结局操作统一发 `next_outcome` 和 `version`，宿主用独立的 `DecideOutcome` 请求处理。较旧的手机或电脑仍能读状态，双方都能比较版本时才能从手机改结局。逐条持久化待办历史的方案留给确有跨重启撤销需求时再评估。
 
 防回归用例在 `crates/fibo-host/tests/remote_typing.rs`、`crates/fibo-host/tests/remote_todos.rs` 和 `mobile/test/outcome.test.ts`。关键信号是旧撤销被拒，随后读回的结局仍是桌面写下的已完成。
+
+## 2026-12-14 桌面看板沿用同一条规则
+
+本机和远端的会话拖卡都由卡片所属的工作台发送带版本的 `DecideOutcome`。看板按请求号消费回执。仅当这次写入仍生效时，才展示撤销和关联待办。重试沿用请求号，撤销用新请求号、原轮次和原回执版本。换机、重排、同一轮改走又改回，都不能把旧按钮变成对新状态的写入。
+
+入口在 `crates/fibo-app/src/workbench/board_drawer/decision.rs`，回执在 `workbench/requests.rs`。运行 `cargo test -p fibo-app --bin fibo-app -- board_drawer:: requests::tests::` 和 `cargo test -p fibo-core --lib -- delivery::`。复核时在拖卡和撤销之间从第二个客户端重开并再次完成，旧撤销应被拒，读回仍为已完成。

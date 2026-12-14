@@ -226,6 +226,7 @@ mod tests {
             route("relay", Some(("same", 2)), Status::Review),
         ];
         let history = crate::machines::BoardSession {
+            version: None,
             id: "exited-session".into(),
             space: Some("history-space".into()),
             cwd: "/project".into(),

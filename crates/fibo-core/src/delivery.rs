@@ -70,9 +70,9 @@ impl crate::protocol::RequestId {
 /// it once), or one that only reads.
 pub fn resendable(request: &Request) -> bool {
     match request {
-        Request::Edit { request, .. } | Request::AddFolderSpace { request, .. } => {
-            request.is_some()
-        }
+        Request::Edit { request, .. }
+        | Request::DecideOutcome { request, .. }
+        | Request::AddFolderSpace { request, .. } => request.is_some(),
         Request::Brief(_, request) | Request::BriefAll(_, request) => resendable(request),
         Request::Launch { .. }
         | Request::LaunchTab { .. }
@@ -276,6 +276,29 @@ mod tests {
             Settled::Unknown { sent: true, .. }
         ));
         assert_eq!(tries.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn only_a_named_outcome_decision_can_retry_after_a_lost_receipt() {
+        use crate::model::{Outcome, SeenSession};
+        let decide = |request| Request::DecideOutcome {
+            edit: Edit::SetOutcome {
+                id: "session".into(),
+                outcome: Outcome::Completed,
+                seen: Some(SeenSession {
+                    outcome: Outcome::Open,
+                    turn: "turn".into(),
+                }),
+            },
+            version: "shown".into(),
+            request,
+        };
+        for (request, retry) in [(None, false), (Some(RequestId::fresh()), true)] {
+            let (socket, tries) = host(|_| ());
+            let settled = deliver(&socket, &decide(request), SHORT);
+            assert!(matches!(settled, Settled::Unknown { sent: true, .. }));
+            assert_eq!(tries.load(Ordering::SeqCst) > 1, retry);
+        }
     }
 
     #[test]
