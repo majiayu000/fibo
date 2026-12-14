@@ -234,31 +234,53 @@ pub fn executable(pid: u32) -> io::Result<String> {
     String::from_utf8(buf).map_err(io::Error::other)
 }
 
-pub fn stdin_is_a_channel(pid: u32) -> bool {
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct FdInfo {
-        fd: i32,
-        kind: u32,
+const EMPTY_FD: libc::proc_fdinfo = libc::proc_fdinfo {
+    proc_fd: -1,
+    proc_fdtype: 0,
+};
+
+// A process can exit, close a file, or change the type or visibility of a descriptor
+// between calls. Preserve the rest of the batch. Propagate unexpected failures.
+fn fd_result(value: i32) -> io::Result<usize> {
+    if value >= 0 {
+        return Ok(value as usize);
     }
-    const PROC_PIDLISTFDS: i32 = 1;
-    const SOCKET: u32 = 2;
-    const PIPE: u32 = 6;
-    let mut fds = [FdInfo { fd: -1, kind: 0 }; 64];
-    let size = std::mem::size_of_val(&fds) as i32;
-    let n = unsafe {
-        libc::proc_pidinfo(
+    match -value {
+        libc::ESRCH | libc::ENOENT | libc::EBADF | libc::ENOTSOCK | libc::EACCES | libc::EPERM => {
+            Ok(0)
+        }
+        error => Err(io::Error::from_raw_os_error(error)),
+    }
+}
+
+fn list_fds(pid: u32, fds: &mut [libc::proc_fdinfo]) -> io::Result<usize> {
+    let size = std::mem::size_of_val(fds) as i32;
+    // SAFETY: this thread owns its errno and the kernel may write at most the slice size.
+    // libproc returns zero both on failure and for a live process with no descriptors.
+    let bytes = unsafe {
+        *libc::__error() = 0;
+        let n = libc::proc_pidinfo(
             pid as i32,
-            PROC_PIDLISTFDS,
+            libc::PROC_PIDLISTFDS,
             0,
             fds.as_mut_ptr().cast(),
             size,
-        )
+        );
+        if n <= 0 { -*libc::__error() } else { n }
     };
-    let count = n.max(0) as usize / std::mem::size_of::<FdInfo>();
-    fds[..count.min(fds.len())]
-        .iter()
-        .any(|f| f.fd == 0 && matches!(f.kind, SOCKET | PIPE))
+    Ok(fd_result(bytes)? / std::mem::size_of::<libc::proc_fdinfo>())
+}
+
+pub fn stdin_is_a_channel(pid: u32) -> bool {
+    let mut fds = [EMPTY_FD; 64];
+    let count = list_fds(pid, &mut fds).unwrap_or_default();
+    fds[..count].iter().any(|fd| {
+        fd.proc_fd == 0
+            && matches!(
+                fd.proc_fdtype as i32,
+                libc::PROX_FDTYPE_SOCKET | libc::PROX_FDTYPE_PIPE
+            )
+    })
 }
 
 /// Activity Monitor's Memory column. Only our own user's processes answer; root and system
@@ -275,92 +297,141 @@ pub fn memory(pid: u32) -> Option<u64> {
     (result == 0).then_some(info.ri_phys_footprint)
 }
 
-fn pid_list(pids: &[u32]) -> String {
-    pids.iter()
-        .map(u32::to_string)
-        .collect::<Vec<_>>()
-        .join(",")
+unsafe extern "C" {
+    fn fibo_vnode_path(pid: i32, fd: i32, path: *mut u8, capacity: usize) -> i32;
+    fn fibo_tcp_port(pid: i32, fd: i32, listening: *mut bool) -> i32;
 }
 
-pub fn tcp_sockets(pids: &[u32]) -> io::Result<super::TcpSockets> {
-    let out = std::process::Command::new("/usr/sbin/lsof")
-        .args([
-            "-nP",
-            "-a",
-            "-p",
-            &pid_list(pids),
-            "-iTCP",
-            "-sTCP:LISTEN,ESTABLISHED",
-            "-Fpn",
-        ])
-        .output()?;
-    // Exit 1 with no rows is "none".
-    Ok(parse_sockets(&String::from_utf8_lossy(&out.stdout)))
-}
-
-/// From `lsof -Fpn` rows: `p<pid>`, then one `n<addr>:<port>` per listening socket or
-/// `n<addr>:<port>-><addr>:<port>` per connection.
-fn parse_sockets(rows: &str) -> super::TcpSockets {
-    let port = |addr: &str| addr.rsplit(':').next().and_then(|n| n.parse::<u16>().ok());
-    let mut out = super::TcpSockets::default();
-    let mut pid = None;
-    for line in rows.lines() {
-        if let Some(p) = line.strip_prefix('p') {
-            pid = p.parse().ok();
-        } else if let (Some(name), Some(p)) = (line.strip_prefix('n'), pid) {
-            if let Some((_, remote)) = name.split_once("->") {
-                let here = remote.starts_with("127.") || remote.starts_with("[::1]");
-                if let (true, Some(n)) = (here, port(remote)) {
-                    out.connected.push((p, n));
-                }
-            } else if let Some(n) = port(name) {
-                out.listening.push((p, n));
+fn each_fd(
+    pids: &[u32],
+    kind: i32,
+    mut visit: impl FnMut(u32, i32) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut fds = vec![EMPTY_FD; 64];
+    // Shells can share descendants. Inspect the same process only once per batch.
+    let mut seen = std::collections::HashSet::new();
+    for &pid in pids {
+        if pids.len() > 1 && !seen.insert(pid) {
+            continue;
+        }
+        let mut count = list_fds(pid, &mut fds)?;
+        // A full buffer may omit later descriptors. Re-read before visiting any entry.
+        while count == fds.len() {
+            fds.resize(fds.len() * 2, EMPTY_FD);
+            count = list_fds(pid, &mut fds)?;
+        }
+        for fd in &fds[..count] {
+            if fd.proc_fdtype == kind as u32 {
+                visit(pid, fd.proc_fd)?;
             }
         }
     }
-    out
+    Ok(())
+}
+
+pub fn tcp_sockets(pids: &[u32]) -> io::Result<super::TcpSockets> {
+    let mut out = super::TcpSockets::default();
+    each_fd(pids, libc::PROX_FDTYPE_SOCKET, |pid, fd| {
+        let mut listening = false;
+        // SAFETY: the output is a writable bool for the duration of this call.
+        let port = fd_result(unsafe { fibo_tcp_port(pid as i32, fd, &mut listening) })?;
+        if port > 0 {
+            let ports = if listening {
+                &mut out.listening
+            } else {
+                &mut out.connected
+            };
+            ports.push((pid, port as u16));
+        }
+        Ok(())
+    })?;
+    Ok(out)
 }
 
 pub fn open_files(pids: &[u32]) -> io::Result<std::collections::HashMap<u32, Vec<String>>> {
-    let result = std::process::Command::new("/usr/sbin/lsof")
-        .args(["-nP", "-p", &pid_list(pids), "-Fpn"])
-        .output()?;
-    // lsof can return 1 when one process exits during enumeration; valid rows remain useful.
-    if !result.status.success() && result.stdout.is_empty() {
-        if result.status.code() == Some(1) {
-            return Ok(Default::default());
-        }
-        return Err(io::Error::other("open-file inventory failed"));
-    }
     let mut files: std::collections::HashMap<u32, Vec<String>> = Default::default();
-    let mut pid = None;
-    for line in String::from_utf8_lossy(&result.stdout).lines() {
-        if let Some(value) = line.strip_prefix('p') {
-            pid = value.parse().ok();
-        } else if let (Some(pid), Some(path)) = (pid, line.strip_prefix('n')) {
-            files.entry(pid).or_default().push(path.into());
+    let mut path = [0u8; libc::PATH_MAX as usize];
+    each_fd(pids, libc::PROX_FDTYPE_VNODE, |pid, fd| {
+        // SAFETY: the SDK helper checks the destination capacity before copying.
+        let len =
+            fd_result(unsafe { fibo_vnode_path(pid as i32, fd, path.as_mut_ptr(), path.len()) })?;
+        if len > 0 {
+            files
+                .entry(pid)
+                .or_default()
+                .push(String::from_utf8_lossy(&path[..len]).into_owned());
         }
-    }
+        Ok(())
+    })?;
     Ok(files)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{env_value, memory, parse_sockets};
+    use super::{env_value, memory};
 
     #[test]
-    fn lsof_rows_say_who_listens_and_who_connects_here() {
-        // Rows as lsof printed them for a relay and its Python client.
-        let rows = "p28079\nf5\nn*:8898\nf6\nn127.0.0.1:8898->127.0.0.1:49848\n\
-                    p28382\nf4\nn127.0.0.1:49848->127.0.0.1:8898\n\
-                    p500\nf4\nn[::1]:49900->[::1]:8898\n\
-                    p600\nf4\nn10.0.0.2:49901->10.0.0.9:8898\n\
-                    p700\nf3\nn[::1]:5173\n";
-        let got = parse_sockets(rows);
-        assert_eq!(got.listening, vec![(28079, 8898), (700, 5173)]);
+    fn a_late_open_file_keeps_its_whole_path_until_closed() {
+        let me = std::process::id();
+        let _earlier: Vec<_> = (0..70)
+            .map(|_| std::fs::File::open("/dev/null").unwrap())
+            .collect();
+        let path = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("fibo-{me}-记录\n2.jsonl"));
+        let file = std::fs::File::create_new(&path).unwrap();
+        let held = super::open_files(&[me]);
+        drop(file);
+        let closed = super::open_files(&[me]);
+        std::fs::remove_file(&path).unwrap();
+        let name = path.into_os_string().into_string().unwrap();
+        assert!(held.unwrap()[&me].contains(&name));
+        assert!(!closed.unwrap()[&me].contains(&name));
+    }
+
+    #[test]
+    fn overlapping_process_trees_report_a_live_ipv6_listener_once() {
+        use std::net::{TcpListener, TcpStream, UdpSocket};
+        let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        child.wait().unwrap();
+        let me = std::process::id();
+        let pids = [child.id(), me, me];
+        let udp = UdpSocket::bind(("::1", 0)).unwrap();
+        assert!(
+            !super::tcp_sockets(&pids)
+                .unwrap()
+                .listening
+                .contains(&(me, udp.local_addr().unwrap().port()))
+        );
+        let server = TcpListener::bind(("::1", 0)).unwrap();
+        let address = server.local_addr().unwrap();
+        let client = TcpStream::connect(address).unwrap();
+        let (_stream, _) = server.accept().unwrap();
+        let found = super::tcp_sockets(&pids).unwrap();
         assert_eq!(
-            got.connected,
-            vec![(28079, 49848), (28382, 8898), (500, 8898)]
+            found
+                .listening
+                .iter()
+                .filter(|&&entry| entry == (me, address.port()))
+                .count(),
+            1
+        );
+        assert!(found.connected.contains(&(me, address.port())));
+        assert!(
+            found
+                .connected
+                .contains(&(me, client.local_addr().unwrap().port()))
+        );
+        assert!(!super::open_files(&pids).unwrap().contains_key(&child.id()));
+    }
+
+    #[test]
+    fn an_unexpected_descriptor_error_is_not_an_empty_inventory() {
+        assert_eq!(super::fd_result(-libc::EBADF).unwrap(), 0);
+        assert_eq!(
+            super::fd_result(-libc::EIO).unwrap_err().raw_os_error(),
+            Some(libc::EIO)
         );
     }
 

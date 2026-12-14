@@ -2238,6 +2238,7 @@ dependencies = [
 name = "fibo-platform"
 version = "0.1.2"
 dependencies = [
+ "cc",
  "libc",
  "regex",
  "windows-sys 0.61.2",
