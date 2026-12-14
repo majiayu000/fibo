@@ -169,7 +169,7 @@ fn verdict(before: Option<Judged>, seen: Option<Seen>) -> Judged {
 }
 
 /// Looks at the shells `agent` started: for each `(task id, command)`, what its process
-/// shows, or nothing when no child runs that command. One `lsof` covers every tree.
+/// shows, or nothing when no child runs that command. One socket query covers every tree.
 pub fn look(targets: &[(u32, Vec<(String, String)>)]) -> io::Result<HashMap<String, Seen>> {
     let now = fibo_core::content::now();
     // task id -> (shell pid, its whole tree)

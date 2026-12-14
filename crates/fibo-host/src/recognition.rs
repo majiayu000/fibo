@@ -8,6 +8,7 @@ use std::{
 
 use std::sync::atomic::{AtomicU64, Ordering};
 static PS_SPAWNS: AtomicU64 = AtomicU64::new(0);
+// Like PS_SPAWNS, this counts probe batches even on platforms that query in process.
 pub(crate) static LSOF_SPAWNS: AtomicU64 = AtomicU64::new(0);
 pub fn probe_counts() -> (u64, u64) {
     (
@@ -22,7 +23,7 @@ pub struct Process {
     pub parent: u32,
     pub runtime: Option<Agent>,
     pub cli_session_id: Option<String>,
-    /// Codex started with `--no-daemon`: its own process opens the log, so lsof will bind it.
+    /// Codex started with `--no-daemon`: its own open log identifies the session.
     pub no_daemon: bool,
     /// The flags a resume of its conversation repeats; empty for other processes.
     pub launch: Vec<String>,
