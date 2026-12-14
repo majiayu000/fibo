@@ -7,7 +7,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { oops, sendToConversation } from '@/actions';
 import { type Card, type Machine, NOT_YET, remote, supports, useHub } from '@/remote/hub';
-import { useReviewed } from '@/store/reviewed';
+import { type ReviewFile, useReviewed } from '@/store/reviewed';
 import { Icon } from '@/ui/icons';
 import { Btn, Nav, Notice, TITLE_WEIGHT, mono, useBottom } from '@/ui/kit';
 import { type Check, checkLine, diffLines, diffWords } from '@/ui/parse';
@@ -16,8 +16,7 @@ import { tilde } from '@/ui/status';
 import { type Theme, useTheme } from '@/ui/theme';
 import { notUi, tr } from '@/i18n';
 
-type File = { path: string; added: number; removed: number; status: string; patch: string; truncated?: boolean };
-type Diff = { session?: string | null; cwd: string; branch?: string; files: File[]; added: number; removed: number; truncated?: boolean; checks?: Check[]; summary?: boolean };
+type Diff = { session?: string | null; cwd: string; branch?: string; files: ReviewFile[]; added: number; removed: number; truncated?: boolean; checks?: Check[]; summary?: boolean };
 
 const FileCard = memo(function FileCard({
   f,
@@ -28,10 +27,10 @@ const FileCard = memo(function FileCard({
   onOpen,
   names,
 }: {
-  f: File;
+  f: ReviewFile;
   t: Theme;
   seen: boolean;
-  onTick: (path: string, patch: string) => void;
+  onTick: (file: ReviewFile) => void;
   open: boolean;
   onOpen: (path: string) => void;
   names: boolean;
@@ -54,7 +53,7 @@ const FileCard = memo(function FileCard({
           accessibilityLabel={tr('标为看过')}
           accessibilityState={{ checked: seen }}
           hitSlop={10}
-          onPress={() => onTick(f.path, f.patch)}
+          onPress={() => onTick(f)}
           style={[s.chk, { borderColor: seen ? t.act : t.dim, backgroundColor: seen ? t.act : 'transparent' }]}
         >
           {seen && <Icon name="check" size={13} width={3} color={t.onAct} />}
@@ -114,7 +113,7 @@ function DiffDetail({ machine, terminal, cwd, m, card }: DiffRoute & { m?: Machi
   const [openSet, setOpen] = useState<Record<string, boolean>>({});
   const [asking, setAsking] = useState(false);
   const [sent, setSent] = useState('');
-  const reviewed = useReviewed(machine, diff?.cwd ?? '');
+  const reviewed = useReviewed(machine, diff?.cwd ?? '', !!diff?.summary);
   const focused = useIsFocused();
   const visit = useRef<symbol | null>(null);
   useLayoutEffect(() => {
@@ -143,7 +142,7 @@ function DiffDetail({ machine, terminal, cwd, m, card }: DiffRoute & { m?: Machi
   const toggleOpen = useCallback((path: string) => setOpen((o) => ({ ...o, [path]: !o[path] })), []);
   const files = diff?.files ?? [];
   const check = checkLine(diff?.checks);
-  const seen = files.filter((f) => reviewed.has(f.path, f.patch)).length;
+  const seen = files.filter(reviewed.has).length;
   const words = diffWords(diff);
   const say = (text: string) => {
     const started = visit.current;
@@ -187,7 +186,7 @@ function DiffDetail({ machine, terminal, cwd, m, card }: DiffRoute & { m?: Machi
                 key={f.path}
                 f={f}
                 t={t}
-                seen={reviewed.has(f.path, f.patch)}
+                seen={reviewed.has(f)}
                 onTick={reviewed.toggle}
                 open={!!openSet[f.path]}
                 onOpen={toggleOpen}

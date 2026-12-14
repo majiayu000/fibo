@@ -1,5 +1,5 @@
 // Tests file-backed KV atomic writes, >2 KB values, crash-safe SecureStore migration,
-// and the 500-entry reviewed LRU cap in an isolated Bun process.
+// and reviewed-file fingerprints in an isolated Bun process.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -69,6 +69,24 @@ try {
   await assert.rejects(() => fileKv.set('mooring.settings', '{"confirmDanger":false}'), /disk full/);
   failMove = false;
   assert.equal(await fileKv.get('mooring.settings'), legacyPayload);
+
+  // 5. Review ticks follow the visible change even if the host omits or caps the patch.
+  const { fingerprint, reviewFingerprint } = await import('../../src/store/reviewed');
+  const file = { path: 'notes.md', status: 'M', added: 1, removed: 0, patch: '' };
+  const summary = reviewFingerprint(file, true);
+  assert.equal(summary, reviewFingerprint({ ...file, truncated: false }, true));
+  assert.notEqual(summary, fingerprint(''));
+  assert.notEqual(summary, reviewFingerprint(file, false));
+  for (const change of [{ added: 2 }, { removed: 1 }, { status: 'A' }]) {
+    assert.notEqual(summary, reviewFingerprint({ ...file, ...change }, true));
+    assert.notEqual(reviewFingerprint(file, false), reviewFingerprint({ ...file, ...change }, false));
+  }
+  const full = { ...file, patch: '@@ -0,0 +1 @@\n+first\n' };
+  assert.equal(reviewFingerprint(full, false), fingerprint(full.patch));
+  const capped = { ...full, truncated: true };
+  assert.notEqual(reviewFingerprint(capped, false), reviewFingerprint(full, false));
+  assert.notEqual(reviewFingerprint(capped, false), reviewFingerprint({ ...capped, added: 2 }, false));
+  assert.notEqual(reviewFingerprint(capped, false), reviewFingerprint({ ...capped, patch: '+other' }, false));
 
   console.log(JSON.stringify({ ok: true }));
 } finally {
