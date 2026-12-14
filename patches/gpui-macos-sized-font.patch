@@ -1,0 +1,98 @@
+--- a/crates/gpui_macos/src/text_system.rs
++++ b/crates/gpui_macos/src/text_system.rs
+@@ -71,6 +71,9 @@ struct MacTextSystemState {
+     font_ids_by_postscript_name: HashMap<String, FontId>,
+     font_ids_by_font_key: HashMap<FontKey, SmallVec<[FontId; 4]>>,
+     postscript_names_by_font_id: HashMap<FontId, String>,
++    // Adjacent terminal cells often have the same face and size but different fallback
++    // glyphs. Keep the sized base font, leaving the choice of each glyph to Core Text.
++    last_sized_font: Option<(FontId, Pixels, CTFont)>,
+ }
+
+ impl MacTextSystem {
+@@ -84,6 +87,7 @@ impl MacTextSystem {
+             font_ids_by_postscript_name: HashMap::default(),
+             font_ids_by_font_key: HashMap::default(),
+             postscript_names_by_font_id: HashMap::default(),
++            last_sized_font: None,
+         }))
+     }
+ }
+@@ -561,12 +565,19 @@ impl MacTextSystemState {
+                 } else {
+                     font_size
+                 };
++                // Key on the effective size, including the one-ULP ligature break above.
++                let sized_font = match &self.last_sized_font {
++                    Some((id, size, cached)) if *id == run.font_id && *size == font_size => cached,
++                    _ => {
++                        let sized = font.native_font().clone_with_font_size(font_size.into());
++                        &self
++                            .last_sized_font
++                            .insert((run.font_id, font_size, sized))
++                            .2
++                    }
++                };
+                 unsafe {
+-                    string.set_attribute(
+-                        cf_range,
+-                        kCTFontAttributeName,
+-                        &font.native_font().clone_with_font_size(font_size.into()),
+-                    );
++                    string.set_attribute(cf_range, kCTFontAttributeName, sized_font);
+                 }
+                 break_ligature = !break_ligature;
+             }
+@@ -901,4 +912,52 @@ mod tests {
+         assert_eq!(layout.len, 0);
+         assert!(layout.runs.is_empty());
+     }
++
++    #[test]
++    fn test_sized_font_keeps_the_face_and_ligature_break() {
++        use core_foundation::base::TCFType;
++        let fonts = MacTextSystem::new();
++        let mono = fonts.font_id(&font("Menlo")).unwrap();
++        let sans = fonts.font_id(&font("Helvetica")).unwrap();
++        let mut state = fonts.0.write();
++        let mut layout = |text: &str, size: f32, runs: &[FontRun]| {
++            let line = state.layout_line(text, px(size), runs);
++            let (id, used, font) = state.last_sized_font.as_ref().unwrap();
++            (line, *id, f32::from(*used), font.clone())
++        };
++        let han = [FontRun {
++            len: 3,
++            font_id: mono,
++        }];
++        let (_, _, _, first) = layout("中", 13., &han);
++        let (_, _, _, next) = layout("文", 13., &han);
++        assert_eq!(first.as_concrete_TypeRef(), next.as_concrete_TypeRef());
++
++        let a = FontRun {
++            len: 1,
++            font_id: mono,
++        };
++        let b = FontRun {
++            len: 1,
++            font_id: sans,
++        };
++        let (small, _, _, _) = layout("A", 13., &[a]);
++        let (large, _, _, _) = layout("A", 20., &[a]);
++        assert!(large.width > small.width);
++        let (other, id, _, _) = layout("A", 20., &[b]);
++        assert_eq!(id, sans);
++        assert_ne!(other.runs[0].font_id, large.runs[0].font_id);
++
++        let (_, _, effective, _) = layout("fi", 20., &[b, b]);
++        assert_eq!(effective, 20.);
++        let (_, _, effective, _) = layout(
++            "fi",
++            20.,
++            &[FontRun {
++                len: 2,
++                font_id: sans,
++            }],
++        );
++        assert_eq!(effective, 20.0_f32.next_up());
++    }
+ }
