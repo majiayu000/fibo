@@ -192,6 +192,11 @@ esac
             text = (ROOT / ".github/workflows" / name).read_text()
             self.assertEqual(text.count("timeout-minutes:"), expected_jobs, f"{name} must bound every job")
 
+    def test_ci_gates_on_all_four_cargo_deny_checks(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertIn("run: cargo deny check advisories sources licenses bans", workflow)
+        self.assertNotIn("run: cargo deny check advisories sources\n", workflow)
+
 
 class ActionPins(unittest.TestCase):
     # ff360fb pinned every action to a verified commit; workflows added after it went back

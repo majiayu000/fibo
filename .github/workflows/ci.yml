@@ -139,9 +139,9 @@ jobs:
         with:
           tool: cargo-deny@0.19.0
 
-      # Security advisories and dependency sources (see deny.toml); needs .deps for the dependency graph.
-      - name: Cargo deny advisories and sources
-        run: cargo deny check advisories sources
+      # Security advisories, dependency sources, licenses and bans (see deny.toml); needs .deps for the dependency graph.
+      - name: Cargo deny advisories, sources, licenses and bans
+        run: cargo deny check advisories sources licenses bans
 
       - name: Cargo fmt
         run: |
