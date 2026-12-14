@@ -8,7 +8,48 @@ import { type ChatDraftTarget, chatDraftKey } from './chatDraft';
 
 /** `queued`: sent while the Agent worked; what that means depends on the CLI (ui/busy.ts). */
 /** `uris`: the pictures as picked, shown while it sends; `copies`: their kept copies' id (sentPictures). */
-export type Pending = { id: number; after: number; generation: string | null; text: string; at: number; queued?: boolean; pictures?: number; uris?: string[]; copies?: string; how?: How; now?: boolean };
+/** `delivered`: `send` write succeeded on the host; `sentTurn`: turn stamp captured at send time. */
+export type Pending = {
+  id: number;
+  after: number;
+  generation: string | null;
+  text: string;
+  at: number;
+  queued?: boolean;
+  pictures?: number;
+  uris?: string[];
+  copies?: string;
+  how?: How;
+  now?: boolean;
+  delivered?: boolean;
+  sentTurn?: string;
+};
+
+export type PendingBubble =
+  | { kind: 'queued-tap' }
+  | { kind: 'delivered' }
+  | { kind: 'pending'; reason: 'sent-now' | 'how' | 'busy' | 'sending' };
+
+/**
+ * Decides how a pending bubble renders while waiting for its matching log line.
+ * An idle send whose `send` write already succeeded (`p.delivered`) stops showing 「发送中…」
+ * once the Agent is running, waiting on approval/answer, or on a newer turn (2026-11-26 L80),
+ * while keeping in-flight sends, queued/steered messages, and cross-generation rows distinct.
+ */
+export function pendingBubbleState(
+  p: Pending,
+  ctx: { awaitingLog: boolean; running: boolean; waiting: boolean; currentTurn: string; canSendNow: boolean },
+): PendingBubble {
+  if (p.how === 'queue' && !p.now && ctx.canSendNow) return { kind: 'queued-tap' };
+  if (p.now) return { kind: 'pending', reason: 'sent-now' };
+  if (p.how) return { kind: 'pending', reason: 'how' };
+  if (p.queued) return { kind: 'pending', reason: 'busy' };
+  const turnMoved = p.sentTurn !== undefined && !!ctx.currentTurn && ctx.currentTurn !== p.sentTurn;
+  if (!ctx.awaitingLog && p.delivered && (ctx.waiting || ctx.running || turnMoved)) {
+    return { kind: 'delivered' };
+  }
+  return { kind: 'pending', reason: 'sending' };
+}
 
 /** Age limit for pending entries that have no open chat. */
 export const PENDING_STALE_MS = 10 * 60_000;

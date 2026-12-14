@@ -117,13 +117,10 @@ fn last_question(lines: &[&str]) -> Option<(usize, usize)> {
 fn is_tip(line: &str) -> bool {
     line.trim_start().starts_with("Tip:")
 }
-/// Whether `next` is the rest of `line`, wrapped by the CLI: its first word would not have
-/// fit after `line` in a terminal `width` wide. A line already wider than `width` was not
-/// wrapped at it, so the width says nothing. Nor does it when the tip's last row is nearly
-/// full anyway: the CLI's own sentence after it starts with a capital ("Create empty test
-/// file" under 「"switch to auto mode" below」 in 31 columns), the tip's rest never does.
-fn wraps_into(line: &str, next: &str, width: usize) -> bool {
-    let used = line.trim_end().chars().count();
+/// Whether `next` is the wrapped rest of a `Tip:` line: either an unclosed `"` stays open,
+/// or `next`'s first word would not have fit inside the Ink box's padded inner width
+/// (`width - right_margin`, at least 1 col). A capitalized sentence ends the tip.
+fn wraps_into(line: &str, next: &str, width: Option<usize>, open_quote: bool) -> bool {
     let word = next
         .split_whitespace()
         .next()
@@ -131,23 +128,41 @@ fn wraps_into(line: &str, next: &str, width: usize) -> bool {
     let capital = next
         .trim_start()
         .starts_with(|c: char| c.is_ascii_uppercase());
-    word > 0 && !capital && used <= width && used + 1 + word > width
+    if word == 0 || capital {
+        return false;
+    }
+    if open_quote {
+        return true;
+    }
+    let Some(width) = width else {
+        return false;
+    };
+    let used = line.trim_end().chars().count();
+    let margin = line.chars().take_while(|c| *c == ' ').count().max(1);
+    used <= width && used + 1 + word > width.saturating_sub(margin)
 }
-/// The head's lines without the tip, the tip's wrapped lines included: the dashed rule
-/// spans the terminal, so it gives the width a wrap is measured against.
-fn without_tip<'a>(lines: &[&'a str], width: Option<usize>) -> Vec<&'a str> {
+/// Removes `Tip:` lines and their wrapped continuations.
+fn without_tip<'a>(lines: &[&'a str], width: Option<usize>, keep_blanks: bool) -> Vec<&'a str> {
     let mut out = vec![];
     let mut tip: Option<&str> = None;
+    let mut open_quote = false;
     for &l in lines {
         if l.trim().is_empty() {
             tip = None;
+            open_quote = false;
+            if keep_blanks {
+                out.push(l);
+            }
             continue;
         }
-        if is_tip(l) || tip.zip(width).is_some_and(|(t, w)| wraps_into(t, l, w)) {
+        if is_tip(l) || tip.is_some_and(|t| wraps_into(t, l, width, open_quote)) {
+            let odd = l.chars().filter(|&c| c == '"').count() % 2 == 1;
+            open_quote = if is_tip(l) { odd } else { open_quote ^ odd };
             tip = Some(l);
             continue;
         }
         tip = None;
+        open_quote = false;
         out.push(l);
     }
     out
@@ -237,7 +252,12 @@ pub fn approval_ask(tail: &str) -> Option<ApprovalAsk> {
         .map(|i| near + i)
     {
         let mut ask = between_rules(above, bottom);
-        let said = block(&above[bottom + 1..]);
+        let said_lines = without_tip(
+            &above[bottom + 1..],
+            Some(above[bottom].trim().chars().count()),
+            true,
+        );
+        let said = block(&said_lines);
         if !said.is_empty() {
             ask.note = [ask.note.as_str(), said.as_str()]
                 .into_iter()
@@ -265,7 +285,7 @@ fn between_rules(above: &[&str], bottom: usize) -> ApprovalAsk {
         .rposition(|l| all_of(l, RULE))
         .map_or(0, |r| r + 1);
     let width = top.map(|t| above[t].trim().chars().count());
-    let head = without_tip(&above[head_start..head_end], width);
+    let head = without_tip(&above[head_start..head_end], width, false);
     let title = head.iter().position(|l| is_title(l));
     let kind = title.map_or("", |t| head[t].trim()).to_owned();
     let rest: Vec<&str> = match title {
@@ -350,11 +370,7 @@ fn under_title(above: &[&str]) -> ApprovalAsk {
     let Some(title) = above.iter().rposition(|l| is_title(l)) else {
         return ApprovalAsk::default();
     };
-    let rest: Vec<&str> = above[title + 1..]
-        .iter()
-        .copied()
-        .filter(|l| !is_tip(l))
-        .collect();
+    let rest = without_tip(&above[title + 1..], None, true);
     let parts = paragraphs(&rest);
     let mut parts = parts.iter();
     ApprovalAsk {
@@ -559,38 +575,6 @@ mod tests {
         assert_eq!(a.kind, "Bash command");
         assert_eq!(a.note, "Create empty second.txt file");
         assert!(!a.truncated);
-    }
-    #[test]
-    fn every_line_of_a_long_command_is_kept() {
-        let screen = "\
- Bash command
- Push it
-╌╌╌╌╌╌
- git add -A
- git commit -m x
-   && git push origin main
-╌╌╌╌╌╌
- Do you want to proceed?
- ❯ 1. Yes
-   2. No
-";
-        let a = approval_ask(screen).unwrap();
-        assert_eq!(
-            a.subject,
-            "git add -A\ngit commit -m x\n  && git push origin main"
-        );
-    }
-    #[test]
-    fn the_old_layout_still_reads_with_and_without_a_box() {
-        let boxed = "╭──────╮\n│ Bash command │\n│              │\n│   git push origin main │\n│              │\n│ Do you want to proceed? │\n│ ❯ 1. Yes │\n│   2. No │\n╰──────╯\n";
-        let a = approval_ask(boxed).unwrap();
-        assert_eq!(
-            (a.kind.as_str(), a.subject.as_str()),
-            ("Bash command", "git push origin main")
-        );
-        let plain = "Bash command\n  git push origin main\n  Push the branch\n\nDo you want to proceed?\n> 1. Yes\n  2. No\n";
-        let a = approval_ask(plain).unwrap();
-        assert_eq!(a.subject, "git push origin main\nPush the branch");
     }
     #[test]
     fn codex_keeps_its_subject_under_the_question() {

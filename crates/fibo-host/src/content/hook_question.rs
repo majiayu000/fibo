@@ -1,8 +1,105 @@
-//! What a PermissionRequest hook asks the person when it is not to run something.
-use super::{is_question_tool, question_choices, question_summary, short, Parser, Source, Turn};
+//! What a PermissionRequest hook asks the person when it is not to run something,
+//! plus shared question/sleep tool classification for transcript parsing.
+use super::{short, Parser, Source, Turn};
 use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
+
+/// Non-blocking user-input tools whose immediate tool output only confirms delivery;
+/// the turn stays waiting until the user replies, real work resumes, or the turn ends.
+pub(super) fn is_async_question_tool(name: &str) -> bool {
+    name.ends_with("request_user_input_async")
+}
+
+/// A tool that asks the person a question with options, rather than asking to run something.
+pub(super) fn is_question_tool(name: &str) -> bool {
+    name == "AskUserQuestion"
+        || name.ends_with("request_user_input")
+        || is_async_question_tool(name)
+}
+
+/// Codex's sleep extension (`clock.sleep`) used to wait after `request_user_input_async`.
+pub(super) fn is_sleep_tool(name: &str) -> bool {
+    name == "clock.sleep"
+        || name.ends_with(".clock.sleep")
+        || name.ends_with(":clock.sleep")
+        || name.ends_with("__clock.sleep")
+        || name == "clock_sleep"
+        || name.ends_with(".clock_sleep")
+        || name == "clock__sleep"
+}
+
+/// The option labels, in order, of a question tool asking one single-choice question. Several
+/// questions, or one taking several answers, are a form: a number key ticks one item there
+/// and sends nothing, so buttons that each send a number would answer wrong. None then: a
+/// phone shows the terminal and the keys instead.
+pub(crate) fn question_choices(v: &Value) -> Vec<String> {
+    v.get("questions")
+        .and_then(Value::as_array)
+        .filter(|q| q.len() == 1)
+        .and_then(|q| q.first())
+        .filter(|q| !q["multiSelect"].as_bool().unwrap_or(false))
+        .and_then(|q| q["options"].as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|o| o.as_str().or_else(|| o["label"].as_str()))
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn question_summary(v: &Value) -> String {
+    let questions = v.get("questions").and_then(Value::as_array);
+    if let Some(questions) = questions {
+        return short(
+            &questions
+                .iter()
+                .filter_map(|q| {
+                    let prompt = q["question"].as_str().or_else(|| q["title"].as_str())?;
+                    let options = q["options"]
+                        .as_array()
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(|o| {
+                                    o.as_str()
+                                        .or_else(|| o["label"].as_str())
+                                        .map(str::to_owned)
+                                })
+                                .collect::<Vec<_>>()
+                                .join(" / ")
+                        })
+                        .unwrap_or_default();
+                    // The question's short title leads, 【范围】, for the status chip's phrase
+                    // (fibo-core reasons rule `question-header`).
+                    let title = q["header"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|h| !h.is_empty() && !h.contains(['【', '】', '\n']))
+                        .map(|h| format!("【{h}】"))
+                        .unwrap_or_default();
+                    Some(if options.is_empty() {
+                        format!("{title}{prompt}")
+                    } else {
+                        format!("{title}{prompt}（{options}）")
+                    })
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            600,
+        );
+    }
+    short(
+        v["question"]
+            .as_str()
+            .or_else(|| v["message"].as_str())
+            .or_else(|| v["reason"].as_str())
+            .unwrap_or("需要在原终端回答问题或审批"),
+        600,
+    )
+}
 
 /// What a PermissionRequest asks when it is not an approval to run something: a question
 /// tool's question and options, or a plan to start on. Its menu's words change between

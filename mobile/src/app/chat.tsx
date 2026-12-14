@@ -21,7 +21,7 @@ import { countUse } from '@/store/suggestionCounts';
 import { suggestionStats } from '@/store/suggestions';
 import { rowAnswers } from '@/ui/answers';
 import { CmdPreview } from '@/ui/cmdpreview';
-import { HOW_NOTE, type How, QUEUED_TAP, SENT_NOW, queuedControlTarget, sendsNow, steerable, whileBusy } from '@/ui/busy';
+import { type How, queuedControlTarget, sendsNow, steerable } from '@/ui/busy';
 import { Composer } from '@/ui/composer';
 import { KeyboardSafe } from '@/ui/keyboard';
 import { LiveWork, type LiveProps } from '@/ui/livework';
@@ -31,7 +31,8 @@ import type { Picture } from '@/ui/pictures';
 import { cardTitle } from '@/ui/format';
 import { asksElsewhere, asksElsewhereLine } from '@/ui/inbox';
 import { Btn, Nav, Notice, Pill, mono } from '@/ui/kit';
-import { type Message, Mine, Theirs } from '@/ui/message';
+import { type Message, Theirs } from '@/ui/message';
+import { PendingLine, pendingText } from '@/ui/pendingLine';
 import { partialWords, readBackWords } from '@/ui/parse';
 import { WaitPanel } from '@/ui/waitpanel';
 import { otherKey, sendBlocked, starting as startingView, waitView } from '@/ui/waits';
@@ -47,13 +48,11 @@ import { sendTarget } from '@/ui/sent';
 import { UserLine } from '@/ui/userLine';
 import { useTheme } from '@/ui/theme';
 import { useSettled } from '@/ui/useHold';
+import { useLivePermission } from '@/ui/useLivePermission';
 import { lang, tr } from '@/i18n';
 
 const POLL_MS = 2000;
 type ControlSelection = { machine: string; terminal: string; target: ControlTarget };
-
-/** A message on its way, as its bubble shows it. */
-const pendingText = (p: Pending) => (p.pictures ? `${tr('[{n} 张图片]', { n: p.pictures })} ${p.text}`.trim() : p.text);
 
 type Line = { kind: 'msg'; m: Message } | { kind: 'pending'; p: Pending; awaitingLog: boolean } | { kind: 'unsent'; item: Unsent } | { kind: 'live'; p: LiveProps };
 
@@ -147,6 +146,18 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
 
   const scopedControls = supports(m, 'agentcontrol');
   const running = online && card?.phase === 'working';
+  const awaitingReply = !!(online && (card?.approval || card?.phase === 'waiting'));
+  const turnActive = !!(running || awaitingReply);
+  const canChangeMode = !!displayedSession && scopedControls && supports(m, 'setmode');
+  const livePerm = useLivePermission({
+    machine,
+    terminal,
+    card,
+    online: !!online,
+    session: displayedSession,
+    forTurn: displayedTurn,
+    canSetMode: canChangeMode,
+  });
   const sendingQueue = useQueuedNowInFlight(draftTarget, displayedTurn);
   const canSendNow = !!running && !!displayedSession && !!displayedTurn && scopedControls
     && supports(m, 'sendnow') && sendsNow(card?.controls) && !sendingQueue;
@@ -317,13 +328,13 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   // as the turn runs, and half a minute after.
   const ranAt = useRef({ terminal: '', at: 0 });
   if (ranAt.current.terminal !== activeKey) ranAt.current = { terminal: activeKey, at: 0 };
-  if (running) ranAt.current.at = Date.now() / 1000;
+  if (turnActive) ranAt.current.at = Date.now() / 1000;
   const history = generation.current;
   useEffect(() => {
     setPending((p) => retireLogged(p, messages, history, (x, m) => x.copies && pairSent(x.copies, m.at, m.text)));
   }, [messages, history, setPending]);
-  useEffect(() => schedulePendingExpiry(pending, running, ranAt.current.at, setPending),
-    [pending, running, setPending]);
+  useEffect(() => schedulePendingExpiry(pending, turnActive, ranAt.current.at, setPending),
+    [pending, turnActive, setPending]);
 
   const canReadBack = partial && !more && !readAll && supports(m, 'backfill');
   // Scrolled to the top: the next page, or when the index ends, the next stretch of the log.
@@ -429,7 +440,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     }
     const sending = addPending(draftTarget, {
       text, at: Date.now() / 1000, queued: running, pictures: pictures.length, uris: pictures.map((p) => p.uri), how,
-      after: last.current, generation: generation.current,
+      after: last.current, generation: generation.current, sentTurn: displayedTurn,
     });
     try {
       const images: string[] = [];
@@ -440,6 +451,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       const copies = rememberSent(machine, terminal, to, images, pictures);
       if (copies) setPending((p) => p.map((x) => (x.id === sending ? { ...x, copies } : x)));
       await write(machine, 'send', { terminal, session: to, text: words, enter: true, ...(images.length ? { images } : {}), ...(how ? { how } : {}) }, { device });
+      setPending((p) => (p.some((x) => x.id === sending) ? p.map((x) => (x.id === sending ? { ...x, delivered: true } : x)) : p));
       showActionNotice('');
       return true;
     } catch (e) {
@@ -568,13 +580,17 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   const renderItem = useCallback(
     ({ item: l }: { item: Line }) => {
       if (l.kind === 'pending') {
-        const text = l.awaitingLog ? tr('等待会话记录确认…') : pendingText(l.p);
-        // The pictures as picked show while it sends, in place of 「[N 张图片]」.
-        const uris = !l.awaitingLog && l.p.uris?.length ? l.p.uris : undefined;
-        return l.p.how === 'queue' && !l.p.now && canSendNow ? (
-          <Mine text={text} note={tr(QUEUED_TAP)} tone="queued" onPress={openQueued} />
-        ) : (
-          <Mine text={uris ? l.p.text : text} pictures={uris} note={l.p.now ? tr(SENT_NOW) : l.p.how ? tr(HOW_NOTE[l.p.how]) : l.p.queued ? tr(whileBusy(card?.controls).note) : tr('发送中…')} tone="pending" />
+        return (
+          <PendingLine
+            p={l.p}
+            awaitingLog={l.awaitingLog}
+            running={!!running}
+            waiting={awaitingReply}
+            currentTurn={displayedTurn}
+            canSendNow={canSendNow}
+            controls={card?.controls}
+            onOpenQueued={openQueued}
+          />
         );
       }
       return l.kind === 'live' ? (
@@ -589,7 +605,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         <UnsentLine item={l.item} device={device} />
       );
     },
-    [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal, session, device],
+    [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal, session, device, running, awaitingReply, displayedTurn],
   );
 
   return (
@@ -724,8 +740,9 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           draftTarget={device ? draftTarget : undefined}
           agent={agent}
           model={card?.model}
-          permission={card?.permission}
-          permissionFull={card?.permission_full}
+          permission={livePerm.permission}
+          permissionFull={livePerm.permissionFull}
+          onOpenSheet={livePerm.probe}
           running={!!running}
           controls={card?.controls}
           canStop={!!displayedSession && !!displayedTurn && supports(m, 'stop')}
@@ -764,6 +781,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           effort={displayedMode.kind === 'model' && supports(m, 'effort') && hasEffort(card?.controls)}
           onClose={closeMode}
           onError={showModeError}
+          onSync={displayedMode.kind === 'permission' ? livePerm.sync : undefined}
         />}
     </KeyboardSafe>
   );
