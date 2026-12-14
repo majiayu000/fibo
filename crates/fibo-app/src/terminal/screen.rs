@@ -563,6 +563,13 @@ fn own_glyph_width(glyph: Option<Pixels>, no_character: Option<Pixels>) -> Optio
     glyph.filter(|width| *width > px(0.) && Some(*width) != no_character)
 }
 impl CellMetrics {
+    pub(super) fn device_pixels(self, scale: f32) -> (u32, u32) {
+        (
+            (f32::from(self.width) * scale).round().max(1.) as u32,
+            (f32::from(self.height) * scale).round().max(1.) as u32,
+        )
+    }
+
     pub fn measure(font: &Font, window: &Window) -> Option<Self> {
         let ts = window.text_system();
         let id = ts.resolve_font(font);

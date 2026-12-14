@@ -55,19 +55,19 @@ pub(super) fn peek_lift(rows: usize, row: Pixels, shown: Pixels) -> Pixels {
     }
     row * (over / f32::from(row)).ceil()
 }
-/// Where the cells go inside the pane, the margin painted as the terminal's own ground. A
-/// peek keeps the terminal's exact size, so it has no margin.
-pub(super) fn inset(
+/// Space for the grid once this pane owns input. A passive peek skips painting
+/// the margin, but still measures it for a takeover between frames.
+pub(super) fn writer_bounds(
     bounds: Bounds<Pixels>,
     sc: &screen::Screen,
     peek: bool,
     window: &mut Window,
 ) -> Bounds<Pixels> {
     let padding = padding_of();
-    if peek || padding <= 0. {
+    if padding <= 0. {
         return bounds;
     }
-    if T::palette().opacity == 100 && T::palette().backdrop.is_none() {
+    if !peek && T::palette().opacity == 100 && T::palette().backdrop.is_none() {
         window.paint_quad(gpui::fill(bounds, hsla(sc.background)));
     }
     let margin = px(padding);

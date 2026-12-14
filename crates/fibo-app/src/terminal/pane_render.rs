@@ -5,7 +5,7 @@ use crate::{
     terminal::screen,
     ui::{theme::Theme as T, tone::Tone},
 };
-use fibo_core::{protocol::Request, terminal::libghostty_vt::terminal::ScrollViewport};
+use fibo_core::terminal::libghostty_vt::terminal::ScrollViewport;
 use gpui::{
     Axis, Bounds, ContentMask, Context, Div, ElementInputHandler, Pixels, Stateful, Window,
     accesskit::Role, canvas, div, prelude::*, px,
@@ -213,7 +213,9 @@ impl Render for Pane {
                         }
                         _ => bounds,
                     };
-                    let bounds = overlays::inset(bounds, &pane.screen, pane.peek, window);
+                    let writer = overlays::writer_bounds(bounds, &pane.screen, pane.peek, window);
+                    pane.writer_size = writer.size;
+                    let bounds = if pane.peek { bounds } else { writer };
                     // The grid starts on a backing pixel so its pixel-wide cells keep
                     // every glyph stem on whole pixels.
                     let scale = window.scale_factor();
@@ -392,37 +394,9 @@ impl Render for Pane {
                             .corner_radii(px(SCROLLBAR_WIDTH / 2.)),
                         );
                     }
-                    let bounds = view;
-                    let dims = (
-                        (bounds.size.width / metrics.width).floor().clamp(2., 400.) as u16,
-                        (bounds.size.height / metrics.height)
-                            .floor()
-                            .clamp(1., 200.) as u16,
-                    );
-                    let scale = window.scale_factor();
-                    let cell = (
-                        (f32::from(metrics.width) * scale).round().max(1.) as u32,
-                        (f32::from(metrics.height) * scale).round().max(1.) as u32,
-                    );
-                    pane.cell_px = cell;
-                    if writable
-                        && !pane.peek
-                        && (pane.requested_size, pane.requested_cell) != (dims, cell)
-                        && pane
-                            .connection
-                            .send(Request::Resize {
-                                cols: dims.0,
-                                rows: dims.1,
-                                cell_width: cell.0,
-                                cell_height: cell.1,
-                            })
-                            .is_ok()
-                    {
-                        pane.requested_size = dims;
-                        pane.requested_cell = cell;
-                    }
-                    if writable && !pane.peek && pane.requested_size == dims {
-                        pane.send_held();
+                    pane.cell_px = metrics.device_pixels(scale);
+                    if writable && !pane.peek {
+                        pane.size_and_send_held();
                     }
                 });
             },

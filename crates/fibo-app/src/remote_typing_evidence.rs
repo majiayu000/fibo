@@ -49,7 +49,9 @@ pub(super) fn start(
         }
         assert!(writable(&local), "the host's local window never received input");
         let mut opened = false;
-        for _ in 0..60 {
+        // Allow the host list's 15s reconnect after a cold start. The input
+        // deadline below starts only after the read-only preview is attached.
+        for _ in 0..120 {
             wait(250).await;
             opened = handle
                 .update(cx, |v, window, cx| {
