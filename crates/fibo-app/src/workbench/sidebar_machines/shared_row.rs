@@ -67,7 +67,7 @@ impl Workbench {
         // Before the lock: with a machine drawn here, what is in front is read under it.
         let here = self
             .in_front(cx)
-            .filter(|_| self.front_remote_route() == Some(index));
+            .filter(|_| self.front_listed_route() == Some(index));
         let v = remote.view.lock().unwrap();
         let machine = machine_label(&v.spec.host).to_owned();
         let online = v.link == Link::Online;

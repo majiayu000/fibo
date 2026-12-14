@@ -59,7 +59,10 @@ impl Workbench {
             "start" => self.ask_agent(arg.to_owned(), false, cx),
             "done" => self.complete_todo(arg, cx),
             "undo" => self.set_todo_outcome(arg, Outcome::Open, cx),
-            "filter" => self.overview.filter_space = (!arg.is_empty()).then(|| arg.to_owned()),
+            "filter" => {
+                self.overview.filter_space =
+                    (!arg.is_empty()).then(|| SpaceFilter::local(arg.to_owned()))
+            }
             "scrolltodos" => {
                 if let Some(c) = self.overview.columns.borrow().get(&Column::Todo) {
                     c.state.scroll_to(gpui::ListOffset {
@@ -89,7 +92,7 @@ impl Workbench {
             self.overview.focus.is_focused(window),
             quick.is_some_and(|q| q.choosing_space),
             quick.is_some_and(|q| q.new_space.is_some()),
-            self.overview.filter_space,
+            self.overview.local_space(),
             self.overview.toast.as_ref().map(|t| t.text.clone()),
             (self.overview.columns.borrow().get(&Column::Todo))
                 .map_or(0, |c| c.state.logical_scroll_top().item_ix),

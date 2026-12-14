@@ -697,7 +697,7 @@ impl Workbench {
         (
             self.nav.overview(),
             self.nav.tab.clone(),
-            self.overview.filter_space.clone(),
+            self.overview.filter_space.as_ref().map(|f| f.id.clone()),
             focus,
         )
     }

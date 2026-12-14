@@ -46,6 +46,10 @@ impl Render for Workbench {
             && self.tasks.form.is_none()
             && self.nav.task_detail.is_none()
             && self.layout.panes.is_empty();
+        // A navigation or pane sync can still request focus after the user started typing.
+        if self.nav.pending_focus && self.machine_name_focused(window, cx) {
+            self.nav.pending_focus = false;
+        }
         if self.nav.pending_focus
             && page.is_some()
             // Nothing arriving through here takes the keyboard from the card being written.

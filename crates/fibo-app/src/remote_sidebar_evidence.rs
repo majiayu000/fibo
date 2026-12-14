@@ -140,15 +140,19 @@ pub(super) fn start(
             assert!(handle.update(cx, |v, _, _| v.visual_machine_quiet(0)).unwrap());
             assert_eq!(column(cx).0, 0, "a saved quiet machine started listing before it was resumed");
             handle.update(cx, |v, _, cx| v.visual_set_machine_quiet(0, false, cx)).unwrap();
-            let mut listed = 0;
+            // Reach requests run at the next draw, which an offscreen window may never get.
+            shoot("quiet-resuming.png", cx);
+            let online = |cx: &mut gpui::AsyncApp| handle.update(cx, |v, _, _| {
+                v.visual_machine_rows("me@far").is_some_and(|r| r.0)
+            }).unwrap();
             for _ in 0..80 {
                 wait(250).await;
-                listed = column(cx).0;
-                if listed == 1 {
+                if online(cx) && column(cx).0 == 1 {
                     break;
                 }
             }
-            assert_eq!(listed, 1, "resuming a quiet machine did not connect it");
+            assert!(online(cx), "resuming a quiet machine did not connect it");
+            assert_eq!(column(cx).0, 1, "the resumed machine did not contribute its row");
             assert_eq!(handle.update(cx, |v, _, _| v.visual_wants()).unwrap(), 2);
             shoot("quiet-resume.png", cx);
             eprintln!("quiet resume PASS");

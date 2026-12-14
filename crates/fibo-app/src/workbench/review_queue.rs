@@ -85,19 +85,14 @@ impl Workbench {
                     .max_w_full()
                     .truncate()
                     .text_color(T::color(T::link()))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_host_review(&review, window, cx);
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_host_review(&review, cx);
                     }))
                     .into_any_element()
             })
             .collect()
     }
-    fn open_host_review(
-        &mut self,
-        review: &HostReview,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_host_review(&mut self, review: &HostReview, cx: &mut Context<Self>) {
         let Some(view) = self.machine_view_by_host(&review.host) else {
             return;
         };
@@ -109,7 +104,8 @@ impl Workbench {
         }
         view.update(cx, |w, cx| w.start_review_queue(review.queue.clone(), cx));
         self.close_peek(cx);
-        self.show_host(review.host.clone(), None, window, cx);
+        self.draw_over_board(review.host.clone(), cx);
+        cx.notify();
     }
 
     pub(super) fn start_review(&mut self, at: u64, cx: &mut Context<Self>) {
@@ -203,12 +199,12 @@ impl Workbench {
 
 #[cfg(feature = "visual-test")]
 impl Workbench {
-    pub fn visual_remote_review(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub fn visual_remote_review(&mut self, cx: &mut Context<Self>) -> bool {
         let cards = self.remote_cards(cx, |_| {});
         let Some(review) = self.host_reviews(&cards, cx).into_iter().next() else {
             return false;
         };
-        self.open_host_review(&review, window, cx);
+        self.open_host_review(&review, cx);
         self.hosted_view().is_some() && self.overview.cleanup.is_empty()
     }
 

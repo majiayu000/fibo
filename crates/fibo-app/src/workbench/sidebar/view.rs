@@ -287,9 +287,10 @@ impl Workbench {
         // Sessions only: the terminals with none count under their own heading.
         let listed_count = sessions.len();
         sidebar = sidebar.child(self.sessions_header(listed_count, cx));
-        // 会话优先 lists closed sessions under 今天 and 更早, so the column is not empty.
-        if !local_hidden && sessions.is_empty() && unread.is_empty() && !(recent && ended.total > 0)
-        {
+        let listed = sessions.into_iter().map(|(s, g, a, _)| (s, g, a)).collect();
+        let (rows, more, owns_closed) = self.session_list(listed, &ended, current.as_deref(), cx);
+        // The combined list can have remote or ended rows with no local sessions.
+        if !local_hidden && listed_count == 0 && unread.is_empty() && rows.is_empty() {
             sidebar = sidebar.child(
                 div()
                     .flex()
@@ -307,8 +308,6 @@ impl Workbench {
                     .child(label(t!("从右侧启动 Agent，开始任务")).text_size(px(T::BODY_SIZE))),
             );
         }
-        let listed = sessions.into_iter().map(|(s, g, a, _)| (s, g, a)).collect();
-        let (rows, more, owns_closed) = self.session_list(listed, &ended, current.as_deref(), cx);
         // After the rows are made: it takes the marks they left.
         sidebar = sidebar
             .child(self.list_watch(current.clone()))

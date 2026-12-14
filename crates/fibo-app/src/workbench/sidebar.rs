@@ -19,9 +19,10 @@ impl Workbench {
         self.overview.closed_only = true;
         self.overview.changed_only = false;
         self.overview.filter_space = if self.sidebar.preset().all_spaces() {
-            self.space_filter().map(str::to_owned)
+            self.space_filter()
+                .map(|s| SpaceFilter::local(s.to_owned()))
         } else {
-            Some(self.nav.space.clone())
+            Some(SpaceFilter::local(self.nav.space.clone()))
         };
     }
     /// The space 会话优先 is narrowed to, while that space still exists.
@@ -32,7 +33,7 @@ impl Workbench {
     }
     /// Narrows the list to a space and shows it, or lists every space again.
     pub(super) fn toggle_space_filter(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.space_filter() == Some(id) {
+        if !self.board_in_front() && self.space_filter() == Some(id) {
             self.sidebar.space_filter = None;
             cx.notify();
             return;
@@ -79,19 +80,53 @@ impl Workbench {
 
     /// Whether a space is the one shown; over the overview the spaces are its filter.
     fn space_active(&self, id: &str) -> bool {
-        if self.nav.overview() {
-            self.overview.filter_space.as_deref() == Some(id)
+        if self.board_in_front() {
+            self.overview.local_space() == Some(id)
         } else {
             self.nav.space == id
         }
     }
-    /// Shows a space: its first tab, or over the overview, its sessions only.
-    pub(super) fn pick_space(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.hosts.behind_board = None;
-        self.leave_host(cx);
-        if self.nav.overview() {
-            self.overview.filter_space = Some(id.to_owned());
+    pub(super) fn filter_board_space(
+        &mut self,
+        host: Option<String>,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        // The history list only has local sessions. Remote spaces live on the board.
+        if host.is_some() {
+            self.overview.closed_only = false;
+            self.overview.show_closed = false;
+            self.overview.show_hidden = false;
         }
+        let filter = SpaceFilter {
+            host,
+            id: id.to_owned(),
+        };
+        let again = self.overview.filter_space.as_ref() == Some(&filter);
+        self.overview.filter_space = (!again).then_some(filter);
+        if again {
+            self.sidebar.space_filter = None;
+            self.sidebar.machine_space = None;
+        }
+        // A filter must not replace the tab or machine underneath the board.
+        self.go(Navigate::Space, cx);
+    }
+
+    pub(super) fn pick_space(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.board_in_front() {
+            self.filter_board_space(None, id, cx);
+        } else {
+            self.open_space_tab(id, cx);
+        }
+    }
+
+    pub(super) fn open_space_tab(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.leave_host(cx);
+        self.select_space(id);
+        self.go(Navigate::ChooseTab, cx);
+    }
+
+    pub(super) fn select_space(&mut self, id: &str) {
         self.nav.space = id.to_owned();
         self.nav.tab = self
             .workspace
@@ -99,8 +134,5 @@ impl Workbench {
             .iter()
             .find(|t| t.space == id)
             .map(|t| t.id.clone());
-        // A mouse click moved focus into the sidebar. Return it to the board
-        // (or the selected tab) so the next key acts on the page the user sees.
-        self.go(Navigate::Space, cx);
     }
 }

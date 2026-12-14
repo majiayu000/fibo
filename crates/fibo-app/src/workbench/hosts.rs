@@ -80,6 +80,8 @@ pub(super) enum HostEvent {
     Back,
     /// 鸟瞰: the window's board, every machine's sessions on it.
     Overview,
+    /// A remote review finished over the window's existing board.
+    BackToBoard,
 }
 impl gpui::EventEmitter<HostEvent> for Workbench {}
 
@@ -186,6 +188,7 @@ impl Workbench {
             }
             self.cancel_machine_space_for(&host, cx);
             self.nav.trail.retire_host(&host);
+            self.overview.forget_host_space(&host);
             if self.hosts.behind_board.as_ref() == Some(&host) {
                 self.hosts.behind_board = None;
             }
@@ -275,9 +278,10 @@ impl Workbench {
                             HostEvent::ToggleSidebar => this.toggle_sidebar(cx),
                             HostEvent::NextWaiting => this.next_waiting(window, cx),
                             HostEvent::Back => this.go_back(window, cx),
-                            HostEvent::Overview => {
-                                this.show_overview(cx);
-                                cx.notify();
+                            HostEvent::Overview => this.show_overview(cx),
+                            HostEvent::BackToBoard => {
+                                this.leave_host(cx);
+                                this.go(Navigate::BackToBoard, cx);
                             }
                         })
                         .detach();
@@ -405,7 +409,13 @@ impl Workbench {
         let pins = w.workspace.pinned_terminals.clone();
         let mut v = machine.view.lock().unwrap();
         let mut waiting_changed = v.link != link || v.terminals != cards || v.snapshot != snapshot;
-        let mut changed = waiting_changed || v.spaces != spaces || v.pins != pins;
+        let spaces_changed = v.spaces != spaces;
+        let mut changed = waiting_changed || spaces_changed || v.pins != pins;
+        let removed_filter = spaces_changed
+            && link == Link::Online
+            && self.overview.filter_space.as_ref().is_some_and(|f| {
+                f.host.as_deref() == Some(host) && !spaces.iter().any(|s| s.id == f.id)
+            });
         // Board history reuses the workspace revision and the current second, including
         // timed outcomes. Other sidebar rows can clone View without copying these cards.
         if v.snapshot != snapshot || v.board_history_at != now {
@@ -423,6 +433,9 @@ impl Workbench {
         v.pins = pins;
         v.snapshot = snapshot;
         drop(v);
+        if removed_filter {
+            self.overview.filter_space = None;
+        }
         if waiting_changed {
             self.refresh_remote_waiting();
         }
@@ -530,6 +543,10 @@ impl Workbench {
     /// `host`'s workbench is the one drawn from now on; the one drawn before is put away.
     pub(super) fn draw_host(&mut self, host: String, cx: &mut Context<Self>) {
         self.hosts.behind_board = None;
+        self.draw_over_board(host, cx);
+    }
+    /// A review temporarily covers the board. Keep its original return target.
+    pub(super) fn draw_over_board(&mut self, host: String, cx: &mut Context<Self>) {
         self.cancel_host_pick();
         if self.hosts.showing.as_ref() != Some(&host) {
             self.put_away(cx);
@@ -578,7 +595,7 @@ impl Workbench {
             Some(Go::Terminal(id)) => {
                 self.focus_terminal(&id, window, cx);
             }
-            Some(Go::Space(id)) => self.pick_space(&id, cx),
+            Some(Go::Space(id)) => self.open_space_tab(&id, cx),
             None => {}
         }
     }

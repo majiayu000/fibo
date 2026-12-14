@@ -185,6 +185,7 @@ pub(in crate::workbench) fn board_history(
             let column = column_of(w, s, now).filter(|c| *c != Column::Stale)?;
             Some(BoardSession {
                 id: s.id.clone(),
+                space: w.session_space(s).map(str::to_owned),
                 cwd: s.cwd.clone(),
                 title: w.session_title(s),
                 agent: s.runtime,
@@ -245,19 +246,18 @@ impl Workbench {
         out.extend(self.quiet_space_board_lines(cx));
         out
     }
-    /// A space and its closed list belong to this machine. Changes use the
-    /// window's cutoff against each owner's parsed content, just like local rows.
+    /// Space and change filters use each owner's data and the window's cutoff.
     pub(in crate::workbench) fn remote_cards(
         &self,
         cx: &App,
         mut count: impl FnMut(Agent),
     ) -> Vec<RemoteCard> {
         let o = &self.overview;
-        if o.filter_space.is_some() || o.closed_only {
+        if o.closed_only {
             return Vec::new();
         }
         let mut out = Vec::new();
-        for index in (0..self.machines.len()).filter(|i| !self.machine_quiet(*i)) {
+        for (index, space) in self.board_machines() {
             let owner = self.machine_view(index);
             let changed = o.changed_only.then(|| {
                 let mut ids = FxHashSet::default();
@@ -271,7 +271,13 @@ impl Workbench {
                 }
                 ids
             });
-            for r in self.machine_cards(index) {
+            for r in self.machine_cards(index, space) {
+                if changed
+                    .as_ref()
+                    .is_some_and(|ids| r.session().is_none_or(|id| !ids.contains(id)))
+                {
+                    continue;
+                }
                 let agent = r.agent();
                 if r.online
                     && r.column != Column::Done
@@ -279,24 +285,21 @@ impl Workbench {
                 {
                     count(a);
                 }
-                if o.agent.is_none_or(|a| Some(a) == agent)
-                    && changed
-                        .as_ref()
-                        .is_none_or(|ids| r.session().is_some_and(|id| ids.contains(id)))
-                {
+                if o.agent.is_none_or(|a| Some(a) == agent) {
                     out.push(r);
                 }
             }
         }
         out
     }
-    fn machine_cards(&self, index: usize) -> Vec<RemoteCard> {
+    fn machine_cards(&self, index: usize, space: Option<&str>) -> Vec<RemoteCard> {
         let view = self.machines[index].view.lock().unwrap();
         let machine =
             (view.machine.as_ref()).map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
         let online = view.link == Link::Online;
         view.terminals
             .iter()
+            .filter(|card| space.is_none_or(|id| card.space == id))
             .filter_map(|card| {
                 Some((
                     Target::Terminal(Box::new(card.clone())),
@@ -306,6 +309,7 @@ impl Workbench {
             .chain(
                 view.board_history
                     .iter()
+                    .filter(|s| space.is_none_or(|id| s.space.as_deref() == Some(id)))
                     .map(|s| (Target::Session(s.clone()), s.column)),
             )
             .map(|(target, column)| RemoteCard {
@@ -765,6 +769,7 @@ mod tests {
                 .unwrap();
             assert_eq!(s.column, column_of(&w, local, now).unwrap());
             assert_eq!(s.title, w.session_title(local));
+            assert_eq!(s.space.as_deref(), w.session_space(local));
         }
         assert_eq!(history[1].status, Status::Error);
         assert_eq!(history[0].seen.turn, "turn-exited");

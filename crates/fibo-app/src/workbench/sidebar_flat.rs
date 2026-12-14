@@ -377,7 +377,7 @@ impl Workbench {
             _ => g.colors().1,
         };
         let row = gpui::SharedString::from(match there {
-            Some(r) => format!("remote-{}", r.key()),
+            Some(r) => format!("remote-{}-{}", r.index, r.key()),
             None => format!("session-{}", session.id),
         });
         let line = div()

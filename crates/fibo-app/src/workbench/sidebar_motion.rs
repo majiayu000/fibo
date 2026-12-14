@@ -427,7 +427,12 @@ impl Workbench {
         let Some(host) = self.machine_host(index) else {
             return;
         };
-        if self.toggle_machine_space(host, id, cx) {
+        if self.board_in_front() {
+            self.sidebar.space_filter = None;
+            self.sidebar.machine_space = Some((host.clone(), id.to_owned()));
+            self.sidebar.motion.arrive_plain();
+            self.filter_board_space(Some(host), id, cx);
+        } else if self.toggle_machine_space(host, id, cx) {
             self.sidebar.space_filter = None;
             // With peek on, or in another machine's own window, the list alone, as before.
             self.open_on_host(index, super::hosts::Go::Space(id.to_owned()), window, cx);

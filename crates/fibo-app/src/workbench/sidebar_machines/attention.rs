@@ -1,57 +1,52 @@
-//! The title chip and ⌘J use the same attended connection for each host workspace.
+//! The sidebar, board, title chip and ⌘J share an owner for each host workspace.
 use super::{Status, Workbench, listed_card};
 use crate::machines::{Link, Remote};
 use rustc_hash::FxHashMap;
-use std::collections::hash_map::Entry;
 
 #[derive(Default)]
 pub(in crate::workbench) struct RemoteWaiting {
     pub(super) routes: Vec<usize>,
+    /// Maps each alias to the route whose rows are drawn in combined lists.
+    owners: Vec<usize>,
     pub(super) wants: (usize, bool, bool),
 }
 
 impl RemoteWaiting {
-    /// Translate the alias already in front to the route used by the queue.
-    pub(super) fn owner_for(&self, machines: &[Remote], route: usize) -> Option<usize> {
-        if self.routes.contains(&route) {
-            return Some(route);
-        }
-        let view = machines.get(route)?.view.lock().unwrap();
-        let (instance, _) = view.snapshot.as_ref()?;
-        self.routes.iter().copied().find(|&owner| {
-            machines[owner]
-                .view
-                .lock()
-                .unwrap()
-                .snapshot
-                .as_ref()
-                .is_some_and(|(id, _)| id == instance)
-        })
+    pub(in crate::workbench) fn owner_for(&self, route: usize) -> usize {
+        self.owners.get(route).copied().unwrap_or(route)
     }
 
     fn from_machines(machines: &[Remote]) -> Self {
-        let mut routes = Vec::new();
+        // Prefer a live connection, then the newest revision. After a disconnect
+        // keep one faded copy, never a disconnected entry in the attention queue.
         let mut instances = FxHashMap::default();
         for (route, machine) in machines.iter().enumerate() {
             let view = machine.view.lock().unwrap();
             let Some((instance, revision)) = &view.snapshot else {
                 continue;
             };
-            if view.link != Link::Online || view.spec.quiet {
-                continue;
+            if !view.spec.quiet {
+                let rank = (view.link == Link::Online, *revision);
+                let best = instances.entry(instance.clone()).or_insert((rank, route));
+                if rank > best.0 {
+                    *best = (rank, route);
+                }
             }
-            match instances.entry(instance.clone()) {
-                Entry::Vacant(entry) => {
-                    entry.insert((*revision, routes.len()));
-                    routes.push(route);
-                }
-                Entry::Occupied(mut entry) => {
-                    let (previous, slot) = entry.get_mut();
-                    if revision > previous {
-                        *previous = *revision;
-                        routes[*slot] = route;
-                    }
-                }
+        }
+
+        let mut routes = Vec::new();
+        let mut owners = Vec::with_capacity(machines.len());
+        for (route, machine) in machines.iter().enumerate() {
+            let view = machine.view.lock().unwrap();
+            let owner = view.snapshot.as_ref().and_then(|(id, _)| instances.get(id));
+            owners.push(owner.map_or(route, |&(_, index)| index));
+            // Keep the first online alias's position even when a later one is newer.
+            if !view.spec.quiet
+                && view.link == Link::Online
+                && let Some(&(_, index)) = owner
+                && !routes.contains(&index)
+            {
+                routes.push(index);
             }
         }
 
@@ -79,12 +74,27 @@ impl RemoteWaiting {
         }
         Self {
             routes,
+            owners,
             wants: (count, asks, failed),
         }
     }
 }
 
 impl Workbench {
+    pub(in crate::workbench) fn listed_machine(&self, route: usize) -> bool {
+        self.hosts.remote_waiting.owner_for(route) == route && !self.machine_quiet(route)
+    }
+
+    /// A scoped list uses the connection picked there. Combined lists use its owner.
+    pub(in crate::workbench) fn front_listed_route(&self) -> Option<usize> {
+        let route = self.front_remote_route()?;
+        if self.machine_scope() == Some(route) || self.machine_quiet(route) {
+            Some(route)
+        } else {
+            Some(self.hosts.remote_waiting.owner_for(route))
+        }
+    }
+
     pub(in crate::workbench) fn refresh_remote_waiting(&mut self) {
         self.hosts.remote_waiting = RemoteWaiting::from_machines(&self.machines);
     }
@@ -124,8 +134,8 @@ mod tests {
         let waiting = RemoteWaiting::from_machines(&machines);
         assert_eq!(waiting.wants, (2, false, true));
         assert_eq!(waiting.routes, [2, 1], "newer alias in the same queue slot");
-        assert_eq!(waiting.owner_for(&machines, 0), Some(2));
-        assert_eq!(waiting.owner_for(&machines, 1), Some(1));
+        assert_eq!(waiting.owner_for(0), 2);
+        assert_eq!(waiting.owner_for(1), 1);
         assert_eq!(
             super::super::next_index(waiting.routes.len(), Some(0)),
             1,
@@ -136,7 +146,7 @@ mod tests {
         let waiting = RemoteWaiting::from_machines(&machines);
         assert_eq!(waiting.wants, (2, true, true));
         assert_eq!(waiting.routes, [0, 1], "attended alias takes over");
-        assert_eq!(waiting.owner_for(&machines, 2), Some(0));
+        assert_eq!(waiting.owner_for(2), 0);
 
         let mut ssh = machines[0].view.lock().unwrap();
         ssh.link = Link::Offline("disconnected".into());
@@ -162,6 +172,29 @@ mod tests {
     }
 
     #[test]
+    fn combined_lists_keep_one_faded_copy_and_follow_a_reconnected_alias() {
+        let machines = [
+            route("primary", Some(("one", 6)), Status::Review),
+            route("other-host", Some(("two", 6)), Status::Review),
+            route("alias", Some(("one", 7)), Status::Review),
+        ];
+        for machine in &machines {
+            machine.view.lock().unwrap().link = Link::Offline("dropped".into());
+        }
+        let waiting = RemoteWaiting::from_machines(&machines);
+        assert!(waiting.routes.is_empty());
+        assert_eq!(waiting.owners, [2, 1, 2]);
+        machines[0].view.lock().unwrap().link = Link::Online;
+        let waiting = RemoteWaiting::from_machines(&machines);
+        assert_eq!(waiting.routes, [0]);
+        assert_eq!(waiting.owners, [0, 1, 0]);
+        machines[2].view.lock().unwrap().link = Link::Online;
+        let waiting = RemoteWaiting::from_machines(&machines);
+        assert_eq!(waiting.routes, [2]);
+        assert_eq!(waiting.owners, [2, 1, 2]);
+    }
+
+    #[test]
     fn a_recorded_session_counts_once_on_the_attended_alias() {
         let machines = [
             route("ssh", Some(("same", 1)), Status::Waiting),
@@ -169,6 +202,7 @@ mod tests {
         ];
         let history = crate::machines::BoardSession {
             id: "exited-session".into(),
+            space: Some("history-space".into()),
             cwd: "/project".into(),
             title: "needs a decision".into(),
             agent: fibo_core::agent::Agent::Codex,

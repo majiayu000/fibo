@@ -196,13 +196,10 @@ impl Workbench {
         let mut out = Vec::new();
         // Before any machine lock: `in_front` reads the hosted machine's focus under its lock.
         let here = self.in_front(cx);
-        let front_route = self.front_remote_route();
-        for (index, remote) in self.machines.iter().enumerate() {
+        let front_route = self.front_listed_route();
+        for index in (0..self.machines.len()).filter(|i| self.listed_machine(*i)) {
             let (name, link, sessions, shells) = {
-                let view = remote.view.lock().unwrap();
-                if view.spec.quiet {
-                    continue;
-                }
+                let view = self.machines[index].view.lock().unwrap();
                 let name = view
                     .machine
                     .as_ref()
@@ -430,7 +427,7 @@ impl Workbench {
         };
         view.update(cx, |w, cx| {
             if let Some(space) = &space {
-                w.pick_space(&space.id, cx);
+                w.open_space_tab(&space.id, cx);
             }
             w.launch(false, None, cx);
         });

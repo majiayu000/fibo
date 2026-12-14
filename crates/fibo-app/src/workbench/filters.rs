@@ -1,14 +1,45 @@
 //! The overview's space and "only changed" filters.
 use super::*;
 
+/// Space ids are unique only within their own workspace. The alias survives reordering.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct SpaceFilter {
+    pub(super) host: Option<String>,
+    pub(super) id: String,
+}
+
+impl SpaceFilter {
+    pub(super) fn local(id: String) -> Self {
+        Self { host: None, id }
+    }
+}
+
+impl OverviewState {
+    pub(super) fn local_space(&self) -> Option<&str> {
+        let filter = self.filter_space.as_ref()?;
+        filter.host.is_none().then_some(&filter.id)
+    }
+
+    pub(super) fn includes_local_space(&self, id: &str) -> bool {
+        self.filter_space.is_none() || self.local_space() == Some(id)
+    }
+
+    pub(super) fn forget_host_space(&mut self, host: &str) {
+        if self.filter_space.as_ref().and_then(|f| f.host.as_deref()) == Some(host) {
+            self.filter_space = None;
+        }
+    }
+}
+
 pub(super) fn matches_session_scope(
     w: &Workspace,
     s: &AgentSession,
-    space: Option<&str>,
+    space: Option<&SpaceFilter>,
     changed_after: Option<u64>,
 ) -> bool {
-    space.is_none_or(|space| w.session_space(s) == Some(space))
-        && changed_after.is_none_or(|since| changed_since(w, s, since))
+    space.is_none_or(|filter| {
+        filter.host.is_none() && w.session_space(s) == Some(filter.id.as_str())
+    }) && changed_after.is_none_or(|since| changed_since(w, s, since))
 }
 
 impl Workbench {
@@ -19,11 +50,40 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Combined lists and the board use the same copy of an aliased workspace.
+    pub(super) fn board_machines(&self) -> impl Iterator<Item = (usize, Option<&str>)> {
+        let filter = self.overview.filter_space.as_ref();
+        let selected = filter
+            .and_then(|f| self.machine_index(f.host.as_deref()?))
+            .map(|route| self.hosts.remote_waiting.owner_for(route));
+        (0..self.machines.len())
+            .filter(move |&i| (filter.is_none() || selected == Some(i)) && self.listed_machine(i))
+            .map(move |i| (i, filter.map(|f| f.id.as_str())))
+    }
+
+    fn board_space_name(&self) -> Option<String> {
+        let filter = self.overview.filter_space.as_ref()?;
+        if let Some(host) = &filter.host {
+            let view = self.machine_of(host)?.view.lock().unwrap();
+            let space = view.spaces.iter().find(|s| s.id == filter.id)?;
+            return Some(format!(
+                "{} · {}",
+                sidebar_machines::machine_label(host),
+                space.name
+            ));
+        }
+        self.workspace
+            .spaces
+            .iter()
+            .find(|s| s.id == filter.id)
+            .map(|s| s.name.clone())
+    }
+
     pub(super) fn matches_filter(&self, s: &AgentSession) -> bool {
         matches_session_scope(
             &self.workspace,
             s,
-            self.overview.filter_space.as_deref(),
+            self.overview.filter_space.as_ref(),
             self.overview.changed_only.then_some(self.overview.since),
         ) && (!self.overview.closed_only || self.session_closed(s))
     }
@@ -60,15 +120,10 @@ impl Workbench {
                 })),
             );
         // The sidebar's spaces filter the overview; the switch only names and clears it.
-        if let Some(space) = self
-            .overview
-            .filter_space
-            .as_ref()
-            .and_then(|id| self.workspace.spaces.iter().find(|s| &s.id == id))
-        {
+        if let Some(name) = self.board_space_name() {
             row = row.child(
-                segment("filter-space", format!("{} ×", space.name), true)
-                    .aria_label(t!("取消只看 {name}", name = space.name))
+                segment("filter-space", format!("{name} ×"), true)
+                    .aria_label(t!("取消只看 {name}", name))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.overview.filter_space = None;
                         cx.notify();

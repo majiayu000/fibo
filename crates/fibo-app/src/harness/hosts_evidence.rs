@@ -83,6 +83,58 @@ pub(super) fn start(
             !fake || terminals == 0,
             "{terminals} terminals were opened on {host} before it was picked"
         );
+        if fake {
+            // The focused name field must get Esc before the sidebar's return-to-main key.
+            let spaces = far.read_with(cx, |w, _| w.visual_spaces());
+            handle.update(cx, |v, _, cx| {
+                v.visual_close_first_run(cx);
+                v.visual_choose_preset("machine-fold", cx);
+            }).unwrap();
+            for (prefix, board, remote) in [
+                ("hosts", false, false),
+                ("hosts-board", true, false),
+                ("hosts-far", false, true),
+            ] {
+                handle.update(cx, |v, window, cx| {
+                    // Cover a main-area focus request still pending at the next draw.
+                    if remote {
+                        v.visual_show_host(&host, None, window, cx);
+                    } else if board {
+                        v.visual_show_board(cx);
+                    } else {
+                        v.visual_pick_space(&v.visual_spaces()[0], cx);
+                    }
+                    v.visual_begin_add_machine_space(0, window, cx);
+                    assert!(v.machine_name_focused(window, cx));
+                }).unwrap();
+                wait(400).await;
+                shoot(&format!("{prefix}-name.png"), cx);
+                handle.update(cx, |v, window, cx| {
+                    assert!(v.machine_name_focused(window, cx),
+                        "the next draw moved focus away from the field: {:?}",
+                        v.visual_overview_state(window, cx));
+                }).unwrap();
+                cx.update_window(handle.into(), |_, w, a| native_escape(w, a)).unwrap();
+                wait(300).await;
+                shoot(&format!("{prefix}-cancel.png"), cx);
+                handle.update(cx, |v, window, cx| {
+                    assert!(v.visual_adding_machine_space(cx).is_none(), "Esc left the name field open");
+                    assert_eq!(far.read(cx).visual_spaces(), spaces);
+                    assert_eq!(v.visual_hosts().0.as_ref(), remote.then_some(&host));
+                    assert_eq!(v.visual_board_and_wants().0, board);
+                    if remote {
+                        v.visual_show_local(window, cx);
+                    } else if board {
+                        assert!(v.visual_shortcut("overview", window, cx));
+                    }
+                }).unwrap();
+            }
+            handle.update(cx, |v, _, cx| {
+                v.visual_choose_preset("recent", cx);
+                // A hidden history board must not turn a tab click into a filter.
+                far.update(cx, |w, cx| w.visual_show_board(cx));
+            }).unwrap();
+        }
         // Picking far's space chip: its own workbench, reached in the background, drawn here,
         // and the list narrowed to that space, as a click on one of this machine's does.
         handle
@@ -114,6 +166,8 @@ pub(super) fn start(
         assert!(far.read_with(cx, |w, _| w.visual_host().attached()));
         wait(800).await;
         shoot("hosts-1-far.png", cx);
+        assert!(!far.read_with(cx, |w, _| w.visual_board_and_wants().0),
+            "the hidden board swallowed a space picked from a tab");
         assert!(
             far.read_with(cx, |w, _| w.visual_embedded_state().0),
             "{host} is drawn but still counts as put away"
@@ -372,10 +426,21 @@ pub(super) fn start(
         );
         shoot("hosts-6-board.png", cx);
         if fake {
+            let tab = far.read_with(cx, |w, _| w.visual_shown_tab());
+            handle.update(cx, |v, window, cx| {
+                let local = v.visual_spaces().into_iter().next().unwrap();
+                v.visual_narrow_to_space(&local, cx);
+                assert_eq!(v.visual_overview_state(window, cx).2, Some(local));
+                v.visual_pick_machine_space(&host, &picked, window, cx);
+                assert!(v.visual_hosts().0.is_none(), "a filter drew the remote workbench");
+                assert_eq!(v.visual_overview_state(window, cx).2.as_ref(), Some(&picked));
+            }).unwrap();
+            shoot("hosts-6-filtered.png", cx);
             handle.update(cx, |v, window, cx| assert!(v.visual_shortcut("overview", window, cx))).unwrap();
             wait(300).await;
             let back = handle.update(cx, |v, _, cx| v.visual_shown_space(cx)).unwrap();
             assert_eq!(back, Some((host.clone(), picked.clone())), "board lost its originating host");
+            assert_eq!(far.read_with(cx, |w, _| w.visual_shown_tab()), tab);
             handle.update(cx, |v, _, cx| v.visual_show_board(cx)).unwrap();
             // A history drawer can leave the embedded workbench on its own board.
             // A new space must start at the agent picker, not filter that old board.
@@ -523,6 +588,11 @@ pub(super) fn start(
             handle
                 .update(cx, |v, window, cx| v.visual_show_host(&host, Some(&picked), window, cx))
                 .unwrap();
+            // A requested space is applied on the next draw. Probe the switch on
+            // that space, not on the last new space, which has no folder.
+            shoot("hosts-7-git.png", cx);
+            let active = far.read_with(cx, |w, cx| w.visual_shown(cx).0);
+            assert_eq!(active, picked, "the Git switch would read the wrong space");
             // The same switch as on this computer creates a Git checkout on the
             // owner. An ordinary shell in the original folder would be unsafe.
             for _ in 0..40 {

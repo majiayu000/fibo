@@ -163,8 +163,8 @@ impl Workbench {
     /// add, rename, folder, remove), a badge when another space needs you, and the
     /// space's todos as a small `待办 3` that unfolds them below.
     pub(super) fn space_line(&self, all_spaces: bool, cx: &Context<Self>) -> gpui::Div {
-        let shown = if self.nav.overview() {
-            self.overview.filter_space.clone()
+        let shown = if self.board_in_front() {
+            self.overview.local_space().map(str::to_owned)
         } else {
             Some(self.nav.space.clone())
         };

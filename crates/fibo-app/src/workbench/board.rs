@@ -310,10 +310,7 @@ impl Workbench {
     fn board_todos(&self) -> Vec<&Task> {
         // A todo belongs to no Agent, so filtering by one leaves it in place.
         (fibo_core::status::unfinished_todos(&self.workspace, now()).into_iter())
-            .filter(|t| {
-                (self.overview.filter_space.as_ref()).is_none_or(|id| id == &t.space)
-                    && !self.overview.changed_only
-            })
+            .filter(|t| self.overview.includes_local_space(&t.space) && !self.overview.changed_only)
             .collect()
     }
     /// One column's sessions in board order.
@@ -379,7 +376,13 @@ impl Workbench {
         let at = now();
         // One pass over all sessions collects both the header's Agent filter counts and
         // each board column's local sessions without rescanning 2000 sessions twice.
-        let mut agent_counts: Vec<(Agent, usize)> = Vec::new();
+        // A selected Agent remains clickable even when the new space has no matches.
+        let mut agent_counts: Vec<_> = self
+            .overview
+            .agent
+            .into_iter()
+            .map(|a| (a, 0usize))
+            .collect();
         let mut count_agent = |agent| match agent_counts.iter_mut().find(|(a, _)| *a == agent) {
             Some((_, n)) => *n += 1,
             None => agent_counts.push((agent, 1)),
@@ -389,14 +392,13 @@ impl Workbench {
         let mut stale = 0usize;
         for (idx, s) in self.workspace.agent_sessions.iter().enumerate() {
             let s = &**s;
-            if self.session_hidden(s).is_some() {
+            if !self.matches_filter(s) || self.session_hidden(s).is_some() {
                 continue;
             }
             if s.outcome.needs_review(at) {
                 count_agent(s.runtime);
             }
-            if self.matches_filter(s)
-                && self.overview.agent.is_none_or(|a| a == s.runtime)
+            if self.overview.agent.is_none_or(|a| a == s.runtime)
                 && let Some(col) = column_of(&self.workspace, s, at)
             {
                 if col == Column::Stale {
@@ -456,7 +458,7 @@ impl Workbench {
                     .rev()
                     .filter(|(_, t)| {
                         self.workspace.task_outcomes.get(&t.id) == Some(&Outcome::Completed)
-                            && (self.overview.filter_space.as_ref()).is_none_or(|id| id == &t.space)
+                            && self.overview.includes_local_space(&t.space)
                     })
                     .collect();
                 done.sort_by_key(|(_, t)| {
@@ -537,6 +539,37 @@ impl Workbench {
                     .children(columns),
             )
     }
+    /// A filtered empty board offers the selected space's Agent. Without a filter
+    /// it offers the Agent of the workbench Esc would return to.
+    fn board_agent(&self, cx: &gpui::App) -> Option<Agent> {
+        let host = match &self.overview.filter_space {
+            Some(space) => space.host.as_deref(),
+            None => self.hosts.behind_board.as_deref(),
+        };
+        match host {
+            Some(host) => Some(
+                self.space_owner(self.machine_index(host)?)?
+                    .read(cx)
+                    .first_agent(),
+            ),
+            None => Some(self.first_agent()),
+        }
+    }
+
+    pub(crate) fn enter_board_start_space(&mut self, cx: &mut Context<Self>) -> Option<Agent> {
+        let first = self.board_agent(cx)?;
+        if let Some(space) = self.overview.filter_space.clone() {
+            if let Some(host) = space.host {
+                self.draw_host(host, cx);
+            }
+            self.on_shown(cx, |w, cx| w.open_space_tab(&space.id, cx));
+            cx.notify();
+        } else {
+            self.leave_overview(cx);
+        }
+        Some(first)
+    }
+
     fn board_header(
         &self,
         open: heading::Unfinished,
@@ -620,22 +653,21 @@ impl Workbench {
                 })
                 .text_color(T::color(T::muted())),
             )
-            .when(empty, |d| {
-                // An empty board leads somewhere: start the usual Agent in the current
-                // space, instead of only telling the user to go and do it elsewhere.
-                let first = self.first_agent();
+            .when_some(empty.then(|| self.board_agent(cx)).flatten(), |d, first| {
                 d.child(div().w(px(T::S8))).child(
                     link(
                         "board-start",
                         t!("开一个 {name}", name = first.name()),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.leave_overview(cx);
-                        if this.agent_missing(first) {
-                            this.say_not_installed(first, cx);
-                        } else {
-                            this.run_agent_here(first, cx);
-                        }
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let Some(first) = this.enter_board_start_space(cx) else { return; };
+                        this.on_shown(cx, |w, cx| {
+                            if w.agent_missing(first) {
+                                w.say_not_installed(first, cx);
+                            } else {
+                                w.run_agent_here(first, cx);
+                            }
+                        });
                     })),
                 )
             })

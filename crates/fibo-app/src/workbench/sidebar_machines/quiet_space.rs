@@ -119,14 +119,16 @@ impl Workbench {
             if self.sidebar.space_filter.as_deref() == Some(id) {
                 self.sidebar.space_filter = None;
             }
-            let filter = self.overview.filter_space.take().filter(|f| f != id);
+            if self.overview.local_space() == Some(id) {
+                self.overview.filter_space = None;
+            }
             let next = (w.spaces.iter())
                 .find(|s| s.id != id && !w.space_quiet(&s.id))
                 .map(|s| s.id.clone());
             if let Some(next) = next.filter(|_| self.nav.space == id) {
-                self.pick_space(&next, cx);
+                self.select_space(&next);
+                self.go(Navigate::Space, cx);
             }
-            self.overview.filter_space = filter;
         }
         self.edit(
             Edit::SetSpaceQuiet {

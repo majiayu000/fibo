@@ -22,7 +22,7 @@ fn history_sessions_in(
 /// The overview's filters and folds, the 「你在这里」 card and 逐个清理's queue.
 pub(super) struct OverviewState {
     pub(super) since: u64,
-    pub(super) filter_space: Option<String>,
+    pub(super) filter_space: Option<SpaceFilter>,
     pub(super) changed_only: bool,
     /// Only this space's sessions whose terminal was closed, from the sidebar's 「已关闭」.
     pub(super) closed_only: bool,
@@ -623,7 +623,17 @@ mod history_tests {
                 super::super::filters::matches_session_scope(&w, s, space, None)
             })
         };
-        let (open, ended) = scoped(Some("space"));
+        let here = SpaceFilter::local("space".into());
+        let there = SpaceFilter {
+            host: Some("far".into()),
+            id: here.id.clone(),
+        };
+        let (open, ended) = scoped(Some(&there));
+        assert!(
+            open.is_empty() && ended.is_empty(),
+            "a remote id matched local history"
+        );
+        let (open, ended) = scoped(Some(&here));
         assert!(open.is_empty());
         assert_eq!(
             ended.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),

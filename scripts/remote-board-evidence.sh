@@ -32,7 +32,12 @@ exec /bin/sh -c "$*"
 SH
 chmod +x $R/bin/ssh
 printf '#!/bin/sh\nexec %s/target/debug/fibo "$@" --runtime %s/far\n' "$REPO" "$R" > $R/far-fibo; chmod +x $R/far-fibo
-printf '[{"host":"far","path":"%s/far-fibo"}]' "$R" > $R/home/.config/fibo/machines.json
+# The PR fixture checks one connection. Otherwise reach that same workspace twice.
+if [ "${MOORING_FIXTURE_PR:-}" = 1 ]; then
+  printf '[{"host":"far","path":"%s/far-fibo"}]' "$R" > "$R/home/.config/fibo/machines.json"
+else
+  printf '[{"host":"far","path":"%s/far-fibo"},{"host":"far2","path":"%s/far-fibo"}]' "$R" "$R" > "$R/home/.config/fibo/machines.json"
+fi
 # These look at the other machine in the peek: since 11-14 a click opens that machine itself
 # unless peek is turned on in settings.
 echo on > $R/home/.config/fibo/peek
@@ -85,6 +90,7 @@ records = [(now - 600, 'session_meta', {'id': 'far-codex', 'cwd': project, 'sour
            (now - 60, 'event_msg', {'type': 'task_complete', 'last_agent_message': '清单已整理好，请核对。'})]
 open(log, 'w').write(''.join(json.dumps({'timestamp': at, 'type': t, 'payload': p}, ensure_ascii=False) + '\n' for at, t, p in records))
 print(list(rpc({'Edit': {'edit': {'AddSpace': {'id': 's', 'name': 'far', 'cwd': project}}}})))
+print(list(rpc({'Edit': {'edit': {'AddSpace': {'id': 'empty', 'name': 'empty', 'cwd': ''}}}})))
 script = 'exec 3<' + log + '; printf "%s\\n" "› 整理远程看板的验收清单" "清单已整理好，请核对。"; while IFS= read -r l; do :; done'
 print(list(rpc({'Launch': {'id': 'far', 'space': 's', 'argv': [R + '/codex', '-c', script], 'cwd': project, 'cols': 100, 'rows': 30}})))
 print(list(rpc({'Edit': {'edit': {'CreateTab': {'tab': {'id': 't', 'space': 's', 'title': '', 'default_task': None, 'layout': {'Leaf': 'far'}}}}}})))
@@ -116,13 +122,17 @@ with socket.socket(socket.AF_UNIX) as s:
 print('far outcome:', [x['outcome'] for x in w['agent_sessions']])
 print('far terminals:', [(t['id'], t['state']) for t in w['terminals']])
 print('far tabs:', [t['id'] for t in w['tabs']])
+assert [x['outcome'] for x in w['agent_sessions']] == ['Completed']
+assert not w['tabs'] and not any(t['state'] == 'Running' for t in w['terminals'])
 PY
+readback=$?
 kill $FAR 2>/dev/null; sleep 1; pkill -f "$R/far" 2>/dev/null
 ls $R/shots
 # The window's children shrug off TERM: the forward it left goes with KILL.
-pkill -9 -f "fake-forward-$R" 2>/dev/null
-stopped=$?
-if [ "${MOORING_FIXTURE_PR:-}" != 1 ]; then exit "$stopped"; fi
+pkill -9 -f "fake-forward-$R" 2>/dev/null || true
+if [ "$app_exit" != 0 ]; then exit "$app_exit"; fi
+if [ "$readback" != 0 ]; then exit "$readback"; fi
+if [ "${MOORING_FIXTURE_PR:-}" != 1 ]; then exit 0; fi
 python3 -I - "$R" "$app_exit" <<'PY'
 from pathlib import Path
 import sys
