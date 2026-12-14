@@ -4,8 +4,8 @@ use fibo_remote::client::Client;
 use fibo_remote::link::Link;
 use fibo_remote::protocol::Op;
 use fibo_remote::role::Role;
-use std::io::Write;
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::process::Command;
 use std::time::Duration;
 
@@ -20,7 +20,16 @@ fn client_from_reply(raw: &'static [u8]) -> Client {
     let ours = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (mut theirs, _) = listener.accept().unwrap();
     std::thread::spawn(move || {
+        // Wait for the client's request line before replying so the reply cannot race
+        // ahead of `Client::request` registering its pending slot (or close with RST on Windows).
+        let mut req = String::new();
+        let mut reader = BufReader::new(theirs.try_clone().unwrap());
+        let _ = reader.read_line(&mut req);
         let _ = theirs.write_all(raw);
+        let _ = theirs.flush();
+        let _ = theirs.shutdown(Shutdown::Write);
+        // Keep the socket open until the client drops its side so Windows does not turn EOF into reset.
+        let _ = reader.read_line(&mut req);
     });
     Client::new(ours.try_clone().unwrap(), ours)
 }
