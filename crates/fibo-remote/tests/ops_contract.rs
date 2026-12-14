@@ -14,12 +14,14 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn keys_of(value: &Value) -> Vec<String> {
-    value
+    let mut keys: Vec<String> = value
         .as_object()
         .expect("expected JSON object")
         .keys()
         .cloned()
-        .collect()
+        .collect();
+    keys.sort();
+    keys
 }
 
 fn wait_kind_wire(kind: WaitKind) -> &'static str {
