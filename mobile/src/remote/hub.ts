@@ -22,9 +22,9 @@ import type { CardShelf, HelloReply, Machine, SavedCards } from './types';
 
 export type * from './types';
 
-type State = { loaded: boolean; machines: Machine[] };
+export type HubState = { loaded: boolean; machines: Machine[] };
 
-let state: State = { loaded: false, machines: [] };
+let state: HubState = { loaded: false, machines: [] };
 
 type Dial = (link: Link) => Promise<Remote>;
 let stagedDial: Dial | undefined;
@@ -648,14 +648,21 @@ export const relayFor = (m: Machine) =>
 
 export { refresh };
 
-export function useHub(): State {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => state,
-  );
+/** Subscribes to every hub state transition; prefer `useHubSelector` to filter by slice. */
+export function subscribeHub(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** Reads the current immutable hub snapshot for `useSyncExternalStore` selectors. */
+export function getHubState(): HubState {
+  return state;
+}
+
+export function useHub(): HubState {
+  return useSyncExternalStore(subscribeHub, getHubState, getHubState);
 }
 
 /**

@@ -1,0 +1,608 @@
+{
+  "about": "Cross-language RPC op and core DTO wire contract between fibo-remote (Rust) and mobile (TypeScript).",
+  "capabilities": [
+    "pushdisable",
+    "approvalscope",
+    "steer",
+    "effort",
+    "agentcontrol",
+    "toolslast",
+    "openimages",
+    "openworktree"
+  ],
+  "fields": {
+    "AgentControls": [
+      "busy_input",
+      "effort",
+      "send_now",
+      "steer",
+      "suggestion"
+    ],
+    "AgentQuota": [
+      "agent",
+      "agent_name",
+      "at",
+      "fresh_until",
+      "plan",
+      "windows"
+    ],
+    "Card": [
+      "agent",
+      "agent_name",
+      "approval",
+      "branch",
+      "column",
+      "controls",
+      "cwd",
+      "doing",
+      "id",
+      "model",
+      "needs_you",
+      "note",
+      "outcome",
+      "outcome_seen",
+      "outcome_version",
+      "permission",
+      "permission_full",
+      "phase",
+      "reminder_due",
+      "running_since",
+      "session",
+      "space",
+      "status",
+      "status_label",
+      "subagents",
+      "tab",
+      "title",
+      "trust",
+      "turn",
+      "update",
+      "updated",
+      "wait_kind",
+      "waiting",
+      "workflows"
+    ],
+    "HelloReply": [
+      "app_version",
+      "machine",
+      "ops",
+      "os",
+      "relay_migration",
+      "relays",
+      "requests",
+      "role",
+      "version"
+    ],
+    "ListReply": [
+      "machine",
+      "quiet",
+      "spaces",
+      "terminals",
+      "todos"
+    ],
+    "QuotaReport": [
+      "agents"
+    ],
+    "QuotaWindow": [
+      "level",
+      "minutes",
+      "resets_at",
+      "used"
+    ],
+    "Subagent": [
+      "ended",
+      "foreground",
+      "id",
+      "name",
+      "started",
+      "stopped",
+      "workflow"
+    ],
+    "Todo": [
+      "acceptance",
+      "agent",
+      "agent_name",
+      "created",
+      "id",
+      "notes",
+      "outcome_seen",
+      "outcome_version",
+      "said",
+      "space",
+      "state",
+      "state_label",
+      "terminal",
+      "title"
+    ],
+    "TodoNote": [
+      "at",
+      "text"
+    ],
+    "Workflow": [
+      "detailed",
+      "journal",
+      "phase",
+      "phases",
+      "run",
+      "steps",
+      "total"
+    ],
+    "WorkflowStep": [
+      "agent",
+      "key",
+      "phase"
+    ]
+  },
+  "ops": [
+    "hello",
+    "list",
+    "cards",
+    "read",
+    "send",
+    "keys",
+    "input",
+    "answer",
+    "approvalscope",
+    "push",
+    "pushdisable",
+    "pushopen",
+    "pushanswer",
+    "ask",
+    "trust",
+    "update",
+    "chat",
+    "events",
+    "watch",
+    "resize",
+    "open",
+    "end",
+    "outcome",
+    "close",
+    "ping",
+    "relaylearned",
+    "diff",
+    "dirs",
+    "mkdir",
+    "stop",
+    "quota",
+    "lastsession",
+    "addspace",
+    "usage",
+    "toolcalls",
+    "toolcall",
+    "backfill",
+    "todoadd",
+    "todooutcome",
+    "suggestion",
+    "modes",
+    "setmode",
+    "image",
+    "steer",
+    "effort",
+    "spacequiet",
+    "sendnow",
+    "agentcontrol",
+    "toolslast",
+    "openimages",
+    "openworktree",
+    "file",
+    "transcribe"
+  ],
+  "phases": [
+    "working",
+    "waiting",
+    "idle",
+    "shell"
+  ],
+  "protocol_version": 2,
+  "rpc_ops": [
+    "hello",
+    "list",
+    "cards",
+    "read",
+    "send",
+    "keys",
+    "input",
+    "answer",
+    "push",
+    "pushopen",
+    "pushanswer",
+    "ask",
+    "trust",
+    "update",
+    "chat",
+    "events",
+    "watch",
+    "resize",
+    "open",
+    "end",
+    "outcome",
+    "close",
+    "ping",
+    "relaylearned",
+    "diff",
+    "dirs",
+    "mkdir",
+    "stop",
+    "quota",
+    "lastsession",
+    "addspace",
+    "usage",
+    "toolcalls",
+    "toolcall",
+    "backfill",
+    "todoadd",
+    "todooutcome",
+    "suggestion",
+    "modes",
+    "setmode",
+    "image",
+    "spacequiet",
+    "sendnow",
+    "file",
+    "transcribe"
+  ],
+  "samples": {
+    "card": {
+      "agent": "claude",
+      "agent_name": "Claude Code",
+      "approval": "Allow running cargo test?",
+      "branch": "feat/contract",
+      "column": "needs",
+      "controls": {
+        "busy_input": "steer",
+        "effort": true,
+        "send_now": true,
+        "steer": true,
+        "suggestion": true
+      },
+      "cwd": "/Users/dev/project",
+      "doing": "cargo test",
+      "id": "term-1",
+      "model": "claude-opus-4",
+      "needs_you": true,
+      "note": "Shared daemon",
+      "outcome": "open",
+      "outcome_seen": "Open",
+      "outcome_version": "ver-42",
+      "permission": "default",
+      "permission_full": false,
+      "phase": "waiting",
+      "reminder_due": true,
+      "running_since": 1764999900,
+      "session": "sess-1",
+      "space": "sp-1",
+      "status": "waiting",
+      "status_label": "等你回答",
+      "subagents": [
+        {
+          "ended": 1764999950,
+          "foreground": true,
+          "id": "sub-1",
+          "name": "code-review",
+          "started": 1764999910,
+          "stopped": false,
+          "workflow": {
+            "detailed": true,
+            "journal": true,
+            "phase": "verify",
+            "phases": [
+              "plan",
+              "verify"
+            ],
+            "run": "run-1",
+            "steps": [
+              {
+                "agent": {
+                  "ended": null,
+                  "foreground": false,
+                  "id": "sub-2",
+                  "name": "tests",
+                  "started": 1764999920,
+                  "stopped": false
+                },
+                "key": "step-1",
+                "phase": "verify"
+              }
+            ],
+            "total": 2
+          }
+        }
+      ],
+      "tab": "tab-1",
+      "title": "Add contract tests",
+      "trust": {
+        "folder": "/Users/dev/project",
+        "question": "Trust this folder?"
+      },
+      "turn": "turn-7",
+      "update": {
+        "question": "Update to 0.2.0?"
+      },
+      "updated": 1765000000,
+      "wait_kind": "choices",
+      "waiting": "Choose an option",
+      "workflows": [
+        "review 1/2"
+      ]
+    },
+    "card_minimal": {
+      "agent": null,
+      "agent_name": "",
+      "approval": null,
+      "controls": null,
+      "cwd": "/Users/dev/project",
+      "id": "term-legacy",
+      "needs_you": false,
+      "permission_full": null,
+      "phase": "shell",
+      "session": null,
+      "space": "sp-1",
+      "status": null,
+      "status_label": null,
+      "tab": "tab-legacy",
+      "title": null,
+      "waiting": null
+    },
+    "hello_reply": {
+      "app_version": "0.1.6",
+      "machine": {
+        "agent_names": {
+          "claude": "Claude Code",
+          "codex": "Codex"
+        },
+        "id": "mach-1",
+        "name": "Studio Mac"
+      },
+      "ops": [
+        "hello",
+        "list",
+        "cards",
+        "read",
+        "send",
+        "keys",
+        "input",
+        "answer",
+        "approvalscope",
+        "push",
+        "pushdisable",
+        "pushopen",
+        "pushanswer",
+        "ask",
+        "trust",
+        "update",
+        "chat",
+        "events",
+        "watch",
+        "resize",
+        "open",
+        "end",
+        "outcome",
+        "close",
+        "ping",
+        "relaylearned",
+        "diff",
+        "dirs",
+        "mkdir",
+        "stop",
+        "quota",
+        "lastsession",
+        "addspace",
+        "usage",
+        "toolcalls",
+        "toolcall",
+        "backfill",
+        "todoadd",
+        "todooutcome",
+        "suggestion",
+        "modes",
+        "setmode",
+        "image",
+        "steer",
+        "effort",
+        "spacequiet",
+        "sendnow",
+        "agentcontrol",
+        "toolslast",
+        "openimages",
+        "openworktree",
+        "file",
+        "transcribe"
+      ],
+      "os": "macos",
+      "relay_migration": "mig-1",
+      "relays": [
+        "https://relay.example.com"
+      ],
+      "requests": true,
+      "role": "full",
+      "version": 2
+    },
+    "list_reply": {
+      "machine": {
+        "agent_names": {
+          "claude": "Claude Code",
+          "codex": "Codex"
+        },
+        "id": "mach-1",
+        "name": "Studio Mac"
+      },
+      "quiet": [
+        {
+          "cwd": "/Users/dev/archive",
+          "id": "sp-2",
+          "name": "archive"
+        }
+      ],
+      "spaces": [
+        {
+          "cwd": "/Users/dev/project",
+          "id": "sp-1",
+          "name": "fibo"
+        }
+      ],
+      "terminals": [
+        {
+          "agent": "claude",
+          "agent_name": "Claude Code",
+          "approval": "Allow running cargo test?",
+          "branch": "feat/contract",
+          "column": "needs",
+          "controls": {
+            "busy_input": "steer",
+            "effort": true,
+            "send_now": true,
+            "steer": true,
+            "suggestion": true
+          },
+          "cwd": "/Users/dev/project",
+          "doing": "cargo test",
+          "id": "term-1",
+          "model": "claude-opus-4",
+          "needs_you": true,
+          "note": "Shared daemon",
+          "outcome": "open",
+          "outcome_seen": "Open",
+          "outcome_version": "ver-42",
+          "permission": "default",
+          "permission_full": false,
+          "phase": "waiting",
+          "reminder_due": true,
+          "running_since": 1764999900,
+          "session": "sess-1",
+          "space": "sp-1",
+          "status": "waiting",
+          "status_label": "等你回答",
+          "subagents": [
+            {
+              "ended": 1764999950,
+              "foreground": true,
+              "id": "sub-1",
+              "name": "code-review",
+              "started": 1764999910,
+              "stopped": false,
+              "workflow": {
+                "detailed": true,
+                "journal": true,
+                "phase": "verify",
+                "phases": [
+                  "plan",
+                  "verify"
+                ],
+                "run": "run-1",
+                "steps": [
+                  {
+                    "agent": {
+                      "ended": null,
+                      "foreground": false,
+                      "id": "sub-2",
+                      "name": "tests",
+                      "started": 1764999920,
+                      "stopped": false
+                    },
+                    "key": "step-1",
+                    "phase": "verify"
+                  }
+                ],
+                "total": 2
+              }
+            }
+          ],
+          "tab": "tab-1",
+          "title": "Add contract tests",
+          "trust": {
+            "folder": "/Users/dev/project",
+            "question": "Trust this folder?"
+          },
+          "turn": "turn-7",
+          "update": {
+            "question": "Update to 0.2.0?"
+          },
+          "updated": 1765000000,
+          "wait_kind": "choices",
+          "waiting": "Choose an option",
+          "workflows": [
+            "review 1/2"
+          ]
+        }
+      ],
+      "todos": [
+        {
+          "acceptance": [
+            "cargo test passes",
+            "bun test passes"
+          ],
+          "agent": "codex",
+          "agent_name": "Codex",
+          "created": 1765000000,
+          "id": "todo-1",
+          "notes": [
+            {
+              "at": 1765000010,
+              "text": "Added ops_v1.json"
+            }
+          ],
+          "outcome_seen": "Open",
+          "outcome_version": "todo-ver-1",
+          "said": "Keep Rust and TS in sync",
+          "space": "sp-1",
+          "state": "working",
+          "state_label": "在跑",
+          "terminal": "term-1",
+          "title": "Verify mobile contract"
+        }
+      ]
+    },
+    "quota_report": {
+      "agents": [
+        {
+          "agent": "claude",
+          "agent_name": "Claude Code",
+          "at": 1765000020,
+          "fresh_until": 1765003620,
+          "plan": "max",
+          "windows": [
+            {
+              "level": "high",
+              "minutes": 300,
+              "resets_at": 1765010000,
+              "used": 42
+            }
+          ]
+        }
+      ]
+    },
+    "todo": {
+      "acceptance": [
+        "cargo test passes",
+        "bun test passes"
+      ],
+      "agent": "codex",
+      "agent_name": "Codex",
+      "created": 1765000000,
+      "id": "todo-1",
+      "notes": [
+        {
+          "at": 1765000010,
+          "text": "Added ops_v1.json"
+        }
+      ],
+      "outcome_seen": "Open",
+      "outcome_version": "todo-ver-1",
+      "said": "Keep Rust and TS in sync",
+      "space": "sp-1",
+      "state": "working",
+      "state_label": "在跑",
+      "terminal": "term-1",
+      "title": "Verify mobile contract"
+    }
+  },
+  "wait_kinds": [
+    "browser",
+    "form",
+    "free_input",
+    "choices",
+    "menu",
+    "plan"
+  ]
+}

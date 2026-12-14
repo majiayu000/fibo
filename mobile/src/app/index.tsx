@@ -4,12 +4,13 @@
 // wrote while a computer was away waits under 「未发送」. Chips under the title show one space
 // alone; spaces put aside on the computer are named at the foot, each can be taken back.
 import { router } from 'expo-router';
-import { type ComponentRef, type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { type ComponentRef, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, type LayoutChangeEvent, type ListRenderItemInfo, Platform, Pressable, type StyleProp, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { BlurTargetView } from 'expo-blur';
 import { approve, deny, oops, settle } from '@/actions';
 import { tk, tr } from '@/i18n';
-import { type Card, type Machine, lastSnapshotAt, reconnect, supports, useHub } from '@/remote/hub';
+import { type Card, type HubState, type Machine, lastSnapshotAt, reconnect, supports } from '@/remote/hub';
+import { useHubSelector } from '@/remote/selectors';
 import { SNOOZE } from '@/remote/outcome';
 import { approvalScope, useAsk } from '@/remote/useAsk';
 import { setInboxView, useInboxView } from '@/store/inboxView';
@@ -17,6 +18,7 @@ import { drop, useOutbox } from '@/store/outbox';
 import { rowAnswers } from '@/ui/answers';
 import { BlurTop } from '@/ui/blurtop';
 import { CmdPreview } from '@/ui/cmdpreview';
+import { type HomeRow, buildHomeRows, homeRowKey } from '@/ui/homeRows';
 import { SpaceMark } from '@/ui/icons';
 import { Btn, Group, Round, TITLE_WEIGHT, Wide, mono, useTop } from '@/ui/kit';
 import { QuietSpaces } from '@/ui/quietspaces';
@@ -26,7 +28,7 @@ import { StickyBelow, StickyOffset } from '@/ui/sticky';
 import { chipSpace } from '@/ui/spaces';
 import { FiboTitle } from '@/ui/fibomark';
 import { getDraft, setDraft } from '@/store/draft';
-import { type Arranged, type Item, arrange, connectionLine, elsewhereLine, foldLabel, itemKey, pulse, namesComputer, offlineRows, restLabel, runningShown, shelve } from '@/ui/inbox';
+import { type Arranged, type Item, arrange, connectionLine, foldLabel, namesComputer, pulse, restLabel, shelve } from '@/ui/inbox';
 import { TabBar } from '@/ui/tabs';
 import { statusColor } from '@/ui/status';
 import { Swipe, justSwiped } from '@/ui/swipe';
@@ -44,6 +46,62 @@ const ANSWER_SHOWS_MS = 1000;
 
 function run(p: Promise<unknown>) {
   p.catch((e) => oops((e as Error).message));
+}
+
+const selectHomeHub = (state: HubState): HubState => state;
+
+function sameHomeMachine(a: Machine, b: Machine): boolean {
+  if (a === b) return true;
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    a.status === b.status &&
+    a.error === b.error &&
+    a.role === b.role &&
+    a.link === b.link &&
+    a.ops === b.ops &&
+    a.cards === b.cards &&
+    a.spaces === b.spaces &&
+    a.spaceDirs === b.spaceDirs &&
+    a.spaceList === b.spaceList &&
+    a.quietSpaces === b.quietSpaces &&
+    a.agentNames === b.agentNames &&
+    a.os === b.os &&
+    a.seen === b.seen
+  );
+}
+
+/** Ignores todos-only and appVersion-only updates that the home screen never renders. */
+function sameHomeHub(a: HubState, b: HubState): boolean {
+  if (a === b) return true;
+  if (a.loaded !== b.loaded || a.machines.length !== b.machines.length) return false;
+  for (let i = 0; i < a.machines.length; i++) {
+    if (!sameHomeMachine(a.machines[i], b.machines[i])) return false;
+  }
+  return true;
+}
+
+type WebStickyCellProps = Readonly<{
+  cellKey: string;
+  children?: ReactNode;
+  index: number;
+  item: HomeRow;
+  onLayout?: (event: LayoutChangeEvent) => void;
+  style?: StyleProp<ViewStyle>;
+}>;
+
+// On web, react-native-web ignores StickyHeaderComponent and fixes sticky headers at top: 0.
+// Applying CSS sticky directly on the cell wrapper sticks group headers below the floating header.
+function WebStickyCell({ item, style, children, onLayout }: WebStickyCellProps) {
+  const offset = useContext(StickyOffset);
+  const stickyStyle = item.kind === 'group'
+    ? ({ position: 'sticky', top: offset, zIndex: 10 } as never)
+    : undefined;
+  return (
+    <View onLayout={onLayout} style={[style, stickyStyle]}>
+      {children}
+    </View>
+  );
 }
 
 // What the row's buttons answer: a new command, or the row moving, and a tap waits again.
@@ -177,7 +235,7 @@ const UNDO_WORDS = { done: tk('已标记「已处理」'), deferred: tk('一小�
 export default function Inbox() {
   const t = useTheme();
   const top = useTop();
-  const { loaded, machines } = useHub();
+  const { loaded, machines } = useHubSelector(selectHomeHub, sameHomeHub);
   const unsent = useOutbox();
   const [showLater, setShowLater] = useState(false);
   const [showDone, setShowDone] = useState(false);
@@ -198,12 +256,9 @@ export default function Inbox() {
   const shown = shownState.arranged;
   const view = useInboxView();
   const shelf = useMemo(() => shelve(shown, view.space), [shown, view.space]);
-  const { pinned, ahead, review, running, behind, cached, later, done } = shelf;
   const named = namesComputer(machines);
   const line = connectionLine(machines);
   const now = pulse(shelf);
-  const away = elsewhereLine(shelf);
-  const offline = offlineRows(machines);
   const runningOpen = view.running !== false;
   const [allRunning, setAllRunning] = useState(false);
   // The header floats over the list; until it is measured, roughly its height on a phone.
@@ -219,7 +274,7 @@ export default function Inbox() {
     },
     [],
   );
-  const onSettle: Settler = (m, c, outcome) => {
+  const onSettle: Settler = useCallback((m, c, outcome) => {
     const next = outcome === 'done' ? 'Completed' : SNOOZE;
     settle(m.id, c, next).then((receipt) => {
       if (!receipt || !mounted.current) return;
@@ -231,140 +286,183 @@ export default function Inbox() {
     }, (e) => {
       if (mounted.current) oops((e as Error).message);
     });
-  };
-  const where = (id: string, terminal: string) => {
-    const m = machines.find((x) => x.id === id);
-    const c = m?.cards.find((x) => x.id === terminal);
-    return { m, c };
-  };
+  }, []);
 
-  // The list as one flat array, so the labels that stick are counted where ScrollView counts
-  // them (it flattens its children and drops what is false).
-  const nodes: ReactElement[] = [];
-  const sticky: number[] = [];
-  const stick = (key: string, el: ReactElement) => {
-    // The web build sticks with CSS and ignores StickyHeaderComponent, so the label says where.
-    if (Platform.OS !== 'web') sticky.push(nodes.length);
-    nodes.push(
-      <View key={key} style={[{ backgroundColor: t.bg }, Platform.OS === 'web' && ({ position: 'sticky', top: headerH, zIndex: 10 } as never)]}>
-        {el}
-      </View>,
-    );
-  };
-  if (loaded && machines.length === 0)
-    nodes.push(
-      <View key="empty" style={s.empty}>
-        <Text style={[s.emptyTitle, { color: t.text }]}>{tr('还没有配对电脑')}</Text>
-        <Text style={[s.emptyText, { color: t.dim }]}>{tr('在电脑的 Fibo 里点标题栏的手机按钮，选「配对新手机…」，再用这里扫码。')}</Text>
-        <View style={{ alignSelf: 'stretch' }}>
-          <Wide label={tr('扫码配对')} onPress={() => router.push('/pair')} />
-        </View>
-      </View>,
-    );
-  // What asks you first: a computer coming and going, or a group opening, pushes nothing you could tap.
-  pinned.forEach((i, n) => nodes.push(<Swiped key={itemKey(i)} m={i.m} c={i.c} t={t} nth={String(n)} named={named} boxed onSettle={onSettle} />));
-  offline.forEach((m) => nodes.push(<Offline key={m.id} m={m} t={t} />));
-  if (away)
-    nodes.push(
-      <Pressable key="elsewhere" accessibilityRole="button" onPress={() => setInboxView({ space: null })} style={({ pressed }) => [s.elsewhere, { borderColor: t.sep }, pressed && { backgroundColor: t.well }]}>
-        <Text style={{ fontSize: 14, flex: 1 }} numberOfLines={1}>
-          {!!away.asks && <Text style={{ color: t.wait }}>{away.asks}</Text>}
-          {!!away.runs && <Text style={{ color: t.dim }}>{away.runs}</Text>}
-        </Text>
-        <Text style={{ fontSize: 13, color: t.dim }}>{tr('看全部')}</Text>
-      </Pressable>,
-    );
-  ahead.forEach((i) => nodes.push(<Swiped key={itemKey(i)} m={i.m} c={i.c} t={t} named={named} onSettle={onSettle} />));
-  // 等你验收 above 在跑: it wants you to look, 在跑 wants nothing (2026-11-08, docs/decisions/2026-11-08-review-above-running.md).
-  if (review.length > 0) {
-    stick('g-review', <Group label={foldLabel(review)} color={statusColor(review[0].c, t)} open={view.review} onPress={() => setInboxView({ review: !view.review })} />);
-    if (view.review) review.forEach((i) => nodes.push(<Swiped key={itemKey(i)} m={i.m} c={i.c} t={t} named={named} onSettle={onSettle} />));
-  }
-  if (running.length > 0) {
-    stick('g-running', <Group label={foldLabel(running)} color={statusColor(running[0].c, t)} open={runningOpen} onPress={() => setInboxView({ running: !runningOpen })} />);
-    if (runningOpen) runningShown(running, allRunning).forEach((i) => nodes.push(<Swiped key={itemKey(i)} m={i.m} c={i.c} t={t} named={named} onSettle={onSettle} />));
-    if (runningOpen && !allRunning && running.length > runningShown(running, false).length)
-      nodes.push(
-        <Pressable key="more-running" accessibilityRole="button" onPress={() => setAllRunning(true)} style={({ pressed }) => [s.more, { borderColor: t.sep }, pressed && { backgroundColor: t.well }]}>
-          <Text style={{ fontSize: 14, color: t.dim }}>{tr('看全部 {n} 个', { n: running.length })}</Text>
-        </Pressable>,
-      );
-  }
-  if (behind.length > 0) stick('g-rest', <Group label={restLabel(behind)} />);
-  behind.forEach((i) => nodes.push(<Swiped key={itemKey(i)} m={i.m} c={i.c} t={t} named={named} onSettle={onSettle} />));
-  if (cached.length > 0) stick('g-cached', <Group label={tr('上次快照 · {n}', { n: cached.length })} />);
-  cached.forEach((i) => nodes.push(<Row key={itemKey(i)} m={i.m} c={i.c} named={named} onPress={() => open(i.m, i.c)} />));
-  if (loaded && machines.some((m) => m.status === 'online') && shelf.empty)
-    nodes.push(
-      <Text key="nothing" style={[s.emptyText, { color: t.dim, paddingVertical: 24 }]}>
-        {shelf.filter === null ? tr('没有要处理的事') : tr('这个空间没有要处理的事')}
-      </Text>,
-    );
-  if (unsent.length > 0) stick('g-unsent', <Group label={tr('未发送')} />);
-  unsent.forEach((u, i) => {
-    const { m, c } = where(u.machine, u.terminal);
-    const space = m && c ? spaceName(m, c) : '';
-    nodes.push(
-      <Swipe key={u.id} left={{ label: tr('删除'), color: t.errBg, fg: t.err, run: () => drop(u.id).catch(() => oops(tr('未能删除待发送消息，请重试'))) }}>
-        <Pressable
-          onPress={() => router.push({ pathname: '/chat', params: { machine: u.machine, terminal: u.terminal } })}
-          style={[s.unsent, { borderColor: t.sep, backgroundColor: t.bg }, i === unsent.length - 1 && { borderBottomWidth: 0 }]}
-        >
-          <View style={rowStyles.l1}>
-            <SpaceMark name={space || '?'} id={c?.space || space || u.machine} />
-            <Text numberOfLines={1} style={[rowStyles.where, { color: t.dim }]}>
-              {[space, m?.name].filter(Boolean).join(' · ') || tr('电脑')}
+  const { rows, stickyIndices } = useMemo(
+    () =>
+      buildHomeRows({
+        loaded,
+        machines,
+        shelf,
+        unsent,
+        reviewOpen: view.review,
+        runningOpen,
+        allRunning,
+        laterOpen: showLater,
+        doneOpen: showDone,
+      }),
+    [loaded, machines, shelf, unsent, view.review, runningOpen, allRunning, showLater, showDone],
+  );
+
+  const renderRow = useCallback(
+    ({ item: row }: ListRenderItemInfo<HomeRow>) => {
+      switch (row.kind) {
+        case 'empty':
+          return (
+            <View style={s.empty}>
+              <Text style={[s.emptyTitle, { color: t.text }]}>{tr('还没有配对电脑')}</Text>
+              <Text style={[s.emptyText, { color: t.dim }]}>{tr('在电脑的 Fibo 里点标题栏的手机按钮，选「配对新手机…」，再用这里扫码。')}</Text>
+              <View style={{ alignSelf: 'stretch' }}>
+                <Wide label={tr('扫码配对')} onPress={() => router.push('/pair')} />
+              </View>
+            </View>
+          );
+        case 'pinned':
+          return <Swiped m={row.item.m} c={row.item.c} t={t} nth={String(row.index)} named={named} boxed onSettle={onSettle} />;
+        case 'offline':
+          return <Offline m={row.machine} t={t} />;
+        case 'elsewhere':
+          return (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setInboxView({ space: null })}
+              style={({ pressed }) => [s.elsewhere, { borderColor: t.sep }, pressed && { backgroundColor: t.well }]}
+            >
+              <Text style={{ fontSize: 14, flex: 1 }} numberOfLines={1}>
+                {!!row.asks && <Text style={{ color: t.wait }}>{row.asks}</Text>}
+                {!!row.runs && <Text style={{ color: t.dim }}>{row.runs}</Text>}
+              </Text>
+              <Text style={{ fontSize: 13, color: t.dim }}>{tr('看全部')}</Text>
+            </Pressable>
+          );
+        case 'ahead':
+        case 'review':
+        case 'running':
+        case 'behind':
+          return <Swiped m={row.item.m} c={row.item.c} t={t} named={named} onSettle={onSettle} />;
+        case 'group': {
+          let label: string;
+          let color: string | undefined;
+          let onPress: (() => void) | undefined;
+          switch (row.group) {
+            case 'review':
+              label = foldLabel(row.items ?? []);
+              color = row.items?.[0] ? statusColor(row.items[0].c, t) : undefined;
+              onPress = () => setInboxView({ review: !view.review });
+              break;
+            case 'running':
+              label = foldLabel(row.items ?? []);
+              color = row.items?.[0] ? statusColor(row.items[0].c, t) : undefined;
+              onPress = () => setInboxView({ running: !runningOpen });
+              break;
+            case 'behind':
+              label = restLabel(row.items ?? []);
+              break;
+            case 'cached':
+              label = tr('上次快照 · {n}', { n: row.count });
+              break;
+            case 'unsent':
+              label = tr('未发送');
+              break;
+            case 'later':
+              label = tr('稍后提醒 · {n}', { n: row.count });
+              onPress = () => setShowLater((openNow) => !openNow);
+              break;
+            case 'done':
+              label = tr('已处理 · {n}', { n: row.count });
+              onPress = () => setShowDone((openNow) => !openNow);
+              break;
+          }
+          return (
+            <View style={{ backgroundColor: t.bg }}>
+              <Group label={label} color={color} open={row.open} onPress={onPress} />
+            </View>
+          );
+        }
+        case 'more-running':
+          return (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setAllRunning(true)}
+              style={({ pressed }) => [s.more, { borderColor: t.sep }, pressed && { backgroundColor: t.well }]}
+            >
+              <Text style={{ fontSize: 14, color: t.dim }}>{tr('看全部 {n} 个', { n: row.count })}</Text>
+            </Pressable>
+          );
+        case 'cached':
+          return <Row m={row.item.m} c={row.item.c} named={named} onPress={() => open(row.item.m, row.item.c)} />;
+        case 'nothing':
+          return (
+            <Text style={[s.emptyText, { color: t.dim, paddingVertical: 24 }]}>
+              {row.filtered ? tr('这个空间没有要处理的事') : tr('没有要处理的事')}
             </Text>
-            <Text style={[rowStyles.state, { color: u.error ? t.err : t.dim }]}>{u.error ? tr('没发出去') : tr('重连后发送')}</Text>
-          </View>
-          <Text numberOfLines={2} style={[rowStyles.title, { color: t.dim }]}>
-            {u.text}
-          </Text>
-          {!!u.error && <Text style={{ color: t.err, fontSize: 12 }}>{u.error}</Text>}
-        </Pressable>
-      </Swipe>,
-    );
-  });
-  if (later.length > 0) {
-    stick('g-later', <Group label={tr('稍后提醒 · {n}', { n: later.length })} open={showLater} onPress={() => setShowLater(!showLater)} />);
-    if (showLater)
-      later.forEach(({ m, c }) =>
-        nodes.push(
-          <Swipe key={`${m.id}/${c.id}`} left={{ label: tr('已处理'), color: t.okBg, fg: t.ok, run: () => onSettle(m, c, 'done') }}>
-            <Row m={m} c={c} named={named} dim right={{ text: tr('稍后提醒') }} onPress={() => open(m, c)} />
-          </Swipe>,
-        ),
-      );
-  }
-  if (done.length > 0) {
-    stick('g-done', <Group label={tr('已处理 · {n}', { n: done.length })} open={showDone} onPress={() => setShowDone(!showDone)} />);
-    if (showDone)
-      done.forEach(({ m, c }) =>
-        nodes.push(
-          <Swipe key={`${m.id}/${c.id}`} right={{ label: tr('放回收件箱'), color: t.well, fg: t.text, run: () => run(settle(m.id, c, 'Open')) }}>
-            <Row m={m} c={c} named={named} dim right={{ text: tr('已处理') }} onPress={() => open(m, c)} />
-          </Swipe>,
-        ),
-      );
-  }
-  nodes.push(<QuietSpaces key="quiet" machines={machines} open={view.quiet} onToggle={() => setInboxView({ quiet: !view.quiet })} named={named} />);
+          );
+        case 'unsent': {
+          const u = row.unsent;
+          const m = machines.find((x) => x.id === u.machine);
+          const c = m?.cards.find((x) => x.id === u.terminal);
+          const space = m && c ? spaceName(m, c) : '';
+          return (
+            <Swipe left={{ label: tr('删除'), color: t.errBg, fg: t.err, run: () => drop(u.id).catch(() => oops(tr('未能删除待发送消息，请重试'))) }}>
+              <Pressable
+                onPress={() => router.push({ pathname: '/chat', params: { machine: u.machine, terminal: u.terminal } })}
+                style={[s.unsent, { borderColor: t.sep, backgroundColor: t.bg }, row.last && { borderBottomWidth: 0 }]}
+              >
+                <View style={rowStyles.l1}>
+                  <SpaceMark name={space || '?'} id={c?.space || space || u.machine} />
+                  <Text numberOfLines={1} style={[rowStyles.where, { color: t.dim }]}>
+                    {[space, m?.name].filter(Boolean).join(' · ') || tr('电脑')}
+                  </Text>
+                  <Text style={[rowStyles.state, { color: u.error ? t.err : t.dim }]}>{u.error ? tr('没发出去') : tr('重连后发送')}</Text>
+                </View>
+                <Text numberOfLines={2} style={[rowStyles.title, { color: t.dim }]}>
+                  {u.text}
+                </Text>
+                {!!u.error && <Text style={{ color: t.err, fontSize: 12 }}>{u.error}</Text>}
+              </Pressable>
+            </Swipe>
+          );
+        }
+        case 'later':
+          return (
+            <Swipe left={{ label: tr('已处理'), color: t.okBg, fg: t.ok, run: () => onSettle(row.item.m, row.item.c, 'done') }}>
+              <Row m={row.item.m} c={row.item.c} named={named} dim right={{ text: tr('稍后提醒') }} onPress={() => open(row.item.m, row.item.c)} />
+            </Swipe>
+          );
+        case 'done':
+          return (
+            <Swipe right={{ label: tr('放回收件箱'), color: t.well, fg: t.text, run: () => run(settle(row.item.m.id, row.item.c, 'Open')) }}>
+              <Row m={row.item.m} c={row.item.c} named={named} dim right={{ text: tr('已处理') }} onPress={() => open(row.item.m, row.item.c)} />
+            </Swipe>
+          );
+        case 'quiet':
+          return <QuietSpaces machines={machines} open={view.quiet} onToggle={() => setInboxView({ quiet: !view.quiet })} named={named} />;
+      }
+    },
+    [machines, named, onSettle, runningOpen, t, view.quiet, view.review],
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <View style={{ flex: 1 }} {...hold.touch}>
         <BlurTargetView ref={blurTarget} style={{ flex: 1, backgroundColor: t.bg }}>
           <StickyOffset value={headerH}>
-            <ScrollView
+            <FlatList
+              data={rows}
+              keyExtractor={homeRowKey}
+              renderItem={renderRow}
               contentContainerStyle={{ paddingTop: headerH + 4, paddingBottom: undo ? 72 : 16 }}
               scrollIndicatorInsets={{ top: headerH }}
               onScroll={hold.onScroll}
               scrollEventThrottle={32}
               keyboardShouldPersistTaps="handled"
-              stickyHeaderIndices={sticky}
-              StickyHeaderComponent={StickyBelow as never}
-            >
-              {nodes}
-            </ScrollView>
+              stickyHeaderIndices={Platform.OS === 'web' ? undefined : stickyIndices}
+              StickyHeaderComponent={Platform.OS === 'web' ? undefined : (StickyBelow as never)}
+              CellRendererComponent={Platform.OS === 'web' ? WebStickyCell : undefined}
+              initialNumToRender={16}
+              maxToRenderPerBatch={12}
+              windowSize={7}
+            />
           </StickyOffset>
         </BlurTargetView>
         {/* Over the list, after it: a blur drawn before the list it blurs does not update. */}
