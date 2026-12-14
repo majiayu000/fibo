@@ -185,6 +185,7 @@ pub(in crate::workbench) fn board_history(
             let column = column_of(w, s, now).filter(|c| *c != Column::Stale)?;
             Some(BoardSession {
                 id: s.id.clone(),
+                space: w.session_space(s).map(str::to_owned),
                 cwd: s.cwd.clone(),
                 title: w.session_title(s),
                 agent: s.runtime,

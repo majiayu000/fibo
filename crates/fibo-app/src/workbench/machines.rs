@@ -215,7 +215,7 @@ impl Workbench {
                 (name, view.link.clone(), sessions, shells)
             };
             let (note, bad) = match &link {
-                Link::Online => (t!("{len} 个会话", len = sessions.len()), false),
+                Link::Online => (self.remote_summary(index, cx), false),
                 Link::Connecting => (t!("连接中…").to_owned(), false),
                 Link::Offline(why) => (t!("没连上：{detail}", detail = why), true),
             };

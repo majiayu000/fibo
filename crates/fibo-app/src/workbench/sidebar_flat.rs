@@ -712,7 +712,7 @@ impl Workbench {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(self.column_foot()),
+                    .child(self.column_foot(cx)),
             )
             .child(
                 div()

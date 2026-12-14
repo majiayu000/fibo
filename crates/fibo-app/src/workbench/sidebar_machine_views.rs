@@ -48,7 +48,7 @@ struct Heading {
     key: String,
     mark: Option<gpui::Div>,
     name: String,
-    /// How it stands: its session count, or why it is not connected.
+    /// How much work is unfinished, or why it is not connected.
     note: String,
     need: usize,
     open: bool,
@@ -178,24 +178,15 @@ impl Workbench {
             || (String::new(), Vec::new()),
             |m| {
                 let view = m.view.lock().unwrap();
-                let online = view.link == Link::Online;
+                let needs = view.waiting_by_space();
                 let spaces = view
                     .spaces
                     .iter()
                     .map(|space| {
-                        let need = if online {
-                            view.terminals
-                                .iter()
-                                .filter(|c| {
-                                    super::sidebar_machines::listed_card(c)
-                                        && c.needs_you
-                                        && c.space == space.id
-                                })
-                                .count()
-                        } else {
-                            0
-                        };
-                        (space.clone(), need)
+                        (
+                            space.clone(),
+                            needs.get(space.id.as_str()).copied().unwrap_or(0),
+                        )
                     })
                     .collect();
                 (view.spec.host.clone(), spaces)
@@ -382,14 +373,13 @@ impl Workbench {
             return Vec::new();
         };
         let link = self.machines[index].view.lock().unwrap().link.clone();
-        let mut rows = self.session_rows_of(index, cx);
         let key = Self::machine_section_key(&host);
         let online = link == Link::Online;
         let open = self.sidebar.open(&key, online);
         let name = machine_label(&host).to_owned();
         let note = match &link {
             Link::Online => {
-                let note = t!("{len} 个会话", len = rows.len());
+                let note = self.remote_summary(index, cx);
                 match super::latency::round_trip_words(&host) {
                     Some(rtt) => t!("{note} · {rtt}", note, rtt),
                     None => note,
@@ -419,6 +409,7 @@ impl Workbench {
         if !self.sidebar.showing(&key, online) {
             return out;
         }
+        let mut rows = self.session_rows_of(index, cx);
         let only = self.machine_space_of(index).map(|s| s.id);
         if let Some(space) = &only {
             rows.retain(|r| &r.space == space);
@@ -445,8 +436,8 @@ impl Workbench {
             ("pinned", t!("置顶"), pinned),
             ("need", fibo_core::status::needs_you_word(), order.need),
             ("running", Status::Running.label(), order.running),
-            ("today", t!("已完成"), today),
-            ("older", t!("更早已完成"), older),
+            ("today", t!("最近 24 小时"), today),
+            ("older", t!("历史会话"), older),
         ] {
             // Just opened, nothing said yet: under 置顶, above 要你处理, under no heading.
             if part == "need" {
@@ -748,17 +739,23 @@ impl Workbench {
     /// any of them, the status bar's and the board heading's number (#520), not the rows
     /// the list above happens to show. The brand row above already says 本机, so the foot
     /// leaves it out and 「32 个没收尾」 fits beside 待办 (as the English always did).
-    pub(super) fn column_foot(&self) -> String {
+    pub(super) fn column_foot(&self, cx: &gpui::App) -> String {
         let unfinished = self.facts().unfinished;
         match self
             .machine_scope()
             .filter(|_| self.machine_layout() == Machines::Rail)
         {
-            Some(i) => t!(
-                "{machine} · {len} 个会话",
-                machine = self.column_machine().0,
-                len = self.remote_row_count(i)
-            ),
+            Some(i) => {
+                let (machine, online) = self.column_machine();
+                if !online {
+                    return machine;
+                }
+                t!(
+                    "{machine} · {note}",
+                    machine,
+                    note = self.remote_summary(i, cx)
+                )
+            }
             None if self.host.attached() => t!(
                 "{machine} · {len} 个空间 · {unfinished} 个没收尾",
                 machine = self.host.name(),

@@ -289,6 +289,7 @@ pub enum Link {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardSession {
     pub id: String,
+    pub space: Option<String>,
     /// Cache key on this session's host, never a local filesystem path.
     pub cwd: String,
     pub title: String,
