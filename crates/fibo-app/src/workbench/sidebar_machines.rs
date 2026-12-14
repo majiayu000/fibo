@@ -158,22 +158,23 @@ impl Workbench {
             _ => Vec::new(),
         }
     }
-    /// How many sessions machine `index` lists, counted under lock without cloning its cards.
-    pub(super) fn remote_row_count(&self, index: usize) -> usize {
-        self.machines.get(index).map_or(0, |remote| {
-            let view = remote.view.lock().unwrap();
-            view.terminals.iter().filter(|c| listed_card(c)).count()
-        })
+    /// Ask the remote workbench for the same count its own status bar shows.
+    /// The sidebar can be filtered and includes only a limited slice of history.
+    pub(super) fn remote_summary(&self, index: usize, cx: &gpui::App) -> String {
+        let Some(owner) = self.machine_view(index) else {
+            return t!("连接中…").to_owned();
+        };
+        t!(
+            "{unfinished} 个没收尾",
+            unfinished = owner.read(cx).facts().unfinished
+        )
     }
     /// Lightweight summary `(host, online, needs_you)` for chips and rail buttons in one lock.
     pub(super) fn remote_chip_info(&self, index: usize) -> Option<(String, bool, usize)> {
         let view = self.machines.get(index)?.view.lock().unwrap();
         let online = view.link == Link::Online;
         let need = if online && !view.spec.quiet {
-            view.terminals
-                .iter()
-                .filter(|c| listed_card(c) && c.needs_you)
-                .count()
+            view.waiting().count()
         } else {
             0
         };
@@ -186,11 +187,9 @@ impl Workbench {
     }
     /// What a quiet machine's line counts: the last it listed, connected or not.
     pub(super) fn quiet_waiting(&self, index: usize) -> usize {
-        self.machines.get(index).map_or(0, |m| {
-            let view = m.view.lock().unwrap();
-            let waits = |c: &&Card| c.needs_you && listed_card(c);
-            view.terminals.iter().filter(waits).count()
-        })
+        self.machines
+            .get(index)
+            .map_or(0, |m| m.view.lock().unwrap().waiting().count())
     }
 
     /// This machine's terminals asking to trust their folder or to update first that 要你处理
