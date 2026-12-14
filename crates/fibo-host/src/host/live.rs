@@ -730,7 +730,7 @@ pub(super) fn attach(
         let settled = (|| -> io::Result<()> {
             if typed_ok {
                 // The user is answering here; the prompt is no longer waiting on them.
-                lock(&host)?.answer_screen_wait(&terminal_id)?;
+                overlay::answer_screen_wait(&host, &terminal_id)?;
             }
             if submitted_ok {
                 record_submission(&host, &terminal_id)?;

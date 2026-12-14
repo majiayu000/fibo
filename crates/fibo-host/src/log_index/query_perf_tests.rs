@@ -246,7 +246,7 @@ fn a_hook_identity_uses_the_index_and_keeps_unflushed_paths() {
     );
     assert!(found.contains(&path.to_string_lossy().into_owned()));
     // Held identity wins over the stale persisted identity until flush.
-    let mut held = index.gate.lock().unwrap();
+    let mut held = index.gate.write().unwrap();
     held.entries
         .get_mut(path.to_str().unwrap())
         .unwrap()

@@ -245,20 +245,29 @@ impl Store {
                 acceptance: vec![],
             });
         }
-        let mut statement=self.0.prepare("SELECT task_id,id,description,evidence FROM task_criteria ORDER BY task_id,position").map_err(db_error)?;
+        let task_positions: std::collections::HashMap<String, usize> = w
+            .tasks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.id.clone(), i))
+            .collect();
+        let mut statement = self
+            .0
+            .prepare(
+                "SELECT task_id,id,description,evidence FROM task_criteria ORDER BY task_id,position",
+            )
+            .map_err(db_error)?;
         let mut rows = statement.query([]).map_err(db_error)?;
         while let Some(r) = rows.next().map_err(db_error)? {
             let task: String = r.get(0).map_err(db_error)?;
-            w.tasks
-                .iter_mut()
-                .find(|t| t.id == task)
-                .ok_or_else(|| io::Error::other("criterion has no task"))?
-                .acceptance
-                .push(AcceptanceCriterion {
-                    id: r.get(1).map_err(db_error)?,
-                    description: r.get(2).map_err(db_error)?,
-                    evidence: criterion_evidence(r.get(3).map_err(db_error)?)?,
-                });
+            let position = *task_positions
+                .get(&task)
+                .ok_or_else(|| io::Error::other("criterion has no task"))?;
+            w.tasks[position].acceptance.push(AcceptanceCriterion {
+                id: r.get(1).map_err(db_error)?,
+                description: r.get(2).map_err(db_error)?,
+                evidence: criterion_evidence(r.get(3).map_err(db_error)?)?,
+            });
         }
         let mut statement = self
             .0
@@ -278,8 +287,12 @@ impl Store {
         for row in rows {
             w.tabs.push(row.map_err(db_error)?);
         }
+        let mut layouts = load_all_layouts(&self.0)?;
         for tab in &mut w.tabs {
-            tab.layout = load_layout(&self.0, &tab.id, "")?;
+            tab.layout = match layouts.get_mut(&tab.id) {
+                Some(nodes) => build_layout(nodes, "")?,
+                None => None,
+            };
         }
         self.load_working_rows(&mut w, kept, cutoff)?;
         if can_read("agent_starts")? {
@@ -394,10 +407,23 @@ impl Store {
             }
         }
         if before.seen_turns != w.seen_turns {
-            tx.execute("DELETE FROM seen_turns", []).map_err(db_error)?;
+            let mut remove = tx
+                .prepare_cached("DELETE FROM seen_turns WHERE session_id=?1")
+                .map_err(db_error)?;
+            for id in before
+                .seen_turns
+                .keys()
+                .filter(|id| !w.seen_turns.contains_key(*id))
+            {
+                remove.execute([id]).map_err(db_error)?;
+            }
+            let mut upsert = tx
+                .prepare_cached("INSERT OR REPLACE INTO seen_turns VALUES(?1,?2)")
+                .map_err(db_error)?;
             for (id, turn) in &w.seen_turns {
-                tx.execute("INSERT INTO seen_turns VALUES(?1,?2)", [id, turn])
-                    .map_err(db_error)?;
+                if before.seen_turns.get(id) != Some(turn) {
+                    upsert.execute([id, turn]).map_err(db_error)?;
+                }
             }
         }
         for t in removed(&before.tabs, &w.tabs, |t| &t.id) {
@@ -408,35 +434,51 @@ impl Store {
             tx.execute("DELETE FROM tabs WHERE id=?1", [&t.id])
                 .map_err(db_error)?;
         }
-        for t in changed(&before.tabs, &w.tabs, |t| &t.id) {
-            tx.execute("INSERT INTO tabs VALUES(?1,?2,?3,?4,0) ON CONFLICT(id) DO UPDATE SET space_id=excluded.space_id,default_task_id=excluded.default_task_id,title=excluded.title",params![t.id,t.space,t.default_task,t.title]).map_err(db_error)?;
+        let changed_tabs = changed_pairs(&before.tabs, &w.tabs, |t| &t.id);
+        if !changed_tabs.is_empty() {
+            let mut upsert = tx
+                .prepare_cached("INSERT INTO tabs VALUES(?1,?2,?3,?4,0) ON CONFLICT(id) DO UPDATE SET space_id=excluded.space_id,default_task_id=excluded.default_task_id,title=excluded.title")
+                .map_err(db_error)?;
+            for (_, t) in &changed_tabs {
+                upsert
+                    .execute(params![t.id, t.space, t.default_task, t.title])
+                    .map_err(db_error)?;
+            }
         }
         for t in changed(&before.terminals, &w.terminals, |t| &t.id) {
             tx.execute("INSERT INTO terminals VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(id) DO UPDATE SET space_id=excluded.space_id,argv=excluded.argv,cwd=excluded.cwd,pid=excluded.pid,process_state=excluded.process_state,exit_code=excluded.exit_code,error=excluded.error",params![t.id,t.space,serde_json::to_string(&t.argv).map_err(db_error)?,t.cwd,t.pid,enum_name(&t.state)?,t.exit_code,t.error]).map_err(db_error)?;
         }
         // After its terminal's row, which it refers to.
         starts::save(tx, before, w)?;
-        let order = |w: &Workspace| w.tabs.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
-        if order(before) != order(w) {
+        let order_changed = before.tabs.len() != w.tabs.len()
+            || before.tabs.iter().zip(&w.tabs).any(|(a, b)| a.id != b.id);
+        if order_changed {
+            let mut set_order = tx
+                .prepare_cached("INSERT INTO tab_order VALUES(?1,?2) ON CONFLICT(tab_id) DO UPDATE SET position=excluded.position")
+                .map_err(db_error)?;
             for (position, tab) in w.tabs.iter().enumerate() {
-                tx.execute(
-                    "INSERT INTO tab_order VALUES(?1,?2) ON CONFLICT(tab_id) DO UPDATE SET position=excluded.position",
-                    params![tab.id, position as i64],
-                )
-                .map_err(db_error)?;
+                set_order
+                    .execute(params![tab.id, position as i64])
+                    .map_err(db_error)?;
             }
         }
-        let tabs = changed(&before.tabs, &w.tabs, |t| &t.id);
-        for tab in &tabs {
-            tx.execute("DELETE FROM tab_layout_nodes WHERE tab_id=?1", [&tab.id])
+        let layout_changed: Vec<&Tab> = changed_tabs
+            .into_iter()
+            .filter(|(previous, tab)| previous.is_none_or(|p| p.layout != tab.layout))
+            .map(|(_, tab)| tab)
+            .collect();
+        if !layout_changed.is_empty() {
+            let mut del_layout = tx
+                .prepare_cached("DELETE FROM tab_layout_nodes WHERE tab_id=?1")
                 .map_err(db_error)?;
-        }
-        for tab in tabs {
-            if let Some(tree) = &tab.layout {
-                save_layout(tx, &tab.id, "", tree)?;
+            for tab in &layout_changed {
+                del_layout.execute([&tab.id]).map_err(db_error)?;
             }
-        }
-        if before.tabs != w.tabs {
+            for tab in layout_changed {
+                if let Some(tree) = &tab.layout {
+                    save_layout(tx, &tab.id, "", tree)?;
+                }
+            }
             requests::cancel_reopened(tx, w)?;
         }
         let sessions = changed(&before.agent_sessions, &w.agent_sessions, |s| &s.id);
@@ -565,6 +607,31 @@ impl Store {
     }
 }
 
+fn changed_pairs<'a, T: PartialEq>(
+    before: &'a [T],
+    after: &'a [T],
+    id: impl Fn(&T) -> &str,
+) -> Vec<(Option<&'a T>, &'a T)> {
+    // Rows keep their places from one commit to the next, so each is compared with the
+    // row at its place; the lookup by id is built only once one has moved (#537: a
+    // map over 7000 sessions for every log line was a third of a refresh).
+    let mut old: Option<std::collections::HashMap<_, _>> = None;
+    (after.iter().enumerate())
+        .filter_map(|(at, item)| {
+            let previous = match before.get(at).filter(|p| id(p) == id(item)) {
+                Some(previous) => Some(previous),
+                None => old
+                    .get_or_insert_with(|| before.iter().map(|b| (id(b), b)).collect())
+                    .get(id(item))
+                    .copied(),
+            };
+            previous
+                .is_none_or(|previous| previous != item)
+                .then_some((previous, item))
+        })
+        .collect()
+}
+
 fn changed<'a, T: PartialEq>(before: &[T], after: &'a [T], id: impl Fn(&T) -> &str) -> Vec<&'a T> {
     // Rows keep their places from one commit to the next, so each is compared with the
     // row at its place; the lookup by id is built only once one has moved (#537: a
@@ -593,28 +660,44 @@ fn removed<'a, T>(before: &'a [T], after: &[T], id: impl Fn(&T) -> &str) -> Vec<
         .collect()
 }
 
-fn load_layout(db: &Connection, tab: &str, path: &str) -> io::Result<Option<Layout>> {
-    use rusqlite::OptionalExtension;
-    let row: Option<(Option<String>, Option<String>, Option<u16>)> = db
-        .query_row(
-            "SELECT terminal_id,axis,ratio FROM tab_layout_nodes WHERE tab_id=?1 AND path=?2",
-            params![tab, path],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
+type LayoutRow = (Option<String>, Option<String>, Option<u16>);
+type TabLayoutNodes = std::collections::HashMap<String, LayoutRow>;
+
+fn load_all_layouts(
+    db: &Connection,
+) -> io::Result<std::collections::HashMap<String, TabLayoutNodes>> {
+    let mut statement = db
+        .prepare("SELECT tab_id,path,terminal_id,axis,ratio FROM tab_layout_nodes")
         .map_err(db_error)?;
-    match row {
+    let mut rows = statement.query([]).map_err(db_error)?;
+    let mut by_tab: std::collections::HashMap<String, TabLayoutNodes> =
+        std::collections::HashMap::new();
+    while let Some(r) = rows.next().map_err(db_error)? {
+        let tab_id: String = r.get(0).map_err(db_error)?;
+        let path: String = r.get(1).map_err(db_error)?;
+        let row = (
+            r.get(2).map_err(db_error)?,
+            r.get(3).map_err(db_error)?,
+            r.get(4).map_err(db_error)?,
+        );
+        by_tab.entry(tab_id).or_default().insert(path, row);
+    }
+    Ok(by_tab)
+}
+
+fn build_layout(nodes: &mut TabLayoutNodes, path: &str) -> io::Result<Option<Layout>> {
+    match nodes.remove(path) {
         None => Ok(None),
         Some((Some(id), None, None)) => Ok(Some(Layout::Leaf(id))),
         Some((None, Some(axis), Some(ratio))) => Ok(Some(Layout::Split {
             axis: enum_value(axis)?,
             ratio,
             first: Box::new(
-                load_layout(db, tab, &format!("{path}0"))?
+                build_layout(nodes, &format!("{path}0"))?
                     .ok_or_else(|| io::Error::other("missing first split child"))?,
             ),
             second: Box::new(
-                load_layout(db, tab, &format!("{path}1"))?
+                build_layout(nodes, &format!("{path}1"))?
                     .ok_or_else(|| io::Error::other("missing second split child"))?,
             ),
         })),
@@ -624,11 +707,10 @@ fn load_layout(db: &Connection, tab: &str, path: &str) -> io::Result<Option<Layo
 fn save_layout(db: &Connection, tab: &str, path: &str, tree: &Layout) -> io::Result<()> {
     match tree {
         Layout::Leaf(id) => {
-            db.execute(
-                "INSERT INTO tab_layout_nodes VALUES(?1,?2,?3,NULL,NULL)",
-                params![tab, path, id],
-            )
-            .map_err(db_error)?;
+            db.prepare_cached("INSERT INTO tab_layout_nodes VALUES(?1,?2,?3,NULL,NULL)")
+                .map_err(db_error)?
+                .execute(params![tab, path, id])
+                .map_err(db_error)?;
         }
         Layout::Split {
             axis,
@@ -636,17 +718,19 @@ fn save_layout(db: &Connection, tab: &str, path: &str, tree: &Layout) -> io::Res
             first,
             second,
         } => {
-            db.execute(
-                "INSERT INTO tab_layout_nodes VALUES(?1,?2,NULL,?3,?4)",
-                params![tab, path, enum_name(axis)?, ratio],
-            )
-            .map_err(db_error)?;
+            db.prepare_cached("INSERT INTO tab_layout_nodes VALUES(?1,?2,NULL,?3,?4)")
+                .map_err(db_error)?
+                .execute(params![tab, path, enum_name(axis)?, ratio])
+                .map_err(db_error)?;
             save_layout(db, tab, &format!("{path}0"), first)?;
             save_layout(db, tab, &format!("{path}1"), second)?;
         }
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod incremental_tests;
 
 #[cfg(test)]
 mod tests;

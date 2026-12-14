@@ -163,6 +163,43 @@ mod tests {
             id: "delivered".into(),
         };
         host.store.started(&receipt).unwrap();
+        let logs = root.join("logs");
+        fs::create_dir_all(&logs).unwrap();
+        let logs = logs.canonicalize().unwrap();
+        let log = logs.join("approval-cli.jsonl");
+        let prompt = serde_json::json!({
+            "type": "user",
+            "sessionId": "approval-cli",
+            "cwd": "/tmp",
+            "timestamp": fibo_core::content::now(),
+            "entrypoint": "cli",
+            "userType": "external",
+            "message": { "content": "proceed" }
+        });
+        fs::write(&log, format!("{prompt}\n")).unwrap();
+        let mut idx = crate::log_index::Index::open(&root, vec![(Agent::Claude, logs)]).unwrap();
+        idx.initialize().unwrap();
+        let observed = idx.update(Agent::Claude, &log, true).unwrap().unwrap();
+        idx.hook(
+            Agent::Claude,
+            &observed.cli_id,
+            &observed.path,
+            "PermissionRequest",
+            &HookFacts::default(),
+        )
+        .unwrap();
+        let card = idx
+            .card_for(Agent::Claude, &observed.cli_id, &observed.path)
+            .unwrap()
+            .unwrap();
+        assert!(card.waits_for_answer());
+        let mut session = crate::host::tests::session("s", 1, Some("t"), true);
+        session.runtime = Agent::Claude;
+        session.cli_session_id = observed.cli_id;
+        session.transcript = observed.path;
+        host.index = idx;
+        host.workspace.agent_sessions = vec![session.into()];
+        host.workspace.content.insert("s".into(), Arc::new(card));
         let screen = crate::screen_rules::explain(
             crate::screen_rules::default_rules(),
             "Do you want to proceed?\n> 1. Yes\n  2. No",

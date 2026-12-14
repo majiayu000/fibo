@@ -61,10 +61,7 @@ impl Index {
         Ok(true)
     }
     fn waits_on_child(&self, path: &str) -> io::Result<bool> {
-        let held = self
-            .gate
-            .lock()
-            .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
+        let held = self.read_held()?;
         Ok(match held.entries.get(path) {
             Some(e) => e.parser.waits_on_child(),
             None => crate::content::load(&self.db, path)?.waits_on_child(),
@@ -82,10 +79,7 @@ impl Index {
             fibo_core::content::Source,
         ) -> io::Result<()>,
     ) -> io::Result<()> {
-        let mut held = self
-            .gate
-            .lock()
-            .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
+        let mut held = self.write_held()?;
         let source = fibo_core::content::Source {
             path: path.into(),
             offset: std::time::SystemTime::now()
@@ -116,6 +110,7 @@ impl Index {
             if written.is_err() {
                 held.entries.remove(path);
             }
+            held.writes.record(path);
             return written;
         }
         if indexed_inode(&self.db, runtime, cli_id, path)?.is_none() {
@@ -127,31 +122,62 @@ impl Index {
             Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate).map_err(err)?;
         crate::content::save(&tx, path, &parser)?;
         tx.commit().map_err(err)?;
+        held.writes.record(path);
         drop(held);
         Ok(())
     }
     /// Read [offset, captured size) only; a bounded partial line survives restart.
     /// First import reads a 16 KiB identity header and at most 128 KiB of recent content.
+    /// Phase 1 runs completely outside `gate` and any SQLite write lock so concurrent
+    /// readers and writers on other logs are never blocked by disk I/O or lookbacks.
     pub fn update(
         &mut self,
         runtime: Agent,
         path: &Path,
         historical: bool,
     ) -> io::Result<Option<Transcript>> {
+        if !crate::agents::adapter(runtime).is_transcript(path) {
+            return Ok(None);
+        }
+        let key = path.to_string_lossy().into_owned();
+        // Phase 1 (off-lock): clone any held entry under a brief read lock, then perform
+        // all disk reads, hashing, lookback and parsing without holding `gate`.
+        let (since, entry) = self.read_held()?.snapshot(&key);
+        let mut prepared = self.prepare_update_from(entry, runtime, path, historical, false)?;
+        // Unchanged, non-deferred files need neither a SQLite write nor a write lock.
+        if !self.read_held()?.writes.changed_since(&key, since) {
+            match prepared {
+                PreparedUpdate::Noop(found) => return Ok(found),
+                PreparedUpdate::TouchOnly {
+                    touched: false,
+                    ahead: None,
+                    defer: false,
+                    cursor,
+                    key,
+                    runtime,
+                    ..
+                } => {
+                    return Ok(cursor.identity.map(|(id, cwd)| Transcript {
+                        runtime,
+                        cli_id: id,
+                        cwd,
+                        path: key,
+                        updated: cursor.updated,
+                    }));
+                }
+                _ => (),
+            }
+        }
+        // Phase 2 (short write lock): verify no concurrent write touched `key`, else
+        // re-prepare against the current state before committing.
         let gate = self.gate.clone();
         let mut held = gate
-            .lock()
+            .write()
             .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
-        // Walks and repairs write through: perform disk reads outside any write lock, then
-        // commit in a short BEGIN IMMEDIATE transaction only when writes are needed.
-        let prepared = match self.prepare_update(&mut held, runtime, path, historical, false) {
-            Ok(p) => p,
-            Err(e) => {
-                held.entries.clear();
-                held.pending_event = None;
-                return Err(e);
-            }
-        };
+        if held.writes.changed_since(&key, since) {
+            let fresh = held.entries.get(&key).cloned();
+            prepared = self.prepare_update_from(fresh, runtime, path, historical, false)?;
+        }
         if prepared.needs_write() {
             self.db.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
             let result = self.apply_prepared(&mut held, prepared);
@@ -159,8 +185,7 @@ impl Index {
         } else {
             let result = self.apply_prepared(&mut held, prepared);
             if result.is_err() {
-                held.entries.clear();
-                held.pending_event = None;
+                held.reset();
             }
             result
         }
@@ -169,7 +194,7 @@ impl Index {
     pub fn flush(&mut self) -> io::Result<()> {
         let gate = self.gate.clone();
         let mut held = gate
-            .lock()
+            .write()
             .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
         self.db.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
         let result = self.flush_unlocked(&mut held);
@@ -178,16 +203,21 @@ impl Index {
     /// How long until an unflushed entry is due; `None` when nothing waits, so an idle
     /// subscriber keeps blocking on events alone.
     pub fn flush_due(&self) -> Option<Duration> {
-        let oldest = self.gate.lock().ok()?.oldest_dirty()?;
+        let oldest = self.gate.read().ok()?.oldest_dirty()?;
         Some(FLUSH_AFTER.saturating_sub(oldest.elapsed()))
     }
     fn flush_unlocked(&mut self, held: &mut Held) -> io::Result<()> {
+        let mut flushed = Vec::new();
         for (key, e) in held.entries.iter_mut() {
             if e.dirty.take().is_some() {
                 write_cursor(&self.db, key, e.runtime, &e.cursor)?;
                 crate::content::save_state(&self.db, key, &e.parser)?;
                 self.counts.writes += 1;
+                flushed.push(key.clone());
             }
+        }
+        for key in flushed {
+            held.writes.record(&key);
         }
         if let Some(event) = held.pending_event.take() {
             self.checkpoint(event)?;
@@ -201,40 +231,57 @@ impl Index {
         let result = result.and_then(|v| self.db.execute_batch("COMMIT").map_err(err).map(|()| v));
         if result.is_err() {
             let _ = self.db.execute_batch("ROLLBACK");
-            held.entries.clear();
-            held.pending_event = None;
+            held.reset();
         }
         result
     }
     /// Coalesced native notifications share one durable commit, with no timer or durability loss.
-    /// Phase 1 reads and parses all changed logs outside any SQLite write lock; Phase 2 applies
-    /// the prepared writes in one tight `BEGIN IMMEDIATE ... COMMIT`.
+    /// Phase 1 reads and parses all changed logs outside both `Index::gate` and any SQLite
+    /// write lock; Phase 2 briefly holds `gate.write()` and applies the prepared writes in one
+    /// tight `BEGIN IMMEDIATE ... COMMIT`, re-preparing any single path that raced with a
+    /// concurrent writer.
     pub fn update_many(
         &mut self,
         paths: impl IntoIterator<Item = PathBuf>,
         event: u64,
     ) -> io::Result<Vec<Transcript>> {
+        let prepared = self.prepare_batch_unlocked(paths)?;
         let gate = self.gate.clone();
         let mut held = gate
-            .lock()
+            .write()
             .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
         let previous_removals = held.removed.len();
-        let prepared = match self.prepare_batch(&mut held, paths) {
-            Ok(items) => items,
-            Err(e) => {
-                held.entries.clear();
-                held.pending_event = None;
-                held.removed.truncate(previous_removals);
-                return Err(e);
-            }
-        };
         self.db.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
         let result = (|| {
             let mut found = vec![];
             for item in prepared {
                 let transcript = match item {
-                    PreparedItem::Subagents(sub) => self.apply_subagents(&mut held, sub)?,
-                    PreparedItem::Update(upd) => self.apply_prepared(&mut held, *upd)?,
+                    PreparedItem::Subagents { meta, since, sub } => {
+                        let sub = if held.writes.changed_since(&sub.key, since) {
+                            self.prepare_subagents(&meta)?
+                        } else {
+                            Some(sub)
+                        };
+                        match sub {
+                            Some(sub) => self.apply_subagents(&mut held, sub)?,
+                            None => None,
+                        }
+                    }
+                    PreparedItem::Update {
+                        path,
+                        runtime,
+                        since,
+                        upd,
+                    } => {
+                        let key = path.to_string_lossy();
+                        let upd = if held.writes.changed_since(key.as_ref(), since) {
+                            let fresh = held.entries.get(key.as_ref()).cloned();
+                            self.prepare_update_from(fresh, runtime, &path, true, true)?
+                        } else {
+                            *upd
+                        };
+                        self.apply_prepared(&mut held, upd)?
+                    }
                 };
                 if let Some(t) = transcript {
                     if !found.iter().any(|f: &Transcript| f.path == t.path) {
@@ -264,13 +311,13 @@ impl Index {
         result
     }
     /// Phase 1 of updating a transcript: reads existing state read-only and performs all
-    /// filesystem I/O and parsing without holding a SQLite write lock.
+    /// filesystem I/O and parsing without holding `gate` or a SQLite write lock.
     /// `defer`: a log that keeps moving stays ahead of the database in `held` for up to
     /// `FLUSH_AFTER`; its first read, a replacement and a newly known identity are
     /// written at once, since walks and `cached` read them from the database.
-    fn prepare_update(
+    fn prepare_update_from(
         &mut self,
-        held: &mut Held,
+        entry: Option<Entry>,
         runtime: Agent,
         path: &Path,
         historical: bool,
@@ -289,7 +336,6 @@ impl Index {
             return Ok(PreparedUpdate::Noop(None));
         };
         // The entry, when this log is held, is newer than the database.
-        let entry = held.entries.remove(&key);
         let ahead = entry.as_ref().and_then(|e| e.dirty);
         let (mut cursor, stored, mut subagents) = match entry {
             Some(e) => (Some(e.cursor), Some(e.parser), e.subagents),
@@ -356,6 +402,10 @@ impl Index {
         let fresh = cursor.is_none();
         let mut c = cursor.unwrap_or_default();
         c.elide = Elide::over(&c.pending);
+        #[cfg(test)]
+        if let Some(hook) = &self.on_phase1_read {
+            hook(path);
+        }
         self.counts.opens += 1;
         let mut file = match File::open(path) {
             Ok(f) => f,
@@ -604,6 +654,7 @@ impl ParentRefresh {
         {
             e.parser = parser;
             e.dirty = None;
+            held.writes.record(&self.transcript.path);
         }
         self.transcript
     }
@@ -643,6 +694,7 @@ pub(super) fn refresh_parent(
         offset: now,
         ..Default::default()
     };
+    let mut record_write = false;
     let parser = if let Some(e) = held.entries.get_mut(&t.path) {
         let kids = crate::content::children(db, runtime, parent, now, e.parser.card.turn_started)?;
         if persist {
@@ -654,6 +706,7 @@ pub(super) fn refresh_parent(
         } else {
             e.parser.children(&kids, now, source);
             e.dirty.get_or_insert_with(std::time::Instant::now);
+            record_write = true;
             None
         }
     } else {
@@ -661,8 +714,12 @@ pub(super) fn refresh_parent(
         let kids = crate::content::children(db, runtime, parent, now, owner.card.turn_started)?;
         owner.children(&kids, now, source);
         crate::content::save(db, &t.path, &owner)?;
+        record_write = true;
         None
     };
+    if record_write {
+        held.writes.record(&t.path);
+    }
     Ok(Some(ParentRefresh {
         transcript: t,
         parser,

@@ -6,6 +6,7 @@ use fibo_core::model::SharedRow;
 use fibo_platform::file_watch::flag;
 use std::collections::HashSet;
 
+mod apply;
 mod bounded;
 mod live_events;
 mod rollout_recovery;
@@ -72,30 +73,7 @@ impl Association {
         shared: &Shared,
         index: &crate::log_index::Index,
     ) -> io::Result<()> {
-        index.publish_removals(|paths| {
-            let paths: HashSet<&str> = paths.iter().map(String::as_str).collect();
-            let mut host = lock(shared)?;
-            let mut next = None;
-            for (position, session) in host.workspace.agent_sessions.iter().enumerate() {
-                if !paths.contains(session.transcript.as_str()) {
-                    continue;
-                }
-                // The same path may already have been recreated for a different session.
-                // Release the stale pointer so the previous session cannot read its records.
-                if !index
-                    .paths_for(session.runtime, &session.cli_session_id)?
-                    .contains(&session.transcript)
-                {
-                    let workspace = next.get_or_insert_with(|| host.workspace.clone());
-                    workspace.agent_sessions[position].transcript.clear();
-                    workspace.content.remove(&session.id);
-                }
-            }
-            if let Some(next) = next {
-                host.commit(next)?;
-            }
-            Ok(())
-        })
+        apply::apply_removals(shared, index)
     }
 
     pub(super) fn apply(
@@ -107,7 +85,7 @@ impl Association {
         if transcripts.is_empty() {
             return Ok(());
         }
-        let (running, unbound) = {
+        let (running, unbound, planned_rev, planned) = {
             let host = lock(shared)?;
             let workspace = &host.workspace;
             let running: Vec<_> = workspace
@@ -140,7 +118,8 @@ impl Association {
                     }),
                 }));
             }
-            (running, unbound)
+            let planned = apply::CardCache::plan(workspace, index, transcripts);
+            (running, unbound, workspace.revision, planned)
         };
         // A new identity/file (or a changed managed tree) gets one probe. An
         // unresolved manual Claude appending the same file is not a polling clock.
@@ -148,13 +127,26 @@ impl Association {
             running != self.inventory
                 || !self.attempted.contains(&(t.path.clone(), t.cli_id.clone()))
         });
+        // Fetch cards off the global Host lock so slow index reads never stall clients.
+        let mut cache = apply::CardCache::fetch(index, transcripts, planned)?;
+        let mut last_rev = planned_rev;
         // Known files only advance metadata. Never enumerate processes or query the whole index here.
-        {
+        for attempt in 0..3 {
             let mut host = lock(shared)?;
-            let mut next = host.workspace.clone();
             let large_batch = transcripts.len() >= INDEX_MIN_ROWS;
-            let mut positions = (large_batch && next.agent_sessions.len() >= INDEX_MIN_ROWS)
-                .then(|| session_positions(transcripts, &next.agent_sessions));
+            let mut positions = (large_batch
+                && host.workspace.agent_sessions.len() >= INDEX_MIN_ROWS)
+                .then(|| session_positions(transcripts, &host.workspace.agent_sessions));
+            if host.workspace.revision != last_rev && attempt < 2 {
+                let stale = cache.stale(&host.workspace, positions.as_ref(), index, transcripts);
+                last_rev = host.workspace.revision;
+                if !stale.is_empty() {
+                    drop(host);
+                    cache.refresh(index, transcripts, stale)?;
+                    continue;
+                }
+            }
+            let mut next = host.workspace.clone();
             for t in transcripts {
                 if session_position(positions.as_ref(), &next.agent_sessions, t).is_none()
                     && index.recent(t.updated)
@@ -176,20 +168,41 @@ impl Association {
             crate::recognition::reconcile(&mut next, transcripts, &[], &HashMap::new())?;
             // Reconciliation keeps the rows in order and their identities intact.
             // Following a continued conversation can append an older identity.
-            if let Some(positions) = positions
-                .as_mut()
-                .filter(|_| next.agent_sessions.len() != before_reconcile)
-            {
-                *positions = session_positions(transcripts, &next.agent_sessions);
+            if next.agent_sessions.len() != before_reconcile {
+                if let Some(positions) = positions.as_mut() {
+                    *positions = session_positions(transcripts, &next.agent_sessions);
+                }
+                if attempt < 2 {
+                    let missing: Vec<_> = transcripts
+                        .iter()
+                        .enumerate()
+                        .filter(|(idx, t)| {
+                            !cache.cards.contains_key(idx)
+                                && session_position(positions.as_ref(), &next.agent_sessions, t)
+                                    .is_some()
+                        })
+                        .map(|(idx, _)| (idx, None))
+                        .collect();
+                    if !missing.is_empty() {
+                        last_rev = host.workspace.revision;
+                        drop(host);
+                        cache.refresh(index, transcripts, missing)?;
+                        continue;
+                    }
+                }
             }
             // Only cards read here change content: compare those, not the whole table.
             let mut touched = vec![];
-            for t in transcripts {
+            for (idx, t) in transcripts.iter().enumerate() {
                 let Some(position) = session_position(positions.as_ref(), &next.agent_sessions, t)
                 else {
                     continue;
                 };
-                if let Some(card) = index.card_for(t.runtime, &t.cli_id, &t.path)? {
+                let card = match cache.cards.get(&idx) {
+                    Some(card) => card.clone(),
+                    None => index.card_for(t.runtime, &t.cli_id, &t.path)?,
+                };
+                if let Some(card) = card {
                     host.store.reopen_for_turn(&mut next, position, &card)?;
                     let s = &mut next.agent_sessions[position];
                     s.updated = s.updated.max(card.updated);
@@ -204,6 +217,7 @@ impl Association {
             {
                 host.commit(next)?;
             }
+            break;
         }
         if needs_probe {
             self.inventory = running;
