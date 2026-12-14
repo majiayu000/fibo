@@ -469,3 +469,88 @@ fn a_fork_takes_its_pane_though_its_source_shows_there_too() {
     ];
     assert!(bound(&threads).is_empty());
 }
+
+#[test]
+fn submit_window_parser_keeps_production_default_and_accepts_ms_override() {
+    use std::time::Duration;
+    let default = Duration::from_secs(SUBMIT_WINDOW);
+    assert_eq!(parse_submit_window_ms(None), default);
+    assert_eq!(parse_submit_window_ms(Some("")), default);
+    assert_eq!(parse_submit_window_ms(Some("not-a-number")), default);
+    assert_eq!(parse_submit_window_ms(Some("-1")), default);
+    assert_eq!(parse_submit_window_ms(Some("0")), Duration::from_millis(0));
+    assert_eq!(
+        parse_submit_window_ms(Some(" 1000 ")),
+        Duration::from_millis(1000)
+    );
+    assert_eq!(
+        parse_submit_window_ms(Some("3500")),
+        Duration::from_millis(3500)
+    );
+}
+
+#[test]
+fn entered_honors_test_submit_window_env_in_subprocess() {
+    const NAME: &str = "recognition::tests::entered_honors_test_submit_window_env_in_subprocess";
+    if let Ok(mode) = std::env::var("FIBO_SUBMIT_WINDOW_TEST_CHILD") {
+        let transcript = Transcript {
+            runtime: Agent::Codex,
+            cli_id: "t0".into(),
+            path: "/logs/t0.jsonl".into(),
+            cwd: "/same".into(),
+            updated: 1000,
+        };
+        let thread = ScreenThread {
+            transcript: &transcript,
+            key: None,
+            at: Some(1000),
+            began: None,
+            cwd: "/same".into(),
+            first: None,
+            forked_from: None,
+        };
+        match mode.as_str() {
+            "default" => {
+                assert_eq!(
+                    submit_window(),
+                    std::time::Duration::from_secs(SUBMIT_WINDOW)
+                );
+                assert!(entered(&thread, &[1003]));
+                assert!(!entered(&thread, &[1004]));
+            }
+            "zero" => {
+                assert_eq!(submit_window(), std::time::Duration::from_millis(0));
+                assert!(entered(&thread, &[1000]));
+                assert!(!entered(&thread, &[1001]));
+            }
+            "one-sec" => {
+                assert_eq!(submit_window(), std::time::Duration::from_millis(1000));
+                assert!(entered(&thread, &[1001]));
+                assert!(!entered(&thread, &[1002]));
+            }
+            other => panic!("unexpected mode: {other}"),
+        }
+        return;
+    }
+
+    for (mode, env_val) in [
+        ("default", None),
+        ("zero", Some("0")),
+        ("one-sec", Some("1000")),
+    ] {
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", NAME, "--nocapture", "--test-threads=1"])
+            .env("FIBO_SUBMIT_WINDOW_TEST_CHILD", mode)
+            .env_remove("FIBO_TEST_SUBMIT_WINDOW_MS");
+        if let Some(val) = env_val {
+            cmd.env("FIBO_TEST_SUBMIT_WINDOW_MS", val);
+        }
+        let out = cmd.output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "mode={mode}\n{stdout}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

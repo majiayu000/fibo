@@ -354,7 +354,7 @@ fn a_spinning_title_shows_a_turn_the_log_has_not_and_stops_with_it() {
 
 #[test]
 fn daemon_codex_short_prompts_bind_to_the_pane_where_enter_was_pressed() {
-    let h = Host::start();
+    let h = Host::start_with_submit_window_ms(1000);
     h.setup();
     let [a, b] = ids();
     let gates = [h.root.join("gate-0"), h.root.join("gate-1")];
@@ -392,7 +392,7 @@ fn daemon_codex_short_prompts_bind_to_the_pane_where_enter_was_pressed() {
         fs::write(gate, "").unwrap();
         if i == 0 {
             // The two Enters must be far enough apart that each prompt meets only its own.
-            std::thread::sleep(Duration::from_secs(4));
+            h.wait_past_submit_window();
         }
     }
     wait_for(

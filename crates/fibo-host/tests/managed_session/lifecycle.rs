@@ -393,6 +393,7 @@ fn socket_publication_waits_for_initialization_then_first_rpc_succeeds() {
     let h = Host {
         child,
         root,
+        submit_window_ms: None,
         _lease: lease,
     };
     let deadline = Instant::now() + Duration::from_secs(30);
