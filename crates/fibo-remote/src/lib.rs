@@ -15,6 +15,8 @@
 //! must produce, for an implementation in another language to check itself against.
 //! Shapes and rules are in the Keepline repo's `specs/extensions/remote-protocol.md` and
 //! `relay.md` (not moved here).
+#[macro_use]
+mod i18n;
 pub use fibo_core_types::{asks, subagent};
 pub mod cards;
 pub mod chat;

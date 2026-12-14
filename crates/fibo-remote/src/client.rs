@@ -149,14 +149,18 @@ impl Client {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let reader = Arc::clone(&shared);
         std::thread::spawn(move || {
-            let mut reason = "连接断开".to_owned();
+            let mut reason = bi!("连接断开", "Disconnected").to_owned();
             let mut input = BufReader::new(read);
             let mut line = Vec::new();
             loop {
                 match read_bounded_line(&mut input, &mut line, MAX_INCOMING_LINE) {
                     Ok(BoundedLine::Eof) | Err(_) => break,
                     Ok(BoundedLine::TooLong) => {
-                        reason = "对方返回的单行超过上限，连接结束".to_owned();
+                        reason = bi!(
+                            "对方返回的单行超过上限，连接结束",
+                            "Remote reply line exceeded the limit; connection closed"
+                        )
+                        .to_owned();
                         break;
                     }
                     Ok(BoundedLine::Line) => {}
@@ -194,7 +198,10 @@ impl Client {
                         break;
                     }
                     Err(e) => {
-                        reason = format!("对方说的不是远程协议：{e}");
+                        reason = bi_fmt!(
+                            "对方说的不是远程协议：{e}",
+                            "Remote peer did not speak the remote protocol: {e}"
+                        );
                         break;
                     }
                 }
@@ -294,7 +301,10 @@ impl Client {
             }
             Err(_) => {
                 forget(&self.shared);
-                Err(io::Error::new(io::ErrorKind::TimedOut, "对方没有回复"))
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    bi!("对方没有回复", "Remote peer did not reply"),
+                ))
             }
         }
     }

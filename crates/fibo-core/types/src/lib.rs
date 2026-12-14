@@ -3,6 +3,7 @@
 pub mod asks;
 mod cards;
 mod diff;
+pub mod lang;
 pub mod subagent;
 
 pub use asks::{Ask, TrustAsk, UpdateAsk};
