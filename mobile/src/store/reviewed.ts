@@ -1,5 +1,5 @@
 // Which files of a diff you ticked 看过, kept on this phone only. A tick holds for the
-// patch it was given to: change the file and it is unticked again.
+// change shown: a different patch or summary needs a fresh tick.
 import { useCallback, useSyncExternalStore } from 'react';
 import { persistedFile } from './fileKv';
 import { oops } from '../ui/oops';
@@ -18,19 +18,30 @@ export function fingerprint(text: string): string {
   return `${text.length.toString(36)}.${h.toString(36)}`;
 }
 
+export type ReviewFile = { path: string; added: number; removed: number; status: string; patch: string; truncated?: boolean };
+
+/** A summary has no patch, and a capped patch may keep the same prefix after more edits.
+ * Compare what the phone was shown; matching counts cannot prove unseen text is unchanged. */
+export function reviewFingerprint(file: ReviewFile, summary: boolean): string {
+  const patch = fingerprint(file.patch);
+  if (!summary && file.patch && !file.truncated) return patch;
+  const metadata = [summary, !!file.truncated, file.status, file.added, file.removed];
+  return `${patch}:${fingerprint(JSON.stringify(metadata))}`;
+}
+
 const key = (machine: string, cwd: string, path: string) => `${machine}|${cwd}|${path}`;
 
-export function useReviewed(machine: string, cwd: string) {
+export function useReviewed(machine: string, cwd: string, summary: boolean) {
   const store = ticks();
   const { seen } = useSyncExternalStore(store.subscribe, store.get);
   const has = useCallback(
-    (path: string, patch: string) => seen[key(machine, cwd, path)] === fingerprint(patch),
-    [seen, machine, cwd],
+    (file: ReviewFile) => seen[key(machine, cwd, file.path)] === reviewFingerprint(file, summary),
+    [seen, machine, cwd, summary],
   );
   const toggle = useCallback(
-    (path: string, patch: string) => {
-      const k = key(machine, cwd, path);
-      const fp = fingerprint(patch);
+    (file: ReviewFile) => {
+      const k = key(machine, cwd, file.path);
+      const fp = reviewFingerprint(file, summary);
       store.set((v) => {
         const next = { ...v.seen };
         if (v.seen[k] === fp) delete next[k];
@@ -45,7 +56,7 @@ export function useReviewed(machine: string, cwd: string) {
         return { seen: next };
       }).catch(() => oops(tr('未能保存「看过」标记，请重试')));
     },
-    [store, machine, cwd],
+    [store, machine, cwd, summary],
   );
   return { has, toggle };
 }
