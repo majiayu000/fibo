@@ -416,7 +416,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(index) = attached_index(&self.machines, &target.machine).filter(|&i| {
-            let view = self.machines[i].view.lock().unwrap();
+            let view = crate::sync::lock(&self.machines[i].view);
             view.link == crate::machines::Link::Online && !view.spec.quiet
         }) else {
             return false;
@@ -514,7 +514,7 @@ impl Workbench {
             return Some(Cow::Borrowed(&card.id));
         };
         let index = attached_index(&self.machines, &target.machine)?;
-        let view = self.machines[index].view.lock().unwrap();
+        let view = crate::sync::lock(&self.machines[index].view);
         if let Some(terminal) = target.session.terminal.as_deref() {
             view.terminals
                 .iter()

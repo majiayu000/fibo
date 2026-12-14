@@ -96,7 +96,7 @@ impl Workbench {
             .then(|| {
                 // A quiet machine is never shown alone.
                 self.machines.iter().position(|m| {
-                    let view = m.view.lock().unwrap();
+                    let view = crate::sync::lock(&m.view);
                     view.spec.host == host && !view.spec.quiet
                 })
             })
@@ -110,7 +110,7 @@ impl Workbench {
                 && !self.sidebar.showing("machine:local", true))
     }
     pub(super) fn machine_host(&self, index: usize) -> Option<String> {
-        let view = self.machines.get(index)?.view.lock().unwrap();
+        let view = crate::sync::lock(&self.machines.get(index)?.view);
         Some(view.spec.host.clone())
     }
     pub(super) fn machine_section_key(host: &str) -> String {
@@ -122,7 +122,7 @@ impl Workbench {
             .iter()
             .enumerate()
             .find_map(|(index, remote)| {
-                let view = remote.view.lock().unwrap();
+                let view = crate::sync::lock(&remote.view);
                 let card = view
                     .terminals
                     .iter()
@@ -171,7 +171,7 @@ impl Workbench {
     }
     /// Lightweight summary `(host, online, needs_you)` for chips and rail buttons in one lock.
     pub(super) fn remote_chip_info(&self, index: usize) -> Option<(String, bool, usize)> {
-        let view = self.machines.get(index)?.view.lock().unwrap();
+        let view = crate::sync::lock(&self.machines.get(index)?.view);
         let online = view.link == Link::Online;
         let need = if online && !view.spec.quiet {
             view.waiting().count()
@@ -189,7 +189,7 @@ impl Workbench {
     pub(super) fn quiet_waiting(&self, index: usize) -> usize {
         self.machines
             .get(index)
-            .map_or(0, |m| m.view.lock().unwrap().waiting().count())
+            .map_or(0, |m| crate::sync::lock(&m.view).waiting().count())
     }
 
     /// This machine's terminals asking to trust their folder or to update first that 要你处理
@@ -306,7 +306,7 @@ impl Workbench {
             )
         }));
         for &index in &self.hosts.remote_waiting.routes {
-            let view = self.machines[index].view.lock().unwrap();
+            let view = crate::sync::lock(&self.machines[index].view);
             all.extend(view.board_history.iter().filter(|s| s.needs_you).map(|s| {
                 (
                     tier(Some(s.status)),
@@ -376,7 +376,7 @@ impl Workbench {
             let Some(remote) = self.machines.get(index) else {
                 return Vec::new().into_iter();
             };
-            let view = remote.view.lock().unwrap();
+            let view = crate::sync::lock(&remote.view);
             let host_name = view
                 .machine
                 .as_ref()
@@ -464,11 +464,11 @@ impl Workbench {
         self.show_settings_page(settings::Page::Phones, window, cx);
     }
     pub fn visual_machine_space_ids(&self, index: usize) -> Vec<String> {
-        let view = self.machines[index].view.lock().unwrap();
+        let view = crate::sync::lock(&self.machines[index].view);
         view.spaces.iter().map(|s| s.id.clone()).collect()
     }
     pub fn visual_machine_online(&self, index: usize) -> Option<bool> {
-        let view = self.machines.get(index)?.view.lock().unwrap();
+        let view = crate::sync::lock(&self.machines.get(index)?.view);
         Some(view.link == Link::Online)
     }
     pub fn visual_sidebar_presets(&self) -> Vec<String> {

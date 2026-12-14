@@ -177,7 +177,7 @@ impl Workbench {
         let (host, spaces) = self.machines.get(index).map_or_else(
             || (String::new(), Vec::new()),
             |m| {
-                let view = m.view.lock().unwrap();
+                let view = crate::sync::lock(&m.view);
                 let needs = view.waiting_by_space();
                 let spaces = view
                     .spaces
@@ -372,7 +372,7 @@ impl Workbench {
         let Some(host) = self.machine_host(index) else {
             return Vec::new();
         };
-        let link = self.machines[index].view.lock().unwrap().link.clone();
+        let link = crate::sync::lock(&self.machines[index].view).link.clone();
         let key = Self::machine_section_key(&host);
         let online = link == Link::Online;
         let open = self.sidebar.open(&key, online);
@@ -725,7 +725,7 @@ impl Workbench {
         self.machine_scope()
             .filter(|_| self.machine_layout() == Machines::Rail)
             .and_then(|i| {
-                let view = self.machines.get(i)?.view.lock().unwrap();
+                let view = crate::sync::lock(&self.machines.get(i)?.view);
                 let name = machine_label(&view.spec.host).to_owned();
                 Some(if view.link == Link::Online {
                     (name, true)

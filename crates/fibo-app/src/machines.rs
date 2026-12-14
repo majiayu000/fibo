@@ -16,11 +16,11 @@ static LATENCY: Mutex<Option<std::collections::HashMap<String, Duration>>> = Mut
 
 /// The last round trip to `host`, while it is connected.
 pub fn latency(host: &str) -> Option<Duration> {
-    LATENCY.lock().unwrap().as_ref()?.get(host).copied()
+    crate::sync::lock(&LATENCY).as_ref()?.get(host).copied()
 }
 /// Records `rtt` for `host` (None: not connected); true when it moved enough to show.
 pub fn set_latency(host: &str, rtt: Option<Duration>) -> bool {
-    let mut all = LATENCY.lock().unwrap();
+    let mut all = crate::sync::lock(&LATENCY);
     let all = all.get_or_insert_with(Default::default);
     let before = match rtt {
         Some(rtt) => all.insert(host.to_owned(), rtt),
@@ -338,7 +338,7 @@ impl Remote {
     /// across `fibo remote join` or a change in settings takes the new way.
     pub fn same_way(&self, fresh: &Remote) -> bool {
         let way = |r: &Remote| {
-            let s = r.view.lock().unwrap().spec.clone();
+            let s = crate::sync::lock(&r.view).spec.clone();
             (s.host, s.via, s.auto, s.path, r.pairing)
         };
         way(self) == way(fresh)

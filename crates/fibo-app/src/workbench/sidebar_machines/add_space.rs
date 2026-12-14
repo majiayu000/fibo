@@ -33,7 +33,7 @@ impl Workbench {
     }
     /// Whether a space can be made there now: connected, through its own workbench here.
     pub(in crate::workbench) fn space_owner(&self, index: usize) -> Option<Entity<Workbench>> {
-        if self.machines.get(index)?.view.lock().unwrap().link != Link::Online {
+        if crate::sync::lock(&self.machines.get(index)?.view).link != Link::Online {
             return None;
         }
         self.machine_view(index)
@@ -41,7 +41,7 @@ impl Workbench {
     /// The space this machine's rows are narrowed to; one that has since gone narrows
     /// nothing.
     pub(in crate::workbench) fn machine_space_of(&self, index: usize) -> Option<rp::Space> {
-        let view = self.machines.get(index)?.view.lock().unwrap();
+        let view = crate::sync::lock(&self.machines.get(index)?.view);
         let id = self.sidebar.machine_space_for(&view.spec.host)?;
         view.spaces.iter().find(|s| s.id == id).cloned()
     }
@@ -145,7 +145,7 @@ impl Workbench {
         };
         // Its host's next list says so too; until then the chip is already there.
         if let Some(remote) = self.machines.get(index) {
-            let mut v = remote.view.lock().unwrap();
+            let mut v = crate::sync::lock(&remote.view);
             if !v.spaces.iter().any(|s| s.id == space.id) {
                 v.spaces.push(rp::Space {
                     id: space.id.clone(),
@@ -175,7 +175,7 @@ impl Workbench {
         let Some(host) = self.machine_host(index) else {
             return Vec::new();
         };
-        let spaces = self.machines[index].view.lock().unwrap().spaces.len();
+        let spaces = crate::sync::lock(&self.machines[index].view).spaces.len();
         let can_add = self.space_owner(index).is_some();
         let mut out = Vec::new();
         if !sections || spaces >= 2 {
@@ -421,7 +421,7 @@ impl Workbench {
     }
     /// Space `id` there, as its host lists it: its name and folder.
     pub fn visual_machine_space_named(&self, index: usize, id: &str) -> Option<(String, String)> {
-        let view = self.machines.get(index)?.view.lock().unwrap();
+        let view = crate::sync::lock(&self.machines.get(index)?.view);
         (view.spaces.iter())
             .find(|s| s.id == id)
             .map(|s| (s.name.clone(), s.cwd.clone()))

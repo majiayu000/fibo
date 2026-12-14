@@ -44,7 +44,7 @@ impl Workbench {
     /// Machine `index`'s card for `terminal`, as its row has it.
     fn remote_card(&self, index: usize, terminal: &str) -> Option<RemoteRow> {
         let remote = self.machines.get(index)?;
-        let view = remote.view.lock().unwrap();
+        let view = crate::sync::lock(&remote.view);
         let card = view
             .terminals
             .iter()
@@ -297,7 +297,9 @@ impl Workbench {
     }
     /// Machine `index`'s pins as this window's sidebar has them.
     pub fn visual_machine_pins(&self, index: usize) -> Option<Vec<String>> {
-        self.machines.get(index)?.view.lock().unwrap().pins.clone()
+        crate::sync::lock(&self.machines.get(index)?.view)
+            .pins
+            .clone()
     }
     /// What machine `index`'s row for `terminal` lists on a right-click.
     pub fn visual_remote_menu(

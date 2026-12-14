@@ -23,7 +23,11 @@ fn forward_argv(forward: &Forward, via: Via) -> io::Result<Vec<String>> {
         "-o".into(),
         "StreamLocalBindUnlink=yes".into(),
         "-L".into(),
-        format!("{}:{}", listen.display(), forward.remote.lock().unwrap()),
+        format!(
+            "{}:{}",
+            listen.display(),
+            crate::sync::lock(&forward.remote)
+        ),
         "--".into(),
         forward.spec.host.clone(),
     ]);
@@ -31,7 +35,7 @@ fn forward_argv(forward: &Forward, via: Via) -> io::Result<Vec<String>> {
 }
 
 pub(super) fn relay_argv(forward: &Forward, program: &Path) -> io::Result<Vec<String>> {
-    let expected = forward.ids.lock().unwrap()[slot(Via::Relay)]
+    let expected = crate::sync::lock(&forward.ids)[slot(Via::Relay)]
         .clone()
         .ok_or_else(|| io::Error::other("relay machine identity missing"))?;
     let mut argv = vec![
@@ -46,7 +50,7 @@ pub(super) fn relay_argv(forward: &Forward, program: &Path) -> io::Result<Vec<St
     if !expected.is_empty() {
         argv.extend(["--expect-machine-id".into(), expected]);
     }
-    if let Some(preferred) = *forward.preferred_relay.lock().unwrap() {
+    if let Some(preferred) = *crate::sync::lock(&forward.preferred_relay) {
         argv.extend(["--prefer-relay".into(), preferred.to_string()]);
     }
     Ok(argv)
@@ -58,11 +62,11 @@ pub(super) fn ready(forward: &Forward, via: Via) -> io::Result<()> {
     if forward.ways.is_none() {
         return Ok(());
     }
-    if via == Via::Ssh && forward.remote.lock().unwrap().is_empty() {
+    if via == Via::Ssh && crate::sync::lock(&forward.remote).is_empty() {
         let answer = forward.ask(via)?;
         forward.learn(via, answer)?;
     }
-    if via == Via::Relay && forward.ids.lock().unwrap()[slot(via)].is_none() {
+    if via == Via::Relay && crate::sync::lock(&forward.ids)[slot(via)].is_none() {
         let answer = forward.ask(via)?;
         forward.learn(via, answer)?;
     }
@@ -126,7 +130,7 @@ pub(super) fn supervise(forward: &Forward, via: Via, initial: Option<About>) {
         fibo_platform::process::no_console(&mut command);
         let started = Instant::now();
         {
-            let mut slot = slot.lock().unwrap();
+            let mut slot = crate::sync::lock(slot);
             if forward.stopped.load(Ordering::Acquire)
                 || (via == Via::Relay
                     && forward
@@ -148,13 +152,13 @@ pub(super) fn supervise(forward: &Forward, via: Via, initial: Option<About>) {
         }
         if via == Via::Ssh {
             if let Err(error) = admit_ssh(forward, opened) {
-                if let Some(mut child) = slot.lock().unwrap().take() {
+                if let Some(mut child) = crate::sync::lock(slot).take() {
                     let _ = child.kill();
                     let _ = child.wait();
                 }
                 let _ = routes::clear_socket_names(&ssh_pending(&forward.local), false);
                 if error.kind() == io::ErrorKind::PermissionDenied {
-                    *forward.ssh_problem.lock().unwrap() = Some(error.to_string());
+                    *crate::sync::lock(&forward.ssh_problem) = Some(error.to_string());
                 }
                 if let Some(ways) = &forward.ways {
                     ways.failed(via, error.to_string());
@@ -165,12 +169,12 @@ pub(super) fn supervise(forward: &Forward, via: Via, initial: Option<About>) {
                 continue;
             }
             opened = true;
-            *forward.ssh_problem.lock().unwrap() = None;
+            *crate::sync::lock(&forward.ssh_problem) = None;
         }
         // Waits for it to end without holding the lock, so `stop` can take it meanwhile.
         loop {
             std::thread::sleep(Duration::from_millis(250));
-            let mut slot = slot.lock().unwrap();
+            let mut slot = crate::sync::lock(slot);
             let Some(child) = slot.as_mut() else {
                 return;
             };
@@ -256,9 +260,11 @@ pub(super) fn probe_identity(
 fn admit_ssh(forward: &Forward, opened: bool) -> io::Result<()> {
     let pending = ssh_pending(&forward.local);
     let child = &forward.children[slot(Via::Ssh)];
-    let pid = live_ssh(&mut child.lock().unwrap())?;
+    let pid = live_ssh(&mut crate::sync::lock(child))?;
     let connect = || {
-        if forward.stopped.load(Ordering::Acquire) || live_ssh(&mut child.lock().unwrap())? != pid {
+        if forward.stopped.load(Ordering::Acquire)
+            || live_ssh(&mut crate::sync::lock(child))? != pid
+        {
             return Err(io::ErrorKind::Interrupted.into());
         }
         local::Stream::connect(&pending)
@@ -274,7 +280,7 @@ fn admit_ssh(forward: &Forward, opened: bool) -> io::Result<()> {
         }
     };
     let actual = probe_identity(stream, !opened && forward.ways.is_none(), connect)?;
-    let mut child = child.lock().unwrap();
+    let mut child = crate::sync::lock(child);
     if forward.stopped.load(Ordering::Acquire) || live_ssh(&mut child)? != pid {
         return Err(io::ErrorKind::Interrupted.into());
     }
@@ -289,7 +295,7 @@ pub(super) fn accept_identity(
 ) -> io::Result<()> {
     match actual {
         Some(actual) => {
-            let expected = forward.ids.lock().unwrap()[slot(Via::Ssh)].clone();
+            let expected = crate::sync::lock(&forward.ids)[slot(Via::Ssh)].clone();
             if expected.is_some_and(|id| !id.is_empty() && id != actual) {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,

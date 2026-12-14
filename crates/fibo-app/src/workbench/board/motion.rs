@@ -80,6 +80,8 @@ impl BoardBodyView {
 
 impl Render for BoardBodyView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(feature = "visual-test")]
+        BOARD_BODY_DRAWS.fetch_add(1, Ordering::Relaxed);
         if !self.window_observer {
             self.window_observer = true;
             cx.observe_window_activation(window, |_, _, cx| cx.notify())
@@ -134,7 +136,7 @@ impl Render for BoardMotionView {
             cx.observe_window_activation(window, |_, _, cx| cx.notify())
                 .detach();
         }
-        let active = window.is_window_active() && !fibo_core::effect::reduce_motion();
+        let active = crate::ui::window_active(window) && !fibo_core::effect::reduce_motion();
         let marks = self.marks.clone();
         let view = cx.entity();
         gpui::canvas(
@@ -148,6 +150,8 @@ impl Render for BoardMotionView {
                 if !has_shown {
                     return;
                 }
+                #[cfg(feature = "visual-test")]
+                BOARD_MOTION_DRAWS.fetch_add(1, Ordering::Relaxed);
                 let scale = window.scale_factor();
                 if !halos.is_empty() {
                     let t = crate::workbench::pace::phase(HALO);
@@ -245,5 +249,54 @@ impl Workbench {
                 .h(px(T::BORDER_WIDTH))
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(feature = "visual-test")]
+static BOARD_BODY_DRAWS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(feature = "visual-test")]
+static BOARD_MOTION_DRAWS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(feature = "visual-test")]
+impl Workbench {
+    pub fn visual_board_body_draws() -> usize {
+        BOARD_BODY_DRAWS.load(Ordering::Relaxed)
+    }
+    pub fn visual_board_motion_draws() -> usize {
+        BOARD_MOTION_DRAWS.load(Ordering::Relaxed)
+    }
+    pub fn visual_board_marks_count(&self) -> (usize, usize) {
+        let Some(marks) = self.board_marks() else {
+            return (0, 0);
+        };
+        let halos = marks.halos.borrow().iter().filter(|h| h.shown()).count();
+        let sweeps = marks.sweeps.borrow().iter().filter(|s| s.shown()).count();
+        (halos, sweeps)
+    }
+    pub fn visual_board_motion_step(&self, cx: &mut gpui::App) {
+        let Some(marks) = self.board_marks() else {
+            return;
+        };
+        let Some((_, motion)) = self.board_views() else {
+            return;
+        };
+        marks.motion_tick.set(true);
+        motion.update(cx, |_, cx| cx.notify());
+    }
+    pub fn visual_observe_board_motion(
+        &self,
+        mut on_notify: impl FnMut() + 'static,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Subscription> {
+        let (_, motion) = self.board_views()?;
+        Some(cx.observe(&motion, move |_, _, _| on_notify()))
+    }
+    pub fn visual_observe_board_body(
+        &self,
+        mut on_notify: impl FnMut() + 'static,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Subscription> {
+        let (body, _) = self.board_views()?;
+        Some(cx.observe(&body, move |_, _, _| on_notify()))
     }
 }

@@ -434,7 +434,7 @@ impl Workbench {
                 todo_ids.len(),
                 self.card_list(Column::Todo, todo_ids, todo_indices, cx),
                 None,
-                window.is_window_active(),
+                crate::ui::window_active(window),
                 cx,
             )
             .into_any_element(),
@@ -493,7 +493,7 @@ impl Workbench {
                 count,
                 self.card_list(c, ids, indices, cx),
                 review,
-                window.is_window_active(),
+                crate::ui::window_active(window),
                 cx,
             );
             columns.push(self.shaking(c, column));

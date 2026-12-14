@@ -23,6 +23,9 @@ mod screen;
 #[path = "../src/ui/status_colors.rs"]
 #[allow(dead_code)]
 mod status_colors;
+#[path = "../src/sync.rs"]
+#[allow(dead_code)]
+mod sync;
 #[path = "../src/ui/theme.rs"]
 #[allow(dead_code)]
 mod theme;

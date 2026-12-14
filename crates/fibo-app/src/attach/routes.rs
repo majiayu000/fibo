@@ -79,18 +79,18 @@ pub(super) fn beside(local: &Path, via: Via) -> PathBuf {
 
 impl Ways {
     pub(super) fn wait_ready(&self, until: Instant) -> bool {
-        let s = self.state.lock().unwrap();
+        let s = crate::sync::lock(&self.state);
         let (s, _) = self
             .changed
             .wait_timeout_while(s, until.saturating_duration_since(Instant::now()), |s| {
                 !s.stopped && !s.ready()
             })
-            .unwrap();
+            .unwrap_or_else(|e| e.into_inner());
         !s.stopped && s.ready()
     }
 
     pub(super) fn reject_relay(&self, why: String, relay_was_only_identity: bool) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = crate::sync::lock(&self.state);
         s.relay_rejected = true;
         // Clients already handed to a relay-only identity cannot move to a
         // different machine through the same splitter.
@@ -107,15 +107,15 @@ impl Ways {
     }
 
     pub(super) fn is_stopped(&self) -> bool {
-        self.state.lock().unwrap().stopped
+        crate::sync::lock(&self.state).stopped
     }
 
     pub(super) fn relay_rejected(&self) -> bool {
-        self.state.lock().unwrap().relay_rejected
+        crate::sync::lock(&self.state).relay_rejected
     }
 
     pub(super) fn stop(&self) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = crate::sync::lock(&self.state);
         s.stopped = true;
         for (_, _, stream) in &s.links {
             let _ = stream.shutdown(Shutdown::Both);
@@ -124,13 +124,13 @@ impl Ways {
     }
     /// Why `via` is not reached now, for the window; cleared by its next good probe.
     pub(super) fn failed(&self, via: Via, why: String) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = crate::sync::lock(&self.state);
         if via != Via::Relay || !s.relay_rejected {
             s.why[slot(via)] = Some(why);
         }
     }
     pub(super) fn route(&self, relay_paired: bool) -> Option<Route> {
-        let s = self.state.lock().unwrap();
+        let s = crate::sync::lock(&self.state);
         let via = s.active.or(s.relay_rejected.then_some(Via::Ssh))?;
         let other = via.other();
         let state = match (other, relay_paired) {
@@ -150,7 +150,7 @@ impl Ways {
     /// Records one probe of `via`; the way to take after it, when that changed, with the
     /// connections on the way left closed.
     fn probed(&self, via: Via, rtt: Option<Duration>) -> Option<Via> {
-        let mut s = self.state.lock().unwrap();
+        let mut s = crate::sync::lock(&self.state);
         if s.stopped || (via == Via::Relay && s.relay_rejected) {
             return None;
         }
@@ -284,7 +284,7 @@ pub(super) fn time_ways(
                 eprintln!("forward {host}: now {}", next.word());
             }
         }
-        let s = ways.state.lock().unwrap();
+        let s = crate::sync::lock(&ways.state);
         let delay = if s.active.is_none() {
             Duration::from_millis(100)
         } else {
@@ -293,7 +293,7 @@ pub(super) fn time_ways(
         drop(
             ways.changed
                 .wait_timeout_while(s, delay, |s| !s.stopped)
-                .unwrap(),
+                .unwrap_or_else(|e| e.into_inner()),
         );
     }
 }
@@ -355,9 +355,7 @@ fn hand_on(ways: &Ways, local: &Path, relay: bool, inbound: local::Stream) {
         return;
     };
     pipe(inbound, outbound);
-    ways.state
-        .lock()
-        .unwrap()
+    crate::sync::lock(&ways.state)
         .links
         .retain(|(i, _, _)| *i != id);
 }
@@ -372,7 +370,7 @@ fn register(
 ) -> Option<(u64, local::Stream)> {
     loop {
         let (first, allow_relay, standby_ready) = {
-            let s = ways.state.lock().unwrap();
+            let s = crate::sync::lock(&ways.state);
             if s.stopped {
                 return None;
             }
@@ -385,7 +383,7 @@ fn register(
             .filter(|via| *via == first || standby_ready)
             .filter(|via| allow_relay || *via == Via::Ssh)
             .find_map(|via| Some((via, connect(via)?)));
-        let mut s = ways.state.lock().unwrap();
+        let mut s = crate::sync::lock(&ways.state);
         if s.stopped {
             return None;
         }

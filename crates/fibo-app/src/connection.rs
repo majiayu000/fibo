@@ -101,7 +101,7 @@ impl Connection {
                 let mut stream = local::Stream::connect(socket)?;
                 stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
                 {
-                    let mut slot = state.lock().unwrap();
+                    let mut slot = crate::sync::lock(&state);
                     // Its pane went before there was a socket to shut: attaching now, with
                     // takeover, would take the terminal's input from the pane on screen.
                     if closed.load(Ordering::Acquire) {
@@ -131,7 +131,7 @@ impl Connection {
                         cols,
                         rows,
                     } => {
-                        let mut state = state.lock().unwrap();
+                        let mut state = crate::sync::lock(&state);
                         state.writable = writable;
                         state.cols = cols;
                         state.rows = rows;
@@ -139,7 +139,7 @@ impl Connection {
                     Reply::Error(reason) => {
                         // The host answered the attach. Repeating it cannot restore this terminal.
                         unsent.abandon();
-                        let mut state = state.lock().unwrap();
+                        let mut state = crate::sync::lock(&state);
                         state.error = Some(fibo_core::i18n::say(&reason).into());
                         state.socket = None;
                         let _ = wake.unbounded_send(());
@@ -162,7 +162,7 @@ impl Connection {
                             };
                             if let Err(error) = sent {
                                 receiver.abandon();
-                                let mut state = write_state.lock().unwrap();
+                                let mut state = crate::sync::lock(&write_state);
                                 state.error =
                                     Some(t!("{error}；输入结果未知，请勿自动重发", error));
                                 state.writable = false;
@@ -176,7 +176,7 @@ impl Connection {
                 let mut snapshot = Vec::new();
                 loop {
                     let (kind, bytes) = read_frame(&mut stream)?;
-                    let mut state = state.lock().unwrap();
+                    let mut state = crate::sync::lock(&state);
                     match kind {
                         SNAPSHOT => {
                             if snapshot.len() + bytes.len() > 64 * 1024 * 1024 {
@@ -261,7 +261,7 @@ impl Connection {
             })();
             if let Err(error) = work {
                 unsent.abandon();
-                let mut state = state.lock().unwrap();
+                let mut state = crate::sync::lock(&state);
                 state.error = Some(t!("连接已断开：{error}", error));
                 state.dropped = !state.ended;
                 state.writable = false;
@@ -354,7 +354,7 @@ impl RecognitionConnection {
                 let work = (|| -> io::Result<()> {
                     let mut stream = local::Stream::connect(&path)?;
                     {
-                        let mut slot = socket.lock().unwrap();
+                        let mut slot = crate::sync::lock(&socket);
                         if closed.load(Ordering::Acquire) {
                             return Ok(());
                         }
@@ -416,7 +416,7 @@ impl RecognitionConnection {
 }
 impl Drop for RecognitionConnection {
     fn drop(&mut self) {
-        let socket = self.socket.lock().unwrap();
+        let socket = crate::sync::lock(&self.socket);
         self.closed.store(true, Ordering::Release);
         if let Some(socket) = &*socket {
             let _ = socket.shutdown(std::net::Shutdown::Both);

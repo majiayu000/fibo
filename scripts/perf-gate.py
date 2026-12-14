@@ -51,7 +51,13 @@ On the 2000-session workspace of scripts/perf-fixture.py, with no turn running:
 - a split-pane jump must request frames while its ring is visible and none after it ends,
   even when the window is forced to redraw after the fade;
 - with nothing happening, one catch-up must not schedule the next (a loop drew the whole
-  window several times a second).
+  window several times a second);
+- with default `cursor_blink: true` on a focused idle terminal (scripts' blink-check),
+  multiple 600 ms cursor flips must happen visibly without waking `Pane` observers,
+  `Workbench`, `CATCH_UP`, `SidebarView`, `TabStripView`, or non-blink pane renders;
+- on the overview board with active Needs and Running cards (scripts' board-isolation),
+  20 Hz `BoardMotionView` ticks must paint the halo and sweeps while `SidebarView`,
+  `TabStripView`, `BoardBodyView`, `Workbench` notifies, and `CATCH_UP` stay at 0.
 """
 import fcntl, json, os, pathlib, re, signal, subprocess, sys, tempfile
 from decimal import Decimal
@@ -161,6 +167,78 @@ def plugin_shares(ms, text):
     own, against the plain look drawn in turns with it."""
     themes = [float(v) for v in re.findall(r'^frames-theme\w+: [^\n]*; ([\d.]+) of the plain look', text, re.M)]
     return {'cardplay-share': ms.get('frames-cardplay', 0) / ms.get('frames-probefull', 1), 'theme-share': max(themes, default=0)}
+
+
+def blink_isolation_failures(text):
+    """Deterministic count gate for idle 600 ms cursor blinking under default cursor_blink=true."""
+    m = re.search(
+        r'^blink-check: cursor_blink (true|false); flips (\d+); cursor px (\d+); '
+        r'sidebar draws (\d+); strip draws (\d+); workbench notifies (\d+); '
+        r'pane notifies (\d+); pane_changed (\d+); catch-ups (\d+); '
+        r'non-blink pane renders (\d+)$',
+        text, re.M,
+    )
+    if not m:
+        return ['no blink-check result in the probe output']
+    (
+        cursor_blink, flips, cursor_px, sidebar_draws, strip_draws,
+        workbench_notifies, pane_notifies, pane_changed, catch_ups, non_blink,
+    ) = (m[1], *(int(m[i]) for i in range(2, 11)))
+    failures = []
+    if cursor_blink != 'true':
+        failures.append(f'{m[0]}: cursor_blink must stay enabled by default')
+    if flips < 3 or cursor_px == 0:
+        failures.append(f'{m[0]}: cursor did not blink visibly ({flips} flips, {cursor_px} px)')
+    if sidebar_draws or strip_draws:
+        failures.append(
+            f'{m[0]}: idle cursor blink redrew sidebar ({sidebar_draws}) or tab strip ({strip_draws})'
+        )
+    if workbench_notifies or pane_notifies or pane_changed:
+        failures.append(
+            f'{m[0]}: idle cursor blink woke workbench ({workbench_notifies}), '
+            f'pane ({pane_notifies}), or pane_changed ({pane_changed})'
+        )
+    if catch_ups:
+        failures.append(f'{m[0]}: idle cursor blink scheduled {catch_ups} catch-up redraws')
+    if non_blink:
+        failures.append(f'{m[0]}: idle cursor blink ran {non_blink} full non-blink pane renders')
+    return failures
+
+
+def board_isolation_failures(text):
+    """Deterministic count gate for 20 Hz board motion isolation (BoardMotionView over cached BoardBodyView)."""
+    m = re.search(
+        r'^board-isolation: halos (\d+); sweeps (\d+); motion draws (\d+); '
+        r'timer ticks (\d+); moved px (\d+); sidebar draws (\d+); strip draws (\d+); '
+        r'board body draws (\d+); workbench notifies (\d+); catch-ups (\d+)$',
+        text, re.M,
+    )
+    if not m:
+        return ['no board-isolation result in the probe output']
+    (
+        halos, sweeps, motion_draws, timer_ticks, moved_px,
+        sidebar_draws, strip_draws, board_body_draws, workbench_notifies, catch_ups,
+    ) = (int(m[i]) for i in range(1, 11))
+    failures = []
+    if halos == 0 or sweeps == 0:
+        failures.append(f'{m[0]}: board must register both Needs halos ({halos}) and Running sweeps ({sweeps})')
+    if motion_draws < 20 or timer_ticks < 4 or moved_px == 0:
+        failures.append(
+            f'{m[0]}: 20 Hz board motion did not run visibly '
+            f'({motion_draws} draws, {timer_ticks} timer ticks, {moved_px} px)'
+        )
+    if sidebar_draws or strip_draws:
+        failures.append(
+            f'{m[0]}: 20 Hz board motion redrew sidebar ({sidebar_draws}) or tab strip ({strip_draws})'
+        )
+    if board_body_draws:
+        failures.append(f'{m[0]}: 20 Hz board motion broke BoardBodyView cache ({board_body_draws} draws)')
+    if workbench_notifies or catch_ups:
+        failures.append(
+            f'{m[0]}: 20 Hz board motion triggered workbench notifies ({workbench_notifies}) '
+            f'or catch-ups ({catch_ups})'
+        )
+    return failures
 
 
 def main():
@@ -335,7 +413,8 @@ def main():
     elif int(typing[1]) or int(typing[2]):
         fails.append(f'{typing[0]}: typing in a form drew the sidebar or tab strip (R1)')
 
-    quiet = probe(bindir, out / 'catch-up', 'redraw-check', catch_up=True)
+    quiet = probe(bindir, out / 'catch-up', 'blink-check,redraw-check', catch_up=True)
+    fails.extend(blink_isolation_failures(quiet))
     # Counting catch-ups is not enough: a runner with a display draws the window by itself,
     # 15 in 5 s from a working build. What the loop does is a catch-up's own frame setting
     # the next one; a working build never does.
@@ -344,6 +423,9 @@ def main():
         fails.append('no chained catch-up count in the probe output')
     elif int(m.group(1)) > 0:
         fails.append(f"{m.group(1)} catch-ups set by a catch-up's own frame: a catch-up schedules the next")
+
+    board_iso = probe(bindir, out / 'board-isolation', 'board-isolation', catch_up=True, running=True)
+    fails.extend(board_isolation_failures(board_iso))
 
     if os.environ.get('MOORING_PERF_UPDATE'):
         assert counted, 'no instruction counter here: update the baseline on real hardware'
