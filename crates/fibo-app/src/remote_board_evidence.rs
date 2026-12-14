@@ -29,21 +29,30 @@ pub(super) fn start(
                 .update(cx, |v, _, a| v.visual_remote_columns(a))
                 .unwrap()
         };
-        let mut seen = vec![];
+        let alias = handle.update(cx, |v, _, _| v.visual_machine_rows("far2").is_some()).unwrap();
+        // The board can show a faded card before the live snapshot joins the queue.
+        let online = |cx: &mut gpui::AsyncApp| handle.update(cx, |v, _, _| {
+            let ready = |host| v.visual_machine_rows(host).is_some_and(|r| r.0);
+            ready("far") && (!alias || ready("far2"))
+        }).unwrap();
         for _ in 0..120 {
             wait(250).await;
-            seen = columns(cx);
-            if seen.iter().any(|(t, c)| t == "far" && *c == "needs") {
+            if online(cx) && columns(cx).iter().any(|(t, c)| t == "far" && *c == "needs") {
                 break;
             }
         }
-        assert!(
-            seen.iter().any(|(t, c)| t == "far" && *c == "needs"),
-            "the other machine's session never reached 要你处理: {seen:?}"
-        );
-        handle
-            .update(cx, |v, _, cx| v.visual_show_board(cx))
-            .unwrap();
+        assert!(online(cx), "missing live snapshot from the fixture");
+        let escape = |cx: &mut gpui::AsyncApp| {
+            cx.update_window(handle.into(), |_, w, a| native_escape(w, a)).unwrap();
+        };
+        let original = handle.update(cx, |v, _, cx| {
+            assert_eq!(v.visual_column(cx).0, 1, "expected one sidebar row for the session");
+            assert_eq!(v.visual_wants(), 1);
+            assert_eq!(v.visual_remote_columns(cx), [("far".to_owned(), "needs")]);
+            let tab = v.visual_shown_tab();
+            v.visual_show_board(cx);
+            tab
+        }).unwrap();
         wait(800).await;
         shoot("remote-board.png", cx);
         let selected = handle.update(cx, |v, window, cx| v.visual_step_board(window, cx)).unwrap();
@@ -54,13 +63,13 @@ pub(super) fn start(
         shoot("remote-board-changed.png", cx);
         handle.update(cx, |v, _, a| v.visual_board_changes(Some(since + 1), a)).unwrap();
         assert!(columns(cx).is_empty(), "an unchanged remote turn was counted");
-        assert!(!handle.update(cx, |v, w, a| v.visual_remote_review(w, a)).unwrap());
+        assert!(!handle.update(cx, |v, _, a| v.visual_remote_review(a)).unwrap());
         handle.update(cx, |v, _, a| v.visual_board_changes(None, a)).unwrap();
         let far = handle
             .update(cx, |v, _, _| v.visual_machine_workbench(0))
             .unwrap()
             .expect("the other machine was never reached");
-        assert!(handle.update(cx, |v, w, a| v.visual_remote_review(w, a)).unwrap(),
+        assert!(handle.update(cx, |v, _, a| v.visual_remote_review(a)).unwrap(),
             "the visible review did not open on its own machine");
         assert!(far.read_with(cx, |w, _| w.visual_review_log())
             .is_some_and(|log| log.ends_with("far-codex.jsonl")));
@@ -73,6 +82,83 @@ pub(super) fn start(
             "leaving the queue did not restore the global board");
         assert!(!far.read_with(cx, |w, _| w.visual_board_and_wants().0), "far was left on its own board");
 
+        // Back from a remote queue resumes this board. Leaving it still returns home.
+        handle.update(cx, |v, window, cx| {
+            assert!(v.visual_shortcut("overview", window, cx));
+        }).unwrap();
+        wait(300).await;
+        shoot("remote-review-leave.png", cx);
+        handle.update(cx, |v, _, cx| {
+            assert_eq!(v.visual_hosts().0, None, "the queue replaced the board's original host");
+            assert!(!v.visual_board_and_wants().0);
+            assert_eq!(v.visual_shown_tab(), original);
+            v.visual_add_space("s", "", cx);
+            v.visual_show_board(cx);
+        }).unwrap();
+        // An identical local space id must not match a card on far.
+        let host = if alias { "far2" } else { "far" };
+        handle.update(cx, |v, window, cx| {
+            v.visual_narrow_to_space("s", cx);
+            assert!(v.visual_remote_columns(cx).is_empty());
+            v.visual_narrow_to_space("s", cx);
+            assert_eq!(v.visual_remote_columns(cx).len(), 1);
+            v.visual_scope_machine(Some(usize::from(alias)), cx);
+            v.visual_pick_machine_space(host, "empty", window, cx);
+            assert!(v.visual_remote_columns(cx).is_empty());
+            assert!(!v.visual_remote_review(cx));
+            assert!(v.visual_hosts().0.is_none() && v.visual_board_and_wants().0);
+        }).unwrap();
+        wait(400).await;
+        shoot("remote-empty.png", cx);
+        handle.update(cx, |v, window, cx| {
+            // Check the empty board's launch destination before starting any Agent.
+            assert!(v.enter_board_start_space(cx).is_some());
+            assert_eq!(v.visual_shown_space(cx), Some((host.to_owned(), "empty".to_owned())));
+            assert_eq!(v.visual_shown_tab(), original);
+            v.visual_show_board(cx);
+            v.visual_pick_machine_space(host, "s", window, cx);
+            assert_eq!(v.visual_remote_columns(cx), [("far".to_owned(), "needs")]);
+            assert!(v.visual_hosts().0.is_none() && v.visual_board_and_wants().0);
+        }).unwrap();
+        wait(400).await;
+        shoot("remote-space.png", cx);
+        if alias {
+            // Enter from the other route, then review on the shared queue's owner.
+            handle.update(cx, |v, window, cx| {
+                v.visual_scope_machine(None, cx);
+                v.visual_show_host("far2", Some("s"), window, cx);
+            }).unwrap();
+            shoot("remote-alias.png", cx);
+            let tab = handle.update(cx, |v, _, cx| {
+                let other = v.visual_machine_workbench(1).unwrap();
+                let tab = other.read(cx).visual_shown_tab().unwrap();
+                assert_eq!(v.visual_lit_rows(cx).len(), 1);
+                other.update(cx, |w, a| w.visual_press_board(a));
+                tab
+            }).unwrap();
+            shoot("remote-alias-board.png", cx);
+            handle.update(cx, |v, window, cx| {
+                assert_eq!(v.visual_step_board(window, cx).as_deref(), Some("remote:0:far"));
+                assert!(v.visual_remote_review(cx));
+                assert_eq!(v.visual_hosts().0.as_deref(), Some("far"));
+            }).unwrap();
+            shoot("remote-alias-review.png", cx);
+            escape(cx);
+            wait(200).await;
+            shoot("remote-alias-back.png", cx);
+            handle.update(cx, |v, w, cx| {
+                assert!(v.visual_hosts().0.is_none() && v.visual_board_and_wants().0);
+                assert_eq!(v.visual_overview_state(w, cx).2.as_deref(), Some("s"));
+            }).unwrap();
+            escape(cx);
+            wait(200).await;
+            shoot("remote-alias-return.png", cx);
+            handle.update(cx, |v, _, cx| {
+                assert_eq!(v.visual_hosts().0.as_deref(), Some("far2"));
+                assert_eq!(v.visual_hosted().unwrap().read(cx).visual_shown_tab(), Some(tab));
+                v.visual_show_board(cx);
+            }).unwrap();
+        }
         handle
             .update(cx, |v, _, cx| v.visual_settle_remote(0, "far", true, cx))
             .unwrap();

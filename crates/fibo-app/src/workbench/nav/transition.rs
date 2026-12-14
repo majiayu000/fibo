@@ -183,6 +183,14 @@ impl Workbench {
         )
     }
 
+    /// A space click filters only the board visible in this window. A hidden
+    /// workbench can still have its own board, queue or history drawer open.
+    pub(in crate::workbench) fn board_in_front(&self) -> bool {
+        self.hosts.showing.is_none()
+            && !self.hosts.embedded
+            && self.current_page() == Page::Main(Surface::Board)
+    }
+
     pub(in crate::workbench) fn overview_active(&self) -> bool {
         self.current_page().surface() != Surface::Tab
     }
@@ -192,7 +200,7 @@ impl Workbench {
         // An embedded queue uses its host's sessions, but the board it returns
         // to belongs to the window. Leave the embedded workbench on its tab.
         let event = if self.hosts.embedded && matches!(event, Navigate::BackToBoard) {
-            cx.emit(hosts::HostEvent::Overview);
+            cx.emit(hosts::HostEvent::BackToBoard);
             Navigate::Leave
         } else {
             event

@@ -166,7 +166,7 @@ impl Workbench {
                 self.remote_unlinked(index, space.as_deref(), cx)
             }
             (None, Machines::Mixed) if self.space_filter().is_none() => (0..self.machines.len())
-                .filter(|i| !self.machine_quiet(*i))
+                .filter(|i| self.listed_machine(*i))
                 .flat_map(|i| self.remote_unlinked(i, None, cx))
                 .collect(),
             _ => Vec::new(),
@@ -183,7 +183,7 @@ impl Workbench {
             return vec![];
         };
         let here = self.in_front(cx);
-        let remote = self.front_remote_route();
+        let remote = self.front_listed_route();
         let look = match (recent, self.sidebar.dense()) {
             (true, _) => Look::Flat,
             (false, true) => Look::Dense,
@@ -208,7 +208,10 @@ impl Workbench {
                     && there
                         .as_ref()
                         .map_or(remote.is_none(), |(i, _)| remote == Some(*i));
-                let id = gpui::SharedString::from(format!("unread-row-{terminal}"));
+                let id = gpui::SharedString::from(match &there {
+                    Some((index, _)) => format!("remote-unread-{index}-{terminal}"),
+                    None => format!("unread-row-{terminal}"),
+                });
                 row_box(id, look, focused)
                     .child(self.row_mark(look, group, cx))
                     .child(row_text(look, note))

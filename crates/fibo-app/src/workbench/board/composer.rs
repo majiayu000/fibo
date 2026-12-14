@@ -91,7 +91,7 @@ impl Workbench {
         });
         window.focus(&field.focus_handle(cx), cx);
         let space = (draft_space.filter(|id| self.workspace.spaces.iter().any(|s| &s.id == id)))
-            .or_else(|| self.overview.filter_space.clone())
+            .or_else(|| self.overview.local_space().map(str::to_owned))
             .unwrap_or_else(|| self.nav.space.clone());
         // Written into a space put aside it would leave the board at once.
         let space = self.attended_or_first(space);
@@ -154,8 +154,7 @@ impl Workbench {
             return;
         }
         // Filtered away, the card can't say it arrived, so a note does.
-        let hidden = self.overview.changed_only
-            || (self.overview.filter_space.as_ref()).is_some_and(|id| id != &q.space);
+        let hidden = self.overview.changed_only || !self.overview.includes_local_space(&q.space);
         let toast = hidden.then(|| {
             let space = (self.workspace.spaces.iter()).find(|s| s.id == q.space);
             t!(
@@ -265,6 +264,18 @@ impl Workbench {
         let space_name = (self.workspace.spaces.iter())
             .find(|s| s.id == q.space)
             .map_or_else(String::new, |s| s.name.clone());
+        // Todos are local. A remote card filter must not make a same-named
+        // local space look like a destination on that machine.
+        let space_name = if self
+            .overview
+            .filter_space
+            .as_ref()
+            .is_some_and(|f| f.host.is_some())
+        {
+            format!("{} · {space_name}", t!("本机"))
+        } else {
+            space_name
+        };
         let mut body = div()
             .id("board-quick")
             .mb(px(CARD_GAP))

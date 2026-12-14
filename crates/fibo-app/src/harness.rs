@@ -229,6 +229,19 @@ fn save_evidence_png(frame: &image::RgbaImage, path: &std::path::Path) -> image:
     Ok(())
 }
 
+fn native_escape(window: &mut gpui::Window, app: &mut App) {
+    use gpui::InputEvent;
+    window.dispatch_event(
+        gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("escape").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        }
+        .to_platform_input(),
+        app,
+    );
+}
+
 fn native_click(
     window: &mut gpui::Window,
     app: &mut App,

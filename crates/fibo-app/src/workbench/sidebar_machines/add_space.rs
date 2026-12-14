@@ -32,7 +32,7 @@ impl Workbench {
         (0..self.machines.len()).find(|i| self.machine_host(*i).as_deref() == Some(host))
     }
     /// Whether a space can be made there now: connected, through its own workbench here.
-    fn space_owner(&self, index: usize) -> Option<Entity<Workbench>> {
+    pub(in crate::workbench) fn space_owner(&self, index: usize) -> Option<Entity<Workbench>> {
         if self.machines.get(index)?.view.lock().unwrap().link != Link::Online {
             return None;
         }
@@ -44,6 +44,21 @@ impl Workbench {
         let view = self.machines.get(index)?.view.lock().unwrap();
         let id = self.sidebar.machine_space_for(&view.spec.host)?;
         view.spaces.iter().find(|s| s.id == id).cloned()
+    }
+
+    /// The sidebar belongs to the window even while a remote main area is drawn.
+    pub(crate) fn machine_name_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        let root = if self.hosts.embedded {
+            window.root::<Self>().flatten()
+        } else {
+            None
+        };
+        let owner = root.as_ref().map_or(self, |view| view.read(cx));
+        owner
+            .layout
+            .adding_machine_space
+            .as_ref()
+            .is_some_and(|a| a.field.focus_handle(cx).is_focused(window))
     }
 
     pub(in crate::workbench) fn begin_add_machine_space(

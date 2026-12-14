@@ -274,6 +274,7 @@ pub use layout::ChangesProbe;
 use layout::LayoutState;
 pub(crate) use menu_bar::install as install_menu_bar;
 mod nav;
+use filters::SpaceFilter;
 use nav::{Nav, Navigate};
 mod overview;
 mod pace;

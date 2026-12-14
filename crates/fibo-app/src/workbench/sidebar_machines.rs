@@ -152,7 +152,7 @@ impl Workbench {
                 rows
             }
             (None, Machines::Mixed) if self.space_filter().is_none() => (0..self.machines.len())
-                .filter(|i| !self.machine_quiet(*i))
+                .filter(|i| self.listed_machine(*i))
                 .flat_map(|i| self.session_rows_of(i, cx))
                 .collect(),
             _ => Vec::new(),
@@ -325,20 +325,15 @@ impl Workbench {
         let reading_history = remote_history.is_some();
         let remote_current = remote_history
             .or_else(|| self.front_remote_terminal(cx))
-            .map(|(route, target)| {
-                (
-                    self.hosts.remote_waiting.owner_for(&self.machines, route),
-                    target,
-                )
-            });
+            .map(|(route, target)| (self.hosts.remote_waiting.owner_for(route), target));
         let at = all
             .iter()
             .position(|(_, key, next)| match (next, &remote_current) {
                 (Next::There(index, card, _), Some((owner, terminal))) if !reading_history => {
-                    *owner == Some(*index) && terminal == &card.id
+                    owner == index && terminal == &card.id
                 }
                 (Next::Saved(index, id), Some((owner, session))) if reading_history => {
-                    *owner == Some(*index) && session == id
+                    owner == index && session == id
                 }
                 (_, Some(_)) => false,
                 (_, None) => Some(key) == current.as_ref(),

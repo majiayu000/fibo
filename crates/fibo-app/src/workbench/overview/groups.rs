@@ -137,11 +137,7 @@ impl Workbench {
                     .get(&t.id)
                     .unwrap_or(&Outcome::Open)
                     .needs_review(now())
-                    && self
-                        .overview
-                        .filter_space
-                        .as_ref()
-                        .is_none_or(|id| id == &t.space)
+                    && self.overview.includes_local_space(&t.space)
                     && !self.overview.changed_only
                     && !self
                         .workspace

@@ -492,7 +492,7 @@ impl Workbench {
             Machines::Below => self.machine_rows(recent, cx),
             Machines::Sections => (0..self.machines.len())
                 .filter(|i| {
-                    !self.machine_quiet(*i)
+                    self.listed_machine(*i)
                         || (self.machine_host(*i))
                             .is_some_and(|h| self.sidebar.motion.block_closing(&h))
                 })
