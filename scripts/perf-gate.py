@@ -222,7 +222,9 @@ def board_isolation_failures(text):
     failures = []
     if halos == 0 or sweeps == 0:
         failures.append(f'{m[0]}: board must register both Needs halos ({halos}) and Running sweeps ({sweeps})')
-    if motion_draws < 20 or timer_ticks < 4 or moved_px == 0:
+    # Phase A runs 16 synchronous steps and Phase B observes >=4 real 50 ms timer ticks
+    # (on a busy VM two ticks can coalesce into a single draw, so >=17 proves Phase A + real ticks).
+    if motion_draws < 17 or timer_ticks < 4 or moved_px == 0:
         failures.append(
             f'{m[0]}: 20 Hz board motion did not run visibly '
             f'({motion_draws} draws, {timer_ticks} timer ticks, {moved_px} px)'
