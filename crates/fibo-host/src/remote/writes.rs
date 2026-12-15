@@ -401,16 +401,21 @@ pub(super) fn space_quiet(
 pub(super) fn stop(socket: &Path, request: &Value, client: Option<&str>) -> io::Result<Value> {
     let id = text(request, "terminal")?.to_owned();
     let target = super::turn_input::target(request, true)?;
+    let run = request["run"]
+        .as_str()
+        .filter(|run| !run.is_empty())
+        .ok_or_else(|| io::Error::other(t!("无法确认原来的 Agent 和轮次，请刷新后再操作")))?
+        .to_owned();
     let interrupt = Request::ControlAgent {
         id: id.clone(),
         target: target.clone(),
-        action: AgentControl::Interrupt,
+        action: AgentControl::Interrupt { run: run.clone() },
     };
     ok_reply(rpc(socket, &named(client, request, interrupt))?)?;
     let await_interrupt = Request::ControlAgent {
         id,
         target,
-        action: AgentControl::AwaitInterrupt,
+        action: AgentControl::AwaitInterrupt { run },
     };
     match rpc(socket, &await_interrupt)? {
         Reply::Interrupted { closed_background } => {

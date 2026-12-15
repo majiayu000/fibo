@@ -67,8 +67,8 @@ pub(super) struct LayoutState {
     pub(super) folder_field: Option<super::remote_folder::FolderField>,
     /// 先不管 pressed once on a space with something running: the menu says so and asks.
     pub(super) space_quieting: bool,
-    /// A single popup for all rows, captured by machine alias and session id.
-    pub(super) session_menu: Option<(Option<String>, String, gpui::Point<gpui::Pixels>)>,
+    /// Keep the session as it was when the user opened this menu.
+    pub(super) session_menu: Option<(Option<String>, ShownSession, gpui::Point<gpui::Pixels>)>,
     /// The ✓ row unfolded in place: a session you marked complete opens nothing on a
     /// click, it shows what it ended with and offers 继续对话 and 撤销完成.
     pub(super) done_open: Option<String>,
@@ -94,6 +94,8 @@ pub(super) struct LayoutState {
     /// from an earlier, kept run does not close the pane.
     pub(super) completing: HashMap<String, super::complete::Run>,
     pub(super) completing_seq: u64,
+    /// Completion decision receipts still due, even if the user kept the pane.
+    pub(super) pending_marks: HashMap<RequestId, Option<(String, u64)>>,
     /// Where panes and sidebar rows were drawn, for the run's overlay to fly between.
     pub(super) spots: super::complete::SharedSpots,
 }

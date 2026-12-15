@@ -45,7 +45,9 @@ const SEAL_LIFT: f32 = 14.;
 /// One pane's run.
 pub(super) struct Run {
     /// So a late timer from an earlier, kept run does not close the pane.
-    seq: u64,
+    pub(super) seq: u64,
+    /// Only the receipt of this animation's own decision may authorize the close.
+    pub(super) applied: Option<String>,
     start: Instant,
     effect: Complete,
     session: String,
@@ -155,32 +157,27 @@ impl Workbench {
     /// Settles a session from its card. 标记完成 from the card on the session's own pane
     /// folds the card and plays the animation picked in settings there, like the pane's
     /// button; every other ending, or a card in the overview, is only recorded.
+    /// A stale action returns false before moving focus or dismissing the card.
     pub(super) fn settle_session(
         &mut self,
-        session: &AgentSession,
+        session: &ShownSession,
         outcome: Outcome,
         in_pane: bool,
         cx: &mut Context<Self>,
-    ) {
-        let pane = (in_pane && outcome == Outcome::Completed)
-            .then(|| live_terminal(&self.workspace, session))
-            .flatten()
-            .map(|t| t.id.clone())
-            .filter(|t| self.layout.panes.contains_key(t));
+    ) -> bool {
+        let pane = session.terminal.as_ref().filter(|t| {
+            in_pane && outcome == Outcome::Completed && self.layout.panes.contains_key(*t)
+        });
         match pane {
             Some(terminal) => {
+                if !self.complete_pane(terminal.clone(), session, cx) {
+                    return false;
+                }
                 self.overview.here = None;
                 self.overview.here_more = None;
-                self.complete_pane(terminal, session.id.clone(), cx)
+                true
             }
-            None => self.edit(
-                Edit::SetOutcome {
-                    seen: None,
-                    id: session.id.clone(),
-                    outcome,
-                },
-                cx,
-            ),
+            None => self.record_decision(session, outcome, None, cx),
         }
     }
     /// Marks the pane's session completed and closes the pane once the animation ends,
@@ -188,19 +185,19 @@ impl Workbench {
     pub(super) fn complete_pane(
         &mut self,
         terminal: String,
-        session: String,
+        session: &ShownSession,
         cx: &mut Context<Self>,
-    ) {
-        self.complete_pane_with(terminal, session, fibo_core::effect::complete(), cx);
+    ) -> bool {
+        self.complete_pane_with(terminal, session, fibo_core::effect::complete(), cx)
     }
     pub(super) fn complete_pane_with(
         &mut self,
         terminal: String,
-        session: String,
+        session: &ShownSession,
         effect: Complete,
         cx: &mut Context<Self>,
-    ) {
-        self.play_complete(terminal, session, effect, false, cx);
+    ) -> bool {
+        self.play_complete(terminal, session.id.clone(), effect, Some(session), cx)
     }
     /// Plays `effect` (None: the animation 标记完成 would) on the focused pane without
     /// marking or closing anything; false when no pane is showing.
@@ -226,19 +223,26 @@ impl Workbench {
         });
         // Without a session there is no sidebar row to land in.
         effect.land &= !session.is_empty();
-        self.play_complete(terminal, session, effect, true, cx);
-        true
+        self.play_complete(terminal, session, effect, None, cx)
     }
     fn play_complete(
         &mut self,
         terminal: String,
         session: String,
         effect: Complete,
-        preview: bool,
+        shown: Option<&ShownSession>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         self.layout.completing_seq += 1;
         let seq = self.layout.completing_seq;
+        if let Some(shown) = shown {
+            if !self.record_decision(shown, Outcome::Completed, Some((&terminal, seq)), cx) {
+                return false;
+            }
+            self.layout.changes.remove(&terminal);
+        }
+        let preview = shown.is_none();
+        let target = shown.and_then(ShownSession::close_target);
         let glyphs = match (effect.style, self.layout.panes.get(&terminal)) {
             (Style::Dissolve, Some(pane)) => pane.read(cx).glyph_cells(),
             _ => vec![],
@@ -263,6 +267,7 @@ impl Workbench {
             terminal.clone(),
             Run {
                 seq,
+                applied: None,
                 start: Instant::now(),
                 effect,
                 session: session.clone(),
@@ -272,16 +277,6 @@ impl Workbench {
                 pinned: None,
             },
         );
-        if !preview {
-            self.edit(
-                Edit::SetOutcome {
-                    seen: None,
-                    id: session.clone(),
-                    outcome: Outcome::Completed,
-                },
-                cx,
-            );
-        }
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(effect.duration).await;
@@ -290,20 +285,38 @@ impl Workbench {
                     Some(run) if run.seq == seq && run.pinned.is_none() => {}
                     _ => return,
                 }
-                this.layout.completing.remove(&terminal);
-                let done = !preview
-                    && this
-                        .workspace
-                        .agent_sessions
-                        .iter()
-                        .any(|s| s.id == session && s.outcome == Outcome::Completed);
-                if done {
-                    this.close_pane(&terminal, cx);
+                let run = this
+                    .layout
+                    .completing
+                    .remove(&terminal)
+                    .expect("matched animation");
+                if !preview {
+                    match (run.applied, target) {
+                        (Some(version), Some((run, turn, input))) => this.edit(
+                            Edit::CloseCompleted {
+                                run,
+                                turn,
+                                input,
+                                version,
+                            },
+                            cx,
+                        ),
+                        (Some(_), None) => {
+                            this.error =
+                                Some(t!("已标记完成，无法确认原来的终端和轮次，已保留画面").into())
+                        }
+                        (None, _) => {
+                            this.error.get_or_insert_with(|| {
+                                t!("尚未确认这次完成操作，已保留画面").into()
+                            });
+                        }
+                    }
                 }
                 cx.notify();
             });
         })
         .detach();
+        true
     }
     /// The run's style and progress on this pane, if one is playing.
     pub(super) fn completing(&self, terminal: &str) -> Option<(Style, f32)> {

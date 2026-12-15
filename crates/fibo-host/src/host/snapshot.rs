@@ -7,6 +7,51 @@ impl Host {
         self.overlay(&mut w);
         w
     }
+    /// Close uses the snapshot's evidence plus any bytes the reader has already
+    /// received but not published (e.g. while waiting for the screen to settle).
+    /// Inspect only the target. No PTY writes or external calls under either lock.
+    pub(super) fn review_snapshot(&self, run: Option<&AgentRun>) -> io::Result<Workspace> {
+        let mut facts = self.snapshot();
+        let Some(run) = run else {
+            return Ok(facts);
+        };
+        let id = run.terminal.as_str();
+        if self.live_run(run).is_none() {
+            facts.agent_runs.remove(&run.session);
+            return Ok(facts);
+        }
+        let Some(s) = facts.current_agent(id) else {
+            return Ok(facts);
+        };
+        let (session, runtime) = (s.id.clone(), s.runtime);
+        let Some(c) = facts.content.get_mut(&session) else {
+            return Ok(facts);
+        };
+        let pending = if let Some(terminal) = self.terminals.get(id) {
+            let (tail, busy) = {
+                let live = lock(terminal)?;
+                let tail = live.vt.tail_text(usize::from(live.rows))?;
+                let busy = live.exited
+                    || live.reports.pending()
+                    || (!self.title_busy.contains_key(id)
+                        && crate::agents::adapter(runtime).title_busy(&live.title) == Some(true));
+                (tail, busy)
+            };
+            busy || crate::screen_rules::explain(crate::screen_rules::rules(runtime), &tail)
+                .waiting()
+                || crate::screen_ask::trust_screen(&tail).is_some()
+                || crate::screen_ask::update_screen(&tail).is_some()
+                || (!self.screen_busy.contains_key(id)
+                    && crate::agents::adapter(runtime).screen_busy(&tail) == Some(true))
+                || found_shells::reports_background(runtime, &tail)
+        } else {
+            true
+        };
+        if pending {
+            std::sync::Arc::make_mut(c).live_pending = true;
+        }
+        Ok(facts)
+    }
     /// What changed since `base`. Content is shared with the host's own, so what no one
     /// changed compares by pointer and nothing is copied.
     #[cfg(test)]
@@ -30,6 +75,11 @@ impl Host {
             let Some(terminal) = &s.terminal else {
                 continue;
             };
+            if self.recognition.asks_first(terminal) {
+                if let Some(c) = w.content.get_mut(&s.id) {
+                    std::sync::Arc::make_mut(c).live_pending = true;
+                }
+            }
             let title = self.title_busy.get(terminal);
             let screen = self.screen_busy.get(terminal);
             if title.is_none() && screen.is_none() {
@@ -89,6 +139,11 @@ impl Host {
                 c.signal_detail = "确认框已答，画面上的计时行又出现了".into();
             }
         }
+        for wait in self.waits.values() {
+            if let Some(c) = w.content.get_mut(&wait.session) {
+                Arc::make_mut(c).project_wait(&wait.key, wait.logged);
+            }
+        }
         // A prompt visible on a live agent's screen outranks a log that has not caught up.
         // The source stays marked so it is never mistaken for a transcript record.
         for s in w.agent_sessions.iter().filter(|s| s.current) {
@@ -98,24 +153,37 @@ impl Host {
             let Some(c) = w.content.get_mut(&s.id).map(std::sync::Arc::make_mut) else {
                 continue;
             };
+            c.live_pending |= seen.waiting();
             c.approval = seen.approval().unwrap_or_default().to_owned();
             // The first banner can precede the asynchronous provider lookup.
             c.permission_prompt = seen.blocks_chat_input() && c.approval.is_empty();
             c.plan_menu = crate::screen_plan::auto_or_manual(seen);
             if let Some(t) = &s.terminal {
                 self.overlay_http_ask(t, c);
+                c.wait_instance = self.wait_instance(t);
             }
             match seen.question() {
                 Some(question) if c.turn != fibo_core::content::Turn::Waiting => {
                     c.turn = fibo_core::content::Turn::Waiting;
                     c.waiting = format!("{question}（画面上的提示）");
                     // The episode the log or a hook will record for this same dialog.
-                    c.waiting_episode += 1;
+                    c.begin_wait();
                     c.signal = "画面".into();
                     c.signal_detail = seen.detail();
                 }
                 Some(_) => (),
                 None => c.screen_check = seen.fallback(),
+            }
+            // Numbered buttons and their labels must describe the same observation.
+            // A transcript from an earlier dialog may still be waiting for input.
+            if let Some(question) = seen.question() {
+                if seen.rule().is_some_and(|r| r.id == "choice") {
+                    c.waiting = question.to_owned();
+                    c.choices = wait::numbered_choices(seen);
+                } else if crate::screen_plan::is_plan(seen) {
+                    c.waiting = seen.plan.as_deref().unwrap_or(question).to_owned();
+                    c.choices.clear();
+                }
             }
         }
         // What the program itself reports outranks every guess above and the log: it is
@@ -157,6 +225,7 @@ impl Host {
             pending_tasks,
             lost_agents,
             agent_launch,
+            agent_runs: _,
             agent_starts,
             background_jobs,
             quiet_spaces,
@@ -187,6 +256,7 @@ impl Host {
             pending_tasks: pending_tasks.clone(),
             lost_agents: lost_agents.clone(),
             agent_launch: agent_launch.clone(),
+            agent_runs: self.agent_runs(),
             agent_starts: agent_starts.clone(),
             background_jobs: background_jobs.clone(),
             quiet_spaces: quiet_spaces.clone(),

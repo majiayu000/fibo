@@ -263,6 +263,28 @@ fn remote_stop_on_codex_presses_esc_and_replies_once_it_stopped() {
 }
 
 #[test]
+fn an_interrupt_cannot_borrow_the_new_execution_of_the_same_turn() {
+    let h = Host::start();
+    fake_codex(&h, "esc", &["1b"], 1);
+    let mut r = Remote::open(&h, None, &[]);
+    wait_phase(&mut r, "esc", "working");
+    let mut old = r.scoped(json!({ "op": "stop", "terminal": "esc", "request": "late" }));
+    assert!(
+        old.get("turn").is_none(),
+        "an old bridge would drop the run"
+    );
+    let legacy = json!({"op":"stop","terminal":"esc","turn":old["running_turn"],
+        "session":old["session"],"request":"legacy"});
+    r.error(legacy);
+    old["run"] = "earlier-execution".into();
+    r.error(old);
+    assert!(h.call(Request::Interrupt { id: "esc".into() }).is_err());
+    assert!(!h.screen("esc").contains("KEY="));
+    r.ok_control(json!({ "op": "stop", "terminal": "esc", "request": "current" }));
+    assert!(h.screen("esc").contains("keys: 1b"));
+}
+
+#[test]
 fn delayed_stop_and_confirmation_cannot_follow_the_terminal_to_a_new_turn() {
     use fibo_core::protocol::{AgentControl, ControlTarget};
     use std::io::Write;
@@ -274,7 +296,7 @@ fn delayed_stop_and_confirmation_cannot_follow_the_terminal_to_a_new_turn() {
     let first = r.scoped(json!({ "op": "stop", "terminal": "esc", "request": "earlier" }));
     let target = ControlTarget {
         session: first["session"].as_str().unwrap().to_owned(),
-        turn: first["turn"].as_str().unwrap().to_owned(),
+        turn: first["running_turn"].as_str().unwrap().to_owned(),
     };
     assert!(!target.turn.is_empty());
     let next = json!({
@@ -289,20 +311,21 @@ fn delayed_stop_and_confirmation_cannot_follow_the_terminal_to_a_new_turn() {
     let until = Instant::now() + Duration::from_secs(30);
     let later = loop {
         let current = r.scoped(json!({ "op": "stop", "terminal": "esc", "request": "later" }));
-        if current["turn"] != first["turn"] {
+        if current["running_turn"] != first["running_turn"] {
             break current;
         }
         assert!(Instant::now() < until, "the next turn did not show");
         std::thread::sleep(Duration::from_millis(50));
     };
     assert_eq!(later["session"], first["session"]);
+    let run = first["run"].as_str().unwrap().to_owned();
     let refused = r.error(first);
     assert!(refused.contains("终端中的对话或轮次已变"), "{refused}");
     let ended = h
         .call(Request::ControlAgent {
             id: "esc".into(),
             target,
-            action: AgentControl::AwaitInterrupt,
+            action: AgentControl::AwaitInterrupt { run },
         })
         .unwrap_err()
         .to_string();
@@ -322,8 +345,25 @@ fn the_windows_interrupt_on_codex_is_esc_and_hears_when_it_stopped() {
     let mut r = Remote::open(&h, None, &[]);
     wait_phase(&mut r, "esc", "working");
     let id = "esc".to_owned();
-    h.call(Request::Interrupt { id: id.clone() }).unwrap();
-    let ended = h.call(Request::AwaitInterrupt { id: id.clone() }).unwrap();
+    let w = h.workspace();
+    let run = w.agent_run(&id).unwrap();
+    let control = |action| Request::ControlAgent {
+        id: id.clone(),
+        target: ControlTarget {
+            session: run.session.clone(),
+            turn: w.current_turn(&run.session).unwrap().into(),
+        },
+        action,
+    };
+    let interrupt = control(AgentControl::Interrupt {
+        run: run.token.clone(),
+    });
+    h.call(interrupt.clone()).unwrap();
+    let ended = h
+        .call(control(AgentControl::AwaitInterrupt {
+            run: run.token.clone(),
+        }))
+        .unwrap();
     assert!(
         matches!(
             ended,
@@ -340,7 +380,7 @@ fn the_windows_interrupt_on_codex_is_esc_and_hears_when_it_stopped() {
     let cards = list["terminals"].as_array().unwrap();
     let card = cards.iter().find(|c| c["id"] == "esc").unwrap();
     assert_eq!(card["status_label"], "停下了", "{card}");
-    let e = h.call(Request::Interrupt { id: id.clone() }).unwrap_err();
+    let e = h.call(interrupt).unwrap_err();
     assert!(e.to_string().contains("没有要中断的"), "{e}");
     std::thread::sleep(Duration::from_millis(300));
     let screen = h.screen("esc");

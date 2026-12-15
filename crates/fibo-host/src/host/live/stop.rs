@@ -150,7 +150,19 @@ pub(in crate::host) fn resume_closed_terminal(
             .iter()
             .any(|group| has_original_member(group.id, &group.members));
     if eligible {
-        // The old host already sent HUP. Resume only its deadline.
+        // A retry can arrive while the original timer is still armed. Do not
+        // replace it or restart the grace period.
+        if let Some(state) = host
+            .closed
+            .get(&closing.terminal)
+            .filter(|state| state.armed() && state.handed == closing)
+        {
+            if let Some(request) = request {
+                state.bind_request(request);
+            }
+            return true;
+        }
+        // HUP may already have gone out. Resume only the recorded deadline.
         let remaining = closing.deadline_ms.saturating_sub(now_ms());
         let delay = Duration::from_millis(remaining).min(HANGUP_GRACE);
         arm_close(host, closing, request, delay);

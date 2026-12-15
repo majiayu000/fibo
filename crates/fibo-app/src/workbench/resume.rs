@@ -113,7 +113,8 @@ impl Workbench {
             && already_resumed
             && matches!(session.outcome, Outcome::Completed | Outcome::Abandoned)
         {
-            self.settle_session(session, Outcome::Open, false, cx);
+            let shown = ShownSession::capture(&self.workspace, session);
+            self.settle_session(&shown, Outcome::Open, false, cx);
         }
     }
     /// What showing a lost pane does before it comes back by itself: true when the pane

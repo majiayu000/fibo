@@ -149,6 +149,13 @@ export function useChatDraft(target?: ChatDraftTarget) {
   return useSyncExternalStore(subscribe, read, read);
 }
 
+/** A recovered message or an approval note must not replace an unsent edit. */
+export function restoreDraft(current: ChatDraft, attempt: DraftBody): ChatDraft {
+  return hasContent(current)
+    ? { ...current, saved: [...(current.saved ?? []), attempt].slice(-MAX_SAVED_DRAFTS) }
+    : { ...current, ...attempt };
+}
+
 /** Leave the box open for the next draft while the previous one is on its way. */
 export async function sendDraft(update: UpdateChatDraft, attempt: DraftBody, send: () => Promise<boolean>) {
   update((current) => ({ ...current, ...EMPTY_DRAFT }));
@@ -157,9 +164,7 @@ export async function sendDraft(update: UpdateChatDraft, attempt: DraftBody, sen
     sent = await send();
   } finally {
     if (!sent && hasContent(attempt)) {
-      update((current) => hasContent(current)
-        ? { ...current, saved: [...(current.saved ?? []), attempt].slice(-MAX_SAVED_DRAFTS) }
-        : { ...current, ...attempt });
+      update((current) => restoreDraft(current, attempt));
     }
   }
 }

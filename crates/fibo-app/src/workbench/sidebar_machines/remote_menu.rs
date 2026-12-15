@@ -47,7 +47,9 @@ impl Workbench {
         };
         let w = view.read(cx);
         let session = self.target_session(index, terminal, cx);
-        let mut entries = session.map_or_else(Vec::new, |id| w.session_menu_entries(&id));
+        let mut entries = session
+            .and_then(|id| w.shown_session(&id))
+            .map_or_else(Vec::new, |shown| w.session_menu_entries(&shown));
         // An ended or exited terminal there has no live terminal to pin.
         let live = w
             .workspace

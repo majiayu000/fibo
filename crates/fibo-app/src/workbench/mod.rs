@@ -12,6 +12,7 @@ use crate::{
 };
 use fibo_core::{model::*, protocol::*};
 use gpui::{Context, Entity, Focusable, Window, div, prelude::*, px};
+use requests::ShownSession;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -72,6 +73,9 @@ pub struct Workbench {
 #[derive(Clone)]
 struct PaneMenu {
     terminal: String,
+    shown: Option<ShownSession>,
+    /// An unbound Agent also has no shown conversation. Only a shell gets Ctrl-C.
+    shell: bool,
     position: gpui::Point<gpui::Pixels>,
     page: MenuPage,
     /// The path right-clicked on, which puts its own entries at the top.
@@ -145,7 +149,7 @@ pub(super) enum Closing {
     /// Restarting an older host: every terminal ends with it.
     Host,
     /// Stopping the Agent in this terminal; the terminal and its shell stay.
-    Agent(String),
+    Agent(AgentRun),
     /// A pane 标记完成 could not tie to a conversation: closing is all that is left of it.
     Unmatched(String),
 }
@@ -580,6 +584,7 @@ impl Workbench {
                 reopened: HashSet::new(),
                 completing: HashMap::new(),
                 completing_seq: 0,
+                pending_marks: HashMap::new(),
                 spots: Default::default(),
             },
             attention: Attention {
@@ -633,7 +638,9 @@ impl Workbench {
         }
     }
     fn replace_workspace(&mut self, mut w: Workspace, cx: &mut Context<Self>) {
-        self.follow_review_tabs(&w);
+        if self.overview.cleanup_review || self.store.closing_completed() {
+            self.follow_closed_tab(&w);
+        }
         if let Some(id) = self.overview.cleanup.get(self.overview.cleanup_index) {
             let old = self.workspace.agent_sessions.iter().find(|s| &s.id == id);
             let new = w.agent_sessions.iter().find(|s| &s.id == id);

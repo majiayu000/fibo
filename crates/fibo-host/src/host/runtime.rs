@@ -96,6 +96,7 @@ struct Taken {
     replies: Arc<Mutex<Vec<u8>>>,
     report: Option<ProgramReport>,
     hook_token: Option<String>,
+    wait: Option<HandedWait>,
 }
 struct Takeover {
     stream: local::Stream,
@@ -185,6 +186,7 @@ fn take_over(root: &Path) -> io::Result<Takeover> {
                 replies,
                 report,
                 hook_token: handed.hook_token,
+                wait: handed.wait,
             })
         })
         .collect::<io::Result<Vec<_>>>()?;
@@ -342,6 +344,7 @@ pub(super) fn serve_runtime(
         http_asks: HashMap::new(),
         screen_waits: HashMap::new(),
         screen_answered: HashMap::new(),
+        waits: HashMap::new(),
         title_busy: HashMap::new(),
         screen_busy: HashMap::new(),
         hooks: Default::default(),
@@ -371,7 +374,7 @@ pub(super) fn serve_runtime(
                     eprintln!("persist exit {id}: {e}");
                 }
             }
-            if let Err(e) = lock(&host).and_then(|mut h| h.agent_exited(pid)) {
+            if let Err(e) = lock(&host).and_then(|mut h| h.observed_exit(pid)) {
                 eprintln!("persist Agent exit: {e}");
             }
         }
@@ -443,6 +446,9 @@ pub(super) fn serve_runtime(
                 .recognition
                 .terminal_reports
                 .insert(t.id.clone(), report);
+        }
+        if let Some(wait) = t.wait {
+            guard.restore_wait(&t.id, wait);
         }
         if let Some(token) = t.hook_token {
             guard.terminal_tokens.insert(t.id.clone(), token);

@@ -4,6 +4,7 @@ import { drop, mark, stillQueued, useOutbox } from '../store/outbox';
 import { useHub, write } from './hub';
 import { oops } from '../actions';
 import { tr } from '../i18n';
+import { stillBlocks, waitView } from '../ui/waits';
 
 export function Pump() {
   const { loaded, machines } = useHub();
@@ -50,7 +51,10 @@ export function Pump() {
         continue;
       }
       const card = m.cards.find((c) => c.id === u.terminal);
-      if (card?.approval || card?.trust || card?.update) {
+      // A queued message cannot confirm a menu warning on the user's behalf.
+      const waiting = card?.phase === 'waiting' ? card.waiting : null;
+      const kind = card?.wait_kind;
+      if (card?.trust || card?.update || stillBlocks(!!card?.approval, waitView(waiting, kind), waiting, kind)) {
         blockedLanes.add(lane);
         continue;
       }

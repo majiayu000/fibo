@@ -4,13 +4,13 @@
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, Pressable, Text, View } from 'react-native';
-import { answerOther, approve, deny, oops } from '@/actions';
-import { type ControlTarget, writeAgentControl } from '@/remote/agentControl';
+import { approve, canAnswer, deny, oops, pressWaitKey } from '@/actions';
+import { type ControlTarget, approvalScope, stopTurn, writeAgentControl } from '@/remote/agentControl';
 import { catchUp } from '@/remote/gap';
 import { type HistoryPage, mergeChat as merge, readChatPage } from '@/remote/chatHistory';
 import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, transcribe, useHub, write } from '@/remote/hub';
 import { UNSURE } from '@/remote/named';
-import { approvalScope, useAsk } from '@/remote/useAsk';
+import { useAsk } from '@/remote/useAsk';
 import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
 import { chatDraftKey } from '@/store/chatDraft';
@@ -35,7 +35,7 @@ import { type Message, Theirs } from '@/ui/message';
 import { PendingLine, pendingText } from '@/ui/pendingLine';
 import { partialWords, readBackWords } from '@/ui/parse';
 import { WaitPanel } from '@/ui/waitpanel';
-import { otherKey, sendBlocked, starting as startingView, waitView } from '@/ui/waits';
+import { sendBlocked, starting as startingView, waitView } from '@/ui/waits';
 import { RunningWord, spaceName } from '@/ui/row';
 import { TerminalSheet } from '@/ui/sheets';
 import { hasEffort, type ModeKind } from '@/ui/modes';
@@ -390,9 +390,10 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   const starting = online && card?.phase === 'shell' && !!card.agent && !card.trust && !card.update;
   const view = waitView(waiting, waitKind) ?? (starting ? startingView() : null);
   // Repeating the text confirms the menu that showed the warning.
+  const instance = card?.wait_instance;
   const waitScope = useMemo(
-    () => ({ chat: noticeScope, cardSession, turn: displayedTurn, approval, waiting, waitKind, starting }),
-    [noticeScope, cardSession, displayedTurn, approval, waiting, waitKind, starting],
+    () => ({ chat: noticeScope, cardSession, turn: displayedTurn, instance, approval, waiting, waitKind, starting }),
+    [noticeScope, cardSession, displayedTurn, instance, approval, waiting, waitKind, starting],
   );
   const guarded = useRef<{ scope: typeof waitScope; text: string | null; notice: string } | null>(null);
   useEffect(() => {
@@ -480,28 +481,20 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     }
   }
 
-  async function act(op: string, fields: Record<string, unknown>) {
+  async function press(key: string) {
+    if (!card) return;
     try {
-      await write(machine, op, { terminal, ...fields });
+      await pressWaitKey(machine, device, card, key);
       showActionNotice('');
-      setTimeout(() => refresh(machine), 300);
     } catch (e) {
       showActionNotice((e as Error).message);
     }
   }
 
-  async function sendKeys(keys: string[]) {
-    await act('keys', { keys });
-  }
-
   async function stop() {
-    if (!displayedSession || !displayedTurn) return;
-    if (!scopedControls) {
-      showActionNotice(tr('手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本'));
-      return;
-    }
+    if (!card || !displayedSession || !displayedTurn) return;
     try {
-      const done = await writeAgentControl<{ closed_background?: boolean }>(machine, 'stop', { terminal, session: displayedSession, turn: displayedTurn });
+      const done = await stopTurn(machine, device, card);
       showActionNotice(done?.closed_background ? tr('这一轮中断了。它后台没结束的命令也一起关了。') : '', displayedTurn);
       setTimeout(() => refresh(machine), 300);
     } catch (e) {
@@ -509,10 +502,10 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     }
   }
 
-  const ask = useAsk(machine, card, online);
+  const ask = useAsk(machine, card, online, m?.link.device);
   const [askLines, setAskLines] = useState<number | null>(null);
-  const answerButtons = rowAnswers(ask, askLines, !!card?.session && supports(m, 'approvalscope'));
-  const settled = useSettled(JSON.stringify([...approvalScope(card), ask.subject, ask.note, ask.detail, answerButtons]));
+  const answerButtons = rowAnswers(ask, askLines, !!card && canAnswer(m, card, ask));
+  const settled = useSettled(JSON.stringify([ask.device, ...approvalScope(card), ask.subject, ask.note, ask.detail, answerButtons]));
   const agent = agentName(card);
   // Only Claude offers one, only between turns with nothing else being asked. The card names
   // the turn, so this does not wait on the messages of a conversation still being read.
@@ -713,19 +706,19 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       )}
       {!!card?.trust && online && (
         <View style={{ marginHorizontal: 12, marginBottom: 10, padding: 14, borderRadius: 20, borderWidth: 1.5, borderColor: t.wait, backgroundColor: t.card }}>
-          <TrustAsk machine={machine} card={card} can={supports(m, 'trust')} />
+          <TrustAsk machine={machine} device={device} card={card} can={supports(m, 'trust')} />
         </View>
       )}
       {!card?.trust && !!card?.update && online && (
         <View style={{ marginHorizontal: 12, marginBottom: 10, padding: 14, borderRadius: 20, borderWidth: 1.5, borderColor: t.wait, backgroundColor: t.card }}>
-          <UpdateAsk machine={machine} card={card} can={supports(m, 'update')} />
+          <UpdateAsk machine={machine} device={device} card={card} can={supports(m, 'update')} />
         </View>
       )}
       {!!view && (
         <WaitPanel
-          view={view} canKey={supports(m, 'keys')} onKeys={(keys) => void sendKeys(keys)} onTerminal={() => setTerm(true)}
-          other={supports(m, 'input') ? otherKey(view, card?.agent) : null}
-          onOther={(key, words) => void answerOther(machine, terminal, key, words).then(() => showActionNotice(''), (e) => showActionNotice((e as Error).message))}
+          key={JSON.stringify([machine, device, terminal, ...approvalScope(card)])}
+          view={view} canKey={supports(m, 'keys') && !starting && !!card?.session && !!instance}
+          onKey={press} onTerminal={() => setTerm(true)}
         />
       )}
       {!!error && <Notice tone="danger" text={error} />}

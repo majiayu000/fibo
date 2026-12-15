@@ -147,6 +147,14 @@ pub enum Request {
         version: String,
         request: Option<RequestId>,
     },
+    /// Completing a particular execution from a live pane. An older host must
+    /// not process a decision whose observed execution it cannot check.
+    DecideRunOutcome {
+        edit: Edit,
+        version: String,
+        request: Option<RequestId>,
+        run: crate::model::AgentRun,
+    },
     /// Makes this directory a space or uses the existing one. A named replay looks up
     /// the original space by ID, including after it moves to another directory.
     AddFolderSpace {
@@ -246,9 +254,11 @@ pub enum Request {
     TerminalCwd {
         id: String,
     },
+    /// Old clients have no evidence of which execution the user selected.
     StopAgent {
         id: String,
     },
+    StopRun(crate::model::AgentRun),
     Stop {
         id: String,
     },
@@ -448,24 +458,29 @@ pub enum Request {
     },
     /// A remote answer with the prompt and scope checked after any saved receipt.
     AnswerPrompt(ApprovalAnswer),
-    /// Answers an Agent's 「trust this folder?」, read off the screen before and after the
-    /// keys go out; refused when that prompt about `folder` is not what it shows.
-    AnswerTrust {
-        id: String,
-        folder: String,
-        trust: bool,
+    /// Keep these disjoint from the old unscoped wire shapes: an old host
+    /// must refuse rather than silently dropping the observed instance.
+    AnswerInstance {
+        instance: String,
+        answer: ApprovalAnswer,
     },
-    /// Interrupts the turn of the conversation in the terminal, with the key its CLI takes
-    /// for that (`Adapter::interrupt_key`), only while it is working: what its turn was at
-    /// that moment decides, not what a client saw earlier. The window's 中断这一轮 and a
-    /// phone's 停下 are both this and [`Request::AwaitInterrupt`].
+    WaitKey {
+        id: String,
+        target: ControlTarget,
+        instance: String,
+        key: String,
+    },
+    /// A paired phone must supply the observed startup prompt. A direct
+    /// terminal command still checks the prompt at the head of the writer.
+    AnswerFirst {
+        id: String,
+        instance: Option<String>,
+        answer: FirstAnswer,
+    },
+    /// Older windows supplied only the pane id. Refuse these explicitly.
     Interrupt {
         id: String,
     },
-    /// After [`Request::Interrupt`]: replies [`Reply::Interrupted`] once the state says the
-    /// turn ended, with the Agent still there, and closes a command the turn left running.
-    /// Refused if it does not end within seconds or the Agent left. A key sent is not a turn
-    /// stopped. Outside `Once`: waiting must leave the terminal free for other input.
     AwaitInterrupt {
         id: String,
     },
@@ -477,7 +492,7 @@ pub enum Request {
     },
     Modes(crate::modes::ModeRequest),
     /// Typing, keys or an approval answer (`SendText`, `SendKeys`, `SendInput`,
-    /// `AnswerApproval`, `AnswerAlways`, `AnswerPrompt`, `AnswerTrust`, `Interrupt`) run
+    /// `AnswerApproval`, `AnswerAlways`, `AnswerInstance`, `AnswerFirst`, `WaitKey`, `ControlAgent`) run
     /// at most once under `request`: a resend after a lost reply gets the first outcome
     /// back (a phone or another computer that reconnected). Edits name themselves.
     Once {

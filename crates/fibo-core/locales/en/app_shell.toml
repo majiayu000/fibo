@@ -135,6 +135,7 @@
 "修登录" = "Fix login"
 "认对话时后台答非所问：{other}" = "Unexpected background service reply while matching session: {other}"
 "认不出对话：{e}" = "Couldn't match session: {e}"
+"已经识别对话，请确认后再标记完成" = "Conversation identified. Review it before marking it complete."
 
 [diagnostics]
 "此平台暂不支持扫描工作区" = "Worktree scans are unavailable on this platform."

@@ -9,7 +9,7 @@ pub(super) const INTERRUPT_SHELL: &str = tk!("中断（Ctrl-C）");
 /// The pane menu's items in four groups (None draws a rule between them): layout,
 /// text, the session and its todo, then what stops or closes something. Items are Chinese
 /// keys, which are also the action ids; the menu shows them with `i18n::say`.
-/// `agent`: the terminal holds a conversation.
+/// `agent`: this was not a known shell when the menu opened.
 pub(super) fn menu_rows(zoomed: bool, agent: bool) -> Vec<Option<&'static str>> {
     vec![
         Some(tk!("向右分屏")),
@@ -46,23 +46,166 @@ pub(super) fn interrupt_off(phase: Option<Phase>, interrupting: bool) -> Option<
     (phase != Some(Phase::Working)).then_some(t!("它这会儿没在干活，没有要中断的"))
 }
 
-impl Workbench {
-    pub(super) fn interrupt_blocked(&self, session: Option<&AgentSession>) -> Option<&'static str> {
-        let phase = session.map(|s| status_of(&self.workspace, s).phase());
-        interrupt_off(phase, self.layout.interrupting.is_some())
+fn shell(w: &Workspace, seen: &RecognitionStatus, id: &str) -> bool {
+    w.terminals
+        .iter()
+        .any(|t| t.id == id && t.state == ProcessState::Running)
+        && !w.agent_starts.contains_key(id)
+        && !seen.terminal_notes.contains_key(id)
+        && fibo_core::remote_cards::agent(w, seen, id).is_none()
+}
+
+enum Interrupt<'a> {
+    Shell,
+    Turn(&'a AgentRun, &'a str),
+}
+
+impl PaneMenu {
+    /// An old click cannot pick up a replacement menu, even on the same terminal.
+    fn still_open(&self, current: Option<&Self>) -> bool {
+        current.is_some_and(|m| {
+            matches!(m.page, MenuPage::Main)
+                && m.terminal == self.terminal
+                && m.shell == self.shell
+                && m.shown == self.shown
+        })
     }
-    /// Interrupts the pane's turn. The reply comes when it has ended; what stops it from
-    /// ending shows in the notice strip. One at a time: a second key could land on whatever
-    /// replaced the menu the first one answered.
-    pub(super) fn interrupt_turn(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.layout.interrupting.is_some() {
+
+    fn interrupt(
+        &self,
+        w: &Workspace,
+        seen: &RecognitionStatus,
+        busy: bool,
+    ) -> Result<Interrupt<'_>, &'static str> {
+        let id = &self.terminal;
+        let changed = t!("终端中的对话或轮次已变，请看一下再操作");
+        let unknown = t!("Agent 进程身份未确认，未发送停止信号");
+        if self.shell {
+            return shell(w, seen, id)
+                .then_some(Interrupt::Shell)
+                .ok_or(changed);
+        }
+        let shown = self.shown.as_ref().ok_or(unknown)?;
+        let SeenSession { turn, .. } = &shown.seen;
+        let run = shown
+            .run
+            .as_ref()
+            .filter(|r| !r.token.is_empty())
+            .ok_or(unknown)?;
+        let session = w
+            .current_agent(id)
+            .filter(|s| {
+                s.id == shown.id
+                    && !turn.is_empty()
+                    && w.current_turn(&s.id) == Some(turn.as_str())
+                    && live_terminal(w, s).is_some()
+            })
+            .ok_or(changed)?;
+        if w.session_run(session).as_ref() != Some(run) {
+            return Err(t!("Agent 进程身份已变化，未发送停止信号"));
+        }
+        if let Some(reason) = interrupt_off(Some(status_of(w, session).phase()), busy) {
+            return Err(reason);
+        }
+        Ok(Interrupt::Turn(run, turn))
+    }
+}
+
+fn interrupt_requests(run: &AgentRun, turn: &str) -> [Request; 2] {
+    let control = |action| Request::ControlAgent {
+        id: run.terminal.clone(),
+        target: ControlTarget {
+            session: run.session.clone(),
+            turn: turn.to_owned(),
+        },
+        action,
+    };
+    [
+        control(AgentControl::Interrupt {
+            run: run.token.clone(),
+        }),
+        control(AgentControl::AwaitInterrupt {
+            run: run.token.clone(),
+        }),
+    ]
+}
+
+impl Workbench {
+    pub(super) fn pane_menu(
+        &self,
+        id: &str,
+        position: gpui::Point<gpui::Pixels>,
+        path: Option<crate::terminal::pane::Hovered>,
+    ) -> PaneMenu {
+        let shown = self.shown_pane(id);
+        PaneMenu {
+            shell: shown.is_none() && shell(&self.workspace, self.store.recognition(), id),
+            shown,
+            terminal: id.to_owned(),
+            position,
+            page: MenuPage::Main,
+            path,
+        }
+    }
+
+    pub(super) fn interrupt_blocked(&self, menu: &PaneMenu) -> Option<&'static str> {
+        menu.interrupt(
+            &self.workspace,
+            self.store.recognition(),
+            self.layout.interrupting.is_some(),
+        )
+        .err()
+    }
+    /// Both commands must use the menu that installed this click handler.
+    pub(super) fn process_from_menu(
+        &mut self,
+        menu: &PaneMenu,
+        action: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if !menu.still_open(self.layout.menu.as_ref()) {
+            self.error = Some(t!("终端中的对话或轮次已变，请看一下再操作").into());
+            self.unsure = None;
+            cx.notify();
             return;
         }
-        self.layout.interrupting = Some(id.to_owned());
-        let first = self.store.send(Request::Interrupt { id: id.to_owned() });
-        let then = self
-            .store
-            .send(Request::AwaitInterrupt { id: id.to_owned() });
+        self.layout.menu = None;
+        cx.notify();
+        if action == tk!("停止 Agent") {
+            if let Some(run) = menu
+                .shown
+                .as_ref()
+                .and_then(|s| s.run.as_ref())
+                .filter(|run| self.workspace.agent_run(&menu.terminal).as_ref() == Some(run))
+            {
+                self.request_close(Closing::Agent(run.clone()), cx);
+            } else {
+                self.error = Some(t!("Agent 进程身份已变化，未发送停止信号").into());
+                self.unsure = None;
+            }
+            return;
+        }
+        let [first, then] = match menu.interrupt(
+            &self.workspace,
+            self.store.recognition(),
+            self.layout.interrupting.is_some(),
+        ) {
+            Ok(Interrupt::Shell) => {
+                if let Some(pane) = self.layout.panes.get(&menu.terminal) {
+                    pane.update(cx, |p, cx| p.interrupt(cx));
+                }
+                return;
+            }
+            Ok(Interrupt::Turn(run, turn)) => interrupt_requests(run, turn),
+            Err(why) => {
+                self.error = Some(why.into());
+                self.unsure = None;
+                return;
+            }
+        };
+        self.layout.interrupting = Some(menu.terminal.clone());
+        let first = self.store.send(first);
+        let then = self.store.send(then);
         let task = cx.background_spawn(async move {
             first.await?;
             then.await
@@ -78,13 +221,133 @@ impl Workbench {
             });
         })
         .detach();
-        cx.notify();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn opened(w: &Workspace, seen: &RecognitionStatus, id: &str) -> PaneMenu {
+        PaneMenu {
+            terminal: id.into(),
+            shown: w.current_agent(id).map(|s| ShownSession::capture(w, s)),
+            shell: shell(w, seen, id),
+            position: gpui::point(px(0.), px(0.)),
+            page: MenuPage::Main,
+            path: None,
+        }
+    }
+
+    fn running() -> Workspace {
+        let mut w = fibo_core::sample::every_state();
+        std::sync::Arc::make_mut(w.content.get_mut("running").unwrap()).turn_key = "first".into();
+        w.agent_runs.insert(
+            "running".into(),
+            RunStamp {
+                token: "original".into(),
+                input: Some(0),
+            },
+        );
+        w
+    }
+
+    #[test]
+    fn interrupt_and_confirmation_both_name_the_execution_from_the_open_menu() {
+        let mut w = running();
+        let seen = RecognitionStatus::default();
+        let menu = opened(&w, &seen, "pty-running");
+        w.revision += 1;
+        let Interrupt::Turn(run, turn) = menu.interrupt(&w, &seen, false).unwrap() else {
+            panic!("an Agent never gets Ctrl-C")
+        };
+        let [first, then] = interrupt_requests(run, turn);
+        for (request, waiting) in [(first, false), (then, true)] {
+            let Request::ControlAgent { id, target, action } = request else {
+                panic!("a terminal id alone must not interrupt")
+            };
+            assert_eq!(id, "pty-running");
+            assert_eq!(
+                target,
+                ControlTarget {
+                    session: "running".into(),
+                    turn: "first".into()
+                }
+            );
+            match action {
+                AgentControl::Interrupt { run } if !waiting => assert_eq!(run, "original"),
+                AgentControl::AwaitInterrupt { run } if waiting => assert_eq!(run, "original"),
+                _ => panic!("unexpected interrupt sequence"),
+            }
+        }
+        assert!(menu.interrupt(&w, &seen, true).is_err());
+        w.agent_runs.insert(
+            "running".into(),
+            RunStamp {
+                token: "restarted".into(),
+                input: Some(0),
+            },
+        );
+        assert!(menu.interrupt(&w, &seen, false).is_err());
+        assert!(!menu.still_open(Some(&opened(&w, &seen, "pty-running"))));
+        w.agent_runs.insert(
+            "running".into(),
+            RunStamp {
+                token: "original".into(),
+                input: Some(0),
+            },
+        );
+        std::sync::Arc::make_mut(w.content.get_mut("running").unwrap()).turn_key = "second".into();
+        assert!(menu.interrupt(&w, &seen, false).is_err());
+    }
+
+    #[test]
+    fn missing_turn_or_execution_never_borrows_a_later_one_or_becomes_ctrl_c() {
+        let seen = RecognitionStatus::default();
+        let mut w = running();
+        w.agent_runs.clear();
+        let no_run = opened(&w, &seen, "pty-running");
+        assert!(no_run.interrupt(&w, &seen, false).is_err());
+        w.agent_runs.insert(
+            "running".into(),
+            RunStamp {
+                token: "new".into(),
+                input: Some(0),
+            },
+        );
+        assert!(no_run.interrupt(&w, &seen, false).is_err());
+        let old = opened(&w, &seen, "pty-running");
+        std::sync::Arc::make_mut(w.content.get_mut("running").unwrap())
+            .turn_key
+            .clear();
+        let no_turn = opened(&w, &seen, "pty-running");
+        assert!(no_turn.interrupt(&w, &seen, false).is_err());
+        w.agent_sessions.clear();
+        assert!(shell(&w, &seen, "pty-running"));
+        assert!(old.interrupt(&w, &seen, false).is_err());
+        assert!(!old.still_open(None));
+    }
+
+    #[test]
+    fn ctrl_c_requires_a_shell_both_on_open_and_on_click() {
+        let mut w = running();
+        w.agent_sessions.clear();
+        w.agent_runs.clear();
+        let mut seen = RecognitionStatus::default();
+        let id = "pty-running";
+        let plain = opened(&w, &seen, id);
+        assert!(matches!(
+            plain.interrupt(&w, &seen, false),
+            Ok(Interrupt::Shell)
+        ));
+        seen.terminal_agents.insert(id.into(), Agent::Codex);
+        let unbound = opened(&w, &seen, id);
+        assert!(!unbound.shell);
+        assert!(plain.interrupt(&w, &seen, false).is_err());
+        seen.terminal_agents.clear();
+        assert!(unbound.interrupt(&w, &seen, false).is_err());
+        assert!(!unbound.still_open(Some(&plain)));
+    }
 
     /// The row says what it does in each kind of pane: a shell gets Ctrl-C and says so, an
     /// Agent gets whatever its CLI takes, which is not Ctrl-C for Codex.

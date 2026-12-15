@@ -6,8 +6,10 @@
 //! a turn running in a Fibo terminal and one running in a log are both 在跑.
 //! Whether you have looked yet is attention, not a state: an unseen finished turn is
 //! still 等你验收.
-use crate::content::{Content, LeftBehind, Turn};
+use crate::content::{Content, Turn};
+mod review;
 use crate::model::{AgentSession, Outcome, ProcessState, Task, Terminal, Workspace};
+pub use review::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -34,6 +36,11 @@ pub enum Status {
 }
 
 impl Status {
+    /// A review may produce a banner. Only a blocking event can ring on its own.
+    pub fn desktop_enabled(self, settings: &crate::model::Settings) -> bool {
+        settings.notifications || (settings.sound && self.blocked())
+    }
+
     pub const ALL: [Self; 10] = [
         Self::Waiting,
         Self::Error,
@@ -431,22 +438,6 @@ pub fn of_terminal(
         Some(s) => Some(of(w, s, now)),
         None => report.map(|r| of_program(&r.state)),
     }
-}
-
-/// What this session's finished turn left running in its live terminal: a note on its
-/// state, not a state. Closing that terminal may end it, so 逐个验收 keeps out of it.
-pub fn left_behind(w: &Workspace, s: &AgentSession) -> Option<String> {
-    left_behind_detail(w, s).map(LeftBehind::into_text)
-}
-
-pub fn left_behind_detail(w: &Workspace, s: &AgentSession) -> Option<LeftBehind> {
-    live_terminal(w, s)?;
-    w.content.get(&s.id)?.left_behind_detail()
-}
-
-/// A finished turn whose live terminal can be closed as part of review.
-pub fn can_complete_review(w: &Workspace, s: &AgentSession, now: u64) -> bool {
-    of(w, s, now) == Status::Review && left_behind_detail(w, s).is_none()
 }
 
 /// The session's state now. The only place that decides it.

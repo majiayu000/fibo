@@ -43,8 +43,8 @@ impl Workbench {
     }
     /// The 标记完成 button's click, and 「留着这个画面」 mid-run.
     pub fn visual_complete(&mut self, terminal: &str, cx: &mut Context<Self>) {
-        let session = self.pane_session(terminal).expect("no session").id.clone();
-        self.complete_pane(terminal.to_owned(), session, cx);
+        let session = self.shown_pane(terminal).expect("no session");
+        self.complete_pane(terminal.to_owned(), &session, cx);
     }
     /// The session card over the pane, as clicking its status opens it.
     pub fn visual_open_here(&mut self, terminal: &str, cx: &mut Context<Self>) {
@@ -59,8 +59,8 @@ impl Workbench {
         pin: Option<f32>,
         cx: &mut Context<Self>,
     ) {
-        let session = self.pane_session(terminal).expect("no session").id.clone();
-        self.complete_pane_with(terminal.to_owned(), session, effect, cx);
+        let session = self.shown_pane(terminal).expect("no session");
+        self.complete_pane_with(terminal.to_owned(), &session, effect, cx);
         self.pin_completing(terminal, pin);
     }
     /// Where a run is held for screenshots: `MOORING_COMPLETE_TS` as `from,to,step`. The
@@ -293,7 +293,7 @@ impl Workbench {
         at: gpui::Point<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.layout.session_menu = Some((None, id.to_owned(), at));
+        self.layout.session_menu = Some((None, self.shown_session(id).unwrap(), at));
         cx.notify();
     }
     /// Where the open session menu lists `title`.

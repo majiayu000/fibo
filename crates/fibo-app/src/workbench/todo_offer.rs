@@ -20,7 +20,7 @@ impl Workbench {
                 outcome: Outcome::Completed,
                 ..
             }
-            | Edit::CompleteReview { id, .. } => id,
+            | Edit::AcceptReview { id, .. } => id,
             _ => return,
         };
         self.offer_session_todos(id, cx);

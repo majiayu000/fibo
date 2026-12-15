@@ -16,7 +16,8 @@ pub(super) fn panes(host: &Host) -> Vec<Pane> {
     }
     // A session only the screen tied to its pane can move to another thread in the
     // same TUI; one its command line, hook or open file names cannot.
-    for (pid, id) in &host.agent_pids {
+    for (pid, process) in &host.agent_pids {
+        let id = &process.session;
         if let Some(s) = host.workspace.agent_sessions.iter().find(|s| {
             &s.id == id
                 && s.current
@@ -250,6 +251,7 @@ pub(super) fn release_subagents(
 pub(super) fn commit(
     shared: &Shared,
     bindings: Vec<(String, &Transcript)>,
+    original: &Workspace,
     panes: &[Pane],
     cached: &[Transcript],
 ) -> io::Result<()> {
@@ -260,7 +262,35 @@ pub(super) fn commit(
     let mut next = host.workspace.clone();
     let mut bound = vec![];
     let mut moved = false;
+    let mut rebound = false;
     for (terminal, t) in bindings {
+        // The screen and transcripts were read off-lock. A hook, process exit
+        // or replacement pane may now own either side of the proposed binding.
+        fn owner(s: &AgentSession) -> (&str, Option<&str>, Option<Binding>) {
+            (&s.id, s.terminal.as_deref(), s.binding)
+        }
+        if holder(original, t).map(owner) != holder(&host.workspace, t).map(owner)
+            || original.current_agent(&terminal).map(owner)
+                != host.workspace.current_agent(&terminal).map(owner)
+            || !panes.iter().filter(|(_, _, id, ..)| id == &terminal).all(
+                |(pid, live, _, runtime, s)| {
+                    host.terminals
+                        .get(&terminal)
+                        .is_some_and(|now| Arc::ptr_eq(live, now))
+                        && match s {
+                            Some(expected) => host.agent_pids.get(pid).is_some_and(|p| {
+                                p.terminal == terminal && p.session == expected.id
+                            }),
+                            None => host
+                                .unbound_pids
+                                .get(pid)
+                                .is_some_and(|(id, r)| id == &terminal && r == runtime),
+                        }
+                },
+            )
+        {
+            continue;
+        }
         if let Some(old) = next
             .agent_sessions
             .iter_mut()
@@ -268,6 +298,7 @@ pub(super) fn commit(
             .filter(|s| s.terminal.as_ref() != Some(&terminal))
         {
             old.current = false;
+            moved = true;
         }
         if next
             .observe_agent(crate::recognition::bound(
@@ -302,15 +333,19 @@ pub(super) fn commit(
         // session, and it is an unbound Agent again.
         let before = host.agent_pids.len();
         host.agent_pids
-            .retain(|pid, session| session != &id || pids.contains(pid));
+            .retain(|pid, p| p.session != id || pids.contains(pid));
         moved |= host.agent_pids.len() != before;
         for pid in pids {
             host.unbound_pids.remove(&pid);
-            host.agent_pids.insert(pid, id.clone());
+            rebound |= host.bind_process(pid, &terminal, &id);
         }
         host.unhint(&terminal);
     }
-    host.publish_status()?;
+    if rebound || moved {
+        host.bump_overlay_revision()?;
+    } else {
+        host.publish_status()?;
+    }
     drop(host);
     if moved {
         refresh_agents(shared, cached)?;
@@ -370,7 +405,7 @@ pub(super) fn associate_pane(shared: &Shared, id: &str) -> io::Result<Reply> {
         .into_iter()
         .filter(|(terminal, _)| terminal == id)
         .collect();
-    commit(shared, bindings, &panes, &cached)?;
+    commit(shared, bindings, &workspace, &panes, &cached)?;
     answer(
         lock(shared)?
             .workspace

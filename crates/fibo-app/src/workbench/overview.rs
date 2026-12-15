@@ -37,7 +37,7 @@ pub(super) struct OverviewState {
     pub(super) was_shown: bool,
     pub(super) here: Option<String>,
     /// The session whose 「你在这里」 card shows its secondary actions.
-    pub(super) here_more: Option<String>,
+    pub(super) here_more: Option<ShownSession>,
     pub(super) show_stale: bool,
     pub(super) show_closed: bool,
     pub(super) cleanup: Vec<String>,
@@ -74,7 +74,7 @@ pub(super) struct OverviewState {
     pub(super) spots: super::board_drawer::BoardSpots,
     pub(super) toast: Option<super::board_drawer::Toast>,
     pub(super) toast_seq: u64,
-    pub(super) card_menu: Option<String>,
+    pub(super) card_menu: Option<ShownSession>,
     /// Opened by coming back after a while, not by the user: titled 「欢迎回来」.
     pub(super) welcome: bool,
     /// Holds keyboard focus while the overview shows, so Esc returns to the panes.

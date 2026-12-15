@@ -87,12 +87,11 @@ impl Workbench {
             // 标记完成 on it, in its menu; asked for real, the fixture's screen names no
             // conversation, so the host's answer opens the close-only confirmation.
             "UnboundAgentMenu" => {
-                self.layout.menu = Some(PaneMenu {
-                    terminal: "pstart".into(),
-                    position: gpui::point(px(T::WINDOW_WIDTH / 2.), px(T::TOP * 3.)),
-                    page: MenuPage::Main,
-                    path: None,
-                })
+                self.layout.menu = Some(self.pane_menu(
+                    "pstart",
+                    gpui::point(px(T::WINDOW_WIDTH / 2.), px(T::TOP * 3.)),
+                    None,
+                ))
             }
             "UnboundAgentConfirm" => {
                 self.layout.menu = None;
@@ -185,7 +184,7 @@ impl Workbench {
             }
             "HereMore" => {
                 self.overview.here = self.workspace.current_agent("p0").map(|s| s.id.clone());
-                self.overview.here_more = self.overview.here.clone();
+                self.overview.here_more = self.shown_pane("p0");
             }
             // The filled form, the line being written last; the login shell's answer is
             // fixed so the run does not depend on what this machine has installed.
@@ -380,12 +379,11 @@ impl Workbench {
             }
             "PaneMenu" => {
                 self.nav.focused = Some("p0".into());
-                self.layout.menu = Some(PaneMenu {
-                    terminal: "p0".into(),
-                    position: gpui::point(px(T::WINDOW_WIDTH / 2.), px(T::TOP * 3.)),
-                    page: MenuPage::Main,
-                    path: None,
-                });
+                self.layout.menu = Some(self.pane_menu(
+                    "p0",
+                    gpui::point(px(T::WINDOW_WIDTH / 2.), px(T::TOP * 3.)),
+                    None,
+                ));
             }
             // Runs the first action a real pane offers, as a click in its menu would.
             "ActionRun" => {

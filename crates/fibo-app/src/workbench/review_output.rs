@@ -233,7 +233,7 @@ impl Workbench {
             let open = solid(button("open-review-draft-session", t!("复制并打开会话"))).on_click(
                 cx.listener(|this, _, window, cx| {
                     if this.copy_review_draft(cx) {
-                        this.cleanup_key("c", window, cx);
+                        this.cleanup_key("c", None, window, cx);
                     }
                 }),
             );

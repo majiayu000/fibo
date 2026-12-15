@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mock } from 'bun:test';
+import type { Card } from '../../src/remote/types';
 import { rn } from '../rn';
 
 const React = await import('react');
@@ -46,7 +47,7 @@ mock.module('expo-secure-store', () => ({
 }));
 mock.module('../../src/actions', () => ({ oops: () => undefined }));
 
-const machine = { id: 'host-1', status: 'online', link: { device: 'dev-1' }, cards: [], ops: ['send'] };
+const machine = { id: 'host-1', status: 'online', link: { device: 'dev-1' }, cards: [] as Partial<Card>[], ops: ['send'] };
 const calls: { terminal: string; text: string; hasSession: boolean; resolve: () => void; reject: (e: Error) => void }[] = [];
 mock.module('../../src/remote/hub', () => ({
   useHub: () => ({ loaded: true, machines: [machine] }),
@@ -104,6 +105,33 @@ try {
   await Bun.sleep(10);
   assert.deepEqual(outbox.unsent().map((u) => u.id), []);
   assert.ok(second.id);
+
+  // Reconnecting to a menu must not select its highlighted item with a queued Enter.
+  const item = { machine: machine.id, terminal: 't1', session: 's1', device: machine.link.device };
+  const held = await outbox.enqueue({ ...item, text: 'held' });
+  await outbox.enqueue({ ...item, terminal: 't2', text: 'free' });
+  machine.cards = [
+    { id: 't1', phase: 'waiting', waiting: 'Deploy?\n1. staging\n2. production', wait_kind: 'choices' },
+    { id: 't2', phase: 'waiting', waiting: 'Your reply?', wait_kind: 'free_input' },
+  ];
+  await renderPump();
+  assert.deepEqual(calls.slice(4).map(c => c.text), ['free']);
+  calls[4].resolve();
+  await Bun.sleep(10);
+  for (const wait_kind of ['plan', 'plan_manual', 'menu', undefined] as const) {
+    const waiting = wait_kind ? 'Proceed?' : 'Deploy?\n1. staging\n2. production';
+    machine.cards = [{ id: 't1', phase: 'waiting', waiting, wait_kind }];
+    await renderPump();
+    assert.equal(calls.length, 5);
+    assert.equal(outbox.unsent()[0].id, held.id);
+    assert.equal(outbox.unsent()[0].error, undefined);
+  }
+  machine.cards = [{ id: 't1', phase: 'waiting', waiting: '等待你的输入' }];
+  await renderPump();
+  assert.equal(calls[5].text, 'held');
+  calls[5].resolve();
+  await Bun.sleep(10);
+  assert.deepEqual(outbox.unsent(), []);
 
   console.log(JSON.stringify({ ok: true }));
 } finally {

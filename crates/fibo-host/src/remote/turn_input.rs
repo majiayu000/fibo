@@ -64,7 +64,14 @@ pub(super) fn send(socket: &Path, request: &Value, client: Option<&str>) -> io::
 /// mode menus also work in a bound session that has not started a turn yet.
 pub(super) fn target(request: &Value, known_turn: bool) -> io::Result<ControlTarget> {
     let session = request["session"].as_str().filter(|s| !s.is_empty());
-    let turn = request["turn"]
+    // A bridge predating execution identity requires "turn" and must reject
+    // a new stop request instead of silently dropping its run.
+    let turn_key = if request["op"] == "stop" {
+        "running_turn"
+    } else {
+        "turn"
+    };
+    let turn = request[turn_key]
         .as_str()
         .filter(|turn| !known_turn || !turn.is_empty());
     match (session, turn) {

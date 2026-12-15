@@ -64,8 +64,30 @@ fn a_named_update_skip_replays_its_receipt_after_the_picker_is_gone() {
     h.launch("x", &h.root, &script);
     h.wait_screen("x", "Update available");
 
-    let skip = json!({ "op": "update", "terminal": "x", "update": false, "request": "skip-once" });
     let mut first = Remote::open(&h, None, &[]);
+    let until = Instant::now() + Duration::from_secs(10);
+    while !needs_you(&mut first, "x") {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    let view = first.ok(json!({ "op": "list" }));
+    let card = view["terminals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == "x")
+        .unwrap();
+    let instance = card["wait_instance"]
+        .as_str()
+        .expect("observed update menu");
+    let choose = |instance: &str, request: &str| {
+        json!({
+            "op": "update", "terminal": "x", "update": {"instance":instance,"accept":false}, "request": request
+        })
+    };
+    first.error(choose("another", "wrong"));
+    assert!(!captured.exists() || std::fs::read(&captured).unwrap().is_empty());
+    let skip = choose(instance, "skip-once");
     let receipt = first.ok(skip.clone());
     assert_eq!(receipt, json!({}));
     h.wait_screen("x", "SKIPPED");

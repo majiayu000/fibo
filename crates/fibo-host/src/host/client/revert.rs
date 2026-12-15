@@ -101,7 +101,7 @@ impl Binding {
                         .as_deref()
                         .and_then(|t| w.current_agent(t))
                         .is_some_and(|owner| owner.id != *session)
-                    || !fibo_core::status::can_complete_review(&w, s, fibo_core::content::now())
+                    || !fibo_core::status::can_revert_turn(&w, s, fibo_core::content::now())
                 {
                     return Err(stale());
                 }

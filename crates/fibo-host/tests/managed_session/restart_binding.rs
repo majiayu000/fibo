@@ -77,7 +77,11 @@ pub(crate) fn take_over(h: &mut Host) -> tied::Tied {
 }
 /// The host knows the process when it can stop it; it refuses when it only has the session.
 fn stop(h: &Host) -> io::Result<Reply> {
-    h.call(Request::StopAgent { id: "plain".into() })
+    let run = h
+        .workspace()
+        .agent_run("plain")
+        .ok_or_else(|| io::Error::other("no CLI binding"))?;
+    h.call(Request::StopRun(run))
 }
 
 /// The Agent is waiting on a background shell, so no hook comes to tell the new host which
@@ -86,7 +90,16 @@ fn stop(h: &Host) -> io::Result<Reply> {
 #[test]
 fn a_new_host_finds_the_process_of_a_quiet_plain_claude() {
     let mut p = plain_claude();
+    wait_for(&p.h, "evidence before takeover", |w| {
+        w.agent_run("plain").is_some()
+    });
+    let old = p.h.workspace().agent_run("plain").unwrap();
     let _next = take_over(&mut p.h);
+    wait_for(&p.h, "new host observation", |w| {
+        w.agent_run("plain").is_some()
+    });
+    assert_ne!(p.h.workspace().agent_run("plain").as_ref(), Some(&old));
+    assert!(p.h.call(Request::StopRun(old)).is_err());
     let until = Instant::now() + Duration::from_secs(20);
     loop {
         if stop(&p.h).is_ok() {

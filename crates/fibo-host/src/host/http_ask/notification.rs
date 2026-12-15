@@ -7,20 +7,13 @@ pub(super) struct Action {
     pid: u32,
     endpoint: cli_http::Endpoint,
     path: String,
-    state: State,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum State {
-    Offered,
-    Used,
-    Answered,
 }
 
 #[derive(Clone, PartialEq, Eq)]
 struct Scope {
     target: ControlTarget,
     sessions: Vec<String>,
+    run: String,
     pid: u32,
 }
 
@@ -43,41 +36,25 @@ fn scope(host: &Host, terminal: &str) -> Option<(&'static Answers, Scope)> {
             target: host.approval_target(terminal)?,
             sessions: host.approval_sessions(owner).map(str::to_owned).collect(),
             pid: pid?,
+            run: host.run_token(terminal)?.into(),
         },
     ))
 }
 
 fn still_here(host: &Host, terminal: &str, api: &Answers, original: &Scope) -> bool {
-    scope(host, terminal).is_some_and(|(current_api, current)| {
-        std::ptr::eq(api, current_api) && current == *original
-    })
+    host.confirmed_pid(terminal, original.pid)
+        && scope(host, terminal).is_some_and(|(current_api, current)| {
+            std::ptr::eq(api, current_api) && current == *original
+        })
 }
 
 impl ScopedAsk {
-    pub(super) fn used_notification(&self) -> bool {
-        self.notification
-            .as_ref()
-            .is_some_and(|action| action.state != State::Offered)
-    }
-
-    pub(super) fn answered_notification(&self) -> bool {
-        self.notification
-            .as_ref()
-            .is_some_and(|action| action.state == State::Answered)
-    }
-
-    pub(super) fn answered_endpoint(&self, pid: u32) -> Option<cli_http::Endpoint> {
-        self.notification
-            .as_ref()
-            .filter(|action| action.state == State::Answered && action.pid == pid)
-            .map(|action| action.endpoint.clone())
-    }
-
     fn notification(&self, token: &str, scope: &Scope) -> Option<&Action> {
         self.notification.as_ref().filter(|action| {
-            action.state == State::Offered
+            !self.consumed()
                 && action.token == token
                 && action.pid == scope.pid
+                && self.run == scope.run
                 && self.target == scope.target
                 && self.sessions == scope.sessions
         })
@@ -87,17 +64,14 @@ impl ScopedAsk {
         if self.ask != *asked || self.notification(token, scope).is_none() {
             return false;
         }
-        if let Some(action) = self.notification.as_mut() {
-            action.state = State::Used;
-        }
-        true
+        self.take()
     }
 }
 
 /// Fetch the details on the claim itself. The initial screen event can precede the
 /// host's normal async API observation, and a desktop snapshot cannot authorize a later ask.
-pub(in crate::host) fn notification(shared: &Shared, session: &str) -> Option<Reply> {
-    let (terminal, api, original) = {
+pub(in crate::host) fn notification(shared: &Shared, session: &str, key: &str) -> Option<Reply> {
+    let (terminal, api, original, before) = {
         let host = lock(shared).ok()?;
         let terminal = host
             .workspace
@@ -110,7 +84,8 @@ pub(in crate::host) fn notification(shared: &Shared, session: &str) -> Option<Re
         if original.target.session != session {
             return None;
         }
-        (terminal, api, original)
+        let before = host.http_asks.get(&terminal).cloned();
+        (terminal, api, original, before)
     };
     let at = cli_http::notification_endpoint(api, original.pid)?;
     let asked = cli_http::pending_approval(api, &at, &original.sessions).ok()??;
@@ -121,12 +96,22 @@ pub(in crate::host) fn notification(shared: &Shared, session: &str) -> Option<Re
     let path = cli_http::notice_target(&at, &asked)?;
     let subject = t!("读取文件：{path}", path);
     let mut host = lock(shared).ok()?;
-    if !still_here(&host, &terminal, api, &original) {
+    if !host.workspace.settings.notifications
+        || !client::current_notification(&host.snapshot(), session, key)
+        || !still_here(&host, &terminal, api, &original)
+        || host.http_asks.get(&terminal) != before.as_ref()
+    {
         return None;
     }
     let token = uuid::Uuid::new_v4().simple().to_string();
     let pid = original.pid;
-    let mut entry = ScopedAsk::new(original.target, original.sessions, asked);
+    let mut entry = ScopedAsk::new(
+        original.target,
+        original.sessions,
+        asked,
+        original.run,
+        at.clone(),
+    );
     if host.http_asks.get(&terminal).is_some_and(|current| {
         current.same_instance(&entry)
             && current
@@ -136,19 +121,24 @@ pub(in crate::host) fn notification(shared: &Shared, session: &str) -> Option<Re
     }) {
         return None;
     }
-    entry.next_notification = host
-        .http_asks
-        .get(&terminal)
-        .filter(|current| current.same_request(&entry))
-        .and_then(|current| current.next_notification.clone());
+    let first = before.is_none();
+    if let Some(current) = before {
+        if current.consumed() || !current.same_request(&entry) {
+            return None;
+        }
+        entry.instance = current.instance;
+        entry.next_notification = current.next_notification;
+    }
     entry.notification = Some(Action {
         token: token.clone(),
         pid,
         endpoint: at,
         path,
-        state: State::Offered,
     });
     host.http_asks.insert(terminal, entry);
+    if first {
+        host.bump_overlay_revision().ok()?;
+    }
     Some(Reply::ApprovalNotification { token, subject })
 }
 
@@ -186,38 +176,24 @@ pub(in crate::host) fn allow_notification(shared: &Shared, token: &str) -> io::R
     if pending != expected || cli_http::notice_target(&at, &pending).as_deref() != Some(&path) {
         return Err(approval::gone());
     }
-    {
+    let instance = {
         let mut host = lock(shared)?;
-        if !still_here(&host, &terminal, api, &original)
-            || !host
-                .http_asks
-                .get_mut(&terminal)
-                .is_some_and(|entry| entry.use_notification(token, &original, &pending))
-        {
+        if !still_here(&host, &terminal, api, &original) {
             return Err(approval::gone());
         }
-    }
-    // If the original request disappeared after the read, this exact ID is gone too.
-    cli_http::reply(api, &at, &expected.id, true, false)?;
-    let mut host = lock(shared)?;
-    if still_here(&host, &terminal, api, &original)
-        && host.http_asks.get(&terminal).is_some_and(|entry| {
-            entry.ask == expected
-                && entry
-                    .notification
-                    .as_ref()
-                    .is_some_and(|action| action.token == token)
-        })
-    {
-        if let Some(mut entry) = host.http_asks.remove(&terminal) {
-            if let Some(action) = entry.notification.as_mut() {
-                action.state = State::Answered;
-            }
-            approval::finish_display(&mut host, &terminal);
-            // Keep the answered ID until a new request in this turn replaces it.
-            host.http_asks.insert(terminal, entry);
+        let entry = host
+            .http_asks
+            .get_mut(&terminal)
+            .ok_or_else(approval::gone)?;
+        if !entry.use_notification(token, &original, &pending) {
+            return Err(approval::gone());
         }
-    }
+        entry.instance
+    };
+    // If the original request disappeared after the read, this exact ID is gone too.
+    let started = Instant::now();
+    cli_http::reply(api, &at, &expected.id, true, false)?;
+    lock(shared)?.finish_http(&terminal, instance, started);
     Ok(())
 }
 
@@ -234,8 +210,10 @@ mod tests {
             },
             sessions: vec!["ses_test".into()],
             pid: 42,
+            run: "fixture-run".into(),
         };
         let expected = Asked {
+            scope: [0; 32],
             id: "per_first123".into(),
             session: "ses_test".into(),
             question: "src/main.rs".into(),
@@ -247,13 +225,14 @@ mod tests {
             original.target.clone(),
             original.sessions.clone(),
             expected.clone(),
+            original.run.clone(),
+            cli_http::fixture_endpoint(),
         );
         entry.notification = Some(Action {
             token: "token-issued-by-host".into(),
             path: "/repo/src/main.rs".into(),
             pid: original.pid,
             endpoint: cli_http::fixture_endpoint(),
-            state: State::Offered,
         });
         let token = "token-issued-by-host";
         let mut replacement = expected.clone();
@@ -262,7 +241,9 @@ mod tests {
         assert!(!entry.same_instance(&ScopedAsk::new(
             original.target.clone(),
             original.sessions.clone(),
-            replacement
+            replacement,
+            original.run.clone(),
+            cli_http::fixture_endpoint(),
         )));
         let mut changed_label = expected.clone();
         changed_label.question = "Same API request with new display text".into();
@@ -271,6 +252,8 @@ mod tests {
             original.target.clone(),
             different_children.clone(),
             changed_label,
+            original.run.clone(),
+            cli_http::fixture_endpoint(),
         );
         assert!(entry.same_instance(&label_updated));
         assert!(!entry.same_request(&label_updated));
@@ -287,7 +270,11 @@ mod tests {
         new_scope.target.session = "another-session".into();
         assert!(!entry.use_notification(token, &new_scope, &expected));
         assert!(!entry.use_notification("old-host-token", &original, &expected));
+        let mut answered_elsewhere = entry.clone();
+        assert!(answered_elsewhere.take());
+        assert!(!answered_elsewhere.use_notification(token, &original, &expected));
         assert!(entry.use_notification(token, &original, &expected));
+        assert!(!entry.take(), "a pending notification POST owns the reply");
         assert!(!entry.use_notification(token, &original, &expected));
     }
 }

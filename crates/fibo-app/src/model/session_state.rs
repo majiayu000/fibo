@@ -350,6 +350,7 @@ mod report_view_tests {
     #[test]
     fn a_report_reads_as_its_dot_and_one_line() {
         let report = |state: &str, app: &str, msg: &str, progress| ProgramReport {
+            child_pending: false,
             state: state.into(),
             kind: None,
             progress,
@@ -429,6 +430,7 @@ mod needs_tests {
         r.terminal_trust.insert(
             "t".into(),
             fibo_core::protocol::TrustPrompt {
+                instance: String::new(),
                 agent: Agent::Codex,
                 question: "Trust this folder?".into(),
                 folder: "C:\\x".into(),
@@ -449,6 +451,7 @@ mod needs_tests {
         r.terminal_update.insert(
             "t".into(),
             fibo_core::protocol::UpdatePrompt {
+                instance: String::new(),
                 agent: Agent::Codex,
                 question: "Update available · 0.169.0 → 0.172.0".into(),
             },

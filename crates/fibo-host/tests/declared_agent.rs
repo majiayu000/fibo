@@ -268,7 +268,8 @@ fn a_declared_cli_binds_its_transcript_and_stop_agent_ends_only_it() {
         .trim()
         .parse()
         .unwrap();
-    h.call(Request::StopAgent { id: "pane".into() }).unwrap();
+    h.call(Request::StopRun(w.agent_run("pane").unwrap()))
+        .unwrap();
     h.wait("Stop Agent did not end the declared CLI", |h| {
         h.workspace().current_agent("pane").is_none()
     });

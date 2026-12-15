@@ -745,46 +745,12 @@ fn a_removed_log_clears_the_published_card_but_keeps_the_session_and_outcome() {
 /// A host over `root`'s store with nothing running, for driving recognition by hand.
 pub(super) fn shared_host(root: &std::path::Path, index: &crate::log_index::Index) -> Shared {
     let (store, workspace) = Store::open(root).unwrap();
-    Arc::new(Mutex::new(Host {
-        remote: None,
+    Arc::new(Mutex::new(super::tests::test_host(
+        root,
         store,
         workspace,
-        terminals: HashMap::new(),
-        terminal_tokens: HashMap::new(),
-        closed: Default::default(),
-        launch: None,
-        instance: "test".into(),
-        index: index.fork(root).unwrap(),
-        transcripts: Arc::new(Mutex::new(index.fork(root).unwrap())),
-        recognition: RecognitionStatus::default(),
-        log_events: None,
-        new_roots: None,
-        recognition_subscribers: HashMap::new(),
-        event_subscribers: HashMap::new(),
-        events: Default::default(),
-        exits: None,
-        terminal_pids: HashMap::new(),
-        agent_pids: HashMap::new(),
-        unbound_pids: HashMap::new(),
-        released_logs: Default::default(),
-        unrecorded_pids: HashMap::new(),
-        submits: HashMap::new(),
-        input_probes: Default::default(),
-        started_clis: HashMap::new(),
-        deadlines: None,
-        pending_terminal_exits: Default::default(),
-        pending_agent_exits: Default::default(),
-        myself: std::sync::Weak::new(),
-        http_asks: HashMap::new(),
-        screen_waits: HashMap::new(),
-        screen_answered: HashMap::new(),
-        title_busy: HashMap::new(),
-        screen_busy: HashMap::new(),
-        hooks: Default::default(),
-        report_back: Default::default(),
-        shell_watch: Default::default(),
-        reconciled: HashMap::new(),
-    }))
+        index.fork(root).unwrap(),
+    )))
 }
 
 /// Recognition status frames sent to subscriber `rx`, in order.

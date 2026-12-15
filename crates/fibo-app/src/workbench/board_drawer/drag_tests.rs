@@ -65,6 +65,23 @@ fn column(workspace: &Workspace) -> Column {
 }
 
 #[test]
+fn a_displayed_completion_does_not_take_a_later_decision_on_the_same_turn() {
+    let (mut workspace, target) = card();
+    let from = column(&workspace);
+    workspace.edit(target.edit(Outcome::Completed)).unwrap();
+    let seen = workspace.seen_session(&workspace.agent_sessions[0]);
+    workspace
+        .edit(Edit::SetOutcome {
+            id: target.id.clone(),
+            seen: Some(seen),
+            outcome: Outcome::Open,
+        })
+        .unwrap();
+    assert_eq!(column(&workspace), from);
+    assert!(!target.current(&workspace, Some("original"), from));
+}
+
+#[test]
 fn local_drop_reuses_the_displayed_turn_even_if_the_host_advances_after_validation() {
     let (mut workspace, target) = card();
     let from = column(&workspace);

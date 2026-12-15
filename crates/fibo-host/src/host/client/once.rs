@@ -55,21 +55,23 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
     let terminal = match &inner {
         Request::SendText { id, .. }
         | Request::SendKeys { id, .. }
+        | Request::WaitKey { id, .. }
         | Request::SendInput { id, .. }
         | Request::AnswerApproval { id, .. }
         | Request::AnswerAlways { id, .. }
         | Request::PhoneApproval {
             id, token: Some(_), ..
         }
-        | Request::AnswerTrust { id, .. }
+        | Request::AnswerFirst { id, .. }
         | Request::Interrupt { id }
         | Request::Modes(ModeRequest::Options { id, .. } | ModeRequest::Set { id, .. })
         | Request::ControlAgent {
             id,
-            action: AgentControl::Interrupt | AgentControl::SendNow | AgentControl::SetMode { .. },
+            action:
+                AgentControl::Interrupt { .. } | AgentControl::SendNow | AgentControl::SetMode { .. },
             ..
         } => id,
-        Request::AnswerPrompt(answer) => &answer.id,
+        Request::AnswerPrompt(answer) | Request::AnswerInstance { answer, .. } => &answer.id,
         Request::SendTurn(input) => &input.id,
         Request::SendPictures(input) => &input.id,
         _ => {

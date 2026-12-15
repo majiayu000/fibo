@@ -567,6 +567,10 @@ impl Workbench {
             })
             .unwrap_or_else(|| t!("没有留下回复").into());
         let id = session.id.clone();
+        let undo = SessionAction::Settle(
+            Outcome::Open,
+            Box::new(ShownSession::capture(&from.workspace, session)),
+        );
         let action = |id: String, text: &'static str| {
             div()
                 .id(gpui::SharedString::from(id))
@@ -628,7 +632,7 @@ impl Workbench {
                                 this.dispatch_session_action(
                                     host.as_deref(),
                                     &id,
-                                    &SessionAction::Settle(Outcome::Open),
+                                    &undo,
                                     window,
                                     cx,
                                 );

@@ -7,6 +7,87 @@ use fibo_core::delivery::Settled;
 #[path = "launch_wait_tests.rs"]
 mod launch_wait_tests;
 
+/// The decision a button or an open menu actually showed. A later frame can
+/// replace its handler but cannot lend this one a newer turn or execution.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct ShownSession {
+    pub(super) id: String,
+    pub(super) seen: SeenSession,
+    version: Option<String>,
+    pub(super) terminal: Option<String>,
+    pub(super) run: Option<AgentRun>,
+    input: Option<u64>,
+}
+
+impl ShownSession {
+    pub(super) fn capture(w: &Workspace, s: &AgentSession) -> Self {
+        Self {
+            id: s.id.clone(),
+            seen: w.seen_session(s),
+            version: w.session_outcome_version(&s.id),
+            terminal: live_terminal(w, s).map(|t| t.id.clone()),
+            run: w.session_run(s),
+            input: w.review_input(&s.id),
+        }
+    }
+
+    /// An action on a pane also owns a particular execution. An ordinary
+    /// outcome action (including a historical row) never closes a pane.
+    fn decision(
+        &self,
+        w: &Workspace,
+        outcome: Outcome,
+        pane: Option<&str>,
+        id: RequestId,
+    ) -> Result<Request, String> {
+        let version = self
+            .version
+            .clone()
+            .filter(|v| w.session_outcome_version(&self.id).as_ref() == Some(v))
+            .ok_or(t!("这次看到的结局已变，请刷新后再操作"))?;
+        let current = match pane {
+            Some(terminal) => w.current_agent(terminal).filter(|s| {
+                self.terminal.as_deref() == Some(terminal)
+                    && live_terminal(w, s).is_some()
+                    && w.session_run(s) == self.run
+            }),
+            None => w
+                .agent_sessions
+                .iter()
+                .find(|s| s.id == self.id)
+                .map(|s| &**s),
+        };
+        if current.is_none_or(|s| s.id != self.id || w.seen_session(s) != self.seen) {
+            return Err(t!("卡片已变化，请看过当前内容再操作").into());
+        }
+        let edit = Edit::SetOutcome {
+            id: self.id.clone(),
+            seen: Some(self.seen.clone()),
+            outcome,
+        };
+        let request = Some(id);
+        Ok(match (&self.run, pane) {
+            (Some(run), Some(_)) => Request::DecideRunOutcome {
+                edit,
+                version,
+                request,
+                run: run.clone(),
+            },
+            _ => Request::DecideOutcome {
+                edit,
+                version,
+                request,
+            },
+        })
+    }
+
+    pub(super) fn close_target(&self) -> Option<(AgentRun, String, u64)> {
+        let run = self.run.clone()?;
+        let SeenSession { turn, .. } = &self.seen;
+        (!turn.is_empty()).then_some((run, turn.clone(), self.input?))
+    }
+}
+
 /// Retrying a board action also needs its owning workbench and the original
 /// undo context. A later request must not inherit either.
 pub(super) enum Retry {
@@ -26,9 +107,9 @@ pub(super) struct Receipt {
 impl Receipt {
     fn new(request: &Request, settled: &Settled, current: bool) -> Self {
         let id = match request {
-            Request::Edit { request, .. } | Request::DecideOutcome { request, .. } => {
-                request.clone()
-            }
+            Request::Edit { request, .. }
+            | Request::DecideOutcome { request, .. }
+            | Request::DecideRunOutcome { request, .. } => request.clone(),
             _ => None,
         };
         let applied = match settled {
@@ -99,13 +180,37 @@ impl Workbench {
                 let confirmed = matches!(settled, Settled::Confirmed(_));
                 let received_workspace =
                     matches!(&settled, Settled::Confirmed(Reply::Workspace(_)));
-                let decision = matches!(&request, Request::DecideOutcome { .. });
+                let decision = matches!(
+                    &request,
+                    Request::DecideOutcome { .. } | Request::DecideRunOutcome { .. }
+                );
                 let current = (received_workspace || decision && confirmed)
                     && this
                         .store
                         .observe_receipt(sent.as_deref(), instance.as_deref());
                 let receipt = Receipt::new(&request, &settled, current);
                 let id = receipt.id.clone();
+                let mark = id
+                    .as_ref()
+                    .and_then(|id| this.layout.pending_marks.remove(id));
+                if let Some(animation) = &mark
+                    && let Some(version) = &receipt.applied
+                {
+                    if let Some((terminal, seq)) = animation
+                        && let Some(animation) = this
+                            .layout
+                            .completing
+                            .get_mut(terminal)
+                            .filter(|r| r.seq == *seq)
+                    {
+                        animation.applied = Some(version.clone());
+                    }
+                    if let Request::DecideOutcome { edit, .. }
+                    | Request::DecideRunOutcome { edit, .. } = &request
+                    {
+                        this.offer_completed_session(edit, cx);
+                    }
+                }
                 let confirmed_revision = match &settled {
                     Settled::Confirmed(Reply::Workspace(w)) if current => Some(w.revision),
                     _ => None,
@@ -120,8 +225,21 @@ impl Workbench {
                 };
                 if let Some(words) = &receipt.error {
                     this.error = Some(words.clone());
-                    this.unsure = (receipt.unknown && !decision).then_some(Retry::Request(request));
+                    this.unsure = (receipt.unknown && (!decision || mark.is_some()))
+                        .then_some(Retry::Request(request));
                 } else if let Settled::Confirmed(Reply::Workspace(w)) = settled {
+                    if current
+                        && w.revision >= this.workspace.revision
+                        && matches!(
+                            &request,
+                            Request::Edit {
+                                edit: Edit::CloseCompleted { .. },
+                                ..
+                            }
+                        )
+                    {
+                        this.follow_closed_tab(&w);
+                    }
                     this.apply_host_workspace(instance.as_deref(), w, cx);
                     if current && let Request::Edit { edit, .. } = &request {
                         this.offer_completed_session(edit, cx);
@@ -196,6 +314,49 @@ impl Workbench {
         self.unsure = self.unsure.take().or(unsure);
         cx.notify();
     }
+    pub(super) fn shown_pane(&self, terminal: &str) -> Option<ShownSession> {
+        self.current_agent(terminal)
+            .map(|s| ShownSession::capture(&self.workspace, s))
+    }
+
+    pub(super) fn shown_session(&self, id: &str) -> Option<ShownSession> {
+        self.workspace
+            .agent_sessions
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| ShownSession::capture(&self.workspace, s))
+    }
+
+    pub(super) fn record_decision(
+        &mut self,
+        shown: &ShownSession,
+        outcome: Outcome,
+        animation: Option<(&str, u64)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let id = RequestId::fresh();
+        let request = match shown.decision(
+            &self.workspace,
+            outcome,
+            animation.map(|(t, _)| t),
+            id.clone(),
+        ) {
+            Ok(request) => request,
+            Err(reason) => {
+                self.error = Some(reason);
+                self.unsure = None;
+                cx.notify();
+                return false;
+            }
+        };
+        self.layout.pending_marks.insert(
+            id,
+            animation.map(|(terminal, seq)| (terminal.to_owned(), seq)),
+        );
+        self.request(request, cx);
+        true
+    }
+
     /// Sends an edit made on what this window shows, named so a resend applies it once:
     /// an outcome change carries the outcome and turn seen here, refused if either moved.
     pub(super) fn edit(&mut self, edit: Edit, cx: &mut Context<Self>) {
@@ -263,7 +424,20 @@ impl Workbench {
                     if let Some(retry) = this.unsure.take() {
                         this.error = None;
                         match retry {
-                            Retry::Request(request) => this.request(request, cx),
+                            Retry::Request(request) => {
+                                // Keep the same outcome receipt and retry affordance.
+                                // A late reply must never restart the animation.
+                                if let Request::DecideOutcome {
+                                    request: Some(id), ..
+                                }
+                                | Request::DecideRunOutcome {
+                                    request: Some(id), ..
+                                } = &request
+                                {
+                                    this.layout.pending_marks.insert(id.clone(), None);
+                                }
+                                this.request(request, cx);
+                            }
                             Retry::Board(id, pending) => this.retry_drop(id, pending, cx),
                         }
                         cx.notify();
@@ -293,6 +467,88 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn displayed_pane() -> (Workspace, ShownSession) {
+        let mut w = fibo_core::sample::every_state();
+        w.outcome_versions = OutcomeVersions::begin("host".into());
+        w.agent_runs.insert(
+            "review".into(),
+            RunStamp {
+                token: "first".into(),
+                input: Some(0),
+            },
+        );
+        std::sync::Arc::make_mut(w.content.get_mut("review").unwrap()).turn_key = "shown".into();
+        let shown = ShownSession::capture(&w, w.current_agent("pty-review").unwrap());
+        (w, shown)
+    }
+
+    #[test]
+    fn a_displayed_completion_does_not_take_a_later_execution_in_the_same_terminal() {
+        let (mut w, shown) = displayed_pane();
+        let id = RequestId::fresh();
+        let mark =
+            |w: &Workspace| shown.decision(w, Outcome::Completed, Some("pty-review"), id.clone());
+        let old = w.agent_run("pty-review").unwrap();
+        w.revision += 1;
+        let request = mark(&w).unwrap();
+        assert!(matches!(&request, Request::DecideRunOutcome {
+            run, edit: Edit::SetOutcome { seen: Some(seen), .. }, version, ..
+        } if *run == old && seen == &shown.seen && Some(version) == shown.version.as_ref()));
+        assert_eq!(
+            Receipt::new(&request, &Settled::Refused("changed".into()), false).id,
+            Some(id.clone())
+        );
+        w.agent_runs.insert(
+            "review".into(),
+            RunStamp {
+                token: "second".into(),
+                input: Some(0),
+            },
+        );
+        assert!(mark(&w).is_err());
+        assert_eq!(shown.close_target(), Some((old, "shown".into(), 0)));
+    }
+
+    #[test]
+    fn a_displayed_completion_rejects_another_turn_or_a_restarted_host() {
+        let (mut w, shown) = displayed_pane();
+        let mark =
+            |w: &Workspace, pane| shown.decision(w, Outcome::Completed, pane, RequestId::fresh());
+        std::sync::Arc::make_mut(w.content.get_mut("review").unwrap()).turn_key = "later".into();
+        assert!(mark(&w, Some("pty-review")).is_err());
+        assert!(mark(&w, None).is_err());
+        std::sync::Arc::make_mut(w.content.get_mut("review").unwrap()).turn_key = "shown".into();
+        w.outcome_versions = OutcomeVersions::begin("restarted".into());
+        assert!(mark(&w, Some("pty-review")).is_err());
+        assert!(mark(&w, None).is_err());
+    }
+
+    #[test]
+    fn a_displayed_completion_without_a_run_can_only_record_the_shown_decision() {
+        let (mut w, _) = displayed_pane();
+        w.agent_runs.clear();
+        let shown = ShownSession::capture(&w, w.current_agent("pty-review").unwrap());
+        let mark = |w: &Workspace| {
+            shown.decision(
+                w,
+                Outcome::Completed,
+                Some("pty-review"),
+                RequestId::fresh(),
+            )
+        };
+        assert!(matches!(mark(&w), Ok(Request::DecideOutcome { .. })));
+        assert_eq!(shown.close_target(), None);
+        w.agent_runs.insert(
+            "review".into(),
+            RunStamp {
+                token: "new".into(),
+                input: Some(0),
+            },
+        );
+        assert!(mark(&w).is_err());
+        assert_eq!(shown.close_target(), None);
+    }
 
     fn decision(id: &RequestId) -> Request {
         Request::DecideOutcome {
