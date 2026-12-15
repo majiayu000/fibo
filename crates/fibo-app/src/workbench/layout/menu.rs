@@ -1,4 +1,5 @@
 //! The pane, tab and icon menus and what their items do.
+use super::super::pane_menu::{INTERRUPT_SHELL, INTERRUPT_TURN};
 use super::*;
 
 impl Workbench {
@@ -50,23 +51,6 @@ impl Workbench {
             tk!("搜索滚动内容") => {
                 if let Some(pane) = self.layout.panes.get(id) {
                     pane.update(cx, |p, cx| p.open_search(window, cx));
-                }
-            }
-            super::super::pane_menu::INTERRUPT_SHELL => {
-                if let Some(pane) = self.layout.panes.get(id) {
-                    pane.update(cx, |p, cx| p.interrupt(cx));
-                }
-            }
-            super::super::pane_menu::INTERRUPT_TURN => self.interrupt_turn(id, cx),
-            tk!("停止 Agent") => {
-                if let Some(run) = menu
-                    .and_then(|menu| menu.shown?.run)
-                    .filter(|run| run.terminal == id)
-                {
-                    self.request_close(Closing::Agent(run), cx);
-                } else {
-                    self.error = Some(t!("Agent 进程身份未确认，未发送停止信号").into());
-                    cx.notify();
                 }
             }
             tk!("取消关联") => {
@@ -295,7 +279,7 @@ impl Workbench {
                 }
                 let keys = crate::keymap::current(cx);
                 let zoomed = self.nav.zoomed.as_deref() == Some(&menu.terminal);
-                let agent = session.is_some();
+                let agent = !menu.shell;
                 for (i, row) in super::super::pane_menu::menu_rows(zoomed, agent)
                     .into_iter()
                     .enumerate()
@@ -324,7 +308,7 @@ impl Workbench {
                         tk!("挂到待办…") => session
                             .is_none()
                             .then_some(t!("这个终端里没有识别到 Agent")),
-                        super::super::pane_menu::INTERRUPT_TURN => self.interrupt_blocked(session),
+                        INTERRUPT_TURN | INTERRUPT_SHELL => self.interrupt_blocked(menu),
                         tk!("在编辑器里看滚动内容") => {
                             super::scrollback_blocked(&self.host)
                         }
@@ -338,6 +322,9 @@ impl Workbench {
                     let shortcut = menu_shortcut(title, &keys);
                     let terminal = menu.terminal.clone();
                     let action = title.to_owned();
+                    let process_menu =
+                        matches!(title, INTERRUPT_TURN | INTERRUPT_SHELL | tk!("停止 Agent"))
+                            .then(|| menu.clone());
                     entries.push(
                         button(gpui::SharedString::from(format!("menu-{title}")), "")
                             .aria_label(fibo_core::i18n::say(title))
@@ -367,7 +354,12 @@ impl Workbench {
                                 })
                             })
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                if blocked.is_none() {
+                                if blocked.is_some() {
+                                    return;
+                                }
+                                if let Some(opened) = &process_menu {
+                                    this.process_from_menu(opened, &action, cx);
+                                } else {
                                     this.menu_action(&terminal, &action, window, cx);
                                 }
                             }))

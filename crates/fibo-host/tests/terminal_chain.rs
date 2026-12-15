@@ -695,6 +695,10 @@ fn by_hand() {
     let runtime = PathBuf::from(std::env::var_os("MOORING_RUNTIME").unwrap());
     let socket = runtime.join("workbench.sock");
     let hand = std::env::var("HAND").unwrap();
+    let workspace = || match rpc(&socket, &Request::Workspace) {
+        Reply::Workspace(w) => w,
+        _ => panic!("no workspace"),
+    };
     let words: Vec<_> = hand.splitn(3, ' ').collect();
     match words[..] {
         ["open", id, cwd] => {
@@ -738,17 +742,26 @@ fn by_hand() {
             });
         }
         ["interrupt", id] => {
-            let reply = rpc(&socket, &Request::Interrupt { id: id.into() });
+            let w = workspace();
+            let run = w.agent_run(id).unwrap();
+            let turn = w.current_turn(&run.session).unwrap().into();
+            let request = Request::ControlAgent {
+                id: id.into(),
+                target: ControlTarget {
+                    session: run.session,
+                    turn,
+                },
+                action: AgentControl::Interrupt { run: run.token },
+            };
+            let reply = rpc(&socket, &request);
             eprintln!(
                 "{}",
                 format!("{reply:?}").chars().take(300).collect::<String>()
             );
         }
-        // What the phone's and the window's 允许 / 拒绝 send, for the approval on screen now.
+        // A manual approval on the current screen.
         ["answer", id, choice] => {
-            let Reply::Workspace(w) = rpc(&socket, &Request::Workspace) else {
-                panic!("no workspace");
-            };
+            let w = workspace();
             let question = w
                 .current_agent(id)
                 .and_then(|s| w.content.get(&s.id))
@@ -770,9 +783,7 @@ fn by_hand() {
         }
         // What a phone is offered: the approval or the question's choices.
         ["card", id] => {
-            let Reply::Workspace(w) = rpc(&socket, &Request::Workspace) else {
-                panic!("no workspace");
-            };
+            let w = workspace();
             let card = w.current_agent(id).and_then(|s| w.content.get(&s.id));
             eprintln!(
                 "approval {:?} choices {:?}",
@@ -781,9 +792,7 @@ fn by_hand() {
             );
         }
         ["bound", id] => {
-            let Reply::Workspace(w) = rpc(&socket, &Request::Workspace) else {
-                panic!("no workspace");
-            };
+            let w = workspace();
             eprintln!("{:?}", w.current_agent(id).map(|s| (s.runtime, s.binding)));
         }
         _ => panic!("{hand}"),

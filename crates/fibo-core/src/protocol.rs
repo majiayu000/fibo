@@ -242,7 +242,7 @@ pub enum Reply {
         session: Option<String>,
         text: Option<String>,
     },
-    /// [`Request::AwaitInterrupt`]: the turn ended; whether a command it left was closed too.
+    /// [`AgentControl::AwaitInterrupt`]: the turn ended; whether a command it left was closed too.
     Interrupted {
         closed_background: bool,
     },

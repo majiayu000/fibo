@@ -596,73 +596,7 @@ pub(in crate::host) fn answer_first(
         "光标没有移到「信任」那一项，没有按回车，请打开终端处理"
     )))
 }
-/// The key its CLI interrupts a turn with, while the terminal's conversation is working.
-/// The Agent stays and can be asked to go on, unlike `StopAgent`, which ends its process.
-/// A 「Task is still running」 menu on screen is answered instead, read under the lock the
-/// key goes out under: Enter only with the cursor on 「Cancel task」, since its other
-/// options leave the task running or quit the Agent.
-const PRESS_GAP_MS: u64 = 150;
-pub(super) fn interrupt(
-    shared: &Shared,
-    id: &str,
-    target: Option<&ControlTarget>,
-) -> io::Result<()> {
-    let started = Instant::now();
-    let w = lock(shared)?.snapshot();
-    let session = match target {
-        Some(target) => agent_control::session(&w, id, target)?,
-        None => w
-            .current_agent(id)
-            .ok_or_else(|| io::Error::other(t!("这个终端里没有 Agent 对话")))?,
-    };
-    let state = fibo_core::status::of(&w, session, fibo_core::content::now());
-    if state.phase() != fibo_core::status::Phase::Working {
-        return Err(io::Error::other(t!(
-            "Agent 现在是「{label}」，没有要中断的",
-            label = state.label()
-        )));
-    }
-    let cli = crate::agents::adapter(session.runtime);
-    let key = cli.interrupt_key();
-    let mut presses = 1;
-    let terminal = lock(shared)?
-        .terminals
-        .get(id)
-        .cloned()
-        .ok_or_else(|| io::Error::other("terminal not found"))?;
-    let input = {
-        let mut live = lock(&terminal)?;
-        if live.exited {
-            return Err(io::Error::other("terminal has exited"));
-        }
-        let tail = live.vt.tail_text(usize::from(live.rows))?;
-        let bytes: &[u8] = match crate::screen_ask::cancel_menu(&tail) {
-            None => {
-                presses = cli.interrupt_presses();
-                key
-            }
-            Some(menu) if menu.on_cancel => b"\r",
-            Some(_) => {
-                return Err(io::Error::other(t!(
-                    "画面上的菜单光标不在「Cancel task」上，没有替你选，请打开终端处理"
-                )));
-            }
-        };
-        live.input_at = Some(Instant::now());
-        let input = live.input.clone();
-        drop(live);
-        agent_control::write(shared, &input, id, target, bytes, true)?;
-        input
-    };
-    // Apart, or a CLI reads them as one Alt-Esc; the lock stays free for its output.
-    for _ in 1..presses {
-        thread::sleep(Duration::from_millis(PRESS_GAP_MS));
-        if !lock(&terminal)?.exited {
-            agent_control::write(shared, &input, id, target, key, false)?;
-        }
-    }
-    typed_control(shared, id, false, target, started)
-}
+
 /// The write succeeded. If the terminal has since rebound, leave the new
 /// conversation's question and the terminal's submission history alone.
 fn record_session_input(shared: &Shared, id: &str, session: &str, entered: bool, started: Instant) {

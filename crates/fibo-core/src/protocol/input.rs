@@ -30,8 +30,13 @@ pub struct ControlTarget {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AgentControl {
-    Interrupt,
-    AwaitInterrupt,
+    /// Both the key and its confirmation name the execution that owns the turn.
+    Interrupt {
+        run: String,
+    },
+    AwaitInterrupt {
+        run: String,
+    },
     SendNow,
     ModeOptions(crate::modes::ModeKind),
     SetMode {

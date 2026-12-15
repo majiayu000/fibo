@@ -56,6 +56,8 @@ export type Card = {
   session?: string | null;
   title?: string | null;
   approval?: string | null;
+  /** Execution of this conversation, replaced on each process start or rebind. */
+  run?: string;
   /** Issued for a specific live prompt and CLI execution. */
   wait_instance?: string;
   waiting?: string | null;

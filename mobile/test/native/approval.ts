@@ -30,12 +30,29 @@ mock.module('../../src/remote/hub', () => ({
 }));
 const { approve, answerFirst, canAnswer, deny, pressWaitKey, saveExplanation } = await import('../../src/actions');
 
+const { stopTurn } = await import('../../src/remote/agentControl');
+
 beforeEach(() => {
   sent = [];
   settings = async () => ({ confirmDanger: false });
   answer = undefined;
   machine = { status: 'online', link: { device: 'pair' }, cards: [{ ...card }], ops: ['answer', 'approvalscope', 'keys', 'send'] } as Machine;
   forgetChatDraft('m');
+});
+
+test('a stop names the original execution without a legacy turn field, even if the card refreshes', async () => {
+  machine.ops = ['agentcontrol', 'stop'];
+  const original = { ...card, turn: 'turn', run: 'first' };
+  machine.cards = [{ ...original, run: 'replacement' }];
+  await stopTurn('m', 'pair', original);
+  expect(sent).toEqual([{
+    op: 'stop', options: { device: 'pair', capability: 'agentcontrol' },
+    fields: { terminal: 't', session: 's', running_turn: 'turn', run: 'first' },
+  }]);
+  await expect(stopTurn('m', 'pair', { ...original, run: undefined })).rejects.toThrow('无法确认');
+  machine.link.device = 'new';
+  await expect(stopTurn('m', 'pair', original)).rejects.toThrow('无法确认');
+  expect(sent).toHaveLength(1);
 });
 
 for (const op of ['trust', 'update'] as const) {

@@ -24,6 +24,9 @@ pub struct Card {
     pub phase: Phase,
     pub agent: Option<String>,
     pub session: Option<String>,
+    /// Execution token issued by the host. Required to interrupt a working turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
     pub title: Option<String>,
     /// The approval it asks, when it asks one.
     pub approval: Option<String>,

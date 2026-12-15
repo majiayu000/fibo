@@ -477,17 +477,10 @@ pub enum Request {
         instance: Option<String>,
         answer: FirstAnswer,
     },
-    /// Interrupts the turn of the conversation in the terminal, with the key its CLI takes
-    /// for that (`Adapter::interrupt_key`), only while it is working: what its turn was at
-    /// that moment decides, not what a client saw earlier. The window's 中断这一轮 and a
-    /// phone's 停下 are both this and [`Request::AwaitInterrupt`].
+    /// Older windows supplied only the pane id. Refuse these explicitly.
     Interrupt {
         id: String,
     },
-    /// After [`Request::Interrupt`]: replies [`Reply::Interrupted`] once the state says the
-    /// turn ended, with the Agent still there, and closes a command the turn left running.
-    /// Refused if it does not end within seconds or the Agent left. A key sent is not a turn
-    /// stopped. Outside `Once`: waiting must leave the terminal free for other input.
     AwaitInterrupt {
         id: String,
     },
@@ -499,7 +492,7 @@ pub enum Request {
     },
     Modes(crate::modes::ModeRequest),
     /// Typing, keys or an approval answer (`SendText`, `SendKeys`, `SendInput`,
-    /// `AnswerApproval`, `AnswerAlways`, `AnswerPrompt`, `AnswerTrust`, `Interrupt`) run
+    /// `AnswerApproval`, `AnswerAlways`, `AnswerInstance`, `AnswerFirst`, `WaitKey`, `ControlAgent`) run
     /// at most once under `request`: a resend after a lost reply gets the first outcome
     /// back (a phone or another computer that reconnected). Edits name themselves.
     Once {

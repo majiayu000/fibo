@@ -87,13 +87,11 @@ impl Workbench {
             // 标记完成 on it, in its menu; asked for real, the fixture's screen names no
             // conversation, so the host's answer opens the close-only confirmation.
             "UnboundAgentMenu" => {
-                self.layout.menu = Some(PaneMenu {
-                    shown: None,
-                    terminal: "pstart".into(),
-                    position: gpui::point(px(T::WINDOW_WIDTH / 2.), px(T::TOP * 3.)),
-                    page: MenuPage::Main,
-                    path: None,
-                })
+                self.layout.menu = Some(self.pane_menu(
+                    "pstart",
+                    gpui::point(px(T::WINDOW_WIDTH / 2.), px(T::TOP * 3.)),
+                    None,
+                ))
             }
             "UnboundAgentConfirm" => {
                 self.layout.menu = None;
@@ -381,13 +379,11 @@ impl Workbench {
             }
             "PaneMenu" => {
                 self.nav.focused = Some("p0".into());
-                self.layout.menu = Some(PaneMenu {
-                    shown: self.shown_pane("p0"),
-                    terminal: "p0".into(),
-                    position: gpui::point(px(T::WINDOW_WIDTH / 2.), px(T::TOP * 3.)),
-                    page: MenuPage::Main,
-                    path: None,
-                });
+                self.layout.menu = Some(self.pane_menu(
+                    "p0",
+                    gpui::point(px(T::WINDOW_WIDTH / 2.), px(T::TOP * 3.)),
+                    None,
+                ));
             }
             // Runs the first action a real pane offers, as a click in its menu would.
             "ActionRun" => {

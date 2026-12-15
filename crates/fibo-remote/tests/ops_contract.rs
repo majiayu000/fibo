@@ -99,6 +99,7 @@ fn sample_card() -> Card {
         approval: Some("Allow running cargo test?".into()),
         waiting: Some("Choose an option".into()),
         wait_kind: Some(WaitKind::Choices),
+        run: Some("execution".into()),
         wait_instance: Some("wait-17".into()),
         status: Some("waiting".into()),
         status_label: Some("等你回答".into()),

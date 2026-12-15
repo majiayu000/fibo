@@ -61,6 +61,20 @@ impl Host {
         Some((pid, p.started?, &p.token))
     }
 
+    /// A CLI that is still alive may no longer be receiving this PTY's input.
+    pub(super) fn owns_input(&self, id: &str, live: &Live) -> bool {
+        use fibo_platform::process;
+        !live.exited
+            && self.bound_process(id).is_some_and(|(pid, birth, _)| {
+                inspect::started_micros(pid) == Some(birth)
+                    && (!process::FOREGROUND_GROUPS
+                        || live
+                            .master
+                            .foreground_group()
+                            .is_some_and(|g| process::in_group(pid, g)))
+            })
+    }
+
     pub(super) fn run_token(&self, terminal: &str) -> Option<&str> {
         self.bound_process(terminal).map(|(_, _, token)| token)
     }

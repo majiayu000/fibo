@@ -67,7 +67,8 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
         | Request::Modes(ModeRequest::Options { id, .. } | ModeRequest::Set { id, .. })
         | Request::ControlAgent {
             id,
-            action: AgentControl::Interrupt | AgentControl::SendNow | AgentControl::SetMode { .. },
+            action:
+                AgentControl::Interrupt { .. } | AgentControl::SendNow | AgentControl::SetMode { .. },
             ..
         } => id,
         Request::AnswerPrompt(answer) | Request::AnswerInstance { answer, .. } => &answer.id,

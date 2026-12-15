@@ -404,7 +404,9 @@ pub enum Op {
     Stop {
         terminal: String,
         session: String,
-        turn: String,
+        /// A distinct name keeps a bridge that only checks "turn" from dropping "run".
+        running_turn: String,
+        run: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },

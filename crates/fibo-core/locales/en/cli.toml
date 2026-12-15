@@ -351,6 +351,7 @@
 "这一轮已经结束，没有发出按键" = "This turn has ended. No key was sent."
 "这一轮已经结束，排队的消息没有立刻发送" = "This turn has ended. The queued messages were not sent immediately."
 "这个终端里没有 Agent 对话" = "There is no agent conversation in this terminal"
+"无法确认原来的 Agent 和轮次，请刷新后再操作" = "Cannot verify the original agent and turn. Refresh before trying again."
 "Agent 现在是「{label}」，没有要中断的" = "The agent is {label}; there is nothing to interrupt"
 "画面上的菜单光标不在「Cancel task」上，没有替你选，请打开终端处理" = "The menu cursor is not on Cancel task. Nothing was selected; open the terminal to answer."
 "读取文件：{path}" = "Read file: {path}"
@@ -417,7 +418,7 @@
 "它在问你问题，答完再换" = "Answer the agent's question before changing this"
 "这一轮还没结束，等它停下再换" = "Wait for the current turn to finish before changing this"
 "只有打字、按键和回答审批能这样带请求 id；编辑用 Edit 自己的 request" = "Only typing, keys, and approval answers accept this request ID; edits use Edit.request"
-"Agent 退出了，这个终端里已经没有对话" = "The agent exited; this terminal no longer has a conversation"
+
 "回合已中断，Codex 仍有后台命令在运行。请打开终端查看" = "The turn was interrupted. Codex still has background commands. Open the terminal to check."
 "Codex 仍有后台命令在运行，请打开终端查看" = "Codex still has background commands. Open the terminal to check."
 "已发送中断，暂时还没确认停下。可以打开终端查看" = "Interrupt sent. The stop has not been confirmed yet. Open the terminal to check."

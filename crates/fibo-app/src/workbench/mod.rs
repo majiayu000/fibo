@@ -74,6 +74,8 @@ pub struct Workbench {
 struct PaneMenu {
     terminal: String,
     shown: Option<ShownSession>,
+    /// An unbound Agent also has no shown conversation. Only a shell gets Ctrl-C.
+    shell: bool,
     position: gpui::Point<gpui::Pixels>,
     page: MenuPage,
     /// The path right-clicked on, which puts its own entries at the top.

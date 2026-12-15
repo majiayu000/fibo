@@ -228,7 +228,8 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
         Op::Stop {
             terminal: "t".into(),
             session: "s".into(),
-            turn: "1".into(),
+            running_turn: "1".into(),
+            run: "execution".into(),
             request: None,
         },
         Op::Quota,

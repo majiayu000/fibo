@@ -114,6 +114,7 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
         phase,
         agent: agent.map(|a| a.key().to_lowercase()),
         session: session.map(|s| s.id.clone()),
+        run: session.and_then(|s| w.session_run(s)).map(|run| run.token),
         title: Some(
             session
                 .map(|s| w.session_title(s))

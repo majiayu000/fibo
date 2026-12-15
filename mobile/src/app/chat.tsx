@@ -5,7 +5,7 @@ import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, Pressable, Text, View } from 'react-native';
 import { approve, canAnswer, deny, oops, pressWaitKey } from '@/actions';
-import { type ControlTarget, approvalScope, writeAgentControl } from '@/remote/agentControl';
+import { type ControlTarget, approvalScope, stopTurn, writeAgentControl } from '@/remote/agentControl';
 import { catchUp } from '@/remote/gap';
 import { type HistoryPage, mergeChat as merge, readChatPage } from '@/remote/chatHistory';
 import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, transcribe, useHub, write } from '@/remote/hub';
@@ -492,13 +492,9 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   }
 
   async function stop() {
-    if (!displayedSession || !displayedTurn) return;
-    if (!scopedControls) {
-      showActionNotice(tr('手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本'));
-      return;
-    }
+    if (!card || !displayedSession || !displayedTurn) return;
     try {
-      const done = await writeAgentControl<{ closed_background?: boolean }>(machine, 'stop', { terminal, session: displayedSession, turn: displayedTurn });
+      const done = await stopTurn(machine, device, card);
       showActionNotice(done?.closed_background ? tr('这一轮中断了。它后台没结束的命令也一起关了。') : '', displayedTurn);
       setTimeout(() => refresh(machine), 300);
     } catch (e) {

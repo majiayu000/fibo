@@ -628,11 +628,9 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             type_input(shared, &id, &bytes)?;
             Ok(Reply::Ok)
         }
-        Request::Interrupt { id } => {
-            interrupt(shared, &id, None)?;
-            Ok(Reply::Ok)
-        }
-        Request::AwaitInterrupt { id } => stop::await_interrupt(shared, &id, None),
+        Request::Interrupt { .. } | Request::AwaitInterrupt { .. } => Err(io::Error::other(t!(
+            "无法确认原来的 Agent 和轮次，请刷新后再操作"
+        ))),
         Request::RemoteConfigure {
             enabled,
             relay,

@@ -274,13 +274,7 @@ impl Workbench {
             if owner.workspace.terminal_tab(terminal).is_none() {
                 return false;
             }
-            owner.layout.menu = Some(PaneMenu {
-                shown: owner.shown_pane(terminal),
-                terminal: terminal.to_owned(),
-                position,
-                page: MenuPage::Main,
-                path: None,
-            });
+            owner.layout.menu = Some(owner.pane_menu(terminal, position, None));
             cx.notify();
             true
         });
