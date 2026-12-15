@@ -43,7 +43,10 @@ impl Workbench {
         branch: Option<ReplyBranch>,
         cx: &mut Context<Self>,
     ) {
-        if !self.store.admit_launch(&launch, &mut self.tasks.chosen_agent) {
+        if !self
+            .store
+            .admit_launch(&launch, &mut self.tasks.chosen_agent)
+        {
             return;
         }
         let Launch {
