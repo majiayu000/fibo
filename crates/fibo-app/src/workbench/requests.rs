@@ -189,7 +189,8 @@ impl Workbench {
         let (error, unsure) = (self.error.take(), self.unsure.take());
         if let Some(next) = self.store.next_queued() {
             self.request(next, cx);
-        } else if let Some(launch) = self.store.next_launch() {
+        } else if let Some((launch, agent)) = self.store.next_launch() {
+            self.tasks.chosen_agent = agent;
             self.launch_in_slot(launch, cx);
         }
         self.error = self.error.take().or(error);

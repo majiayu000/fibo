@@ -63,7 +63,7 @@ pub struct Store {
     /// Requests made while another user action was in flight, in order.
     queued: VecDeque<Request>,
     /// The launch asked for while another action was in flight; it runs after `queued`.
-    held_launch: Option<Launch>,
+    held_launch: Option<(Launch, Option<Agent>)>,
     recognition: RecognitionStatus,
     /// When the status link to the host dropped, and why; `None` while it is up.
     cut_off_at: Option<(Instant, String)>,
@@ -305,13 +305,17 @@ impl Store {
     }
     /// Whether a launch may start now; during another action it waits instead, the
     /// latest one asked for (a double click opens one terminal, not two).
-    pub fn admit_launch(&mut self, launch: &Launch) -> bool {
+    pub fn admit_launch(&mut self, launch: &Launch, agent: &mut Option<Agent>) -> bool {
         if self.busy {
-            self.held_launch = Some(launch.clone());
+            // A plain shell must replace the earlier choice as well as the slot.
+            self.held_launch = Some((launch.clone(), agent.take()));
         }
         !self.busy
     }
-    pub fn next_launch(&mut self) -> Option<Launch> {
+    pub fn has_queued_agent(&self) -> bool {
+        matches!(&self.held_launch, Some((_, Some(_))))
+    }
+    pub fn next_launch(&mut self) -> Option<(Launch, Option<Agent>)> {
         self.held_launch.take()
     }
     /// Starts a background sync unless one is in flight; that one fetches again after.
