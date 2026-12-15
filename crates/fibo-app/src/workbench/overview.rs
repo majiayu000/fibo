@@ -241,7 +241,7 @@ impl Workbench {
                             stale
                         )
                     } else if remote_space {
-                        t!("稍后再看与已结束").to_owned()
+                        super::board::history_title().to_owned()
                     } else {
                         super::board::heading::list_words(&self.workspace, &listed, at_now)
                     })),
