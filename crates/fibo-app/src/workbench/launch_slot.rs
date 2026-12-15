@@ -32,6 +32,9 @@ impl Workbench {
 
     pub(super) fn launch_in_slot(&mut self, launch: Launch, cx: &mut Context<Self>) {
         self.launch_in_slot_with_branch(launch, None, cx);
+        // Reusing a task's existing terminal can return before consuming the pick.
+        // Do not lend it to the next plain shell.
+        self.tasks.chosen_agent = None;
     }
 
     fn launch_in_slot_with_branch(
@@ -40,7 +43,7 @@ impl Workbench {
         branch: Option<ReplyBranch>,
         cx: &mut Context<Self>,
     ) {
-        if !self.store.admit_launch(&launch) {
+        if !self.store.admit_launch(&launch, &mut self.tasks.chosen_agent) {
             return;
         }
         let Launch {
