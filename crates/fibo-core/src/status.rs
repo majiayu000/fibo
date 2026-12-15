@@ -105,11 +105,14 @@ impl Status {
             Self::Closed => "✓",
         }
     }
-    /// Stopped and yours (要你处理, 11-03 定不再分处理和验收): waiting on you, failed, or a
-    /// turn that ended for you to check. Not 等后台: a monitor or a wakeup will bring it
-    /// back by itself, so it sits with 在跑 (12-03, `moving`).
+    /// Stopped and yours (要你处理, 11-03 定不再分处理和验收): waiting on you, failed, a
+    /// turn that ended for you to check, or one cut off mid-turn (Esc: 12-15, it fell under
+    /// 已完成). Not 等后台: a monitor or a wakeup brings it back, so it sits with 在跑 (12-03).
     pub fn needs_you(self) -> bool {
-        matches!(self, Self::Waiting | Self::Error | Self::Review)
+        matches!(
+            self,
+            Self::Waiting | Self::Error | Self::Review | Self::Paused
+        )
     }
     /// The Agent cannot go on without you: the urgent part of 要你处理, the only one that
     /// sounds and colors the 要你处理 chip orange or red (等你验收 gets a silent banner).

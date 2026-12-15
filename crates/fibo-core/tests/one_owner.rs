@@ -101,10 +101,10 @@ fn board_cards_and_sidebar_group_each_sample_alike() {
                     w.needs_you(s, at) && b == Bucket::Attention,
                     "{case}: {b:?}"
                 );
-                // Every state 要你处理 holds has its own place ahead of an unseen
-                // stopped row; 等后台 once fell behind with the stopped ones.
+                // Every state 要你处理 holds has its own place ahead of a row outside
+                // it; 等后台 once fell behind with the stopped ones.
                 assert!(
-                    rank(st, true) < rank(Status::Paused, true),
+                    rank(st, true) < rank(Status::Deferred, true),
                     "{case}: {st:?}"
                 );
             }
@@ -537,4 +537,23 @@ fn exhaustive_state_machine_invariants() {
             }
         }
     }
+}
+
+/// A turn you cut off with Esc is not done: it waits in 要你处理 for you to pick it up,
+/// not under 已完成 (12-15). Closed or marked done, it leaves as the others do.
+#[test]
+fn an_interrupted_turn_needs_you() {
+    use fibo_core::content::Turn;
+    use fibo_core::status_group::{Column, column};
+    let mut w = every_state();
+    let at = now();
+    std::sync::Arc::make_mut(w.content.get_mut("review").unwrap()).turn = Turn::Interrupted;
+    let s = w.agent_sessions.iter().find(|s| s.id == "review").unwrap();
+    assert_eq!(status::of(&w, s, at), Status::Paused);
+    assert!(w.needs_you(s, at));
+    assert_eq!(column(&w, s, at), Some(Column::Needs));
+    assert!(
+        !Status::Paused.blocked(),
+        "it does not sound or turn the chip red"
+    );
 }

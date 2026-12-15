@@ -131,7 +131,7 @@ fn completed_within(w: &Workspace, id: &str, now: u64, window: u64) -> bool {
 }
 
 /// The sidebar group a state falls in. 要你处理 holds every stopped turn that is yours
-/// (11-03): asking, failed or finished for you to check; the sidebar narrows it to what
+/// (11-03): asking, failed, finished for you to check or cut off (12-15); the sidebar narrows it to what
 /// `status::needs_you` counts. 在跑 holds what goes on by itself, 等后台 included (12-03).
 pub fn bucket(g: Status) -> Bucket {
     match g {
@@ -139,13 +139,18 @@ pub fn bucket(g: Status) -> Bucket {
         _ if g.moving() => Bucket::Running,
         Status::Fresh => Bucket::Fresh,
         Status::Stale => Bucket::Stale,
-        // Marked complete, put off or interrupted: no longer moving on its own.
+        // Marked complete or put off: no longer moving on its own.
         _ => Bucket::Stopped,
     }
 }
 
-/// What needs you, in this order: waiting on you, failed, a finished turn.
-const NEEDS_ORDER: [Status; 3] = [Status::Waiting, Status::Error, Status::Review];
+/// What needs you, in this order: waiting on you, failed, a finished turn, a cut-off one.
+const NEEDS_ORDER: [Status; 4] = [
+    Status::Waiting,
+    Status::Error,
+    Status::Review,
+    Status::Paused,
+];
 /// Where a state stands inside 要你处理 (`NEEDS_ORDER`): what blocks the Agent before a
 /// finished turn to check. One that is not there goes last.
 pub fn needs_order(g: Status) -> usize {
