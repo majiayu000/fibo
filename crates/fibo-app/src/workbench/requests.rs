@@ -7,6 +7,46 @@ use fibo_core::delivery::Settled;
 #[path = "launch_wait_tests.rs"]
 mod launch_wait_tests;
 
+/// Retrying a board action also needs its owning workbench and the original
+/// undo context. A later request must not inherit either.
+pub(super) enum Retry {
+    Request(Request),
+    Board(RequestId, board_drawer::PendingDrop),
+}
+
+/// A window can keep showing a previous error while this request succeeds.
+/// Only the result returned for this request may be sent to the board or its parent.
+pub(super) struct Receipt {
+    pub(super) id: Option<RequestId>,
+    pub(super) error: Option<String>,
+    pub(super) unknown: bool,
+    pub(super) applied: Option<String>,
+}
+
+impl Receipt {
+    fn new(request: &Request, settled: &Settled, current: bool) -> Self {
+        let id = match request {
+            Request::Edit { request, .. } | Request::DecideOutcome { request, .. } => {
+                request.clone()
+            }
+            _ => None,
+        };
+        let applied = match settled {
+            Settled::Confirmed(Reply::OutcomeApplied {
+                version,
+                current: Some(_),
+            }) if current => version.clone(),
+            _ => None,
+        };
+        Self {
+            id,
+            error: settled.words(),
+            unknown: matches!(settled, Settled::Unknown { .. }),
+            applied,
+        }
+    }
+}
+
 impl Workbench {
     /// Marks a user action in flight; the label appears only if it outlasts 300ms.
     pub(super) fn begin_busy(&mut self, request: Option<&Request>, cx: &mut Context<Self>) {
@@ -56,88 +96,73 @@ impl Workbench {
             let (instance, settled) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.end_busy();
-                let id = match &request {
-                    Request::Edit { request, .. } => request.clone(),
-                    _ => None,
-                };
                 let confirmed = matches!(settled, Settled::Confirmed(_));
                 let received_workspace =
                     matches!(&settled, Settled::Confirmed(Reply::Workspace(_)));
-                let current = received_workspace
+                let decision = matches!(&request, Request::DecideOutcome { .. });
+                let current = (received_workspace || decision && confirmed)
                     && this
                         .store
                         .observe_receipt(sent.as_deref(), instance.as_deref());
+                let receipt = Receipt::new(&request, &settled, current);
+                let id = receipt.id.clone();
                 let confirmed_revision = match &settled {
                     Settled::Confirmed(Reply::Workspace(w)) if current => Some(w.revision),
                     _ => None,
                 };
                 let resized = this.settle_resize(id.as_ref(), confirmed_revision);
-                let awaiting_save = this.settle_quick_save(
-                    id.as_ref(),
-                    confirmed,
-                    matches!(settled, Settled::Unknown { .. }),
-                    cx,
-                );
+                let awaiting_save =
+                    this.settle_quick_save(id.as_ref(), confirmed, receipt.unknown, cx);
                 let start = if awaiting_save {
                     None
                 } else {
                     this.tasks.settle_start(id.as_ref(), current)
                 };
-                if let Some(words) = settled.words() {
-                    this.error = Some(words);
-                    if matches!(settled, Settled::Unknown { .. }) {
-                        this.unsure = Some(request);
-                    }
+                if let Some(words) = &receipt.error {
+                    this.error = Some(words.clone());
+                    this.unsure = (receipt.unknown && !decision).then_some(Retry::Request(request));
                 } else if let Settled::Confirmed(Reply::Workspace(w)) = settled {
                     this.apply_host_workspace(instance.as_deref(), w, cx);
+                    if current && let Request::Edit { edit, .. } = &request {
+                        this.offer_completed_session(edit, cx);
+                    }
                     if let Some(task) = start {
                         this.launch(false, Some(task), cx);
                     }
                 }
-                if resized && !confirmed {
+                // OutcomeApplied carries the write's version, not a workspace snapshot.
+                if decision
+                    || resized && !confirmed
+                    || received_workspace && this.store.behind(this.workspace.revision)
+                {
                     this.sync(cx);
                 }
-                if this.hosts.embedded {
-                    cx.emit(super::hosts::HostEvent::Receipt {
-                        id: id.clone(),
-                        error: this.error.clone(),
-                    });
-                }
+                this.settle_drop(&receipt, cx);
                 this.form_settled(id, confirmed, cx);
                 if let Some(view) = &this.settings {
                     view.update(cx, |v, cx| {
                         v.values = this.workspace.settings.clone();
                         v.busy = this.store.busy();
-                        v.save_error = this.error.clone();
+                        v.save_error = receipt.error.clone();
                         cx.notify();
                     });
                 }
-                if received_workspace && this.store.behind(this.workspace.revision) {
-                    this.sync(cx);
+                if this.hosts.embedded {
+                    cx.emit(super::hosts::HostEvent::Receipt(receipt));
                 }
                 this.run_waiting(cx);
             });
         })
         .detach();
     }
-    pub(super) fn remote_receipt(
-        &mut self,
-        id: Option<&RequestId>,
-        error: Option<&str>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn remote_receipt(&mut self, receipt: &Receipt, cx: &mut Context<Self>) {
+        let id = receipt.id.as_ref();
+        let error = receipt.error.as_deref();
         if let Some(error) = error {
             self.error = Some(error.to_owned());
+            self.unsure = None;
         }
-        if let Some(index) = self
-            .hosts
-            .outcomes
-            .iter()
-            .position(|(pending, _)| Some(pending) == id)
-        {
-            let (_, text) = self.hosts.outcomes.remove(index);
-            self.show_toast(error.unwrap_or(&text).to_owned(), None, error.is_some(), cx);
-        }
+        self.settle_drop(receipt, cx);
         if self
             .hosts
             .closing
@@ -178,20 +203,6 @@ impl Workbench {
     }
     /// `edit`, returning the id its receipt will carry.
     pub(super) fn edit_named(&mut self, mut edit: Edit, cx: &mut Context<Self>) -> RequestId {
-        match &edit {
-            Edit::SetOutcome {
-                id,
-                outcome: Outcome::Completed,
-                ..
-            }
-            | Edit::CleanupSession {
-                id,
-                outcome: Outcome::Completed,
-                ..
-            }
-            | Edit::CompleteReview { id, .. } => self.offer_session_todos(id, cx),
-            _ => {}
-        }
         self.workspace.stamp(&mut edit);
         let id = RequestId::fresh();
         let request = Some(id.clone());
@@ -249,9 +260,13 @@ impl Workbench {
         if self.unsure.is_some() {
             strip = strip.child(button("retry-request", t!("重试")).on_click(cx.listener(
                 |this, _, _, cx| {
-                    if let Some(request) = this.unsure.take() {
+                    if let Some(retry) = this.unsure.take() {
                         this.error = None;
-                        this.request(request, cx);
+                        match retry {
+                            Retry::Request(request) => this.request(request, cx),
+                            Retry::Board(id, pending) => this.retry_drop(id, pending, cx),
+                        }
+                        cx.notify();
                     }
                 },
             )));
@@ -272,5 +287,73 @@ impl Workbench {
                 })),
         );
         Some(strip)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decision(id: &RequestId) -> Request {
+        Request::DecideOutcome {
+            edit: Edit::SetOutcome {
+                id: "session".into(),
+                seen: Some(SeenSession {
+                    turn: "one".into(),
+                    outcome: Outcome::Open,
+                }),
+                outcome: Outcome::Completed,
+            },
+            version: "shown".into(),
+            request: Some(id.clone()),
+        }
+    }
+
+    #[test]
+    fn a_queued_success_has_its_own_receipt_after_a_refusal() {
+        let first = RequestId::fresh();
+        let second = RequestId::fresh();
+        let refused = Receipt::new(
+            &decision(&first),
+            &Settled::Refused("missing".into()),
+            false,
+        );
+        assert_eq!(refused.id, Some(first));
+        assert_eq!(refused.error.as_deref(), Some("missing"));
+        assert!(!refused.unknown);
+        assert_eq!(refused.applied, None);
+        let success = Settled::Confirmed(Reply::OutcomeApplied {
+            version: Some("written".into()),
+            current: Some(Outcome::Completed),
+        });
+        let confirmed = Receipt::new(&decision(&second), &success, true);
+        assert_eq!(confirmed.id, Some(second));
+        assert_eq!(confirmed.error, None);
+        assert!(!confirmed.unknown);
+        assert_eq!(confirmed.applied.as_deref(), Some("written"));
+    }
+
+    #[test]
+    fn only_a_live_effect_gets_an_undo_version() {
+        let request = decision(&RequestId::fresh());
+        for (version, current, live) in [
+            (None, None, true),                             // no change
+            (Some("old"), None, true),                      // a replay after another decision
+            (Some("old"), Some(Outcome::Completed), false), // superseded host
+        ] {
+            let result = Settled::Confirmed(Reply::OutcomeApplied {
+                version: version.map(str::to_owned),
+                current,
+            });
+            assert!(Receipt::new(&request, &result, live).applied.is_none());
+        }
+        let lost = Settled::Unknown {
+            sent: true,
+            error: std::io::Error::other("lost"),
+        };
+        let receipt = Receipt::new(&request, &lost, false);
+        assert!(receipt.error.is_some());
+        assert!(receipt.unknown);
+        assert!(receipt.applied.is_none());
     }
 }

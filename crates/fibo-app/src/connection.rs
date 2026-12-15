@@ -57,6 +57,12 @@ impl Drop for Connection {
     }
 }
 impl Connection {
+    #[cfg(all(test, feature = "visual-test"))]
+    pub(crate) fn finish_unstarted(&self) -> Vec<Request> {
+        self.outbox.close();
+        self.outbox.take().unwrap_or_default()
+    }
+
     /// Still connecting, with no screen yet, and nothing started to bring one: `new` starts
     /// the thread that does. The window's tests keep it so, since that thread, waking the
     /// pane once it fails, wakes their scheduler from outside it (#613).

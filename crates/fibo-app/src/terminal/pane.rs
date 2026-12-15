@@ -85,6 +85,8 @@ pub struct Pane {
     marked: String,
     selection: Range<usize>,
     bounds: Option<Bounds<Pixels>>,
+    /// Grid area at the last layout, excluding the margin a passive peek omits.
+    writer_size: gpui::Size<Pixels>,
     /// Cells at the saved text size; `metrics` are what this frame draws with.
     base_metrics: Option<screen::CellMetrics>,
     fit: Option<fit::Fit>,
@@ -305,6 +307,7 @@ impl Pane {
             marked: String::new(),
             selection: 0..0,
             bounds: None,
+            writer_size: gpui::Size::default(),
             base_metrics: None,
             fit: None,
             pan: fit::Pan::default(),
@@ -357,12 +360,18 @@ impl Pane {
     /// Attaches again after the host dropped this pane's stream; the snapshot restores
     /// the screen, and input works again once the pane owns the terminal.
     fn recover(&mut self, cx: &mut Context<Self>) {
-        let (dropped, settled) = self.connection.state.lock().map_or((false, false), |s| {
+        let (dropped, settled, ready) = {
+            let s = crate::sync::lock(&self.connection.state);
             (
                 s.dropped,
                 !s.dropped && (s.vt.is_some() || s.error.is_some() || s.ended),
+                offline::link_back(&s),
             )
-        });
+        };
+        // A window in the background may not paint again after READY.
+        if ready && !self.peek && !self.held.is_empty() {
+            self.size_and_send_held();
+        }
         if settled {
             self.reconnect_delay = 0;
         }

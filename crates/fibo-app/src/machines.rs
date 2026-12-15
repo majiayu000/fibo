@@ -299,6 +299,7 @@ pub struct BoardSession {
     pub at: u64,
     pub needs_you: bool,
     pub seen: SeenSession,
+    pub version: Option<String>,
 }
 
 /// What the window draws for one machine.

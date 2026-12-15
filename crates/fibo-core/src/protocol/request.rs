@@ -131,7 +131,7 @@ pub enum Request {
         request: Option<RequestId>,
         edit: Edit,
     },
-    /// A phone decision using an exact outcome version. Replays return its original version.
+    /// A decision using an exact outcome version. Replays return its original version.
     DecideOutcome {
         edit: Edit,
         version: String,

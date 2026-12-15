@@ -12,7 +12,7 @@ use std::sync::Arc;
 pub(super) struct Hosts {
     /// A workbench for each machine opened here, by its host in machines.json.
     pub(super) views: Vec<(String, Entity<Workbench>)>,
-    pub(super) outcomes: Vec<(RequestId, String)>,
+    pub(super) outcomes: HashMap<RequestId, board_drawer::PendingDrop>,
     pub(super) closing: Option<(RequestId, String)>,
     /// The one drawn in this window's place; None draws this workbench.
     pub(super) showing: Option<String>,
@@ -68,10 +68,7 @@ pub(super) enum Go {
 pub(super) enum HostEvent {
     /// 「← 本机」.
     Home,
-    Receipt {
-        id: Option<RequestId>,
-        error: Option<String>,
-    },
+    Receipt(requests::Receipt),
     /// Its sidebar toggle or ⌘\: the window's own sidebar folds or comes back.
     ToggleSidebar,
     /// 下一个要你的 (⌘J or its chip): the next on any machine, as the window finds it.
@@ -171,6 +168,9 @@ impl Workbench {
             .collect();
         for removed in old {
             let host = crate::sync::lock(&removed.view).spec.host.clone();
+            self.hosts
+                .outcomes
+                .retain(|_, pending| !pending.belongs_to(&removed));
             drop(removed);
             let (close_peek, close_menu) = super::machines::retire_remote_targets(
                 self.peek
@@ -271,9 +271,7 @@ impl Workbench {
                         let socket = socket_of(&root);
                         let view = cx.new(|cx| Workbench::embedded(socket, workspace, window, cx));
                         cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
-                            HostEvent::Receipt { id, error } => {
-                                this.remote_receipt(id.as_ref(), error.as_deref(), cx)
-                            }
+                            HostEvent::Receipt(receipt) => this.remote_receipt(receipt, cx),
                             HostEvent::Home => this.show_home(window, cx),
                             HostEvent::ToggleSidebar => this.toggle_sidebar(cx),
                             HostEvent::NextWaiting => this.next_waiting(window, cx),
