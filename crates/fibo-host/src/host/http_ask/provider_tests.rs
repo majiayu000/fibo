@@ -1,0 +1,152 @@
+//! Exercise the real adapter, loopback HTTP and dispatcher. Isolate the global
+//! agent registry and process-owned port from all other tests in this binary.
+use super::*;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::atomic::AtomicUsize;
+use std::sync::mpsc;
+
+#[test]
+fn only_the_displayed_request_can_receive_one_post() {
+    let test = "host::http_ask::provider_tests::only_the_displayed_request_can_receive_one_post";
+    if std::env::var_os("FIBO_TEST_ASK_CHILD").is_none() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture"])
+            .env("FIBO_TEST_ASK_CHILD", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("fibo-ask-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("opencode.json"),
+        include_str!("../../../../../plugins/opencode/agent.json"),
+    )
+    .unwrap();
+    assert!(fibo_core::agent::install_from(&root, &root));
+    let agent = Agent::from_executable("opencode").unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let state = Arc::new(AtomicUsize::new(1));
+    let (tx, requests) = mpsc::channel();
+    let (resume, rx) = mpsc::channel();
+    let worker = {
+        let state = state.clone();
+        thread::spawn(move || {
+            while state.load(Ordering::SeqCst) != 0 {
+                let (mut stream, _) = match listener.accept() {
+                    Ok(pair) => pair,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(2));
+                        continue;
+                    }
+                    Err(e) => panic!("{e}"),
+                };
+                let mut buf = [0; 4096];
+                let n = stream.read(&mut buf).unwrap();
+                let sent = String::from_utf8_lossy(&buf[..n]);
+                let number = state.load(Ordering::SeqCst);
+                let body = if sent.starts_with("GET /permission ") {
+                    format!(
+                        r#"[{{"id":"per_{number}","sessionID":"ses","permission":"bash","metadata":{{"command":"echo same"}}}}]"#
+                    )
+                } else {
+                    tx.send(sent.lines().next().unwrap().to_owned()).unwrap();
+                    rx.recv_timeout(Duration::from_secs(3)).unwrap();
+                    "true".into()
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        })
+    };
+    let (mut host, dir) = crate::host::tests::fixture();
+    let mut session = crate::host::tests::session("ses", 1, Some("t"), true);
+    session.runtime = agent;
+    host.workspace.agent_sessions = vec![session.into()];
+    host.workspace
+        .content
+        .insert("ses".into(), Arc::new(Content::default()));
+    host.bind_process(std::process::id(), "t", "ses");
+    let screen =
+        || {
+            crate::screen_rules::explain(crate::screen_rules::rules(agent),
+        "┃  △ Permission required\n┃  $ echo same\n┃   Allow once   Allow always   Reject\n")
+        };
+    host.set_screen_wait("t", Some(screen())).unwrap();
+    let shared = Arc::new(Mutex::new(host));
+    let read = || {
+        Host::read_http_ask(&shared, "t", None).join().unwrap();
+        let host = lock(&shared).unwrap();
+        let shown = host.http_approval("t").unwrap();
+        assert_eq!(shown.subject, "echo same");
+        let instance = shown.instance.unwrap();
+        assert_eq!(
+            host.snapshot().content["ses"].wait_instance.as_deref(),
+            Some(instance.as_str())
+        );
+        Request::AnswerInstance {
+            instance,
+            answer: ApprovalAnswer {
+                id: "t".into(),
+                target: host.approval_target("t"),
+                question: shown.question,
+                subject: Some(shown.subject),
+                detail: Some(shown.detail),
+                allow: true,
+                ..Default::default()
+            },
+        }
+    };
+    let first = read();
+    state.store(2, Ordering::SeqCst);
+    assert!(client::dispatch(&shared, first.clone()).is_err());
+    let second = read();
+    assert!(
+        matches!((&first,&second),(Request::AnswerInstance{instance:a,..},Request::AnswerInstance{instance:b,..}) if a!=b)
+    );
+    assert!(client::dispatch(&shared, first).is_err());
+    let sender = shared.clone();
+    let request = second.clone();
+    let reply = thread::spawn(move || client::dispatch(&sender, request));
+    assert_eq!(
+        requests.recv_timeout(Duration::from_secs(3)).unwrap(),
+        "POST /permission/per_2/reply HTTP/1.1"
+    );
+    assert!(
+        client::dispatch(&shared, second.clone()).is_err(),
+        "the POST is still pending"
+    );
+    resume.send(()).unwrap();
+    assert!(matches!(reply.join().unwrap(), Ok(Reply::Ok)));
+    assert!(client::dispatch(&shared, second).is_err());
+    state.store(3, Ordering::SeqCst);
+    lock(&shared)
+        .unwrap()
+        .set_screen_wait("t", Some(screen()))
+        .unwrap();
+    let third = read();
+    state.store(0, Ordering::SeqCst);
+    worker.join().unwrap();
+    let error = client::dispatch(&shared, third).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        approval::gone().to_string(),
+        "a lost endpoint must not fall back to keyboard input"
+    );
+    assert!(requests.try_recv().is_err());
+    drop(shared);
+    fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}

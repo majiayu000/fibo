@@ -27,6 +27,9 @@ pub struct Card {
     pub title: Option<String>,
     /// The approval it asks, when it asks one.
     pub approval: Option<String>,
+    /// Scope for answers and single menu keys. Absent on display-only cards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_instance: Option<String>,
     /// What it waits on the user for.
     pub waiting: Option<String>,
     /// Machine-readable category of `waiting`, derived from the canonical untranslated

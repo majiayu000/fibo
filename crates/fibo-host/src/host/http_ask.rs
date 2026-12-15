@@ -13,35 +13,70 @@ pub(super) use notification::{allow_notification, notification};
 /// A process found just after a restart may not be tied to its session yet.
 const PID_TRIES: u32 = 5;
 
+/// Shared by approval cards, desktop notices and phone pushes. A timeout
+/// after POST does not prove failure, so it never restores the offer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Delivery {
+    Offered,
+    Used,
+    Answered,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct ScopedAsk {
     target: ControlTarget,
     sessions: Vec<String>,
     ask: Asked,
+    run: String,
+    endpoint: cli_http::Endpoint,
+    pub(super) instance: uuid::Uuid,
+    delivery: Delivery,
     notification: Option<notification::Action>,
     /// A display key after a distinct API request replaces one answered by a notification.
     next_notification: Option<String>,
 }
 
 impl ScopedAsk {
-    fn new(target: ControlTarget, sessions: Vec<String>, ask: Asked) -> Self {
+    fn new(
+        target: ControlTarget,
+        sessions: Vec<String>,
+        ask: Asked,
+        run: String,
+        endpoint: cli_http::Endpoint,
+    ) -> Self {
         Self {
             target,
             sessions,
             ask,
+            run,
+            endpoint,
+            instance: uuid::Uuid::new_v4(),
+            delivery: Delivery::Offered,
             notification: None,
             next_notification: None,
         }
     }
 
+    pub(super) fn consumed(&self) -> bool {
+        self.delivery != Delivery::Offered
+    }
+    fn take(&mut self) -> bool {
+        if self.consumed() {
+            return false;
+        }
+        self.delivery = Delivery::Used;
+        true
+    }
     fn same_instance(&self, other: &Self) -> bool {
         self.target == other.target
+            && self.run == other.run
+            && self.endpoint == other.endpoint
             && self.ask.id == other.ask.id
             && self.ask.session == other.ask.session
     }
 
     fn same_request(&self, other: &Self) -> bool {
-        self.target == other.target && self.sessions == other.sessions && self.ask == other.ask
+        self.same_instance(other) && self.sessions == other.sessions && self.ask == other.ask
     }
 }
 
@@ -58,17 +93,18 @@ impl Host {
         })
     }
 
-    fn shown_http_ask(&self, terminal: &str) -> Option<&ScopedAsk> {
+    pub(super) fn shown_http_ask(&self, terminal: &str) -> Option<&ScopedAsk> {
         self.screen_waits
             .get(terminal)
             .filter(|seen| seen.waiting())?;
         let entry = self.http_asks.get(terminal)?;
         let owner = self.workspace.current_agent(terminal)?;
-        (self.approval_target(terminal).as_ref() == Some(&entry.target)
+        (self.run_token(terminal) == Some(entry.run.as_str())
+            && self.approval_target(terminal).as_ref() == Some(&entry.target)
             && self
                 .approval_sessions(owner)
                 .eq(entry.sessions.iter().map(String::as_str))
-            && !entry.answered_notification())
+            && !entry.consumed())
         .then_some(entry)
     }
 
@@ -77,7 +113,9 @@ impl Host {
     }
 
     pub(super) fn http_approval(&self, terminal: &str) -> Option<fibo_remote::protocol::Ask> {
-        self.http_ask(terminal).map(visible)
+        let mut ask = visible(self.http_ask(terminal)?);
+        ask.instance = self.wait_instance(terminal);
+        Some(ask)
     }
 
     fn approval_sessions<'a>(&'a self, owner: &'a AgentSession) -> impl Iterator<Item = &'a str> {
@@ -94,14 +132,16 @@ impl Host {
             .filter(|id| !id.is_empty())
     }
 
+    fn confirmed_pid(&self, terminal: &str, pid: u32) -> bool {
+        self.bound_process(terminal).is_some_and(|(p, birth, _)| {
+            p == pid && fibo_platform::inspect::started_micros(p) == Some(birth)
+        })
+    }
+
     fn answers_of(&self, terminal: &str) -> Option<(&'static Answers, Option<u32>, &AgentSession)> {
         let s = self.workspace.current_agent(terminal)?;
         let api = crate::agents::adapter(s.runtime).answers()?;
-        let pid = self
-            .agent_pids
-            .iter()
-            .find(|(_, p)| p.session == s.id)
-            .map(|(p, _)| *p);
+        let pid = self.bound_process(terminal).map(|(pid, _, _)| pid);
         Some((api, pid, s))
     }
     /// A quiet screen, read: asks the API while it shows a wait, forgets otherwise.
@@ -117,7 +157,7 @@ impl Host {
         if waiting {
             Self::read_http_ask(shared, id, None);
         } else if !self.http_asks.get(id).is_some_and(|entry| {
-            entry.used_notification() && self.approval_target(id).as_ref() == Some(&entry.target)
+            entry.consumed() && self.approval_target(id).as_ref() == Some(&entry.target)
         }) && self.http_asks.remove(id).is_some()
         {
             let next = self.workspace.clone();
@@ -138,14 +178,17 @@ impl Host {
         let entry = self
             .http_asks
             .get(id)
-            .filter(|entry| entry.answered_notification())?;
+            .filter(|entry| entry.delivery == Delivery::Answered)?;
         if self.approval_target(id).as_ref() != Some(&entry.target) {
             self.http_asks.remove(id);
             return None;
         }
         let (_, pid, agent) = self.answers_of(id)?;
         let pid = pid?;
-        let endpoint = entry.answered_endpoint(pid)?;
+        if entry.run != self.run_token(id)? {
+            return None;
+        }
+        let endpoint = entry.endpoint.clone();
         let seen = crate::screen_rules::explain(crate::screen_rules::rules(agent.runtime), tail);
         seen.blocks_chat_input()
             .then(|| Self::read_http_ask(shared, id, Some((seen, pid, endpoint))))
@@ -161,7 +204,7 @@ impl Host {
         thread::spawn(move || {
             for _ in 0..PID_TRIES {
                 let Some(shared) = weak.upgrade() else { return };
-                let (target, api, pid, sessions, action) = {
+                let (target, api, pid, sessions, previous_read, run) = {
                     let Ok(host) = lock(&shared) else { return };
                     let Some(target) = host.approval_target(&id) else {
                         return;
@@ -171,12 +214,15 @@ impl Host {
                     };
                     let sessions: Vec<_> =
                         host.approval_sessions(owner).map(str::to_owned).collect();
-                    let action = host
-                        .http_asks
-                        .get(&id)
-                        .filter(|entry| entry.notification.is_some())
-                        .cloned();
-                    (target, api, pid, sessions, action)
+                    let previous = host.http_asks.get(&id).cloned();
+                    (
+                        target,
+                        api,
+                        pid,
+                        sessions,
+                        previous,
+                        host.run_token(&id).map(str::to_owned),
+                    )
                 };
                 if followup
                     .as_ref()
@@ -184,7 +230,7 @@ impl Host {
                 {
                     return;
                 }
-                let Some(pid) = pid else {
+                let (Some(pid), Some(run)) = (pid, run) else {
                     drop(shared);
                     thread::sleep(Duration::from_secs(1));
                     continue;
@@ -194,15 +240,24 @@ impl Host {
                         .filter(|current| current == expected),
                     None => cli_http::endpoint(api, pid),
                 };
-                let asked = match endpoint.map(|at| cli_http::pending_approval(api, &at, &sessions))
+                let asked = match endpoint
+                    .as_ref()
+                    .map(|at| cli_http::pending_approval(api, at, &sessions))
                 {
                     Some(Ok(asked)) => asked,
                     // An unreachable API has not said the offered request is gone.
-                    _ if action.is_some() => return,
+                    _ if previous_read
+                        .as_ref()
+                        .is_some_and(|a| a.notification.is_some()) =>
+                    {
+                        return
+                    }
                     _ => None,
                 };
                 let Ok(mut host) = lock(&shared) else { return };
-                if host.approval_target(&id).as_ref() != Some(&target)
+                if host.run_token(&id) != Some(&run)
+                    || host.waits.get(&id).is_some_and(|w| w.changed > started)
+                    || host.approval_target(&id).as_ref() != Some(&target)
                     || !host.answers_of(&id).is_some_and(|(_, p, owner)| {
                         p == Some(pid)
                             && host
@@ -224,36 +279,39 @@ impl Host {
                 let previous = host.http_asks.get(&id);
                 // A read started before the notification changed cannot erase the
                 // newer pending request or the one-use handle already issued for it.
-                if previous.filter(|entry| entry.notification.is_some()) != action.as_ref() {
+                if previous != previous_read.as_ref() {
                     return;
                 }
                 let previous = previous.filter(|entry| entry.target == target);
-                if followup.is_some() && !previous.is_some_and(ScopedAsk::answered_notification) {
+                if followup.is_some() && !previous.is_some_and(|e| e.delivery == Delivery::Answered)
+                {
                     return;
                 }
                 let changed = match asked {
                     Some(ask) => {
-                        let mut entry = ScopedAsk::new(target, sessions, ask);
+                        let Some(endpoint) = endpoint else { return };
+                        let mut entry = ScopedAsk::new(target, sessions, ask, run, endpoint);
                         if previous.is_some_and(|current| {
                             current.same_request(&entry)
-                                || (current.used_notification() && current.same_instance(&entry))
+                                || (current.consumed() && current.same_instance(&entry))
                         }) {
                             false
                         } else {
-                            if let Some(current) = previous {
+                            if previous.is_some_and(|current| !current.same_instance(&entry)) {
+                                host.observe_wait(&id, true);
+                            }
+                            if let Some(current) = previous_read.as_ref() {
                                 entry.next_notification = if current.same_instance(&entry) {
                                     current.next_notification.clone()
-                                } else if current.used_notification() {
-                                    Some(uuid::Uuid::new_v4().simple().to_string())
                                 } else {
-                                    None
+                                    Some(uuid::Uuid::new_v4().simple().to_string())
                                 };
                             }
                             host.http_asks.insert(id.clone(), entry);
                             true
                         }
                     }
-                    None if previous.is_some_and(ScopedAsk::used_notification) => false,
+                    None if previous.is_some_and(ScopedAsk::consumed) => false,
                     None => host.http_asks.remove(&id).is_some(),
                 };
                 if changed {
@@ -265,8 +323,7 @@ impl Host {
                     }) {
                         host.set_screen_wait(&id, Some(seen))
                     } else {
-                        let next = host.workspace.clone();
-                        host.commit(next)
+                        host.bump_overlay_revision()
                     };
                     if let Err(e) = result {
                         eprintln!("cli api: {e}");
@@ -276,6 +333,22 @@ impl Host {
             }
         })
     }
+    fn finish_http(&mut self, terminal: &str, instance: uuid::Uuid, started: Instant) {
+        let Some(entry) = self.http_asks.get(terminal) else {
+            return;
+        };
+        if entry.instance != instance
+            || self.approval_target(terminal).as_ref() != Some(&entry.target)
+            || self.run_token(terminal) != Some(&entry.run)
+        {
+            return;
+        }
+        if let Some(entry) = self.http_asks.get_mut(terminal) {
+            entry.delivery = Delivery::Answered;
+        }
+        approval::finish_display(self, terminal, started);
+    }
+
     /// What the API said, over the card's approval.
     pub(super) fn overlay_http_ask(&self, terminal: &str, c: &mut Content) {
         if let Some(entry) = self.shown_http_ask(terminal) {
@@ -297,57 +370,65 @@ fn visible(a: &Asked) -> fibo_remote::protocol::Ask {
     }
 }
 
-/// Answers through the API, `None` when this CLI has none: the screen's keys then. Asks again
-/// first: `question` must still be what it asks, so an answer never lands on a newer one.
-pub(super) fn answer(shared: &Shared, answer: &ApprovalAnswer) -> Option<io::Result<()>> {
-    let id = answer.id.as_str();
-    let (api, pid, target, sessions) = {
-        let host = lock(shared).ok()?;
-        let (api, pid, owner) = host.answers_of(id)?;
-        let target = host.approval_target(id)?;
-        if answer
-            .target
-            .as_ref()
-            .is_some_and(|expected| expected != &target)
+/// A missing endpoint is never permission to simulate keystrokes. A fresh
+/// provider read must identify the exact request that issued the action.
+pub(super) fn answer(
+    shared: &Shared,
+    answer: &ApprovalAnswer,
+    instance: Option<&str>,
+) -> io::Result<bool> {
+    let id = &answer.id;
+    let (api, pid, expected) = {
+        let host = lock(shared)?;
+        let Some((api, pid, _)) = host.answers_of(id) else {
+            return Ok(false);
+        };
+        let pid = pid.ok_or_else(approval::gone)?;
+        let entry = host.shown_http_ask(id).ok_or_else(approval::gone)?;
+        let token = instance.ok_or_else(approval::gone)?;
+        if answer.target.as_ref() != Some(&entry.target)
+            || host.wait_instance(id).as_deref() != Some(token)
         {
-            return Some(Err(approval::gone()));
+            return Err(approval::gone());
         }
-        let sessions: Vec<_> = host.approval_sessions(owner).map(str::to_owned).collect();
-        (api, pid, target, sessions)
+        (api, pid, entry.clone())
     };
-    let at = pid.and_then(|pid| cli_http::endpoint(api, pid))?;
-    Some((|| {
-        let asked = cli_http::pending_approval(api, &at, &sessions)?.ok_or_else(approval::gone)?;
-        approval::verify(answer, &visible(&asked))?;
-        if answer.always && asked.always.is_empty() {
-            return Err(io::Error::other(t!("这个审批没有「不再询问」这一项")));
-        }
-        {
-            let host = lock(shared)?;
-            if host.approval_target(id).as_ref() != Some(&target)
-                || !host.answers_of(id).is_some_and(|(_, p, owner)| {
-                    p == pid
-                        && host
-                            .approval_sessions(owner)
-                            .eq(sessions.iter().map(String::as_str))
-                })
-            {
-                return Err(approval::gone());
-            }
-        }
-        let started = Instant::now();
-        cli_http::reply(api, &at, &asked.id, answer.allow, answer.always)?;
+    approval::verify(answer, &visible(&expected.ask))?;
+    if answer.always && expected.ask.always.is_empty() {
+        return Err(io::Error::other(t!("这个审批没有「不再询问」这一项")));
+    }
+    let endpoint = cli_http::endpoint(api, pid)
+        .filter(|current| current == &expected.endpoint)
+        .ok_or_else(approval::gone)?;
+    let pending = cli_http::pending_approval(api, &endpoint, &expected.sessions)?;
+    if pending.as_ref() != Some(&expected.ask) {
+        lock(shared)?.http_ask_read(shared, id, true)?;
+        return Err(approval::gone());
+    }
+    let started = Instant::now();
+    {
         let mut host = lock(shared)?;
-        if host.approval_target(id).as_ref() == Some(&target)
-            && match host.http_ask(id) {
-                Some(current) => current == &asked,
-                None => answer.target.is_none(),
-            }
+        if host.wait_instance(id).as_deref() != instance
+            || !host
+                .shown_http_ask(id)
+                .is_some_and(|entry| entry.instance == expected.instance)
+            || !host.confirmed_pid(id, pid)
         {
-            approval::finish_display(&mut host, id, started);
+            return Err(approval::gone());
         }
-        Ok(())
-    })())
+        if !host.http_asks.get_mut(id).is_some_and(ScopedAsk::take) {
+            return Err(approval::gone());
+        }
+    }
+    cli_http::reply(
+        api,
+        &endpoint,
+        &expected.ask.id,
+        answer.allow,
+        answer.always,
+    )?;
+    lock(shared)?.finish_http(id, expected.instance, started);
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -381,14 +462,16 @@ mod tests {
             );
             assert!(screen.waiting());
             host.screen_waits.insert(terminal.into(), screen);
-            let owner = host.workspace.current_agent(terminal).unwrap();
-            let sessions = host.approval_sessions(owner).map(str::to_owned).collect();
+            let owner = host.workspace.current_agent(terminal).unwrap().clone();
+            host.bind_process(std::process::id(), terminal, &owner.id);
+            let sessions = host.approval_sessions(&owner).map(str::to_owned).collect();
             host.http_asks.insert(
                 terminal.into(),
                 ScopedAsk {
                     target: host.approval_target(terminal).unwrap(),
                     sessions,
                     ask: Asked {
+                        scope: [0; 32],
                         id: "fixture".into(),
                         session: host
                             .workspace
@@ -401,6 +484,10 @@ mod tests {
                         notice_path: None,
                         always: String::new(),
                     },
+                    instance: uuid::Uuid::new_v4(),
+                    delivery: Delivery::Offered,
+                    endpoint: cli_http::fixture_endpoint(),
+                    run: host.run_token(terminal).unwrap().into(),
                     notification: None,
                     next_notification: None,
                 },
@@ -469,3 +556,6 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[cfg(test)]
+mod provider_tests;

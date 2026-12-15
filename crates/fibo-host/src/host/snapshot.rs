@@ -162,6 +162,7 @@ impl Host {
             c.plan_menu = crate::screen_plan::auto_or_manual(seen);
             if let Some(t) = &s.terminal {
                 self.overlay_http_ask(t, c);
+                c.wait_instance = self.wait_instance(t);
             }
             match seen.question() {
                 Some(question) if c.turn != fibo_core::content::Turn::Waiting => {

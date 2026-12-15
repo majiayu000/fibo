@@ -9,6 +9,15 @@ use crate::subagents::WorkflowRun;
 use crate::{status, status_group};
 use fibo_core_types as rp;
 
+/// A remote card's optional turn has the same pre-first-turn meaning as a
+/// local ControlTarget. A shell cannot answer on a conversation's behalf.
+pub fn control_target(card: &rp::Card) -> Option<crate::protocol::ControlTarget> {
+    Some(crate::protocol::ControlTarget {
+        session: card.session.clone()?,
+        turn: card.turn.clone().unwrap_or_default(),
+    })
+}
+
 /// The spaces listed, and those put aside, as the cards name them.
 pub fn spaces(w: &Workspace) -> (Vec<rp::Space>, Vec<rp::Space>) {
     let space = |s: &Space| rp::Space {
@@ -108,6 +117,7 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
                 .unwrap_or_else(|| cwd.clone()),
         ),
         approval: content.and_then(|c| said(&c.approval)),
+        wait_instance: content.and_then(|c| c.wait_instance.clone()),
         waiting: content.and_then(|c| asked(c).or_else(|| said(crate::i18n::say(&c.waiting)))),
         wait_kind: content.and_then(|c| wait_kind(c)),
         status: status.map(|s| s.key().to_owned()),

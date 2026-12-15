@@ -34,6 +34,7 @@ pub(crate) fn described_approval(
         .to_owned();
     let a = approval_ask(tail).unwrap_or_default();
     Ok(Ask {
+        instance: None,
         question,
         kind: a.kind,
         subject: a.subject,

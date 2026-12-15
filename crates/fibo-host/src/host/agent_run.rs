@@ -50,12 +50,19 @@ impl Host {
             .collect()
     }
 
-    pub(super) fn run_token(&self, terminal: &str) -> Option<&str> {
+    /// The one process currently responsible for this terminal, if known.
+    pub(super) fn bound_process(&self, terminal: &str) -> Option<(u32, u64, &str)> {
         let s = self.workspace.current_agent(terminal)?;
-        let mut procs = self.agent_pids.values().filter(|p| p.session == s.id);
-        let p = procs.next()?;
-        (p.terminal == terminal && p.started.is_some() && procs.next().is_none())
-            .then_some(&p.token)
+        let mut procs = self.agent_pids.iter().filter(|(_, p)| p.session == s.id);
+        let (&pid, p) = procs.next()?;
+        if p.terminal != terminal || procs.next().is_some() {
+            return None;
+        }
+        Some((pid, p.started?, &p.token))
+    }
+
+    pub(super) fn run_token(&self, terminal: &str) -> Option<&str> {
+        self.bound_process(terminal).map(|(_, _, token)| token)
     }
 
     /// The OS delivers only a pid. An exit queued for its previous owner must
@@ -76,15 +83,8 @@ impl Host {
         if self.workspace.current_agent(&run.terminal)?.id != run.session {
             return None;
         }
-        let mut group = self
-            .agent_pids
-            .iter()
-            .filter(|(_, p)| p.session == run.session);
-        let (&pid, p) = group.next()?;
-        if group.next().is_some() || p.terminal != run.terminal || p.token != run.token {
-            return None;
-        }
-        Some((pid, p.started?))
+        let (pid, started, token) = self.bound_process(&run.terminal)?;
+        (run.token == token).then_some((pid, started))
     }
 }
 

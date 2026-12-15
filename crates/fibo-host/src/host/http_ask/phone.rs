@@ -13,6 +13,7 @@ struct Scope {
     target: ControlTarget,
     sessions: Vec<String>,
     pid: u32,
+    instance: uuid::Uuid,
     asked: Asked,
 }
 
@@ -88,7 +89,8 @@ fn scope(host: &Host, request: &Request) -> Option<(&'static Answers, Scope)> {
         return None;
     };
     let (api, pid, owner) = host.answers_of(id)?;
-    let ask = host.http_ask(id)?;
+    let entry = host.shown_http_ask(id)?;
+    let ask = &entry.ask;
     if !owner.managed()
         || !host.terminals.contains_key(id)
         || host.workspace.session_quiet(owner)
@@ -110,6 +112,7 @@ fn scope(host: &Host, request: &Request) -> Option<(&'static Answers, Scope)> {
             target: target.clone(),
             sessions: host.approval_sessions(owner).map(str::to_owned).collect(),
             pid: pid?,
+            instance: entry.instance,
             asked: ask.clone(),
         },
     ))
@@ -154,9 +157,13 @@ pub(in crate::host) fn handle(
         expires: *expires,
     };
     {
-        let host = lock(shared)?;
-        if !scope(&host, &request)
-            .is_some_and(|(active, s)| std::ptr::eq(active, api) && s == offer.scope)
+        let mut host = lock(shared)?;
+        if !host.confirmed_pid(&offer.scope.terminal, offer.scope.pid)
+            || !host
+                .shown_http_ask(&offer.scope.terminal)
+                .is_some_and(|entry| entry.endpoint == offer.endpoint)
+            || !scope(&host, &request)
+                .is_some_and(|(active, s)| std::ptr::eq(active, api) && s == offer.scope)
             || !paired(remote, &offer.scope)
         {
             return Err(approval::gone());
@@ -169,17 +176,19 @@ pub(in crate::host) fn handle(
                 .ok_or_else(approval::gone)?;
             return Ok(Reply::ApprovalNotification { token, subject });
         };
-        if !offers.consume(token, &offer, devices::now()) {
+        if !offers.consume(token, &offer, devices::now())
+            || !host
+                .http_asks
+                .get_mut(&offer.scope.terminal)
+                .is_some_and(ScopedAsk::take)
+        {
             return Err(approval::gone());
         }
     }
     let started = Instant::now();
     cli_http::reply(api, &offer.endpoint, &pending.id, true, false)
         .map_err(|_| io::Error::other("phone approval result unavailable"))?;
-    let mut host = lock(shared)?;
-    if scope(&host, &request).is_some_and(|(_, s)| s == offer.scope) {
-        approval::finish_display(&mut host, &offer.scope.terminal, started);
-    }
+    lock(shared)?.finish_http(&offer.scope.terminal, offer.scope.instance, started);
     Ok(Reply::Ok)
 }
 
@@ -199,7 +208,9 @@ mod tests {
                 },
                 sessions: vec!["ses_1".into()],
                 pid: 123,
+                instance: uuid::Uuid::nil(),
                 asked: Asked {
+                    scope: [0; 32],
                     id: "per_abc".into(),
                     session: "ses_1".into(),
                     question: "src/lib.rs".into(),

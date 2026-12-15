@@ -13,6 +13,8 @@ const TIMEOUT: Duration = Duration::from_secs(3);
 /// What the CLI is asking, as its API says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asked {
+    /// Covers all provider parameters, even additional paths not in the label.
+    pub scope: [u8; 32],
     pub id: String,
     pub session: String,
     pub question: String,
@@ -108,7 +110,9 @@ fn read(api: &Answers, entry: &Value) -> Option<Asked> {
         .and_then(Value::as_array)
         .map(|l| l.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
+    use sha2::Digest;
     Some(Asked {
+        scope: sha2::Sha256::digest(serde_json::to_vec(entry).ok()?).into(),
         id: text(&api.id)?.to_owned(),
         session: text("/sessionID")?.to_owned(),
         question: api.subject.iter().find_map(|p| text(p))?.to_owned(),
@@ -253,6 +257,22 @@ mod tests {
             "allow": {"reply": "once"}, "allow_always": {"reply": "always"}, "deny": {"reply": "reject"},
         }))
         .unwrap()
+    }
+    #[test]
+    fn matching_the_first_path_does_not_match_the_requested_scope() {
+        let request = |other: &str| {
+            read(
+                &api(),
+                &json!({
+                    "id":"one","sessionID":"session","permission":"read","patterns":["a",other]
+                }),
+            )
+            .unwrap()
+        };
+        let a = request("b");
+        let b = request("c");
+        assert_eq!(a.question, b.question);
+        assert_ne!(a, b);
     }
     #[test]
     fn a_notification_only_shows_the_full_read_target_from_its_provider() {

@@ -500,17 +500,7 @@ fn unary(
         "send" => turn_input::send(socket, request, client),
         "keys" => {
             modes::not_cycling(socket, request)?;
-            let keys = request["keys"]
-                .as_array()
-                .ok_or_else(|| io::Error::other(t!("keys 需要字符串数组")))?
-                .iter()
-                .map(|k| k.as_str().map(str::to_owned))
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| io::Error::other(t!("keys 需要字符串数组")))?;
-            let keys = Request::SendKeys {
-                id: terminal()?,
-                keys,
-            };
+            let keys = asks::keys(terminal()?, request)?;
             ok_reply(rpc(socket, &named(client, request, keys))?)
         }
         "input" => {

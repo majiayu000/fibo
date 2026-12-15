@@ -359,12 +359,16 @@ pub(super) fn check_screen_wait(
         crate::screen_rules::default_rules,
         crate::screen_rules::rules,
     );
-    let seen = crate::screen_rules::explain(rules, &tail);
+    let mut seen = crate::screen_rules::explain(rules, &tail);
     let settle = input_at.map(|at| at + INPUT_SETTLE);
     if let Some(settle) =
         settle.filter(|at| agent.is_some() && seen.waiting() && *at > Instant::now())
     {
         return Ok(Some(settle));
+    }
+    if seen.approval().is_some() || crate::screen_plan::is_plan(&seen) {
+        let context = lock(terminal)?.vt.tail_text(400)?;
+        approval::bind_context(&mut seen, &context)?;
     }
     let mut host = lock(shared)?;
     if !host

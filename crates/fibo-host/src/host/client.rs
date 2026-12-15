@@ -495,25 +495,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Text(text))
         }
         Request::ReadApproval { id, target } => {
-            let host = lock(shared)?;
-            let runtime = agent_control::session(&host.workspace, &id, &target)?.runtime;
-            if let Some(ask) = host.http_approval(&id) {
-                return Ok(Reply::Approval(ask));
-            }
-            let terminal = host
-                .terminals
-                .get(&id)
-                .ok_or_else(|| io::Error::other("terminal not found"))?;
-            let (viewport, tail) = {
-                let live = lock(terminal)?;
-                (
-                    live.vt.tail_text(usize::from(live.rows))?,
-                    live.vt.tail_text(400)?,
-                )
-            };
-            drop(host);
-            let seen = crate::screen_rules::explain(crate::screen_rules::rules(runtime), &viewport);
-            crate::screen_ask::described_approval(&seen, &tail).map(Reply::Approval)
+            super::approval::read(shared, &id, &target).map(Reply::Approval)
         }
         Request::InputSuggestion { id } => suggestion::read(shared, &id),
         Request::PrStatus { session } => pr_status::read(shared, &session),
@@ -599,6 +581,19 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                     ..Default::default()
                 },
             )?;
+            Ok(Reply::Ok)
+        }
+        Request::AnswerInstance { instance, answer } => {
+            super::approval::answer_instance(shared, answer, Some(instance))?;
+            Ok(Reply::Ok)
+        }
+        Request::WaitKey {
+            id,
+            target,
+            instance,
+            key,
+        } => {
+            super::wait::press(shared, id, target, instance, key)?;
             Ok(Reply::Ok)
         }
         Request::AnswerPrompt(answer) => {

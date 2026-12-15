@@ -634,3 +634,5 @@
 "旧版留下了附件输入记录" = "An older version left a receipt for an attachment paste"
 "未确认全部图片已加载，未提交文字" = "Some attachments did not finish loading. The text was not submitted"
 "图片消息没有完成（{why}）。终端可能留有附件或文字，请先打开终端检查" = "The image message did not complete ({why}). Open the terminal to check for remaining attachments or text"
+
+"问题或选项已经变化，未发送按键，请重新查看" = "The question or options changed. No key was sent. Review the current prompt."

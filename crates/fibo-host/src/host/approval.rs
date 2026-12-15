@@ -14,6 +14,12 @@ pub(super) fn finish_display(host: &mut Host, id: &str, started: Instant) {
 }
 
 pub(super) fn verify(answer: &ApprovalAnswer, ask: &Ask) -> io::Result<()> {
+    if answer.target.is_some()
+        && answer.always
+        && (!answer.allow || answer.always_label.as_deref().is_none_or(str::is_empty))
+    {
+        return Err(gone());
+    }
     if ask.question != answer.question {
         return Err(gone());
     }
@@ -34,6 +40,27 @@ pub(super) fn verify(answer: &ApprovalAnswer, ask: &Ask) -> io::Result<()> {
     Ok(())
 }
 
+/// The screen rule sees the menu. A command, edit or plan above the menu
+/// can change while its question and all the numbered buttons stay the same.
+pub(super) fn bind_context(
+    seen: &mut crate::screen_rules::Explained,
+    tail: &str,
+) -> io::Result<Option<Ask>> {
+    use sha2::{Digest, Sha256};
+    let ask = seen
+        .approval()
+        .map(|_| crate::screen_ask::described_approval(seen, tail))
+        .transpose()?;
+    let digest = match ask.as_ref() {
+        Some(ask) if !ask.subject.is_empty() && !ask.truncated => {
+            Sha256::digest(serde_json::to_vec(ask).map_err(io::Error::other)?)
+        }
+        _ => Sha256::digest(tail.as_bytes()),
+    };
+    seen.context = Some(digest.into());
+    Ok(ask)
+}
+
 fn screen(
     host: &Host,
     id: &str,
@@ -47,12 +74,12 @@ fn screen(
         });
     // Choose only from the viewport. Read the full subject above it for the comparison.
     let tail = live.vt.tail_text(usize::from(live.rows))?;
-    let seen = crate::screen_rules::explain(rules, &tail);
+    let mut seen = crate::screen_rules::explain(rules, &tail);
     if seen.approval().is_none() {
         return Ok(None);
     }
     let tail = live.vt.tail_text(400)?;
-    let ask = crate::screen_ask::described_approval(&seen, &tail)?;
+    let ask = bind_context(&mut seen, &tail)?.ok_or_else(gone)?;
     Ok(Some((seen, ask)))
 }
 
@@ -76,9 +103,40 @@ fn check_target(host: &Host, id: &str, target: Option<&ControlTarget>) -> io::Re
     Ok(())
 }
 
+pub(super) fn read(shared: &Shared, id: &str, target: &ControlTarget) -> io::Result<Ask> {
+    let host = lock(shared)?;
+    client::agent_control::session(&host.workspace, id, target)?;
+    if let Some(ask) = host.http_approval(id) {
+        return Ok(ask);
+    }
+    let terminal = host.terminals.get(id).ok_or_else(gone)?;
+    let live = lock(terminal)?;
+    let (seen, mut ask) = screen(&host, id, &live)?.ok_or_else(gone)?;
+    if host.screen_waits.get(id) == Some(&seen) {
+        ask.instance = host.wait_instance(id);
+    }
+    Ok(ask)
+}
+
 pub(super) fn answer(shared: &Shared, answer: ApprovalAnswer) -> io::Result<()> {
-    if let Some(done) = http_ask::answer(shared, &answer) {
-        return done;
+    if answer.target.is_some() {
+        return Err(io::Error::other(t!(
+            "手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本"
+        )));
+    }
+    answer_instance(shared, answer, None)
+}
+
+pub(super) fn answer_instance(
+    shared: &Shared,
+    answer: ApprovalAnswer,
+    instance: Option<String>,
+) -> io::Result<()> {
+    if instance.is_some() && answer.target.is_none() {
+        return Err(gone());
+    }
+    if http_ask::answer(shared, &answer, instance.as_deref())? {
+        return Ok(());
     }
     let id = answer.id.clone();
     let target = answer.target.clone();
@@ -109,6 +167,12 @@ pub(super) fn answer(shared: &Shared, answer: ApprovalAnswer) -> io::Result<()> 
             return Err(io::Error::other("terminal has exited"));
         }
         let (seen, ask) = screen(&host, &answer.id, &live)?.ok_or_else(gone)?;
+        if let Some(token) = &instance {
+            if host.http_ask(&answer.id).is_some() {
+                return Err(gone());
+            }
+            host.check_screen_action(&answer.id, token, &seen, &live)?;
+        }
         verify(&answer, &ask)?;
         let bytes = key(&answer, &seen)?;
         let started = Instant::now();

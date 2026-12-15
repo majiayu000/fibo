@@ -11,11 +11,19 @@ pub(super) struct Wait {
     pub logged: Option<u32>,
     /// When the meaning of an answer last changed, before any off-lock I/O.
     pub changed: Instant,
+    /// A keypress can leave the same question visible, with a different
+    /// selection. Retire the old action even when its reminder stays put.
+    pub action: uuid::Uuid,
     /// First input hides the screen prompt. An arrow may redraw that same prompt.
     hidden: Option<String>,
 }
 
 impl Wait {
+    fn changed(&mut self) {
+        self.changed = Instant::now();
+        self.action = uuid::Uuid::new_v4();
+    }
+
     fn new(session: &str, log: Option<&Content>) -> Self {
         let log = log.filter(|c| c.waits_for_answer());
         Self {
@@ -24,6 +32,7 @@ impl Wait {
                 .map(|c| c.event_key(Event::Waiting))
                 .unwrap_or_else(|| format!("waiting:{}", uuid::Uuid::new_v4())),
             logged: log.map(|c| c.waiting_episode),
+            action: uuid::Uuid::new_v4(),
             changed: Instant::now(),
             hidden: None,
         }
@@ -59,13 +68,41 @@ impl Host {
                 session: handed.target.session,
                 key: handed.key,
                 logged: handed.logged,
+                action: uuid::Uuid::new_v4(),
                 changed: Instant::now(),
                 hidden: None,
             },
         );
     }
 
-    fn observe_wait(&mut self, terminal: &str, replace: bool) {
+    /// Only the observed run and screen can issue an action. Provider prompts
+    /// include their own request identity and cannot degrade to screen keys.
+    pub(super) fn wait_instance(&self, terminal: &str) -> Option<String> {
+        use sha2::{Digest, Sha256};
+        let wait = self.waits.get(terminal)?;
+        let screen = self.screen_waits.get(terminal).filter(|s| s.waiting())?;
+        let s = self.workspace.current_agent(terminal)?;
+        if wait.session != s.id {
+            return None;
+        }
+        let run = self.run_token(terminal)?;
+        let mut hash = Sha256::new()
+            .chain_update(run)
+            .chain_update(wait.action.as_bytes());
+        if let Some(content) = self.workspace.content.get(&s.id) {
+            hash.update(serde_json::to_vec(&(&content.waiting, &content.choices)).ok()?);
+        }
+        if let Some(entry) = self.shown_http_ask(terminal) {
+            hash.update(entry.instance.as_bytes());
+        } else if screen.blocks_chat_input()
+            && crate::agents::adapter(s.runtime).answers().is_some()
+        {
+            return None;
+        }
+        Some(format!("{:x}", hash.finalize()))
+    }
+
+    pub(super) fn observe_wait(&mut self, terminal: &str, replace: bool) {
         let Some(s) = self.workspace.current_agent(terminal) else {
             return;
         };
@@ -175,7 +212,7 @@ impl Host {
             self.observe_wait(terminal, next_question);
             if changed {
                 if let Some(wait) = self.waits.get_mut(terminal) {
-                    wait.changed = Instant::now();
+                    wait.changed();
                 }
             }
         } else if !self.log_waiting(terminal)
@@ -201,7 +238,13 @@ impl Host {
     /// explicit resumption, distinguishes a new identical question from redraw.
     pub(super) fn dismiss_wait(&mut self, terminal: &str) -> io::Result<()> {
         self.screen_answered.insert(terminal.into(), Instant::now());
-        self.http_asks.remove(terminal);
+        if !self
+            .http_asks
+            .get(terminal)
+            .is_some_and(http_ask::ScopedAsk::consumed)
+        {
+            self.http_asks.remove(terminal);
+        }
         if let Some(question) = self
             .screen_waits
             .remove(terminal)
@@ -210,10 +253,192 @@ impl Host {
             wait_log::ended(terminal, &question);
             if let Some(wait) = self.waits.get_mut(terminal) {
                 wait.hidden = Some(question);
-                wait.changed = Instant::now();
+                wait.changed();
             }
             self.bump_overlay_revision()?;
         }
         Ok(())
+    }
+}
+
+fn changed() -> io::Error {
+    io::Error::other(t!("问题或选项已经变化，未发送按键，请重新查看"))
+}
+
+impl Host {
+    pub(super) fn check_screen_action(
+        &self,
+        id: &str,
+        instance: &str,
+        seen: &Explained,
+        live: &Live,
+    ) -> io::Result<()> {
+        let wait = self.waits.get(id).ok_or_else(changed)?;
+        if live.exited
+            || live.input_at.is_some_and(|at| at > wait.changed)
+            || self.wait_instance(id).as_deref() != Some(instance)
+            || self.screen_waits.get(id) != Some(seen)
+            || !self.bound_process(id).is_some_and(|(pid, birth, _)| {
+                fibo_platform::inspect::started_micros(pid) == Some(birth)
+            })
+        {
+            return Err(changed());
+        }
+        Ok(())
+    }
+}
+
+fn menu_key(seen: &Explained, key: &str) -> bool {
+    use fibo_core::content::PlanMenu;
+    if !seen.waiting() || seen.blocks_chat_input() {
+        return false;
+    }
+    if key == "esc" {
+        return true;
+    }
+    if crate::screen_plan::is_plan(seen) {
+        return match crate::screen_plan::auto_or_manual(seen) {
+            PlanMenu::AutoOrManual => matches!(key, "1" | "2"),
+            PlanMenu::ManualOnly => key == "2",
+            PlanMenu::None => false,
+        };
+    }
+    if matches!(key, "up" | "down" | "enter") {
+        return true;
+    }
+    key.len() == 1
+        && seen.found.as_ref().is_ok_and(|hit| {
+            hit.evidence
+                .iter()
+                .filter_map(|line| crate::screen_rules::option(line))
+                .any(|(_, number, _)| number.to_string() == key)
+        })
+}
+
+/// A single menu press is prepared at the head of the PTY writer queue.
+/// Never enqueue follow-up text, Enter or a guessed transition.
+pub(super) fn press(
+    shared: &Shared,
+    id: String,
+    target: ControlTarget,
+    instance: String,
+    key: String,
+) -> io::Result<()> {
+    let terminal = lock(shared)?
+        .terminals
+        .get(&id)
+        .cloned()
+        .ok_or_else(changed)?;
+    let input = lock(&terminal)?.input.clone();
+    let weak = Arc::downgrade(shared);
+    let terminal_id = id.clone();
+    let (observed, confirmed) = std::sync::mpsc::channel();
+    input.write_from(move || {
+        let shared = weak.upgrade().ok_or_else(changed)?;
+        let host = lock(&shared)?;
+        let id = terminal_id.as_str();
+        let session = client::agent_control::session(&host.workspace, id, &target)?;
+        if !host
+            .terminals
+            .get(id)
+            .is_some_and(|t| Arc::ptr_eq(t, &terminal))
+            || host.http_ask(id).is_some()
+        {
+            return Err(changed());
+        }
+        let mut live = lock(&terminal)?;
+        let tail = live.vt.tail_text(usize::from(live.rows))?;
+        let mut seen =
+            crate::screen_rules::explain(crate::screen_rules::rules(session.runtime), &tail);
+        if crate::screen_plan::is_plan(&seen) {
+            approval::bind_context(&mut seen, &live.vt.tail_text(400)?)?;
+        }
+        host.check_screen_action(id, &instance, &seen, &live)?;
+        if !menu_key(&seen, &key) {
+            return Err(changed());
+        }
+        let cursor = live
+            .vt
+            .terminal()
+            .mode(fibo_core::terminal::libghostty_vt::terminal::Mode::DECCKM)
+            .unwrap_or(false);
+        let bytes = client::key_bytes(&key, cursor)?;
+        let at = Instant::now();
+        live.input_at = Some(at);
+        let _ = observed.send(at);
+        Ok(bytes)
+    })?;
+    let at = confirmed.recv().map_err(|_| changed())?;
+    approval::finish_display(&mut *lock(shared)?, &id, at);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screen_rules::{default_rules, explain};
+    #[test]
+    fn same_words_cannot_authorize_another_command_plan_or_execution() {
+        let (mut host, root) = crate::host::tests::fixture();
+        host.workspace = fibo_core::sample::every_state();
+        let id = "pty-running";
+        let pid = std::process::id();
+        host.bind_process(pid, id, "running");
+        let observe = |host: &mut Host, body: &str| {
+            let mut menu = explain(default_rules(), body);
+            approval::bind_context(&mut menu, body).unwrap();
+            host.set_screen_wait(id, Some(menu)).unwrap();
+            host.wait_instance(id).unwrap()
+        };
+        for (body, old, new) in [
+            (
+                include_str!("../../tests/fixtures/screens/claude/approval-bash.txt"),
+                "feat/x",
+                "feat/y",
+            ),
+            (
+                include_str!("../../tests/fixtures/screens/claude/plan-wide-real.txt"),
+                "walk-plan",
+                "another-plan",
+            ),
+        ] {
+            let original = observe(&mut host, body);
+            assert_eq!(original, observe(&mut host, body));
+            assert_ne!(original, observe(&mut host, &body.replace(old, new)));
+            host.set_screen_wait(id, None).unwrap();
+            assert_ne!(original, observe(&mut host, body));
+            let action = host.wait_instance(id).unwrap();
+            host.agent_pids.remove(&pid);
+            assert!(host.wait_instance(id).is_none());
+            host.bind_process(pid, id, "running");
+            assert_ne!(host.wait_instance(id).as_ref(), Some(&action));
+        }
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn both_plan_menus_restrict_the_bypass_variant_to_manual_or_cancel() {
+        let old = include_str!("../../tests/fixtures/screens/claude/plan-keep-planning-2.0.txt");
+        let bypass = old.replace(
+            "Yes, and auto-accept edits",
+            "Yes, and switch to BYPASS PERMISSIONS",
+        );
+        for text in [
+            &bypass,
+            include_str!("../../tests/fixtures/screens/claude/plan-wide-real.txt"),
+        ] {
+            let seen = explain(default_rules(), text);
+            assert!(menu_key(&seen, "2") && menu_key(&seen, "esc"));
+            for key in ["1", "enter", "3", "up"] {
+                assert!(!menu_key(&seen, key), "{key}");
+            }
+        }
+        assert!(menu_key(&explain(default_rules(), old), "1"));
+        let approval = explain(
+            default_rules(),
+            include_str!("../../tests/fixtures/screens/claude/approval-bash.txt"),
+        );
+        assert!(!menu_key(&approval, "enter"));
     }
 }

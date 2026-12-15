@@ -103,6 +103,27 @@ pub struct Request {
     pub op: Op,
 }
 
+/// An older bridge expects a string or an array respectively. An observed
+/// request cannot pass through one with its target accidentally stripped.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ApprovalQuestion {
+    Unscoped(String),
+    Observed { text: String, instance: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum KeyInput {
+    Manual(Vec<String>),
+    Menu {
+        session: String,
+        turn: String,
+        instance: String,
+        key: String,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum Op {
@@ -174,7 +195,7 @@ pub enum Op {
     /// `ctrl-a`…`ctrl-z`, or any single character.
     Keys {
         terminal: String,
-        keys: Vec<String>,
+        keys: KeyInput,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
@@ -197,7 +218,7 @@ pub enum Op {
         session: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn: Option<String>,
-        question: String,
+        question: ApprovalQuestion,
         allow: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         always: bool,

@@ -1,22 +1,24 @@
 //! Claude's 「start on this plan?」 menu, when its options match the buttons a phone can
 //! offer safely:
 //! - Option 1 is auto mode (2.0: auto-accept edits), option 2 asks before each edit,
-//!   option 3 modifies the plan -> `PlanMenu::AutoOrManual` (phone offers 2, 1 and 3).
+//!   option 3 modifies the plan -> `PlanMenu::AutoOrManual` (phone offers 2 and 1).
 //! - Option 1 switches to bypass permissions, option 2 asks before each edit, option 3
 //!   modifies the plan -> `PlanMenu::ManualOnly` (phone hides the bypass option 1 and
-//!   offers only 2 and 3; older phones fall back to terminal ↑ ↓ Enter keys).
+//!   offers only 2; older phones fall back to terminal ↑ ↓ Enter keys).
 use crate::screen_rules::{option, Explained};
 use fibo_core::content::PlanMenu;
+
+pub(crate) fn is_plan(seen: &Explained) -> bool {
+    seen.rule()
+        .is_some_and(|r| matches!(r.id.as_str(), "plan" | "plan-keep-planning"))
+}
 
 /// Classifies Claude's plan-confirmation menu on screen for safe phone buttons.
 pub fn auto_or_manual(seen: &Explained) -> PlanMenu {
     let Some(hit) = seen.found.as_ref().ok() else {
         return PlanMenu::None;
     };
-    if seen
-        .rule()
-        .is_none_or(|r| !matches!(r.id.as_str(), "plan" | "plan-keep-planning"))
-    {
+    if !is_plan(seen) {
         return PlanMenu::None;
     }
     let says = |n: u32, words: &[&str]| {

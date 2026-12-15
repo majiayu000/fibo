@@ -312,31 +312,16 @@ impl Workbench {
             .map(read)
     }
 
-    /// The approval another machine's terminal asks now, as that machine's list says.
-    pub(super) fn remote_approval(&self, r: &RemoteTitle) -> Option<String> {
-        self.with_remote_peek_card(r, |card| card.approval.clone())
-            .flatten()
-            .filter(|approval| !approval.is_empty())
-    }
-}
-
-impl Workbench {
     /// Answers another machine's approval through its own workbench here.
     pub(super) fn answer_remote(
         &self,
         r: &super::peek::RemoteTitle,
-        question: String,
-        allow: bool,
+        request: Request,
         cx: &gpui::App,
     ) -> impl std::future::Future<Output = std::io::Result<fibo_core::protocol::Reply>> + use<>
     {
-        let sent = (self.machine_view_by_host(&r.machine)).map(|view| {
-            view.read(cx).store.send(Request::AnswerApproval {
-                id: r.terminal.clone(),
-                question,
-                allow,
-            })
-        });
+        let sent =
+            (self.machine_view_by_host(&r.machine)).map(|view| view.read(cx).store.send(request));
         async move {
             match sent {
                 Some(sent) => sent.await,

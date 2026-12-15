@@ -8,7 +8,7 @@ fn requests_are_flat_objects_tagged_by_op() {
         id: 7,
         op: Op::Keys {
             terminal: "rt".into(),
-            keys: vec!["up".into()],
+            keys: crate::ops::KeyInput::Manual(vec!["up".into()]),
             request: None,
         },
     };
@@ -125,7 +125,7 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
         },
         Op::Keys {
             terminal: "t".into(),
-            keys: vec!["enter".into()],
+            keys: crate::ops::KeyInput::Manual(vec!["enter".into()]),
             request: None,
         },
         Op::Input {
@@ -137,7 +137,10 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
             terminal: "t".into(),
             session: Some("s".into()),
             turn: Some("turn-1".into()),
-            question: "Allow?".into(),
+            question: crate::ops::ApprovalQuestion::Observed {
+                text: "Allow?".into(),
+                instance: "fixture".into(),
+            },
             allow: true,
             always: false,
             subject: None,

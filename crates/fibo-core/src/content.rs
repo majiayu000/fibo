@@ -130,6 +130,10 @@ pub struct Content {
     /// This display key is never written back to the parser.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_event: Option<String>,
+    /// Opaque target of the currently offered action. Never persisted or
+    /// recreated from a display key after takeover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_instance: Option<String>,
     /// How long this turn waited on the user (`clock_from`). Absent in cards written
     /// before 2026-11-18, whose clock counts from the turn's start as before.
     #[serde(default)]

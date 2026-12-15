@@ -450,6 +450,18 @@ pub enum Request {
     },
     /// A remote answer with the prompt and scope checked after any saved receipt.
     AnswerPrompt(ApprovalAnswer),
+    /// Keep these disjoint from the old unscoped wire shapes: an old host
+    /// must refuse rather than silently dropping the observed instance.
+    AnswerInstance {
+        instance: String,
+        answer: ApprovalAnswer,
+    },
+    WaitKey {
+        id: String,
+        target: ControlTarget,
+        instance: String,
+        key: String,
+    },
     /// Answers an Agent's 「trust this folder?」, read off the screen before and after the
     /// keys go out; refused when that prompt about `folder` is not what it shows.
     AnswerTrust {

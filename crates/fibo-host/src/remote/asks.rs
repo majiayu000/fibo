@@ -72,6 +72,27 @@ pub(super) fn ask(socket: &Path, terminal: &str, request: &Value) -> io::Result<
     }
 }
 
+pub(super) fn keys(id: String, request: &Value) -> io::Result<Request> {
+    use fibo_remote::ops::KeyInput;
+    let keys = match serde_json::from_value::<KeyInput>(request["keys"].clone())
+        .map_err(|_| io::Error::other(t!("keys 需要字符串数组")))?
+    {
+        KeyInput::Manual(keys) => Request::SendKeys { id, keys },
+        KeyInput::Menu {
+            session,
+            turn,
+            instance,
+            key,
+        } => Request::WaitKey {
+            id,
+            target: ControlTarget { session, turn },
+            instance,
+            key,
+        },
+    };
+    Ok(keys)
+}
+
 pub(super) fn answer(
     socket: &Path,
     request: &Value,
@@ -106,16 +127,37 @@ fn answer_request(request: &Value, paired: bool) -> io::Result<Request> {
     if target.is_some() && always && always_label.as_deref().is_none_or(str::is_empty) {
         return Err(io::Error::other(t!("这个审批没有「不再询问」这一项")));
     }
-    Ok(Request::AnswerPrompt(ApprovalAnswer {
+    use fibo_remote::ops::ApprovalQuestion;
+    let (question, instance) =
+        match serde_json::from_value::<ApprovalQuestion>(request["question"].clone())
+            .map_err(io::Error::other)?
+        {
+            ApprovalQuestion::Observed { text, instance }
+                if target.is_some() && !instance.is_empty() =>
+            {
+                (text, Some(instance))
+            }
+            ApprovalQuestion::Unscoped(text) if !paired && target.is_none() => (text, None),
+            _ => {
+                return Err(io::Error::other(t!(
+                    "手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本"
+                )))
+            }
+        };
+    let answer = ApprovalAnswer {
         target,
         id: text(request, "terminal")?.to_owned(),
-        question: text(request, "question")?.to_owned(),
+        question,
         subject: shown("subject")?,
         detail: shown("detail")?,
         always_label,
         allow,
         always,
-    }))
+    };
+    Ok(match instance {
+        Some(instance) => Request::AnswerInstance { instance, answer },
+        None => Request::AnswerPrompt(answer),
+    })
 }
 
 /// How long a `trust` watches for the prompt to go.
@@ -183,6 +225,24 @@ mod api_tests {
     use super::*;
     use fibo_core::content::Content;
     #[test]
+    fn a_wait_key_cannot_downgrade_to_a_manual_key() {
+        let request = json!({"keys":{"session":"s","turn":"","key":"2","instance":"one"}});
+        assert!(!request["keys"].is_array());
+        assert!(
+            matches!(keys("t".into(),&request),Ok(Request::WaitKey{instance,target,key,..}) if instance=="one" && key=="2" && target.session=="s")
+        );
+        assert!(keys(
+            "t".into(),
+            &json!({"keys":{"session":"s","turn":"","key":"2"}})
+        )
+        .is_err());
+        assert!(matches!(
+            keys("t".into(), &json!({"keys":["up"]})),
+            Ok(Request::SendKeys { .. })
+        ));
+    }
+
+    #[test]
     fn a_paired_phone_needs_the_displayed_scope() {
         let mut request = json!({
             "terminal": "fixture",
@@ -198,9 +258,23 @@ mod api_tests {
         assert!(answer_request(&request, true).is_err());
         request["session"] = json!("fixture session");
         request["turn"] = json!("");
-        let Request::AnswerPrompt(scoped) = answer_request(&request, true).unwrap() else {
+        assert!(
+            answer_request(&request, true).is_err(),
+            "scope alone cannot distinguish identical requests"
+        );
+        request["question"] = json!({"text":"Allow the edit?","instance":"original-prompt"});
+        assert!(
+            text(&request, "question").is_err(),
+            "an old bridge must fail closed"
+        );
+        let Request::AnswerInstance {
+            answer: scoped,
+            instance,
+        } = answer_request(&request, true).unwrap()
+        else {
             panic!("scoped phone request");
         };
+        assert_eq!(instance, "original-prompt");
         assert_eq!(
             scoped.target,
             Some(ControlTarget {
