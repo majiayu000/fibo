@@ -297,3 +297,34 @@ fn prompt_wait_warns_before_resending_only_after_a_busy_same_turn_goes_idle() {
         t!("等待超时，当前 {phase}", phase = "working")
     );
 }
+
+#[test]
+fn a_known_busy_turn_needs_progress_even_after_the_startup_grace() {
+    let before = BeforePrompt {
+        session: "review",
+        prior_turn: Some("old"),
+        phase: Phase::Working,
+        waiting_episode: 0,
+    };
+    let ready = |key, secs| {
+        let w = state(Turn::Completed, key, 2);
+        let now = phase(&w, ID);
+        let started = before.progressed(&w, ID, now).unwrap();
+        prompt_ready(Some(&before), started, now, Duration::from_secs(secs))
+    };
+    for secs in [0, 19, 20, 21, 1800] {
+        assert!(!ready("old", secs));
+        assert!(!ready("", secs));
+        assert!(ready("new", secs));
+    }
+    let keyless = BeforePrompt {
+        prior_turn: None,
+        ..before
+    };
+    let early = Duration::from_secs(19);
+    let grace = Duration::from_secs(20);
+    assert!(!prompt_ready(Some(&keyless), false, Phase::Idle, early));
+    assert!(prompt_ready(Some(&keyless), false, Phase::Idle, grace));
+    assert!(!prompt_ready(Some(&keyless), false, Phase::Working, grace));
+    assert!(prompt_ready(None, true, Phase::Idle, Duration::ZERO));
+}
