@@ -8,6 +8,7 @@
 
 | 日期 | 决定 | 状态 |
 |---|---|---|
+| 2026-12-15 | [侧栏按对象所属电脑执行同一套操作](2026-12-15-sidebar-owner.md) | 采用 |
 | 2026-12-15 | [「已安装」和插件操作跟随设置窗口里的电脑](2026-12-15-plugin-owner.md) | 采用 |
 | 2026-12-13 | [操作跟随工作台，新空间打开自己的空标签](2026-12-13-workbench-command-owner.md) | 采用 |
 | 2026-12-12 | [原生和远端协议共用 Core 数据类型，外部工具交给平台](2026-12-12-core-types-and-platform-tools.md) | 采用 |
@@ -70,7 +71,7 @@
 | 2026-11-07 | [Claude 额度可以让 Claude Code 自己查 /usage，默认关](2026-11-07-claude-usage-read.md) | 被 [11-16](2026-11-16-claude-quota-http.md) 取代 |
 | 2026-11-07 | [服务不算在等：只留一个服务的回合是等你验收](2026-11-07-a-server-is-not-waiting.md) | 采用 |
 | 2026-11-07 | [试两周按提交复盘返工](2026-11-07-rework-review.md) | 采用，11-21 复查 |
-| 2026-11-07 | [电脑下面是空间，界面按这个层级画](2026-11-07-machines-hold-spaces.md) | 采用 |
+| 2026-11-07 | [电脑下面是空间，界面按这个层级画](2026-11-07-machines-hold-spaces.md) | [12-15 更新单个空间的显示和跨电脑操作](2026-12-15-sidebar-owner.md) |
 | 2026-11-07 | [Agent 接入按实际边界回归，缺项不记通过](2026-11-07-agent-regression.md) | 采用 |
 | 2026-11-07 | [Hermes、Droid、Pi/omp、DSH 按来源接入现有 Adapter](2026-11-07-more-agent-inputs.md) | 采用 |
 | 2026-11-07 | [子 Agent 沿现有 Adapter 接入，共用父子索引和侧栏](2026-11-07-subagents-use-existing-adapters.md) | 采用 |

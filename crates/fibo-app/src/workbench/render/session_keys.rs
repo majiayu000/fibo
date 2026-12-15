@@ -73,7 +73,7 @@ impl Workbench {
         if !matches!(
             key.key.as_str(),
             "tab" | "escape" | "up" | "down" | "left" | "right"
-        ) || self.machine_name_focused(window, cx)
+        ) || self.space_input_focused(window, cx)
             || self.session_keys_blocked()
             || self
                 .hosted_view()

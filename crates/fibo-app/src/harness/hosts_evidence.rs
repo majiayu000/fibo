@@ -10,6 +10,7 @@
 //! is back to that. MOORING_HOSTS_HOST and
 //! MOORING_HOSTS_SPACE name another machine and space (a real one) instead of far's.
 use super::*;
+mod spaces;
 
 pub(super) fn start(
     handle: Option<WindowHandle<workbench::Workbench>>,
@@ -84,51 +85,11 @@ pub(super) fn start(
             "{terminals} terminals were opened on {host} before it was picked"
         );
         if fake {
-            // The focused name field must get Esc before the sidebar's return-to-main key.
-            let spaces = far.read_with(cx, |w, _| w.visual_spaces());
             handle.update(cx, |v, _, cx| {
                 v.visual_close_first_run(cx);
                 v.visual_choose_preset("machine-fold", cx);
             }).unwrap();
-            for (prefix, board, remote) in [
-                ("hosts", false, false),
-                ("hosts-board", true, false),
-                ("hosts-far", false, true),
-            ] {
-                handle.update(cx, |v, window, cx| {
-                    // Cover a main-area focus request still pending at the next draw.
-                    if remote {
-                        v.visual_show_host(&host, None, window, cx);
-                    } else if board {
-                        v.visual_show_board(cx);
-                    } else {
-                        v.visual_pick_space(&v.visual_spaces()[0], cx);
-                    }
-                    v.visual_begin_add_machine_space(0, window, cx);
-                    assert!(v.machine_name_focused(window, cx));
-                }).unwrap();
-                wait(400).await;
-                shoot(&format!("{prefix}-name.png"), cx);
-                handle.update(cx, |v, window, cx| {
-                    assert!(v.machine_name_focused(window, cx),
-                        "the next draw moved focus away from the field: {:?}",
-                        v.visual_overview_state(window, cx));
-                }).unwrap();
-                cx.update_window(handle.into(), |_, w, a| native_escape(w, a)).unwrap();
-                wait(300).await;
-                shoot(&format!("{prefix}-cancel.png"), cx);
-                handle.update(cx, |v, window, cx| {
-                    assert!(v.visual_adding_machine_space(cx).is_none(), "Esc left the name field open");
-                    assert_eq!(far.read(cx).visual_spaces(), spaces);
-                    assert_eq!(v.visual_hosts().0.as_ref(), remote.then_some(&host));
-                    assert_eq!(v.visual_board_and_wants().0, board);
-                    if remote {
-                        v.visual_show_local(window, cx);
-                    } else if board {
-                        assert!(v.visual_shortcut("overview", window, cx));
-                    }
-                }).unwrap();
-            }
+            spaces::check(handle, &far, &host, &shoot, cx).await;
             handle.update(cx, |v, _, cx| {
                 v.visual_choose_preset("recent", cx);
                 // A hidden history board must not turn a tab click into a filter.
@@ -451,8 +412,7 @@ pub(super) fn start(
                         v.visual_scope_machine(Some(0), cx);
                         far.update(cx, |w, cx| w.visual_show_board(cx));
                         v.visual_begin_add_machine_space(0, window, cx);
-                        v.visual_submit_machine_space(window, cx);
-                        v.visual_machine_space_chosen().unwrap()
+                        v.visual_machine_space_filter().unwrap()
                     })
                     .unwrap();
                 for _ in 0..40 {
@@ -461,6 +421,12 @@ pub(super) fn start(
                         break;
                     }
                 }
+                shoot(if peek { "far-edit-peek.png" } else { "far-edit.png" }, cx);
+                wait(250).await;
+                handle.update(cx, |v, w, cx| {
+                    assert!(v.space_input_focused(w, cx), "new name lost focus with peek={peek}");
+                    v.visual_end_space_rename(false, cx);
+                }).unwrap();
                 shoot(if peek { "far-new-space-peek.png" } else { "far-new-space.png" }, cx);
                 let shown = handle.update(cx, |v, _, cx| v.visual_shown_space(cx)).unwrap();
                 assert_eq!(shown, Some((host.clone(), created.clone())));

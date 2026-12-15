@@ -116,7 +116,7 @@ impl Workbench {
         self.sidebar.motion.fly_as_dot(tile);
         if quiet {
             // Forgotten, not just hidden: coming back must not narrow the list again.
-            if self.sidebar.space_filter.as_deref() == Some(id) {
+            if self.sidebar.filtered_space(None) == Some(id) {
                 self.sidebar.space_filter = None;
             }
             if self.overview.local_space() == Some(id) {
@@ -160,27 +160,48 @@ impl Workbench {
         };
         self.work_began_in_space(&space, cx);
     }
-    /// The menu's press: a first one only says what keeps running, when something does.
-    fn press_space_quiet(&mut self, id: &str, cx: &mut Context<Self>) {
-        let quiet = self.workspace.space_quiet(id);
-        if !quiet && !self.layout.space_quieting && self.space_running(id) > 0 {
+    pub(in crate::workbench) fn press_space_quiet(
+        &mut self,
+        target: &SpaceFilter,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(owner) = self.sidebar_source(target.host.as_deref(), cx) else {
+            return;
+        };
+        let quiet = owner.workspace.space_quiet(&target.id);
+        if !quiet && !self.layout.space_quieting && owner.space_running(&target.id) > 0 {
             self.layout.space_quieting = true;
             cx.notify();
             return;
         }
-        self.set_space_quiet(id, !quiet, cx);
+        self.apply_space_quiet(target, !quiet, cx);
     }
-    /// The space menu's entry, in either state.
+
+    fn apply_space_quiet(&mut self, target: &SpaceFilter, quiet: bool, cx: &mut Context<Self>) {
+        self.layout.space_menu = None;
+        self.on_sidebar_owner(target.host.as_deref(), cx, |owner, cx| {
+            owner.set_space_quiet(&target.id, quiet, cx)
+        });
+        if quiet {
+            self.forget_space_filter(target);
+        }
+        cx.notify();
+    }
+
     pub(in crate::workbench) fn space_quiet_entry(
         &self,
-        id: &str,
+        owner: &Self,
+        target: &SpaceFilter,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        let w = &self.workspace;
-        let quiet = w.space_quiet(id);
-        let last = !quiet && w.attended_spaces() <= 1;
-        let words = menu_words(quiet, self.layout.space_quieting, self.space_running(id));
-        let id = id.to_owned();
+        let quiet = owner.workspace.space_quiet(&target.id);
+        let last = !quiet && owner.workspace.attended_spaces() <= 1;
+        let words = menu_words(
+            quiet,
+            self.layout.space_quieting,
+            owner.space_running(&target.id),
+        );
+        let target = target.clone();
         button("space-menu-quiet", words)
             .w_full()
             .justify_start()
@@ -188,7 +209,7 @@ impl Workbench {
             .when(last, |d| d.opacity(0.4))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !last {
-                    this.press_space_quiet(&id, cx);
+                    this.press_space_quiet(&target, cx);
                 }
             }))
             .into_any_element()
@@ -196,12 +217,17 @@ impl Workbench {
 
     fn quiet_space_line(
         &self,
+        owner: &Self,
+        target: &SpaceFilter,
         space: &Space,
         first: bool,
         cx: &Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let id = space.id.clone();
-        let menu_id = id.clone();
+    ) -> gpui::AnyElement {
+        if let Some(editor) = self.space_name_editor(owner, target) {
+            return editor.into_any_element();
+        }
+        let id = target.key();
+        let resume = target.clone();
         let line = self.quiet_line(
             LineFacts {
                 id: format!("quiet-space-{id}"),
@@ -209,9 +235,9 @@ impl Workbench {
                 fold: fold_key(&id),
                 seat: seat_key(&id),
                 name: space.name.clone(),
-                words: quiet_words(&space.name, self.quiet_space_waiting(&id)),
+                words: quiet_words(&space.name, owner.quiet_space_waiting(&space.id)),
                 resume: Some(Rc::new(move |this, cx| {
-                    this.set_space_quiet(&id, false, cx);
+                    this.apply_space_quiet(&resume, false, cx);
                 })),
                 also_seats: Vec::new(),
                 kind: LineKind::Space {
@@ -221,25 +247,23 @@ impl Workbench {
             },
             cx,
         );
-        line.on_mouse_down(
-            gpui::MouseButton::Right,
-            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                this.layout.space_menu = Some((menu_id.clone(), event.position));
-                this.layout.space_switch = false;
-                this.layout.space_removing = false;
-                this.layout.space_quieting = false;
-                cx.stop_propagation();
-                cx.notify();
-            }),
-        )
+        self.space_menu_on(line, target.clone(), cx)
+            .into_any_element()
     }
-    fn quiet_space_row(&self, s: &AgentSession, cx: &Context<Self>) -> gpui::AnyElement {
+    fn quiet_space_row(
+        &self,
+        owner: &Self,
+        host: Option<&str>,
+        s: &AgentSession,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
         let session = s.clone();
-        let time = short_ago(self.workspace.session_updated(s), now());
+        let time = short_ago(owner.workspace.session_updated(s), now());
+        let host = host.map(str::to_owned);
         div()
             .id(gpui::SharedString::from(format!(
                 "quiet-space-row-{}",
-                s.id
+                SpaceFilter::new(host.as_deref(), &s.id).key()
             )))
             .mx(px(T::S8))
             .px(px(T::S10))
@@ -253,7 +277,7 @@ impl Workbench {
             .hover(|d| d.bg(T::color(F::selected())))
             .child(quiet_ring())
             .child(
-                self.session_title_cell(
+                owner.session_title_cell(
                     s,
                     div()
                         .flex_1()
@@ -273,34 +297,38 @@ impl Workbench {
                     .child(time),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.click_row(&session, false, window, cx);
+                this.click_row(host.as_deref(), &session, None, window, cx);
             }))
             .into_any_element()
     }
     /// One space's line and, unfolded, its rows; the second value is their height.
     fn quiet_space_block(
         &self,
+        owner: &Self,
+        host: Option<&str>,
         space: &Space,
         first: bool,
         cx: &Context<Self>,
     ) -> (Vec<gpui::AnyElement>, f32) {
-        let mut out = vec![self.quiet_space_line(space, first, cx).into_any_element()];
+        let target = SpaceFilter::new(host, &space.id);
+        let key = target.key();
+        let mut out = vec![self.quiet_space_line(owner, &target, space, first, cx)];
         let mut height = LINE;
-        if self.sidebar.open(&fold_key(&space.id), false) {
-            let rows = self.quiet_space_sessions(&space.id);
+        if self.sidebar.open(&fold_key(&key), false) {
+            let rows = owner.quiet_space_sessions(&space.id);
             let row = super::super::sidebar_flat::ONE_LINE_ROW;
             let shown = row * rows.len().min(SHOWN_ROWS) as f32;
             height += shown;
             out.push(
                 div()
-                    .id(gpui::SharedString::from(format!(
-                        "quiet-space-rows-{}",
-                        space.id
-                    )))
+                    .id(gpui::SharedString::from(format!("quiet-space-rows-{key}")))
                     .h(px(shown))
                     .flex_shrink_0()
                     .overflow_y_scroll()
-                    .children(rows.iter().map(|s| self.quiet_space_row(s, cx)))
+                    .children(
+                        rows.iter()
+                            .map(|s| self.quiet_space_row(owner, host, s, cx)),
+                    )
                     .into_any_element(),
             );
         }
@@ -310,28 +338,39 @@ impl Workbench {
     /// that unfolds to theirs, so 先不管 can hold many without taking the column.
     pub(in crate::workbench) fn quiet_space_lines(
         &self,
+        host: Option<&str>,
         cx: &Context<Self>,
     ) -> Vec<gpui::AnyElement> {
-        let spaces = self.quiet_spaces();
+        let Some(owner) = self.sidebar_source(host, cx) else {
+            return Vec::new();
+        };
+        let spaces = owner.quiet_spaces();
         if spaces.len() <= OWN_LINES {
             return (spaces.iter())
                 .enumerate()
-                .flat_map(|(i, s)| self.quiet_space_block(s, i == 0, cx).0)
+                .flat_map(|(i, s)| self.quiet_space_block(owner, host, s, i == 0, cx).0)
                 .collect();
         }
-        let waiting = spaces.iter().map(|s| self.quiet_space_waiting(&s.id)).sum();
+        let key = SpaceFilter::new(host, ALL_KEY).key();
+        let waiting = spaces
+            .iter()
+            .map(|s| owner.quiet_space_waiting(&s.id))
+            .sum();
         let name = t!("先不管").to_owned();
         let words = format!("{name} · {}", all_words(spaces.len(), waiting));
         let line = self.quiet_line(
             LineFacts {
-                id: "quiet-spaces".to_owned(),
+                id: key.clone(),
                 resume_id: String::new(),
-                fold: ALL_KEY.to_owned(),
-                seat: ALL_KEY.to_owned(),
+                fold: key.clone(),
+                seat: key.clone(),
                 name,
                 words,
                 resume: None,
-                also_seats: spaces.iter().map(|s| seat_key(&s.id)).collect(),
+                also_seats: spaces
+                    .iter()
+                    .map(|s| seat_key(&SpaceFilter::new(host, &s.id).key()))
+                    .collect(),
                 kind: LineKind::Space {
                     dots: spaces.iter().take(3).map(|s| s.id.clone()).collect(),
                     first: true,
@@ -340,10 +379,10 @@ impl Workbench {
             cx,
         );
         let mut out = vec![line.into_any_element()];
-        if self.sidebar.open(ALL_KEY, false) {
+        if self.sidebar.open(&key, false) {
             let (mut rows, mut height) = (Vec::new(), 0.);
             for space in &spaces {
-                let (block, tall) = self.quiet_space_block(space, false, cx);
+                let (block, tall) = self.quiet_space_block(owner, host, space, false, cx);
                 rows.extend(block);
                 height += tall;
             }
@@ -351,7 +390,7 @@ impl Workbench {
             // frame (docs/performance).
             out.push(
                 div()
-                    .id("quiet-spaces-open")
+                    .id(gpui::SharedString::from(format!("{key}-open")))
                     .h(px(f32::min(height, LINE * SHOWN_LINES as f32)))
                     .flex_shrink_0()
                     .overflow_y_scroll()
@@ -366,20 +405,40 @@ impl Workbench {
         &self,
         cx: &Context<Self>,
     ) -> Vec<gpui::AnyElement> {
-        (self.quiet_spaces().into_iter())
-            .map(|space| {
-                let id = space.id.clone();
-                let words = quiet_words(&space.name, self.quiet_space_waiting(&id));
-                self.quiet_board_line(
-                    words,
-                    gpui::SharedString::from(format!("board-quiet-space-resume-{id}")),
-                    cx.listener(move |this, _, _, cx| {
-                        this.set_space_quiet(&id, false, cx);
-                    }),
-                )
-                .into_any_element()
-            })
-            .collect()
+        let mut rows = Vec::new();
+        let hosts = self
+            .hosts
+            .remote_waiting
+            .routes
+            .iter()
+            .filter_map(|&i| self.machine_host(i));
+        for host in std::iter::once(None).chain(hosts.map(Some)) {
+            let Some(owner) = self.sidebar_source(host.as_deref(), cx) else {
+                continue;
+            };
+            for space in owner.quiet_spaces() {
+                let target = SpaceFilter::new(host.as_deref(), &space.id);
+                let name = host.as_deref().map_or_else(
+                    || space.name.clone(),
+                    |h| format!("{} · {}", machine_label(h), space.name),
+                );
+                let words = quiet_words(&name, owner.quiet_space_waiting(&space.id));
+                rows.push(
+                    self.quiet_board_line(
+                        words,
+                        gpui::SharedString::from(format!(
+                            "board-quiet-space-resume-{}",
+                            target.key()
+                        )),
+                        cx.listener(move |this, _, _, cx| {
+                            this.apply_space_quiet(&target, false, cx)
+                        }),
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
+        rows
     }
     /// Over the panes while you look at a space put aside: what you read here is not counted
     /// and will not call you, and the way back is right here.
@@ -471,10 +530,10 @@ impl Workbench {
     }
     /// The list narrowed to this space, as a click on its chip does.
     pub fn visual_narrow_to_space(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.toggle_space_filter(id, cx);
+        self.click_space_chip(SpaceFilter::local(id.into()), cx);
     }
     pub fn visual_stored_space_filter(&self) -> Option<String> {
-        self.sidebar.space_filter.clone()
+        self.sidebar.filtered_space(None).map(str::to_owned)
     }
     /// Into the pane in front of you: keys as you type them, or a mouse report.
     pub fn visual_in_shown_pane(&mut self, text: &str, mouse: bool, cx: &mut Context<Self>) {
@@ -510,7 +569,7 @@ impl Workbench {
     pub fn visual_open_quiet_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let first = self.quiet_space_sessions(id).first().map(|s| (*s).clone());
         let session = first.expect("the space lists a session");
-        self.click_row(&session, false, window, cx);
+        self.click_row(None, &session, None, window, cx);
     }
     pub fn visual_looking_at(&self) -> (String, bool) {
         (self.nav.space.clone(), self.quiet_space_strip_shown())

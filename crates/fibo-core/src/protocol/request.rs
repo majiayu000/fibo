@@ -76,6 +76,8 @@ pub enum Request {
     /// rules and hooks; agents stay as registered at its start.
     ReloadPlugins,
     RecognitionStatus,
+    /// Which registered Agent commands this host's login shell can find.
+    AgentCommands,
     /// Each Agent's limits as this host's own window shows them, plugins' readings included:
     /// for a window attached from another machine, which cannot read those files. Hosts
     /// before it answer with an error.

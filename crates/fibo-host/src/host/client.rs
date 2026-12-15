@@ -322,6 +322,17 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Text(crate::devices::machine(&socket)?.id))
         }
         Request::RecognitionStatus => Ok(Reply::Recognition(recognition_status(&*lock(shared)?))),
+        Request::AgentCommands => {
+            // Only the registered executables. Never take a script from the window,
+            // or hold the workspace lock while the shell reads the user's profile.
+            let names: Vec<_> = fibo_core::agent::Agent::all()
+                .into_iter()
+                .map(|a| a.executable())
+                .collect();
+            Ok(Reply::AgentCommands(
+                fibo_platform::process::plugin::login_commands(&names),
+            ))
+        }
         Request::Quotas => {
             // Plugins' files and commands are read outside the lock.
             fibo_core::quota::install();

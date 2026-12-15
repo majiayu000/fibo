@@ -52,7 +52,7 @@ impl Workbench {
         self.overview.show_running = false;
         self.statusbar = None;
         // `MainSpace` narrows 会话优先 to the sample's 工作空间, as a click on its chip does.
-        self.sidebar.space_filter = (name == "MainSpace").then(|| "s0".to_owned());
+        self.sidebar.space_filter = (name == "MainSpace").then(|| SpaceFilter::local("s0".into()));
         self.sync_panes(cx);
         if std::env::var("MOORING_FIXTURE_CHILD_ADAPTERS").as_deref() == Ok("workflows") {
             for (id, c) in &self.workspace.content {
@@ -65,7 +65,7 @@ impl Workbench {
             }
         }
         match name {
-            "SpaceFromBoard" => self.new_space(window, cx),
+            "SpaceFromBoard" => self.new_space_on(None, cx),
             "RemoteSpaceFromBoard" => {
                 self.visual_remote_history(true, window, cx);
                 self.visual_choose_preset("machine-rail", cx);
@@ -106,7 +106,7 @@ impl Workbench {
                 let row = self.workspace.agent_sessions.iter();
                 let row = row.into_iter().find(|s| s.cli_session_id == "visual-2");
                 if let Some(s) = row.cloned() {
-                    self.click_row(&s, false, window, cx);
+                    self.click_row(None, &s, None, window, cx);
                 }
             }
             "HereClickOut" => {
@@ -314,7 +314,7 @@ impl Workbench {
                     let row = row.into_iter().find(|s| s.cli_session_id == "visual-2");
                     let s = row.cloned().expect("visual-2's session");
                     assert!(!self.overview.cleanup.contains(&s.id));
-                    self.click_row(&s, false, window, cx);
+                    self.click_row(None, &s, None, window, cx);
                 }
             }
             "QuickTask" => {
@@ -431,7 +431,10 @@ impl Workbench {
                 if name == "RemoteSpaceGit" {
                     self.visual_choose_preset("machine-rail", cx);
                     self.set_machine_scope(Some("studio".into()));
-                    self.sidebar.machine_space = Some(("studio".into(), "s0".into()));
+                    self.sidebar.space_filter = Some(SpaceFilter {
+                        host: Some("studio".into()),
+                        id: "s0".into(),
+                    });
                 }
             }
             // The overview's foot: the folded groups below the cards.
@@ -475,7 +478,8 @@ impl Workbench {
                 let (scope, folds, selected) = (parts[1], parts[2].as_bytes(), parts[3]);
                 self.sidebar.preset = parts[4].into();
                 self.sidebar.collapsed = false;
-                self.sidebar.space_filter = (scope != "all").then(|| scope.to_owned());
+                self.sidebar.space_filter =
+                    (scope != "all").then(|| SpaceFilter::local(scope.to_owned()));
                 self.sidebar.toggled.clear();
                 for (key, fold) in [("recent:today", folds[0]), ("recent:older", folds[1])] {
                     self.sidebar.toggled.insert(key.into(), fold == b'o');
@@ -593,15 +597,19 @@ impl Workbench {
                         remote: None,
                     }
                 });
-                self.layout.space_menu = (parts.get(4) == Some(&"menu"))
-                    .then(|| ("s0".into(), gpui::point(px(T::S20), px(T::TOP * 2.))));
+                self.layout.space_menu = (parts.get(4) == Some(&"menu")).then(|| {
+                    (
+                        SpaceFilter::local("s0".into()),
+                        gpui::point(px(T::S20), px(T::TOP * 2.)),
+                    )
+                });
                 self.layout.space_switch = true;
                 if parts.get(4) == Some(&"pop") {
                     self.statusbar = Some(super::statusbar::StatusPop::Sessions);
                 }
                 if parts.get(4) == Some(&"doneclick") {
                     let session = self.visual_session_of("dense-s6");
-                    self.click_row(&session, true, window, cx);
+                    self.click_row(None, &session, Some(&session.id), window, cx);
                 }
             }
             _ => panic!("unknown visual page"),
