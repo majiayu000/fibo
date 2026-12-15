@@ -509,7 +509,7 @@ fn a_late_answer_leaves_the_next_wait_alone() {
         .get("t")
         .is_some_and(|q| q.waiting());
 
-    drop(shared);
+    drop((pause, shared));
     fs::remove_dir_all(root).unwrap();
     assert!(kept, "the old index callback cleared a newer screen wait");
 }
