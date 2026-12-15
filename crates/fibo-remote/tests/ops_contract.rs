@@ -32,6 +32,7 @@ fn wait_kind_wire(kind: WaitKind) -> &'static str {
         WaitKind::Choices => "choices",
         WaitKind::Menu => "menu",
         WaitKind::Plan => "plan",
+        WaitKind::PlanManual => "plan_manual",
     }
 }
 
@@ -236,6 +237,7 @@ fn build_contract() -> Value {
         WaitKind::Choices,
         WaitKind::Menu,
         WaitKind::Plan,
+        WaitKind::PlanManual,
     ];
     let phases = [Phase::Working, Phase::Waiting, Phase::Idle, Phase::Shell];
 

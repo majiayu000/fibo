@@ -603,6 +603,7 @@
     "free_input",
     "choices",
     "menu",
-    "plan"
+    "plan",
+    "plan_manual"
   ]
 }
