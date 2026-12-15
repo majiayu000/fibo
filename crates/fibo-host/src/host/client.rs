@@ -654,12 +654,10 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Ok)
         }
         Request::SaveImage { data } => {
-            use base64::Engine;
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(data)
-                .map_err(io::Error::other)?;
-            let path = crate::pictures::save(&supervisor(shared)?.socket(), &bytes)?;
-            Ok(Reply::Text(path.to_string_lossy().into_owned()))
+            crate::pictures::receive_drop(&supervisor(shared)?.socket(), None, data)
+        }
+        Request::SaveFile { name, data } => {
+            crate::pictures::receive_drop(&supervisor(shared)?.socket(), Some(name), data)
         }
         Request::GitBranches { dirs, upstream } => Ok(if upstream.is_empty() {
             Reply::GitBranches(fibo_core::git_head::read_branches(&dirs))

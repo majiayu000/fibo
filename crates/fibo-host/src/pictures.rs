@@ -1,7 +1,9 @@
 //! Pictures sent to this machine's Agents from elsewhere: a phone (`fibo remote`'s `image`)
 //! or another computer's window ([`fibo_core::protocol::Request::SaveImage`]). Each is kept
 //! beside the host's socket and its path pasted; Claude Code, Codex and OpenCode turn a
-//! pasted path that is nothing but an image file into an attachment.
+//! pasted path that is nothing but an image file into an attachment. Ordinary desktop
+//! drops have their own directory and never enter the phone's image namespace.
+use fibo_core::protocol::{Reply, MAX_DROP_BYTES};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -43,13 +45,45 @@ pub fn kind(bytes: &[u8]) -> Option<&'static str> {
 pub fn save(socket: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     let ext =
         kind(bytes).ok_or_else(|| io::Error::other(t!("只收 PNG、JPEG、GIF 或 WebP 图片")))?;
-    let dir = folder(socket);
-    // Its own, or refused: a link or a folder others may enter is not where a picture goes.
+    keep(folder(socket), &format!(".{ext}"), bytes)
+}
+
+pub fn receive_drop(socket: &Path, name: Option<String>, data: String) -> io::Result<Reply> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(io::Error::other)?;
+    let path = match name {
+        None => save(socket, &bytes)?,
+        Some(name) => {
+            if bytes.len() > MAX_DROP_BYTES {
+                return Err(io::Error::other(t!("文件超过 11 MiB，传不到另一台电脑")));
+            }
+            // One filename on every supported host. Neither path separators,
+            // Windows streams nor terminal control characters may cross.
+            if matches!(name.as_str(), "" | "." | "..")
+                || name.contains(['/', '\\', ':'])
+                || name.chars().any(char::is_control)
+            {
+                return Err(io::Error::other(t!("文件名无效，请改名后再拖入")));
+            }
+            keep(
+                socket.with_file_name("dropped-files"),
+                &format!("-{name}"),
+                &bytes,
+            )?
+        }
+    };
+    Ok(Reply::Text(path.to_string_lossy().into_owned()))
+}
+
+fn keep(dir: PathBuf, suffix: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+    // Its own, or refused: a link or a folder others may enter is not a destination.
     fibo_platform::fs::create_private_dir(&dir)?;
     fibo_platform::fs::secure_dir(&dir)?;
     let now = SystemTime::now();
     prune(&dir, now, bytes.len() as u64, MAX_DIR_BYTES);
-    let path = dir.join(format!("{}.{ext}", uuid::Uuid::new_v4().simple()));
+    let path = dir.join(format!("{}{suffix}", uuid::Uuid::new_v4().simple()));
     fibo_platform::fs::write_private(&path, bytes)?;
     Ok(path)
 }

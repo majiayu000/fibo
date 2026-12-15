@@ -18,6 +18,9 @@ pub use large_reply::{receive_client_hello, receive_reply, send_client_hello, se
 pub use plugins::{InstalledPlugin, PluginInstall};
 pub use request::{HookFacts, HookShell, Request};
 
+/// A base64-encoded desktop attachment plus its envelope fits in one 16 MiB frame.
+pub const MAX_DROP_BYTES: usize = 11 * 1024 * 1024;
+
 /// Launch-private identity of the relay worker reporting to the host.
 pub const REMOTE_WORKER_ENV: &str = "MOORING_RELAY_WORKER";
 

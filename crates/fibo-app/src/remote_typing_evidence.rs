@@ -90,6 +90,15 @@ pub(super) fn start(
         let text = std::fs::read_to_string(&typed).unwrap_or_default();
         assert_eq!(text.matches("hello-far").count(), 1, "{text:?}");
         assert!(!writable(&local), "typing did not transfer input away from the local pane");
+        let file = typed.with_file_name("sample ($1).pdf");
+        std::fs::write(&file, b"%PDF-1.7\0\xff").unwrap();
+        pane.update(cx, |p, cx| p.visual_drop(file, cx));
+        for _ in 0..100 {
+            if std::fs::read(&typed).unwrap().ends_with(b".pdf ") {
+                break;
+            }
+            wait(50).await;
+        }
         cx.update_window(handle.into(), |_, window, app| {
             window.refresh();
             window.draw(app).clear(app);

@@ -66,7 +66,7 @@ for _ in range(100):
     try: rpc('Workspace'); break
     except Exception: time.sleep(0.1)
 print(list(rpc({'Edit': {'edit': {'AddSpace': {'id': 's', 'name': 'far', 'cwd': '/tmp'}}}})))
-print(list(rpc({'Launch': {'id': 'far', 'space': 's', 'argv': ['/bin/sh', '-c', "stty -echo; exec cat >> '%s/typed.txt'" % R], 'cwd': '/tmp', 'cols': 100, 'rows': 30}})))
+print(list(rpc({'Launch': {'id': 'far', 'space': 's', 'argv': ['/bin/sh', '-c', "stty -echo -icanon; exec cat >> '%s/typed.txt'" % R], 'cwd': '/tmp', 'cols': 100, 'rows': 30}})))
 print(list(rpc({'Edit': {'edit': {'CreateTab': {'tab': {'id': 't', 'space': 's', 'title': '', 'default_task': None, 'layout': {'Leaf': 'far'}}}}}})))
 PY
 app_exit=0
@@ -94,7 +94,14 @@ with socket.socket(socket.AF_UNIX) as s:
     a = recv(s)['Attached']
     print('far size: %sx%s (launched 100x30; a taken peek sizes it to itself)' % (a['cols'], a['rows']))
     assert (a['cols'], a['rows']) != (100, 30), 'the first layout never resized the terminal'
-with open(R + '/typed.txt', 'rb') as typed:
-    assert typed.read() == b'hello-far\n', 'the first line must arrive exactly once, including after paint'
+import pathlib, shlex
+root = pathlib.Path(R)
+line, path = (root / 'typed.txt').read_text().split('\n')
+assert line == 'hello-far', 'the first line must arrive exactly once, including after paint'
+saved, = map(pathlib.Path, shlex.split(path))
+assert saved.parent.samefile(root / 'far/dropped-files')
+assert saved.name.endswith('-sample ($1).pdf')
+assert saved.read_bytes() == (root / 'sample ($1).pdf').read_bytes()
+print('remote drop PASS: exact bytes and one escaped remote path without Enter')
 PY
 ls "$R/shots"

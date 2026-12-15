@@ -426,11 +426,11 @@ impl Pane {
         self.connection.state.lock().ok()?.vt.as_ref()?.title()
     }
     /// Dropped files arrive as their paths, escaped for a shell, like any terminal. On
-    /// another computer those paths name nothing: pictures go there first.
+    /// another computer the files go there first, then its own paths are pasted.
     fn drop_paths(&mut self, paths: &gpui::ExternalPaths, cx: &mut Context<Self>) {
         if crate::attach::Host::of(&self.socket).attached() {
             let files = paths.paths().iter().cloned();
-            self.send_pictures(files.map(remote_image::Picture::File).collect(), cx);
+            self.send_attachments(files.map(remote_image::Attachment::File).collect(), cx);
             return;
         }
         let text = crate::terminal::terminal_input::dropped_paths(paths.paths());

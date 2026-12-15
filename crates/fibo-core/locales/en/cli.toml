@@ -294,7 +294,11 @@
 
 "它在等你审批，先允许或拒绝，再发送消息" = "Allow or deny the pending approval before sending a message"
 
-"只有图片能传到另一台电脑；其他文件请先上传，再输入那台电脑上的路径" = "Only images can be sent to another computer from here. Upload other files first, then enter their path on that computer."
+"无法读取这张图片" = "Could not read this image."
+"文件超过 11 MiB，传不到另一台电脑" = "The file exceeds 11 MiB and cannot be sent to another computer."
+"只能拖入普通文件，不能传目录、链接或设备" = "Drop regular files only. Folders, links, and devices cannot be sent."
+"文件名无效，请改名后再拖入" = "Invalid filename. Rename the file and drop it again."
+"那台电脑上的 Fibo 还收不了普通文件，请先更新" = "Update Fibo on that computer to receive regular files."
 "图片超过 11 MB，传不到另一台电脑" = "The image is over 11 MB and can't be sent to another computer."
 "那台电脑上的 Fibo 太旧，还收不了图片；更新它之后再试" = "Fibo on that computer is too old to receive images. Update it, then try again."
 

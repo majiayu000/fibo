@@ -384,6 +384,12 @@ pub enum Request {
     SaveImage {
         data: String,
     },
+    /// A regular file dropped on a desktop terminal. Only the basename and
+    /// base64 content cross the link. The host chooses the destination.
+    SaveFile {
+        name: String,
+        data: String,
+    },
     /// The folders in `path` on this machine (`~` is its home) for another computer's
     /// window choosing a space's folder: `Dirs`. Hosts before it refuse it.
     ListDirs {
