@@ -75,6 +75,7 @@
 "做 {ask}" = "working on {ask}"
 
 [context and delivery]
+"它在等你选择，请先处理菜单，再检查输入框" = "A choice is pending. Handle the menu first, then check the input field."
 "上下文 {pct}% · 已用 {used} / {max}" = "Context {pct}% · {used} / {max} used"
 "没发出去：后台没有响应（{error}）" = "Not sent: background service did not respond ({error})"
 "不确定是否成功：等回复时断开了（{error}）" = "Outcome unknown: disconnected while waiting for a reply ({error})"

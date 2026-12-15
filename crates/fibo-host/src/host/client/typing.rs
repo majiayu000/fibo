@@ -351,10 +351,20 @@ fn message_allowed(host: &Host, live: &live::Live, id: &str) -> io::Result<()> {
             crate::screen_rules::default_rules,
             crate::screen_rules::rules,
         );
-    if host.http_ask(id).is_some()
-        || menu == Some(OpenMenu::Approval)
-        || crate::screen_rules::explain(rules, &tail).blocks_chat_input()
+    let seen = crate::screen_rules::explain(rules, &tail);
+    let approval = host.http_ask(id).is_some() || seen.blocks_chat_input();
+    // A numbered choice or plan can take Enter even when option 1 isn't
+    // "Yes". A plain request for text has no numbered menu.
+    if !approval
+        && seen
+            .rule()
+            .is_some_and(|rule| rule.menu.side != crate::screen_rules::Side::None)
     {
+        return Err(io::Error::other(t!(
+            "它在等你选择，请先处理菜单，再检查输入框"
+        )));
+    }
+    if approval || menu == Some(OpenMenu::Approval) {
         return Err(io::Error::other(t!(
             "它在等你审批，先允许或拒绝，再发送消息"
         )));
