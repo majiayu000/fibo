@@ -30,7 +30,7 @@ impl Workbench {
     ) -> bool {
         use crate::keymap::Action;
         // Keep focus in the modal name field for both key and menu shortcuts.
-        if self.layout.worktree_form.is_some() && action != Action::Close {
+        if action != Action::Close && self.shown_workbench(cx).layout.worktree_form.is_some() {
             return true;
         }
         match action {
@@ -92,12 +92,12 @@ impl Workbench {
                 if self.search.is_open() {
                     self.close_search(cx);
                 } else {
-                    self.open_search(window, cx);
+                    self.open_palette(window, cx);
                 }
                 return true;
             }
             Action::Settings => {
-                self.show_settings(window, cx);
+                self.open_settings(window, cx);
                 return true;
             }
             Action::Overview => {

@@ -51,11 +51,11 @@ pub(super) struct LayoutState {
     pub(super) changes: HashMap<String, changes_panel::ChangesSlot>,
     /// The workspace revision `changes` was last checked against.
     pub(super) changes_seen: u64,
-    /// A space renamed in place in the sidebar; it carries the space so a just-added
-    /// one can be named before the host's reply lists it.
-    pub(super) renaming_space: Option<(Space, Entity<Field>, [gpui::Subscription; 2])>,
-    /// A space's right-click menu: the space and where it was opened.
-    pub(super) space_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
+    /// Wait for the owning workspace to list a new row before focusing it.
+    pub(super) name_after_add: Option<SpaceFilter>,
+    pub(super) renaming_space: Option<(SpaceFilter, Entity<Field>, [gpui::Subscription; 2])>,
+    /// Window layers keep the original machine even when another tab is in front.
+    pub(super) space_menu: Option<(SpaceFilter, gpui::Point<gpui::Pixels>)>,
     /// The space menu was opened from the dense presets' space line: it lists the spaces
     /// to switch to and a new one above the shown space's own entries.
     pub(super) space_switch: bool,
@@ -67,12 +67,8 @@ pub(super) struct LayoutState {
     pub(super) folder_field: Option<super::remote_folder::FolderField>,
     /// 先不管 pressed once on a space with something running: the menu says so and asks.
     pub(super) space_quieting: bool,
-    /// A new space being chosen for another machine, from under its chips.
-    pub(super) adding_machine_space: Option<super::sidebar_machines::AddingSpace>,
-    /// A sidebar session row's right-click menu: the session and where it was opened.
-    pub(super) session_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
-    /// Another machine's row's right-click menu: the stable machine host, its terminal and where.
-    pub(super) remote_menu: Option<(String, String, gpui::Point<gpui::Pixels>)>,
+    /// A single popup for all rows, captured by machine alias and session id.
+    pub(super) session_menu: Option<(Option<String>, String, gpui::Point<gpui::Pixels>)>,
     /// The ✓ row unfolded in place: a session you marked complete opens nothing on a
     /// click, it shows what it ended with and offers 继续对话 and 撤销完成.
     pub(super) done_open: Option<String>,

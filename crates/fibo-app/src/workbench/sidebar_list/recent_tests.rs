@@ -76,11 +76,15 @@ fn a_session_just_opened_is_not_in_completed() {
     let order = recent_order(&rows);
     assert_eq!(order.fresh, ["newer", "new"]);
     assert_eq!(order.stopped, ["done"]);
-    for src in [
-        include_str!("../sidebar_recent.rs"),
+    let groups = include_str!("../sidebar_recent.rs");
+    assert!(groups.contains("for item in fresh"));
+    for caller in [
+        include_str!("session_list.rs"),
         include_str!("../sidebar_machine_views.rs"),
     ] {
-        let body = &src[..src.find("#[cfg(test)]").unwrap_or(src.len())];
-        assert!(body.contains("fresh"), "a list that drops the fresh rows");
+        assert!(
+            caller.contains("self.recent_rows("),
+            "a list bypassed the shared groups"
+        );
     }
 }

@@ -342,14 +342,14 @@ pub(super) fn start(
         }).unwrap();
         selection::one_row_lit(handle, cx).await;
         // The other machine's session row offers what this machine's rows do, done by its
-        // host: 标记完成 there, then 撤销结局. With peek on, 关闭终端 could not ask first.
+        // host: 标记完成 there, then 撤销结局. Even with peek on, close can show confirmation.
         let menu = handle
             .update(cx, |v, _, cx| v.visual_remote_menu(0, "far", cx))
             .unwrap();
         for want in [t!("打开"), t!("置顶"), t!("重命名"), t!("标记完成"), t!("放弃")] {
             assert!(menu.contains(&want), "the other machine's row offers no {want}: {menu:?}");
         }
-        assert!(!menu.contains(&t!("关闭终端")), "关闭终端 offered with peek on: {menu:?}");
+        assert!(menu.contains(&t!("关闭终端")), "missing close on a live session: {menu:?}");
         let settle = async |name: &str, want: &str, cx: &mut gpui::AsyncApp| {
             let done = handle
                 .update(cx, |v, window, cx| v.visual_remote_menu_do(0, "far", name, window, cx))
@@ -366,6 +366,9 @@ pub(super) fn start(
         };
         settle(t!("标记完成"), "done", cx).await;
         settle(t!("撤销结局"), "open", cx).await;
+
+        handle.update(cx, |v, _, cx| v.visual_choose_preset("directory", cx)).unwrap();
+        shoot("directory-shared.png", cx);
 
         // The column's motion, each moment held still and looked at. It moves nothing right
         // of the column, and once it ends the column is what it was and nothing is asked.
@@ -498,36 +501,41 @@ pub(super) fn start(
         let ids = |cx: &mut gpui::AsyncApp| {
             handle.update(cx, |v, _, _| v.visual_machine_space_ids(0)).unwrap()
         };
-        let adding = |cx: &mut gpui::AsyncApp| {
-            handle.update(cx, |v, _, cx| v.visual_adding_machine_space(cx)).unwrap()
+        let editing = |cx: &mut gpui::AsyncApp| {
+            handle.update(cx, |v, window, cx| v.visual_space_state(window, cx).1).unwrap()
         };
         let before = ids(cx).len();
-        // Opened named as a new space here is: 「新空间」, ready to be typed over.
         handle.update(cx, |v, w, cx| v.visual_begin_add_machine_space(0, w, cx)).unwrap();
-        wait(300).await;
-        assert_eq!(adding(cx).map(|a| a.0).as_deref(), Some("新空间"), "the panel is not named");
+        for _ in 0..50 {
+            wait(100).await;
+            // The hidden fixture has no guaranteed display tick. The field
+            // is focused when the new row is drawn after the host reply.
+            cx.update_window(handle.into(), |_, window, app| {
+                window.refresh();
+                window.draw(app).clear(app);
+            }).unwrap();
+            if editing(cx).is_some() { break; }
+        }
+        assert_eq!(editing(cx), Some(("新空间".into(), true)));
+        assert_eq!(ids(cx).len(), before + 1, "the plus waited for a name");
         shoot("spaces-panel.png", cx);
-        // Enter on nothing says a name is needed; nothing is made.
-        handle.update(cx, |v, _, cx| v.visual_type_machine_space("", cx)).unwrap();
-        handle.update(cx, |v, w, cx| v.visual_submit_machine_space(w, cx)).unwrap();
-        assert!(
-            adding(cx).and_then(|a| a.1).is_some_and(|e| e.contains("先写一个名字")),
-            "Enter on nothing said nothing"
-        );
-        shoot("spaces-refused.png", cx);
-        handle.update(cx, |v, _, cx| v.visual_cancel_machine_space(cx)).unwrap();
+        let chosen = handle.update(cx, |v, _, _| v.visual_machine_space_filter()).unwrap();
+        handle.update(cx, |v, _, cx| {
+            v.visual_space_rename_type("", cx);
+            v.visual_end_space_rename(true, cx);
+        }).unwrap();
         wait(200).await;
-        assert!(adding(cx).is_none(), "Esc left the panel open");
-        assert_eq!(ids(cx).len(), before, "cancelling made a space");
-        wait(200).await;
-        shoot("spaces-cancelled.png", cx);
-        // Made under a name no folder there has: the chip is there, chosen, its host's next
-        // list agrees, and the name is the one typed, with no folder yet.
-        handle.update(cx, |v, w, cx| v.visual_begin_add_machine_space(0, w, cx)).unwrap();
-        handle.update(cx, |v, _, cx| v.visual_type_machine_space("我的新空间", cx)).unwrap();
-        handle.update(cx, |v, w, cx| v.visual_submit_machine_space(w, cx)).unwrap();
-        assert!(adding(cx).is_none(), "the panel stayed open after making the space");
-        let chosen = handle.update(cx, |v, _, _| v.visual_machine_space_chosen()).unwrap();
+        assert!(editing(cx).is_none());
+        let id = chosen.as_deref().unwrap();
+        assert_eq!(handle.update(cx, |v, _, _| v.visual_machine_space_named(0, id)).unwrap(),
+            Some(("新空间".to_owned(), String::new())), "an empty edit lost the default name");
+        handle.update(cx, |v, w, cx| {
+            let host = v.visual_hosts().0.unwrap();
+            v.visual_space_menu_on(Some(&host), id, cx);
+            v.visual_menu_rename_space(w, cx);
+            v.visual_space_rename_type("我的新空间", cx);
+            v.visual_end_space_rename(true, cx);
+        }).unwrap();
         wait(2500).await;
         let after = ids(cx);
         assert_eq!(after.len(), before + 1, "its host's list has no new space: {after:?}");
@@ -545,9 +553,10 @@ pub(super) fn start(
         );
         shoot("spaces-made.png", cx);
         handle.update(cx, |v, _, cx| v.visual_machine_space(0, chosen.as_deref().unwrap(), cx)).unwrap();
+        handle.update(cx, |v, w, cx| v.visual_show_local(w, cx)).unwrap();
         handle.update(cx, |v, _, cx| v.visual_set_space_quiet("other", false, cx)).unwrap();
         wait(900).await;
-        eprintln!("machine spaces PASS: chips, named, refused, cancelled, made by name");
+        eprintln!("machine spaces PASS: plus, inline name, blank keeps default, menu rename");
 
         // 先不管这台: out of every count, the key and the board, in every layout; looking at
         // its sessions does not end it, and the words and the file follow both ways.

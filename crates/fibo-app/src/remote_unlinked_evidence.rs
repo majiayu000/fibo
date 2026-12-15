@@ -32,5 +32,13 @@ pub(super) async fn opens(handle: WindowHandle<workbench::Workbench>, cx: &mut g
         opened,
         "the click opened nothing: peek {peek:?}, hosted {hosted:?}"
     );
-    eprintln!("unlinked click PASS: peek {peek:?}, hosted {hosted:?}");
+    handle
+        .update(cx, |v, window, cx| {
+            v.visual_unlinked_menu(0, "loose", window, cx);
+            assert!(v.visual_hosted().unwrap().read(cx).visual_pane_menu_open());
+            assert!(!v.visual_pane_menu_open());
+            assert!(v.visual_peek_state().is_none());
+        })
+        .unwrap();
+    eprintln!("unlinked click and pane menu PASS: peek {peek:?}, hosted {hosted:?}");
 }

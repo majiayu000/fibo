@@ -2,7 +2,7 @@
 
 mod back;
 mod transition;
-pub(super) use transition::{Navigate, Surface};
+pub(super) use transition::{Navigate, Page, Surface};
 
 /// Where the user is. Every view reads it; the shell moves it.
 #[derive(Default)]

@@ -43,53 +43,6 @@ pub(super) struct FormChecks {
     pub(super) dir_missing: bool,
     pub(super) agent_missing: bool,
 }
-/// The commands among `names` that a login shell finds, functions and aliases included,
-/// as a new terminal would; None when the shell is not one we can ask or it does not answer.
-fn login_commands(names: &[String], attached: bool) -> Option<HashSet<String>> {
-    use std::process::{Command, Stdio};
-    // This machine's shell says nothing of what another machine's has.
-    if attached {
-        return None;
-    }
-    let shell = std::env::var("SHELL")
-        .ok()
-        .filter(|s| s.ends_with("/zsh") || s.ends_with("/bash"))?;
-    let script: String = names
-        .iter()
-        .map(|n| {
-            let q = shell_quote(n);
-            format!("command -v {q} >/dev/null 2>&1 && printf 'fibo-found:%s\\n' {q};")
-        })
-        .collect();
-    let mut child = Command::new(shell)
-        .args(["-l", "-i", "-c", &script])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(50))
-            }
-            _ => {
-                let _ = child.kill();
-                return None;
-            }
-        }
-    }
-    let mut out = String::new();
-    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut out).ok()?;
-    Some(
-        out.lines()
-            .filter_map(|l| l.strip_prefix("fibo-found:"))
-            .map(str::to_owned)
-            .collect(),
-    )
-}
 /// A small segmented-control button: raised when chosen.
 fn segment(id: impl Into<gpui::ElementId>, chosen: bool) -> gpui::Stateful<gpui::Div> {
     div()
@@ -264,12 +217,18 @@ impl Workbench {
             .into_iter()
             .map(|a| a.executable().to_owned())
             .collect();
-        let attached = self.host.attached();
+        let socket = self.store.socket().to_owned();
         cx.spawn(async move |this, cx| {
-            let asked = names.clone();
+            use fibo_core::protocol::{Reply, Request, rpc};
+            let asked = names;
             let found = cx
-                .background_executor()
-                .spawn(async move { login_commands(&names, attached) })
+                .background_spawn(async move {
+                    match rpc(&socket, &Request::AgentCommands) {
+                        Ok(Reply::AgentCommands(Some(names))) => Some(names.into_iter().collect()),
+                        // An old host or unsupported shell cannot tell us what's missing.
+                        _ => None,
+                    }
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let now: Vec<String> = Agent::all()
@@ -384,11 +343,7 @@ impl Workbench {
                 .iter()
                 .find(|s| s.id == form.space)
                 .is_some_and(|s| space_dir_missing(&self.host, s)),
-            agent_missing: self
-                .tasks
-                .found
-                .as_ref()
-                .is_some_and(|f| !f.contains(form.agent.executable())),
+            agent_missing: self.agent_missing(form.agent),
         }
     }
     /// Saves the open form; it closes on the host's receipt, and a second press while

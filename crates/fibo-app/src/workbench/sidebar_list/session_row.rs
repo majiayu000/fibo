@@ -191,7 +191,7 @@ impl Workbench {
             })
             .on_mouse_down(
                 gpui::MouseButton::Right,
-                self.open_session_menu(session, cx),
+                self.open_session_menu(None, session, cx),
             )
             // Straight to its pane; an exited one resumes in a new pane.
             .on_click(
@@ -200,7 +200,7 @@ impl Workbench {
                         this.rename_session(&open.id, window, cx);
                         return;
                     }
-                    this.peek_or_open(&open, window, cx)
+                    this.click_row(None, &open, None, window, cx)
                 }),
             )
             .into_any_element()

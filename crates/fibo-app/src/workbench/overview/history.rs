@@ -29,7 +29,7 @@ impl Workbench {
         self.board_machines()
             .filter_map(|(i, space)| {
                 let host = self.machine_host(i)?;
-                let owner = self.space_owner(i)?.read(cx);
+                let owner = self.sidebar_owner(i)?.read(cx);
                 let instance = owner.store.workspace_instance()?;
                 if hosts::embedded_link(&owner.store) != crate::machines::Link::Online {
                     return None;
@@ -62,7 +62,7 @@ impl Workbench {
             let Some(view) = self
                 .machine_index(host)
                 .filter(|&i| self.listed_machine(i))
-                .and_then(|i| self.space_owner(i))
+                .and_then(|i| self.sidebar_owner(i))
             else {
                 return;
             };

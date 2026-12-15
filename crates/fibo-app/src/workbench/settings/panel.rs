@@ -216,9 +216,13 @@ impl SettingsView {
 
 impl Workbench {
     pub(crate) fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.on_shown(cx, |shown, cx| shown.open_settings(window, cx));
+        self.shortcut(crate::keymap::Action::Settings, window, cx);
     }
-    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workbench) fn open_settings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(view) = &self.settings {
             window.focus(&view.read(cx).focus.clone(), cx);
             return;
@@ -299,8 +303,8 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_settings(window, cx);
-        if let Some(view) = &self.settings {
+        self.show_settings(window, cx);
+        if let Some(view) = self.shown_workbench(cx).settings.clone() {
             view.update(cx, |v, cx| {
                 v.page = page;
                 cx.notify();

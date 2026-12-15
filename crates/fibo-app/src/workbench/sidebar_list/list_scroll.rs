@@ -127,11 +127,8 @@ impl Workbench {
         let marks = self.sidebar.scroll.marks.take();
         let moving = self.sidebar.motion.moving();
         let scope = format!(
-            "{}|{:?}|{:?}|{:?}",
-            self.sidebar.preset,
-            self.sidebar.space_filter,
-            self.sidebar.machine_scope,
-            self.sidebar.machine_space
+            "{}|{:?}|{:?}",
+            self.sidebar.preset, self.sidebar.space_filter, self.sidebar.machine_scope
         );
         let handle = self.sidebar.scroll.handle.clone();
         let seen = self.sidebar.scroll.seen.clone();

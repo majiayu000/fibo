@@ -198,6 +198,8 @@ pub enum Reply {
         subject: String,
     },
     Recognition(RecognitionStatus),
+    /// None if the login shell could not answer. An empty list means it found none.
+    AgentCommands(Option<Vec<String>>),
     /// [`Request::Quotas`].
     Quotas(Vec<(crate::agent::Agent, crate::quota::Quota)>),
     /// [`Request::InstallPlugin`].

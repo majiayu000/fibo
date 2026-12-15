@@ -50,26 +50,64 @@ impl RemoteTitle {
 }
 
 impl Workbench {
-    /// A sidebar row: a session running out of sight floats up for a look when peek is
-    /// turned on in settings; otherwise, or when it is already on screen or has nothing
-    /// live to look at, it opens as before.
-    pub(super) fn peek_or_open(
+    /// A row's click, or a click on a branch under it.
+    pub(super) fn click_row(
         &mut self,
+        host: Option<&str>,
         session: &AgentSession,
+        done_key: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let hidden = live_terminal(&self.workspace, session)
-            .map(|t| t.id.clone())
-            .filter(|t| !self.layout.panes.contains_key(t))
-            .filter(|_| crate::ui::peek::enabled(cx));
-        match hidden {
-            Some(terminal) => self.open_peek(session, terminal, window, cx),
-            None => {
-                self.close_peek(cx);
-                self.open_session(session, window, cx);
+        // Peeking depends on visibility, not on which machine owns the row.
+        // In particular, a local pane underneath a remote one isn't visible.
+        let view = match host {
+            None => None,
+            Some(host) => {
+                let Some(view) = self.machine_view_by_host(host) else {
+                    return;
+                };
+                Some(view)
+            }
+        };
+        let owner = view.as_ref().map_or(&*self, |v| v.read(cx));
+        if let Some(key) = done_key
+            && super::sidebar_flat::completed_card_needed(&owner.workspace, session)
+        {
+            self.toggle_done(key, cx);
+            return;
+        }
+        let terminal = owner.row_terminal(session).map(str::to_owned);
+        let hidden = !self.shows_host(host)
+            || terminal
+                .as_ref()
+                .is_some_and(|t| !owner.layout.panes.contains_key(t));
+        self.layout.done_open = None;
+        if done_key.is_none()
+            && let Some(terminal) = terminal
+        {
+            let peek = hidden && crate::ui::peek::enabled(cx);
+            if let Some(host) = host {
+                let Some(index) = self.machine_index(host) else {
+                    return;
+                };
+                // You can still look at a machine put aside without re-enabling its menus.
+                if peek || self.machine_quiet(index) {
+                    self.click_there(index, &terminal, false, window, cx);
+                    return;
+                }
+            } else if peek {
+                self.open_peek(session, terminal, window, cx);
+                return;
             }
         }
+        self.dispatch_session_action(
+            host,
+            &session.id,
+            &super::sidebar_list::SessionAction::Open,
+            window,
+            cx,
+        );
     }
     fn open_peek(
         &mut self,
@@ -417,7 +455,7 @@ impl Workbench {
         else {
             return false;
         };
-        self.peek_or_open(&s, window, cx);
+        self.click_row(None, &s, None, window, cx);
         self.peek.is_some()
     }
     /// The peeked terminal, the approval it offers to answer, and the host's last refusal.

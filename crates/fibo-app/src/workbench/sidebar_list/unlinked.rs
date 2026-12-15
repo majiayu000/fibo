@@ -195,7 +195,7 @@ impl Workbench {
             self.heading(title.to_owned(), count, cx)
         };
         std::iter::once(head.into_any_element())
-            .chain(rows.into_iter().map(|row| {
+            .chain(rows.into_iter().filter_map(|row| {
                 let Unlinked {
                     terminal,
                     note,
@@ -212,46 +212,95 @@ impl Workbench {
                     Some((index, _)) => format!("remote-unread-{index}-{terminal}"),
                     None => format!("unread-row-{terminal}"),
                 });
-                row_box(id, look, focused)
-                    .child(self.row_mark(look, group, cx))
-                    .child(row_text(look, note))
-                    .when(recent && focused, |d| d.child(flat_selected_edge()))
-                    .tooltip(move |_, cx| {
-                        cx.new(|_| super::super::render::TextTip(why.clone().into()))
-                            .into()
-                    })
-                    .when(there.is_none(), |d| {
-                        let terminal = terminal.clone();
-                        d.on_mouse_down(
-                            gpui::MouseButton::Right,
-                            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                                this.layout.menu = Some(PaneMenu {
-                                    terminal: terminal.clone(),
-                                    position: event.position,
-                                    page: MenuPage::Main,
-                                    path: None,
-                                });
-                                cx.notify();
-                            }),
-                        )
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if let Some((index, _)) = &there {
-                            this.click_there(*index, &terminal, false, window, cx);
-                            return;
-                        }
-                        // As a session row's click does, or the peek stays over the terminal.
-                        this.close_peek(cx);
-                        this.focus_terminal(&terminal, window, cx);
-                    }))
-                    .into_any_element()
+                let host = match &there {
+                    Some((i, _)) => Some(self.machine_host(*i)?),
+                    None => None,
+                };
+                Some(
+                    row_box(id, look, focused)
+                        .child(self.row_mark(look, group, cx))
+                        .child(row_text(look, note))
+                        .when(recent && focused, |d| d.child(flat_selected_edge()))
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| super::super::render::TextTip(why.clone().into()))
+                                .into()
+                        })
+                        .map(|d| {
+                            let host = host.clone();
+                            let terminal = terminal.clone();
+                            d.on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(
+                                    move |this, event: &gpui::MouseDownEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        this.unlinked_menu(
+                                            host.as_deref(),
+                                            &terminal,
+                                            event.position,
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                ),
+                            )
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(host) = &host {
+                                if let Some(index) = this.machine_index(host) {
+                                    this.click_there(index, &terminal, false, window, cx);
+                                }
+                                return;
+                            }
+                            // As a session row's click does, or the peek stays over the terminal.
+                            this.close_peek(cx);
+                            this.focus_terminal(&terminal, window, cx);
+                        }))
+                        .into_any_element(),
+                )
             }))
             .collect()
+    }
+
+    /// A terminal with no linked session gets its owner's ordinary pane menu.
+    fn unlinked_menu(
+        &mut self,
+        host: Option<&str>,
+        terminal: &str,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opened = self.on_sidebar_owner(host, cx, |owner, cx| {
+            if owner.workspace.terminal_tab(terminal).is_none() {
+                return false;
+            }
+            owner.layout.menu = Some(PaneMenu {
+                terminal: terminal.to_owned(),
+                position,
+                page: MenuPage::Main,
+                path: None,
+            });
+            cx.notify();
+            true
+        });
+        if opened == Some(true) {
+            self.show_sidebar_owner(host, window, cx);
+        }
     }
 }
 
 #[cfg(feature = "visual-test")]
 impl Workbench {
+    pub(crate) fn visual_unlinked_menu(
+        &mut self,
+        index: usize,
+        terminal: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let host = self.machine_host(index).unwrap();
+        self.unlinked_menu(Some(&host), terminal, window.mouse_position(), window, cx);
+    }
     /// A click on another machine's 未关联的终端 row for `terminal`, as the row's own click
     /// goes; false when the column does not list such a row.
     pub fn visual_click_remote_unlinked(
