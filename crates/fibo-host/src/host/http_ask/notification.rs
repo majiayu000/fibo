@@ -70,7 +70,7 @@ impl ScopedAsk {
 
 /// Fetch the details on the claim itself. The initial screen event can precede the
 /// host's normal async API observation, and a desktop snapshot cannot authorize a later ask.
-pub(in crate::host) fn notification(shared: &Shared, session: &str) -> Option<Reply> {
+pub(in crate::host) fn notification(shared: &Shared, session: &str, key: &str) -> Option<Reply> {
     let (terminal, api, original, before) = {
         let host = lock(shared).ok()?;
         let terminal = host
@@ -96,7 +96,9 @@ pub(in crate::host) fn notification(shared: &Shared, session: &str) -> Option<Re
     let path = cli_http::notice_target(&at, &asked)?;
     let subject = t!("读取文件：{path}", path);
     let mut host = lock(shared).ok()?;
-    if !still_here(&host, &terminal, api, &original)
+    if !host.workspace.settings.notifications
+        || !client::current_notification(&host.snapshot(), session, key)
+        || !still_here(&host, &terminal, api, &original)
         || host.http_asks.get(&terminal) != before.as_ref()
     {
         return None;

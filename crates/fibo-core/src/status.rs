@@ -36,6 +36,11 @@ pub enum Status {
 }
 
 impl Status {
+    /// A review may produce a banner. Only a blocking event can ring on its own.
+    pub fn desktop_enabled(self, settings: &crate::model::Settings) -> bool {
+        settings.notifications || (settings.sound && self.blocked())
+    }
+
     pub const ALL: [Self; 10] = [
         Self::Waiting,
         Self::Error,

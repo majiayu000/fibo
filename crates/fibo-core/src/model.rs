@@ -385,6 +385,31 @@ impl Workspace {
         })
     }
 
+    /// One desktop event per visible wait, failure or finished turn. The window
+    /// and the host compare the same key before showing or claiming a notice.
+    pub fn desktop_event(
+        &self,
+        session: &AgentSession,
+        at: u64,
+    ) -> Option<(String, crate::status::Status, &crate::content::Content)> {
+        use crate::{
+            hook::Event,
+            status::{self, Status},
+        };
+        if !session.managed() || !self.needs_you(session, at) {
+            return None;
+        }
+        let content = self.content.get(&session.id)?;
+        let state = status::of(self, session, at);
+        let event = match state {
+            Status::Waiting => Event::Waiting,
+            Status::Error => Event::Error,
+            Status::Review => Event::Done,
+            _ => return None,
+        };
+        Some((content.event_key(event), state, content))
+    }
+
     /// The outcome and turn this copy shows for a session.
     pub fn seen_session(&self, session: &AgentSession) -> SeenSession {
         SeenSession {

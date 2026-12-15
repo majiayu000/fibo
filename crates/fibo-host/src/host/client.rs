@@ -316,6 +316,16 @@ fn supervisor(shared: &Shared) -> io::Result<std::sync::Arc<super::remote::Super
         .ok_or_else(|| io::Error::other(t!("远程还没准备好")))
 }
 
+/// Match the desktop's banner against the current overlaid workspace. A delayed
+/// claim must not replace the receipt for a newer question on the same desktop.
+pub(super) fn current_notification(w: &Workspace, session: &str, key: &str) -> bool {
+    w.agent_sessions
+        .iter()
+        .find(|s| s.id == session)
+        .and_then(|s| w.desktop_event(s, fibo_core::content::now()))
+        .is_some_and(|(current, state, _)| current == key && state.desktop_enabled(&w.settings))
+}
+
 pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
     match request {
         Request::MachineId => {
@@ -387,11 +397,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                     None => session.clone(),
                 };
                 if !(settings.notifications || settings.sound)
-                    || !host
-                        .workspace
-                        .agent_sessions
-                        .iter()
-                        .any(|s| s.id == session)
+                    || !current_notification(&host.snapshot(), &session, &key)
                     || !host.store.claim_notification(&receipt, &key)?
                 {
                     return Ok(Reply::NotificationClaimed(false));
@@ -399,7 +405,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 settings.notifications && approval
             };
             let action = action
-                .then(|| super::http_ask::notification(shared, &session))
+                .then(|| super::http_ask::notification(shared, &session, &key))
                 .flatten();
             Ok(action.unwrap_or(Reply::NotificationClaimed(true)))
         }
