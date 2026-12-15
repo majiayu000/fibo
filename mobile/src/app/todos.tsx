@@ -4,7 +4,8 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { tr } from '@/i18n';
-import { supports, useHub } from '@/remote/hub';
+import { type Card, type HubState, type Machine, supports } from '@/remote/hub';
+import { useHubSelector } from '@/remote/selectors';
 import { cardTitle } from '@/ui/format';
 import { foldLabel } from '@/ui/inbox';
 import { SpaceDot } from '@/ui/icons';
@@ -43,9 +44,49 @@ function Row({ item, t }: { item: TodoItem; t: Theme }) {
   );
 }
 
+const selectMachines = (state: HubState) => state.machines;
+
+function sameStaleCards(a: Card[], b: Card[]): boolean {
+  if (a === b) return true;
+  let ai = 0;
+  let bi = 0;
+  while (true) {
+    while (ai < a.length && !(a[ai].column === 'stale' && !!a[ai].agent)) ai++;
+    while (bi < b.length && !(b[bi].column === 'stale' && !!b[bi].agent)) bi++;
+    if (ai >= a.length && bi >= b.length) return true;
+    if (ai >= a.length || bi >= b.length) return false;
+    if (a[ai] !== b[bi]) return false;
+    ai++;
+    bi++;
+  }
+}
+
+/** Ignores live non-stale conversation updates that the todos tab never displays. */
+function sameTodoMachines(a: Machine[], b: Machine[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x === y) continue;
+    if (
+      x.id !== y.id ||
+      x.name !== y.name ||
+      x.status !== y.status ||
+      x.spaces !== y.spaces ||
+      x.todos !== y.todos ||
+      supports(x, 'todoadd') !== supports(y, 'todoadd') ||
+      !sameStaleCards(x.cards, y.cards)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export default function Todos() {
   const t = useTheme();
-  const { machines } = useHub();
+  const machines = useHubSelector(selectMachines, sameTodoMachines);
   const [space, setSpace] = useState<string | null>(null);
   const [staleOpen, setStaleOpen] = useState(false);
   const shelf = shelveTodos(machines, space);

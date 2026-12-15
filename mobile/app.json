@@ -6,11 +6,17 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
+    "locales": {
+      "en": "./locales/en.json",
+      "zh-Hans": "./locales/zh-Hans.json",
+      "zh": "./locales/zh-Hans.json"
+    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "dev.mooring.mobile",
       "infoPlist": {
-        "NSLocalNetworkUsageDescription": "连接同一个 Wi‑Fi 里电脑上的 Fibo 中继",
+        "CFBundleAllowMixedLocalizations": true,
+        "NSLocalNetworkUsageDescription": "Connect to the Fibo relay on a computer over the same Wi-Fi network",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         }
@@ -42,16 +48,16 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "选图片发给电脑上的 Agent",
-          "cameraPermission": "拍照发给电脑上的 Agent",
-          "microphonePermission": "把你说的话转成文字，发给电脑上的 Agent"
+          "photosPermission": "Choose photos to send to an Agent on your computer",
+          "cameraPermission": "Scan the pairing QR code on your computer or take photos to send to an Agent",
+          "microphonePermission": "Turn your speech into text to send to an Agent on your computer"
         }
       ],
       [
         "expo-camera",
         {
-          "cameraPermission": "扫描电脑上 Fibo 显示的配对二维码",
-          "microphonePermission": "把你说的话转成文字，发给电脑上的 Agent",
+          "cameraPermission": "Scan the pairing QR code on your computer or take photos to send to an Agent",
+          "microphonePermission": "Turn your speech into text to send to an Agent on your computer",
           "recordAudioAndroid": false
         }
       ],
@@ -74,14 +80,14 @@
       [
         "expo-speech-recognition",
         {
-          "microphonePermission": "把你说的话转成文字，发给电脑上的 Agent",
-          "speechRecognitionPermission": "用系统的语音识别把你说的话转成文字"
+          "microphonePermission": "Turn your speech into text to send to an Agent on your computer",
+          "speechRecognitionPermission": "Use system speech recognition to turn your speech into text"
         }
       ],
       [
         "expo-audio",
         {
-          "microphonePermission": "把你说的话转成文字，发给电脑上的 Agent"
+          "microphonePermission": "Turn your speech into text to send to an Agent on your computer"
         }
       ]
     ],
