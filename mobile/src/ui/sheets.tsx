@@ -48,6 +48,8 @@ export function SayDialog({
   action,
   onSend,
   onClose,
+  busy,
+  disabled,
   name,
 }: {
   visible: boolean;
@@ -56,6 +58,8 @@ export function SayDialog({
   action: string;
   /** A name or path, not a sentence: no capital letter, no autocorrect, one line. */
   name?: boolean;
+  busy?: boolean;
+  disabled?: boolean;
   onSend: (text: string) => void;
   onClose: () => void;
 }) {
@@ -82,6 +86,7 @@ export function SayDialog({
       <TextInput
         ref={box}
         autoFocus
+        editable={!busy}
         multiline={!name}
         autoCapitalize={name ? 'none' : undefined}
         autoCorrect={name ? false : undefined}
@@ -90,12 +95,12 @@ export function SayDialog({
         placeholder={placeholder}
         placeholderTextColor={t.dim}
         // Return sends, as the new task's box does; with nothing written it puts the keyboard away.
-        returnKeyType="send"
+        returnKeyType={disabled ? "done" : "send"}
         submitBehavior="blurAndSubmit"
-        onSubmitEditing={() => text.trim() && onSend(text.trim())}
+        onSubmitEditing={() => !busy && !disabled && text.trim() && onSend(text.trim())}
         style={[s.input, name && s.name, { color: t.text, backgroundColor: t.well }, noOutline]}
       />
-      <Wide label={action} disabled={!text.trim()} onPress={() => onSend(text.trim())} />
+      <Wide label={action} disabled={busy || disabled || !text.trim()} onPress={() => onSend(text.trim())} />
     </Frame>
   );
 }

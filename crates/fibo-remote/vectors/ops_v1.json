@@ -58,6 +58,7 @@
       "turn",
       "update",
       "updated",
+      "wait_instance",
       "wait_kind",
       "waiting",
       "workflows"
@@ -320,6 +321,7 @@
         "question": "Update to 0.2.0?"
       },
       "updated": 1765000000,
+      "wait_instance": "wait-17",
       "wait_kind": "choices",
       "waiting": "Choose an option",
       "workflows": [
@@ -519,6 +521,7 @@
             "question": "Update to 0.2.0?"
           },
           "updated": 1765000000,
+          "wait_instance": "wait-17",
           "wait_kind": "choices",
           "waiting": "Choose an option",
           "workflows": [

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { Btn } from './kit';
+import { useSettled } from './useHold';
 import { useTheme } from './theme';
 import { longWait, type WaitView } from './waits';
 import { tr } from '../i18n';
@@ -10,16 +11,18 @@ import { tr } from '../i18n';
 export function WaitPanel({
   view,
   canKey,
-  onKeys,
+  onKey,
   onTerminal,
 }: {
   view: WaitView;
   /** The computer takes keys from this phone. */
   canKey: boolean;
-  onKeys: (keys: string[]) => void;
+  onKey: (key: string) => void;
   onTerminal: () => void;
 }) {
   const t = useTheme();
+  const settled = useSettled(JSON.stringify([canKey, view.text, view.options]));
+  const press = (key: string) => { if (settled.passes()) onKey(key); };
   // Six lines keep the composer in sight; a plan runs longer, and its steps were cut off with
   // only 「看终端」 to read them by (2026-11-26 walk). 看全文 opens it here, scrolling in place.
   const long = longWait(view.text);
@@ -34,21 +37,22 @@ export function WaitPanel({
         </Text>
       </ScrollView>
       {!!view.computer && <Text style={{ color: t.dim, fontSize: 13, lineHeight: 19 }}>{view.computer}</Text>}
-      {!view.options.length && !view.computer && (
+      {!canKey && !view.computer && <Text style={{ color: t.dim, fontSize: 13 }}>{tr('手机无法确认这次按键，请在电脑上处理')}</Text>}
+      {canKey && !view.options.length && !view.computer && (
         <Text style={{ color: t.dim, fontSize: 12, lineHeight: 17 }}>{tr('先点「看终端」看清楚，再用 ↑ ↓ 移到要的那项、按回车')}</Text>
       )}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {canKey && view.options.map((o) => <Btn key={o.key} label={o.label} onPress={() => onKeys([o.key])} />)}
+        {canKey && view.options.map((o) => <Btn key={o.key} label={o.label} disabled={!settled.ready} onPress={() => press(o.key)} />)}
         {long && <Btn label={whole ? tr('收起') : tr('看全文')} onPress={() => setWhole(!whole)} />}
         <Btn label={tr('看终端')} onPress={onTerminal} />
         {canKey && view.keys && (
           <>
-            <Btn label="↑" onPress={() => onKeys(['up'])} />
-            <Btn label="↓" onPress={() => onKeys(['down'])} />
-            <Btn label={tr('回车')} onPress={() => onKeys(['enter'])} />
+            <Btn label="↑" disabled={!settled.ready} onPress={() => press('up')} />
+            <Btn label="↓" disabled={!settled.ready} onPress={() => press('down')} />
+            <Btn label={tr('回车')} disabled={!settled.ready} onPress={() => press('enter')} />
           </>
         )}
-        {canKey && <Btn label="Esc" onPress={() => onKeys(['esc'])} />}
+        {canKey && <Btn label="Esc" disabled={!settled.ready} onPress={() => press('esc')} />}
       </View>
       {canKey && !!view.options.length && (
         <Text style={{ color: t.dim, fontSize: 12, lineHeight: 17 }}>

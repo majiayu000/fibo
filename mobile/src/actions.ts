@@ -3,9 +3,10 @@
 // itself. No fingerprint or face check: docs/decisions/2026-11-28-phone-no-lock.md.
 import { Alert, Platform } from 'react-native';
 import { tr } from './i18n';
-import { type Card, getMachine, refresh, write } from './remote/hub';
-import { type ControlTarget, controlRemote, writeAgentControl } from './remote/agentControl';
+import { type Card, type Machine, getMachine, refresh, supports, write } from './remote/hub';
+import { type ControlTarget, approvalScope, controlRemote, writeAgentControl } from './remote/agentControl';
 import { type Outcome, type SessionOutcome, SNOOZE, outcomeUndo, sessionOutcome } from './remote/outcome';
+import { keepChatDraft, restoreDraft } from './store/chatDraft';
 import { readSettings } from './store/settings';
 import { FULL_CONFIRM, type ModeKind, type ModeOption } from './ui/modes';
 import { oops } from './ui/oops';
@@ -37,13 +38,46 @@ async function answerOnce(machine: string, terminal: string, run: () => Promise<
   }
 }
 
-function answerFields(card: Card, ask: Ask) {
-  const { id, session, turn = '', approval } = card;
-  if (!session) throw new Error(tr('审批所属的对话已变，请重新打开审批'));
+/** The source of the card, before any confirmation or reconnect. */
+function answerTarget(card: Card, ask: Ask) {
+  const { id: terminal, approval } = card;
+  const [session, turn, wait] = approvalScope(card);
+  const { device, instance } = ask;
+  if (!session || !approval || !device || !instance || wait !== instance) return;
   return {
-    terminal: id, session, turn, question: approval,
-    ...(ask.known ? { subject: ask.subject, detail: ask.detail } : {}),
+    device, terminal, session, turn, question: { text: approval, instance },
+    subject: ask.known ? ask.subject : '', detail: ask.detail,
   };
+}
+
+function answerFields(card: Card, ask: Ask) {
+  const shown = answerTarget(card, ask);
+  if (!shown) throw new Error(tr('审批所属的对话已变，请重新打开审批'));
+  return shown;
+}
+
+function stillAsking(m: Machine | undefined, shown: ReturnType<typeof answerTarget>) {
+  if (!shown || !m || m.link.device !== shown.device || !supports(m, 'approvalscope') || !supports(m, 'answer')) return false;
+  const current = m.cards.find((c) => c.id === shown.terminal);
+  const [session, turn, instance] = approvalScope(current);
+  const { question, turn: expected } = shown;
+  return session === shown.session && turn === expected && current?.approval === question.text && instance === question.instance;
+}
+
+export function canAnswer(m: Machine | undefined, card: Card, ask: Ask) {
+  return stillAsking(m, answerTarget(card, ask));
+}
+
+/** Recheck the same card after the system dialog. The host checks the live
+ * provider request or menu at the point of delivery. */
+function answerCard(machine: string, shown: ReturnType<typeof answerFields>, allow: boolean, always?: string) {
+  const { device, ...fields } = shown;
+  if (!stillAsking(getMachine(machine), shown)) {
+    throw new Error(tr('审批已变化，未回答，请重新查看'));
+  }
+  return write(machine, 'answer', {
+    ...fields, allow, ...(always !== undefined ? { always: true, always_label: always } : {}),
+  }, { device, capability: 'approvalscope' });
 }
 
 /**
@@ -53,12 +87,9 @@ function answerFields(card: Card, ask: Ask) {
  */
 export async function approve(machine: string, card: Card, ask: Ask, always = false): Promise<boolean> {
   const shown = answerFields(card, ask);
+  const label = always ? ask.always : undefined;
   return allow(machine, card.id, ask, always, async () => {
-    await write(machine, 'answer', {
-      ...shown,
-      allow: true,
-      ...(always ? { always: true, always_label: ask.always } : {}),
-    }, { capability: 'approvalscope' });
+    await answerCard(machine, shown, true, label);
   });
 }
 
@@ -82,31 +113,49 @@ async function allow(machine: string, terminal: string, ask: Ask, always: boolea
   return done === true;
 }
 
-/** Refuses it, then sends feedback only after the original conversation leaves its menu. */
+function keepExplanation(machine: string, shown: ReturnType<typeof answerFields>, text: string, denied: boolean) {
+  const { device, terminal, session } = shown;
+  if (getMachine(machine)?.link.device !== device) {
+    throw new Error(denied
+      ? tr('审批已拒绝，配对已变化，请复制说明后再关闭')
+      : tr('配对已变化，说明没有保存，请复制后再关闭'));
+  }
+  keepChatDraft({ machine, device, terminal, session }, (current) => restoreDraft(current, { text, pictures: [] }));
+}
+
+/** Only an explicit later send can deliver the explanation to the terminal. */
+export function saveExplanation(machine: string, card: Card, ask: Ask, text: string) {
+  keepExplanation(machine, answerFields(card, ask), text, false);
+}
+
 export async function deny(machine: string, card: Card, ask: Ask, feedback?: string): Promise<boolean> {
-  const shown = answerFields(card, ask);
-  const target = { id: shown.terminal, session: shown.session };
   return answerOnce(machine, card.id, async () => {
-    await write(machine, 'answer', { ...shown, allow: false }, { capability: 'approvalscope' });
+    const shown = answerFields(card, ask);
+    await answerCard(machine, shown, false);
     setTimeout(() => refresh(machine), 300);
-    if (!feedback) return true;
-    // Keep the shared lock through the acknowledgement, menu exit, and feedback delivery.
-    const until = Date.now() + 5000;
-    while (Date.now() < until) {
-      await refresh(machine);
-      const m = getMachine(machine);
-      const current = m?.cards.find((c) => c.id === target.id);
-      if (m?.status !== 'online' || !current || !target.session || current.session !== target.session) {
-        throw new Error(tr('原对话已离开这个终端，说明未发送'));
-      }
-      if (!current.approval && !current.trust) {
-        await sendToConversation(machine, target, feedback);
-        return true;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 150));
-    }
-    throw new Error(tr('审批框还没有退出，说明未发送；请稍后在对话里发送'));
+    if (feedback) keepExplanation(machine, shown, feedback, true);
+    return true;
   }).then((done) => done === true);
+}
+
+/** Only an explicit key before any conversation exists is manual. A menu
+ * choice is one press for the exact wait that supplied its buttons. */
+export async function pressWaitKey(machine: string, device: string | undefined, card: Card, key: string) {
+  const m = getMachine(machine);
+  const terminal = card.id;
+  const [session, turn, instance] = approvalScope(card);
+  const current = m?.cards.find((c) => c.id === terminal);
+  const [liveSession, liveTurn, liveWait] = approvalScope(current);
+  const manual = !session && card.phase === 'shell' && !!card.agent && current?.agent === card.agent;
+  if (!device || m?.link.device !== device || !supports(m, 'keys') || !current
+    || liveSession !== session || liveTurn !== turn || current.phase !== card.phase
+    || current.trust || current.update || current.approval || liveWait !== instance
+    || (!manual && (!session || !instance || card.phase !== 'waiting'))) {
+    throw new Error(tr('问题已变化，未按键，请重新查看'));
+  }
+  const keys = manual ? [key] : { key, session, turn, instance };
+  await write(machine, 'keys', { terminal, keys }, { device, capability: 'keys' });
+  setTimeout(() => refresh(machine), 300);
 }
 
 /** Says whether to trust the folder a card asks about; the machine presses the keys. */
