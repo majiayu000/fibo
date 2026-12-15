@@ -66,7 +66,10 @@ fn request(attachment: Attachment) -> Result<Request, String> {
             if bytes.len() > MAX_DROP_BYTES {
                 return Err(t!("文件超过 11 MiB，传不到另一台电脑").into());
             }
-            if image::guess_format(&bytes).is_err() {
+            // "P1" and "BM" alone look like image headers, even in a CSV.
+            // Convert only files named as pictures. Clipboard data has no name.
+            if image::ImageFormat::from_path(&path).is_err() || image::guess_format(&bytes).is_err()
+            {
                 let name = path
                     .file_name()
                     .and_then(|n| n.to_str())
@@ -146,6 +149,23 @@ mod tests {
         assert!(sent.starts_with(b"\x89PNG"));
         assert!(as_sent(b"%PDF-1.7".to_vec()).is_err());
         assert!(as_sent(b"fn main() {}".to_vec()).is_err());
+    }
+
+    #[test]
+    fn a_csv_header_that_looks_like_an_image_stays_a_file() {
+        let path = std::env::temp_dir().join(format!("fb-columns-{}.csv", std::process::id()));
+        let bytes = b"P1,P2,P3\n1,2,3\n";
+        std::fs::write(&path, bytes).unwrap();
+        let result = request(Attachment::File(path.clone()));
+        std::fs::remove_file(&path).unwrap();
+        let Request::SaveFile { name, data } = result.unwrap() else {
+            panic!("CSV was sent as an image")
+        };
+        assert_eq!(name, path.file_name().unwrap().to_str().unwrap());
+        assert_eq!(
+            data,
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        );
     }
 
     #[test]
