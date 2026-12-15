@@ -39,6 +39,15 @@ pub(super) async fn run(
             .unwrap();
     };
 
+    let fold = |key: &str, cx: &mut gpui::AsyncApp| {
+        handle
+            .update(cx, |v, _, cx| v.visual_toggle_group(key, cx))
+            .unwrap();
+    };
+    // 要你处理 sits above 在跑 and holds the fixture's interrupted turns (12-15): folded,
+    // the running rows are on screen.
+    fold("recent:need", cx);
+    wait(600).await;
     refreshed(cx);
     let at_rest = (rows(cx), Workbench::visual_turning_asks());
     cx.update(|a| running_spin::choose(true, a).unwrap());
@@ -83,11 +92,6 @@ pub(super) async fn run(
         .unwrap()
         == drawn;
 
-    let fold = |key: &str, cx: &mut gpui::AsyncApp| {
-        handle
-            .update(cx, |v, _, cx| v.visual_toggle_group(key, cx))
-            .unwrap();
-    };
     fold(KEY, cx);
     fold("recent:today", cx);
     wait(600).await;
