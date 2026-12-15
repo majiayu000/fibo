@@ -51,6 +51,14 @@ impl Fork {
 }
 
 #[cfg(test)]
+impl Index {
+    pub(crate) fn with_gate_held<T>(&self, during: impl FnOnce() -> T) -> T {
+        let _gate = self.write_held().unwrap();
+        during()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -80,13 +88,5 @@ mod tests {
         );
         drop((fork, index));
         std::fs::remove_dir_all(root).unwrap();
-    }
-}
-
-#[cfg(test)]
-impl Index {
-    pub(crate) fn with_gate_held<T>(&self, during: impl FnOnce() -> T) -> T {
-        let _gate = self.write_held().unwrap();
-        during()
     }
 }

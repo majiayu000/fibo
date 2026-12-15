@@ -42,6 +42,12 @@ fn pane(h: &Host, id: &str, dir: &str) {
         r#"echo $$ > {}; while read -r line; do case "$line" in
         replace) exec /bin/sleep 60 ;;
         park) set -m; /bin/sh -c {} ;;
+        choose)
+            stty -echo -icanon min 1
+            printf '\033[2J\033[HWhich target?\n> 1. staging\n  2. production\nEnter to select · Esc to cancel\n'
+            chosen=$(dd bs=1 count=1 2>/dev/null)
+            stty echo icanon
+            printf '\033[2J\033[Hchosen=[%s]\n' "$chosen" ;;
         block) printf '\033]7501;state=blocked:kind=question:app=review\007' ;;
         done) printf '\033]7501;state=done:app=review\007' ;;
         clear) printf '\033]7501;state=clear:id=child\007' ;;
@@ -264,6 +270,43 @@ fn report(h: &Host, word: &str) {
         submit: true,
     })
     .unwrap();
+}
+
+#[test]
+fn only_the_displayed_menu_can_receive_its_single_key() {
+    let h = fixture();
+    report(&h, "choose");
+    let card = |w: &Workspace| {
+        fibo_core::remote_cards::cards(w, &RecognitionStatus::default(), now())
+            .into_iter()
+            .find(|c| c.id == "first")
+            .unwrap()
+    };
+    wait_for(&h, "a scoped choice", |w| card(w).wait_instance.is_some());
+    let menu = card(&h.workspace());
+    assert!(menu.waiting.as_deref().unwrap().contains("2. production"));
+    let target = fibo_core::remote_cards::control_target(&menu).unwrap();
+    let choice = |instance, key: &str| Request::WaitKey {
+        id: "first".into(),
+        target: target.clone(),
+        instance,
+        key: key.into(),
+    };
+    let instance = menu.wait_instance.unwrap();
+    assert!(h.call(choice("previous".into(), "1")).is_err());
+    assert!(h.call(choice(instance.clone(), "3")).is_err());
+    let request = Request::Once {
+        request: RequestId::fresh(),
+        inner: Box::new(choice(instance.clone(), "2")),
+    };
+    h.call(request.clone()).unwrap();
+    wait_for(&h, "the selected digit and no following Enter", |_| {
+        matches!(h.call(Request::ReadScreen { id: "first".into(), rows: 24 }),
+            Ok(Reply::Text(view)) if view.contains("chosen=[2]"))
+    });
+    h.call(request).unwrap();
+    assert!(h.call(choice(instance, "1")).is_err());
+    assert!(h.workspace().current_agent("first").is_some());
 }
 
 #[test]
