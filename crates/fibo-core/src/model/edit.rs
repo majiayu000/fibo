@@ -136,6 +136,12 @@ pub enum Edit {
         version: String,
         run: Option<AgentRun>,
     },
+    /// Close after a separately confirmed completion. Never repeats the decision.
+    CloseCompleted {
+        run: AgentRun,
+        turn: String,
+        version: String,
+    },
     AssignTask {
         id: String,
         task: Option<String>,

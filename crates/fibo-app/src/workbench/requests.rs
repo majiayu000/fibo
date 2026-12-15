@@ -106,6 +106,24 @@ impl Workbench {
                         .observe_receipt(sent.as_deref(), instance.as_deref());
                 let receipt = Receipt::new(&request, &settled, current);
                 let id = receipt.id.clone();
+                let mark = id
+                    .as_ref()
+                    .and_then(|id| this.layout.pending_marks.remove(id));
+                if let Some((terminal, seq)) = &mark
+                    && let Some(version) = &receipt.applied
+                {
+                    if let Some(animation) = this
+                        .layout
+                        .completing
+                        .get_mut(terminal)
+                        .filter(|r| r.seq == *seq)
+                    {
+                        animation.applied = Some(version.clone());
+                    }
+                    if let Request::DecideOutcome { edit, .. } = &request {
+                        this.offer_completed_session(edit, cx);
+                    }
+                }
                 let confirmed_revision = match &settled {
                     Settled::Confirmed(Reply::Workspace(w)) if current => Some(w.revision),
                     _ => None,
@@ -120,8 +138,21 @@ impl Workbench {
                 };
                 if let Some(words) = &receipt.error {
                     this.error = Some(words.clone());
-                    this.unsure = (receipt.unknown && !decision).then_some(Retry::Request(request));
+                    this.unsure = (receipt.unknown && (!decision || mark.is_some()))
+                        .then_some(Retry::Request(request));
                 } else if let Settled::Confirmed(Reply::Workspace(w)) = settled {
+                    if current
+                        && w.revision >= this.workspace.revision
+                        && matches!(
+                            &request,
+                            Request::Edit {
+                                edit: Edit::CloseCompleted { .. },
+                                ..
+                            }
+                        )
+                    {
+                        this.follow_closed_tab(&w);
+                    }
                     this.apply_host_workspace(instance.as_deref(), w, cx);
                     if current && let Request::Edit { edit, .. } = &request {
                         this.offer_completed_session(edit, cx);
@@ -196,6 +227,46 @@ impl Workbench {
         self.unsure = self.unsure.take().or(unsure);
         cx.notify();
     }
+    /// Mark the exact decision seen here. A missing execution identity can only
+    /// affect the later automatic close, never retarget the user's decision.
+    pub(super) fn mark_for_animation(
+        &mut self,
+        terminal: &str,
+        session: &str,
+        seq: u64,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<(AgentRun, String)>, String> {
+        let w = &self.workspace;
+        let s = w
+            .current_agent(terminal)
+            .filter(|s| s.id == session)
+            .ok_or(t!("卡片已变化，请看过当前内容再操作"))?;
+        let seen = w.seen_session(s);
+        let version = w
+            .session_outcome_version(session)
+            .ok_or(t!("这次看到的结局已变，请刷新后再操作"))?;
+        let target = w
+            .agent_run(terminal)
+            .zip(w.current_turn(session).map(str::to_owned));
+        let id = RequestId::fresh();
+        self.layout
+            .pending_marks
+            .insert(id.clone(), (terminal.to_owned(), seq));
+        self.request(
+            Request::DecideOutcome {
+                request: Some(id),
+                version,
+                edit: Edit::SetOutcome {
+                    id: session.into(),
+                    seen: Some(seen),
+                    outcome: Outcome::Completed,
+                },
+            },
+            cx,
+        );
+        Ok(target)
+    }
+
     /// Sends an edit made on what this window shows, named so a resend applies it once:
     /// an outcome change carries the outcome and turn seen here, refused if either moved.
     pub(super) fn edit(&mut self, edit: Edit, cx: &mut Context<Self>) {

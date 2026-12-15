@@ -45,7 +45,9 @@ const SEAL_LIFT: f32 = 14.;
 /// One pane's run.
 pub(super) struct Run {
     /// So a late timer from an earlier, kept run does not close the pane.
-    seq: u64,
+    pub(super) seq: u64,
+    /// Only the receipt of this animation's own decision may authorize the close.
+    pub(super) applied: Option<String>,
     start: Instant,
     effect: Complete,
     session: String,
@@ -239,6 +241,18 @@ impl Workbench {
     ) {
         self.layout.completing_seq += 1;
         let seq = self.layout.completing_seq;
+        let target = if preview {
+            None
+        } else {
+            match self.mark_for_animation(&terminal, &session, seq, cx) {
+                Ok(target) => target,
+                Err(reason) => {
+                    self.error = Some(reason);
+                    cx.notify();
+                    return;
+                }
+            }
+        };
         let glyphs = match (effect.style, self.layout.panes.get(&terminal)) {
             (Style::Dissolve, Some(pane)) => pane.read(cx).glyph_cells(),
             _ => vec![],
@@ -263,6 +277,7 @@ impl Workbench {
             terminal.clone(),
             Run {
                 seq,
+                applied: None,
                 start: Instant::now(),
                 effect,
                 session: session.clone(),
@@ -272,16 +287,6 @@ impl Workbench {
                 pinned: None,
             },
         );
-        if !preview {
-            self.edit(
-                Edit::SetOutcome {
-                    seen: None,
-                    id: session.clone(),
-                    outcome: Outcome::Completed,
-                },
-                cx,
-            );
-        }
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(effect.duration).await;
@@ -290,15 +295,26 @@ impl Workbench {
                     Some(run) if run.seq == seq && run.pinned.is_none() => {}
                     _ => return,
                 }
-                this.layout.completing.remove(&terminal);
-                let done = !preview
-                    && this
-                        .workspace
-                        .agent_sessions
-                        .iter()
-                        .any(|s| s.id == session && s.outcome == Outcome::Completed);
-                if done {
-                    this.close_pane(&terminal, cx);
+                let run = this
+                    .layout
+                    .completing
+                    .remove(&terminal)
+                    .expect("matched animation");
+                if !preview {
+                    match (run.applied, target) {
+                        (Some(version), Some((run, turn))) => {
+                            this.edit(Edit::CloseCompleted { run, turn, version }, cx)
+                        }
+                        (Some(_), None) => {
+                            this.error =
+                                Some(t!("已标记完成，无法确认原来的终端和轮次，已保留画面").into())
+                        }
+                        (None, _) => {
+                            this.error.get_or_insert_with(|| {
+                                t!("尚未确认这次完成操作，已保留画面").into()
+                            });
+                        }
+                    }
                 }
                 cx.notify();
             });

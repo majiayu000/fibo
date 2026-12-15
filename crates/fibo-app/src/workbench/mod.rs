@@ -581,6 +581,7 @@ impl Workbench {
                 reopened: HashSet::new(),
                 completing: HashMap::new(),
                 completing_seq: 0,
+                pending_marks: HashMap::new(),
                 spots: Default::default(),
             },
             attention: Attention {
@@ -634,7 +635,9 @@ impl Workbench {
         }
     }
     fn replace_workspace(&mut self, mut w: Workspace, cx: &mut Context<Self>) {
-        self.follow_review_tabs(&w);
+        if self.overview.cleanup_review || self.store.closing_completed() {
+            self.follow_closed_tab(&w);
+        }
         if let Some(id) = self.overview.cleanup.get(self.overview.cleanup_index) {
             let old = self.workspace.agent_sessions.iter().find(|s| &s.id == id);
             let new = w.agent_sessions.iter().find(|s| &s.id == id);

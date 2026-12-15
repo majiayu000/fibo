@@ -220,7 +220,7 @@
 "最后活动" = "Last activity"
 "做成了" = "Got done"
 "卡片已变化，请看过当前内容再操作" = "The card changed. Review it again before acting."
-"{left}，这里标记会关掉它：打开看看或跳过" = "{left}; marking it here would close it. Open it or skip"
+"{left}，已保留画面" = "{left}. The pane was kept open."
 "它现在{label}，这里不能标记：打开看看或跳过" = "It's {label} now and can't be marked here. Open it or skip"
 "完成 ⏎" = "Done ⏎"
 "继续 C" = "Continue C"

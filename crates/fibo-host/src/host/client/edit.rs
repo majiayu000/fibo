@@ -19,26 +19,32 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
         Edit::CloseTab { .. }
         | Edit::ClosePane { .. }
         | Edit::AcceptReview { .. }
+        | Edit::CloseCompleted { .. }
         | Edit::RemoveSpace { .. } => launch_gate::ready(shared, None)?,
         _ => lock(shared)?,
     };
     if let Some(answer) = replay(&mut host, request.as_ref())? {
         return Ok(answer);
     }
-    let result = if let Edit::AcceptReview { run: Some(run), .. } = &edit {
+    let run = match &edit {
+        Edit::AcceptReview { run: Some(run), .. } | Edit::CloseCompleted { run, .. } => Some(run),
+        _ => None,
+    };
+    let verified = if let Some(run) = run {
         let observed = agent_run::observe_run(host, run);
         host = launch_gate::ready(shared, None)?;
         // The first sender or a retry might have settled during the process scan.
         if let Some(answer) = replay(&mut host, request.as_ref())? {
             return Ok(answer);
         }
-        if observed?.is_none() {
-            Err(t!("原来的 Agent 已变化，已保留画面，请刷新后再操作").into())
-        } else {
-            apply(&mut host, edit, request.as_ref())?
-        }
+        observed?.is_some()
     } else {
+        true
+    };
+    let result = if verified {
         apply(&mut host, edit, request.as_ref())?
+    } else {
+        Err(t!("原来的 Agent 已变化，已保留画面，请刷新后再操作").into())
     };
     let refused = match result {
         Ok(reply) => return Ok(reply),
@@ -252,7 +258,9 @@ fn apply(
     let stopped = match &edit {
         Edit::CloseTab { id, .. } => host.workspace.tab_terminals(id),
         Edit::ClosePane { terminal } => vec![terminal.clone()],
-        Edit::AcceptReview { run: Some(run), .. } => vec![run.terminal.clone()],
+        Edit::AcceptReview { run: Some(run), .. } | Edit::CloseCompleted { run, .. } => {
+            vec![run.terminal.clone()]
+        }
         Edit::RemoveSpace { id } => host
             .workspace
             .tabs
@@ -264,6 +272,7 @@ fn apply(
     };
     let snapshot = match &edit {
         Edit::AcceptReview { run, .. } => Some(host.review_snapshot(run.as_ref())?),
+        Edit::CloseCompleted { run, .. } => Some(host.review_snapshot(Some(run))?),
         _ => None,
     };
     let mut next = host.workspace.clone();

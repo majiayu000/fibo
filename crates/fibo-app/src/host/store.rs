@@ -130,6 +130,17 @@ impl Store {
     pub fn socket(&self) -> &Path {
         &self.socket
     }
+    /// Background refreshes may observe the conditional close before its reply.
+    pub fn closing_completed(&self) -> bool {
+        matches!(
+            self.in_flight,
+            Some(Request::Edit {
+                edit: Edit::CloseCompleted { .. },
+                ..
+            })
+        )
+    }
+
     pub fn busy(&self) -> bool {
         self.busy
     }

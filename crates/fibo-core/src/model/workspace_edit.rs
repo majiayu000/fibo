@@ -312,7 +312,7 @@ impl Workspace {
         self.edit_with_snapshot(edit, None)
     }
 
-    /// Only a review depends on live evidence. Its snapshot is read-only and may
+    /// Review and conditional closure need live evidence. This read-only snapshot may
     /// omit archived sessions. Always apply edits to the full workspace.
     pub fn edit_with_snapshot(
         &mut self,
@@ -503,6 +503,30 @@ impl Workspace {
                 &version,
                 run.as_ref(),
             )?,
+            Edit::CloseCompleted { run, turn, version } => {
+                let changed = t!("完成记录、运行的 Agent 或轮次已变化，已保留画面");
+                let facts = snapshot.ok_or(changed)?;
+                let s = facts.current_agent(&run.terminal).ok_or(changed)?;
+                if s.outcome != Outcome::Completed
+                    || facts.session_outcome_version(&s.id).as_ref() != Some(&version)
+                    || facts.current_turn(&s.id) != Some(turn.as_str())
+                    || facts.agent_run(&run.terminal).as_ref() != Some(&run)
+                    || crate::status::live_terminal(facts, s).is_none()
+                    || facts
+                        .content
+                        .get(&s.id)
+                        .and_then(|c| c.ended_turn())
+                        .is_none()
+                {
+                    return Err(changed.into());
+                }
+                if let Some(reason) = crate::status::close_refusal(facts, s) {
+                    return Err(reason);
+                }
+                self.edit_tabs(Edit::ClosePane {
+                    terminal: run.terminal,
+                })?;
+            }
             Edit::AssignTask { id, task } => {
                 if task
                     .as_ref()

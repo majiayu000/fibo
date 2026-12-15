@@ -176,10 +176,7 @@ impl Workbench {
 
     /// When the accepted snapshot removes the selected tab, keep the close navigation:
     /// the next surviving tab on the right, or one on the left.
-    pub(super) fn follow_review_tabs(&mut self, next: &Workspace) {
-        if !self.overview.cleanup_review {
-            return;
-        }
+    pub(super) fn follow_closed_tab(&mut self, next: &Workspace) {
         let Some(current) = self.nav.tab.as_deref() else {
             return;
         };

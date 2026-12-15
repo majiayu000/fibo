@@ -291,6 +291,105 @@ fn a_live_prompt_vetoes_the_same_turn_and_only_a_new_request_can_retry() {
     assert!(h.workspace().terminal_tab("first").is_none());
 }
 
+/// Ordinary completion persists the decision first. Only its own applied version
+/// may authorize the separate, delayed close after the animation.
+fn mark(h: &Host) -> Edit {
+    let w = h.workspace();
+    let s = w.current_agent("first").unwrap();
+    let seen = w.seen_session(s);
+    let receipt = h
+        .call(Request::DecideOutcome {
+            request: Some(RequestId::fresh()),
+            version: w.session_outcome_version(&s.id).unwrap(),
+            edit: Edit::SetOutcome {
+                id: s.id.clone(),
+                seen: Some(seen.clone()),
+                outcome: Outcome::Completed,
+            },
+        })
+        .unwrap();
+    let Reply::OutcomeApplied {
+        version: Some(version),
+        current: Some(Outcome::Completed),
+    } = receipt
+    else {
+        panic!("decision had no effect")
+    };
+    Edit::CloseCompleted {
+        run: w.agent_run("first").unwrap(),
+        turn: seen.turn,
+        version,
+    }
+}
+
+fn send_close(h: &Host, edit: Edit) -> io::Result<Reply> {
+    h.call(Request::Edit {
+        request: Some(RequestId::fresh()),
+        edit,
+    })
+}
+
+#[test]
+fn an_animation_closes_the_confirmed_decision_only_once_even_though_it_displays_closed() {
+    let h = fixture();
+    let close = mark(&h);
+    let w = h.workspace();
+    assert_eq!(
+        of(&w, w.current_agent("first").unwrap(), now()),
+        Status::Closed
+    );
+    let request = Request::Edit {
+        request: Some(RequestId::fresh()),
+        edit: close,
+    };
+    h.call(request.clone()).unwrap();
+    h.call(request).unwrap();
+    let after = h.workspace();
+    assert!(after.terminal_tab("first").is_none());
+    assert_eq!(after.outcome_history.len(), w.outcome_history.len());
+}
+
+#[test]
+fn a_new_prompt_after_marking_keeps_the_pane_and_the_decision() {
+    let h = fixture();
+    let close = mark(&h);
+    report(&h, "block");
+    wait_for_turn(&h, "first", "one", Status::Waiting);
+    assert!(send_close(&h, close).is_err());
+    let w = h.workspace();
+    assert!(w.terminal_tab("first").is_some());
+    assert_eq!(
+        w.current_agent("first").unwrap().outcome,
+        Outcome::Completed
+    );
+}
+
+#[test]
+fn a_later_completion_of_the_same_turn_cannot_authorize_the_original_timer() {
+    let h = fixture();
+    let close = mark(&h);
+    let w = h.workspace();
+    let s = w.current_agent("first").unwrap();
+    h.call(Request::Edit {
+        request: Some(RequestId::fresh()),
+        edit: Edit::SetOutcome {
+            id: s.id.clone(),
+            seen: Some(w.seen_session(s)),
+            outcome: Outcome::Open,
+        },
+    })
+    .unwrap();
+    let latest = mark(&h);
+    assert!(send_close(&h, close).is_err());
+    assert!(h.workspace().terminal_tab("first").is_some());
+    append_turn(&h, "two", true);
+    wait_for(&h, "the next turn", |w| {
+        w.current_turn(&s.id) == Some("two")
+    });
+    assert!(send_close(&h, latest).is_err());
+    assert!(h.workspace().terminal_tab("first").is_some());
+}
+
 #[test]
 fn an_exec_can_replace_the_agent_without_changing_pid_or_birth() {
     let h = fixture();
