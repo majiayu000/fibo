@@ -40,6 +40,7 @@ fn pane(h: &Host, id: &str, dir: &str) {
     let pid_file = h.root.join(format!("{id}.pid"));
     let script = format!(
         r#"echo $$ > {}; while read -r line; do case "$line" in
+        replace) exec /bin/sleep 60 ;;
         block) printf '\033]7501;state=blocked:kind=question:app=review\007' ;;
         done) printf '\033]7501;state=done:app=review\007' ;;
         clear) printf '\033]7501;state=clear:id=child\007' ;;
@@ -288,6 +289,26 @@ fn a_live_prompt_vetoes_the_same_turn_and_only_a_new_request_can_retry() {
     assert!(before.terminal_tab("first").is_some());
     h.call(completion(&before, "first")).unwrap();
     assert!(h.workspace().terminal_tab("first").is_none());
+}
+
+#[test]
+fn an_exec_can_replace_the_agent_without_changing_pid_or_birth() {
+    let h = fixture();
+    let w = h.workspace();
+    let close = completion(&w, "first");
+    let stop = Request::StopRun(w.agent_run("first").unwrap());
+    let pid = wait_file(&h.root.join("first.pid")).trim().parse().unwrap();
+    let birth = fibo_platform::inspect::started_micros(pid).unwrap();
+    report(&h, "replace");
+    wait_for(&h, "the process changed executable", |_| {
+        fibo_platform::inspect::argv(pid)
+            .is_ok_and(|args| args.first().is_some_and(|arg| arg.ends_with("sleep")))
+    });
+    assert_eq!(fibo_platform::inspect::started_micros(pid), Some(birth));
+    assert!(h.call(stop).is_err());
+    assert!(h.call(close).is_err());
+    assert!(h.workspace().terminal_tab("first").is_some());
+    assert_eq!(fibo_platform::inspect::started_micros(pid), Some(birth));
 }
 
 #[test]

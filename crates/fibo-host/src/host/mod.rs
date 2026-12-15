@@ -327,8 +327,14 @@ impl Host {
                 if self.bind_process(process.pid, &terminal, &id) {
                     rebound = true;
                     if let Some(exits) = &self.exits {
-                        if !exits.watch(process.pid)? {
-                            self.agent_exited(process.pid)?;
+                        match exits.watch(process.pid) {
+                            Ok(true) => (),
+                            Ok(false) => self.agent_exited(process.pid)?,
+                            Err(e) => {
+                                self.agent_pids.remove(&process.pid);
+                                self.bump_overlay_revision()?;
+                                return Err(e);
+                            }
                         }
                     }
                 }

@@ -50,6 +50,20 @@ impl Host {
             .collect()
     }
 
+    /// The OS delivers only a pid. An exit queued for its previous owner must
+    /// not release a replacement that is still alive with its own command line.
+    pub(super) fn observed_exit(&mut self, pid: u32) -> io::Result<()> {
+        if let Some(started) = self.agent_pids.get(&pid).and_then(|p| p.started) {
+            if inspect::started_micros(pid) == Some(started)
+                && fibo_platform::process::exists(pid as i32)
+                && inspect::argv(pid).is_ok_and(|args| !args.is_empty())
+            {
+                return Ok(());
+            }
+        }
+        self.agent_exited(pid)
+    }
+
     pub(super) fn run_process(&self, run: &AgentRun) -> Option<(u32, u64)> {
         if self.workspace.current_agent(&run.terminal)?.id != run.session {
             return None;
@@ -66,27 +80,40 @@ impl Host {
     }
 }
 
-pub(super) fn stop_run(shared: &Shared, run: &AgentRun) -> io::Result<Reply> {
-    let changed = || io::Error::other(t!("Agent 进程身份已变化，未发送停止信号"));
-    let ((pid, started), runtime, workspace) = {
-        let host = lock(shared)?;
-        let process = host.run_process(run).ok_or_else(changed)?;
-        let session = host
-            .workspace
-            .current_agent(&run.terminal)
-            .ok_or_else(changed)?;
-        (process, session.runtime, host.workspace.clone())
+/// A program can exec a different executable without changing pid or birth.
+/// Check the selected PTY tree off-lock. The caller rechecks the binding when
+/// it regains the host lock, before committing a close or sending a signal.
+pub(super) fn observe_run(
+    host: std::sync::MutexGuard<'_, Host>,
+    run: &AgentRun,
+) -> io::Result<Option<(u32, u64)>> {
+    let Some((pid, started)) = host.run_process(run) else {
+        return Ok(None);
     };
-    // Process enumeration must never block another host request.
+    let Some(session) = host.workspace.current_agent(&run.terminal) else {
+        return Ok(None);
+    };
+    let runtime = session.runtime;
+    let Some(terminal) = fibo_core::status::live_terminal(&host.workspace, session).cloned() else {
+        return Ok(None);
+    };
+    drop(host);
+    let workspace = Workspace {
+        terminals: vec![terminal],
+        ..Default::default()
+    };
     let processes = crate::recognition::processes(&workspace)?;
-    if !processes
+    let matches = processes
         .iter()
         .any(|p| p.pid == pid && p.runtime == Some(runtime))
-        || crate::recognition::terminal_for_process(pid, &processes, &workspace).as_deref()
-            != Some(run.terminal.as_str())
-    {
-        return Err(changed());
-    }
+        && crate::recognition::terminal_for_process(pid, &processes, &workspace).as_deref()
+            == Some(&run.terminal);
+    Ok(matches.then_some((pid, started)))
+}
+
+pub(super) fn stop_run(shared: &Shared, run: &AgentRun) -> io::Result<Reply> {
+    let changed = || io::Error::other(t!("Agent 进程身份已变化，未发送停止信号"));
+    let (pid, started) = observe_run(lock(shared)?, run)?.ok_or_else(changed)?;
     let host = lock(shared)?;
     if host.run_process(run) != Some((pid, started))
         || !fibo_platform::process::terminate_if_started(pid, started)?
@@ -109,6 +136,7 @@ mod tests {
         assert!(host.bind_process(pid, terminal, session));
         let run = host.snapshot().agent_run(terminal).unwrap();
         assert!(!host.bind_process(pid, terminal, session));
+        host.observed_exit(pid).unwrap();
         assert!(host.run_process(&run).is_some());
         host.bind_process(0, terminal, session);
         assert!(host.snapshot().agent_run(terminal).is_none());

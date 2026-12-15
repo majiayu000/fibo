@@ -58,7 +58,9 @@ pub(super) fn finish(
     });
     release_ended(host);
     if let Some(request) = request {
-        host.store.close_progress(request, &closing)?;
+        host.store
+            .close_progress(request, &closing)
+            .map_err(|e| io::Error::other(t!("画面已关闭，终端停止进度未确认：{e}", e)))?;
         for plan in &closing.plans {
             if let Some(state) = host
                 .closed

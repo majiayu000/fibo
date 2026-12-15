@@ -22,20 +22,25 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
         | Edit::RemoveSpace { .. } => launch_gate::ready(shared, None)?,
         _ => lock(shared)?,
     };
-    if let Some(r) = &request {
-        if let Some(first) = host.store.settled(r)? {
-            if first.is_err() {
-                if let Some(pending) = host.store.pending_close(r)? {
-                    closing::finish(&mut host, pending, Some(r), closing::Delivery::Replay)?;
-                    return Ok(Reply::Workspace(host.snapshot()));
-                }
-            }
-            return first
-                .map(|()| Reply::Workspace(host.snapshot()))
-                .map_err(io::Error::other);
-        }
+    if let Some(answer) = replay(&mut host, request.as_ref())? {
+        return Ok(answer);
     }
-    let refused = match apply(&mut host, edit, request.as_ref())? {
+    let result = if let Edit::AcceptReview { run: Some(run), .. } = &edit {
+        let observed = agent_run::observe_run(host, run);
+        host = launch_gate::ready(shared, None)?;
+        // The first sender or a retry might have settled during the process scan.
+        if let Some(answer) = replay(&mut host, request.as_ref())? {
+            return Ok(answer);
+        }
+        if observed?.is_none() {
+            Err(t!("原来的 Agent 已变化，已保留画面，请刷新后再操作").into())
+        } else {
+            apply(&mut host, edit, request.as_ref())?
+        }
+    } else {
+        apply(&mut host, edit, request.as_ref())?
+    };
+    let refused = match result {
         Ok(reply) => return Ok(reply),
         Err(refused) => refused,
     };
@@ -43,6 +48,24 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
         host.store.refused(r, &refused)?;
     }
     Err(io::Error::other(refused))
+}
+
+fn replay(host: &mut Host, request: Option<&RequestId>) -> io::Result<Option<Reply>> {
+    let Some(r) = request else {
+        return Ok(None);
+    };
+    let Some(first) = host.store.settled(r)? else {
+        return Ok(None);
+    };
+    if first.is_err() {
+        if let Some(pending) = host.store.pending_close(r)? {
+            closing::finish(host, pending, Some(r), closing::Delivery::Replay)?;
+            return Ok(Some(Reply::Workspace(host.snapshot())));
+        }
+    }
+    first
+        .map(|()| Some(Reply::Workspace(host.snapshot())))
+        .map_err(io::Error::other)
 }
 
 /// Read, validate and apply the decision under the same lock as native edits.

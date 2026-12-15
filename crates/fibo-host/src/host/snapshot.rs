@@ -35,14 +35,16 @@ impl Host {
                 let tail = live.vt.tail_text(usize::from(live.rows))?;
                 let busy = live.exited
                     || live.reports.pending()
-                    || crate::agents::adapter(runtime).title_busy(&live.title) == Some(true);
+                    || (!self.title_busy.contains_key(id)
+                        && crate::agents::adapter(runtime).title_busy(&live.title) == Some(true));
                 (tail, busy)
             };
             busy || crate::screen_rules::explain(crate::screen_rules::rules(runtime), &tail)
                 .waiting()
                 || crate::screen_ask::trust_screen(&tail).is_some()
                 || crate::screen_ask::update_screen(&tail).is_some()
-                || crate::agents::adapter(runtime).screen_busy(&tail) == Some(true)
+                || (!self.screen_busy.contains_key(id)
+                    && crate::agents::adapter(runtime).screen_busy(&tail) == Some(true))
                 || found_shells::reports_background(runtime, &tail)
         } else {
             true

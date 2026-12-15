@@ -62,6 +62,7 @@ impl Workbench {
     pub(super) fn cleanup_key(
         &mut self,
         key: &str,
+        drawn: Option<&Edit>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -79,6 +80,11 @@ impl Workbench {
         };
         if action == QueueAction::InspectChanges && !self.overview.cleanup_review {
             return false;
+        }
+        if action == QueueAction::Complete && drawn != Some(&self.queue_completion(&s)) {
+            self.error = Some(t!("卡片已变化，请看过当前内容再操作").into());
+            cx.notify();
+            return true;
         }
         self.queue_action(action, &s, window, cx);
         true

@@ -251,6 +251,7 @@ pub(super) fn release_subagents(
 pub(super) fn commit(
     shared: &Shared,
     bindings: Vec<(String, &Transcript)>,
+    original: &Workspace,
     panes: &[Pane],
     cached: &[Transcript],
 ) -> io::Result<()> {
@@ -263,6 +264,33 @@ pub(super) fn commit(
     let mut moved = false;
     let mut rebound = false;
     for (terminal, t) in bindings {
+        // The screen and transcripts were read off-lock. A hook, process exit
+        // or replacement pane may now own either side of the proposed binding.
+        fn owner(s: &AgentSession) -> (&str, Option<&str>, Option<Binding>) {
+            (&s.id, s.terminal.as_deref(), s.binding)
+        }
+        if holder(original, t).map(owner) != holder(&host.workspace, t).map(owner)
+            || original.current_agent(&terminal).map(owner)
+                != host.workspace.current_agent(&terminal).map(owner)
+            || !panes.iter().filter(|(_, _, id, ..)| id == &terminal).all(
+                |(pid, live, _, runtime, s)| {
+                    host.terminals
+                        .get(&terminal)
+                        .is_some_and(|now| Arc::ptr_eq(live, now))
+                        && match s {
+                            Some(expected) => host.agent_pids.get(pid).is_some_and(|p| {
+                                p.terminal == terminal && p.session == expected.id
+                            }),
+                            None => host
+                                .unbound_pids
+                                .get(pid)
+                                .is_some_and(|(id, r)| id == &terminal && r == runtime),
+                        }
+                },
+            )
+        {
+            continue;
+        }
         if let Some(old) = next
             .agent_sessions
             .iter_mut()
@@ -377,7 +405,7 @@ pub(super) fn associate_pane(shared: &Shared, id: &str) -> io::Result<Reply> {
         .into_iter()
         .filter(|(terminal, _)| terminal == id)
         .collect();
-    commit(shared, bindings, &panes, &cached)?;
+    commit(shared, bindings, &workspace, &panes, &cached)?;
     answer(
         lock(shared)?
             .workspace

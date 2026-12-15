@@ -371,7 +371,7 @@ pub(super) fn serve_runtime(
                     eprintln!("persist exit {id}: {e}");
                 }
             }
-            if let Err(e) = lock(&host).and_then(|mut h| h.agent_exited(pid)) {
+            if let Err(e) = lock(&host).and_then(|mut h| h.observed_exit(pid)) {
                 eprintln!("persist Agent exit: {e}");
             }
         }
