@@ -125,6 +125,19 @@ fn a_delta_whose_base_is_gone_here_is_asked_for_whole() {
     );
 }
 
+#[test]
+fn an_opening_read_cannot_cache_a_different_hosts_delta() {
+    let (socket, _) = serve("brief-crossed");
+    let held = Held::default();
+    let (instance, reply) = held.deliver(&socket, Request::Workspace, ALL, Some("previous"));
+    assert_eq!(instance.as_deref(), Some("fake"));
+    assert_eq!(
+        reply.into_result().unwrap_err().kind(),
+        std::io::ErrorKind::Interrupted
+    );
+    assert!(held.newest(0).is_none());
+}
+
 /// A stable attachment may outlive its host process. The second host gets the same write
 /// id, without a delta base that only the previous process understands.
 #[test]

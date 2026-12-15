@@ -116,10 +116,8 @@ impl Connection {
                     slot.socket = Some(stream.try_clone()?);
                 }
                 send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
-                match receive::<Reply>(&mut stream)? {
-                    Reply::Hello { major: MAJOR, .. } => (),
-                    r => return Err(io::Error::other(format!("handshake: {r:?}"))),
-                }
+                // The host checks the major before dispatching Attach. Send both
+                // frames together, but do not start the writer until both replies.
                 send(
                     &mut stream,
                     CONTROL,
@@ -131,6 +129,10 @@ impl Connection {
                         clipboard: elsewhere,
                     },
                 )?;
+                match receive::<Reply>(&mut stream)? {
+                    Reply::Hello { major: MAJOR, .. } => (),
+                    r => return Err(io::Error::other(format!("handshake: {r:?}"))),
+                }
                 match receive::<Reply>(&mut stream)? {
                     Reply::Attached {
                         writable,
@@ -368,6 +370,7 @@ impl RecognitionConnection {
                     }
                     stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
                     send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
+                    send(&mut stream, CONTROL, &Request::WatchRecognition)?;
                     let Reply::Hello {
                         major: MAJOR,
                         instance,
@@ -376,7 +379,6 @@ impl RecognitionConnection {
                     else {
                         return Err(io::Error::other(t!("识别状态协议不匹配")));
                     };
-                    send(&mut stream, CONTROL, &Request::WatchRecognition)?;
                     loop {
                         match receive::<Reply>(&mut stream)? {
                             Reply::Recognition(status) => {

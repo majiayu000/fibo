@@ -237,10 +237,14 @@ pub fn round_trip(
 }
 
 pub(super) fn greet(stream: &mut local::Stream, wait: Duration) -> std::io::Result<String> {
-    use fibo_core::protocol::{MAJOR, Reply, receive, send_client_hello};
     stream.set_read_timeout(Some(wait))?;
     stream.set_write_timeout(Some(wait))?;
-    send_client_hello(stream)?;
+    fibo_core::protocol::send_client_hello(stream)?;
+    read_greeting(stream)
+}
+
+pub(super) fn read_greeting(stream: &mut local::Stream) -> std::io::Result<String> {
+    use fibo_core::protocol::{MAJOR, Reply, receive};
     match receive::<Reply>(stream)? {
         Reply::Hello {
             major: MAJOR,

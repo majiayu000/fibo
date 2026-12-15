@@ -105,12 +105,13 @@ pub fn attempt(socket: &Path, request: &Request) -> Settled {
 
 /// A single attempt whose caller manages the wait between named receipt checks.
 pub fn attempt_with_timeout(socket: &Path, request: &Request, timeout: Duration) -> Settled {
-    attempt_with_hello(socket, timeout, |_| request)
+    attempt_with_hello(socket, timeout, None, |_| request)
 }
 
 fn attempt_with_hello<'a>(
     socket: &Path,
     timeout: Duration,
+    opening: Option<&Request>,
     request: impl FnOnce(String) -> &'a Request,
 ) -> Settled {
     let stage = |name, e: io::Error| io::Error::new(e.kind(), format!("RPC {name}: {e}"));
@@ -131,6 +132,15 @@ fn attempt_with_hello<'a>(
     if let Err(e) = send_client_hello(&mut stream) {
         return unsent("send hello", e);
     }
+    let send_failed = |e| Settled::Unknown {
+        sent: true,
+        error: stage("send request", e),
+    };
+    if let Some(read) = opening
+        && let Err(error) = send(&mut stream, CONTROL, read)
+    {
+        return send_failed(error);
+    }
     let request = match receive::<Reply>(&mut stream) {
         Ok(Reply::Hello {
             major: MAJOR,
@@ -138,13 +148,17 @@ fn attempt_with_hello<'a>(
             ..
         }) => request(instance),
         Ok(reply) => return Settled::Refused(format!("handshake: {reply:?}")),
-        Err(e) => return unsent("receive hello", e),
+        Err(e) => {
+            return Settled::Unknown {
+                sent: opening.is_some(),
+                error: stage("receive hello", e),
+            };
+        }
     };
-    if let Err(e) = send(&mut stream, CONTROL, request) {
-        return Settled::Unknown {
-            sent: true,
-            error: stage("send request", e),
-        };
+    if opening.is_none()
+        && let Err(error) = send(&mut stream, CONTROL, request)
+    {
+        return send_failed(error);
     }
     match receive_reply(&mut stream) {
         Ok(Reply::Error(message)) => Settled::Refused(message),
@@ -161,19 +175,28 @@ pub fn deliver(socket: &Path, request: &Request, patience: Duration) -> Settled 
     deliver_with_hello(socket, request, patience, |_| request)
 }
 
-/// Choose the envelope after seeing each connection's host instance. All choices must
-/// carry the same request, which governs whether the operation can be retried.
+/// Choose a write's envelope after seeing the host instance. A workspace read can go
+/// with Hello: the caller still observes the instance before applying any delta.
 pub fn deliver_with_hello<'a>(
     socket: &Path,
     request: &Request,
     patience: Duration,
     mut envelope: impl FnMut(String) -> &'a Request,
 ) -> Settled {
+    let opening = match request {
+        Request::Workspace => Some(request),
+        Request::Brief(_, inner) | Request::BriefAll(_, inner)
+            if matches!(**inner, Request::Workspace) =>
+        {
+            Some(request)
+        }
+        _ => None,
+    };
     let start = Instant::now();
     let mut wait = Duration::from_millis(100);
     let mut ever_sent = false;
     loop {
-        let mut settled = attempt_with_hello(socket, ATTEMPT_TIMEOUT, &mut envelope);
+        let mut settled = attempt_with_hello(socket, ATTEMPT_TIMEOUT, opening, &mut envelope);
         if let Settled::Unknown { sent, .. } = &mut settled {
             ever_sent |= *sent;
             *sent = ever_sent;

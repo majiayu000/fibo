@@ -98,16 +98,8 @@ impl Feed {
         }
         flight.fetching += 1;
         drop(flight);
-        let (instance, settled) = self.deliver(Request::Workspace, host);
-        let result = settled.into_result().and_then(|reply| {
-            if self.instance().is_some() && instance.as_deref() != self.instance() {
-                return Err(io::Error::new(
-                    io::ErrorKind::Interrupted,
-                    "host instance changed",
-                ));
-            }
-            Ok(reply)
-        });
+        // Held checks the instance before it admits the reply to its cache.
+        let result = self.deliver(Request::Workspace, host).1.into_result();
         let mut flight = lock(&inner.flight);
         flight.fetching -= 1;
         flight.landed += 1;

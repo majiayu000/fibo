@@ -165,7 +165,8 @@ impl Host {
     pub fn attached(&self) -> bool {
         self.0.is_some()
     }
-    /// Open only this forward. A cancelled attempt cannot connect to a replacement
+    /// Open only this forward and queue its first Workspace alongside Hello.
+    /// A cancelled attempt cannot connect to a replacement
     /// listening at the same path, even if it was between opening and reading workspaces.
     pub fn workspace_connection(&self, attempt: &Attempt) -> io::Result<local::Stream> {
         let forward = self
@@ -190,7 +191,13 @@ impl Host {
         // then re-verify ownership before sending any protocol bytes.
         let mut stream = local::Stream::connect(&forward.local)?;
         check_registered()?;
-        routes::greet(&mut stream, Duration::from_secs(10))?;
+        use fibo_core::protocol::{CONTROL, Request, send, send_client_hello};
+        let wait = Some(Duration::from_secs(10));
+        stream.set_read_timeout(wait)?;
+        stream.set_write_timeout(wait)?;
+        send_client_hello(&mut stream)?;
+        send(&mut stream, CONTROL, &Request::Workspace)?;
+        routes::read_greeting(&mut stream)?;
         Ok(stream)
     }
     /// What this app calls that machine: 本机, or the name it was written down by.

@@ -112,7 +112,11 @@ fn load_attached_workspace(
     read_workspace(
         |request| {
             attempt.check()?;
-            send(&mut stream, CONTROL, request)?;
+            // The opening read went with Hello. A default-space edit still
+            // waits for the actual workspace on this same connection.
+            if !matches!(request, Request::Workspace) {
+                send(&mut stream, CONTROL, request)?;
+            }
             match receive_reply(&mut stream)? {
                 Reply::Error(message) => Err(io::Error::other(message)),
                 reply => Ok(reply),
