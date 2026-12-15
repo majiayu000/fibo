@@ -192,9 +192,10 @@ impl Workbench {
             out.push(self.add_space_panel(index, adding, cx).into_any_element());
         }
         if let Some(space) = self.machine_space_of(index) {
-            if sections {
-                out.push(self.machine_scope_line(&space.name, cx).into_any_element());
-            }
+            out.push(
+                self.space_scope_line(&space.name, &space.cwd, Some(index), cx)
+                    .into_any_element(),
+            );
             if rows == 0 {
                 out.push(
                     self.empty_machine_space(index, space, cx)
@@ -294,52 +295,6 @@ impl Workbench {
                     })
                     .child(adding.error.clone().unwrap_or_else(|| {
                         t!("回车建好，目录可以之后在它的标签页里选").to_owned()
-                    })),
-            )
-    }
-    /// 「只看 X」 as this machine's own list says it.
-    fn machine_scope_line(&self, name: &str, cx: &Context<Self>) -> gpui::Div {
-        div()
-            .mt(px(T::S8))
-            .mb(px(T::S4))
-            .mx(px(F::EDGE))
-            .flex()
-            .items_center()
-            .gap(px(T::S6))
-            .font_family(T::UI_FONT)
-            .text_size(px(T::SMALL))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_color(T::color(F::third()))
-                    .child(t!("只看")),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(T::color(F::bright()))
-                    .child(name.to_owned()),
-            )
-            .child(div().flex_1().min_w(px(T::S8)))
-            .child(
-                div()
-                    .id("machine-space-clear")
-                    .role(gpui::accesskit::Role::Button)
-                    .aria_label(t!("看全部空间"))
-                    .flex_shrink_0()
-                    .h(px(T::ICON_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .text_size(px(F::TAG))
-                    .text_color(T::color(F::third()))
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(T::color(F::bright())))
-                    .child(t!("看全部"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.sidebar.machine_space = None;
-                        cx.notify();
                     })),
             )
     }

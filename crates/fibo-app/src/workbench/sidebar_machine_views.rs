@@ -75,8 +75,11 @@ impl Workbench {
                 self.sidebar.reveal_block("machine:local", 0, 1, &mut out);
                 out
             }
-            (Machines::Mixed, _) => {
-                let mut out = self.space_tiles(cx);
+            (Machines::Mixed, scope) => {
+                let mut out = match scope {
+                    Some(i) => self.machine_spaces(i, false, self.listed_remote_rows(cx).len(), cx),
+                    None => self.space_tiles(cx),
+                };
                 if (0..self.machines.len()).any(|i| !self.machine_quiet(i)) {
                     out.push(self.machine_chips(cx).into_any_element());
                 }

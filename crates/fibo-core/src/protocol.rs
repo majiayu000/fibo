@@ -278,6 +278,8 @@ pub enum Reply {
     PrStatus(Option<crate::pr_status::PrStatus>),
     /// One entry per folder in [`Request::GitBranches`].
     GitBranches(Vec<Option<String>>),
+    /// A branch batch that requested upstream counts for its space rows.
+    GitBranchStatus(Vec<crate::git_head::Branch>),
     /// `None` when the terminal's folder is outside a Git worktree.
     GitChanges(Option<fibo_core_types::Diff>),
     TurnFile(crate::turn_diff::TurnFile),

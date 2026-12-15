@@ -340,6 +340,9 @@ pub enum Request {
     /// Branches for the visible folders on this host, in the order requested.
     GitBranches {
         dirs: Vec<String>,
+        /// A true entry requests ahead/behind for the space at that index.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        upstream: Vec<bool>,
     },
     /// The net Git worktree changes in the given terminal's current folder:
     /// [`Reply::GitChanges`].

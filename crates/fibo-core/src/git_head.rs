@@ -2,6 +2,32 @@
 //! so it is cheap enough for the window's title and the phone's `list`.
 use std::path::Path;
 
+mod divergence;
+pub use divergence::Divergence;
+
+#[derive(Debug, Clone, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Branch {
+    pub name: Option<String>,
+    pub upstream: Option<Divergence>,
+}
+
+/// One batch for the visible folders. Only space labels ask for upstream
+/// counts. Session titles and the phone still cost just a HEAD read.
+pub fn read_status(dirs: &[String], upstream: &[bool]) -> Vec<Branch> {
+    read_branches(dirs)
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let upstream = if name.is_some() && upstream.get(i) == Some(&true) {
+                divergence::read(Path::new(&dirs[i]))
+            } else {
+                None
+            };
+            Branch { name, upstream }
+        })
+        .collect()
+}
+
 /// A window asks once for the folders in a frame. An unbound folder must
 /// never end up reporting the branch of the process's own working directory.
 pub fn read_branches(dirs: &[String]) -> Vec<Option<String>> {

@@ -661,9 +661,11 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             let path = crate::pictures::save(&supervisor(shared)?.socket(), &bytes)?;
             Ok(Reply::Text(path.to_string_lossy().into_owned()))
         }
-        Request::GitBranches { dirs } => Ok(Reply::GitBranches(
-            fibo_core::git_head::read_branches(&dirs),
-        )),
+        Request::GitBranches { dirs, upstream } => Ok(if upstream.is_empty() {
+            Reply::GitBranches(fibo_core::git_head::read_branches(&dirs))
+        } else {
+            Reply::GitBranchStatus(fibo_core::git_head::read_status(&dirs, &upstream))
+        }),
         Request::ListDirs { path, query } => Ok(Reply::Dirs(crate::folders::list(&path, &query)?)),
         Request::MakeDir { path } => {
             let made = crate::folders::make_dir(&path)?;

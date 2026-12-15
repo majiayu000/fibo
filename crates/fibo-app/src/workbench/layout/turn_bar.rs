@@ -1,5 +1,6 @@
 //! The pane header's details: its state, clock, place and branch, and the turn bar.
 use super::*;
+use fibo_core::git_head::Branch;
 
 /// A running turn's clock is redrawn once a second while one is on screen, and not at all
 /// otherwise; one pending redraw serves every pane.
@@ -9,22 +10,41 @@ const TURN_TICK_EVERY: Duration = Duration::from_secs(1);
 /// the outer window. The same path on two hosts can name different checkouts.
 #[derive(Default)]
 pub(in crate::workbench) struct Branches {
-    known: HashMap<String, (std::time::Instant, Option<String>)>,
+    known: HashMap<String, Entry>,
     pending: Vec<String>,
 }
-const BRANCH_TTL: Duration = Duration::from_secs(10);
 
-fn read_branches(socket: Option<&Path>, dirs: &[String]) -> Vec<Option<String>> {
+#[derive(Default)]
+struct Entry {
+    value: Branch,
+    at: Option<std::time::Instant>,
+    upstream: bool,
+    loading: bool,
+}
+const BRANCH_TTL: Duration = Duration::from_secs(10);
+const LOCAL_SPACE_TTL: Duration = Duration::from_secs(1);
+
+fn read_branches(socket: Option<&Path>, dirs: &[String], upstream: &[bool]) -> Vec<Branch> {
     let Some(socket) = socket else {
-        return fibo_core::git_head::read_branches(dirs);
+        return fibo_core::git_head::read_status(dirs, upstream);
     };
-    match rpc(
-        socket,
-        &Request::GitBranches {
-            dirs: dirs.to_vec(),
+    let ask = Request::GitBranches {
+        dirs: dirs.to_vec(),
+        upstream: if upstream.contains(&true) {
+            upstream.to_vec()
+        } else {
+            Vec::new()
         },
-    ) {
-        Ok(Reply::GitBranches(read)) => read,
+    };
+    match rpc(socket, &ask) {
+        Ok(Reply::GitBranchStatus(read)) => read,
+        Ok(Reply::GitBranches(read)) => read
+            .into_iter()
+            .map(|name| Branch {
+                name,
+                upstream: None,
+            })
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -106,42 +126,71 @@ impl Workbench {
     /// The cached branch for `dir`; a missing or old entry is read in the background and
     /// redraws the window only if it changed.
     pub(in crate::workbench) fn git_branch(&self, dir: &str, cx: &Context<Self>) -> Option<String> {
+        self.branch_status(dir, false, cx).name
+    }
+
+    /// A space and its sessions may be drawn by the outer window. Both ask
+    /// their owner, and a space upgrades a queued HEAD read in the same batch.
+    pub(in crate::workbench) fn branch_status(
+        &self,
+        dir: &str,
+        upstream: bool,
+        cx: &Context<Self>,
+    ) -> Branch {
         if dir.is_empty() {
-            return None;
+            return Branch::default();
         }
+        let remote = self.host.attached() || self.hosts.embedded;
         let mut cache = self.layout.branches.borrow_mut();
-        let old = match cache.known.get(dir) {
-            Some((at, branch)) if at.elapsed() < BRANCH_TTL => return branch.clone(),
-            Some((_, branch)) => branch.clone(),
-            None => None,
+        let entry = if let Some(entry) = cache.known.get_mut(dir) {
+            entry
+        } else {
+            cache.known.entry(dir.to_owned()).or_default()
         };
-        // Marked as read now, so the redraws before the read lands do not read again.
-        cache
-            .known
-            .insert(dir.to_owned(), (std::time::Instant::now(), old.clone()));
+        let ttl = if upstream && !remote {
+            LOCAL_SPACE_TTL
+        } else {
+            BRANCH_TTL
+        };
+        if upstream && !entry.upstream {
+            entry.upstream = true;
+            entry.at = None;
+        }
+        let old = entry.value.clone();
+        if entry.loading || entry.at.is_some_and(|at| at.elapsed() < ttl) {
+            return old;
+        }
+        entry.loading = true;
         cache.pending.push(dir.to_owned());
         if cache.pending.len() > 1 {
             return old;
         }
-        // The spawned task starts after rendering, so one round trip covers all rows.
         let branches = self.layout.branches.clone();
-        let socket = self.host.attached().then(|| self.store.socket().to_owned());
+        let socket = remote.then(|| self.store.socket().to_owned());
         cx.spawn(async move |this, cx| {
             let dirs = std::mem::take(&mut branches.borrow_mut().pending);
-            let (dirs, mut read) = cx
+            let upstream: Vec<_> = dirs
+                .iter()
+                .map(|d| branches.borrow().known[d].upstream)
+                .collect();
+            let (dirs, upstream, mut read) = cx
                 .background_spawn(async move {
-                    let read = read_branches(socket.as_deref(), &dirs);
-                    (dirs, read.into_iter())
+                    let read = read_branches(socket.as_deref(), &dirs, &upstream);
+                    (dirs, upstream, read.into_iter())
                 })
                 .await;
             let mut cache = branches.borrow_mut();
             let mut changed = false;
-            for dir in dirs {
-                let branch = read.next().flatten();
-                let before = cache
-                    .known
-                    .insert(dir, (std::time::Instant::now(), branch.clone()));
-                changed |= before.and_then(|(_, b)| b) != branch;
+            for (dir, counted) in dirs.into_iter().zip(upstream) {
+                let branch = read.next().unwrap_or_default();
+                let Some(entry) = cache.known.get_mut(&dir) else {
+                    continue;
+                };
+                // A space may have joined while its name alone was in flight.
+                entry.loading = false;
+                entry.at = (entry.upstream == counted).then(std::time::Instant::now);
+                changed |= entry.at.is_none() || entry.value != branch;
+                entry.value = branch;
             }
             drop(cache);
             if changed {
@@ -444,16 +493,77 @@ mod tests {
     use super::session_branch_label;
 
     #[test]
+    fn upstream_counts_and_names_come_from_one_owner_batch() {
+        use fibo_core::git_head::Branch;
+        use fibo_core::protocol::*;
+        use fibo_platform::local;
+        let dir = std::env::temp_dir().join(format!("fb-git-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/here\n").unwrap();
+        let path = dir.join("s");
+        let _ = std::fs::remove_file(&path);
+        let listener = local::Listener::bind(&path).unwrap();
+        let dirs = [dir.to_string_lossy().into_owned(), String::new()];
+        let remote = Branch {
+            name: Some("there".into()),
+            upstream: Some((2, 1)),
+        };
+        let status = remote.clone();
+        let worker = std::thread::spawn(move || {
+            for reply in [
+                Reply::GitBranchStatus(vec![status, Branch::default()]),
+                Reply::GitBranches(vec![Some("there".into()), None]),
+            ] {
+                let mut s = listener.accept().unwrap();
+                assert!(matches!(receive(&mut s).unwrap(), Request::Hello { .. }));
+                send(
+                    &mut s,
+                    CONTROL,
+                    &Reply::Hello {
+                        major: MAJOR,
+                        instance: "remote".into(),
+                        build: Default::default(),
+                    },
+                )
+                .unwrap();
+                assert!(
+                    matches!(receive(&mut s).unwrap(), Request::GitBranches {dirs, upstream} if dirs.len()==2 && upstream == [true,false])
+                );
+                send(&mut s, CONTROL, &reply).unwrap();
+            }
+        });
+        let read = || super::read_branches(Some(&path), &dirs, &[true, false]);
+        assert_eq!(read(), [remote.clone(), Branch::default()]);
+        assert_eq!(
+            read(),
+            [
+                Branch {
+                    upstream: None,
+                    ..remote
+                },
+                Branch::default()
+            ]
+        );
+        worker.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn an_unreachable_host_never_shows_a_local_branch_at_the_same_path() {
         let dir = std::env::temp_dir().join(format!("branch-source-{}", std::process::id()));
         std::fs::create_dir_all(dir.join(".git")).unwrap();
         std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/here\n").unwrap();
         let paths = [dir.to_string_lossy().to_string(), String::new()];
         assert_eq!(
-            super::read_branches(None, &paths),
+            super::read_branches(None, &paths, &[true, true])
+                .into_iter()
+                .map(|b| b.name)
+                .collect::<Vec<_>>(),
             [Some("here".into()), None]
         );
-        assert!(super::read_branches(Some(&dir.join("missing.sock")), &paths).is_empty());
+        assert!(
+            super::read_branches(Some(&dir.join("missing.sock")), &paths, &[true, true]).is_empty()
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
