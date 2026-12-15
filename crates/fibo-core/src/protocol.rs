@@ -285,6 +285,10 @@ pub enum Reply {
     GitBranches(Vec<Option<String>>),
     /// A branch batch that requested upstream counts for its space rows.
     GitBranchStatus(Vec<crate::git_head::Branch>),
+    WorktreeOptions {
+        folder: String,
+        branches: Vec<String>,
+    },
     /// `None` when the terminal's folder is outside a Git worktree.
     GitChanges(Option<fibo_core_types::Diff>),
     TurnFile(crate::turn_diff::TurnFile),

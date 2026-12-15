@@ -6,6 +6,7 @@ use super::*;
 /// What ⌘W closes now.
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::workbench) enum CloseTarget {
+    Worktree,
     Settings,
     Diagnostics,
     Search,
@@ -24,6 +25,7 @@ pub(in crate::workbench) enum CloseTarget {
 /// What is open over the panes.
 #[derive(Default)]
 pub(in crate::workbench) struct Over {
+    pub worktree: bool,
     pub settings: bool,
     pub diagnostics: bool,
     pub search: bool,
@@ -41,6 +43,7 @@ pub(in crate::workbench) struct Over {
 /// (`window_layers`, then the peek over the main area, then the page in it).
 pub(in crate::workbench) fn close_target(over: &Over) -> CloseTarget {
     [
+        (over.worktree, CloseTarget::Worktree),
         (over.settings, CloseTarget::Settings),
         (over.diagnostics, CloseTarget::Diagnostics),
         (over.search, CloseTarget::Search),
@@ -61,6 +64,7 @@ pub(in crate::workbench) fn close_target(over: &Over) -> CloseTarget {
 impl Workbench {
     fn over(&self) -> Over {
         Over {
+            worktree: self.layout.worktree_form.is_some(),
             settings: self.settings.is_some(),
             diagnostics: self.diagnostics.is_some(),
             search: self.search.is_open(),
@@ -77,6 +81,7 @@ impl Workbench {
     /// The keymap's 关闭 (Action::Close), from the key or the menu bar.
     pub(in crate::workbench) fn close_key(&mut self, cx: &mut Context<Self>) {
         match close_target(&self.over()) {
+            CloseTarget::Worktree => return self.dismiss_worktree(cx),
             CloseTarget::Settings => return self.close_settings(cx),
             CloseTarget::Diagnostics => self.hide_diagnostics(cx),
             CloseTarget::Search => self.close_search(cx),
@@ -135,7 +140,8 @@ mod tests {
         assert_eq!(only(|o| o.peek = true), CloseTarget::Peek);
         assert_eq!(only(|o| o.confirm = true), CloseTarget::Nothing);
         // Topmost first, whatever else is open beneath.
-        let all = Over {
+        let mut all = Over {
+            worktree: true,
             settings: true,
             diagnostics: true,
             search: true,
@@ -148,6 +154,8 @@ mod tests {
             overview: true,
             task_detail: true,
         };
+        assert_eq!(close_target(&all), CloseTarget::Worktree);
+        all.worktree = false;
         assert_eq!(close_target(&all), CloseTarget::Settings);
         let mut hosted = Over {
             overview: true,

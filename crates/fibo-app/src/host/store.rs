@@ -19,6 +19,12 @@ use std::{
 pub const CUT_OFF_NOTICE: Duration = Duration::from_secs(3);
 /// The longest a slow refresh of another machine holds back the next one.
 const MAX_REST: Duration = Duration::from_secs(10);
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorktreeStart {
+    pub name: String,
+    pub base: Option<String>,
+}
+
 /// A new terminal's slot: whether it splits, its task, the lost pane it replaces.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Launch {
@@ -27,7 +33,7 @@ pub struct Launch {
     pub replace: Option<String>,
     pub another: bool,
     /// New work starts in its own new git worktree (#600).
-    pub worktree: bool,
+    pub worktree: Option<WorktreeStart>,
     pub resume: Option<Resume>,
 }
 
@@ -398,7 +404,7 @@ impl Store {
     pub fn launch(
         &self,
         cwd_source: Option<String>,
-        worktree: Option<String>,
+        worktree: Option<WorktreeStart>,
         spaces: Option<Vec<Space>>,
         mut request: Request,
         mut place: Edit,
@@ -418,7 +424,7 @@ impl Store {
             {
                 *cwd = current;
             }
-            if let Some(name) = worktree
+            if let Some(WorktreeStart { name, base }) = worktree
                 && let Request::Launch { cwd, .. } = &mut request
             {
                 match rpc(
@@ -426,9 +432,20 @@ impl Store {
                     &Request::NewWorktree {
                         from: cwd.clone(),
                         name,
+                        base,
                     },
                 ) {
-                    Ok(Reply::Text(path)) => *cwd = path,
+                    Ok(Reply::Text(path)) => {
+                        // The host may have added a suffix to avoid a collision.
+                        if let Edit::CreateTab { tab } = &mut place
+                            && tab.title.is_empty()
+                            && task.is_none()
+                            && let Some(name) = path.rsplit(['/', '\\']).next()
+                        {
+                            tab.title = name.to_owned();
+                        }
+                        *cwd = path;
+                    }
                     Ok(other) => {
                         let why = format!("unexpected reply: {other:?}");
                         return (None, Err(io::Error::other(why)));
@@ -538,7 +555,7 @@ pub fn repeat_key(request: &Request) -> Option<String> {
 }
 
 /// A host built before `NewWorktree` can't read the request at all.
-fn worktree_refusal(error: io::Error) -> io::Error {
+pub(crate) fn worktree_refusal(error: io::Error) -> io::Error {
     if error
         .to_string()
         .starts_with("unsupported or invalid request")

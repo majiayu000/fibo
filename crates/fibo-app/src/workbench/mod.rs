@@ -268,6 +268,7 @@ mod remote_folder;
 mod review_branches;
 mod review_output;
 mod review_queue;
+mod worktree_form;
 mod worktree_switch;
 #[cfg(feature = "visual-test")]
 pub use layout::ChangesProbe;
@@ -570,6 +571,7 @@ impl Workbench {
                 icon_menu: None,
                 confirm_close: None,
                 interrupting: None,
+                worktree_form: None,
                 renaming_tab: None,
                 tab_scroll: gpui::ScrollHandle::new(),
                 revealed_tab: None,

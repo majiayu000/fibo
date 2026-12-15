@@ -246,6 +246,7 @@ pub(super) fn open(
     };
     let worktree = if let Some(name) = worktree_name {
         let request = Request::NewWorktree {
+            base: None,
             from: cwd,
             name: name.to_owned(),
         };

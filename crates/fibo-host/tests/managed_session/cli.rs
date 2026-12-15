@@ -568,7 +568,7 @@ fn running_an_agent_in_a_worktree_keeps_two_named_launches_isolated() {
         let path = std::path::PathBuf::from(response["worktree"].as_str().unwrap());
         assert_eq!(
             path,
-            repo.parent().unwrap().join("repo-worktrees").join(name)
+            repo.parent().unwrap().join("repo.worktrees").join(name)
         );
         assert_eq!(
             git(&path, &["branch", "--show-current"]),

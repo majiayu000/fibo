@@ -42,6 +42,7 @@ pub(super) struct LayoutState {
     pub(super) tab_scroll: gpui::ScrollHandle,
     /// The tab the strip last scrolled into view.
     pub(super) revealed_tab: Option<String>,
+    pub(super) worktree_form: Option<worktree_form::Form>,
     /// A tab being renamed in place after a double-click.
     pub(super) renaming_tab: Option<(String, Entity<Field>, [gpui::Subscription; 2])>,
     /// A sidebar conversation being renamed in place after a double-click.

@@ -612,7 +612,7 @@ pub(super) fn start(
                 if started.0.is_some() { break; }
             }
             let cwd = std::path::Path::new(started.0.as_deref().unwrap_or_default());
-            assert!(cwd.is_dir() && cwd.starts_with(farhome.canonicalize().unwrap().join("code-worktrees")),
+            assert!(cwd.is_dir() && cwd.starts_with(farhome.canonicalize().unwrap().join("code.worktrees")),
                 "remote worktree launch went to {started:?}");
             assert!(fibo_core::git_head::read_branch(cwd).is_some_and(|b| b.starts_with("fibo/")));
             assert_eq!(handle.update(cx, |v, _, _| v.visual_tab_ids()).unwrap(), home_tabs);

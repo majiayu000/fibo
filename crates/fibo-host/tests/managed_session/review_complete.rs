@@ -178,6 +178,7 @@ fn a_completed_session_worktree_is_listed_only_after_it_is_idle_merged_and_clean
     .unwrap();
     let Reply::Text(dir) = h
         .call(Request::NewWorktree {
+            base: None,
             from,
             name: "Review".into(),
         })
@@ -185,7 +186,7 @@ fn a_completed_session_worktree_is_listed_only_after_it_is_idle_merged_and_clean
     else {
         panic!("expected a checkout path")
     };
-    let path = root.join("project-worktrees/review");
+    let path = root.join("project.worktrees/review");
     assert_eq!(Path::new(&dir), path);
     review_in(&h, &dir);
     let scan = || {

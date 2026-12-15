@@ -411,12 +411,17 @@ pub enum Request {
     MakeDir {
         path: String,
     },
+    /// Resolve the sibling folder and list local starting branches on the owning host.
+    WorktreeOptions {
+        from: String,
+    },
     /// A session's own git worktree (`new_worktree`): a new `fibo/<name>` branch from the
-    /// current HEAD of the repository `from` is in, checked out beside that repository.
+    /// selected local branch or current HEAD of the repository `from` is in, checked out beside that repository.
     /// `Text`, its path; on failure nothing it made is left. Hosts before it refuse it.
     NewWorktree {
         from: String,
         name: String,
+        base: Option<String>,
     },
     /// `fibo run`: each time the Agent in `child` ends a turn (done, a question, an
     /// error), its last reply goes into `parent`'s Agent input, wrapped as

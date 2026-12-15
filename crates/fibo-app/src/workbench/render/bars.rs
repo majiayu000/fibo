@@ -513,6 +513,9 @@ impl Workbench {
         if let Some(view) = &self.settings {
             root = root.child(self.settings_overlay(view.clone(), cx));
         }
+        if let Some(form) = &self.layout.worktree_form {
+            root = root.child(self.worktree_dialog(form, cx));
+        }
         self.root_handlers(root, cx)
     }
 }
