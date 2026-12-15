@@ -69,9 +69,11 @@ def main():
                     time.sleep(0.05)
                 rpc(runtime, {'Edit': {'edit': {'AddSpace': {
                     'id': 'resize', 'name': 'Resize regression', 'cwd': str(root)}}}})
+                # The panes take the mouse as Codex and Claude do: a divider drag that
+                # crosses them must still reach the divider.
                 for n in range(3):
                     rpc(runtime, {'Launch': {'id': f'p{n}', 'space': 'resize',
-                        'argv': ['/bin/sh', '-c', 'printf "Resize fixture\\n"; while IFS= read -r line; do :; done'],
+                        'argv': ['/bin/sh', '-c', 'printf "\\033[?1002h\\033[?1006hResize fixture\\n"; while IFS= read -r line; do :; done'],
                         'cwd': str(root), 'cols': 80, 'rows': 24}})
                 tree = {'Split': {'axis': 'Right', 'ratio': 5000, 'first': {'Leaf': 'p0'},
                     'second': {'Split': {'axis': 'Down', 'ratio': 5000,

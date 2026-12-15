@@ -276,6 +276,11 @@ impl Pane {
             .filter(|_| hover.is_none())
             .and_then(|(y, x)| self.screen.path_at(y, x).cloned());
         self.hover_word(word, cx);
+        // A drag that started elsewhere (a divider, a tab, another pane) is not this
+        // program's: reporting it would also stop the move reaching the drag's owner.
+        if event.pressed_button.is_some() && event.pressed_button != self.select.pressed_button {
+            return;
+        }
         let button = event.pressed_button.map(|b| match b {
             gpui::MouseButton::Left => mouse::Button::Left,
             gpui::MouseButton::Middle => mouse::Button::Middle,
