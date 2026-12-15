@@ -27,6 +27,7 @@ fn a_done_report_cannot_authorize_closing_over_an_approval() {
     let (mut host, root) = super::super::tests::fixture();
     host.workspace = fibo_core::sample::every_state();
     let id = "pty-review";
+    host.bind_process(std::process::id(), id, "review");
     let now = fibo_core::content::now();
     host.program_said(
         id,

@@ -19,6 +19,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod agent_exit;
+mod agent_run;
 mod approval;
 mod archive;
 mod association;
@@ -88,7 +89,7 @@ struct Host {
     events: events::Tracker,
     exits: Option<fibo_platform::exit_watch::ExitWatch>,
     terminal_pids: HashMap<u32, (String, LiveTerminal)>,
-    agent_pids: HashMap<u32, String>,
+    agent_pids: HashMap<u32, agent_run::AgentProcess>,
     /// Agent processes no evidence has tied to a conversation yet: their terminal and CLI.
     unbound_pids: HashMap<u32, (String, Agent)>,
     /// Logs of conversations whose pane just ended. Another pane may be showing one
@@ -289,6 +290,7 @@ impl Host {
         processes: &[crate::recognition::Process],
         files: &HashMap<u32, Vec<String>>,
     ) -> io::Result<()> {
+        let mut rebound = false;
         let old_seen = (
             self.recognition.terminal_hints.clone(),
             self.recognition.terminal_notes.clone(),
@@ -322,8 +324,8 @@ impl Host {
                     continue;
                 }
                 let id = session.id.clone();
-                if self.agent_pids.get(&process.pid) != Some(&id) {
-                    self.agent_pids.insert(process.pid, id);
+                if self.bind_process(process.pid, &terminal, &id) {
+                    rebound = true;
                     if let Some(exits) = &self.exits {
                         if !exits.watch(process.pid)? {
                             self.agent_exited(process.pid)?;
@@ -391,7 +393,9 @@ impl Host {
                 }
             }
         }
-        if old_seen
+        if rebound {
+            self.bump_overlay_revision()?;
+        } else if old_seen
             != (
                 self.recognition.terminal_hints.clone(),
                 self.recognition.terminal_notes.clone(),
@@ -668,6 +672,11 @@ impl Host {
             let before = self.snapshot();
             self.hooks.changes(&before);
         }
+        // A binding that left must not silently become current again (A → B → A).
+        self.agent_pids.retain(|_, p| {
+            is.get(p.terminal.as_str())
+                .is_some_and(|s| s.id == p.session)
+        });
         // Reopening a pane supersedes its close, including any armed grace timer.
         self.closed.retain(|id, closing| {
             let unplaced = next.terminal_tab(id).is_none();

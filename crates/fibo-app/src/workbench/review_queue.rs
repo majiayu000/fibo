@@ -155,14 +155,15 @@ impl Workbench {
         let id = session.id.clone();
         let seen = self.workspace.seen_session(session);
         if self.overview.cleanup_review {
-            Edit::CompleteReview {
+            Edit::AcceptReview {
                 version: self
                     .workspace
                     .session_outcome_version(&id)
                     .unwrap_or_default(),
                 id,
                 seen,
-                terminal: live_terminal(&self.workspace, session).map(|t| t.id.clone()),
+                run: live_terminal(&self.workspace, session)
+                    .and_then(|t| self.workspace.agent_run(&t.id)),
             }
         } else {
             Edit::CleanupSession {

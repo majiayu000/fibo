@@ -18,7 +18,7 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
     let mut host = match &edit {
         Edit::CloseTab { .. }
         | Edit::ClosePane { .. }
-        | Edit::CompleteReview { .. }
+        | Edit::AcceptReview { .. }
         | Edit::RemoveSpace { .. } => launch_gate::ready(shared, None)?,
         _ => lock(shared)?,
     };
@@ -228,11 +228,8 @@ fn apply(
     // Closing a tab or a pane ends what ran in it; placement alone never does.
     let stopped = match &edit {
         Edit::CloseTab { id, .. } => host.workspace.tab_terminals(id),
-        Edit::ClosePane { terminal }
-        | Edit::CompleteReview {
-            terminal: Some(terminal),
-            ..
-        } => vec![terminal.clone()],
+        Edit::ClosePane { terminal } => vec![terminal.clone()],
+        Edit::AcceptReview { run: Some(run), .. } => vec![run.terminal.clone()],
         Edit::RemoveSpace { id } => host
             .workspace
             .tabs
@@ -243,7 +240,7 @@ fn apply(
         _ => Vec::new(),
     };
     let snapshot = match &edit {
-        Edit::CompleteReview { terminal, .. } => Some(host.review_snapshot(terminal.as_deref())?),
+        Edit::AcceptReview { run, .. } => Some(host.review_snapshot(run.as_ref())?),
         _ => None,
     };
     let mut next = host.workspace.clone();

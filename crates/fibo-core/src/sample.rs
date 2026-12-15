@@ -177,6 +177,12 @@ pub fn every_state() -> Workspace {
         **second = Layout::Leaf("pty-split-two".into());
     }
     w.terminals.retain(|t| t.id != "pty-split-shell");
+    w.agent_runs = w
+        .agent_sessions
+        .iter()
+        .filter(|s| s.current)
+        .map(|s| (s.id.clone(), format!("fixture-{}", s.id)))
+        .collect();
     w.adopt_tab_names();
     w
 }

@@ -73,14 +73,17 @@ impl Workspace {
         id: &str,
         seen: &SeenSession,
         version: &str,
-        terminal: Option<&str>,
+        run: Option<&AgentRun>,
     ) -> Result<(), String> {
         let session = facts.check_seen(id, seen)?;
         if facts.session_outcome_version(id).as_deref() != Some(version) {
             return Err(t!("这次看到的结局已变，请刷新后再操作").into());
         }
+        let terminal = run.map(|r| r.terminal.as_str());
         if crate::status::live_terminal(facts, session).map(|t| t.id.as_str()) != terminal
-            || terminal.is_some_and(|t| facts.current_agent(t).is_none_or(|s| s.id != id))
+            || run.is_some_and(|r| {
+                r.session != id || facts.agent_run(&r.terminal).as_ref() != Some(r)
+            })
         {
             return Err(t!("这个会话的终端已变，请刷新后再验收").into());
         }
@@ -487,17 +490,18 @@ impl Workspace {
                 }
                 self.change_outcome(&id, outcome, at, not_ui!("用户操作"))?;
             }
-            Edit::CompleteReview {
+            Edit::CompleteReview {} => return Err(t!("请更新 Fibo 后重新验收，已保留画面").into()),
+            Edit::AcceptReview {
                 id,
                 seen,
                 version,
-                terminal,
+                run,
             } => self.complete_review(
                 snapshot.ok_or(t!("这个会话现在不能验收，请刷新后再操作"))?,
                 &id,
                 &seen,
                 &version,
-                terminal.as_deref(),
+                run.as_ref(),
             )?,
             Edit::AssignTask { id, task } => {
                 if task

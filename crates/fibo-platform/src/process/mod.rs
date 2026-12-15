@@ -13,6 +13,9 @@ pub mod catalog;
 pub mod git;
 pub mod plugin;
 
+/// Returns false if the original process is gone or its identity has changed.
+pub use imp::terminate_if_started;
+
 /// What a command started: everything in it ends with `kill`. Dropping this ends nothing.
 pub struct Group(imp::Group);
 

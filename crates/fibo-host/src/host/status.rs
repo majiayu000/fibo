@@ -127,8 +127,11 @@ pub(super) fn refresh_agents(
 ) -> io::Result<()> {
     let (workspace, watched) = {
         let host = lock(shared)?;
-        let watched: std::collections::HashSet<String> =
-            host.agent_pids.values().cloned().collect();
+        let watched: std::collections::HashSet<String> = host
+            .agent_pids
+            .values()
+            .map(|p| p.session.clone())
+            .collect();
         (host.workspace.clone(), watched)
     };
     let mut processes = crate::recognition::processes(&workspace)?;
@@ -402,7 +405,7 @@ impl Host {
     /// just took over checks each bound pane's screen before it has asked a bare `claude`
     /// which conversation it runs, and an idle one draws nothing to be checked again.
     pub(super) fn cli_pid(&self, s: &AgentSession) -> Option<u32> {
-        let named = self.agent_pids.iter().find(|(_, id)| **id == s.id);
+        let named = self.agent_pids.iter().find(|(_, p)| p.session == s.id);
         named.map(|(pid, _)| *pid).or_else(|| {
             let terminal = s.terminal.as_ref()?;
             let shell = self

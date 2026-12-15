@@ -88,6 +88,7 @@ impl Workbench {
             // conversation, so the host's answer opens the close-only confirmation.
             "UnboundAgentMenu" => {
                 self.layout.menu = Some(PaneMenu {
+                    run: None,
                     terminal: "pstart".into(),
                     position: gpui::point(px(T::WINDOW_WIDTH / 2.), px(T::TOP * 3.)),
                     page: MenuPage::Main,
@@ -381,6 +382,7 @@ impl Workbench {
             "PaneMenu" => {
                 self.nav.focused = Some("p0".into());
                 self.layout.menu = Some(PaneMenu {
+                    run: None,
                     terminal: "p0".into(),
                     position: gpui::point(px(T::WINDOW_WIDTH / 2.), px(T::TOP * 3.)),
                     page: MenuPage::Main,

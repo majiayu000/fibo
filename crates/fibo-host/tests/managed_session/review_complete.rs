@@ -128,11 +128,11 @@ fn completion(w: &Workspace, terminal: &str) -> Request {
     let session = w.current_agent(terminal).unwrap();
     Request::Edit {
         request: Some(RequestId::fresh()),
-        edit: Edit::CompleteReview {
+        edit: Edit::AcceptReview {
             id: session.id.clone(),
             seen: w.seen_session(session),
             version: w.session_outcome_version(&session.id).unwrap(),
-            terminal: Some(terminal.into()),
+            run: Some(w.agent_run(terminal).expect("verified review target")),
         },
     }
 }
@@ -327,6 +327,36 @@ fn root_done_does_not_discard_a_childs_request_for_input() {
         .agent_sessions
         .iter()
         .any(|e| e.id == s.id && e.name == "Renamed"));
+}
+
+#[test]
+fn review_from_a_different_execution_or_an_old_window_keeps_the_original_pane() {
+    let h = fixture();
+    let w = h.workspace();
+    let mut old = completion(&w, "first");
+    let Request::Edit {
+        edit:
+            Edit::AcceptReview {
+                id,
+                seen,
+                version,
+                run: Some(run),
+            },
+        ..
+    } = &mut old
+    else {
+        unreachable!()
+    };
+    let prior = serde_json::json!({"CompleteReview":{"id":id, "seen":seen, "version":version,"terminal":"first"}});
+    run.token = "previous-execution".into();
+    let unprotected = Request::Edit {
+        request: Some(RequestId::fresh()),
+        edit: serde_json::from_value(prior).unwrap(),
+    };
+    assert!(h.call(old).is_err());
+    assert!(h.call(unprotected).is_err());
+    assert!(h.workspace().terminal_tab("first").is_some());
+    h.call(completion(&w, "first")).unwrap();
 }
 
 #[test]

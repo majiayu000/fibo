@@ -16,7 +16,8 @@ pub(super) fn panes(host: &Host) -> Vec<Pane> {
     }
     // A session only the screen tied to its pane can move to another thread in the
     // same TUI; one its command line, hook or open file names cannot.
-    for (pid, id) in &host.agent_pids {
+    for (pid, process) in &host.agent_pids {
+        let id = &process.session;
         if let Some(s) = host.workspace.agent_sessions.iter().find(|s| {
             &s.id == id
                 && s.current
@@ -260,6 +261,7 @@ pub(super) fn commit(
     let mut next = host.workspace.clone();
     let mut bound = vec![];
     let mut moved = false;
+    let mut rebound = false;
     for (terminal, t) in bindings {
         if let Some(old) = next
             .agent_sessions
@@ -268,6 +270,7 @@ pub(super) fn commit(
             .filter(|s| s.terminal.as_ref() != Some(&terminal))
         {
             old.current = false;
+            moved = true;
         }
         if next
             .observe_agent(crate::recognition::bound(
@@ -302,15 +305,19 @@ pub(super) fn commit(
         // session, and it is an unbound Agent again.
         let before = host.agent_pids.len();
         host.agent_pids
-            .retain(|pid, session| session != &id || pids.contains(pid));
+            .retain(|pid, p| p.session != id || pids.contains(pid));
         moved |= host.agent_pids.len() != before;
         for pid in pids {
             host.unbound_pids.remove(&pid);
-            host.agent_pids.insert(pid, id.clone());
+            rebound |= host.bind_process(pid, &terminal, &id);
         }
         host.unhint(&terminal);
     }
-    host.publish_status()?;
+    if rebound || moved {
+        host.bump_overlay_revision()?;
+    } else {
+        host.publish_status()?;
+    }
     drop(host);
     if moved {
         refresh_agents(shared, cached)?;

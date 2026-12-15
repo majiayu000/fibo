@@ -246,9 +246,11 @@ pub enum Request {
     TerminalCwd {
         id: String,
     },
+    /// Old clients have no evidence of which execution the user selected.
     StopAgent {
         id: String,
     },
+    StopRun(crate::model::AgentRun),
     Stop {
         id: String,
     },

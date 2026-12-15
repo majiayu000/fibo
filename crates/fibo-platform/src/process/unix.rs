@@ -31,6 +31,15 @@ pub fn kill(pid: i32) {
     unsafe { libc::kill(pid, libc::SIGKILL) };
 }
 
+/// Check immediately before signaling. Unix kill still addresses a numeric pid.
+pub fn terminate_if_started(pid: u32, expected: u64) -> io::Result<bool> {
+    if pid == 0 || pid > i32::MAX as u32 || crate::inspect::started_micros(pid) != Some(expected) {
+        return Ok(false);
+    }
+    terminate(pid as i32)?;
+    Ok(true)
+}
+
 pub fn terminate(pid: i32) -> io::Result<()> {
     // SAFETY: a signal to one process; the caller has checked the id is one.
     if unsafe { libc::kill(pid, libc::SIGTERM) } < 0 {

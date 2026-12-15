@@ -720,34 +720,10 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             let path = fibo_platform::inspect::cwd(pid).ok_or_else(io::Error::last_os_error)?;
             Ok(Reply::Cwd(path))
         }
-        Request::StopAgent { id } => {
-            let (pid, runtime, workspace) = {
-                let host = lock(shared)?;
-                let session = host
-                    .workspace
-                    .current_agent(&id)
-                    .ok_or_else(|| io::Error::other(t!("没有已识别的活动 Agent")))?;
-                let pid = host
-                    .agent_pids
-                    .iter()
-                    .find(|(_, sid)| *sid == &session.id)
-                    .map(|(pid, _)| *pid)
-                    .ok_or_else(|| io::Error::other(t!("Agent 进程身份未确认，未发送停止信号")))?;
-                (pid, session.runtime, host.workspace.clone())
-            };
-            let processes = crate::recognition::processes(&workspace)?;
-            if !processes
-                .iter()
-                .any(|p| p.pid == pid && p.runtime == Some(runtime))
-                || crate::recognition::terminal_for_process(pid, &processes, &workspace).as_deref()
-                    != Some(id.as_str())
-            {
-                return Err(io::Error::other(t!("Agent 进程身份已变化，未发送停止信号")));
-            }
-            // A freshly verified Agent PID only; never kill the PTY shell or group.
-            fibo_platform::process::terminate(pid as i32)?;
-            Ok(Reply::Ok)
-        }
+        Request::StopAgent { .. } => Err(io::Error::other(t!(
+            "请更新 Fibo 后再停止 Agent，未发送停止信号"
+        ))),
+        Request::StopRun(run) => agent_run::stop_run(shared, &run),
         Request::RecoverTerminal { id, place } => recover_terminal::run(shared, &id, place),
         Request::Stop { id } => {
             let terminal = launch_gate::ready(shared, Some(&id))?

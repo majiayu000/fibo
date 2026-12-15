@@ -72,6 +72,7 @@ pub struct Workbench {
 #[derive(Clone)]
 struct PaneMenu {
     terminal: String,
+    run: Option<AgentRun>,
     position: gpui::Point<gpui::Pixels>,
     page: MenuPage,
     /// The path right-clicked on, which puts its own entries at the top.
@@ -145,7 +146,7 @@ pub(super) enum Closing {
     /// Restarting an older host: every terminal ends with it.
     Host,
     /// Stopping the Agent in this terminal; the terminal and its shell stay.
-    Agent(String),
+    Agent(AgentRun),
     /// A pane 标记完成 could not tie to a conversation: closing is all that is left of it.
     Unmatched(String),
 }

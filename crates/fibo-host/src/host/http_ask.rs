@@ -100,7 +100,7 @@ impl Host {
         let pid = self
             .agent_pids
             .iter()
-            .find(|(_, id)| **id == s.id)
+            .find(|(_, p)| p.session == s.id)
             .map(|(p, _)| *p);
         Some((api, pid, s))
     }

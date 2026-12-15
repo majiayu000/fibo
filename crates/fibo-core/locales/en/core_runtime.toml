@@ -145,6 +145,8 @@
 "这个会话的结局刚被改过，看一眼再定" = "This session's outcome just changed; take a look before deciding"
 "这次看到的结局已变，请刷新后再操作" = "This outcome changed since you saw it. Refresh before trying again."
 "这个会话的终端已变，请刷新后再验收" = "The session’s terminal changed. Refresh before reviewing."
+"请更新 Fibo 后重新验收，已保留画面" = "The pane was kept open. Update Fibo before reviewing again."
+"还没确认这个 Agent 的进程，已保留画面，请刷新后再试" = "The Agent process hasn't been verified. The pane was kept open. Refresh and try again."
 "终端里还有提问或未结束的工作，已保留画面" = "A question or task is still active. The pane has been kept open."
 "这个会话现在不能验收，请刷新后再操作" = "The session cannot be reviewed right now. Refresh and try again."
 "这个会话现在不能清理，请刷新后再操作" = "The session cannot be cleaned up right now. Refresh and try again."

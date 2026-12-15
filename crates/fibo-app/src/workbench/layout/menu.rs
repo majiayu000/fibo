@@ -58,7 +58,17 @@ impl Workbench {
                 }
             }
             super::super::pane_menu::INTERRUPT_TURN => self.interrupt_turn(id, cx),
-            tk!("停止 Agent") => self.request_close(Closing::Agent(id.into()), cx),
+            tk!("停止 Agent") => {
+                if let Some(run) = menu
+                    .and_then(|menu| menu.run)
+                    .filter(|run| run.terminal == id)
+                {
+                    self.request_close(Closing::Agent(run), cx);
+                } else {
+                    self.error = Some(t!("Agent 进程身份未确认，未发送停止信号").into());
+                    cx.notify();
+                }
+            }
             tk!("取消关联") => {
                 if let Some(session) = self.current_agent(id) {
                     self.edit(
@@ -295,7 +305,17 @@ impl Workbench {
                         tk!("为这个待办开一个会话") => {
                             task.is_none().then_some(t!("这个标签没有设默认待办"))
                         }
-                        tk!("挂到待办…") | tk!("停止 Agent") => session
+                        tk!("停止 Agent") => match menu.run.as_ref() {
+                            None => Some(t!("Agent 进程身份未确认，未发送停止信号")),
+                            Some(run)
+                                if self.workspace.agent_run(&menu.terminal).as_ref()
+                                    != Some(run) =>
+                            {
+                                Some(t!("Agent 进程身份已变化，未发送停止信号"))
+                            }
+                            _ => None,
+                        },
+                        tk!("挂到待办…") => session
                             .is_none()
                             .then_some(t!("这个终端里没有识别到 Agent")),
                         super::super::pane_menu::INTERRUPT_TURN => self.interrupt_blocked(session),

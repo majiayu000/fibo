@@ -37,7 +37,10 @@ pub fn can_complete_review(w: &Workspace, s: &AgentSession, now: u64) -> bool {
 
 fn close_refusal(w: &Workspace, s: &AgentSession) -> Option<String> {
     live_terminal(w, s)?;
-    if w.content.get(&s.id).is_some_and(|c| c.live_pending) {
+    if !w.agent_runs.contains_key(&s.id) {
+        return Some(t!("还没确认这个 Agent 的进程，已保留画面，请刷新后再试").into());
+    }
+    if w.content.get(&s.id).is_none_or(|c| c.live_pending) {
         return Some(t!("终端里还有提问或未结束的工作，已保留画面").into());
     }
     left_behind(w, s).map(|left| t!("{left}，这里标记会关掉它：打开看看或跳过", left))

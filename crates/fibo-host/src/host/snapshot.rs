@@ -10,11 +10,18 @@ impl Host {
     /// Close uses the snapshot's evidence plus any bytes the reader has already
     /// received but not published (e.g. while waiting for the screen to settle).
     /// Inspect only the target. No PTY writes or external calls under either lock.
-    pub(super) fn review_snapshot(&self, terminal: Option<&str>) -> io::Result<Workspace> {
+    pub(super) fn review_snapshot(&self, run: Option<&AgentRun>) -> io::Result<Workspace> {
         let mut facts = self.snapshot();
-        let Some(id) = terminal else {
+        let Some(run) = run else {
             return Ok(facts);
         };
+        let id = run.terminal.as_str();
+        if self.run_process(run).is_none_or(|(pid, started)| {
+            fibo_platform::inspect::started_micros(pid) != Some(started)
+        }) {
+            facts.agent_runs.remove(&run.session);
+            return Ok(facts);
+        }
         let Some(s) = facts.current_agent(id) else {
             return Ok(facts);
         };
@@ -201,6 +208,7 @@ impl Host {
             pending_tasks,
             lost_agents,
             agent_launch,
+            agent_runs: _,
             agent_starts,
             background_jobs,
             quiet_spaces,
@@ -231,6 +239,7 @@ impl Host {
             pending_tasks: pending_tasks.clone(),
             lost_agents: lost_agents.clone(),
             agent_launch: agent_launch.clone(),
+            agent_runs: self.agent_runs(),
             agent_starts: agent_starts.clone(),
             background_jobs: background_jobs.clone(),
             quiet_spaces: quiet_spaces.clone(),
