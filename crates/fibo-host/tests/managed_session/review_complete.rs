@@ -41,13 +41,18 @@ fn pane(h: &Host, id: &str, dir: &str) {
     let script = format!(
         r#"echo $$ > {}; while read -r line; do case "$line" in
         replace) exec /bin/sleep 60 ;;
+        park) set -m; /bin/sh -c {} ;;
         block) printf '\033]7501;state=blocked:kind=question:app=review\007' ;;
         done) printf '\033]7501;state=done:app=review\007' ;;
         clear) printf '\033]7501;state=clear:id=child\007' ;;
         child) printf '\033]7501;state=blocked:kind=question:id=child\007\033]7501;state=done:app=root\007' ;;
         *) break ;;
         esac; done"#,
-        shell_quote(&pid_file.to_string_lossy())
+        shell_quote(&pid_file.to_string_lossy()),
+        shell_quote(&format!(
+            "echo $$ > {}; exec /bin/sleep 10",
+            shell_quote(&h.root.join("foreground.pid").to_string_lossy())
+        ))
     );
     let mut launch = h.launch(
         id,
@@ -415,6 +420,35 @@ fn a_later_completion_of_the_same_turn_cannot_authorize_the_original_timer() {
     });
     assert!(send_close(&h, latest).is_err());
     assert!(h.workspace().terminal_tab("first").is_some());
+}
+
+#[test]
+fn a_different_foreground_job_must_survive_the_agents_old_review() {
+    let h = fixture();
+    let before = h.workspace();
+    let close = completion(&before, "first");
+    let original = before.current_agent("first").unwrap();
+    report(&h, "park");
+    let pid: u32 = wait_file(&h.root.join("foreground.pid"))
+        .trim()
+        .parse()
+        .unwrap();
+    wait_for(&h, "an independent foreground group", |_| {
+        fibo_platform::process::group_members(pid as i32).contains(&pid)
+    });
+    let result = h.call(close.clone());
+    let after = h.workspace();
+    assert!(
+        result.is_err(),
+        "review committed over another foreground job"
+    );
+    assert_eq!(
+        after.current_agent("first").unwrap().outcome,
+        original.outcome
+    );
+    assert!(after.terminal_tab("first").is_some());
+    assert!(fibo_platform::process::exists(pid as i32));
+    assert!(h.call(close).is_err());
 }
 
 #[test]

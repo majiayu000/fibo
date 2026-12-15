@@ -30,19 +30,19 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
         Edit::AcceptReview { run: Some(run), .. } | Edit::CloseCompleted { run, .. } => Some(run),
         _ => None,
     };
-    let verified = if let Some(run) = run {
+    let owner = if let Some(run) = run {
         let observed = agent_run::observe_run(host, run);
         host = launch_gate::ready(shared, None)?;
         // The first sender or a retry might have settled during the process scan.
         if let Some(answer) = replay(&mut host, request.as_ref())? {
             return Ok(answer);
         }
-        observed?.is_some()
+        observed?
     } else {
-        true
+        None
     };
-    let result = if verified {
-        apply(&mut host, edit, request.as_ref())?
+    let result = if run.is_none() || owner.is_some() {
+        apply(&mut host, edit, request.as_ref(), owner)?
     } else {
         Err(t!("原来的 Agent 已变化，已保留画面，请刷新后再操作").into())
     };
@@ -220,6 +220,7 @@ fn apply(
     host: &mut Host,
     mut edit: Edit,
     request: Option<&RequestId>,
+    owner: Option<(u32, u64)>,
 ) -> io::Result<Result<Reply, String>> {
     if let Edit::SaveSessionTask { session, task } = &mut edit {
         let Some(s) = host
@@ -301,6 +302,19 @@ fn apply(
     }
     super::last_dir::remember(host, &stopped, &mut next);
     let pending = closing::capture(host, &stopped)?;
+    // A suspended CLI can still be a live descendant while an unrelated
+    // foreground job now owns the PTY. Check the plan we would actually send.
+    if cfg!(unix)
+        && owner.is_some_and(|identity| {
+            !pending
+                .as_ref()
+                .is_some_and(|close| closing::owns_foreground(close, identity))
+        })
+    {
+        return Ok(Err(
+            t!("终端的前台任务已变化，已保留画面，请刷新后再操作").into()
+        ));
+    }
     // Legacy callers have no receipt to replay, but their stop still has to survive a host restart.
     let local_request = (request.is_none() && pending.is_some()).then(RequestId::fresh);
     let request = request.or(local_request.as_ref());
