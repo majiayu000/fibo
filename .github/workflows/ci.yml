@@ -184,6 +184,11 @@ jobs:
       - name: Native Agent picker regression
         run: python3 scripts/agent-picker-scenes.py target/debug target/agent-picker-scenes
 
+      - name: Local and remote workbench regression
+        env:
+          MOORING_LANG: zh
+        run: bash scripts/hosts-evidence.sh
+
       - name: Keep native regression evidence
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -193,6 +198,8 @@ jobs:
             target/resize-scenes
             target/tab-scenes
             target/agent-picker-scenes
+            /private/tmp/mooring-hs/app.log
+            /private/tmp/mooring-hs/shots
           if-no-files-found: ignore
 
       - name: Upload managed_session retries
