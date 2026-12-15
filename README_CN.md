@@ -42,7 +42,7 @@
 
 ---
 
-> 最新版 [v0.1.7](https://github.com/majiayu000/fibo/releases/latest) 支持 macOS 14 及以上的 Apple 芯片和 Intel Mac，已签名并通过 Apple 公证。Windows x64 和 Ubuntu 24.04（x64、arm64）为预览版。本次在 CI 上验证，Windows 旧版也做过实机测试。Windows 安装程序尚未签名。Fibo 原名 Mooring，更早叫 Keepline，之前放在 [majiayu000/keepline](https://github.com/majiayu000/keepline) 的 `next/` 目录里；那个仓库保留上一代（Bun 命令行、网页仪表盘、Tauri 菜单栏）。
+> 最新版 [v0.1.8](https://github.com/majiayu000/fibo/releases/latest) 支持 macOS 14 及以上的 Apple 芯片和 Intel Mac，已签名并通过 Apple 公证。Windows x64 和 Ubuntu 24.04（x64、arm64）为预览版。本次在 CI 上验证，Windows 旧版也做过实机测试。Windows 安装程序尚未签名。Fibo 原名 Mooring，更早叫 Keepline，之前放在 [majiayu000/keepline](https://github.com/majiayu000/keepline) 的 `next/` 目录里；那个仓库保留上一代（Bun 命令行、网页仪表盘、Tauri 菜单栏）。
 
 ## 安装
 
