@@ -199,21 +199,48 @@ pub(super) fn release_subagents(
     shared: &Shared,
     index: &crate::log_index::Index,
 ) -> io::Result<()> {
-    let mut host = lock(shared)?;
-    let mut wrong = vec![];
-    for s in host.workspace.agent_sessions.iter() {
-        if s.current && s.binding == Some(Binding::Screen) && index.is_subagent(&s.transcript)? {
-            wrong.push(s.id.clone());
+    let candidates: Vec<(String, String)> = {
+        let host = lock(shared)?;
+        host.workspace
+            .agent_sessions
+            .iter()
+            .filter(|s| s.current && s.binding == Some(Binding::Screen))
+            .map(|s| (s.id.clone(), s.transcript.clone()))
+            .collect()
+    };
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let mut wrong = Vec::new();
+    for (id, transcript) in candidates {
+        if index.is_subagent(&transcript)? {
+            wrong.push((id, transcript));
         }
     }
     if wrong.is_empty() {
+        return Ok(());
+    }
+    let mut host = lock(shared)?;
+    let matching: Vec<String> = wrong
+        .into_iter()
+        .filter(|(id, transcript)| {
+            host.workspace.agent_sessions.iter().any(|s| {
+                s.id == *id
+                    && s.current
+                    && s.binding == Some(Binding::Screen)
+                    && s.transcript == *transcript
+            })
+        })
+        .map(|(id, _)| id)
+        .collect();
+    if matching.is_empty() {
         return Ok(());
     }
     let mut next = host.workspace.clone();
     for s in next
         .agent_sessions
         .iter_mut()
-        .filter(|s| wrong.contains(&s.id))
+        .filter(|s| matching.contains(&s.id))
     {
         s.current = false;
         host.released_logs.insert(s.transcript.clone());

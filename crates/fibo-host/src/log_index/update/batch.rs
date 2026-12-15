@@ -68,8 +68,17 @@ impl PreparedUpdate {
 }
 
 pub(super) enum PreparedItem {
-    Subagents(PreparedSubagents),
-    Update(Box<PreparedUpdate>),
+    Subagents {
+        meta: PathBuf,
+        since: u64,
+        sub: PreparedSubagents,
+    },
+    Update {
+        path: PathBuf,
+        runtime: Agent,
+        since: u64,
+        upd: Box<PreparedUpdate>,
+    },
 }
 
 impl Index {
@@ -129,6 +138,7 @@ impl Index {
                 return Ok(None);
             }
             e.dirty.get_or_insert_with(Instant::now);
+            held.writes.record(&sub.key);
         } else {
             let mut parser = crate::content::load(&self.db, &sub.key)?;
             let before = parser.card.subagents.clone();
@@ -138,6 +148,7 @@ impl Index {
             }
             crate::content::save(&self.db, &sub.key, &parser)?;
             self.counts.writes += 1;
+            held.writes.record(&sub.key);
         }
         Ok(Some(Transcript {
             runtime: sub.runtime,
@@ -176,6 +187,7 @@ impl Index {
                 if touched && in_db && ahead.is_none() {
                     write_cursor(&self.db, &key, runtime, &cursor)?;
                     self.counts.writes += 1;
+                    held.writes.record(&key);
                 }
                 let found = cursor.identity.as_ref().map(|(id, cwd)| Transcript {
                     runtime,
@@ -267,6 +279,7 @@ impl Index {
                     None
                 };
                 tx.commit().map_err(err)?;
+                held.writes.record(&key);
                 if replaced {
                     held.removed.push(key.clone());
                 }
@@ -304,10 +317,11 @@ impl Index {
         }
     }
 
-    /// Deduplicates incoming watcher paths while preserving order for Phase 1 preparation.
-    pub(super) fn prepare_batch(
+    /// Deduplicates incoming watcher paths while preserving order for Phase 1 preparation,
+    /// taking only brief read-lock snapshots per path so readers and concurrent writers on
+    /// other paths never wait on disk I/O or lookbacks.
+    pub(super) fn prepare_batch_unlocked(
         &mut self,
-        held: &mut Held,
         paths: impl IntoIterator<Item = PathBuf>,
     ) -> io::Result<Vec<PreparedItem>> {
         let mut seen = HashSet::new();
@@ -316,13 +330,28 @@ impl Index {
             if !seen.insert(path.clone()) {
                 continue;
             }
+            let since = self.read_held()?.writes.seq;
             if let Some(sub) = self.prepare_subagents(&path)? {
-                items.push(PreparedItem::Subagents(sub));
+                items.push(PreparedItem::Subagents {
+                    meta: path,
+                    since,
+                    sub,
+                });
                 continue;
             }
             if let Some(runtime) = self.runtime(&path) {
-                let prepared = self.prepare_update(held, runtime, &path, true, true)?;
-                items.push(PreparedItem::Update(Box::new(prepared)));
+                if !crate::agents::adapter(runtime).is_transcript(&path) {
+                    continue;
+                }
+                let key = path.to_string_lossy();
+                let (since, entry) = self.read_held()?.snapshot(key.as_ref());
+                let upd = self.prepare_update_from(entry, runtime, &path, true, true)?;
+                items.push(PreparedItem::Update {
+                    path,
+                    runtime,
+                    since,
+                    upd: Box::new(upd),
+                });
             }
         }
         Ok(items)
