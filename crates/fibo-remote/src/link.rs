@@ -80,8 +80,14 @@ impl Link {
 
     /// `https://host` → `wss://host`; a bare host is taken as https.
     pub fn websocket_base(relay: &str) -> Result<String, String> {
+        let bad = |value: &dyn std::fmt::Display| {
+            bi_fmt!(
+                "看不懂的中继地址 {value}",
+                "Unrecognized relay address {value}"
+            )
+        };
         if relay.chars().any(|c| c.is_control() || c.is_whitespace()) {
-            return Err(format!("看不懂的中继地址 {}", relay.escape_debug()));
+            return Err(bad(&relay.escape_debug()));
         }
         let (scheme, rest) = if let Some(rest) = relay.strip_prefix("https://") {
             ("wss://", rest)
@@ -94,11 +100,11 @@ impl Link {
         } else if !relay.contains("://") && !relay.is_empty() {
             ("wss://", relay)
         } else {
-            return Err(format!("看不懂的中继地址 {relay}"));
+            return Err(bad(&relay));
         };
         let rest = rest.trim_end_matches('/');
         if rest.is_empty() || rest.contains('?') || rest.contains('#') {
-            return Err(format!("看不懂的中继地址 {relay}"));
+            return Err(bad(&relay));
         }
         let authority = rest.split('/').next().unwrap_or("");
         let host_port = authority
@@ -106,14 +112,14 @@ impl Link {
             .map_or(authority, |(_, host)| host);
         let (host, port) = if let Some(after_open) = host_port.strip_prefix('[') {
             let Some((v6, after_close)) = after_open.split_once(']') else {
-                return Err(format!("看不懂的中继地址 {relay}"));
+                return Err(bad(&relay));
             };
             let port = if after_close.is_empty() {
                 None
             } else if let Some(port) = after_close.strip_prefix(':') {
                 Some(port)
             } else {
-                return Err(format!("看不懂的中继地址 {relay}"));
+                return Err(bad(&relay));
             };
             (v6, port)
         } else {
@@ -123,11 +129,11 @@ impl Link {
             }
         };
         if host.is_empty() {
-            return Err(format!("看不懂的中继地址 {relay}"));
+            return Err(bad(&relay));
         }
         if let Some(port) = port {
             if port.is_empty() || port.parse::<u16>().is_err() {
-                return Err(format!("看不懂的中继地址 {relay}"));
+                return Err(bad(&relay));
             }
         }
         Ok(format!("{scheme}{rest}"))

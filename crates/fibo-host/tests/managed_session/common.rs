@@ -19,22 +19,44 @@ pub(crate) enum FixtureLease {
 pub(crate) struct Host {
     pub(crate) child: tied::Tied,
     pub(crate) root: PathBuf,
+    pub(crate) submit_window_ms: Option<u64>,
     pub(crate) _lease: FixtureLease,
 }
 impl Host {
     pub(crate) fn start() -> Self {
-        Self::with_lease(FixtureLease::Shared {
-            _guard: FIXTURES.read().unwrap_or_else(|e| e.into_inner()),
-        })
+        Self::with_lease_and_window(
+            FixtureLease::Shared {
+                _guard: FIXTURES.read().unwrap_or_else(|e| e.into_inner()),
+            },
+            None,
+        )
+    }
+    pub(crate) fn start_with_submit_window_ms(ms: u64) -> Self {
+        Self::with_lease_and_window(
+            FixtureLease::Shared {
+                _guard: FIXTURES.read().unwrap_or_else(|e| e.into_inner()),
+            },
+            Some(ms),
+        )
     }
     pub(crate) fn measured() -> Self {
-        Self::with_lease(FixtureLease::Measured {
-            _guard: FIXTURES.write().unwrap_or_else(|e| e.into_inner()),
-        })
+        Self::with_lease_and_window(
+            FixtureLease::Measured {
+                _guard: FIXTURES.write().unwrap_or_else(|e| e.into_inner()),
+            },
+            None,
+        )
     }
     pub(crate) fn with_lease(lease: FixtureLease) -> Self {
+        Self::with_lease_and_window(lease, None)
+    }
+    fn with_lease_and_window(lease: FixtureLease, submit_window_ms: Option<u64>) -> Self {
         let root = std::env::temp_dir().join(format!("kl-{}", uuid::Uuid::new_v4().simple()));
-        let child = fixture_command(&root)
+        let mut command = fixture_command(&root);
+        if let Some(ms) = submit_window_ms {
+            command.env("FIBO_TEST_SUBMIT_WINDOW_MS", ms.to_string());
+        }
+        let child = command
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
             .spawn_tied()
@@ -42,6 +64,7 @@ impl Host {
         let h = Self {
             child,
             root,
+            submit_window_ms,
             _lease: lease,
         };
         let until = Instant::now() + Duration::from_secs(30);
@@ -50,6 +73,17 @@ impl Host {
             std::thread::sleep(Duration::from_millis(20));
         }
         h
+    }
+    /// Waits until `fibo_core::content::now()` is strictly past this host's active submit
+    /// window from the current second, so a later Enter or prompt cannot pair with earlier ones.
+    pub(crate) fn wait_past_submit_window(&self) {
+        let window_secs = self
+            .submit_window_ms
+            .map_or(fibo_host::recognition::SUBMIT_WINDOW, |ms| ms / 1000);
+        let since = fibo_core::content::now();
+        while fibo_core::content::now() <= since + window_secs {
+            std::thread::sleep(Duration::from_millis(25));
+        }
     }
     pub(crate) fn socket(&self) -> PathBuf {
         self.root.join("workbench.sock")

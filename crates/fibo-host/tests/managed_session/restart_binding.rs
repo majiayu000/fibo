@@ -58,8 +58,12 @@ fn list_as(h: &Host, id: &str, pid_file: &std::path::Path) {
 }
 /// A newer host takes the terminals over; only the store and the processes carry across.
 pub(crate) fn take_over(h: &mut Host) -> tied::Tied {
-    let next = fixture_command(&h.root)
-        .env("MOORING_FIXTURE_TAKEOVER", "1")
+    let mut command = fixture_command(&h.root);
+    command.env("MOORING_FIXTURE_TAKEOVER", "1");
+    if let Some(ms) = h.submit_window_ms {
+        command.env("FIBO_TEST_SUBMIT_WINDOW_MS", ms.to_string());
+    }
+    let next = command
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .spawn_tied()

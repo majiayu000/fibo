@@ -25,9 +25,9 @@ impl Role {
     /// As people read it.
     pub fn label(self) -> &'static str {
         match self {
-            Self::View => "只看",
-            Self::Answer => "能答审批",
-            Self::Full => "完全控制",
+            Self::View => bi!("只看", "View only"),
+            Self::Answer => bi!("能答审批", "Can approve"),
+            Self::Full => bi!("完全控制", "Full control"),
         }
     }
     pub fn allows(self, op: &str) -> bool {

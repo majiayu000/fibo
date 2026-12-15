@@ -13,8 +13,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// Where the window's words are written.
-const DIRS: &[&str] = &["crates/fibo-app/src", "crates/fibo-core/src"];
+/// Where user-facing words are written.
+const DIRS: &[&str] = &[
+    "crates/fibo-app/src",
+    "crates/fibo-core/src",
+    "crates/fibo-core/types/src",
+    "crates/fibo-platform/src",
+    "crates/fibo-remote/src",
+];
+/// Crates below `fibo-core` that use inline `bi!` / `bi_fmt!` / `bi_pair!` helpers.
+const BI_DIRS: &[&str] = &["crates/fibo-platform/src", "crates/fibo-remote/src"];
 /// Where `t!(…)` and `tk!(…)` keys may live (`fibo-host` also translates CLI text).
 const KEY_DIRS: &[&str] = &[
     "crates/fibo-app/src",
@@ -87,12 +95,14 @@ fn all_sources() -> Vec<(String, String)> {
     sources_in(DIRS)
 }
 
-/// A string literal: its value, its line and the call it is the first argument of
-/// (`t!`, `format!`, `expect`…), if any.
+/// A string literal: its value, its line, char offsets in `code(text)`, and the call it is
+/// the first argument of (`t!`, `format!`, `expect`…), if any.
 struct Lit {
     value: String,
     line: usize,
     call: String,
+    start: usize,
+    end: usize,
 }
 
 fn cjk(s: &str) -> bool {
@@ -105,21 +115,33 @@ fn ident(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// The code before a `#[cfg(test)] mod … {`, which in this codebase runs to the end of its
-/// file; a `#[cfg(test)] mod x;` line is kept going past.
+/// The code before an inline `#[cfg(test)]` or `#[cfg(all(test, …))]` `mod … {`, which in
+/// this codebase runs to the end of its file; a `mod x;` declaration is kept going past.
 fn code(text: &str) -> &str {
     let mut from = 0;
-    while let Some(i) = text[from..].find("#[cfg(test)]") {
+    while let Some(i) = text[from..].find("#[cfg(") {
         let at = from + i;
-        let rest = text[at + 12..].trim_start();
-        let inline = rest
-            .strip_prefix("mod ")
-            .and_then(|r| r.find(['{', ';']).map(|j| r.as_bytes()[j] == b'{'))
-            .unwrap_or(false);
-        if inline {
-            return &text[..at];
+        let Some(close) = text[at..].find(")]") else {
+            break;
+        };
+        let attr = text[at + 6..at + close].trim();
+        let is_test = attr == "test"
+            || (attr.starts_with("all(")
+                && attr
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|tok| tok == "test"));
+        let after = at + close + 2;
+        if is_test {
+            let rest = text[after..].trim_start();
+            let inline = rest
+                .strip_prefix("mod ")
+                .and_then(|r| r.find(['{', ';']).map(|j| r.as_bytes()[j] == b'{'))
+                .unwrap_or(false);
+            if inline {
+                return &text[..at];
+            }
         }
-        from = at + 12;
+        from = after;
     }
     text
 }
@@ -243,6 +265,8 @@ fn literals(text: &str) -> Vec<Lit> {
                 value,
                 line: at,
                 call: call_before(&s[..start]),
+                start,
+                end: j,
             });
             i = j;
         } else {
@@ -275,10 +299,102 @@ fn call_before(before: &[char]) -> String {
     before[k..end].iter().collect()
 }
 
-fn counted(lit: &Lit) -> bool {
+fn is_bi_call(call: &str) -> bool {
+    matches!(call, "bi!" | "bi_fmt!" | "bi_pair!")
+}
+
+fn is_bi_dir(rel: &str) -> bool {
+    BI_DIRS.iter().any(|dir| rel.starts_with(dir))
+}
+
+fn counted(rel: &str, lit: &Lit) -> bool {
     cjk(&lit.value)
         && !matches!(lit.call.as_str(), "t!" | "tk!" | "not_ui!")
+        && !(is_bi_dir(rel) && is_bi_call(&lit.call))
         && !LOGS.contains(&lit.call.as_str())
+}
+
+/// Checks whether the slice between two string literals is just a comma (whitespace and
+/// comments allowed), proving the second literal is the second macro argument.
+fn comma_between(chars: &[char], from: usize, to: usize) -> bool {
+    let mut i = from;
+    let mut commas = 0;
+    while i < to {
+        match chars[i] {
+            c if c.is_whitespace() => i += 1,
+            ',' => {
+                commas += 1;
+                i += 1;
+            }
+            '/' if chars.get(i + 1) == Some(&'/') => {
+                while i < to && chars[i] != '\n' {
+                    i += 1;
+                }
+            }
+            '/' if chars.get(i + 1) == Some(&'*') => {
+                let mut depth = 0;
+                while i < to {
+                    if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+                        depth += 1;
+                        i += 2;
+                    } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                        depth -= 1;
+                        i += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            _ => return false,
+        }
+    }
+    commas == 1
+}
+
+fn bilingual_problems(rel: &str, text: &str) -> Vec<String> {
+    use fibo_core::i18n;
+    let chars: Vec<char> = code(text).chars().collect();
+    let lits = literals(text);
+    let mut problems = vec![];
+    for (idx, lit) in lits.iter().enumerate() {
+        if !is_bi_call(&lit.call) {
+            continue;
+        }
+        let Some(en) = lits
+            .get(idx + 1)
+            .filter(|next| comma_between(&chars, lit.end, next.start))
+        else {
+            problems.push(format!(
+                "{rel}:{}: {} must take a string literal as its English argument",
+                lit.line, lit.call
+            ));
+            continue;
+        };
+        if en.value.trim().is_empty() || cjk(&en.value) {
+            problems.push(format!(
+                "{rel}:{}: {} has no English: \"{}\"",
+                lit.line,
+                lit.call,
+                en.value.escape_debug()
+            ));
+        }
+        if lit.call == "bi_fmt!" {
+            let (a, b): (BTreeSet<_>, BTreeSet<_>) = (
+                i18n::placeholders(&lit.value).into_iter().collect(),
+                i18n::placeholders(&en.value).into_iter().collect(),
+            );
+            if a != b {
+                problems.push(format!(
+                    "{rel}:{}: bi_fmt! names {a:?}, its English {b:?}",
+                    lit.line
+                ));
+            }
+        }
+    }
+    problems
 }
 
 #[test]
@@ -388,12 +504,51 @@ fn every_key_has_english() {
 fn count() -> BTreeMap<String, usize> {
     let mut out = BTreeMap::new();
     for (rel, text) in all_sources() {
-        let n = literals(&text).iter().filter(|l| counted(l)).count();
+        let n = literals(&text).iter().filter(|l| counted(&rel, l)).count();
         if n > 0 {
             out.insert(rel, n);
         }
     }
     out
+}
+
+#[test]
+fn every_bilingual_pair_has_english() {
+    let mut problems = vec![];
+    for (rel, text) in sources_in(BI_DIRS) {
+        problems.extend(bilingual_problems(&rel, &text));
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn core_i18n_set_syncs_platform_and_types_language() {
+    const NAME: &str = "core_i18n_set_syncs_platform_and_types_language";
+    if std::env::var_os("FIBO_I18N_SYNC_CHILD").is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
+            .env("FIBO_I18N_SYNC_CHILD", "1")
+            .env_remove("MOORING_LANG")
+            .env_remove("FIBO_LANG")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && text.contains("1 passed"),
+            "{text}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+    use fibo_core::i18n::{self, Lang};
+    assert!(!fibo_platform::i18n::is_english());
+    assert!(!fibo_core_types::lang::is_english());
+    i18n::set(Lang::En);
+    assert!(fibo_platform::i18n::is_english());
+    assert!(fibo_core_types::lang::is_english());
+    i18n::set(Lang::Zh);
+    assert!(!fibo_platform::i18n::is_english());
+    assert!(!fibo_core_types::lang::is_english());
 }
 
 #[test]
@@ -489,6 +644,53 @@ mod tests { "测试" }
             ("数据", "not_ui!"),
         ]
     );
-    assert_eq!(lits.iter().filter(|l| counted(l)).count(), 3);
+    assert_eq!(
+        lits.iter()
+            .filter(|l| counted("crates/fibo-app/src/demo.rs", l))
+            .count(),
+        3
+    );
     assert_eq!(lits[4].line, 9);
+
+    let cfg_all = "let a = \"中文\";\n#[cfg(all(test, unix))]\nmod tests { let b = \"测试\"; }\n";
+    assert_eq!(
+        literals(cfg_all)
+            .iter()
+            .map(|l| l.value.as_str())
+            .collect::<Vec<_>>(),
+        ["中文"]
+    );
+
+    let ok_bi = r#"
+let a = bi!("只看", "View only");
+let b = bi_fmt!("{what} 退出码 {code:?}", "{what} exited with {code:?}", code = 1);
+const C: (&str, &str) = bi_pair!("访达", "Finder");
+"#;
+    assert_eq!(
+        literals(ok_bi)
+            .iter()
+            .filter(|l| counted("crates/fibo-platform/src/x.rs", l))
+            .count(),
+        0
+    );
+    assert_eq!(
+        literals(ok_bi)
+            .iter()
+            .filter(|l| counted("crates/fibo-app/src/x.rs", l))
+            .count(),
+        3,
+        "bi! is only for crates below fibo-core"
+    );
+    assert!(bilingual_problems("crates/fibo-platform/src/x.rs", ok_bi).is_empty());
+
+    let bad_bi = r#"
+let a = bi!("只看", "还是中文");
+let b = bi!("空", "");
+let c = bi_fmt!("读不了 {key}", "Could not read {other}");
+let d = bi!("缺英文", variable);
+"#;
+    assert_eq!(
+        bilingual_problems("crates/fibo-platform/src/x.rs", bad_bi).len(),
+        4
+    );
 }

@@ -594,6 +594,19 @@ pub struct ScreenTerminal {
 }
 /// How far apart Enter in a pane and the prompt's log time may be and still be one event.
 pub const SUBMIT_WINDOW: u64 = 3;
+/// Active submit window: production leaves `FIBO_TEST_SUBMIT_WINDOW_MS` unset and keeps
+/// `SUBMIT_WINDOW`; integration tests may set a shorter millisecond window per subprocess.
+pub fn submit_window() -> std::time::Duration {
+    static WINDOW: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
+    *WINDOW.get_or_init(|| {
+        parse_submit_window_ms(std::env::var("FIBO_TEST_SUBMIT_WINDOW_MS").ok().as_deref())
+    })
+}
+fn parse_submit_window_ms(raw: Option<&str>) -> std::time::Duration {
+    raw.and_then(|v| v.trim().parse::<u64>().ok())
+        .map(std::time::Duration::from_millis)
+        .unwrap_or(std::time::Duration::from_secs(SUBMIT_WINDOW))
+}
 /// Whether a thread's newest prompt is worth comparing with screens: it is recent or its
 /// pane just ended. A bound one only if a screen alone tied it there and a pane of its CLI
 /// has no conversation, so prompts in fully bound panes read no screens.
@@ -614,10 +627,12 @@ pub fn prompt_evidence(thread: &ScreenThread, screen: &str, submits: &[u64]) -> 
 /// Whether Enter was pressed in a pane when the thread's newest prompt was logged or its turn
 /// began, by these presses there.
 pub fn entered(thread: &ScreenThread, submits: &[u64]) -> bool {
-    [thread.at, thread.began]
-        .into_iter()
-        .flatten()
-        .any(|at| submits.iter().any(|s| s.abs_diff(at) <= SUBMIT_WINDOW))
+    let window = submit_window();
+    [thread.at, thread.began].into_iter().flatten().any(|at| {
+        submits
+            .iter()
+            .any(|s| std::time::Duration::from_secs(s.abs_diff(at)) <= window)
+    })
 }
 /// Pair threads with terminals one-to-one. Evidence is the prompt shown verbatim on the
 /// screen, or Enter pressed in that pane when the prompt was logged or its turn began (a

@@ -208,15 +208,17 @@ fn write_input(mut file: &File, bytes: &[u8]) -> io::Result<()> {
             continue;
         }
         if ready <= 0 {
-            return Err(io::Error::other(format!(
-                "程序 5 秒没读输入，只送进去前 {accepted} 字节，其余没发；先看输入框再决定是否重发"
+            return Err(io::Error::other(bi_fmt!(
+                "程序 5 秒没读输入，只送进去前 {accepted} 字节，其余没发；先看输入框再决定是否重发",
+                "Program did not read input for 5s; only sent the first {accepted} bytes, the rest was not sent. Check the input box before resending"
             )));
         }
         let end = super::slice_end(bytes, accepted, super::SLICE);
         match file.write(&bytes[accepted..end]) {
             Ok(0) => {
-                return Err(io::Error::other(format!(
-                    "PTY 已关闭，已接受 {accepted} 字节"
+                return Err(io::Error::other(bi_fmt!(
+                    "PTY 已关闭，已接受 {accepted} 字节",
+                    "PTY closed after accepting {accepted} bytes"
                 )));
             }
             Ok(n) => accepted += n,
@@ -225,7 +227,12 @@ fn write_input(mut file: &File, bytes: &[u8]) -> io::Result<()> {
                     e.kind(),
                     io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
                 ) => {}
-            Err(e) => return Err(io::Error::other(format!("{e}; 已接受 {accepted} 字节"))),
+            Err(e) => {
+                return Err(io::Error::other(bi_fmt!(
+                    "{e}; 已接受 {accepted} 字节",
+                    "{e}; accepted {accepted} bytes"
+                )));
+            }
         }
     }
     Ok(())

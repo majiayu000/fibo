@@ -78,7 +78,10 @@ pub fn lang() -> Lang {
     }
 }
 pub fn set(lang: Lang) {
-    LANG.store(u8::from(lang == Lang::En), Ordering::Relaxed);
+    let en = lang == Lang::En;
+    LANG.store(u8::from(en), Ordering::Relaxed);
+    fibo_platform::i18n::set_english(en);
+    fibo_core_types::lang::set_english(en);
 }
 
 /// The words for `zh` in the current language.
