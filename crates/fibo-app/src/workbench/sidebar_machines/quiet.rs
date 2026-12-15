@@ -109,6 +109,9 @@ impl Workbench {
         };
         crate::sync::lock(&self.machines[index].view).spec.quiet = quiet;
         self.refresh_remote_waiting();
+        if !quiet && let Some(view) = self.machine_view(index) {
+            self.notify_machine(&host, &view, cx);
+        }
         // The first launch skips quiet machines. A resume requests the same reach pass
         // as a newly added machine, which skips the ones already connected.
         self.hosts.reach_again |= !quiet;

@@ -274,6 +274,7 @@ pub use layout::ChangesProbe;
 use layout::LayoutState;
 pub(crate) use menu_bar::install as install_menu_bar;
 mod nav;
+mod notifications;
 use filters::SpaceFilter;
 use nav::{Nav, Navigate};
 mod overview;
@@ -660,6 +661,10 @@ impl Workbench {
             && !drag.preserve_preview(&mut self.workspace, &mut w)
         {
             self.layout.drag = None;
+        }
+        if self.hosts.embedded && !self.workspace.settings.notifications && w.settings.notifications
+        {
+            crate::desktop::notifications_enable();
         }
         self.workspace = w;
         self.facts.forget();

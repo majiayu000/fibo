@@ -13,6 +13,8 @@ const OUTBOX_LIMIT: usize = 1 << 20;
 
 pub struct State {
     pub vt: Option<Vt>,
+    /// The host that attached this terminal, for uploads over a separate stream.
+    pub instance: Option<String>,
     pub writable: bool,
     pub error: Option<String>,
     pub request_error: Option<String>,
@@ -71,6 +73,7 @@ impl Connection {
             watch,
             state: Arc::new(Mutex::new(State {
                 vt: None,
+                instance: None,
                 writable: false,
                 error: None,
                 request_error: None,
@@ -116,10 +119,8 @@ impl Connection {
                     slot.socket = Some(stream.try_clone()?);
                 }
                 send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
-                match receive::<Reply>(&mut stream)? {
-                    Reply::Hello { major: MAJOR, .. } => (),
-                    r => return Err(io::Error::other(format!("handshake: {r:?}"))),
-                }
+                // The host checks the major before dispatching Attach. Send both
+                // frames together, but do not start the writer until both replies.
                 send(
                     &mut stream,
                     CONTROL,
@@ -131,6 +132,14 @@ impl Connection {
                         clipboard: elsewhere,
                     },
                 )?;
+                let instance = match receive::<Reply>(&mut stream)? {
+                    Reply::Hello {
+                        major: MAJOR,
+                        instance,
+                        ..
+                    } => instance,
+                    r => return Err(io::Error::other(format!("handshake: {r:?}"))),
+                };
                 match receive::<Reply>(&mut stream)? {
                     Reply::Attached {
                         writable,
@@ -138,6 +147,7 @@ impl Connection {
                         rows,
                     } => {
                         let mut state = crate::sync::lock(&state);
+                        state.instance = Some(instance);
                         state.writable = writable;
                         state.cols = cols;
                         state.rows = rows;
@@ -368,6 +378,7 @@ impl RecognitionConnection {
                     }
                     stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
                     send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
+                    send(&mut stream, CONTROL, &Request::WatchRecognition)?;
                     let Reply::Hello {
                         major: MAJOR,
                         instance,
@@ -376,7 +387,6 @@ impl RecognitionConnection {
                     else {
                         return Err(io::Error::other(t!("识别状态协议不匹配")));
                     };
-                    send(&mut stream, CONTROL, &Request::WatchRecognition)?;
                     loop {
                         match receive::<Reply>(&mut stream)? {
                             Reply::Recognition(status) => {
@@ -441,6 +451,7 @@ mod tests {
             watch: false,
             state: Arc::new(Mutex::new(State {
                 vt: None,
+                instance: None,
                 writable: false,
                 error: None,
                 request_error: None,
@@ -616,6 +627,7 @@ mod tests {
         futures::executor::block_on(wake.next()).unwrap();
         {
             let state = connection.state.lock().unwrap();
+            assert_eq!(state.instance.as_deref(), Some("test"));
             assert_eq!(state.request_error.as_deref(), Some("refused"));
             assert!(state.writable);
             assert!(!state.dropped);

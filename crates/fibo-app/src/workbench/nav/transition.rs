@@ -231,6 +231,9 @@ impl Workbench {
         self.nav.overview = next.surface != Surface::Tab;
         if !self.nav.overview() {
             self.hosts.behind_board = None;
+            if self.hosts.embedded {
+                self.overview.show_closed = false;
+            }
         }
         if matches!(next.panes, Panes::Focus | Panes::SyncAndFocus) {
             self.nav.pending_focus = true;

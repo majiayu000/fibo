@@ -42,6 +42,7 @@ impl SettingsView {
         if self.market.open.is_none() {
             self.market.back_to = self.market.scroll.offset();
         }
+        self.market.removing = None;
         self.market.open = Some(id);
         self.market.opened = Some(Instant::now());
         self.market.hover = None;
@@ -238,8 +239,9 @@ impl SettingsView {
                     )
                     .child(div().flex_shrink_0().child(label(state.to_owned())))
             }));
-        let asked = (item.plugin.as_ref())
-            .and_then(|p| self.confirming_removal(&p.id, &p.name, cx))
+        let asked = item
+            .plugin
+            .and_then(|_| self.confirming_removal(&item.id, &item.name, cx))
             .or_else(|| item.offer.as_ref().and_then(|o| self.confirming(o, cx)));
         let mut manage = div().flex().flex_wrap().items_center().gap(px(T::S8));
         if let Some(complete) = item.complete {
@@ -254,12 +256,12 @@ impl SettingsView {
         if let (Some(pick), Some(complete)) = (&item.pick, item.complete) {
             manage = manage.children(self.face_edit_button(pick, &item.name, complete, cx));
         }
-        if let Some(p) = &item.plugin {
-            let on = p.enabled;
-            let id = p.id.clone();
+        if item.plugin.is_some() {
+            let on = item.enabled();
+            let id = item.id.clone();
             manage = manage.child(
                 secondary(
-                    format!("plugin-switch-{}", p.id),
+                    format!("plugin-switch-{}", item.id),
                     if on { t!("停用") } else { t!("启用") },
                 )
                 .map(|view| self.keyboard_button(view, cx))
@@ -269,21 +271,22 @@ impl SettingsView {
                     }
                 })),
             );
-            let removable = p
-                .dir
-                .parent()
-                .is_some_and(|d| plugin::config().is_some_and(|c| d == plugin::dir(c)));
+            let removable = item.local().is_none_or(|p| {
+                p.dir
+                    .parent()
+                    .is_some_and(|d| plugin::config().is_some_and(|c| d == plugin::dir(c)))
+            });
             if removable {
-                let id = p.id.clone();
+                let id = item.id.clone();
                 manage = manage.child(
-                    secondary(format!("plugin-remove-{}", p.id), t!("卸载")).on_click(cx.listener(
-                        move |this, _, _, cx| {
+                    secondary(format!("plugin-remove-{}", item.id), t!("卸载")).on_click(
+                        cx.listener(move |this, _, _, cx| {
                             if this.market.working.is_none() {
                                 this.market.removing = Some(id.clone());
                                 cx.notify();
                             }
-                        },
-                    )),
+                        }),
+                    ),
                 );
             }
         }
@@ -296,10 +299,10 @@ impl SettingsView {
             .gap(px(T::S4));
         facts = facts.child(fact(
             t!("版本"),
-            match (&item.plugin, &item.offer) {
-                (Some(p), Some(o)) if item.update => t!(
+            match &item.offer {
+                Some(o) if item.update => t!(
                     "{current}，{origin}有 {version}",
-                    current = p.version.as_deref().unwrap_or(t!("未标")),
+                    current = item.version.as_deref().unwrap_or(t!("未标")),
                     origin = o.origin(),
                     version = o.entry.version
                 ),
@@ -309,10 +312,12 @@ impl SettingsView {
                     .unwrap_or_else(|| t!("内置").to_owned()),
             },
         ));
-        facts = facts.child(fact(t!("作用于"), kinds(&item.provides)));
-        facts = facts.child(fact(t!("安全"), item.safety()));
+        if !item.provides.is_empty() {
+            facts = facts.child(fact(t!("作用于"), kinds(&item.provides)));
+            facts = facts.child(fact(t!("安全"), item.safety()));
+        }
         let mut extra = Vec::new();
-        if let Some(p) = item.plugin.as_ref().filter(|p| p.enabled) {
+        if let Some(p) = item.local().filter(|p| p.enabled) {
             if let Some(plugins) = plugin::config().map(plugin::dir) {
                 for (o, v) in fibo_core::plugin_context::values(&plugins, p) {
                     extra.push(self.option_row(&p.id, o, v, cx).into_any_element());

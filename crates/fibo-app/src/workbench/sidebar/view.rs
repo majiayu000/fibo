@@ -84,6 +84,7 @@ impl Workbench {
                 );
                 continue;
             }
+            let git = self.branch_status(&space.cwd, true, cx);
             let missing = super::dir_seen::space_dir_missing_async(&self.host, space, cx);
             sidebar = sidebar.child(
                 button(gpui::SharedString::from(format!("space-{id}")), "")
@@ -92,7 +93,7 @@ impl Workbench {
                     .child(dot(group))
                     .child(div().min_w_0().truncate().child(space.name.clone()))
                     // The branch the space's directory is on.
-                    .when_some(self.git_branch(&space.cwd, cx), |d, branch| {
+                    .when_some(git.name, |d, branch| {
                         d.child(
                             label(branch)
                                 .min_w_0()
@@ -103,8 +104,7 @@ impl Workbench {
                         )
                     })
                     .when_some(
-                        self.git_divergence(&space.cwd, cx)
-                            .and_then(super::divergence::divergence_label),
+                        git.upstream.and_then(super::divergence::divergence_label),
                         |d, counts| {
                             d.child(
                                 label(counts)

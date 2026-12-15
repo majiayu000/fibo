@@ -15,8 +15,11 @@ pub use input::{
     AgentControl, ApprovalAnswer, ControlTarget, PictureInput, TrustPrompt, TurnInput, UpdatePrompt,
 };
 pub use large_reply::{receive_client_hello, receive_reply, send_client_hello, send_reply};
-pub use plugins::{InstalledPlugin, PluginInstall};
+pub use plugins::{InstalledPlugin, PluginChange, PluginInstall};
 pub use request::{HookFacts, HookShell, Request};
+
+/// A base64-encoded desktop attachment plus its envelope fits in one 16 MiB frame.
+pub const MAX_DROP_BYTES: usize = 11 * 1024 * 1024;
 
 /// Launch-private identity of the relay worker reporting to the host.
 pub const REMOTE_WORKER_ENV: &str = "MOORING_RELAY_WORKER";
@@ -201,6 +204,8 @@ pub enum Reply {
     PluginInstall(PluginInstall),
     /// [`Request::Plugins`].
     Plugins(Vec<InstalledPlugin>),
+    /// A teardown failure can be overruled. Transport errors cannot.
+    PluginChanged(Result<Option<String>, String>),
     Diagnostics(crate::diagnostics::Diagnostics),
     ReclaimableWorktrees(Vec<crate::diagnostics::ReclaimableWorktree>),
     Attached {
@@ -278,6 +283,8 @@ pub enum Reply {
     PrStatus(Option<crate::pr_status::PrStatus>),
     /// One entry per folder in [`Request::GitBranches`].
     GitBranches(Vec<Option<String>>),
+    /// A branch batch that requested upstream counts for its space rows.
+    GitBranchStatus(Vec<crate::git_head::Branch>),
     /// `None` when the terminal's folder is outside a Git worktree.
     GitChanges(Option<fibo_core_types::Diff>),
     TurnFile(crate::turn_diff::TurnFile),

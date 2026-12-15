@@ -4,7 +4,7 @@
 use super::*;
 use fibo_core::market::{self, Offer};
 use fibo_core::plugin;
-use fibo_core::protocol::{InstalledPlugin, PluginInstall};
+use fibo_core::protocol::{InstalledPlugin, PluginChange, PluginInstall};
 use std::path::PathBuf;
 
 fn plugins_dir() -> io::Result<PathBuf> {
@@ -14,17 +14,27 @@ fn plugins_dir() -> io::Result<PathBuf> {
 }
 
 pub(super) fn installed() -> io::Result<Reply> {
-    let list = plugin::discover(&plugins_dir()?)
+    let list = plugin::discover_for_trial(&plugins_dir()?)?
         .into_iter()
         .filter_map(|f| f.result.ok())
-        .map(|p| InstalledPlugin {
-            id: p.id,
-            name: p.name,
-            version: p.version.unwrap_or_default(),
-            enabled: p.enabled,
-        })
+        .map(|p| InstalledPlugin::from(&p))
         .collect();
     Ok(Reply::Plugins(list))
+}
+
+pub(super) fn change(
+    shared: &Shared,
+    id: &str,
+    change: PluginChange,
+    force: bool,
+) -> io::Result<Reply> {
+    // The CLI can pre-disable a plugin by id. The window only manages installed rows.
+    if matches!(change, PluginChange::SetEnabled(_)) && plugin::installed(id).is_none() {
+        return Err(io::Error::other(t!("没有装叫 {id} 的插件", id)));
+    }
+    let result = change.apply(id, force);
+    reload(shared)?;
+    Ok(Reply::PluginChanged(result))
 }
 
 /// `id` at `version` from the catalog this build ships, else the fetched one: the window

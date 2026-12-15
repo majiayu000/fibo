@@ -316,3 +316,52 @@ fn a_picture_from_another_computers_window_is_kept_here() {
     );
     assert!(script.is_err(), "{script:?}");
 }
+
+#[test]
+fn desktop_files_are_private_unique_and_separate_from_phone_images() {
+    use fibo_core::protocol::{Reply, Request};
+    let host = Host::start();
+    let save = |name: &str| {
+        host.call(Request::SaveFile {
+            name: name.into(),
+            data: "AAH/".into(),
+        })
+    };
+    let mut paths = Vec::new();
+    for _ in 0..2 {
+        let Reply::Text(path) = save("a draft (1).pdf").unwrap() else {
+            panic!("missing path")
+        };
+        let path = std::path::PathBuf::from(path);
+        assert_eq!(
+            path.parent(),
+            Some(host.root.join("dropped-files").as_path())
+        );
+        assert!(path.to_string_lossy().ends_with("-a draft (1).pdf"));
+        assert_eq!(fs::read(&path).unwrap(), [0, 1, 255]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        paths.push(path);
+    }
+    assert_ne!(paths[0], paths[1]);
+    for bad in [
+        "",
+        ".",
+        "..",
+        "/outside",
+        "../outside",
+        "a\\b",
+        "a:b",
+        "x\ncmd",
+        "x\x1b",
+    ] {
+        assert!(save(bad).is_err(), "{bad:?}");
+    }
+    assert_eq!(
+        host.root.join("dropped-files").read_dir().unwrap().count(),
+        2
+    );
+}

@@ -426,11 +426,11 @@ impl Pane {
         self.connection.state.lock().ok()?.vt.as_ref()?.title()
     }
     /// Dropped files arrive as their paths, escaped for a shell, like any terminal. On
-    /// another computer those paths name nothing: pictures go there first.
+    /// another computer the files go there first, then its own paths are pasted.
     fn drop_paths(&mut self, paths: &gpui::ExternalPaths, cx: &mut Context<Self>) {
         if crate::attach::Host::of(&self.socket).attached() {
             let files = paths.paths().iter().cloned();
-            self.send_pictures(files.map(remote_image::Picture::File).collect(), cx);
+            self.send_attachments(files.map(remote_image::Attachment::File).collect(), cx);
             return;
         }
         let text = crate::terminal::terminal_input::dropped_paths(paths.paths());
@@ -446,13 +446,17 @@ impl Pane {
         self.last_focus = focused;
         self.restart_blink(cx);
         // Notifications skip the terminal the user is already looking at.
-        let watching = cx
-            .try_global::<crate::desktop::Watching>()
-            .and_then(|w| w.0.clone());
         if focused {
             self.bell = false;
-            cx.set_global(crate::desktop::Watching(Some(self.terminal.clone())));
-        } else if watching.as_deref() == Some(self.terminal.as_str()) {
+            cx.set_global(crate::desktop::Watching(Some((
+                self.socket.clone(),
+                self.terminal.clone(),
+            ))));
+        } else if cx
+            .try_global::<crate::desktop::Watching>()
+            .and_then(|w| w.0.as_ref())
+            .is_some_and(|(path, id)| *path == self.socket && *id == self.terminal)
+        {
             cx.set_global(crate::desktop::Watching(None));
         }
         let bytes = {

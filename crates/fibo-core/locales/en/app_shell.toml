@@ -279,3 +279,5 @@
 "后台日志：{path}" = "Background service log: {path}"
 
 "工作区保存失败" = "Workspace could not be saved"
+"后台连接已更换，请重新打开后再试" = "The host connection changed. Reopen and try again."
+"通知来自已断开的电脑，请重新连接后查看" = "The computer that sent this notification is offline. Reconnect to view it."

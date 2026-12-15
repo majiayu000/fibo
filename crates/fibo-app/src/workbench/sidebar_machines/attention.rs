@@ -122,6 +122,12 @@ impl Workbench {
 
     pub(in crate::workbench) fn refresh_remote_waiting(&mut self) {
         self.hosts.remote_waiting = RemoteWaiting::from_machines(&self.machines);
+        self.hosts.notices.retain(|instance, _| {
+            self.hosts.remote_waiting.routes.iter().any(|&route| {
+                let view = crate::sync::lock(&self.machines[route].view);
+                view.snapshot.as_ref().is_some_and(|(id, _)| id == instance)
+            })
+        });
     }
 }
 

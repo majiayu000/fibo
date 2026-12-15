@@ -17,7 +17,7 @@ impl Pane {
             // picture goes there first and its path is pasted.
             PasteAction::Image(bytes) => {
                 if crate::attach::Host::of(&self.socket).attached() {
-                    self.send_pictures(vec![super::remote_image::Picture::Bytes(bytes)], cx);
+                    self.send_attachments(vec![super::remote_image::Attachment::Bytes(bytes)], cx);
                 } else {
                     self.input(vec![0x16], cx);
                 }

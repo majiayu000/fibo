@@ -8,11 +8,12 @@
 
 | 日期 | 决定 | 状态 |
 |---|---|---|
+| 2026-12-15 | [「已安装」和插件操作跟随设置窗口里的电脑](2026-12-15-plugin-owner.md) | 采用 |
 | 2026-12-13 | [操作跟随工作台，新空间打开自己的空标签](2026-12-13-workbench-command-owner.md) | 采用 |
 | 2026-12-12 | [原生和远端协议共用 Core 数据类型，外部工具交给平台](2026-12-12-core-types-and-platform-tools.md) | 采用 |
 | 2026-12-11 | [继续对话等到原会话可输入才撤销结局](2026-12-11-resumed-conversation-outcome.md) | 采用 |
 | 2026-12-11 | [外部日志历史与「没收尾」分开](2026-12-11-log-history-and-unfinished.md) | 采用 |
-| 2026-12-10 | [挂接窗口里装插件，装到窗口看的那台电脑](2026-12-10-install-plugin-where-window-shows.md) | 采用，推翻 #785 否掉的「在那台装」 |
+| 2026-12-10 | [挂接窗口里装插件，装到窗口看的那台电脑](2026-12-10-install-plugin-where-window-shows.md) | [12-15 扩展至已安装、开关和卸载](2026-12-15-plugin-owner.md) |
 | 2026-12-04 | [宿主启动终端时使用桌面选定的配色](2026-12-04-terminal-launch-colors.md) | 采用 |
 | 2026-12-04 | [大工作区回复分帧](2026-12-04-workspace-reply-parts.md) | 采用 |
 | 2026-12-03 | [验收支线由用户按会话明确关联](2026-12-03-review-manual-branches.md) | 采用 |

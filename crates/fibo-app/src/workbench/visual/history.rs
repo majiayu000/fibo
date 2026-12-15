@@ -15,6 +15,48 @@ pub(in crate::workbench) fn skipped_history() {
 }
 
 impl Workbench {
+    /// A copy with identical space and conversation ids. Only the selected
+    /// machine's completed record should be visible on this page.
+    pub(super) fn visual_remote_history(
+        &mut self,
+        live: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::machines::{Remote, Spec};
+        let mut w = self.workspace.clone();
+        // Log-only records in the board sample may be hidden as automation.
+        // Give an interactive session a different outcome on the other host.
+        let session = w.current_agent("p0").expect("interactive board fixture");
+        let id = w.session_space(session).unwrap().to_owned();
+        let sid = session.id.clone();
+        assert!(sessions::session_hidden_in(&w, session).is_none());
+        w.agent_sessions
+            .iter_mut()
+            .find(|s| s.id == sid)
+            .unwrap()
+            .outcome = Outcome::Completed;
+        let spaces = fibo_core::remote_cards::spaces(&w).0;
+        let socket = if live {
+            self.store.socket().to_owned()
+        } else {
+            self.store.socket().with_file_name("history-fixture.sock")
+        };
+        let owner = cx.new(|cx| Workbench::embedded(socket, w, window, cx));
+        owner.update(cx, |w, _| {
+            w.store.observe_instance("fixture:studio");
+            w.store
+                .accept_workspace(Some("fixture:studio"), w.workspace.revision, 0);
+        });
+        self.machines
+            .push(Remote::fixed(Spec::new("studio".into()), spaces, vec![]));
+        self.visual_set_host_view("studio", Some(owner));
+        self.overview.filter_space = Some(SpaceFilter {
+            host: Some("studio".into()),
+            id,
+        });
+    }
+
     pub(crate) fn visual_full_history(full: bool) {
         FULL.set(full);
         SKIPPED.set(0);
