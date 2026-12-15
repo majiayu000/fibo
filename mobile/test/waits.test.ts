@@ -11,6 +11,16 @@ test('a numbered question offers only the choices that were actually reported', 
   expect(asked?.options.map((o) => o.key)).toEqual(['1', '2', '3']);
 });
 
+test('a numbered question cannot replace the label of a choice with the same number', () => {
+  const question = '2) 只部署预发吗？';
+  const view = waitView(`${question}\n1. staging\n2. production`, 'choices')!;
+  expect(view.options).toEqual([
+    { key: '1', label: 'staging' },
+    { key: '2', label: 'production' },
+  ]);
+  expect(view.text).toBe(question);
+});
+
 type Rule = { id: string; kind: string; match: string };
 const rules: Rule[] = JSON.parse(readFileSync(new URL('../../crates/fibo-core/assets/reasons.json', import.meta.url), 'utf8')).rules ?? [];
 

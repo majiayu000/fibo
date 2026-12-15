@@ -49,8 +49,12 @@ export function waitView(waiting: string | null | undefined, waitKind?: WaitKind
     const options = items.map(([key, label]) => ({ key, label: tr(label) }));
     return { text: waiting.trim(), options, keys: false, computer: '', plan: true };
   }
-  const options = choices(waiting);
-  const text = (options.length ? questionText(waiting) : waiting.trim()) || tr('它在问你，点「看终端」看问的是什么');
+  // remote_cards::asked puts the question on line one, even if it starts with “2)”.
+  const firstBreak = waitKind === 'choices' ? waiting.indexOf('\n') : -1;
+  const options = choices(firstBreak < 0 ? waiting : waiting.slice(firstBreak + 1));
+  let text = waiting.trim();
+  if (options.length) text = firstBreak < 0 ? questionText(waiting) : waiting.slice(0, firstBreak).trim();
+  text ||= tr('它在问你，点「看终端」看问的是什么');
   const found =
     waitKind === 'browser'
       ? tk('要在电脑的浏览器里完成，手机上做不了')
