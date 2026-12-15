@@ -244,7 +244,7 @@ impl Host {
         };
         let w = self.workspace.clone();
         map_retain(&mut self.recognition.terminal_trust, &w);
-        self.publish_status()?;
+        self.publish_first_ask(terminal)?;
         let at = fibo_core::content::now();
         self.send_events(vec![terminal_notice(event, &w, terminal, at)]);
         Ok(())
@@ -280,7 +280,15 @@ impl Host {
             None => map.remove(terminal),
         };
         map_retain(map, &self.workspace);
-        self.publish_status()
+        self.publish_first_ask(terminal)
+    }
+
+    fn publish_first_ask(&mut self, terminal: &str) -> io::Result<()> {
+        if self.workspace.current_agent(terminal).is_some() {
+            self.bump_overlay_revision()
+        } else {
+            self.publish_status()
+        }
     }
     /// Queues `notices` for every subscriber; one that has fallen behind is marked and
     /// told `lagged` once it catches up, never waited for.

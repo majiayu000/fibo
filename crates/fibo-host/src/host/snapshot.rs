@@ -7,6 +7,44 @@ impl Host {
         self.overlay(&mut w);
         w
     }
+    /// Close uses the snapshot's evidence plus any bytes the reader has already
+    /// received but not published (e.g. while waiting for the screen to settle).
+    /// Inspect only the target. No PTY writes or external calls under either lock.
+    pub(super) fn review_snapshot(&self, terminal: Option<&str>) -> io::Result<Workspace> {
+        let mut facts = self.snapshot();
+        let Some(id) = terminal else {
+            return Ok(facts);
+        };
+        let Some(s) = facts.current_agent(id) else {
+            return Ok(facts);
+        };
+        let (session, runtime) = (s.id.clone(), s.runtime);
+        let Some(c) = facts.content.get_mut(&session) else {
+            return Ok(facts);
+        };
+        let pending = if let Some(terminal) = self.terminals.get(id) {
+            let (tail, busy) = {
+                let live = lock(terminal)?;
+                let tail = live.vt.tail_text(usize::from(live.rows))?;
+                let busy = live.exited
+                    || live.reports.pending()
+                    || crate::agents::adapter(runtime).title_busy(&live.title) == Some(true);
+                (tail, busy)
+            };
+            busy || crate::screen_rules::explain(crate::screen_rules::rules(runtime), &tail)
+                .waiting()
+                || crate::screen_ask::trust_screen(&tail).is_some()
+                || crate::screen_ask::update_screen(&tail).is_some()
+                || crate::agents::adapter(runtime).screen_busy(&tail) == Some(true)
+                || found_shells::reports_background(runtime, &tail)
+        } else {
+            true
+        };
+        if pending {
+            std::sync::Arc::make_mut(c).live_pending = true;
+        }
+        Ok(facts)
+    }
     /// What changed since `base`. Content is shared with the host's own, so what no one
     /// changed compares by pointer and nothing is copied.
     #[cfg(test)]
@@ -30,6 +68,11 @@ impl Host {
             let Some(terminal) = &s.terminal else {
                 continue;
             };
+            if self.recognition.asks_first(terminal) {
+                if let Some(c) = w.content.get_mut(&s.id) {
+                    std::sync::Arc::make_mut(c).live_pending = true;
+                }
+            }
             let title = self.title_busy.get(terminal);
             let screen = self.screen_busy.get(terminal);
             if title.is_none() && screen.is_none() {
@@ -98,6 +141,7 @@ impl Host {
             let Some(c) = w.content.get_mut(&s.id).map(std::sync::Arc::make_mut) else {
                 continue;
             };
+            c.live_pending |= seen.waiting();
             c.approval = seen.approval().unwrap_or_default().to_owned();
             // The first banner can precede the asynchronous provider lookup.
             c.permission_prompt = seen.blocks_chat_input() && c.approval.is_empty();

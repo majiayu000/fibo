@@ -69,23 +69,24 @@ impl Workspace {
     }
     fn complete_review(
         &mut self,
+        facts: &Workspace,
         id: &str,
         seen: &SeenSession,
         version: &str,
         terminal: Option<&str>,
     ) -> Result<(), String> {
-        let session = self.check_seen(id, seen)?;
-        if self.session_outcome_version(id).as_deref() != Some(version) {
+        let session = facts.check_seen(id, seen)?;
+        if facts.session_outcome_version(id).as_deref() != Some(version) {
             return Err(t!("这次看到的结局已变，请刷新后再操作").into());
         }
-        if crate::status::live_terminal(self, session).map(|t| t.id.as_str()) != terminal
-            || terminal.is_some_and(|t| self.current_agent(t).is_none_or(|s| s.id != id))
+        if crate::status::live_terminal(facts, session).map(|t| t.id.as_str()) != terminal
+            || terminal.is_some_and(|t| facts.current_agent(t).is_none_or(|s| s.id != id))
         {
             return Err(t!("这个会话的终端已变，请刷新后再验收").into());
         }
         let now = crate::content::now();
-        if !crate::status::can_complete_review(self, session, now) {
-            return Err(t!("这个会话现在不能验收，请刷新后再操作").into());
+        if let Some(reason) = crate::status::review_refusal(facts, session, now) {
+            return Err(reason);
         }
         if let Some(terminal) = terminal {
             self.edit_tabs(Edit::ClosePane {
@@ -305,6 +306,16 @@ impl Workspace {
         }
     }
     pub fn edit(&mut self, edit: Edit) -> Result<(), String> {
+        self.edit_with_snapshot(edit, None)
+    }
+
+    /// Only a review depends on live evidence. Its snapshot is read-only and may
+    /// omit archived sessions. Always apply edits to the full workspace.
+    pub fn edit_with_snapshot(
+        &mut self,
+        edit: Edit,
+        snapshot: Option<&Workspace>,
+    ) -> Result<(), String> {
         match edit {
             Edit::Settings(settings) => {
                 if !(1..=365).contains(&settings.stale_days)
@@ -481,7 +492,13 @@ impl Workspace {
                 seen,
                 version,
                 terminal,
-            } => self.complete_review(&id, &seen, &version, terminal.as_deref())?,
+            } => self.complete_review(
+                snapshot.ok_or(t!("这个会话现在不能验收，请刷新后再操作"))?,
+                &id,
+                &seen,
+                &version,
+                terminal.as_deref(),
+            )?,
             Edit::AssignTask { id, task } => {
                 if task
                     .as_ref()

@@ -243,6 +243,7 @@ fn a_program_report_outranks_screen_guesses_and_ends_with_its_program() {
     host.title_busy
         .insert("t".into(), BusyCue::new("live", 1, None));
     let said = |state: &str, msg: &str| Said {
+        child_pending: false,
         state: state.into(),
         kind: None,
         progress: None,

@@ -516,6 +516,9 @@ pub struct TerminalNote {
 /// Protocol: its own words, kept as reported. A program that says nothing has none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgramReport {
+    /// Another record still needs attention even if this root reports completion.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub child_pending: bool,
     /// idle, working, done, blocked or error.
     pub state: String,
     /// permission, question or auth, when a blocked program said which.

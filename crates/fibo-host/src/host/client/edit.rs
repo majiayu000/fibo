@@ -242,8 +242,12 @@ fn apply(
             .collect(),
         _ => Vec::new(),
     };
+    let snapshot = match &edit {
+        Edit::CompleteReview { terminal, .. } => Some(host.review_snapshot(terminal.as_deref())?),
+        _ => None,
+    };
     let mut next = host.workspace.clone();
-    if let Err(e) = next.edit(edit) {
+    if let Err(e) = next.edit_with_snapshot(edit, snapshot.as_ref()) {
         return Ok(Err(e));
     }
     super::last_dir::remember(host, &stopped, &mut next);

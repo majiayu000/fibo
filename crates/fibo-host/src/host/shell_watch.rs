@@ -549,6 +549,7 @@ mod tests {
         host.shell_watch
             .found_now("s", vec!["10".into(), "11".into()], &host.workspace, &both);
         let said = Said {
+            child_pending: false,
             state: "done".into(),
             kind: None,
             progress: None,

@@ -150,6 +150,10 @@ pub struct Content {
     /// the session and ask the host for an action. This flag never grants one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub permission_prompt: bool,
+    /// A live prompt or unfinished child, even when a program reports the turn done.
+    /// Projected by the host only. A stale transcript excerpt is not a live prompt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live_pending: bool,
     /// Over a CLI's own API: its kind and what 「always」 grants. Live, never stored.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub approval_kind: String,

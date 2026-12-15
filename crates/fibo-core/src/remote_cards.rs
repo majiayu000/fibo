@@ -330,6 +330,7 @@ mod tests {
         seen.terminal_reports.insert(
             shell.clone(),
             crate::protocol::ProgramReport {
+                child_pending: false,
                 state: "blocked".into(),
                 kind: None,
                 progress: None,

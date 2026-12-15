@@ -22,6 +22,47 @@ fn claude_session(id: &str, terminal: &str) -> AgentSession {
 }
 
 #[test]
+fn a_done_report_cannot_authorize_closing_over_an_approval() {
+    use fibo_core::status::{can_complete_review, of, Status};
+    let (mut host, root) = super::super::tests::fixture();
+    host.workspace = fibo_core::sample::every_state();
+    let id = "pty-review";
+    let now = fibo_core::content::now();
+    host.program_said(
+        id,
+        Some(Said {
+            child_pending: false,
+            state: "done".into(),
+            kind: None,
+            progress: None,
+            app: "claude".into(),
+            title: String::new(),
+            msg: String::new(),
+        }),
+    )
+    .unwrap();
+    let text = include_str!("../../tests/fixtures/screens/claude/approval-bash.txt");
+    let question = crate::screen_rules::explain(crate::screen_rules::bundled(Agent::Claude), text);
+    assert!(question.waiting() && question.approval().is_some());
+    host.set_screen_wait(id, Some(question)).unwrap();
+    let current = host.snapshot();
+    let s = current.current_agent(id).unwrap();
+    assert_eq!(of(&current, s, now), Status::Review);
+    assert!(!can_complete_review(&current, s, now));
+    assert!(fibo_core::status::can_revert_turn(&current, s, now));
+    assert!(!host.workspace.content.get(&s.id).unwrap().live_pending);
+    host.set_screen_wait(id, None).unwrap();
+    let cleared = host.snapshot();
+    assert!(can_complete_review(
+        &cleared,
+        cleared.current_agent(id).unwrap(),
+        now
+    ));
+    drop(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn pure_overlay_updates_bump_revision_and_notify_without_sqlite_writes() {
     let (mut host, root) = super::super::tests::fixture();
     host.workspace.terminals.push(Terminal {
@@ -161,6 +202,7 @@ fn pure_overlay_updates_bump_revision_and_notify_without_sqlite_writes() {
         .program_said(
             "t",
             Some(Said {
+                child_pending: false,
                 state: "blocked".into(),
                 kind: None,
                 progress: None,

@@ -1,7 +1,7 @@
 use super::*;
 use fibo_core::{
     content::now,
-    status::{of, Status},
+    status::{can_complete_review, of, Status},
 };
 use std::io::Write;
 
@@ -39,7 +39,13 @@ fn pane(h: &Host, id: &str, dir: &str) {
     let codex = h.root.join("codex");
     let pid_file = h.root.join(format!("{id}.pid"));
     let script = format!(
-        "echo $$ > {}; read -r line",
+        r#"echo $$ > {}; while read -r line; do case "$line" in
+        block) printf '\033]7501;state=blocked:kind=question:app=review\007' ;;
+        done) printf '\033]7501;state=done:app=review\007' ;;
+        clear) printf '\033]7501;state=clear:id=child\007' ;;
+        child) printf '\033]7501;state=blocked:kind=question:id=child\007\033]7501;state=done:app=root\007' ;;
+        *) break ;;
+        esac; done"#,
         shell_quote(&pid_file.to_string_lossy())
     );
     let mut launch = h.launch(
@@ -242,6 +248,85 @@ fn a_completed_session_worktree_is_listed_only_after_it_is_idle_merged_and_clean
             "target_bytes": null, "total_bytes": kib * 1024, "space": null, "can_remove": true
         }])
     );
+}
+
+fn report(h: &Host, word: &str) {
+    h.call(Request::SendText {
+        session: None,
+        id: "first".into(),
+        text: word.into(),
+        submit: true,
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_live_prompt_vetoes_the_same_turn_and_only_a_new_request_can_retry() {
+    let h = fixture();
+    let original = h.workspace();
+    let pending = completion(&original, "first");
+    let id = &original.current_agent("first").unwrap().id;
+    report(&h, "block");
+    wait_for_turn(&h, "first", "one", Status::Waiting);
+    let blocked = h.workspace();
+    assert_eq!(
+        original.session_outcome_version(id),
+        blocked.session_outcome_version(id)
+    );
+    let refusal = h.call(pending.clone()).unwrap_err().to_string();
+    assert!(h.workspace().terminal_tab("first").is_some());
+    assert_eq!(
+        h.workspace().current_agent("first").unwrap().outcome,
+        Outcome::Open
+    );
+
+    // The pane still accepts input. Replaying the refusal must not close it even now.
+    report(&h, "done");
+    wait_for_turn(&h, "first", "one", Status::Review);
+    assert_eq!(h.call(pending).unwrap_err().to_string(), refusal);
+    let before = h.workspace();
+    assert!(before.terminal_tab("first").is_some());
+    h.call(completion(&before, "first")).unwrap();
+    assert!(h.workspace().terminal_tab("first").is_none());
+}
+
+#[test]
+fn root_done_does_not_discard_a_childs_request_for_input() {
+    let h = fixture();
+    let request = completion(&h.workspace(), "first");
+    report(&h, "child");
+    wait_for(&h, "root completion report", |w| {
+        w.content
+            .get(&w.current_agent("first").unwrap().id)
+            .is_some_and(|c| c.signal_detail.contains("done"))
+    });
+    let w = h.workspace();
+    let s = w.current_agent("first").unwrap();
+    assert_eq!(of(&w, s, now()), Status::Review);
+    assert!(!can_complete_review(&w, s, now()));
+    assert!(h.call(request).is_err());
+    assert!(h.workspace().terminal_tab("first").is_some());
+    report(&h, "clear");
+    wait_for(&h, "only the hidden child changed", |w| {
+        w.current_agent("first")
+            .is_some_and(|s| can_complete_review(w, s, now()))
+    });
+    let fresh = completion(&h.workspace(), "first");
+    h.call(Request::Edit {
+        request: None,
+        edit: Edit::RenameSession {
+            id: s.id.clone(),
+            name: "Renamed".into(),
+        },
+    })
+    .unwrap();
+    h.call(fresh).unwrap();
+    let w = h.workspace();
+    assert!(w.terminal_tab("first").is_none());
+    assert!(w
+        .agent_sessions
+        .iter()
+        .any(|e| e.id == s.id && e.name == "Renamed"));
 }
 
 #[test]

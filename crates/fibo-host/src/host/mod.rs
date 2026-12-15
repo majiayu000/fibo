@@ -493,7 +493,8 @@ impl Host {
         if before == next.as_ref() {
             return Ok(());
         }
-        let turn_changed = before.map(|b| &b.state) != next.as_ref().map(|n| &n.state);
+        let turn_changed = before.map(|b| (&b.state, b.child_pending))
+            != next.as_ref().map(|n| (&n.state, n.child_pending));
         match next {
             Some(next) => self
                 .recognition

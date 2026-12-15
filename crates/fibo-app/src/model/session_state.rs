@@ -350,6 +350,7 @@ mod report_view_tests {
     #[test]
     fn a_report_reads_as_its_dot_and_one_line() {
         let report = |state: &str, app: &str, msg: &str, progress| ProgramReport {
+            child_pending: false,
             state: state.into(),
             kind: None,
             progress,

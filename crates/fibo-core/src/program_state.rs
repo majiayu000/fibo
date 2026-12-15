@@ -34,7 +34,13 @@ pub fn of_program(state: &str) -> Status {
 /// `working` starts no turn either: it resumes one asking you, while a turn its log has
 /// not begun or has ended stays as the log says. Codex reports a few seconds of
 /// working between turns, unprompted; a real turn is in its log within moments.
+/// Even a report that does not start a visible turn can veto automatic closure.
 pub fn apply(c: &mut Content, r: &ProgramReport) {
+    c.live_pending |= r.child_pending
+        || pending(&r.state)
+        || c.waits_for_answer()
+        || c.background.is_some_and(|b| b.keeps_working())
+        || c.left_behind_detail().is_some();
     let turn = turn(&r.state);
     let idle = turn == Turn::Interrupted;
     let in_turn = matches!(c.turn, Turn::Running | Turn::Waiting);
@@ -70,6 +76,10 @@ pub fn apply(c: &mut Content, r: &ProgramReport) {
     c.signal = not_ui!("程序上报").into();
     c.signal_at = r.since;
     c.signal_detail = t!("终端里的程序报告 {state}（OSC 7501）", state = &r.state);
+}
+
+pub fn pending(state: &str) -> bool {
+    matches!(state, "working" | "blocked" | "error")
 }
 
 #[cfg(test)]
