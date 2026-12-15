@@ -9,7 +9,7 @@ use std::io;
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard};
 use std::time::Instant;
 
-use super::lock;
+use super::{lock, Request};
 use fibo_platform::terminal as term;
 
 type Done = mpsc::SyncSender<io::Result<()>>;
@@ -351,5 +351,52 @@ mod tests {
         drop(paused);
         input.reply(vec![3]);
         assert_eq!(rx.try_recv().unwrap().bytes, [3]);
+    }
+}
+
+/// Pointer / mouse tracking frames (`lossy: true`) are never keyboard answers and must
+/// not clear a pending screen wait or record a submission.
+pub(super) fn input_marks(request: &Request) -> (bool, bool) {
+    match request {
+        Request::Input {
+            bytes,
+            lossy: false,
+        } => (
+            !bytes.is_empty(),
+            bytes.contains(&b'\r') || bytes.contains(&b'\n'),
+        ),
+        _ => (false, false),
+    }
+}
+
+#[cfg(test)]
+mod input_mark_tests {
+    use super::*;
+
+    #[test]
+    fn lossy_pointer_input_never_marks_typed_or_submitted() {
+        let mouse_with_cr = Request::Input {
+            bytes: b"\x1b[<35;10;13M\r".to_vec(),
+            lossy: true,
+        };
+        assert_eq!(input_marks(&mouse_with_cr), (false, false));
+
+        let empty = Request::Input {
+            bytes: vec![],
+            lossy: false,
+        };
+        assert_eq!(input_marks(&empty), (false, false));
+
+        let key = Request::Input {
+            bytes: b"y".to_vec(),
+            lossy: false,
+        };
+        assert_eq!(input_marks(&key), (true, false));
+
+        let enter = Request::Input {
+            bytes: b"\r".to_vec(),
+            lossy: false,
+        };
+        assert_eq!(input_marks(&enter), (true, true));
     }
 }

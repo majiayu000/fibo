@@ -126,6 +126,10 @@ pub struct Content {
     /// Counts entries into Waiting, so one dialog reported by several signals is one event.
     #[serde(default)]
     pub waiting_episode: u32,
+    /// A live wait can precede its log record and can recur without any log change.
+    /// This display key is never written back to the parser.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_event: Option<String>,
     /// How long this turn waited on the user (`clock_from`). Absent in cards written
     /// before 2026-11-18, whose clock counts from the turn's start as before.
     #[serde(default)]

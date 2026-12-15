@@ -141,6 +141,11 @@ impl Host {
                 c.signal_detail = "确认框已答，画面上的计时行又出现了".into();
             }
         }
+        for wait in self.waits.values() {
+            if let Some(c) = w.content.get_mut(&wait.session) {
+                Arc::make_mut(c).project_wait(&wait.key, wait.logged);
+            }
+        }
         // A prompt visible on a live agent's screen outranks a log that has not caught up.
         // The source stays marked so it is never mistaken for a transcript record.
         for s in w.agent_sessions.iter().filter(|s| s.current) {
@@ -163,7 +168,7 @@ impl Host {
                     c.turn = fibo_core::content::Turn::Waiting;
                     c.waiting = format!("{question}（画面上的提示）");
                     // The episode the log or a hook will record for this same dialog.
-                    c.waiting_episode += 1;
+                    c.begin_wait();
                     c.signal = "画面".into();
                     c.signal_detail = seen.detail();
                 }

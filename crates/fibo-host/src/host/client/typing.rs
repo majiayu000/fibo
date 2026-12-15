@@ -79,6 +79,7 @@ pub(super) fn send_queued_turn(
     id: &str,
     target: &ControlTarget,
 ) -> io::Result<()> {
+    let started = Instant::now();
     let (input, key) = {
         let host = lock(shared)?;
         let session = agent_control::session(&host.workspace, id, target)?;
@@ -106,7 +107,7 @@ pub(super) fn send_queued_turn(
         (live.input.clone(), key)
     };
     agent_control::write(shared, &input, id, Some(target), key, true)?;
-    typed_control(shared, id, key.contains(&b'\r'), Some(target))
+    typed_control(shared, id, key.contains(&b'\r'), Some(target), started)
 }
 
 #[derive(Clone, Copy)]
@@ -124,6 +125,7 @@ pub(super) fn send_message(
     submit: Option<&[u8]>,
     scope: MessageTarget<'_>,
 ) -> io::Result<()> {
+    let started = Instant::now();
     if text.contains('\x1b') {
         return Err(io::Error::other(t!("文本包含终端控制字符")));
     }
@@ -193,16 +195,19 @@ pub(super) fn send_message(
             MessageTarget::Session(session) => {
                 write_session(session, bytes.into_bytes(), true)?;
                 if let Some(session) = session {
-                    record_session_input(shared, id, session, false);
+                    record_session_input(shared, id, session, false, started);
                 }
             }
         }
-    }
-    // Do not clear a prompt that appeared during a report or attachment paste.
-    match scope {
-        MessageTarget::Session(None) => typed(shared, id, false)?,
-        MessageTarget::Control(target) => typed_control(shared, id, false, Some(target))?,
-        MessageTarget::Session(Some(_)) | MessageTarget::Report(_) | MessageTarget::Pictures(_) => {
+        // Do not clear a prompt that appeared during a report or attachment paste.
+        match scope {
+            MessageTarget::Session(None) => typed(shared, id, false, started)?,
+            MessageTarget::Control(target) => {
+                typed_control(shared, id, false, Some(target), started)?
+            }
+            MessageTarget::Session(Some(_))
+            | MessageTarget::Report(_)
+            | MessageTarget::Pictures(_) => {}
         }
     }
     let Some(submit) = submit else {
@@ -218,9 +223,13 @@ pub(super) fn send_message(
             target.write(shared, id, submit, false)?;
             // The message already went into the right pane. Status bookkeeping must
             // not make its receipt report a failure because the turn advanced.
-            if let Err(error) =
-                typed_control(shared, id, submit.contains(&b'\r'), target.control.as_ref())
-            {
+            if let Err(error) = typed_control(
+                shared,
+                id,
+                submit.contains(&b'\r'),
+                target.control.as_ref(),
+                started,
+            ) {
                 eprintln!("terminal {id}: recording a sent image message: {error}");
             }
             return Ok(());
@@ -231,10 +240,10 @@ pub(super) fn send_message(
     write_session(session, submit.to_vec(), false)?;
     let entered = submit.contains(&b'\r');
     if let Some(session) = session {
-        record_session_input(shared, id, session, entered);
+        record_session_input(shared, id, session, entered, started);
         Ok(())
     } else {
-        typed(shared, id, entered)
+        typed(shared, id, entered, started)
     }
 }
 
@@ -410,6 +419,7 @@ pub(super) fn send_keys_for(
     keys: &[String],
     target: Option<&ControlTarget>,
 ) -> io::Result<()> {
+    let started = Instant::now();
     if keys.is_empty() || keys.len() > 64 {
         return Err(io::Error::other(t!("一次发 1 到 64 个按键")));
     }
@@ -443,10 +453,17 @@ pub(super) fn send_keys_for(
         (live.input.clone(), bytes)
     };
     agent_control::write(shared, &input, id, target, bytes, false)?;
-    typed_control(shared, id, keys.iter().any(|k| k == "enter"), target)
+    typed_control(
+        shared,
+        id,
+        keys.iter().any(|k| k == "enter"),
+        target,
+        started,
+    )
 }
 /// Raw input from another desktop's pane, written as it came.
 pub(in crate::host) fn type_input(shared: &Shared, id: &str, bytes: &[u8]) -> io::Result<()> {
+    let started = Instant::now();
     if bytes.is_empty() || bytes.len() > 64 << 10 {
         return Err(io::Error::other(t!("一次发 1 字节到 64 KiB")));
     }
@@ -464,7 +481,7 @@ pub(in crate::host) fn type_input(shared: &Shared, id: &str, bytes: &[u8]) -> io
         live.input.clone()
     };
     input.write(bytes)?;
-    typed(shared, id, bytes.contains(&b'\r'))
+    typed(shared, id, bytes.contains(&b'\r'), started)
 }
 /// How often the cursor is looked at again on the way to 「trust」, and how many times.
 const TRUST_STEP: Duration = Duration::from_millis(400);
@@ -535,6 +552,7 @@ pub(super) fn interrupt(
     id: &str,
     target: Option<&ControlTarget>,
 ) -> io::Result<()> {
+    let started = Instant::now();
     let w = lock(shared)?.snapshot();
     let session = match target {
         Some(target) => agent_control::session(&w, id, target)?,
@@ -588,14 +606,14 @@ pub(super) fn interrupt(
             agent_control::write(shared, &input, id, target, key, false)?;
         }
     }
-    typed_control(shared, id, false, target)
+    typed_control(shared, id, false, target, started)
 }
 /// The write succeeded. If the terminal has since rebound, leave the new
 /// conversation's question and the terminal's submission history alone.
-fn record_session_input(shared: &Shared, id: &str, session: &str, entered: bool) {
+fn record_session_input(shared: &Shared, id: &str, session: &str, entered: bool, started: Instant) {
     let result = lock(shared).and_then(|mut host| {
         if check_session(&host.workspace, id, Some(session)).is_ok() {
-            host.answer_screen_wait(id)?;
+            host.answer_screen_wait(id, started)?;
             if entered {
                 note_submission(&mut host, id);
             }
@@ -610,8 +628,8 @@ fn record_session_input(shared: &Shared, id: &str, session: &str, entered: bool)
 
 /// Same as typing in the app: the prompt on screen is no longer waiting on the user, and
 /// Enter submits.
-fn typed(shared: &Shared, id: &str, entered: bool) -> io::Result<()> {
-    typed_control(shared, id, entered, None)
+fn typed(shared: &Shared, id: &str, entered: bool, started: Instant) -> io::Result<()> {
+    typed_control(shared, id, entered, None, started)
 }
 
 fn typed_control(
@@ -619,13 +637,14 @@ fn typed_control(
     id: &str,
     entered: bool,
     target: Option<&ControlTarget>,
+    started: Instant,
 ) -> io::Result<()> {
     {
         let mut host = lock(shared)?;
         if let Some(target) = target {
             agent_control::session(&host.workspace, id, target)?;
         }
-        host.answer_screen_wait(id)?;
+        host.answer_screen_wait(id, started)?;
     }
     if entered {
         record_submission(shared, id)?;
@@ -655,8 +674,8 @@ mod session_tests {
 
         // The original received the bytes, then this terminal was rebound before
         // the sender got its receipt and tried to record the answer.
-        record_session_input(&shared, "t", "original", false);
-        record_session_input(&shared, "t", "original", true);
+        record_session_input(&shared, "t", "original", false, Instant::now());
+        record_session_input(&shared, "t", "original", true, Instant::now());
         {
             let host = lock(&shared).unwrap();
             assert!(
@@ -669,7 +688,7 @@ mod session_tests {
             assert!(!host.submits.contains_key("t"));
         }
 
-        record_session_input(&shared, "t", "replacement", true);
+        record_session_input(&shared, "t", "replacement", true, Instant::now());
         {
             let host = lock(&shared).unwrap();
             assert!(!host.screen_waits.contains_key("t"));

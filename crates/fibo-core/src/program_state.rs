@@ -57,7 +57,7 @@ pub fn apply(c: &mut Content, r: &ProgramReport) {
             } else {
                 t!("{said}（程序上报）", said)
             };
-            c.waiting_episode += 1;
+            c.begin_wait();
         }
         if turn == Turn::Error && c.error.is_empty() {
             c.error = if said.is_empty() {

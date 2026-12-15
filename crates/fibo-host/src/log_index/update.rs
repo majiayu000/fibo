@@ -24,14 +24,25 @@ impl Index {
     ) -> io::Result<()> {
         self.amend(runtime, cli_id, path, |parser, at, source| {
             parser.hook(event, facts, at, source);
-            Ok(())
+            Ok(true)
         })
+        .map(|_| ())
     }
     /// The user's input answered what the session waits on (`Content::answer`).
-    pub fn answered(&self, runtime: Agent, cli_id: &str, path: &str) -> io::Result<()> {
-        self.amend(runtime, cli_id, path, |parser, at, _| {
+    pub fn answered(
+        &self,
+        runtime: Agent,
+        cli_id: &str,
+        path: &str,
+        seen: &fibo_core::content::Content,
+        at: u64,
+    ) -> io::Result<bool> {
+        self.amend(runtime, cli_id, path, |parser, _, _| {
+            if !parser.card.same_unanswered_wait(seen) {
+                return Ok(false);
+            }
             parser.card.answer(at);
-            Ok(())
+            Ok(true)
         })
     }
     /// One poll of a waiting session. `status` is the CLI's answer, if it gave one; either
@@ -56,7 +67,7 @@ impl Index {
             if let Some(status) = status {
                 parser.official(status, at, source);
             }
-            Ok(())
+            Ok(true)
         })?;
         Ok(true)
     }
@@ -77,8 +88,8 @@ impl Index {
             &mut crate::content::Parser,
             u64,
             fibo_core::content::Source,
-        ) -> io::Result<()>,
-    ) -> io::Result<()> {
+        ) -> io::Result<bool>,
+    ) -> io::Result<bool> {
         let mut held = self.write_held()?;
         let source = fibo_core::content::Source {
             path: path.into(),
@@ -96,9 +107,11 @@ impl Index {
                     .as_ref()
                     .is_none_or(|(id, _)| id != cli_id)
             {
-                return Ok(());
+                return Ok(false);
             }
-            apply(&mut e.parser, fibo_core::content::now(), source)?;
+            if !apply(&mut e.parser, fibo_core::content::now(), source)? {
+                return Ok(false);
+            }
             let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)
                 .map_err(err)?;
             let written = write_cursor(&tx, path, e.runtime, &e.cursor)
@@ -111,20 +124,22 @@ impl Index {
                 held.entries.remove(path);
             }
             held.writes.record(path);
-            return written;
+            return written.map(|_| true);
         }
         if indexed_inode(&self.db, runtime, cli_id, path)?.is_none() {
-            return Ok(());
+            return Ok(false);
         }
         let mut parser = crate::content::load(&self.db, path)?;
-        apply(&mut parser, fibo_core::content::now(), source)?;
+        if !apply(&mut parser, fibo_core::content::now(), source)? {
+            return Ok(false);
+        }
         let tx =
             Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate).map_err(err)?;
         crate::content::save(&tx, path, &parser)?;
         tx.commit().map_err(err)?;
         held.writes.record(path);
         drop(held);
-        Ok(())
+        Ok(true)
     }
     /// Read [offset, captured size) only; a bounded partial line survives restart.
     /// First import reads a 16 KiB identity header and at most 128 KiB of recent content.

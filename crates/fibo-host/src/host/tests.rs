@@ -4,11 +4,20 @@ pub(super) fn fixture() -> (Host, std::path::PathBuf) {
     fs::create_dir_all(&root).unwrap();
     let (store, _) = Store::open(&root).unwrap();
     let index = crate::log_index::Index::open(&root, vec![]).unwrap();
-    let transcripts = Arc::new(Mutex::new(index.fork(&root).unwrap()));
-    let host = Host {
+    (test_host(&root, store, Workspace::default(), index), root)
+}
+
+pub(super) fn test_host(
+    root: &Path,
+    store: Store,
+    workspace: Workspace,
+    index: crate::log_index::Index,
+) -> Host {
+    let transcripts = Arc::new(Mutex::new(index.fork(root).unwrap()));
+    Host {
         transcripts,
         store,
-        workspace: Workspace::default(),
+        workspace,
         terminals: HashMap::new(),
         terminal_tokens: HashMap::new(),
         closed: Default::default(),
@@ -37,6 +46,7 @@ pub(super) fn fixture() -> (Host, std::path::PathBuf) {
         http_asks: HashMap::new(),
         screen_waits: HashMap::new(),
         screen_answered: HashMap::new(),
+        waits: HashMap::new(),
         title_busy: HashMap::new(),
         screen_busy: HashMap::new(),
         hooks: Default::default(),
@@ -44,8 +54,7 @@ pub(super) fn fixture() -> (Host, std::path::PathBuf) {
         shell_watch: Default::default(),
         reconciled: HashMap::new(),
         remote: None,
-    };
-    (host, root)
+    }
 }
 pub(super) fn session(
     id: &str,
@@ -346,6 +355,7 @@ fn a_permission_wait_reaches_the_first_banner_without_enabling_terminal_answers(
             .insert("t".into(), explain(rules.clone(), &tail));
         let expected = Content {
             permission_prompt: true,
+            live_pending: true,
             ..waiting.clone()
         };
         let snapshot = host.snapshot();
@@ -355,6 +365,10 @@ fn a_permission_wait_reaches_the_first_banner_without_enabling_terminal_answers(
         let mut old = serde_json::to_value(&expected).unwrap();
         assert_eq!(
             old.as_object_mut().unwrap().remove("permission_prompt"),
+            Some(json!(true))
+        );
+        assert_eq!(
+            old.as_object_mut().unwrap().remove("live_pending"),
             Some(json!(true))
         );
         assert_eq!(serde_json::from_value::<Content>(old).unwrap(), waiting);
@@ -408,8 +422,63 @@ fn a_permission_wait_reaches_the_first_banner_without_enabling_terminal_answers(
     );
     assert_eq!(question.question(), Some("Which option?"));
     host.screen_waits.insert("t".into(), question);
-    assert_eq!(host.snapshot().content["live"].as_ref(), &waiting);
+    assert_eq!(
+        host.snapshot().content["live"].as_ref(),
+        &Content {
+            live_pending: true,
+            ..waiting
+        }
+    );
     drop(host);
     drop(shared);
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn waits_are_unique_after_a_screen_only_answer() {
+    use fibo_core::hook::Event;
+    let (mut host, root) = fixture();
+    host.workspace = fibo_core::sample::every_state();
+    host.workspace.settings.notifications = true;
+    let shared = Arc::new(Mutex::new(host));
+    let ask = |topic: &str| {
+        let question = crate::screen_rules::explain(
+            crate::screen_rules::default_rules(),
+            &format!("{topic}?\n❯ 1. First\n  2. Second\nEnter to select · Esc to cancel"),
+        );
+        assert!(question.waiting());
+        let key = {
+            let mut host = lock(&shared).unwrap();
+            host.set_screen_wait("pty-running", Some(question)).unwrap();
+            let snap = host.snapshot();
+            assert_eq!(
+                snap.content["running"].turn,
+                fibo_core::content::Turn::Waiting
+            );
+            snap.content["running"].event_key(Event::Waiting)
+        };
+        let reply = client::dispatch(
+            &shared,
+            Request::ClaimNotification {
+                desktop: None,
+                session: "running".into(),
+                key: key.clone(),
+                approval: false,
+            },
+        )
+        .unwrap();
+        let ok = matches!(reply, Reply::NotificationClaimed(true));
+        (key, ok)
+    };
+    let a = ask("Which option");
+    overlay::answer_screen_wait(&shared, "pty-running", Instant::now()).unwrap();
+    assert_eq!(
+        lock(&shared).unwrap().snapshot().content["running"].turn,
+        fibo_core::content::Turn::Running
+    );
+    let b = ask("Which color");
+    assert_ne!(a.0, b.0);
+    drop(shared);
+    fs::remove_dir_all(root).unwrap();
+    assert!(a.1 && b.1, "both new prompts should be claimable");
 }

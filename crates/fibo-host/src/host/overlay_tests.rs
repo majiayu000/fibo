@@ -298,8 +298,7 @@ fn overlay_bump_preserves_workspace_write_error_until_real_commit_succeeds() {
     let _ = fs::remove_dir_all(root);
 }
 
-#[test]
-fn answer_screen_wait_records_answer_off_host_lock_and_clears_wait() {
+fn waiting_fixture() -> (Shared, std::path::PathBuf) {
     let (mut host, root) = super::super::tests::fixture();
     let logs = root.join("logs");
     fs::create_dir_all(&logs).unwrap();
@@ -343,10 +342,16 @@ fn answer_screen_wait_records_answer_off_host_lock_and_clears_wait() {
         crate::screen_rules::bundled(Agent::Claude),
         "Do you want to continue?\n❯ 1. Yes\n  2. No",
     );
-    host.screen_waits.insert("t".into(), waiting);
+    host.set_screen_wait("t", Some(waiting)).unwrap();
 
     let shared = Arc::new(Mutex::new(host));
-    answer_screen_wait(&shared, "t").unwrap();
+    (shared, root)
+}
+
+#[test]
+fn answer_screen_wait_records_answer_off_host_lock_and_clears_wait() {
+    let (shared, root) = waiting_fixture();
+    answer_screen_wait(&shared, "t", Instant::now()).unwrap();
     let host = lock(&shared).unwrap();
     assert!(!host.screen_waits.contains_key("t"));
     assert!(host.screen_answered.contains_key("t"));
@@ -460,4 +465,240 @@ fn host_status_and_association_do_not_block_during_index_phase1_read() {
     drop(index);
     drop(shared);
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_late_answer_leaves_the_next_wait_alone() {
+    let (shared, root) = waiting_fixture();
+    let pause = lock(&shared).unwrap().index.fork_current().unwrap();
+    // Only control scheduling. The real fork shares the existing index gate.
+    pause
+        .with_gate_held(|| {
+            let reader = Arc::clone(&shared);
+            let worker = thread::spawn(move || answer_screen_wait(&reader, "t", Instant::now()));
+            let cutoff = Instant::now() + Duration::from_secs(5);
+            loop {
+                let mut host = lock(&shared).unwrap();
+                if host.screen_answered.contains_key("t") {
+                    // A has released the Host lock. B arrives through the real setter.
+                    let next = crate::screen_rules::explain(
+                        crate::screen_rules::default_rules(),
+                        "Which color?\n❯ 1. First\n  2. Second\nEnter to select · Esc to cancel",
+                    );
+                    assert!(next.waiting());
+
+                    host.set_screen_wait("t", Some(next)).unwrap();
+                    assert!(host.screen_waits["t"].waiting());
+                    break;
+                }
+                drop(host);
+                assert!(
+                    Instant::now() < cutoff,
+                    "fixture failed to reach index gate"
+                );
+                thread::yield_now();
+            }
+            worker
+        })
+        .join()
+        .unwrap()
+        .unwrap();
+    let kept = lock(&shared)
+        .unwrap()
+        .screen_waits
+        .get("t")
+        .is_some_and(|q| q.waiting());
+
+    drop(shared);
+    fs::remove_dir_all(root).unwrap();
+    assert!(kept, "the old index callback cleared a newer screen wait");
+}
+
+#[test]
+fn a_repaint_keeps_one_wait_but_a_return_to_work_ends_it() {
+    let (mut host, root) = super::super::tests::fixture();
+    host.workspace = fibo_core::sample::every_state();
+    let id = "pty-running";
+    let key =
+        |host: &Host| host.snapshot().content["running"].event_key(fibo_core::hook::Event::Waiting);
+    let say = |host: &mut Host, state: &str| {
+        host.program_said(
+            id,
+            Some(Said {
+                child_pending: false,
+                state: state.into(),
+                kind: None,
+                progress: None,
+                app: "claude".into(),
+                title: String::new(),
+                msg: String::new(),
+            }),
+        )
+        .unwrap()
+    };
+    let ask = || {
+        crate::screen_rules::explain(
+            crate::screen_rules::default_rules(),
+            "Which option?\n❯ 1. First\n  2. Second\nEnter to select · Esc to cancel",
+        )
+    };
+    host.set_screen_wait(id, Some(ask())).unwrap();
+    let first = key(&host);
+    host.answer_screen_wait(id, Instant::now()).unwrap();
+    host.set_screen_wait(id, Some(ask())).unwrap();
+    assert_eq!(key(&host), first, "an arrow can repaint the same question");
+    say(&mut host, "blocked");
+    assert_eq!(
+        key(&host),
+        first,
+        "a second source confirms the same question"
+    );
+    host.set_screen_wait(id, None).unwrap();
+    say(&mut host, "working");
+    say(&mut host, "blocked");
+    let second = key(&host);
+    assert_ne!(first, second);
+    assert_eq!(second, key(&host));
+    host.set_screen_wait(id, Some(ask())).unwrap();
+    assert_eq!(second, key(&host));
+    drop(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn an_earlier_input_cannot_answer_a_new_index_wait_in_memory_or_after_restart() {
+    let (shared, root) = waiting_fixture();
+    let mut host = lock(&shared).unwrap();
+    let started = Instant::now();
+    let answer = host.take_answer("t", started).unwrap().unwrap();
+    let s = &answer.session;
+    for signal in ["PostToolUse", "PermissionRequest"] {
+        host.index
+            .hook(
+                s.runtime,
+                &s.cli_session_id,
+                &s.transcript,
+                signal,
+                &HookFacts::default(),
+            )
+            .unwrap();
+    }
+    let current = |index: &crate::log_index::Index| {
+        index
+            .card_for(s.runtime, &s.cli_session_id, &s.transcript)
+            .unwrap()
+            .unwrap()
+    };
+    let second = current(&host.index);
+    assert!(second.waits_for_answer());
+    assert_ne!(second.waiting_episode, answer.card.waiting_episode);
+    assert!(!answer.record(&host.index).unwrap());
+    host.index.flush().unwrap();
+    let cold = crate::log_index::Index::open(&root, vec![(s.runtime, root.join("logs"))]).unwrap();
+    assert!(!answer.record(&cold).unwrap());
+    assert!(current(&cold).waits_for_answer());
+    let mut next = host.workspace.clone();
+    next.content.insert(s.id.clone(), Arc::new(second));
+    host.commit(next).unwrap();
+    host.answer_screen_wait("t", started).unwrap();
+    assert!(
+        current(&host.index).waits_for_answer(),
+        "a write initiated before the new hook"
+    );
+    drop((cold, host));
+    drop(shared);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn the_log_can_take_over_the_same_screen_event_until_the_wait_ends() {
+    use fibo_core::hook::Event;
+    let (mut host, root) = super::super::tests::fixture();
+    host.workspace = fibo_core::sample::every_state();
+    let id = "pty-running";
+    let prompt = crate::screen_rules::explain(
+        crate::screen_rules::default_rules(),
+        "Which option?\n❯ 1. First\n  2. Second\nEnter to select · Esc to cancel",
+    );
+    host.set_screen_wait(id, Some(prompt.clone())).unwrap();
+    let key = |host: &Host| host.snapshot().content["running"].event_key(Event::Waiting);
+    let first = key(&host);
+    let mut next = host.workspace.clone();
+    let c = Arc::make_mut(next.content.get_mut("running").unwrap());
+    c.turn = Turn::Waiting;
+    c.begin_wait();
+    host.commit(next).unwrap();
+    assert_eq!(key(&host), first);
+    host.set_screen_wait(id, None).unwrap();
+    assert_eq!(key(&host), first, "still waiting on the log");
+    let mut next = host.workspace.clone();
+    Arc::make_mut(next.content.get_mut("running").unwrap()).turn = Turn::Running;
+    host.commit(next).unwrap();
+    host.set_screen_wait(id, Some(prompt)).unwrap();
+    assert_ne!(key(&host), first);
+    drop(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_new_screen_question_does_not_inherit_an_old_log_question_or_answer_it() {
+    let (shared, root) = waiting_fixture();
+    let mut host = lock(&shared).unwrap();
+    let first = host.snapshot().content["live"].event_key(fibo_core::hook::Event::Waiting);
+    let prompt = crate::screen_rules::explain(
+        crate::screen_rules::default_rules(),
+        "Which option?\n❯ 1. First\n  2. Second\nEnter to select · Esc to cancel",
+    );
+    host.set_screen_wait("t", Some(prompt)).unwrap();
+    let next = host.snapshot();
+    let second = &next.content["live"];
+    assert_ne!(second.event_key(fibo_core::hook::Event::Waiting), first);
+    assert!(second.waiting.contains("Which option"));
+    host.answer_screen_wait("t", Instant::now()).unwrap();
+    assert!(host.workspace.content["live"].waits_for_answer());
+    drop(host);
+    drop(shared);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn resumed_work_retires_the_log_wait_and_handoff_keeps_the_new_event() {
+    use fibo_core::hook::Event;
+    let (shared, root) = waiting_fixture();
+    let mut host = lock(&shared).unwrap();
+    let key = |host: &Host| host.snapshot().content["live"].event_key(Event::Waiting);
+    let say = |host: &mut Host, state: &str| {
+        host.program_said(
+            "t",
+            Some(Said {
+                child_pending: false,
+                state: state.into(),
+                kind: None,
+                progress: None,
+                app: "claude".into(),
+                title: String::new(),
+                msg: String::new(),
+            }),
+        )
+        .unwrap()
+    };
+    let first = key(&host);
+    say(&mut host, "blocked");
+    assert_eq!(first, key(&host));
+    host.set_screen_wait("t", None).unwrap();
+    say(&mut host, "working");
+    say(&mut host, "blocked");
+    let second = key(&host);
+    assert_ne!(first, second);
+    let handed = host.handoff_wait("t").unwrap();
+    host.waits.clear();
+    host.restore_wait("t", handed.clone());
+    assert_eq!(second, key(&host));
+    host.waits.clear();
+    Arc::make_mut(host.workspace.content.get_mut("live").unwrap()).turn_key = "another turn".into();
+    host.restore_wait("t", handed);
+    assert!(host.waits.is_empty());
+    drop(host);
+    drop(shared);
+    fs::remove_dir_all(root).unwrap();
 }

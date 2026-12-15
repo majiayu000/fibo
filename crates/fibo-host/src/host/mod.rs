@@ -44,6 +44,7 @@ mod shell_watch;
 mod snapshot;
 mod start_dir;
 mod status;
+mod wait;
 mod wait_log;
 mod worker_health;
 use association::*;
@@ -116,6 +117,7 @@ struct Host {
     /// Terminal -> what its CLI's own API says it asks.
     http_asks: HashMap<String, http_ask::ScopedAsk>,
     screen_waits: HashMap<String, crate::screen_rules::Explained>,
+    waits: HashMap<String, wait::Wait>,
     /// Terminal -> when the user last answered what its screen asked. A quiet-screen read
     /// taken before then saw the question still drawn and must not bring it back.
     screen_answered: HashMap<String, std::time::Instant>,
@@ -192,27 +194,6 @@ fn geometry(cols: u16, rows: u16) -> io::Result<()> {
     Ok(())
 }
 impl Host {
-    fn set_screen_wait(
-        &mut self,
-        terminal: &str,
-        seen: Option<crate::screen_rules::Explained>,
-    ) -> io::Result<()> {
-        let before = self.screen_waits.get(terminal).and_then(|e| e.question());
-        let changed = before != seen.as_ref().and_then(|e| e.question());
-        if let Some(question) = before.filter(|_| seen.as_ref().is_none_or(|e| !e.waiting())) {
-            wait_log::ended(terminal, question);
-        }
-        match seen {
-            Some(e) => self.screen_waits.insert(terminal.into(), e),
-            None => self.screen_waits.remove(terminal),
-        };
-        // Why nothing matched rides along with the next revision; it is no change itself.
-        if !changed {
-            return Ok(());
-        }
-        // Nothing to store; a new revision makes clients fetch the overlaid snapshot.
-        self.bump_overlay_revision()
-    }
     /// Asks the CLIs off the lock (`claude agents --json`, Codex `thread/read`) and applies the
     /// result. Returns when to look again for sessions held back by the rate limit.
     /// Current sessions showing a dialog projected from one of their subagents.
@@ -505,6 +486,8 @@ impl Host {
         }
         let turn_changed = before.map(|b| (&b.state, b.child_pending))
             != next.as_ref().map(|n| (&n.state, n.child_pending));
+        let resuming = before.is_some();
+        let state_changed = before.map(|r| &r.state) != next.as_ref().map(|r| &r.state);
         match next {
             Some(next) => self
                 .recognition
@@ -512,6 +495,9 @@ impl Host {
                 .insert(terminal.into(), next),
             None => self.recognition.terminal_reports.remove(terminal),
         };
+        if state_changed {
+            self.program_wait(terminal, resuming);
+        }
         if turn_changed && self.workspace.current_agent(terminal).is_some() {
             // Nothing to store; a new revision makes clients fetch the overlaid snapshot.
             self.bump_overlay_revision()
@@ -683,6 +669,14 @@ impl Host {
             is.get(p.terminal.as_str())
                 .is_some_and(|s| s.id == p.session)
         });
+        for (terminal, old) in was {
+            if is.get(terminal).is_none_or(|s| s.id != old.id) {
+                self.waits.remove(terminal);
+                self.screen_waits.remove(terminal);
+                self.http_asks.remove(terminal);
+            }
+        }
+        self.log_waits(&next, &is);
         // Reopening a pane supersedes its close, including any armed grace timer.
         self.closed.retain(|id, closing| {
             let unplaced = next.terminal_tab(id).is_none();

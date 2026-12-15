@@ -50,6 +50,14 @@ impl Host {
             .collect()
     }
 
+    pub(super) fn run_token(&self, terminal: &str) -> Option<&str> {
+        let s = self.workspace.current_agent(terminal)?;
+        let mut procs = self.agent_pids.values().filter(|p| p.session == s.id);
+        let p = procs.next()?;
+        (p.terminal == terminal && p.started.is_some() && procs.next().is_none())
+            .then_some(&p.token)
+    }
+
     /// The OS delivers only a pid. An exit queued for its previous owner must
     /// not release a replacement that is still alive with its own command line.
     pub(super) fn observed_exit(&mut self, pid: u32) -> io::Result<()> {

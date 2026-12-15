@@ -373,6 +373,16 @@ pub struct Handed {
     /// Per-terminal capability token authenticating `Request::Hook` after handoff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hook_token: Option<String>,
+    /// Display identity only. A receiving host must re-observe approval rights.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<HandedWait>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedWait {
+    pub target: ControlTarget,
+    pub key: String,
+    pub logged: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -173,11 +173,12 @@ pub(in crate::host) fn handle(
             return Err(approval::gone());
         }
     }
+    let started = Instant::now();
     cli_http::reply(api, &offer.endpoint, &pending.id, true, false)
         .map_err(|_| io::Error::other("phone approval result unavailable"))?;
     let mut host = lock(shared)?;
     if scope(&host, &request).is_some_and(|(_, s)| s == offer.scope) {
-        approval::finish_display(&mut host, &offer.scope.terminal);
+        approval::finish_display(&mut host, &offer.scope.terminal, started);
     }
     Ok(Reply::Ok)
 }

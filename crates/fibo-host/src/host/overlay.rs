@@ -35,92 +35,114 @@ impl Host {
         self.publish_status()
     }
 
-    /// The user answered the prompt on this terminal: it no longer waits on them.
-    pub(super) fn answer_screen_wait(&mut self, terminal: &str) -> io::Result<()> {
-        self.screen_answered
-            .insert(terminal.into(), std::time::Instant::now());
-        self.http_asks.remove(terminal);
-        self.note_answer(terminal)?;
-        self.set_screen_wait(terminal, None)
+    /// Dismiss the observed prompt before releasing the lock. Later I/O may
+    /// update that exact log wait, but can never clear another screen.
+    fn take_answer(&mut self, terminal: &str, started: Instant) -> io::Result<Option<Answer>> {
+        if self
+            .waits
+            .get(terminal)
+            .is_some_and(|wait| wait.changed > started)
+        {
+            return Ok(None);
+        }
+        let at = fibo_core::content::now().saturating_sub(started.elapsed().as_secs());
+        self.dismiss_wait(terminal)?;
+        let Some(session) = self
+            .workspace
+            .current_agent(terminal)
+            .filter(|s| !s.transcript.is_empty())
+        else {
+            return Ok(None);
+        };
+        let Some(card) = self.workspace.content.get(&session.id).filter(|c| {
+            c.waits_for_answer()
+                && self
+                    .waits
+                    .get(terminal)
+                    .is_none_or(|w| w.logged == Some(c.waiting_episode))
+        }) else {
+            return Ok(None);
+        };
+        Ok(Some(Answer {
+            session: session.clone(),
+            card: Arc::clone(card),
+            at,
+        }))
     }
 
-    /// A conversation waiting on the user learns when they answered, so its turn clock
-    /// leaves out only the wait and not the work after it (`Waited::answered`).
-    pub(super) fn note_answer(&mut self, terminal: &str) -> io::Result<()> {
-        let Some(s) = self.workspace.current_agent(terminal).cloned() else {
-            return Ok(());
-        };
-        let open = (self.workspace.content.get(&s.id)).is_some_and(|c| c.waits_for_answer());
-        if !open || s.transcript.is_empty() {
-            return Ok(());
+    pub(super) fn answer_screen_wait(
+        &mut self,
+        terminal: &str,
+        started: Instant,
+    ) -> io::Result<()> {
+        if let Some(answer) = self.take_answer(terminal, started)? {
+            if answer.record(&self.index)? {
+                answer.publish(self, terminal)?;
+            }
         }
-        let cli = &s.cli_session_id;
-        let log = &s.transcript;
-        self.index.answered(s.runtime, cli, log)?;
-        let Some(card) = self.index.card_for(s.runtime, cli, log)? else {
-            return Ok(());
-        };
-        let mut next = self.workspace.clone();
-        next.content.insert(s.id, std::sync::Arc::new(card));
-        self.commit(next)
+        Ok(())
     }
 }
 
-/// Same as `Host::answer_screen_wait`, but runs the index update (`answered` + `card_for`)
-/// on an independent forked connection outside the global `Host` lock.
-pub(super) fn answer_screen_wait(shared: &Shared, terminal: &str) -> io::Result<()> {
-    let pending = {
-        let mut host = lock(shared)?;
-        host.screen_answered
-            .insert(terminal.into(), std::time::Instant::now());
-        host.http_asks.remove(terminal);
-        let candidate = host
+struct Answer {
+    session: AgentSession,
+    card: Arc<Content>,
+    at: u64,
+}
+
+impl Answer {
+    fn record(&self, index: &crate::log_index::Index) -> io::Result<bool> {
+        let s = &self.session;
+        index.answered(
+            s.runtime,
+            &s.cli_session_id,
+            &s.transcript,
+            &self.card,
+            self.at,
+        )
+    }
+
+    /// Preserve all newer observations. The index will supply the timestamp
+    /// during normal refresh if the card has already moved on.
+    fn publish(self, host: &mut Host, terminal: &str) -> io::Result<()> {
+        let id = &self.session.id;
+        if !host
             .workspace
             .current_agent(terminal)
-            .filter(|s| {
-                !s.transcript.is_empty()
-                    && host
-                        .workspace
-                        .content
-                        .get(&s.id)
-                        .is_some_and(|c| c.waits_for_answer())
-            })
-            .map(|s| {
-                (
-                    s.id.clone(),
-                    s.runtime,
-                    s.cli_session_id.clone(),
-                    s.transcript.clone(),
-                )
-            });
-        match candidate {
-            Some((id, runtime, cli, log)) => Some((id, runtime, cli, log, host.index.forker()?)),
-            None => {
-                host.set_screen_wait(terminal, None)?;
-                return Ok(());
-            }
+            .is_some_and(|s| s.id == *id && s.transcript == self.session.transcript)
+            || !host
+                .workspace
+                .content
+                .get(id)
+                .is_some_and(|c| Arc::ptr_eq(c, &self.card))
+        {
+            return Ok(());
         }
-    };
-    let Some((id, runtime, cli, log, forker)) = pending else {
-        return Ok(());
-    };
-    let index = forker.open()?;
-    index.answered(runtime, &cli, &log)?;
-    let card = index.card_for(runtime, &cli, &log)?;
-    let mut host = lock(shared)?;
-    if let Some(card) = card {
-        let still_same = host
-            .workspace
-            .agent_sessions
-            .iter()
-            .any(|s| s.id == id && s.transcript == log);
-        if still_same {
-            let mut next = host.workspace.clone();
-            next.content.insert(id, std::sync::Arc::new(card));
-            host.commit(next)?;
+        let mut next = host.workspace.clone();
+        if let Some(c) = next.content.get_mut(id) {
+            Arc::make_mut(c).answer(self.at);
         }
+        host.commit(next)
     }
-    host.set_screen_wait(terminal, None)
+}
+
+/// An attached terminal can keep draining the PTY while the index is busy.
+pub(super) fn answer_screen_wait(
+    shared: &Shared,
+    terminal: &str,
+    started: Instant,
+) -> io::Result<()> {
+    let (answer, forker) = {
+        let mut host = lock(shared)?;
+        let Some(answer) = host.take_answer(terminal, started)? else {
+            return Ok(());
+        };
+        (answer, host.index.forker()?)
+    };
+    if answer.record(&forker.open()?)? {
+        answer.publish(&mut *lock(shared)?, terminal)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

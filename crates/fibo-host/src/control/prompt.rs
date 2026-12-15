@@ -54,7 +54,10 @@ pub(super) fn prompt(a: Args) -> io::Result<()> {
             session: &session.id,
             prior_turn: w.current_turn(&session.id),
             phase: phase_before,
-            waiting_episode: w.content.get(&session.id).map_or(0, |c| c.waiting_episode),
+            waiting: w
+                .content
+                .get(&session.id)
+                .map(|c| c.event_key(fibo_core::hook::Event::Waiting)),
         };
         let done = wait(
             &a.socket,
@@ -91,7 +94,7 @@ struct BeforePrompt<'a> {
     session: &'a str,
     prior_turn: Option<&'a str>,
     phase: Phase,
-    waiting_episode: u32,
+    waiting: Option<String>,
 }
 
 impl BeforePrompt<'_> {
@@ -110,9 +113,9 @@ impl BeforePrompt<'_> {
             Phase::Idle => matches!(now, Phase::Working | Phase::Waiting),
             Phase::Waiting => {
                 matches!(now, Phase::Working | Phase::Idle)
-                    || w.content
-                        .get(self.session)
-                        .is_some_and(|c| c.waiting_episode > self.waiting_episode)
+                    || w.content.get(self.session).is_some_and(|c| {
+                        Some(c.event_key(fibo_core::hook::Event::Waiting)) != self.waiting
+                    })
             }
             // The Agent may have been busy when we sent the message. A
             // question that appeared since then still needs attention.

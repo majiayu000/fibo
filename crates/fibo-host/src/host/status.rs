@@ -325,7 +325,27 @@ pub(super) fn check_screen_wait(
     shared: &Shared,
     id: &str,
 ) -> io::Result<Option<Instant>> {
-    // Capture the viewport, last input time and read timestamp once under the terminal lock.
+    // The same PTY may have been rebound while the screen rules ran.
+    let binding = |host: &Host| {
+        host.workspace.current_agent(id).map(|s| {
+            (
+                s.id.clone(),
+                host.workspace.current_turn(&s.id).map(str::to_owned),
+                host.run_token(id).map(str::to_owned),
+                s.runtime,
+            )
+        })
+    };
+    let host = lock(shared)?;
+    if !host
+        .terminals
+        .get(id)
+        .is_some_and(|t| Arc::ptr_eq(t, terminal))
+    {
+        return Ok(None);
+    }
+    let original = binding(&host);
+    drop(host);
     let (tail, input_at, read_at) = {
         let live = lock(terminal)?;
         if live.exited {
@@ -334,27 +354,33 @@ pub(super) fn check_screen_wait(
         let tail = live.vt.tail_text(usize::from(live.rows))?;
         (tail, live.input_at, Instant::now())
     };
-    // Before any conversation there may be a trust/update prompt, read on every quiet screen.
-    // Each CLI uses its own screen rules; one with no Agent yet uses the default ones.
-    let agent = {
-        let mut host = lock(shared)?;
-        host.read_first_asks(id, &tail)?;
-        let agent = host.workspace.current_agent(id).map(|s| s.runtime);
-        if agent.is_none() && !host.screen_waits.get(id).is_some_and(|e| e.waiting()) {
-            return Ok(None);
-        }
-        agent
-    };
+    let agent = original.as_ref().map(|(_, _, _, runtime)| *runtime);
     let rules = agent.map_or_else(
         crate::screen_rules::default_rules,
         crate::screen_rules::rules,
     );
     let seen = crate::screen_rules::explain(rules, &tail);
     let settle = input_at.map(|at| at + INPUT_SETTLE);
-    if let Some(settle) = settle.filter(|at| seen.waiting() && *at > Instant::now()) {
+    if let Some(settle) =
+        settle.filter(|at| agent.is_some() && seen.waiting() && *at > Instant::now())
+    {
         return Ok(Some(settle));
     }
     let mut host = lock(shared)?;
+    if !host
+        .terminals
+        .get(id)
+        .is_some_and(|t| Arc::ptr_eq(t, terminal))
+    {
+        return Ok(None);
+    }
+    if original != binding(&host) || host.waits.get(id).is_some_and(|w| w.changed > read_at) {
+        return Ok(Some(Instant::now() + SCREEN_QUIET));
+    }
+    host.read_first_asks(id, &tail)?;
+    if agent.is_none() && !host.screen_waits.get(id).is_some_and(|e| e.waiting()) {
+        return Ok(None);
+    }
     if answered_since(
         seen.waiting(),
         host.screen_answered.get(id).copied(),

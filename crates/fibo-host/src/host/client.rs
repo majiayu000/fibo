@@ -259,6 +259,7 @@ fn hand_over_paused(
             title: live.title.clone(),
             cell: live.cell.get(),
             hook_token: host.terminal_tokens.get(id).cloned(),
+            wait: host.handoff_wait(id),
         })
         .collect();
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;

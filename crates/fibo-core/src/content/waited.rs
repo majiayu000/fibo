@@ -21,6 +21,40 @@ pub struct Waited {
 }
 
 impl Content {
+    /// The current episode, including an answer the CLI has not yet acknowledged.
+    pub fn active_wait(&self) -> Option<u32> {
+        (self.turn == Turn::Waiting).then_some(self.waiting_episode)
+    }
+
+    /// Apply to a snapshot before filling in the current screen or program prompt.
+    /// A log about an earlier question cannot supply this one's wording or choices.
+    pub fn project_wait(&mut self, key: &str, logged: Option<u32>) {
+        self.waiting_event = Some(key.to_owned());
+        if self.active_wait().is_some() && self.active_wait() != logged {
+            self.turn = Turn::Running;
+            self.waiting.clear();
+            self.choices.clear();
+        }
+    }
+
+    /// Only a real entry into Waiting starts a new clock. Two entries may
+    /// share the same second, so time alone cannot retire the first answer.
+    pub fn begin_wait(&mut self) {
+        self.waiting_episode += 1;
+        self.waited.answered = 0;
+    }
+
+    /// A late answer must still belong to this log episode under the index lock.
+    pub fn same_unanswered_wait(&self, seen: &Self) -> bool {
+        self.waits_for_answer()
+            && seen.waits_for_answer()
+            && self.turn_key == seen.turn_key
+            && self.turn_started == seen.turn_started
+            && self.turn_start_source == seen.turn_start_source
+            && self.waiting_episode == seen.waiting_episode
+            && self.signal_at == seen.signal_at
+    }
+
     /// When the current or last wait began.
     fn wait_from(&self) -> u64 {
         self.signal_at.max(self.turn_started)
@@ -97,6 +131,25 @@ mod tests {
         c.end_wait(Turn::Waiting, 160 + 3 * 3600 + 600);
         assert_eq!(c.clock_from(), 100 + 3 * 3600);
         assert_eq!(c.running_since(), Some(100 + 3 * 3600));
+    }
+
+    #[test]
+    fn two_questions_in_one_second_do_not_share_an_answer() {
+        let mut c = waiting_since(160);
+        c.begin_wait();
+        let first = c.clone();
+        c.answer(170);
+        c.turn = Turn::Running;
+        c.end_wait(Turn::Waiting, 170);
+        c.turn = Turn::Waiting;
+        c.signal_at = 170;
+        c.begin_wait();
+        assert!(c.waits_for_answer());
+        assert!(!c.same_unanswered_wait(&first));
+        c.answer(174);
+        c.turn = Turn::Running;
+        c.end_wait(Turn::Waiting, 174);
+        assert_eq!(c.clock_from(), 114);
     }
 
     #[test]

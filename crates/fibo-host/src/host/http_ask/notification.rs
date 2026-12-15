@@ -198,6 +198,7 @@ pub(in crate::host) fn allow_notification(shared: &Shared, token: &str) -> io::R
         }
     }
     // If the original request disappeared after the read, this exact ID is gone too.
+    let started = Instant::now();
     cli_http::reply(api, &at, &expected.id, true, false)?;
     let mut host = lock(shared)?;
     if still_here(&host, &terminal, api, &original)
@@ -213,7 +214,7 @@ pub(in crate::host) fn allow_notification(shared: &Shared, token: &str) -> io::R
             if let Some(action) = entry.notification.as_mut() {
                 action.state = State::Answered;
             }
-            approval::finish_display(&mut host, &terminal);
+            approval::finish_display(&mut host, &terminal, started);
             // Keep the answered ID until a new request in this turn replaces it.
             host.http_asks.insert(terminal, entry);
         }

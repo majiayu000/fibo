@@ -7,8 +7,8 @@ pub(super) fn gone() -> io::Error {
 }
 
 /// The CLI has accepted the answer. Publishing its display state is a separate write.
-pub(super) fn finish_display(host: &mut Host, id: &str) {
-    if let Err(error) = host.answer_screen_wait(id) {
+pub(super) fn finish_display(host: &mut Host, id: &str, started: Instant) {
+    if let Err(error) = host.answer_screen_wait(id, started) {
         eprintln!("approval display: {error}");
     }
 }
@@ -111,11 +111,12 @@ pub(super) fn answer(shared: &Shared, answer: ApprovalAnswer) -> io::Result<()> 
         let (seen, ask) = screen(&host, &answer.id, &live)?.ok_or_else(gone)?;
         verify(&answer, &ask)?;
         let bytes = key(&answer, &seen)?;
-        live.input_at = Some(Instant::now());
-        let _ = observed.send(ask);
+        let started = Instant::now();
+        live.input_at = Some(started);
+        let _ = observed.send((ask, started));
         Ok(bytes)
     })?;
-    let observed = confirmed.recv().map_err(|_| gone())?;
+    let (observed, started) = confirmed.recv().map_err(|_| gone())?;
     let mut host = lock(shared)?;
     if check_target(&host, &id, target.as_ref()).is_err()
         || !host
@@ -128,7 +129,7 @@ pub(super) fn answer(shared: &Shared, answer: ApprovalAnswer) -> io::Result<()> 
     // A delivered answer stays successful if its replacement cannot be read.
     let current = lock(&terminal).and_then(|live| screen(&host, &id, &live));
     if current.is_ok_and(|prompt| prompt.is_none_or(|(_, ask)| ask == observed)) {
-        finish_display(&mut host, &id);
+        finish_display(&mut host, &id, started);
     }
     Ok(())
 }
@@ -212,7 +213,7 @@ mod tests {
              BEGIN SELECT RAISE(ABORT, 'fixture approval display failed'); END;",
         )
         .unwrap();
-        finish_display(&mut host, "t");
+        finish_display(&mut host, "t", Instant::now());
         assert!(host
             .recognition
             .workspace_write_error

@@ -46,7 +46,7 @@ impl ScopedAsk {
 }
 
 impl Host {
-    fn approval_target(&self, terminal: &str) -> Option<ControlTarget> {
+    pub(super) fn approval_target(&self, terminal: &str) -> Option<ControlTarget> {
         let s = self.workspace.current_agent(terminal)?;
         Some(ControlTarget {
             session: s.id.clone(),
@@ -335,6 +335,7 @@ pub(super) fn answer(shared: &Shared, answer: &ApprovalAnswer) -> Option<io::Res
                 return Err(approval::gone());
             }
         }
+        let started = Instant::now();
         cli_http::reply(api, &at, &asked.id, answer.allow, answer.always)?;
         let mut host = lock(shared)?;
         if host.approval_target(id).as_ref() == Some(&target)
@@ -343,7 +344,7 @@ pub(super) fn answer(shared: &Shared, answer: &ApprovalAnswer) -> Option<io::Res
                 None => answer.target.is_none(),
             }
         {
-            approval::finish_display(&mut host, id);
+            approval::finish_display(&mut host, id, started);
         }
         Ok(())
     })())
@@ -461,7 +462,7 @@ mod tests {
                 host.http_approval(terminal).unwrap().subject,
                 "C after the child started"
             );
-            host.answer_screen_wait(terminal).unwrap();
+            host.answer_screen_wait(terminal, Instant::now()).unwrap();
             assert!(host.http_approval(terminal).is_none());
         }
         drop(shared);
