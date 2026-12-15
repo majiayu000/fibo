@@ -26,7 +26,7 @@ impl Form {
 }
 
 impl Workbench {
-    pub(super) fn show_worktree_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_worktree_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let from = self.workspace.space_start_dir(&self.nav.space).to_owned();
         let fallback = fibo_core::new_worktree::random_name();
         let field = cx.new(|cx| {
@@ -83,7 +83,7 @@ impl Workbench {
         .detach();
     }
 
-    fn dismiss_worktree(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn dismiss_worktree(&mut self, cx: &mut Context<Self>) {
         self.layout.worktree_form = None;
         self.nav.pending_focus = true;
         cx.notify();

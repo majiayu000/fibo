@@ -210,27 +210,46 @@ pub(super) fn start(
                 made
             );
         }
-        // Cancelling a freshly opened picker must not create a checkout.
-        cx.update_window(handle.into(), |_, w, a| {
-            native_click(
-                w,
-                a,
-                workbench::Workbench::visual_take_worktree_button().unwrap(),
-                gpui::MouseButton::Left,
+        // Both the keyboard and the menu action must leave the running shell intact.
+        for key in ["escape", "cmd-w", "close"] {
+            handle
+                .update(cx, |v, w, a| v.show_worktree_form(w, a))
+                .unwrap();
+            wait(300).await;
+            assert!(
+                handle
+                    .update(cx, |v, _, a| v.visual_worktree_name(a))
+                    .unwrap()
+                    .is_some()
             );
-        })
-        .unwrap();
-        wait(250).await;
-        cx.update_window(handle.into(), |_, w, a| {
-            w.dispatch_keystroke(gpui::Keystroke::parse("escape").unwrap(), a);
-        })
-        .unwrap();
-        wait(250).await;
-        assert!(
-            !handle
-                .update(cx, |v, _, a| v.visual_worktree_ready(false, a))
-                .unwrap()
-        );
+            if key == "close" {
+                assert!(
+                    handle
+                        .update(cx, |v, w, a| v.visual_shortcut("close", w, a))
+                        .unwrap()
+                );
+            } else {
+                cx.update_window(handle.into(), |_, w, a| {
+                    w.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), a);
+                })
+                .unwrap();
+            }
+            wait(300).await;
+            assert!(
+                handle
+                    .update(cx, |v, _, a| v.visual_worktree_name(a))
+                    .unwrap()
+                    .is_none(),
+                "{key} left the worktree dialog open"
+            );
+            assert_eq!(
+                handle
+                    .update(cx, |v, _, _| v.visual_worktree_terminals())
+                    .unwrap(),
+                made,
+                "{key} closed a terminal"
+            );
+        }
         assert_eq!(
             std::fs::read_dir(repo.with_file_name("app.worktrees"))
                 .unwrap()
