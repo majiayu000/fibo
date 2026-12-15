@@ -160,18 +160,20 @@ fn stop_original(
 
 #[cfg(test)]
 mod tests {
-    #[cfg(unix)]
     #[test]
     fn replay_keeps_a_failed_stop_pending_until_the_original_job_leaves() {
         use super::*;
-        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
 
         let (mut host, root) = crate::host::tests::fixture();
-        let mut child = std::process::Command::new("/bin/sleep")
-            .arg("10")
-            .process_group(0)
-            .spawn()
-            .unwrap();
+        // Stay alive on an open pipe until wait closes it, on every platform.
+        let mut command = Command::new("git");
+        command
+            .args(["hash-object", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null());
+        process::no_console(&mut command);
+        let (mut child, group) = process::Group::spawn(&mut command).unwrap();
         let pid = child.id();
         let birth = inspect::started_micros(pid).unwrap();
         let id = "original";
@@ -210,10 +212,9 @@ mod tests {
         let replay = super::super::replay(&mut host, Some(&request));
         let kept = host.store.pending_close(&request).unwrap();
         let live = child.try_wait().unwrap().is_none();
-        if live {
-            child.kill().unwrap();
-        }
-        child.wait().unwrap();
+        let status = child.wait().unwrap();
+        drop((child, group)); // Release the process handle before checking its disappearance.
+        assert!(status.success());
         assert!(
             replay.is_err(),
             "the stop failed and the original group still exists"
