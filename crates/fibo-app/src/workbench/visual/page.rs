@@ -20,6 +20,7 @@ impl Workbench {
                 | "OverviewEnd"
                 | "OverviewList"
                 | "RemoteHistory"
+                | "RemoteSpaceGit"
                 | "Closed"
                 | "BoardDrawer"
                 | "BoardAccept"
@@ -32,7 +33,8 @@ impl Workbench {
         self.overview.toast = None;
         self.overview.closed_only = name == "Closed";
         // 鸟瞰's list page, as 「稍后再看与已结束」 opens it.
-        self.overview.show_closed = matches!(name, "OverviewList" | "RemoteHistory");
+        self.overview.show_closed =
+            matches!(name, "OverviewList" | "RemoteHistory" | "RemoteSpaceGit");
         self.nav.zoomed = None;
         self.nav.space = "s0".into();
         self.nav.tab = Some(
@@ -411,7 +413,14 @@ impl Workbench {
                 }
             }
             "Closed" => self.visual_close_two_sessions(),
-            "RemoteHistory" => self.visual_remote_history(window, cx),
+            "RemoteHistory" | "RemoteSpaceGit" => {
+                self.visual_remote_history(name == "RemoteSpaceGit", window, cx);
+                if name == "RemoteSpaceGit" {
+                    self.visual_choose_preset("machine-rail", cx);
+                    self.set_machine_scope(Some("studio".into()));
+                    self.sidebar.machine_space = Some(("studio".into(), "s0".into()));
+                }
+            }
             // The overview's foot: the folded groups below the cards.
             "OverviewEnd" => self.overview.scroll.scroll_to_bottom(),
             "Overview" | "OverviewList" | "Menubar" | "BoardDrag" | "BoardRefuseDrag" => (),

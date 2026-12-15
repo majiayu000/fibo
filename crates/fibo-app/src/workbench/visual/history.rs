@@ -17,7 +17,12 @@ pub(in crate::workbench) fn skipped_history() {
 impl Workbench {
     /// A copy with identical space and conversation ids. Only the selected
     /// machine's completed record should be visible on this page.
-    pub(super) fn visual_remote_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn visual_remote_history(
+        &mut self,
+        live: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         use crate::machines::{Remote, Spec};
         let mut w = self.workspace.clone();
         // Log-only records in the board sample may be hidden as automation.
@@ -32,7 +37,11 @@ impl Workbench {
             .unwrap()
             .outcome = Outcome::Completed;
         let spaces = fibo_core::remote_cards::spaces(&w).0;
-        let socket = self.store.socket().with_file_name("history-fixture.sock");
+        let socket = if live {
+            self.store.socket().to_owned()
+        } else {
+            self.store.socket().with_file_name("history-fixture.sock")
+        };
         let owner = cx.new(|cx| Workbench::embedded(socket, w, window, cx));
         owner.update(cx, |w, _| {
             w.store.observe_instance("fixture:studio");
