@@ -67,13 +67,15 @@ pub fn kill_group(group: i32) -> io::Result<()> {
     signal_group(group, libc::SIGKILL)
 }
 
+pub fn in_group(pid: u32, group: i32) -> bool {
+    // SAFETY: asks for one process's group. A process that just exited returns -1.
+    unsafe { libc::getpgid(pid as i32) == group }
+}
+
 pub fn group_members(group: i32) -> Vec<u32> {
     crate::inspect::all_pids()
         .into_iter()
-        .filter(|&pid| {
-            // SAFETY: asks for one process's group; a process that just exited returns -1.
-            unsafe { libc::getpgid(pid as i32) == group }
-        })
+        .filter(|&pid| in_group(pid, group))
         .collect()
 }
 

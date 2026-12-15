@@ -304,7 +304,7 @@ fn apply(
     let pending = closing::capture(host, &stopped)?;
     // A suspended CLI can still be a live descendant while an unrelated
     // foreground job now owns the PTY. Check the plan we would actually send.
-    if cfg!(unix)
+    if fibo_platform::process::FOREGROUND_GROUPS
         && owner.is_some_and(|identity| {
             !pending
                 .as_ref()

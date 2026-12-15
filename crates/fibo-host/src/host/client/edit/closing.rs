@@ -158,13 +158,14 @@ fn stop_original(
     Err(io::Error::other(t!("原终端未连接，无法确认停止")))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
-    use super::*;
-    use std::os::unix::process::CommandExt;
-
+    #[cfg(unix)]
     #[test]
     fn replay_keeps_a_failed_stop_pending_until_the_original_job_leaves() {
+        use super::*;
+        use std::os::unix::process::CommandExt;
+
         let (mut host, root) = crate::host::tests::fixture();
         let mut child = std::process::Command::new("/bin/sleep")
             .arg("10")

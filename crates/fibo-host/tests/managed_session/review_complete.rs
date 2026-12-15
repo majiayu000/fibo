@@ -42,6 +42,7 @@ fn pane(h: &Host, id: &str, dir: &str) {
         r#"echo $$ > {}; while read -r line; do case "$line" in
         replace) exec /bin/sleep 60 ;;
         park) set -m; /bin/sh -c {} ;;
+        menu_job) set -m; /bin/sh -c {} ;;
         choose)
             stty -echo -icanon min 1
             printf '\033[2J\033[HWhich target?\n> 1. staging\n  2. production\nEnter to select · Esc to cancel\n'
@@ -58,6 +59,13 @@ fn pane(h: &Host, id: &str, dir: &str) {
         shell_quote(&format!(
             "echo $$ > {}; exec /bin/sleep 10",
             shell_quote(&h.root.join("foreground.pid").to_string_lossy())
+        )),
+        shell_quote(&format!(
+            r#"echo $$ > {}; stty -echo -icanon min 1
+            printf '\033[2J\033[HWhich target?\n> 1. staging\n  2. production\nEnter to select · Esc to cancel\n'
+            dd bs=1 count=1 2>/dev/null > {}"#,
+            shell_quote(&h.root.join("foreground.pid").to_string_lossy()),
+            shell_quote(&h.root.join("foreign-key").to_string_lossy())
         ))
     );
     let mut launch = h.launch(
@@ -307,6 +315,35 @@ fn only_the_displayed_menu_can_receive_its_single_key() {
     h.call(request).unwrap();
     assert!(h.call(choice(instance, "1")).is_err());
     assert!(h.workspace().current_agent("first").is_some());
+}
+
+#[test]
+fn a_different_foreground_job_cannot_receive_an_agents_menu_key() {
+    let h = fixture();
+    report(&h, "menu_job");
+    let pid: u32 = wait_file(&h.root.join("foreground.pid"))
+        .trim()
+        .parse()
+        .unwrap();
+    let card = |w: &Workspace| {
+        fibo_core::remote_cards::cards(w, &RecognitionStatus::default(), now())
+            .into_iter()
+            .find(|c| c.id == "first")
+            .unwrap()
+    };
+    wait_for(&h, "the other job's menu", |w| {
+        card(w).wait_instance.is_some()
+    });
+    assert!(fibo_platform::process::group_members(pid as i32).contains(&pid));
+    let menu = card(&h.workspace());
+    let key = Request::WaitKey {
+        id: "first".into(),
+        target: fibo_core::remote_cards::control_target(&menu).unwrap(),
+        instance: menu.wait_instance.unwrap(),
+        key: "2".into(),
+    };
+    assert!(h.call(key).is_err(), "sent an answer to the foreground job");
+    assert_eq!(fs::metadata(h.root.join("foreign-key")).unwrap().len(), 0);
 }
 
 #[test]

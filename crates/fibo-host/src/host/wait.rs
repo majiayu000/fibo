@@ -285,7 +285,13 @@ impl Host {
             || self.wait_instance(id).as_deref() != Some(instance)
             || self.screen_waits.get(id) != Some(seen)
             || !self.bound_process(id).is_some_and(|(pid, birth, _)| {
+                use fibo_platform::process;
                 fibo_platform::inspect::started_micros(pid) == Some(birth)
+                    && (!process::FOREGROUND_GROUPS
+                        || live
+                            .master
+                            .foreground_group()
+                            .is_some_and(|g| process::in_group(pid, g)))
             })
         {
             return Err(changed());

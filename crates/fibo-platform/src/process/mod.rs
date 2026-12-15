@@ -119,6 +119,21 @@ pub fn kill_group(group: i32) -> io::Result<()> {
     imp::kill_group(group)
 }
 
+/// Unix PTYs attach input to a foreground process group. Windows uses the
+/// owning process tree instead and does not expose a PTY foreground group.
+pub const FOREGROUND_GROUPS: bool = cfg!(unix);
+
+/// A single membership check, without enumerating the whole process table.
+pub fn in_group(pid: u32, group: i32) -> bool {
+    if pid == 0 || group <= 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    return imp::in_group(pid, group);
+    #[cfg(windows)]
+    (pid == group as u32)
+}
+
 /// The processes still in a Unix group, even after its leader exits. Windows has no
 /// process groups: only the named process identifies the tree `kill_group` can end.
 pub fn group_members(group: i32) -> Vec<u32> {
