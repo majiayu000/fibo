@@ -228,7 +228,14 @@ impl Workbench {
         let busy = self.store.busy();
         let runtime = self.store.socket().parent().map(Path::to_path_buf);
         let remote = self.store.recognition().remote.clone();
-        let view = cx.new(|cx| SettingsView::new(values, busy, runtime, remote, cx));
+        let view = cx.new(|cx| {
+            let mut view = SettingsView::new(values, busy, runtime, remote, cx);
+            view.plugin_owner = self.host.attached().then(|| plugins::Owner {
+                name: self.host.name(),
+                socket: self.store.socket().to_owned(),
+            });
+            view
+        });
         cx.subscribe(&view, |this, view, action, cx| match action {
             SettingsAction::Close => this.close_settings(cx),
             SettingsAction::HooksChanged => this.read_hooks(cx),

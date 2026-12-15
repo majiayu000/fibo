@@ -105,17 +105,12 @@ pub(super) fn installed_there(
 }
 
 impl SettingsView {
-    /// The machine this window shows, when it is not this one.
-    pub(super) fn attached_name(&self) -> Option<String> {
-        let host = self.host();
-        host.attached().then(|| host.name())
-    }
-    fn there_socket(&self) -> Option<std::path::PathBuf> {
-        self.host().attached().then_some(())?;
-        Some(self.runtime.as_ref()?.join("workbench.sock"))
-    }
     pub(super) fn machine_notice(&self) -> Option<gpui::Div> {
-        scope_note(self.attached_name().as_deref(), self.market.there.as_ref()).map(|note| {
+        scope_note(
+            self.plugin_owner.as_ref().map(|o| o.name.as_str()),
+            self.market.there.as_ref(),
+        )
+        .map(|note| {
             div()
                 .px(px(T::S16))
                 .py(px(T::S10))
@@ -126,7 +121,7 @@ impl SettingsView {
     }
     /// What the attached machine has installed, asked of its host in the background.
     pub(in crate::workbench) fn read_there(&mut self, cx: &mut Context<Self>) {
-        let Some(socket) = self.there_socket() else {
+        let Some(Owner { socket, .. }) = self.plugin_owner.clone() else {
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -154,7 +149,7 @@ impl SettingsView {
         confirmed: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        let (Some(socket), Some(host)) = (self.there_socket(), self.attached_name()) else {
+        let Some(Owner { socket, name: host }) = self.plugin_owner.clone() else {
             return false;
         };
         let (id, name, version) = (

@@ -21,6 +21,12 @@ mod visual;
 use catalog::Item;
 use gallery::Tab;
 
+#[derive(Clone)]
+pub(super) struct Owner {
+    pub(super) name: String,
+    pub(super) socket: PathBuf,
+}
+
 /// The catalog as the page last read it.
 #[derive(Default)]
 pub(in crate::workbench) struct Market {

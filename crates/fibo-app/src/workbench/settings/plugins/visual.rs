@@ -5,6 +5,23 @@ use fibo_core::plugin_category::Category;
 use std::sync::atomic::Ordering;
 
 impl Workbench {
+    pub(crate) fn visual_remote_plugins(&mut self, cx: &mut Context<Self>) {
+        self.settings.as_ref().unwrap().update(cx, |v, cx| {
+            v.plugin_owner = Some(Owner {
+                name: "studio".into(),
+                socket: "/unused/workbench.sock".into(),
+            });
+            v.market = Market::read(cx);
+            v.market.tab = Tab::Installed;
+            v.market.there = Some(Ok(vec![fibo_core::protocol::InstalledPlugin {
+                id: "studio-build".into(),
+                name: "Studio Build".into(),
+                version: "2.1.0".into(),
+                enabled: false,
+            }]));
+            cx.notify();
+        });
+    }
     /// 发现 narrowed to the animations, with `hover` pointed at.
     pub(crate) fn visual_plugins_grid(&mut self, hover: Option<&str>, cx: &mut Context<Self>) {
         let view = self.settings.clone().expect("settings open");

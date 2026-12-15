@@ -434,11 +434,14 @@ impl Workbench {
                     "Keys" => Page::Keys,
                     "Notifications" => Page::Notifications,
                     "Phones" => Page::Phones,
-                    "Plugins" => Page::Plugins,
+                    "Plugins" | "RemotePlugins" => Page::Plugins,
                     "About" => Page::About,
                     _ => Page::General,
                 };
                 self.show_settings_page(page, window, cx);
+                if settings == "Settings-RemotePlugins" {
+                    self.visual_remote_plugins(cx);
+                }
                 // MOORING_SETTINGS_QUERY: typed into its search, for a card below the fold.
                 if let Ok(query) = std::env::var("MOORING_SETTINGS_QUERY") {
                     self.visual_settings_query(cx).update(cx, |f, cx| {
