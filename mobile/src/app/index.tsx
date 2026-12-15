@@ -185,11 +185,11 @@ function Swiped({ m, c, t, last, nth, named, boxed, onSettle }: Item & { t: Them
   const place = `${nth}/${laid}`;
   const body = c.trust && online ? (
     <Row m={m} c={c} named={named} boxed onPress={() => open(m, c)}>
-      <TrustAsk machine={m.id} card={c} can={supports(m, 'trust')} place={place} />
+      <TrustAsk machine={m.id} device={m.link.device} card={c} can={supports(m, 'trust')} place={place} />
     </Row>
   ) : c.update && online ? (
     <Row m={m} c={c} named={named} boxed onPress={() => open(m, c)}>
-      <UpdateAsk machine={m.id} card={c} can={supports(m, 'update')} place={place} />
+      <UpdateAsk machine={m.id} device={m.link.device} card={c} can={supports(m, 'update')} place={place} />
     </Row>
   ) : c.approval && online ? <ApprovalRow m={m} c={c} t={t} place={place} named={named} /> : <Row m={m} c={c} last={last} named={named} boxed={boxed} onPress={() => open(m, c)} />;
   return (

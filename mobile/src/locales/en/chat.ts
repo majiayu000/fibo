@@ -200,6 +200,7 @@ export const chat: Record<string, Entry> = {
   '审批已变化，未回答，请重新查看': 'The approval changed. No answer was sent. Review it again.',
   '问题已变化，未按键，请重新查看': 'The question changed. No key was pressed. Review it again.',
   '手机无法确认这次按键，请在电脑上处理': 'This phone cannot verify the key press. Use the computer instead.',
+  '无法确认这条提示，请在电脑上处理': 'This prompt could not be verified. Use the computer instead.',
   '无法确认这次审批，请在电脑上处理': 'This approval could not be verified. Use the computer instead.',
   '审批信息还未核实，请稍候或在电脑上处理': 'Waiting for approval details. You can also use the computer.',
   '电脑上这个审批已经答过或者取消了。': 'This approval was already answered or canceled on the computer.',

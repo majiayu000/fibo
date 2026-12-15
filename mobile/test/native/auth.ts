@@ -9,7 +9,7 @@ mock.module('react-native', () => ({ Platform: { OS: 'ios' }, Alert: { alert() {
 mock.module('../../src/store/settings', () => ({ readSettings: () => reading, useSettings: () => reading }));
 let current = { id: 'old-lock', session: 'saved-session', approval: 'q', wait_instance: 'a' };
 mock.module('../../src/remote/hub', () => ({ getMachine: () => ({ status: 'online', link: { device: 'pair' }, cards: [current] }), refresh() {}, supports() { return true; }, remote() { return null; }, write: async (_machine: string, _op: string, fields: unknown) => { writes++; sent.push(fields); if (writing) await writing; }, NOT_YET: '' }));
-const { approve, deny, answerTrust, sendToConversation } = await import('../../src/actions');
+const { approve, deny, answerFirst, sendToConversation } = await import('../../src/actions');
 const oldLock = { approved: await approve('machine', current as any, { known: true, subject: 'test', detail: '', device: 'pair', instance: 'a' } as any), writes };
 reading = Promise.resolve({ confirmDanger: false });
 sent.length = 0; writes = 0;
@@ -27,7 +27,7 @@ current = card;
 const first = approve('machine', card, ask);
 await Bun.sleep(10);
 const second = deny('machine', card, ask, 'must not send');
-const third = answerTrust('machine', card, true);
+const third = answerFirst('machine', card, 'trust', true, 'pair');
 await Bun.sleep(10);
 const whilePending = writes - beforeAnswers;
 finishWrite(); await first;

@@ -239,7 +239,10 @@ impl Host {
             "trust_gone"
         };
         match prompt {
-            Some(p) => map.insert(terminal.to_owned(), p),
+            Some(mut p) => {
+                p.instance = uuid::Uuid::new_v4().to_string();
+                map.insert(terminal.to_owned(), p)
+            }
             None => map.remove(terminal),
         };
         let w = self.workspace.clone();
@@ -253,12 +256,24 @@ impl Host {
     /// its folder, to update the Agent first.
     pub(super) fn read_first_asks(&mut self, terminal: &str, tail: &str) -> io::Result<()> {
         let trust = crate::screen_ask::trust_screen(tail).map(|s| TrustPrompt {
+            instance: self
+                .recognition
+                .terminal_trust
+                .get(terminal)
+                .map(|p| p.instance.clone())
+                .unwrap_or_default(),
             agent: s.agent,
             question: s.question,
             folder: s.folder,
         });
         self.set_terminal_trust(terminal, trust)?;
         let update = crate::screen_ask::update_screen(tail).map(|s| UpdatePrompt {
+            instance: self
+                .recognition
+                .terminal_update
+                .get(terminal)
+                .map(|p| p.instance.clone())
+                .unwrap_or_default(),
             agent: s.agent,
             question: s.question,
         });
@@ -276,7 +291,10 @@ impl Host {
             return Ok(());
         }
         match prompt {
-            Some(p) => map.insert(terminal.to_owned(), p),
+            Some(mut p) => {
+                p.instance = uuid::Uuid::new_v4().to_string();
+                map.insert(terminal.to_owned(), p)
+            }
             None => map.remove(terminal),
         };
         map_retain(map, &self.workspace);

@@ -710,12 +710,12 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       )}
       {!!card?.trust && online && (
         <View style={{ marginHorizontal: 12, marginBottom: 10, padding: 14, borderRadius: 20, borderWidth: 1.5, borderColor: t.wait, backgroundColor: t.card }}>
-          <TrustAsk machine={machine} card={card} can={supports(m, 'trust')} />
+          <TrustAsk machine={machine} device={device} card={card} can={supports(m, 'trust')} />
         </View>
       )}
       {!card?.trust && !!card?.update && online && (
         <View style={{ marginHorizontal: 12, marginBottom: 10, padding: 14, borderRadius: 20, borderWidth: 1.5, borderColor: t.wait, backgroundColor: t.card }}>
-          <UpdateAsk machine={machine} card={card} can={supports(m, 'update')} />
+          <UpdateAsk machine={machine} device={device} card={card} can={supports(m, 'update')} />
         </View>
       )}
       {!!view && (

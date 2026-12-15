@@ -497,52 +497,97 @@ pub(in crate::host) fn type_input(shared: &Shared, id: &str, bytes: &[u8]) -> io
 const TRUST_STEP: Duration = Duration::from_millis(400);
 const TRUST_STEPS: usize = 6;
 
-/// Answers an Agent's 「trust this folder?」 from what the screen says right now, each key
-/// chosen from a fresh read: not trusting is Esc whatever the cursor is on; trusting
-/// is Enter only once the cursor is seen on that option. A CLI just up can swallow an arrow,
-/// so the arrow goes again if the cursor has not moved, and never a blind Enter.
-pub(in crate::host) fn answer_trust(
+/// Re-read the same startup prompt at the head of the writer queue before
+/// each key. An arrow on a trust picker may be swallowed. Enter is permitted
+/// only when the fresh screen actually shows the cursor on Yes.
+pub(in crate::host) fn answer_first(
     shared: &Shared,
     id: &str,
-    folder: &str,
-    trust: bool,
+    instance: Option<String>,
+    answer: FirstAnswer,
 ) -> io::Result<()> {
     let terminal = lock(shared)?
         .terminals
         .get(id)
         .cloned()
         .ok_or_else(|| io::Error::other("terminal not found"))?;
+    let input = lock(&terminal)?.input.clone();
     for _ in 0..TRUST_STEPS {
-        let (input, bytes, done) = {
+        let weak = Arc::downgrade(shared);
+        let terminal = terminal.clone();
+        let name = id.to_owned();
+        let instance = instance.clone();
+        let answer = answer.clone();
+        let (progress, pressed) = std::sync::mpsc::channel();
+        input.write_from(move || {
+            let shared = weak.upgrade().ok_or_else(approval::gone)?;
+            let host = lock(&shared)?;
+            let id = name.as_str();
+            if !host
+                .terminals
+                .get(id)
+                .is_some_and(|t| Arc::ptr_eq(t, &terminal))
+            {
+                return Err(approval::gone());
+            }
             let mut live = lock(&terminal)?;
             if live.exited {
                 return Err(io::Error::other("terminal has exited"));
             }
             let tail = live.vt.tail_text(usize::from(live.rows))?;
-            let seen = crate::screen_ask::trust_screen(&tail)
-                .filter(|s| s.folder == folder)
-                .ok_or_else(|| {
-                    io::Error::other(t!("画面上已经没有这个信任提示了，可能已经答过"))
-                })?;
-            let bytes = match (trust, seen.on_yes) {
-                (false, _) => b"\x1b".to_vec(),
-                (true, true) => b"\r".to_vec(),
-                (true, false) => {
-                    let cursor = live
-                        .vt
-                        .terminal()
-                        .mode(fibo_core::terminal::libghostty_vt::terminal::Mode::DECCKM)
-                        .unwrap_or(false);
-                    key_bytes(seen.toward_yes, cursor)?
+            let (bytes, done) = match answer {
+                FirstAnswer::Update { update } => {
+                    let stale = || io::Error::other(t!("它已经不在问要不要更新了"));
+                    let shown = crate::screen_ask::update_screen(&tail).ok_or_else(stale)?;
+                    if host.workspace.current_agent(id).is_some()
+                        || crate::screen_ask::trust_screen(&tail).is_some()
+                        || instance.is_some_and(|key| {
+                            !host.recognition.terminal_update.get(id).is_some_and(|p| {
+                                p.instance == key
+                                    && p.agent == shown.agent
+                                    && p.question == shown.question
+                            })
+                        })
+                    {
+                        return Err(stale());
+                    }
+                    (vec![if update { b'1' } else { 0x1b }], true)
+                }
+                FirstAnswer::Trust { folder, trust } => {
+                    let seen = crate::screen_ask::trust_screen(&tail)
+                        .filter(|s| s.folder == folder)
+                        .filter(|s| {
+                            instance.is_none_or(|key| {
+                                host.recognition.terminal_trust.get(id).is_some_and(|p| {
+                                    p.instance == key
+                                        && p.agent == s.agent
+                                        && p.question == s.question
+                                        && p.folder == s.folder
+                                })
+                            })
+                        })
+                        .ok_or_else(|| {
+                            io::Error::other(t!("画面上已经没有这个信任提示了，可能已经答过"))
+                        })?;
+                    match (trust, seen.on_yes) {
+                        (false, _) => (vec![0x1b], true),
+                        (true, true) => (vec![b'\r'], true),
+                        (true, false) => {
+                            let cursor = live
+                                .vt
+                                .terminal()
+                                .mode(fibo_core::terminal::libghostty_vt::terminal::Mode::DECCKM)
+                                .unwrap_or(false);
+                            (key_bytes(seen.toward_yes, cursor)?, false)
+                        }
+                    }
                 }
             };
             live.input_at = Some(Instant::now());
-            (live.input.clone(), bytes, !trust || seen.on_yes)
-        };
-        input.write(bytes)?;
-        // The card stops asking when the screen does, on its next quiet read: a key that
-        // did nothing leaves the question there to answer again.
-        if done {
+            let _ = progress.send(done);
+            Ok(bytes)
+        })?;
+        if pressed.recv().map_err(io::Error::other)? {
             return Ok(());
         }
         thread::sleep(TRUST_STEP);

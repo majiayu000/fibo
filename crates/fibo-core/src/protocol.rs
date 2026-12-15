@@ -12,7 +12,8 @@ pub mod revert;
 pub use frame::*;
 pub use host_worker::HostWorker;
 pub use input::{
-    AgentControl, ApprovalAnswer, ControlTarget, PictureInput, TrustPrompt, TurnInput, UpdatePrompt,
+    AgentControl, ApprovalAnswer, ControlTarget, FirstAnswer, PictureInput, TrustPrompt, TurnInput,
+    UpdatePrompt,
 };
 pub use large_reply::{receive_client_hello, receive_reply, send_client_hello, send_reply};
 pub use plugins::{InstalledPlugin, PluginChange, PluginInstall};

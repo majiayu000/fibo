@@ -62,7 +62,7 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
         | Request::PhoneApproval {
             id, token: Some(_), ..
         }
-        | Request::AnswerTrust { id, .. }
+        | Request::AnswerFirst { id, .. }
         | Request::Interrupt { id }
         | Request::Modes(ModeRequest::Options { id, .. } | ModeRequest::Set { id, .. })
         | Request::ControlAgent {

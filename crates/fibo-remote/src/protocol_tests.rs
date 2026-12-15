@@ -156,12 +156,15 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
         Op::Trust {
             terminal: "t".into(),
             folder: "/tmp".into(),
-            trust: true,
+            trust: crate::ops::FirstChoice::Observed {
+                accept: true,
+                instance: "trust-1".into(),
+            },
             request: None,
         },
         Op::Update {
             terminal: "t".into(),
-            update: false,
+            update: crate::ops::FirstChoice::Direct(false),
             request: None,
         },
         Op::Chat {

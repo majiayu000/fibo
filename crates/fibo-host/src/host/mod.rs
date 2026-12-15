@@ -565,7 +565,9 @@ impl Host {
         // A prompt answered into a running turn: its working line ticks every second, so the
         // quiet-screen read never comes and the prompt stayed waiting for the whole turn
         // (16-37 s, v0.1.4 RC1). Only a terminal that asked is read again.
-        if self.recognition.asks_first(terminal) {
+        // A redraw can clear the display in one chunk and paint the cursor in
+        // the next. Only the settled read in status treats a blank as gone.
+        if self.recognition.asks_first(terminal) && !tail.trim().is_empty() {
             self.read_first_asks(terminal, tail)?;
         }
         let busy = self.workspace.current_agent(terminal).and_then(|s| {

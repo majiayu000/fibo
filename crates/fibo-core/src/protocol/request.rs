@@ -470,12 +470,12 @@ pub enum Request {
         instance: String,
         key: String,
     },
-    /// Answers an Agent's 「trust this folder?」, read off the screen before and after the
-    /// keys go out; refused when that prompt about `folder` is not what it shows.
-    AnswerTrust {
+    /// A paired phone must supply the observed startup prompt. A direct
+    /// terminal command still checks the prompt at the head of the writer.
+    AnswerFirst {
         id: String,
-        folder: String,
-        trust: bool,
+        instance: Option<String>,
+        answer: FirstAnswer,
     },
     /// Interrupts the turn of the conversation in the terminal, with the key its CLI takes
     /// for that (`Adapter::interrupt_key`), only while it is working: what its turn was at

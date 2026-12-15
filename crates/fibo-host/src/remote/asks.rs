@@ -1,5 +1,5 @@
 //! `ask`: what a screen asks of its user, read here so a phone never parses a terminal.
-use super::{named, named_id, ok_reply, text};
+use super::{named, ok_reply, text};
 use fibo_core::protocol::*;
 use fibo_host::screen_ask;
 use fibo_remote::protocol as rp;
@@ -160,56 +160,67 @@ fn answer_request(request: &Value, paired: bool) -> io::Result<Request> {
     })
 }
 
-/// How long a `trust` watches for the prompt to go.
-const TRUST_WAIT: Duration = Duration::from_secs(5);
-
-/// `trust`: answers the 「trust this folder?」 on the screen. The host reads the screen around
-/// each key; this replies once the prompt is gone and says so if it is not.
-pub(super) fn trust(socket: &Path, request: &Value, client: Option<&str>) -> io::Result<Value> {
-    let id = text(request, "terminal")?.to_owned();
-    let answer = Request::AnswerTrust {
-        id: id.clone(),
-        folder: text(request, "folder")?.to_owned(),
-        trust: (request["trust"].as_bool())
-            .ok_or_else(|| io::Error::other(t!("trust 需要 true 或 false")))?,
-    };
-    ok_reply(rpc(socket, &named(client, request, answer))?)?;
-    let until = Instant::now() + TRUST_WAIT;
-    while screen_ask::trust_screen(&screen(socket, &id)?).is_some() {
-        if Instant::now() >= until {
-            return Err(io::Error::other(t!(
-                "按键发了，但画面上还在问，请打开终端看一眼"
-            )));
+/// A startup prompt has no conversation yet. Paired clients echo the identity
+/// of that exact prompt. Only direct terminal commands can ask about the current one.
+fn first_answer(request: &Value, paired: bool) -> io::Result<Request> {
+    use fibo_remote::ops::FirstChoice;
+    let op = text(request, "op")?;
+    let choice: FirstChoice = serde_json::from_value(request[op].clone()).map_err(|_| {
+        io::Error::other(if op == "trust" {
+            t!("trust 需要 true 或 false")
+        } else {
+            t!("update 需要 true 或 false")
+        })
+    })?;
+    let (accept, instance) = match choice {
+        FirstChoice::Observed { accept, instance } if !instance.is_empty() => {
+            (accept, Some(instance))
         }
-        std::thread::sleep(Duration::from_millis(150));
-    }
-    Ok(json!({}))
+        FirstChoice::Direct(value) if !paired => (value, None),
+        _ => {
+            return Err(io::Error::other(t!(
+                "手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本"
+            )))
+        }
+    };
+    let answer = if op == "trust" {
+        FirstAnswer::Trust {
+            folder: text(request, "folder")?.into(),
+            trust: accept,
+        }
+    } else {
+        FirstAnswer::Update { update: accept }
+    };
+    Ok(Request::AnswerFirst {
+        id: text(request, "terminal")?.into(),
+        instance,
+        answer,
+    })
 }
 
-/// `update`: answers an Agent's 「update now?」 before any conversation. The keys go only
-/// while that menu is on the screen: a late tap's Esc would otherwise interrupt the turn
-/// that started meanwhile. Its options take their number (Codex 0.17x, tried 12-02), so
-/// 「update」 does not depend on where the cursor sits; Esc is its own 「skip」.
-pub(super) fn update(socket: &Path, request: &Value, client: Option<&str>) -> io::Result<Value> {
-    let id = text(request, "terminal")?.to_owned();
-    let update = (request["update"].as_bool())
-        .ok_or_else(|| io::Error::other(t!("update 需要 true 或 false")))?;
-    if screen_ask::update_screen(&screen(socket, &id)?).is_none() {
-        if named_id(client, request)
-            .is_some_and(|id| matches!(rpc(socket, &Request::ConfirmApplied(id)), Ok(Reply::Ok)))
-        {
+/// The host checks the actual picker just before writing. Look up the receipt
+/// there first, so a replay after the picker went away keeps its original result.
+pub(super) fn first(
+    socket: &Path,
+    request: &Value,
+    client: Option<&str>,
+    paired: bool,
+) -> io::Result<Value> {
+    let id = text(request, "terminal")?;
+    let answer = first_answer(request, paired)?;
+    ok_reply(rpc(socket, &named(client, request, answer))?)?;
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let tail = screen(socket, id)
+            .map_err(|e| io::Error::other(t!("按键已发送，无法确认提示是否已关闭：{e}", e)))?;
+        let visible = if request["op"] == "trust" {
+            screen_ask::trust_screen(&tail).is_some()
+        } else {
+            screen_ask::update_screen(&tail).is_some()
+        };
+        if !visible {
             return Ok(json!({}));
         }
-        return Err(io::Error::other(t!("它已经不在问要不要更新了")));
-    }
-    let keys = vec![if update { "1" } else { "esc" }.to_owned()];
-    let press = Request::SendKeys {
-        id: id.clone(),
-        keys,
-    };
-    ok_reply(rpc(socket, &named(client, request, press))?)?;
-    let until = Instant::now() + TRUST_WAIT;
-    while screen_ask::update_screen(&screen(socket, &id)?).is_some() {
         if Instant::now() >= until {
             return Err(io::Error::other(t!(
                 "按键发了，但画面上还在问，请打开终端看一眼"
@@ -217,13 +228,26 @@ pub(super) fn update(socket: &Path, request: &Value, client: Option<&str>) -> io
         }
         std::thread::sleep(Duration::from_millis(150));
     }
-    Ok(json!({}))
 }
 
 #[cfg(test)]
 mod api_tests {
     use super::*;
     use fibo_core::content::Content;
+    #[test]
+    fn an_unbound_phone_replies_to_one_startup_prompt_only() {
+        for op in ["trust", "update"] {
+            let mut request = json!({"op":op, "terminal":"t", "folder":"/tmp"});
+            request[op] = json!(true);
+            assert!(first_answer(&request, true).is_err());
+            assert!(first_answer(&request, false).is_ok());
+            request[op] = json!({"accept":true,"instance":"observed"});
+            assert!(
+                matches!(first_answer(&request, true), Ok(Request::AnswerFirst{instance:Some(key),..}) if key=="observed")
+            );
+        }
+    }
+
     #[test]
     fn a_wait_key_cannot_downgrade_to_a_manual_key() {
         let request = json!({"keys":{"session":"s","turn":"","key":"2","instance":"one"}});

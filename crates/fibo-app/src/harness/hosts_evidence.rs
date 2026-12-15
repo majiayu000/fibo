@@ -258,6 +258,7 @@ pub(super) fn start(
             pending.terminal_trust.insert(
                 terminal,
                 fibo_core::protocol::TrustPrompt {
+                    instance: String::new(),
                     agent: Default::default(),
                     question: "Trust this folder?".into(),
                     folder: "/fixture".into(),

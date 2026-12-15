@@ -612,8 +612,12 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             super::approval::answer(shared, answer)?;
             Ok(Reply::Ok)
         }
-        Request::AnswerTrust { id, folder, trust } => {
-            answer_trust(shared, &id, &folder, trust)?;
+        Request::AnswerFirst {
+            id,
+            instance,
+            answer,
+        } => {
+            answer_first(shared, &id, instance, answer)?;
             Ok(Reply::Ok)
         }
         Request::SendKeys { id, keys } => {

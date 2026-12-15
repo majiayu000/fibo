@@ -28,7 +28,7 @@ mock.module('../../src/remote/hub', () => ({
   remote: () => null,
   getMachine: () => machine,
 }));
-const { approve, canAnswer, deny, pressWaitKey, saveExplanation } = await import('../../src/actions');
+const { approve, answerFirst, canAnswer, deny, pressWaitKey, saveExplanation } = await import('../../src/actions');
 
 beforeEach(() => {
   sent = [];
@@ -37,6 +37,37 @@ beforeEach(() => {
   machine = { status: 'online', link: { device: 'pair' }, cards: [{ ...card }], ops: ['answer', 'approvalscope', 'keys', 'send'] } as Machine;
   forgetChatDraft('m');
 });
+
+for (const op of ['trust', 'update'] as const) {
+  const prompt = { question: 'Trust?', folder: '/tmp/example' };
+  const shown = { id: 't', wait_instance: 'first', [op]: prompt } as Card;
+
+  test(op + ' binds the original pairing and startup prompt, even before a conversation exists', async () => {
+    machine.ops = [op];
+    machine.cards = [shown];
+    await answerFirst('m', shown, op, false, 'pair');
+    expect(sent).toEqual([{
+      op, options: { device: 'pair', capability: op },
+      fields: {
+        terminal: 't', ...(op === 'trust' ? { folder: prompt.folder } : {}),
+        [op]: { accept: false, instance: 'first' },
+      },
+    }]);
+  });
+
+  test(op + ' cannot follow identical wording onto a new prompt, old host or new pairing', async () => {
+    machine.ops = [op];
+    machine.cards = [{ ...shown, wait_instance: 'again' }];
+    await expect(answerFirst('m', shown, op, true, 'pair')).rejects.toThrow('问题已变化');
+    const old = { ...shown, wait_instance: undefined };
+    machine.cards = [old];
+    await expect(answerFirst('m', old, op, true, 'pair')).rejects.toThrow('问题已变化');
+    machine.cards = [shown];
+    machine.link.device = 'another';
+    await expect(answerFirst('m', shown, op, true, 'pair')).rejects.toThrow('问题已变化');
+    expect(sent).toHaveLength(0);
+  });
+}
 
 test('a concurrent allow blocks denial and saves no explanation', async () => {
   const write = Promise.withResolvers<void>();

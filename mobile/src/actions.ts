@@ -156,21 +156,21 @@ export async function pressWaitKey(machine: string, device: string | undefined, 
   setTimeout(() => refresh(machine), 300);
 }
 
-/** Says whether to trust the folder a card asks about; the machine presses the keys. */
-export async function answerTrust(machine: string, card: Card, trust: boolean) {
-  const folder = card.trust?.folder;
-  if (!folder) return;
+/** Folder trust and the update picker can precede the very first conversation. */
+export function answerFirst(machine: string, card: Card, op: 'trust' | 'update', accept: boolean, device: string | undefined) {
   return answerOnce(machine, card.id, async () => {
-    await write(machine, 'trust', { terminal: card.id, folder, trust });
-    setTimeout(() => refresh(machine), 300);
-  });
-}
-
-/** Updates the Agent now or skips it this time; the machine presses the key while it still asks. */
-export async function answerUpdate(machine: string, card: Card, update: boolean) {
-  if (!card.update) return;
-  return answerOnce(machine, card.id, async () => {
-    await write(machine, 'update', { terminal: card.id, update });
+    const m = getMachine(machine);
+    const { id: terminal, wait_instance: instance } = card;
+    const current = m?.cards.find(c => c.id === terminal);
+    const folder = card.trust?.folder;
+    if (!device || !instance || !m || m.link.device !== device || !supports(m, op)
+      || current?.wait_instance !== instance || !card[op] || current[op]?.question !== card[op].question
+      || (op === 'trust' ? !folder || current.trust?.folder !== folder : current.trust || current.session)) {
+      throw new Error(tr('问题已变化，未按键，请重新查看'));
+    }
+    await write(machine, op, {
+      terminal, ...(op === 'trust' ? { folder } : {}), [op]: { accept, instance },
+    }, { device, capability: op });
     setTimeout(() => refresh(machine), 300);
   });
 }

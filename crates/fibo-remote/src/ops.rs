@@ -112,6 +112,14 @@ pub enum ApprovalQuestion {
     Observed { text: String, instance: String },
 }
 
+/// A scoped phone reply must not be accepted as a bare boolean by an older bridge.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FirstChoice {
+    Direct(bool),
+    Observed { accept: bool, instance: String },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum KeyInput {
@@ -235,7 +243,7 @@ pub enum Op {
     /// machine checks the menu is still there before pressing its key.
     Update {
         terminal: String,
-        update: bool,
+        update: FirstChoice,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
@@ -244,7 +252,7 @@ pub enum Op {
     Trust {
         terminal: String,
         folder: String,
-        trust: bool,
+        trust: FirstChoice,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },

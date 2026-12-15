@@ -430,6 +430,7 @@
 "不能让终端向自己汇报" = "A terminal cannot report to itself"
 "请更新 Fibo 后再停止 Agent，未发送停止信号" = "Update Fibo before stopping the Agent. No stop signal was sent."
 "Agent 进程身份未确认，未发送停止信号" = "The agent process could not be verified; no stop signal was sent"
+"按键已发送，无法确认提示是否已关闭：{e}" = "The key was sent. Could not verify that the prompt closed. {e}"
 "Agent 进程身份已变化，未发送停止信号" = "The agent process has changed; no stop signal was sent"
 
 "启动失败：{e}" = "Could not start: {e}"
