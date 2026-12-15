@@ -16,7 +16,7 @@ export type WaitView = {
   keys: boolean;
   /** Only the computer can answer it: why, said where the buttons would be. */
   computer: string;
-  /** Claude's menu to start on a plan: its two starts as buttons, its 3 for what to change. */
+  /** Claude's menu to start on a plan: only starts verified by the host. */
   plan?: boolean;
 };
 
@@ -24,7 +24,7 @@ export type WaitView = {
  * The plan menu's starts, safest first: 2 asks before each edit, 1 switches the session to
  * auto mode. As an approval, 允许 pressed 1 and handed the session over (v0.1.6 walk). Only
  * a host that read option 1 as auto mode says `plan`; when option 1 switches to bypass
- * permissions the host says `plan_manual`, hiding option 1 and keeping safe option 2 + 3.
+ * permissions the host says `plan_manual`, hiding option 1 and keeping only safe option 2.
  * Older phones treat `plan_manual` as an unknown kind and fall back safely to ↑ ↓ Enter.
  */
 const PLAN: [string, string][] = [
@@ -61,20 +61,6 @@ export function waitView(waiting: string | null | undefined, waitKind?: WaitKind
           : COMPUTER.find(([r]) => r.test(waiting))?.[1];
   const computer = found ? tr(found) : '';
   return { text, options, keys: !options.length && !computer, computer };
-}
-
-/**
- * The number key of Claude's own last option under a question, 「Type something else」: it
- * opens a text field in the menu, and what is typed there and Enter is the answer (tried on
- * 2.1.340). The card carries only the tool's options, so the phone had no way to write one
- * (2026-12-08 walk). Not for a menu read off the screen, which lists that option itself.
- */
-export function otherKey(view: WaitView | null, agent: string | null | undefined): string | null {
-  // The plan menu's 3, 「Tell Claude what to change」, takes words the same way.
-  if (view?.plan) return '3';
-  if (agent !== 'claude' || !view || !view.options.length || view.options.length >= 9) return null;
-  if (view.options.some((o) => /^type something/i.test(o.label))) return null;
-  return String(view.options.length + 1);
 }
 
 /** Words that may run past the panel's six lines: more than six of them, or a long one that wraps

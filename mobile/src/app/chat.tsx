@@ -4,7 +4,7 @@
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, Pressable, Text, View } from 'react-native';
-import { answerOther, approve, deny, oops } from '@/actions';
+import { approve, deny, oops } from '@/actions';
 import { type ControlTarget, writeAgentControl } from '@/remote/agentControl';
 import { catchUp } from '@/remote/gap';
 import { type HistoryPage, mergeChat as merge, readChatPage } from '@/remote/chatHistory';
@@ -35,7 +35,7 @@ import { type Message, Theirs } from '@/ui/message';
 import { PendingLine, pendingText } from '@/ui/pendingLine';
 import { partialWords, readBackWords } from '@/ui/parse';
 import { WaitPanel } from '@/ui/waitpanel';
-import { otherKey, sendBlocked, starting as startingView, waitView } from '@/ui/waits';
+import { sendBlocked, starting as startingView, waitView } from '@/ui/waits';
 import { RunningWord, spaceName } from '@/ui/row';
 import { TerminalSheet } from '@/ui/sheets';
 import { hasEffort, type ModeKind } from '@/ui/modes';
@@ -724,8 +724,6 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       {!!view && (
         <WaitPanel
           view={view} canKey={supports(m, 'keys')} onKeys={(keys) => void sendKeys(keys)} onTerminal={() => setTerm(true)}
-          other={supports(m, 'input') ? otherKey(view, card?.agent) : null}
-          onOther={(key, words) => void answerOther(machine, terminal, key, words).then(() => showActionNotice(''), (e) => showActionNotice((e as Error).message))}
         />
       )}
       {!!error && <Notice tone="danger" text={error} />}
