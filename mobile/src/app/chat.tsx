@@ -163,7 +163,9 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     && supports(m, 'sendnow') && sendsNow(card?.controls) && !sendingQueue;
   // What asks you in another conversation: said here, or it waits until you go back home.
   const elsewhere = useMemo(() => asksElsewhereLine(asksElsewhere(machines, machine, terminal)), [machines, machine, terminal]);
-  const [term, setTerm] = useState(false);
+  // Keep the closing animation, but never reuse a prior snapshot on the next open.
+  const [term, setTerm] = useState({ visible: false, id: 0 });
+  const openTerminal = () => setTerm((s) => (s.visible ? s : { visible: true, id: s.id + 1 }));
   const [queuedOpen, setQueuedOpen] = useState<ControlTarget | null>(null);
   const displayedQueue = queuedControlTarget(queuedOpen, displayedSession, displayedTurn, focused && canSendNow);
   const activeQueue = useRef<ControlTarget | null>(null);
@@ -623,7 +625,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           <Pill
             items={[
               { icon: 'diff', label: tr('改动'), onPress: toDiff },
-              { icon: 'terminal', label: tr('终端最后几行'), onPress: () => setTerm(true) },
+              { icon: 'terminal', label: tr('终端最后几行'), onPress: openTerminal },
             ]}
           />
         }
@@ -718,7 +720,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         <WaitPanel
           key={JSON.stringify([machine, device, terminal, ...approvalScope(card)])}
           view={view} canKey={supports(m, 'keys') && !starting && !!card?.session && !!instance}
-          onKey={press} onTerminal={() => setTerm(true)}
+          onKey={press} onTerminal={openTerminal}
         />
       )}
       {!!error && <Notice tone="danger" text={error} />}
@@ -765,7 +767,13 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           onClose={closeQueue}
         />
       )}
-      <TerminalSheet visible={term} machine={machine} terminal={terminal} onClose={() => setTerm(false)} />
+      <TerminalSheet
+        key={term.id}
+        visible={term.visible}
+        machine={machine}
+        terminal={terminal}
+        onClose={() => setTerm((s) => (s.id === term.id ? { ...s, visible: false } : s))}
+      />
       {displayedMode && <ModeSheet
           machine={machine}
           terminal={terminal}
