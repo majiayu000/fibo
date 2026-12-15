@@ -222,6 +222,21 @@ pub(super) fn start(
                     .unwrap()
                     .is_some()
             );
+            if key == "escape" {
+                for shortcut in ["cmd-]", "cmd-1", "cmd-p"] {
+                    cx.update_window(handle.into(), |_, w, a| {
+                        w.dispatch_keystroke(gpui::Keystroke::parse(shortcut).unwrap(), a);
+                    })
+                    .unwrap();
+                    wait(150).await;
+                    assert!(
+                        handle
+                            .update(cx, |v, w, a| v.visual_worktree_focused(w, a))
+                            .unwrap(),
+                        "{shortcut} moved focus out of the worktree dialog"
+                    );
+                }
+            }
             if key == "close" {
                 assert!(
                     handle

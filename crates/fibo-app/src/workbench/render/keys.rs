@@ -29,6 +29,10 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> bool {
         use crate::keymap::Action;
+        // Keep focus in the modal name field for both key and menu shortcuts.
+        if self.layout.worktree_form.is_some() && action != Action::Close {
+            return true;
+        }
         match action {
             Action::Close => self.close_key(cx),
             Action::NextWaiting => self.next_waiting(window, cx),

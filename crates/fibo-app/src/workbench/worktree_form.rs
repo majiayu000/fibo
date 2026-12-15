@@ -293,6 +293,12 @@ impl Workbench {
     pub fn visual_base_button() -> Option<gpui::Point<gpui::Pixels>> {
         BASE_BUTTON.take()
     }
+    pub fn visual_worktree_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.layout
+            .worktree_form
+            .as_ref()
+            .is_some_and(|form| form.field.focus_handle(cx).is_focused(window))
+    }
     pub fn visual_worktree_name(&self, cx: &gpui::App) -> Option<String> {
         self.layout.worktree_form.as_ref().map(|f| f.name(cx))
     }
