@@ -92,10 +92,9 @@ impl Workbench {
         id: &str,
         cx: &mut Context<Self>,
     ) {
-        // The history list only has local sessions. Remote spaces live on the board.
+        // Terminal cleanup and hidden automation remain on their own workbench.
         if host.is_some() {
             self.overview.closed_only = false;
-            self.overview.show_closed = false;
             self.overview.show_hidden = false;
         }
         let filter = SpaceFilter {

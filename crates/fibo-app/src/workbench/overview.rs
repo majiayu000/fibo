@@ -3,6 +3,7 @@ use super::*;
 
 mod card;
 mod groups;
+mod history;
 
 /// The closed-terminal page includes every closed conversation the sidebar can count.
 /// On the regular list, the same scope applies to both its cards and the ended footer.
@@ -156,6 +157,12 @@ impl Workbench {
     }
     /// Back to the tab that was in view, its focused pane taking the keyboard again.
     pub(super) fn leave_overview(&mut self, cx: &mut Context<Self>) {
+        if self.hosts.embedded && self.overview.show_closed {
+            self.overview.show_closed = false;
+            self.overview.here = None;
+            self.go(Navigate::BackToBoard, cx);
+            return;
+        }
         let from = self.hosts.behind_board.take();
         self.go(Navigate::Leave, cx);
         if let Some(host) = from {
@@ -182,7 +189,13 @@ impl Workbench {
         let closed_only = self.overview.closed_only;
         let (listed, ended) = history_sessions_in(&self.workspace, at_now, closed_only, |s| {
             self.matches_filter(s)
+                && (closed_only || self.overview.agent.is_none_or(|a| s.runtime == a))
         });
+        let remote_space = self
+            .overview
+            .filter_space
+            .as_ref()
+            .is_some_and(|f| f.host.is_some());
         // Search sits in the top bar and the way back is the same 「鸟瞰全部」 toggle, the
         // tab strip or Esc, so the header keeps only what this page is.
         let header = div()
@@ -227,6 +240,8 @@ impl Workbench {
                             len = listed.len(),
                             stale
                         )
+                    } else if remote_space {
+                        t!("稍后再看与已结束").to_owned()
                     } else {
                         super::board::heading::list_words(&self.workspace, &listed, at_now)
                     })),
@@ -269,7 +284,7 @@ impl Workbench {
             ((available - T::S10 * (columns - 1.)) / columns).floor()
         };
         let mut middle: Vec<gpui::AnyElement> = vec![];
-        if !closed_only {
+        if !closed_only && !remote_space {
             middle.push(
                 self.todo_section(card_width(T::TODO_CARD_MIN), cx)
                     .into_any_element(),
@@ -317,7 +332,7 @@ impl Workbench {
             .px(px(T::OVERVIEW_X))
             .py(px(T::S20))
             .children(before)
-            .child(dist)
+            .when(!remote_space, |d| d.child(dist))
             .children(middle)
             .children(sections);
         if closed_only {
@@ -327,15 +342,20 @@ impl Workbench {
                 )))
             });
         }
-        let completed = ended
-            .iter()
-            .filter(|s| s.outcome == Outcome::Completed)
-            .count();
-        let abandoned = ended
-            .iter()
-            .filter(|s| s.outcome == Outcome::Abandoned)
-            .count();
-        let deferred = ended.len() - completed - abandoned;
+        let mut groups = vec![history::History {
+            owner: self,
+            remote: None,
+            ended,
+        }];
+        groups.extend(self.remote_history(at_now, cx));
+        let (mut completed, mut abandoned, mut deferred) = (0, 0, 0);
+        for session in groups.iter().flat_map(|group| &group.ended) {
+            match session.outcome {
+                Outcome::Completed => completed += 1,
+                Outcome::Abandoned => abandoned += 1,
+                _ => deferred += 1,
+            }
+        }
         view = view.child(
             div()
                 .border_t(px(T::BORDER_WIDTH))
@@ -364,32 +384,10 @@ impl Workbench {
                 ),
         );
         if self.overview.show_closed {
-            for s in ended {
-                let sid = s.id.clone();
-                view = view.child(
-                    div()
-                        .p(px(T::S8))
-                        .child(
-                            button(
-                                gpui::SharedString::from(format!("closed-{sid}")),
-                                format!(
-                                    "{} · {}",
-                                    self.session_title(s),
-                                    outcome_label(&s.outcome)
-                                ),
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.overview.here = Some(sid.clone());
-                                    cx.notify();
-                                },
-                            )),
-                        )
-                        .when(self.overview.here.as_ref() == Some(&s.id), |d| {
-                            d.child(self.here_card(s, false, cx))
-                        }),
-                );
-            }
+            view = self.ended_rows(view, groups, first_group + shown.len() + 1, cx);
+        }
+        if remote_space {
+            return view;
         }
         let hidden: Vec<_> = self
             .workspace

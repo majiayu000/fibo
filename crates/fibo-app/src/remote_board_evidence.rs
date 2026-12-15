@@ -222,6 +222,8 @@ pub(super) fn start(
             }
         }
         assert!(ended, "「关闭终端」 left its terminal there");
+        handle.update(cx, |v, _, cx| v.visual_open_ended_row(cx)).unwrap();
+        shoot("remote-history-card.png", cx);
         eprintln!(
             "remote board PASS: card in 要你处理, kept in 做完了, 「＋」 opened a tab there, 「关闭终端」 ended one"
         );
