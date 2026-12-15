@@ -391,6 +391,7 @@ fn hello(socket: &Path, access: &Access) -> io::Result<rp::Hello> {
         machine: machine(socket)?,
         ops: OPS
             .iter()
+            .filter(|op| access.device.is_none() || **op != "input")
             .filter(|op| crate::relay::push::advertised(access, op))
             .filter(|op| role.allows(op) && (**op != "transcribe" || transcribe::available(socket)))
             .map(|op| op.to_string())
@@ -498,6 +499,9 @@ fn unary(
             }
         }
         "send" => turn_input::send(socket, request, client),
+        "input" | "keys" if access.device.is_some() && asks::unscoped_input(request) => {
+            asks::replay_input(socket, client, request)
+        }
         "keys" => {
             modes::not_cycling(socket, request)?;
             let keys = asks::keys(terminal()?, request)?;

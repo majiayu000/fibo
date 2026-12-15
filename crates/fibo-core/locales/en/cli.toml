@@ -359,6 +359,7 @@
 "画面上已经没有这个审批了，可能已经答过" = "This approval is no longer on screen; it may already have been answered"
 "这个审批没有「不再询问」这一项" = "This approval has no Don't ask again option"
 "光标不在第一个选项上，请打开画面回答" = "The cursor is not on the first option; open the screen to answer"
+"旧版手机的输入未重发，请核对终端并更新手机：{e}" = "Input from the older phone app was not retried. Check the terminal and update the phone app. {e}"
 "手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本" = "The phone and computer use different Fibo protocols. Update both to the same version."
 "CLI 请求工具审批（Hook）" = "The CLI requests tool approval (hook)"
 "MCP 表单等待填写（Hook）" = "An MCP form needs an answer (hook)"

@@ -198,7 +198,8 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<String>,
     },
-    /// Presses named keys, all or none: `enter` `esc` `tab` `shift-tab` `backspace`
+    /// Paired phones may name a replayable write only for an observed menu key.
+    /// Manual keys are immediate terminal input: `enter` `esc` `tab` `shift-tab` `backspace`
     /// `space` `up` `down` `left` `right` `home` `end` `page-up` `page-down` `delete`,
     /// `ctrl-a`…`ctrl-z`, or any single character.
     Keys {
@@ -208,7 +209,7 @@ pub enum Op {
         request: Option<String>,
     },
     /// Raw keyboard input, as a terminal emulator encodes it (base64): another desktop
-    /// typing into this terminal. At most 64 KiB once decoded.
+    /// typing into this terminal. At most 64 KiB once decoded. Not offered to paired phones.
     Input {
         terminal: String,
         data: String,

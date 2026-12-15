@@ -72,6 +72,28 @@ pub(super) fn ask(socket: &Path, terminal: &str, request: &Value) -> io::Result<
     }
 }
 
+// Old phones sent independent named keys, raw text and Enter. A full
+// terminal viewer may still type immediate keys, but a replayable phone
+// command needs the original prompt even on its first attempt.
+pub(super) fn unscoped_input(request: &Value) -> bool {
+    request["op"] == "input" || (request["keys"].is_array() && request.get("request").is_some())
+}
+
+pub(super) fn replay_input(
+    socket: &Path,
+    client: Option<&str>,
+    request: &Value,
+) -> io::Result<Value> {
+    let Some(id) = super::named_id(client, request) else {
+        return Err(io::Error::other(t!(
+            "手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本"
+        )));
+    };
+    let reply = rpc(socket, &Request::ConfirmApplied(id))
+        .map_err(|e| io::Error::other(t!("旧版手机的输入未重发，请核对终端并更新手机：{e}", e)))?;
+    ok_reply(reply)
+}
+
 pub(super) fn keys(id: String, request: &Value) -> io::Result<Request> {
     use fibo_remote::ops::KeyInput;
     let keys = match serde_json::from_value::<KeyInput>(request["keys"].clone())
