@@ -60,7 +60,7 @@ impl Workbench {
             super::super::pane_menu::INTERRUPT_TURN => self.interrupt_turn(id, cx),
             tk!("停止 Agent") => {
                 if let Some(run) = menu
-                    .and_then(|menu| menu.run)
+                    .and_then(|menu| menu.shown?.run)
                     .filter(|run| run.terminal == id)
                 {
                     self.request_close(Closing::Agent(run), cx);
@@ -180,7 +180,8 @@ impl Workbench {
     /// The steps a pane's title once showed as buttons, now at the top of its menu:
     /// 标记完成 when it is due, 看进度, 放入待办 while the tab has a todo to hand over,
     /// and 待办详情.
-    fn pane_entries(&self, terminal: &str, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
+    fn pane_entries(&self, menu: &PaneMenu, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
+        let terminal = menu.terminal.as_str();
         let session = self.pane_session(terminal);
         let status = self.pane_status(terminal).map(|(g, _)| g);
         let mut out = Vec::new();
@@ -190,25 +191,28 @@ impl Workbench {
                 .justify_start()
                 .border_0()
         };
-        if let Some(s) = session.filter(|s| {
-            s.outcome == Outcome::Open
+        if let Some(shown) = menu.shown.as_ref().filter(|s| {
+            s.seen.outcome == Outcome::Open
                 && self.completing(terminal).is_none()
                 && matches!(
                     status,
                     Some(Status::Review | Status::Background | Status::Paused)
                 )
         }) {
-            let (t, sid) = (terminal.to_owned(), s.id.clone());
+            let (t, shown) = (terminal.to_owned(), shown.clone());
             out.push(
                 entry("accept", t!("标记完成"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.layout.menu = None;
-                        this.complete_pane(t.clone(), sid.clone(), cx)
+                        this.complete_pane(t.clone(), &shown, cx);
                     }))
                     .into_any_element(),
             );
         }
-        if self.unbound_agent(terminal) && self.completing(terminal).is_none() {
+        if menu.shown.is_none()
+            && self.unbound_agent(terminal)
+            && self.completing(terminal).is_none()
+        {
             let t = terminal.to_owned();
             out.push(
                 entry("accept-unbound", t!("标记完成"))
@@ -284,7 +288,7 @@ impl Workbench {
                 if let Some(target) = &menu.path {
                     entries.extend(self.path_entries(&menu.terminal, target, cx));
                 }
-                let own = self.pane_entries(&menu.terminal, cx);
+                let own = self.pane_entries(menu, cx);
                 if !own.is_empty() {
                     entries.extend(own);
                     entries.push(menu_rule(usize::MAX));
@@ -305,16 +309,18 @@ impl Workbench {
                         tk!("为这个待办开一个会话") => {
                             task.is_none().then_some(t!("这个标签没有设默认待办"))
                         }
-                        tk!("停止 Agent") => match menu.run.as_ref() {
-                            None => Some(t!("Agent 进程身份未确认，未发送停止信号")),
-                            Some(run)
-                                if self.workspace.agent_run(&menu.terminal).as_ref()
-                                    != Some(run) =>
-                            {
-                                Some(t!("Agent 进程身份已变化，未发送停止信号"))
+                        tk!("停止 Agent") => {
+                            match menu.shown.as_ref().and_then(|s| s.run.as_ref()) {
+                                None => Some(t!("Agent 进程身份未确认，未发送停止信号")),
+                                Some(run)
+                                    if self.workspace.agent_run(&menu.terminal).as_ref()
+                                        != Some(run) =>
+                                {
+                                    Some(t!("Agent 进程身份已变化，未发送停止信号"))
+                                }
+                                _ => None,
                             }
-                            _ => None,
-                        },
+                        }
                         tk!("挂到待办…") => session
                             .is_none()
                             .then_some(t!("这个终端里没有识别到 Agent")),

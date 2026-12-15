@@ -16,9 +16,7 @@ impl Host {
             return Ok(facts);
         };
         let id = run.terminal.as_str();
-        if self.run_process(run).is_none_or(|(pid, started)| {
-            fibo_platform::inspect::started_micros(pid) != Some(started)
-        }) {
+        if self.live_run(run).is_none() {
             facts.agent_runs.remove(&run.session);
             return Ok(facts);
         }

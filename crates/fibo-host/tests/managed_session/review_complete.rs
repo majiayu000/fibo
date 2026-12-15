@@ -298,7 +298,8 @@ fn mark(h: &Host) -> Edit {
     let s = w.current_agent("first").unwrap();
     let seen = w.seen_session(s);
     let receipt = h
-        .call(Request::DecideOutcome {
+        .call(Request::DecideRunOutcome {
+            run: w.agent_run("first").unwrap(),
             request: Some(RequestId::fresh()),
             version: w.session_outcome_version(&s.id).unwrap(),
             edit: Edit::SetOutcome {
@@ -327,6 +328,32 @@ fn send_close(h: &Host, edit: Edit) -> io::Result<Reply> {
         request: Some(RequestId::fresh()),
         edit,
     })
+}
+
+#[test]
+fn a_live_decision_only_applies_to_the_execution_selected_before_queueing() {
+    let h = fixture();
+    let w = h.workspace();
+    let s = w.current_agent("first").unwrap();
+    let mut run = w.agent_run("first").unwrap();
+    run.token = "previous-execution".into();
+    let old = Request::DecideRunOutcome {
+        request: Some(RequestId::fresh()),
+        version: w.session_outcome_version(&s.id).unwrap(),
+        edit: Edit::SetOutcome {
+            id: s.id.clone(),
+            seen: Some(w.seen_session(s)),
+            outcome: Outcome::Completed,
+        },
+        run,
+    };
+    let error = h.call(old.clone()).unwrap_err().to_string();
+    assert_eq!(
+        h.workspace().current_agent("first").unwrap().outcome,
+        s.outcome
+    );
+    let _ = mark(&h);
+    assert_eq!(h.call(old).unwrap_err().to_string(), error);
 }
 
 #[test]

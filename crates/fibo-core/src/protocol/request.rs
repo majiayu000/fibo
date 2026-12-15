@@ -147,6 +147,14 @@ pub enum Request {
         version: String,
         request: Option<RequestId>,
     },
+    /// Completing a particular execution from a live pane. An older host must
+    /// not process a decision whose observed execution it cannot check.
+    DecideRunOutcome {
+        edit: Edit,
+        version: String,
+        request: Option<RequestId>,
+        run: crate::model::AgentRun,
+    },
     /// Makes this directory a space or uses the existing one. A named replay looks up
     /// the original space by ID, including after it moves to another directory.
     AddFolderSpace {

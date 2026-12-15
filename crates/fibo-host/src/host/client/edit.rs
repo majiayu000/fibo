@@ -80,6 +80,7 @@ pub(super) fn decide_outcome(
     edit: Edit,
     seen_version: &str,
     request: Option<RequestId>,
+    run: Option<AgentRun>,
 ) -> io::Result<Reply> {
     let mut host = lock(shared)?;
     let version = |w: &Workspace| match &edit {
@@ -99,23 +100,42 @@ pub(super) fn decide_outcome(
             .map(|s| s.outcome.clone()),
         _ => None,
     };
-    if let Some(request) = &request {
-        if let Some(first) = host.store.settled(request)? {
-            first.map_err(io::Error::other)?;
-            let applied = host.store.outcome_version(request)?;
-            let current = applied.as_ref().and_then(|applied| {
-                (version(&host.workspace).as_ref() == Some(applied))
-                    .then(|| outcome(&host.workspace))
-                    .flatten()
-            });
-            return Ok(Reply::OutcomeApplied {
-                version: applied,
-                current,
-            });
+    let replay = |host: &Host| -> io::Result<Option<Reply>> {
+        if let Some(request) = &request {
+            if let Some(first) = host.store.settled(request)? {
+                first.map_err(io::Error::other)?;
+                let applied = host.store.outcome_version(request)?;
+                let current = applied.as_ref().and_then(|applied| {
+                    (version(&host.workspace).as_ref() == Some(applied))
+                        .then(|| outcome(&host.workspace))
+                        .flatten()
+                });
+                return Ok(Some(Reply::OutcomeApplied {
+                    version: applied,
+                    current,
+                }));
+            }
         }
+        Ok(None)
+    };
+    if let Some(reply) = replay(&host)? {
+        return Ok(reply);
     }
+    let same_run = if let Some(run) = run {
+        let process = agent_run::observe_run(host, &run);
+        host = lock(shared)?;
+        if let Some(reply) = replay(&host)? {
+            return Ok(reply);
+        }
+        matches!(&edit, Edit::SetOutcome { id, outcome: Outcome::Completed, .. } if *id == run.session)
+            && process?.is_some_and(|owner| host.live_run(&run) == Some(owner))
+    } else {
+        true
+    };
     let mut next = host.workspace.clone();
-    let result = if version(&host.workspace).as_deref() == Some(seen_version) {
+    let result = if !same_run {
+        Err(t!("原来的 Agent 已变化，已保留画面，请刷新后再操作").into())
+    } else if version(&host.workspace).as_deref() == Some(seen_version) {
         next.edit(edit.clone())
     } else {
         Err(t!("这次看到的结局已变，请刷新后再操作").into())

@@ -14,7 +14,13 @@ impl Workbench {
     ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
         let id = session.id.clone();
         cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-            this.layout.session_menu = Some((host.clone(), id.clone(), event.position));
+            let Some(shown) = this
+                .sidebar_source(host.as_deref(), cx)
+                .and_then(|w| w.shown_session(&id))
+            else {
+                return;
+            };
+            this.layout.session_menu = Some((host.clone(), shown, event.position));
             cx.stop_propagation();
             cx.notify();
         })
@@ -24,12 +30,10 @@ impl Workbench {
     /// it has an ending), 关闭终端, and last 放弃 while it is not given up.
     pub(in crate::workbench) fn session_menu_entries(
         &self,
-        id: &str,
+        session: &ShownSession,
     ) -> Vec<(&'static str, SessionAction)> {
-        let Some(session) = self.workspace.agent_sessions.iter().find(|s| s.id == id) else {
-            return vec![];
-        };
-        let terminal = live_terminal(&self.workspace, session).map(|t| t.id.clone());
+        let terminal = session.terminal.clone();
+        let settle = |outcome| SessionAction::Settle(outcome, Box::new(session.clone()));
         let mut out = vec![(t!("打开"), SessionAction::Open)];
         if let Some(t) = terminal.as_ref().filter(|_| self.can_pin()) {
             let pinned = self.pins().contains(t);
@@ -43,29 +47,29 @@ impl Workbench {
             ));
         }
         out.push((t!("重命名"), SessionAction::Rename));
-        out.push(match session.outcome {
-            Outcome::Open => (t!("标记完成"), SessionAction::Settle(Outcome::Completed)),
-            _ => (t!("撤销结局"), SessionAction::Settle(Outcome::Open)),
+        out.push(match session.seen.outcome {
+            Outcome::Open => (t!("标记完成"), settle(Outcome::Completed)),
+            _ => (t!("撤销结局"), settle(Outcome::Open)),
         });
         if let Some(t) = terminal {
             out.push((t!("关闭终端"), SessionAction::Close(t)));
         }
-        if session.outcome != Outcome::Abandoned {
-            out.push((t!("放弃"), SessionAction::Settle(Outcome::Abandoned)));
+        if session.seen.outcome != Outcome::Abandoned {
+            out.push((t!("放弃"), settle(Outcome::Abandoned)));
         }
         out
     }
     pub(in crate::workbench) fn session_menu_view(
         &self,
         host: Option<&str>,
-        id: &str,
+        shown: &ShownSession,
         position: gpui::Point<gpui::Pixels>,
         cx: &Context<Self>,
     ) -> Option<gpui::AnyElement> {
         let owner = self.sidebar_source(host, cx)?;
-        let opened = (host.map(str::to_owned), id.to_owned(), position);
+        let opened = (host.map(str::to_owned), shown.clone(), position);
         let entries: Vec<_> = owner
-            .session_menu_entries(id)
+            .session_menu_entries(shown)
             .into_iter()
             .map(|(name, action)| {
                 let opened = opened.clone();
@@ -84,7 +88,7 @@ impl Workbench {
                     this.layout.session_menu = None;
                     this.dispatch_session_action(
                         opened.0.as_deref(),
-                        &opened.1,
+                        &opened.1.id,
                         &action,
                         window,
                         cx,
@@ -124,9 +128,15 @@ impl Workbench {
                     return false;
                 }
             }
-            owner.session_action(id, action, drawn, window, cx);
-            true
+            owner.session_action(id, action, drawn, window, cx)
         });
+        if run == Some(false) && host.is_some() && matches!(action, SessionAction::Settle(..)) {
+            // A local refusal has no host receipt to forward out of the embedded view.
+            self.error = self
+                .sidebar_source(host, cx)
+                .and_then(|owner| owner.error.clone());
+            self.unsure = None;
+        }
         if run == Some(true)
             && matches!(
                 action,
@@ -145,7 +155,7 @@ impl Workbench {
         drawn: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         match action {
             SessionAction::Open | SessionAction::Continue => {
                 if let Some(s) = self.workspace.agent_sessions.iter().find(|s| s.id == id) {
@@ -160,14 +170,11 @@ impl Workbench {
             SessionAction::Pin(terminal) => self.toggle_pin(terminal, cx),
             SessionAction::Rename => self.rename_session(id, window, cx),
             SessionAction::Close(terminal) => self.close_pane(terminal, cx),
-            SessionAction::Settle(outcome) => {
-                if let Some(s) = self.workspace.agent_sessions.iter().find(|s| s.id == id) {
-                    let s = s.clone();
-                    // 标记完成 plays its animation on the session's pane when one shows it.
-                    self.settle_session(&s, outcome.clone(), drawn, cx);
-                }
+            SessionAction::Settle(outcome, shown) => {
+                return self.settle_session(shown, outcome.clone(), drawn, cx);
             }
         }
+        true
     }
 }
 
@@ -192,7 +199,7 @@ impl Workbench {
                     assert!(interrupts(
                         &owner.running_agents(&Closing::Pane(term.into()))
                     ));
-                    let entries = owner.session_menu_entries(&id);
+                    let entries = owner.session_menu_entries(&owner.shown_session(&id).unwrap());
                     (id, before, entries)
                 })
                 .unwrap();

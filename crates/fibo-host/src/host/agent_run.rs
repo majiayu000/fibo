@@ -79,6 +79,12 @@ impl Host {
         self.agent_exited(pid)
     }
 
+    /// Check the process birth again after an observation made outside the host lock.
+    pub(super) fn live_run(&self, run: &AgentRun) -> Option<(u32, u64)> {
+        self.run_process(run)
+            .filter(|&(pid, started)| inspect::started_micros(pid) == Some(started))
+    }
+
     pub(super) fn run_process(&self, run: &AgentRun) -> Option<(u32, u64)> {
         if self.workspace.current_agent(&run.terminal)?.id != run.session {
             return None;

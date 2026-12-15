@@ -12,6 +12,7 @@ use crate::{
 };
 use fibo_core::{model::*, protocol::*};
 use gpui::{Context, Entity, Focusable, Window, div, prelude::*, px};
+use requests::ShownSession;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -72,7 +73,7 @@ pub struct Workbench {
 #[derive(Clone)]
 struct PaneMenu {
     terminal: String,
-    run: Option<AgentRun>,
+    shown: Option<ShownSession>,
     position: gpui::Point<gpui::Pixels>,
     page: MenuPage,
     /// The path right-clicked on, which puts its own entries at the top.

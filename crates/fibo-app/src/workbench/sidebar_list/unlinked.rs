@@ -275,7 +275,7 @@ impl Workbench {
                 return false;
             }
             owner.layout.menu = Some(PaneMenu {
-                run: owner.workspace.agent_run(terminal),
+                shown: owner.shown_pane(terminal),
                 terminal: terminal.to_owned(),
                 position,
                 page: MenuPage::Main,

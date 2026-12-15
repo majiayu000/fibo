@@ -88,7 +88,7 @@ impl Workbench {
             // conversation, so the host's answer opens the close-only confirmation.
             "UnboundAgentMenu" => {
                 self.layout.menu = Some(PaneMenu {
-                    run: None,
+                    shown: None,
                     terminal: "pstart".into(),
                     position: gpui::point(px(T::WINDOW_WIDTH / 2.), px(T::TOP * 3.)),
                     page: MenuPage::Main,
@@ -186,7 +186,7 @@ impl Workbench {
             }
             "HereMore" => {
                 self.overview.here = self.workspace.current_agent("p0").map(|s| s.id.clone());
-                self.overview.here_more = self.overview.here.clone();
+                self.overview.here_more = self.shown_pane("p0");
             }
             // The filled form, the line being written last; the login shell's answer is
             // fixed so the run does not depend on what this machine has installed.
@@ -382,7 +382,7 @@ impl Workbench {
             "PaneMenu" => {
                 self.nav.focused = Some("p0".into());
                 self.layout.menu = Some(PaneMenu {
-                    run: None,
+                    shown: self.shown_pane("p0"),
                     terminal: "p0".into(),
                     position: gpui::point(px(T::WINDOW_WIDTH / 2.), px(T::TOP * 3.)),
                     page: MenuPage::Main,

@@ -68,6 +68,7 @@ impl SessionTarget {
         };
         let SeenSession { turn, outcome, .. } = &self.seen;
         self.instance.as_deref() == instance
+            && self.version == workspace.session_outcome_version(&self.id)
             && &session.outcome == outcome
             && workspace.current_turn(&self.id).unwrap_or_default() == turn
             && live_terminal(workspace, session).map(|t| t.id.as_str()) == self.terminal.as_deref()

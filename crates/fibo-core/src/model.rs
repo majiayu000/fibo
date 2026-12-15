@@ -377,9 +377,16 @@ impl Outcome {
 impl Workspace {
     /// The operation keeps this exact target from the moment the user selects it.
     pub fn agent_run(&self, terminal: &str) -> Option<AgentRun> {
-        let session = self.current_agent(terminal)?;
+        self.session_run(self.current_agent(terminal)?)
+    }
+
+    /// The pane has already found the session for this frame.
+    pub fn session_run(&self, session: &AgentSession) -> Option<AgentRun> {
+        if !session.current {
+            return None;
+        }
         Some(AgentRun {
-            terminal: terminal.to_owned(),
+            terminal: session.terminal.clone()?,
             session: session.id.clone(),
             token: self.agent_runs.get(&session.id)?.clone(),
         })

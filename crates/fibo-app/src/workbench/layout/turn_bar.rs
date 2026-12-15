@@ -349,7 +349,7 @@ impl Workbench {
                 );
         }
         let terminal = id.to_owned();
-        let accept = s.id.clone();
+        let accept = ShownSession::capture(&self.workspace, s);
         let open = self.turn_changes_shown(id);
         let toggle = id.to_owned();
         let shown = s.id.clone();
@@ -398,8 +398,7 @@ impl Workbench {
                 .h(px(T::PANE_ACTION))
                 .px(px(T::S10))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.layout.changes.remove(&terminal);
-                    this.complete_pane(terminal.clone(), accept.clone(), cx)
+                    this.complete_pane(terminal.clone(), &accept, cx);
                 })),
             ));
         div().flex_shrink_0().flex().flex_col().child(bar)

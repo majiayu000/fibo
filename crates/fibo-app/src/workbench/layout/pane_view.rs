@@ -283,7 +283,7 @@ impl Workbench {
                             .get(&menu_at)
                             .and_then(|p| p.read(cx).path_target());
                         this.layout.menu = Some(PaneMenu {
-                            run: this.workspace.agent_run(&menu_at),
+                            shown: this.shown_pane(&menu_at),
                             terminal: menu_at.clone(),
                             position: event.position(),
                             page: MenuPage::Main,
@@ -375,7 +375,7 @@ impl Workbench {
                         .get(&menu_id)
                         .and_then(|p| p.read(cx).path_target());
                     this.layout.menu = Some(PaneMenu {
-                        run: this.workspace.agent_run(&menu_id),
+                        shown: this.shown_pane(&menu_id),
                         terminal: menu_id.clone(),
                         position: event.position,
                         page: MenuPage::Main,
