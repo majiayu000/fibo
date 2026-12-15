@@ -6,7 +6,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { oops } from '@/actions';
 import { tr } from '@/i18n';
-import { type Machine, getMachine, NOT_YET, refresh, remote, supports, useHub, write } from '@/remote/hub';
+import { type HubState, type Machine, getMachine, NOT_YET, refresh, remote, supports, write } from '@/remote/hub';
+import { shallowEqual, useHubSelector } from '@/remote/selectors';
 import { setDraft, useDraft } from '@/store/draft';
 import { Icon } from '@/ui/icons';
 import { Label, Nav, Notice, Wide, mono, noOutline, useBottom } from '@/ui/kit';
@@ -49,22 +50,52 @@ function Mark({ text, query, t }: { text: string; query: string; t: Theme }) {
   );
 }
 
+type DirTarget = {
+  device?: string;
+  name?: string;
+  online: boolean;
+  offlineError?: string;
+  role?: Machine['role'];
+  canDirs: boolean;
+  canMkdir: boolean;
+  canAddSpace: boolean;
+  spaceDirs?: Machine['spaceDirs'];
+  spaceList?: Machine['spaceList'];
+};
+
 export default function Dirs() {
   const { machine, at, device: openedWith } = useLocalSearchParams<{ machine: string; at?: string; device?: string }>();
-  const m = useHub().machines.find((x) => x.id === machine);
-  const device = m?.link.device;
+  // Subscribe only to directory-picker fields for this machine so card/todo churn does not re-render.
+  const selectTarget = useCallback(
+    (state: HubState): DirTarget => {
+      const m = state.machines.find((x) => x.id === machine);
+      return {
+        device: m?.link.device,
+        name: m?.name,
+        online: m?.status === 'online',
+        offlineError: m?.status === 'online' ? undefined : m?.error,
+        role: m?.role,
+        canDirs: supports(m, 'dirs'),
+        canMkdir: supports(m, 'mkdir'),
+        canAddSpace: supports(m, 'addspace'),
+        spaceDirs: m?.spaceDirs,
+        spaceList: m?.spaceList,
+      };
+    },
+    [machine],
+  );
+  const target = useHubSelector(selectTarget, shallowEqual);
+  const { device } = target;
   // A path supplied by the new-session form belongs to the pairing that opened the picker.
   const startAt = device && device === openedWith ? at : undefined;
-  return <DirectoryPicker key={JSON.stringify([machine, device, startAt])} machine={machine} at={startAt} m={m} />;
+  return <DirectoryPicker key={JSON.stringify([machine, device, startAt])} machine={machine} at={startAt} target={target} />;
 }
 
-function DirectoryPicker({ machine, at, m }: { machine: string; at?: string; m?: Machine }) {
+function DirectoryPicker({ machine, at, target }: { machine: string; at?: string; target: DirTarget }) {
   const t = useTheme();
   const bottom = useBottom();
   const draft = useDraft();
-  const device = m?.link.device;
-  const online = m?.status === 'online';
-  const can = supports(m, 'dirs');
+  const { device, online, canDirs: can, canMkdir, canAddSpace, spaceDirs, spaceList, name: machineName, offlineError, role } = target;
   const [location, setLocation] = useState<{ path?: string }>({ path: at || undefined });
   const [list, setList] = useState<Listing | null>(null);
   const hasListed = useRef(false);
@@ -147,11 +178,11 @@ function DirectoryPicker({ machine, at, m }: { machine: string; at?: string; m?:
 
   function choose(cwd: string, d?: Dir | null) {
     if (!current(visit.current)) return;
-    const space = m?.spaceDirs?.[cwd];
+    const space = spaceDirs?.[cwd];
     const known = [d && about(d), space && tr('空间 {name}', { name: space })].filter(Boolean).join(' · ');
     const sameTarget = draft.machine === machine && draft.device === device;
     setDraft({ machine, device, cwd, about: known || undefined,
-      space: pickDir(m?.spaceList ?? [], sameTarget ? draft.space : undefined, cwd),
+      space: pickDir(spaceList ?? [], sameTarget ? draft.space : undefined, cwd),
       resume: sameTarget ? draft.resume : undefined,
     });
     router.back();
@@ -189,7 +220,7 @@ function DirectoryPicker({ machine, at, m }: { machine: string; at?: string; m?:
   const home = (p: string) => (list?.home && (p === list.home || p.startsWith(`${list.home}/`)) ? `~${p.slice(list.home.length)}` : tilde(p));
   const here = picked?.path ?? list?.path;
   const recent = (list?.recent ?? []).slice(0, 6);
-  const spaceHere = here ? m?.spaceDirs?.[here] : undefined;
+  const spaceHere = here ? spaceDirs?.[here] : undefined;
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
@@ -199,14 +230,14 @@ function DirectoryPicker({ machine, at, m }: { machine: string; at?: string; m?:
         sub={
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
             <View style={[s.dot, { backgroundColor: online ? t.ok : t.dim }]} />
-            <Text style={{ fontSize: 13, color: t.dim }}>{m?.name ?? tr('电脑')}</Text>
+            <Text style={{ fontSize: 13, color: t.dim }}>{machineName ?? tr('电脑')}</Text>
           </View>
         }
       />
       {!online ? (
-        <Notice text={m?.error ?? tr('电脑没连上')} />
+        <Notice text={offlineError ?? tr('电脑没连上')} />
       ) : !can ? (
-        <Notice text={m.role === 'full' ? tr(NOT_YET) : tr('只有「完全控制」权限的手机能浏览电脑上的目录')} />
+        <Notice text={role === 'full' ? tr(NOT_YET) : tr('只有「完全控制」权限的手机能浏览电脑上的目录')} />
       ) : (
         <>
           <ScrollView contentContainerStyle={{ paddingHorizontal: 18, gap: 12, paddingBottom: 16 }} keyboardShouldPersistTaps="handled">
@@ -350,14 +381,14 @@ function DirectoryPicker({ machine, at, m }: { machine: string; at?: string; m?:
             />
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <View style={{ flex: 1 }}>
-                <Wide kind="grey" height={40} label={tr('新建文件夹')} disabled={!supports(m, 'mkdir')} onPress={() => setMaking(true)} textStyle={{ fontSize: 15 }} />
+                <Wide kind="grey" height={40} label={tr('新建文件夹')} disabled={!canMkdir} onPress={() => setMaking(true)} textStyle={{ fontSize: 15 }} />
               </View>
               <View style={{ flex: 1 }}>
                 <Wide
                   kind="grey"
                   height={40}
                   label={spaceHere ? tr('空间 {name}', { name: spaceHere }) : adding ? tr('正在设置…') : tr('设为空间')}
-                  disabled={!here || !!spaceHere || adding || !supports(m, 'addspace')}
+                  disabled={!here || !!spaceHere || adding || !canAddSpace}
                   onPress={() => here && makeSpace(here)}
                   textStyle={{ fontSize: 15 }}
                 />

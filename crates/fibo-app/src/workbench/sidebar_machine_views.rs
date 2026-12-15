@@ -75,8 +75,11 @@ impl Workbench {
                 self.sidebar.reveal_block("machine:local", 0, 1, &mut out);
                 out
             }
-            (Machines::Mixed, _) => {
-                let mut out = self.space_tiles(cx);
+            (Machines::Mixed, scope) => {
+                let mut out = match scope {
+                    Some(i) => self.machine_spaces(i, false, self.listed_remote_rows(cx).len(), cx),
+                    None => self.space_tiles(cx),
+                };
                 if (0..self.machines.len()).any(|i| !self.machine_quiet(i)) {
                     out.push(self.machine_chips(cx).into_any_element());
                 }
@@ -177,7 +180,7 @@ impl Workbench {
         let (host, spaces) = self.machines.get(index).map_or_else(
             || (String::new(), Vec::new()),
             |m| {
-                let view = m.view.lock().unwrap();
+                let view = crate::sync::lock(&m.view);
                 let needs = view.waiting_by_space();
                 let spaces = view
                     .spaces
@@ -372,7 +375,7 @@ impl Workbench {
         let Some(host) = self.machine_host(index) else {
             return Vec::new();
         };
-        let link = self.machines[index].view.lock().unwrap().link.clone();
+        let link = crate::sync::lock(&self.machines[index].view).link.clone();
         let key = Self::machine_section_key(&host);
         let online = link == Link::Online;
         let open = self.sidebar.open(&key, online);
@@ -725,7 +728,7 @@ impl Workbench {
         self.machine_scope()
             .filter(|_| self.machine_layout() == Machines::Rail)
             .and_then(|i| {
-                let view = self.machines.get(i)?.view.lock().unwrap();
+                let view = crate::sync::lock(&self.machines.get(i)?.view);
                 let name = machine_label(&view.spec.host).to_owned();
                 Some(if view.link == Link::Online {
                     (name, true)

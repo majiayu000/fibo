@@ -13,6 +13,8 @@ const OUTBOX_LIMIT: usize = 1 << 20;
 
 pub struct State {
     pub vt: Option<Vt>,
+    /// The host that attached this terminal, for uploads over a separate stream.
+    pub instance: Option<String>,
     pub writable: bool,
     pub error: Option<String>,
     pub request_error: Option<String>,
@@ -57,6 +59,12 @@ impl Drop for Connection {
     }
 }
 impl Connection {
+    #[cfg(all(test, feature = "visual-test"))]
+    pub(crate) fn finish_unstarted(&self) -> Vec<Request> {
+        self.outbox.close();
+        self.outbox.take().unwrap_or_default()
+    }
+
     /// Still connecting, with no screen yet, and nothing started to bring one: `new` starts
     /// the thread that does. The window's tests keep it so, since that thread, waking the
     /// pane once it fails, wakes their scheduler from outside it (#613).
@@ -65,6 +73,7 @@ impl Connection {
             watch,
             state: Arc::new(Mutex::new(State {
                 vt: None,
+                instance: None,
                 writable: false,
                 error: None,
                 request_error: None,
@@ -101,7 +110,7 @@ impl Connection {
                 let mut stream = local::Stream::connect(socket)?;
                 stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
                 {
-                    let mut slot = state.lock().unwrap();
+                    let mut slot = crate::sync::lock(&state);
                     // Its pane went before there was a socket to shut: attaching now, with
                     // takeover, would take the terminal's input from the pane on screen.
                     if closed.load(Ordering::Acquire) {
@@ -110,10 +119,8 @@ impl Connection {
                     slot.socket = Some(stream.try_clone()?);
                 }
                 send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
-                match receive::<Reply>(&mut stream)? {
-                    Reply::Hello { major: MAJOR, .. } => (),
-                    r => return Err(io::Error::other(format!("handshake: {r:?}"))),
-                }
+                // The host checks the major before dispatching Attach. Send both
+                // frames together, but do not start the writer until both replies.
                 send(
                     &mut stream,
                     CONTROL,
@@ -125,13 +132,22 @@ impl Connection {
                         clipboard: elsewhere,
                     },
                 )?;
+                let instance = match receive::<Reply>(&mut stream)? {
+                    Reply::Hello {
+                        major: MAJOR,
+                        instance,
+                        ..
+                    } => instance,
+                    r => return Err(io::Error::other(format!("handshake: {r:?}"))),
+                };
                 match receive::<Reply>(&mut stream)? {
                     Reply::Attached {
                         writable,
                         cols,
                         rows,
                     } => {
-                        let mut state = state.lock().unwrap();
+                        let mut state = crate::sync::lock(&state);
+                        state.instance = Some(instance);
                         state.writable = writable;
                         state.cols = cols;
                         state.rows = rows;
@@ -139,7 +155,7 @@ impl Connection {
                     Reply::Error(reason) => {
                         // The host answered the attach. Repeating it cannot restore this terminal.
                         unsent.abandon();
-                        let mut state = state.lock().unwrap();
+                        let mut state = crate::sync::lock(&state);
                         state.error = Some(fibo_core::i18n::say(&reason).into());
                         state.socket = None;
                         let _ = wake.unbounded_send(());
@@ -162,7 +178,7 @@ impl Connection {
                             };
                             if let Err(error) = sent {
                                 receiver.abandon();
-                                let mut state = write_state.lock().unwrap();
+                                let mut state = crate::sync::lock(&write_state);
                                 state.error =
                                     Some(t!("{error}；输入结果未知，请勿自动重发", error));
                                 state.writable = false;
@@ -176,7 +192,7 @@ impl Connection {
                 let mut snapshot = Vec::new();
                 loop {
                     let (kind, bytes) = read_frame(&mut stream)?;
-                    let mut state = state.lock().unwrap();
+                    let mut state = crate::sync::lock(&state);
                     match kind {
                         SNAPSHOT => {
                             if snapshot.len() + bytes.len() > 64 * 1024 * 1024 {
@@ -261,7 +277,7 @@ impl Connection {
             })();
             if let Err(error) = work {
                 unsent.abandon();
-                let mut state = state.lock().unwrap();
+                let mut state = crate::sync::lock(&state);
                 state.error = Some(t!("连接已断开：{error}", error));
                 state.dropped = !state.ended;
                 state.writable = false;
@@ -354,7 +370,7 @@ impl RecognitionConnection {
                 let work = (|| -> io::Result<()> {
                     let mut stream = local::Stream::connect(&path)?;
                     {
-                        let mut slot = socket.lock().unwrap();
+                        let mut slot = crate::sync::lock(&socket);
                         if closed.load(Ordering::Acquire) {
                             return Ok(());
                         }
@@ -362,6 +378,7 @@ impl RecognitionConnection {
                     }
                     stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
                     send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
+                    send(&mut stream, CONTROL, &Request::WatchRecognition)?;
                     let Reply::Hello {
                         major: MAJOR,
                         instance,
@@ -370,7 +387,6 @@ impl RecognitionConnection {
                     else {
                         return Err(io::Error::other(t!("识别状态协议不匹配")));
                     };
-                    send(&mut stream, CONTROL, &Request::WatchRecognition)?;
                     loop {
                         match receive::<Reply>(&mut stream)? {
                             Reply::Recognition(status) => {
@@ -416,7 +432,7 @@ impl RecognitionConnection {
 }
 impl Drop for RecognitionConnection {
     fn drop(&mut self) {
-        let socket = self.socket.lock().unwrap();
+        let socket = crate::sync::lock(&self.socket);
         self.closed.store(true, Ordering::Release);
         if let Some(socket) = &*socket {
             let _ = socket.shutdown(std::net::Shutdown::Both);
@@ -435,6 +451,7 @@ mod tests {
             watch: false,
             state: Arc::new(Mutex::new(State {
                 vt: None,
+                instance: None,
                 writable: false,
                 error: None,
                 request_error: None,
@@ -610,6 +627,7 @@ mod tests {
         futures::executor::block_on(wake.next()).unwrap();
         {
             let state = connection.state.lock().unwrap();
+            assert_eq!(state.instance.as_deref(), Some("test"));
             assert_eq!(state.request_error.as_deref(), Some("refused"));
             assert!(state.writable);
             assert!(!state.dropped);

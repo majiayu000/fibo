@@ -145,7 +145,7 @@ impl Workbench {
         else {
             return Vec::new();
         };
-        let v = remote.view.lock().unwrap();
+        let v = crate::sync::lock(&remote.view);
         let w = view.read(cx);
         let mut rows = w.unlinked_in(|t| {
             !w.workspace.terminal_quiet(t)

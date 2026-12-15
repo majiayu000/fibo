@@ -55,7 +55,7 @@ struct ConnectionState {
 impl Drop for DiagnosticConnection {
     fn drop(&mut self) {
         self.state.cancelled.store(true, Ordering::Release);
-        if let Some(stream) = self.state.socket.lock().unwrap().take() {
+        if let Some(stream) = crate::sync::lock(&self.state.socket).take() {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
     }
@@ -69,7 +69,7 @@ impl ConnectionState {
     ) -> io::Result<(local::Stream, String)> {
         let mut stream = local::Stream::connect(path)?;
         {
-            let mut slot = self.socket.lock().unwrap();
+            let mut slot = crate::sync::lock(&self.socket);
             if self.cancelled.load(Ordering::Acquire) {
                 return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
             }

@@ -96,4 +96,31 @@ impl Workbench {
     pub fn visual_strip_draws() -> usize {
         DRAWS.load(std::sync::atomic::Ordering::Relaxed)
     }
+    /// How many times `SidebarView::render` has run.
+    pub fn visual_sidebar_draws() -> usize {
+        super::SIDEBAR_DRAWS.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// How many times `Workbench::pane_changed` has been called.
+    pub fn visual_pane_changed_count() -> usize {
+        super::PANE_CHANGED.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    pub fn visual_sidebar_width(&self) -> f32 {
+        self.sidebar_width()
+    }
+    pub fn visual_observe_sidebar(
+        &self,
+        mut on_notify: impl FnMut() + 'static,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Subscription> {
+        let view = &self.redraw.as_ref()?.sidebar;
+        Some(cx.observe(view, move |_, _, _| on_notify()))
+    }
+    pub fn visual_observe_strip(
+        &self,
+        mut on_notify: impl FnMut() + 'static,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Subscription> {
+        let view = &self.redraw.as_ref()?.strip;
+        Some(cx.observe(view, move |_, _, _| on_notify()))
+    }
 }

@@ -364,22 +364,29 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         Request::ClaimNotification {
             session,
             key,
+            desktop,
             approval,
         } => {
-            {
+            let action = {
                 let host = lock(shared)?;
-                if !host.workspace.settings.notifications
+                let settings = &host.workspace.settings;
+                let receipt = match desktop {
+                    Some(id) => serde_json::to_string(&(id, &session)).map_err(io::Error::other)?,
+                    None => session.clone(),
+                };
+                if !(settings.notifications || settings.sound)
                     || !host
                         .workspace
                         .agent_sessions
                         .iter()
                         .any(|s| s.id == session)
-                    || !host.store.claim_notification(&session, &key)?
+                    || !host.store.claim_notification(&receipt, &key)?
                 {
                     return Ok(Reply::NotificationClaimed(false));
                 }
-            }
-            let action = approval
+                settings.notifications && approval
+            };
+            let action = action
                 .then(|| super::http_ask::notification(shared, &session))
                 .flatten();
             Ok(action.unwrap_or(Reply::NotificationClaimed(true)))
@@ -396,6 +403,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Ok)
         }
         Request::Plugins => plugins::installed(),
+        Request::ChangePlugin { id, change, force } => plugins::change(shared, &id, change, force),
         Request::InstallPlugin {
             id,
             version,
@@ -654,16 +662,16 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Ok)
         }
         Request::SaveImage { data } => {
-            use base64::Engine;
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(data)
-                .map_err(io::Error::other)?;
-            let path = crate::pictures::save(&supervisor(shared)?.socket(), &bytes)?;
-            Ok(Reply::Text(path.to_string_lossy().into_owned()))
+            crate::pictures::receive_drop(&supervisor(shared)?.socket(), None, data)
         }
-        Request::GitBranches { dirs } => Ok(Reply::GitBranches(
-            fibo_core::git_head::read_branches(&dirs),
-        )),
+        Request::SaveFile { name, data } => {
+            crate::pictures::receive_drop(&supervisor(shared)?.socket(), Some(name), data)
+        }
+        Request::GitBranches { dirs, upstream } => Ok(if upstream.is_empty() {
+            Reply::GitBranches(fibo_core::git_head::read_branches(&dirs))
+        } else {
+            Reply::GitBranchStatus(fibo_core::git_head::read_status(&dirs, &upstream))
+        }),
         Request::ListDirs { path, query } => Ok(Reply::Dirs(crate::folders::list(&path, &query)?)),
         Request::MakeDir { path } => {
             let made = crate::folders::make_dir(&path)?;

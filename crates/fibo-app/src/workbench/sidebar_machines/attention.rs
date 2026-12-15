@@ -56,7 +56,7 @@ impl RemoteWaiting {
         // keep one faded copy, never a disconnected entry in the attention queue.
         let mut instances = FxHashMap::default();
         for (route, machine) in machines.iter().enumerate() {
-            let view = machine.view.lock().unwrap();
+            let view = crate::sync::lock(&machine.view);
             let Some((instance, revision)) = &view.snapshot else {
                 continue;
             };
@@ -72,7 +72,7 @@ impl RemoteWaiting {
         let mut routes = Vec::new();
         let mut owners = Vec::with_capacity(machines.len());
         for (route, machine) in machines.iter().enumerate() {
-            let view = machine.view.lock().unwrap();
+            let view = crate::sync::lock(&machine.view);
             let owner = view.snapshot.as_ref().and_then(|(id, _)| instances.get(id));
             owners.push(owner.map_or(route, |&(_, index)| index));
             // Keep the first online alias's position even when a later one is newer.
@@ -87,7 +87,7 @@ impl RemoteWaiting {
 
         let (mut count, mut asks, mut failed) = (0, false, false);
         for &route in &routes {
-            let view = machines[route].view.lock().unwrap();
+            let view = crate::sync::lock(&machines[route].view);
             for (_, status) in view.waiting() {
                 count += 1;
                 match status {
@@ -122,6 +122,12 @@ impl Workbench {
 
     pub(in crate::workbench) fn refresh_remote_waiting(&mut self) {
         self.hosts.remote_waiting = RemoteWaiting::from_machines(&self.machines);
+        self.hosts.notices.retain(|instance, _| {
+            self.hosts.remote_waiting.routes.iter().any(|&route| {
+                let view = crate::sync::lock(&self.machines[route].view);
+                view.snapshot.as_ref().is_some_and(|(id, _)| id == instance)
+            })
+        });
     }
 }
 
@@ -226,6 +232,7 @@ mod tests {
             route("relay", Some(("same", 2)), Status::Review),
         ];
         let history = crate::machines::BoardSession {
+            version: None,
             id: "exited-session".into(),
             space: Some("history-space".into()),
             cwd: "/project".into(),

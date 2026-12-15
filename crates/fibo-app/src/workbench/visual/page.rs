@@ -19,6 +19,8 @@ impl Workbench {
                 | "SpaceFromBoard"
                 | "OverviewEnd"
                 | "OverviewList"
+                | "RemoteHistory"
+                | "RemoteSpaceGit"
                 | "Closed"
                 | "BoardDrawer"
                 | "BoardAccept"
@@ -31,7 +33,8 @@ impl Workbench {
         self.overview.toast = None;
         self.overview.closed_only = name == "Closed";
         // 鸟瞰's list page, as 「稍后再看与已结束」 opens it.
-        self.overview.show_closed = name == "OverviewList";
+        self.overview.show_closed =
+            matches!(name, "OverviewList" | "RemoteHistory" | "RemoteSpaceGit");
         self.nav.zoomed = None;
         self.nav.space = "s0".into();
         self.nav.tab = Some(
@@ -410,6 +413,14 @@ impl Workbench {
                 }
             }
             "Closed" => self.visual_close_two_sessions(),
+            "RemoteHistory" | "RemoteSpaceGit" => {
+                self.visual_remote_history(name == "RemoteSpaceGit", window, cx);
+                if name == "RemoteSpaceGit" {
+                    self.visual_choose_preset("machine-rail", cx);
+                    self.set_machine_scope(Some("studio".into()));
+                    self.sidebar.machine_space = Some(("studio".into(), "s0".into()));
+                }
+            }
             // The overview's foot: the folded groups below the cards.
             "OverviewEnd" => self.overview.scroll.scroll_to_bottom(),
             "Overview" | "OverviewList" | "Menubar" | "BoardDrag" | "BoardRefuseDrag" => (),
@@ -423,11 +434,18 @@ impl Workbench {
                     "Keys" => Page::Keys,
                     "Notifications" => Page::Notifications,
                     "Phones" => Page::Phones,
-                    "Plugins" => Page::Plugins,
+                    "Plugins" | "RemotePlugins" => Page::Plugins,
                     "About" => Page::About,
                     _ => Page::General,
                 };
+                // A fixture can change which computer owns the panel between captures.
+                if page == Page::Plugins && self.settings.is_some() {
+                    self.close_settings(cx);
+                }
                 self.show_settings_page(page, window, cx);
+                if settings == "Settings-RemotePlugins" {
+                    self.visual_remote_plugins(cx);
+                }
                 // MOORING_SETTINGS_QUERY: typed into its search, for a card below the fold.
                 if let Ok(query) = std::env::var("MOORING_SETTINGS_QUERY") {
                     self.visual_settings_query(cx).update(cx, |f, cx| {

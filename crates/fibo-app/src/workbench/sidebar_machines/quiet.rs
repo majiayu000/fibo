@@ -94,7 +94,7 @@ fn switch_words(name: &str, quiet: bool) -> String {
 
 impl Workbench {
     pub(in crate::workbench) fn machine_quiet(&self, index: usize) -> bool {
-        (self.machines.get(index)).is_some_and(|m| m.view.lock().unwrap().spec.quiet)
+        (self.machines.get(index)).is_some_and(|m| crate::sync::lock(&m.view).spec.quiet)
     }
     /// Both ways between attending and 先不管. Saved at once; a failed save still applies
     /// here and says the next launch will not remember it.
@@ -107,8 +107,11 @@ impl Workbench {
         let Some(host) = self.machine_host(index) else {
             return;
         };
-        self.machines[index].view.lock().unwrap().spec.quiet = quiet;
+        crate::sync::lock(&self.machines[index].view).spec.quiet = quiet;
         self.refresh_remote_waiting();
+        if !quiet && let Some(view) = self.machine_view(index) {
+            self.notify_machine(&host, &view, cx);
+        }
         // The first launch skips quiet machines. A resume requests the same reach pass
         // as a newly added machine, which skips the ones already connected.
         self.hosts.reach_again |= !quiet;

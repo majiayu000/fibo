@@ -4,7 +4,7 @@
 //! card of this machine, the outcome going to that machine's host. Which column, what
 //! state and which words all come from that host's card, never decided again here; a
 //! machine that dropped off keeps its last cards, faded, and they cannot be moved.
-use super::super::board_drawer::{DraggedCard, SessionTarget, lift_card};
+use super::super::board_drawer::{DraggedCard, RemoteOwner, SessionTarget, lift_card};
 use super::super::machines::shown_title;
 use super::*;
 use crate::machines::{BoardSession, Link};
@@ -193,10 +193,8 @@ pub(in crate::workbench) fn board_history(
                 column,
                 at: w.session_updated(s),
                 needs_you: w.needs_you(s, now),
-                seen: SeenSession {
-                    outcome: s.outcome.clone(),
-                    turn: w.current_turn(&s.id).unwrap_or_default().into(),
-                },
+                seen: w.seen_session(s),
+                version: w.session_outcome_version(&s.id),
             })
         })
         .collect()
@@ -293,7 +291,7 @@ impl Workbench {
         out
     }
     fn machine_cards(&self, index: usize, space: Option<&str>) -> Vec<RemoteCard> {
-        let view = self.machines[index].view.lock().unwrap();
+        let view = crate::sync::lock(&self.machines[index].view);
         let machine =
             (view.machine.as_ref()).map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
         let online = view.link == Link::Online;
@@ -323,7 +321,7 @@ impl Workbench {
     }
     fn remote_card_at(&self, id: &str) -> Option<RemoteCard> {
         let (index, target, ended) = parse(id)?;
-        let view = self.machines.get(index)?.view.lock().unwrap();
+        let view = crate::sync::lock(&self.machines.get(index)?.view);
         let machine =
             (view.machine.as_ref()).map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
         let (target, column) = if ended {
@@ -433,10 +431,7 @@ impl Workbench {
         let open = r.target.clone();
         let route = std::sync::Arc::downgrade(&self.machines[index].view);
         let name = r.machine.clone();
-        let instance = self.machines[index]
-            .view
-            .lock()
-            .unwrap()
+        let instance = crate::sync::lock(&self.machines[index].view)
             .snapshot
             .as_ref()
             .map(|(id, _)| id.clone());
@@ -461,7 +456,7 @@ impl Workbench {
                     return;
                 };
                 {
-                    let view = route.lock().unwrap();
+                    let view = crate::sync::lock(&route);
                     if view.link != Link::Online
                         || view.spec.quiet
                         || matches!(open, Target::Session(_)) && instance.is_none()
@@ -555,34 +550,33 @@ impl Workbench {
             return None;
         }
         let owner = self.machine_view(r.index)?;
-        let (id, seen, terminal) = match &r.target {
+        let (id, seen, version, terminal) = match &r.target {
             Target::Terminal(card) => (
                 card.session.clone()?,
                 SeenSession {
                     outcome: serde_json::from_value(card.outcome_seen.clone()?).ok()?,
                     turn: card.turn.clone().unwrap_or_default(),
                 },
+                card.outcome_version.clone(),
                 Some(card.id.clone()),
             ),
             Target::Session(s) => {
                 owner.read(cx).store.workspace_instance()?;
-                (s.id.clone(), s.seen.clone(), None)
+                (s.id.clone(), s.seen.clone(), s.version.clone(), None)
             }
         };
         let session = SessionTarget {
+            remote: Some(RemoteOwner::capture(
+                self.machines.get(r.index)?,
+                r.machine.clone(),
+            )),
             id,
             seen,
+            version,
             terminal,
             instance: owner.read(cx).store.instance().map(str::to_owned),
         };
-        Some(DraggedCard::remote(
-            self.machines.get(r.index)?,
-            r.machine.clone(),
-            r.board_id(),
-            title,
-            r.column,
-            session,
-        ))
+        Some(DraggedCard::session(r.board_id(), title, r.column, session))
     }
 }
 

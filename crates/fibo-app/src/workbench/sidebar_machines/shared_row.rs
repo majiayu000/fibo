@@ -68,7 +68,7 @@ impl Workbench {
         let here = self
             .in_front(cx)
             .filter(|_| self.front_listed_route() == Some(index));
-        let v = remote.view.lock().unwrap();
+        let v = crate::sync::lock(&remote.view);
         let machine = machine_label(&v.spec.host).to_owned();
         let online = v.link == Link::Online;
         let why = match &v.link {

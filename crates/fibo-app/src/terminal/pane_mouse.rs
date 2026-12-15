@@ -36,7 +36,7 @@ impl Pane {
             return false;
         }
         let result = (|| {
-            let state = self.connection.state.lock().unwrap();
+            let state = crate::sync::lock(&self.connection.state);
             let Some(v) = state.vt.as_ref().filter(|_| state.writable) else {
                 return Ok(None);
             };
@@ -276,6 +276,11 @@ impl Pane {
             .filter(|_| hover.is_none())
             .and_then(|(y, x)| self.screen.path_at(y, x).cloned());
         self.hover_word(word, cx);
+        // A drag that started elsewhere (a divider, a tab, another pane) is not this
+        // program's: reporting it would also stop the move reaching the drag's owner.
+        if event.pressed_button.is_some() && event.pressed_button != self.select.pressed_button {
+            return;
+        }
         let button = event.pressed_button.map(|b| match b {
             gpui::MouseButton::Left => mouse::Button::Left,
             gpui::MouseButton::Middle => mouse::Button::Middle,
@@ -459,7 +464,7 @@ impl Pane {
                 continue;
             }
             let result = {
-                let mut state = self.connection.state.lock().unwrap();
+                let mut state = crate::sync::lock(&self.connection.state);
                 let read_only = !state.writable;
                 if let Some(v) = &mut state.vt {
                     let to = ScrollViewport::Delta(if lines > 0 { -1 } else { 1 });

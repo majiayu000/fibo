@@ -199,7 +199,7 @@ impl Workbench {
         let front_route = self.front_listed_route();
         for index in (0..self.machines.len()).filter(|i| self.listed_machine(*i)) {
             let (name, link, sessions, shells) = {
-                let view = self.machines[index].view.lock().unwrap();
+                let view = crate::sync::lock(&self.machines[index].view);
                 let name = view
                     .machine
                     .as_ref()
@@ -358,7 +358,7 @@ impl Workbench {
         let Some(remote) = self.machines.get(index) else {
             return;
         };
-        let host = remote.view.lock().unwrap().spec.host.clone();
+        let host = crate::sync::lock(&remote.view).spec.host.clone();
         // Its terminal over that machine's own link here, as its workbench reaches it.
         let Some(socket) =
             (self.machine_view_by_host(&host)).map(|v| v.read(cx).store.socket().to_owned())
@@ -371,7 +371,7 @@ impl Workbench {
             cx.notify();
             return;
         };
-        let key = remote_key(&remote.view.lock().unwrap(), &card.id);
+        let key = remote_key(&crate::sync::lock(&remote.view), &card.id);
         if self.peek.as_ref().is_none_or(|p| {
             p.terminal != key || p.remote.as_ref().is_none_or(|r| r.machine != host)
         }) {
@@ -480,7 +480,7 @@ impl Workbench {
         remote: &RemoteTitle,
         read: impl FnOnce(&Card) -> T,
     ) -> Option<T> {
-        let view = self.machine_of(&remote.machine)?.view.lock().unwrap();
+        let view = crate::sync::lock(&self.machine_of(&remote.machine)?.view);
         view.terminals
             .iter()
             .find(|card| card.id == remote.terminal)
@@ -536,7 +536,7 @@ impl Workbench {
             return false;
         };
         let (card, name) = {
-            let view = remote.view.lock().unwrap();
+            let view = crate::sync::lock(&remote.view);
             let Some(card) = view.terminals.iter().find(|c| c.id == id).cloned() else {
                 return false;
             };
@@ -631,7 +631,7 @@ impl Workbench {
 pub(super) fn find_machine_by_host<'a>(machines: &'a [Remote], host: &str) -> Option<&'a Remote> {
     machines
         .iter()
-        .find(|m| m.view.lock().unwrap().spec.host == host)
+        .find(|m| crate::sync::lock(&m.view).spec.host == host)
 }
 
 /// Decides whether removing or re-routing `removed_host` during `reload_machines` should

@@ -5,10 +5,13 @@ use super::*;
 use fibo_core::model::SeenSession;
 use gpui::{Animation, AnimationExt};
 use std::borrow::Cow;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
+mod decision;
 mod drawer;
+pub(super) use decision::{Decision, PendingDrop};
 
 #[cfg(test)]
 mod drag_tests;
@@ -31,20 +34,29 @@ enum DragTarget {
         instance: Option<String>,
     },
     Session(SessionTarget),
-    Remote(RemoteTarget),
 }
 
 #[derive(Clone)]
-struct RemoteTarget {
+pub(super) struct RemoteOwner {
     machine: Weak<Mutex<crate::machines::View>>,
     name: String,
-    session: SessionTarget,
+}
+
+impl RemoteOwner {
+    pub(super) fn capture(machine: &crate::machines::Remote, name: String) -> Self {
+        Self {
+            machine: Arc::downgrade(&machine.view),
+            name,
+        }
+    }
 }
 
 #[derive(Clone)]
 pub(super) struct SessionTarget {
+    pub(super) remote: Option<RemoteOwner>,
     pub(super) id: String,
     pub(super) seen: SeenSession,
+    pub(super) version: Option<String>,
     pub(super) terminal: Option<String>,
     pub(super) instance: Option<String>,
 }
@@ -105,43 +117,27 @@ impl DraggedCard {
         title: String,
         from: Column,
     ) -> Self {
-        Self {
-            id: session.id.clone(),
+        Self::session(
+            session.id.clone(),
             title,
             from,
-            target: DragTarget::Session(SessionTarget {
+            SessionTarget {
+                remote: None,
                 id: session.id.clone(),
-                seen: SeenSession {
-                    outcome: session.outcome.clone(),
-                    turn: w
-                        .workspace
-                        .current_turn(&session.id)
-                        .unwrap_or_default()
-                        .into(),
-                },
+                seen: w.workspace.seen_session(session),
+                version: w.workspace.session_outcome_version(&session.id),
                 terminal: live_terminal(&w.workspace, session).map(|t| t.id.clone()),
                 instance: w.store.instance().map(str::to_owned),
-            }),
-        }
+            },
+        )
     }
 
-    pub(super) fn remote(
-        machine: &crate::machines::Remote,
-        name: String,
-        id: String,
-        title: String,
-        from: Column,
-        session: SessionTarget,
-    ) -> Self {
+    pub(super) fn session(id: String, title: String, from: Column, session: SessionTarget) -> Self {
         Self {
             id,
             title,
             from,
-            target: DragTarget::Remote(RemoteTarget {
-                machine: Arc::downgrade(&machine.view),
-                name,
-                session,
-            }),
+            target: DragTarget::Session(session),
         }
     }
 }
@@ -256,7 +252,7 @@ pub(super) fn refusal(from: Column) -> String {
 pub(super) struct Toast {
     pub(super) seq: u64,
     pub(super) text: String,
-    pub(super) undo: Option<(String, Outcome)>,
+    pub(super) undo: Option<Rc<Decision>>,
     pub(super) refused: bool,
     /// Todos a 一起完成 button completes: the ones tied to a session just marked done.
     pub(super) todos: Vec<String>,
@@ -273,7 +269,7 @@ impl Workbench {
     pub(super) fn show_toast(
         &mut self,
         text: String,
-        undo: Option<(String, Outcome)>,
+        undo: Option<Rc<Decision>>,
         refused: bool,
         cx: &mut Context<Self>,
     ) {
@@ -282,7 +278,7 @@ impl Workbench {
     pub(super) fn put_toast(
         &mut self,
         text: String,
-        undo: Option<(String, Outcome)>,
+        undo: Option<Rc<Decision>>,
         refused: bool,
         todos: Vec<String>,
         stay: Duration,
@@ -370,23 +366,7 @@ impl Workbench {
                     true
                 }
             }
-            DragTarget::Session(session) => {
-                if session.current(&self.workspace, self.store.instance(), card.from) {
-                    self.edit(session.edit(outcome), cx);
-                    self.show_toast(
-                        text,
-                        Some((session.id.clone(), session.seen.outcome.clone())),
-                        false,
-                        cx,
-                    );
-                    true
-                } else {
-                    false
-                }
-            }
-            DragTarget::Remote(target) => {
-                self.apply_remote_drop(target, card.from, outcome, text, cx)
-            }
+            DragTarget::Session(session) => self.submit_drop(session, card.from, outcome, text, cx),
         };
         let slot = self
             .overview
@@ -398,56 +378,10 @@ impl Workbench {
         self.land(slot, cx);
         if !accepted {
             self.shake(to, cx);
-            self.show_toast(
-                t!("卡片的会话或状态已变化，请查看后重新拖动").into(),
-                None,
-                true,
-                cx,
-            );
+            self.card_changed(cx);
         }
     }
 
-    fn apply_remote_drop(
-        &mut self,
-        target: &RemoteTarget,
-        from: Column,
-        outcome: Outcome,
-        text: String,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(index) = attached_index(&self.machines, &target.machine).filter(|&i| {
-            let view = self.machines[i].view.lock().unwrap();
-            view.link == crate::machines::Link::Online && !view.spec.quiet
-        }) else {
-            return false;
-        };
-        let Some(view) = self.machine_view(index) else {
-            return false;
-        };
-        let session = &target.session;
-        let id = view.update(cx, |w, cx| {
-            if !session.current(&w.workspace, w.store.instance(), from) {
-                return None;
-            }
-            let id = RequestId::fresh();
-            w.request(
-                Request::Edit {
-                    request: Some(id.clone()),
-                    edit: session.edit(outcome),
-                },
-                cx,
-            );
-            Some(id)
-        });
-        if let Some(id) = id {
-            self.hosts
-                .outcomes
-                .push((id, t!("{text}（{machine}）", text, machine = target.name)));
-            true
-        } else {
-            false
-        }
-    }
     /// Let go somewhere that is not a column: the card flies back home.
     pub(super) fn drop_off_board(&mut self, cx: &mut Context<Self>) {
         self.overview.drop_over = None;
@@ -510,28 +444,24 @@ impl Workbench {
     /// A terminal showing a replacement conversation has no hole for this lift.
     pub(super) fn lifted_id(&self, cx: &gpui::App) -> Option<Cow<'_, str>> {
         let card = &self.lifted(cx)?.card;
-        let DragTarget::Remote(target) = &card.target else {
+        let DragTarget::Session(session) = &card.target else {
             return Some(Cow::Borrowed(&card.id));
         };
-        let index = attached_index(&self.machines, &target.machine)?;
-        let view = self.machines[index].view.lock().unwrap();
-        if let Some(terminal) = target.session.terminal.as_deref() {
+        let Some(remote) = &session.remote else {
+            return Some(Cow::Borrowed(&card.id));
+        };
+        let index = attached_index(&self.machines, &remote.machine)?;
+        let view = crate::sync::lock(&self.machines[index].view);
+        if let Some(terminal) = session.terminal.as_deref() {
             view.terminals
                 .iter()
-                .any(|t| {
-                    t.id == terminal && t.session.as_deref() == Some(target.session.id.as_str())
-                })
+                .any(|t| t.id == terminal && t.session.as_deref() == Some(session.id.as_str()))
                 .then(|| Cow::Owned(super::board::remote::remote_id(index, terminal)))
         } else {
             view.board_history
                 .iter()
-                .any(|s| s.id == target.session.id)
-                .then(|| {
-                    Cow::Owned(super::board::remote::remote_session_id(
-                        index,
-                        &target.session.id,
-                    ))
-                })
+                .any(|s| s.id == session.id)
+                .then(|| Cow::Owned(super::board::remote::remote_session_id(index, &session.id)))
         }
     }
     /// The column a card is being dragged out of, while the drag lasts.
@@ -566,7 +496,7 @@ impl Workbench {
         let card = if lift.card.from == Column::Todo {
             let task = self.workspace.tasks.iter().find(|t| t.id == id)?;
             self.todo_card(task, cx)
-        } else if matches!(lift.card.target, DragTarget::Remote(_)) {
+        } else if matches!(&lift.card.target, DragTarget::Session(s) if s.remote.is_some()) {
             self.remote_board_card(&id, cx)?
         } else {
             let session = (self.workspace.agent_sessions.iter()).find(|s| s.id == id)?;
@@ -657,7 +587,7 @@ impl Workbench {
             .text_color(T::color(T::primary()))
             .child(div().size(px(T::DOT)).rounded_full().bg(hue))
             .child(toast.text.clone())
-            .when_some(toast.undo.clone(), |d, (id, outcome)| {
+            .when_some(toast.undo.clone(), |d, undo| {
                 d.child(
                     button("board-undo", t!("撤销"))
                         .h(px(T::SEGMENT_HEIGHT))
@@ -665,19 +595,13 @@ impl Workbench {
                         .text_color(T::color(T::primary()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.overview.toast = None;
-                            this.edit(
-                                Edit::SetOutcome {
-                                    seen: None,
-                                    id: id.clone(),
-                                    outcome: outcome.clone(),
-                                },
-                                cx,
-                            );
+                            this.undo_drop(&undo, cx);
                         })),
                 )
             })
             .when(!toast.todos.is_empty(), |d| {
                 let todos = toast.todos.clone();
+                let undo = toast.undo.clone();
                 d.child(
                     button("toast-complete-todos", t!("一起完成"))
                         .h(px(T::SEGMENT_HEIGHT))
@@ -685,9 +609,7 @@ impl Workbench {
                         .text_color(T::color(T::primary()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.overview.toast = None;
-                            for todo in &todos {
-                                this.complete_todo(todo, cx);
-                            }
+                            this.complete_offered_todos(undo.as_deref(), &todos, cx);
                         })),
                 )
             })

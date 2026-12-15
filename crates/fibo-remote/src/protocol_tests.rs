@@ -345,6 +345,8 @@ fn wait_kind_serializes_as_stable_snake_case() {
         (WaitKind::FreeInput, "free_input"),
         (WaitKind::Choices, "choices"),
         (WaitKind::Menu, "menu"),
+        (WaitKind::Plan, "plan"),
+        (WaitKind::PlanManual, "plan_manual"),
     ] {
         assert_eq!(serde_json::to_value(kind).unwrap(), json!(wire));
         assert_eq!(

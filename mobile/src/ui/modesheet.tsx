@@ -7,7 +7,7 @@ import { switchMode } from '../actions';
 import { type ControlTarget, controlRemote } from '../remote/agentControl';
 import { EffortRow } from './effortrow';
 import { Frame } from './sheets';
-import { kindName, type ModeKind, type ModeOption, type ModeOptions } from './modes';
+import { currentMode, kindName, type ModeKind, type ModeOption, type ModeOptions } from './modes';
 import { Icon } from './icons';
 import { useTheme } from './theme';
 import { tr } from '../i18n';
@@ -20,6 +20,7 @@ export function ModeSheet({
   effort,
   onClose,
   onError,
+  onSync,
 }: {
   machine: string;
   terminal: string;
@@ -29,6 +30,8 @@ export function ModeSheet({
   effort?: boolean;
   onClose: () => void;
   onError: (message: string) => void;
+  /** Reports the authoritative current option read from the CLI (or chosen via `setmode`). */
+  onSync?: (option: ModeOption) => void;
 }) {
   const t = useTheme();
   const [got, setGot] = useState<ModeOptions | null>(null);
@@ -42,17 +45,25 @@ export function ModeSheet({
       return;
     }
     r.request<ModeOptions>('modes', { terminal, ...target, kind })
-      .then((x) => live && setGot(x))
+      .then((x) => {
+        if (!live) return;
+        setGot(x);
+        const cur = currentMode(x);
+        if (cur) onSync?.(cur);
+      })
       .catch((e) => live && setError((e as Error).message));
     return () => {
       live = false;
     };
-  }, [machine, terminal, target, kind]);
+  }, [machine, terminal, target, kind, onSync]);
   async function pick(o: ModeOption) {
     if (busy || o.current) return;
     setBusy(o.key);
     try {
-      if (await switchMode(machine, terminal, target, kind, o)) onClose();
+      if (await switchMode(machine, terminal, target, kind, o)) {
+        onSync?.(o);
+        onClose();
+      }
     } catch (e) {
       // What it really is goes with the refusal; the tag keeps saying what the computer says.
       onError((e as Error).message);

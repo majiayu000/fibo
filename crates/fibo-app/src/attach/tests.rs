@@ -21,8 +21,7 @@ fn a_host_is_one_short_folder_of_its_own() {
         .join("client/client.sock");
     assert!(root.as_os_str().len() < 104, "{}", root.display());
 }
-/// An attached window's settings change this machine's plugins: their reload goes to
-/// this machine's host, not to the forward the window draws.
+/// A local service and a standalone attached window must have different sockets.
 #[test]
 fn this_machines_host_is_not_the_attached_ones() {
     let attached = root("agentos").unwrap().join("workbench.sock");
@@ -561,4 +560,106 @@ fn cancelling_an_attempt_ends_a_pending_relay_discovery() {
         .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::Interrupted);
     worker.join().unwrap();
+}
+
+/// Hold Hello back until the opening request arrives. This tests a round trip,
+/// not how fast the test machine happened to schedule a terminal reader.
+#[test]
+fn an_admitted_forward_opens_each_stream_in_one_round_trip() {
+    use crate::connection::{Connection, RecognitionConnection};
+    use crate::host::brief::{Held, Understood};
+    use fibo_core::protocol::*;
+    let root = std::env::temp_dir().join(format!("fb-open-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("workbench.sock");
+    let _ = std::fs::remove_file(&path);
+    let listener = local::Listener::bind(&path).unwrap();
+    let f = Arc::new(Forward::new(Spec::new("far".into()), path.clone(), false));
+    FORWARDS.lock().unwrap().push(f.clone());
+    let opening = || {
+        let mut s = listener.accept().unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        assert!(matches!(
+            receive(&mut s).unwrap(),
+            Request::Hello { major: MAJOR }
+        ));
+        let req = receive::<Request>(&mut s).expect("request waited for Hello");
+        send(
+            &mut s,
+            CONTROL,
+            &Reply::Hello {
+                major: MAJOR,
+                instance: "host".into(),
+                build: Default::default(),
+            },
+        )
+        .unwrap();
+        (s, req)
+    };
+    let host = Host(Some(f.clone()));
+    let loading =
+        std::thread::spawn(move || crate::load_attached_workspace(&host, &Attempt::default()));
+    let (mut s, req) = opening();
+    assert!(matches!(req, Request::Workspace));
+    send(
+        &mut s,
+        CONTROL,
+        &Reply::Workspace(fibo_core::sample::every_state()),
+    )
+    .unwrap();
+    loading.join().unwrap().unwrap();
+    let socket = path.clone();
+    let refresh = std::thread::spawn(move || {
+        let status = RecognitionStatus {
+            brief: true,
+            brief_all: true,
+            ..Default::default()
+        };
+        Held::default()
+            .deliver(
+                &socket,
+                Request::Workspace,
+                Understood::of(&status),
+                Some("host"),
+            )
+            .1
+            .into_result()
+    });
+    let (mut s, req) = opening();
+    assert!(matches!(req, Request::BriefAll(None, inner) if matches!(*inner, Request::Workspace)));
+    send(&mut s, CONTROL, &Reply::Workspace(Default::default())).unwrap();
+    refresh.join().unwrap().unwrap();
+    let (tx, _status) = futures::channel::mpsc::unbounded();
+    let subscription = RecognitionConnection::new(&path, tx);
+    let (_s, req) = opening();
+    assert!(matches!(req, Request::WatchRecognition));
+    drop(subscription);
+    for take in [false, true] {
+        let (tx, _wake) = futures::channel::mpsc::unbounded();
+        let c = Connection::new(&path, "far", take, tx);
+        let (mut s, req) = opening();
+        assert!(
+            matches!(req,Request::Attach { id, takeover,watch,.. } if id=="far" && takeover==take && watch!=take)
+        );
+        assert!(
+            c.send(Request::Input {
+                bytes: b"held".to_vec(),
+                lossy: false
+            })
+            .is_err()
+        );
+        s.set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        assert!(
+            matches!(read_frame(&mut s),Err(e) if matches!(e.kind(),io::ErrorKind::TimedOut|io::ErrorKind::WouldBlock)),
+            "input left before confirmation"
+        );
+        drop(c);
+    }
+    FORWARDS
+        .lock()
+        .unwrap()
+        .retain(|registered| !Arc::ptr_eq(registered, &f));
+    drop(listener);
+    std::fs::remove_dir_all(root).unwrap();
 }

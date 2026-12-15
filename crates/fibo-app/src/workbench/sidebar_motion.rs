@@ -369,7 +369,7 @@ fn clock() -> Instant {
 static HELD: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
 #[cfg(feature = "visual-test")]
 fn clock() -> Instant {
-    HELD.lock().unwrap().unwrap_or_else(Instant::now)
+    crate::sync::lock(&HELD).unwrap_or_else(Instant::now)
 }
 
 impl Workbench {
@@ -475,7 +475,8 @@ impl Workbench {
     /// entire `Workbench` + `TabStripView`.
     pub(super) fn machine_breath(&self, index: usize, cx: &Context<Self>) -> Option<f32> {
         static BREATHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        let connecting = self.machines.get(index)?.view.lock().unwrap().link == Link::Connecting;
+        let connecting =
+            crate::sync::lock(&self.machines.get(index)?.view).link == Link::Connecting;
         if !connecting || fibo_core::effect::reduce_motion() {
             return None;
         }
@@ -493,12 +494,12 @@ impl Workbench {
     /// Holds the column's clock at `ms` past the moment it was first held.
     pub fn visual_hold_motion(&self, ms: Option<u64>) {
         static FROM: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
-        let mut from = FROM.lock().unwrap();
+        let mut from = crate::sync::lock(&FROM);
         let at = ms.map(|ms| *from.get_or_insert_with(Instant::now) + Duration::from_millis(ms));
         if ms.is_none() {
             *from = None;
         }
-        *HELD.lock().unwrap() = at;
+        *crate::sync::lock(&HELD) = at;
     }
     pub fn visual_toggle_group(&mut self, key: &str, cx: &mut Context<Self>) {
         let open = self.sidebar.open(key, true);

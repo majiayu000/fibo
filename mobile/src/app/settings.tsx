@@ -7,7 +7,8 @@ import { notUi, tk, tr } from '@/i18n';
 import { usePush } from '@/push/provider';
 import { pairing } from '@/push/registration';
 import { statusWords } from '@/push/words';
-import { useHub } from '@/remote/hub';
+import { type HubState, type Machine, supports } from '@/remote/hub';
+import { useHubSelector } from '@/remote/selectors';
 import { type Settings, settings, useSettings } from '@/store/settings';
 import { statsWords } from '@/store/suggestionCounts';
 import { useSuggestionStats } from '@/store/suggestions';
@@ -41,11 +42,35 @@ const NEXT: Record<Settings['appearance'], Settings['appearance']> = { system: '
 const LANGUAGE: Record<Settings['language'], string> = { auto: tk('跟随系统'), zh: notUi('中文'), en: 'English' };
 const NEXT_LANGUAGE: Record<Settings['language'], Settings['language']> = { auto: 'zh', zh: 'en', en: 'auto' };
 
+const selectMachines = (state: HubState) => state.machines;
+
+/** Only push-related machine identity, online state, and push capabilities affect Settings. */
+function sameSettingsMachines(a: Machine[], b: Machine[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x === y) continue;
+    if (
+      x.id !== y.id ||
+      x.name !== y.name ||
+      x.status !== y.status ||
+      x.link !== y.link ||
+      supports(x, 'push') !== supports(y, 'push') ||
+      supports(x, 'pushdisable') !== supports(y, 'pushdisable')
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export default function SettingsScreen() {
   const t = useTheme();
   const bottom = useBottom();
   const v = useSettings();
-  const { machines } = useHub();
+  const machines = useHubSelector(selectMachines, sameSettingsMachines);
   const push = usePush();
   const registered = machines.some(m => push.status(m) === 'registered');
   const stats = useSuggestionStats();

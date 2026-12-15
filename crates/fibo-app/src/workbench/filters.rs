@@ -64,7 +64,7 @@ impl Workbench {
     fn board_space_name(&self) -> Option<String> {
         let filter = self.overview.filter_space.as_ref()?;
         if let Some(host) = &filter.host {
-            let view = self.machine_of(host)?.view.lock().unwrap();
+            let view = crate::sync::lock(&self.machine_of(host)?.view);
             let space = view.spaces.iter().find(|s| s.id == filter.id)?;
             return Some(format!(
                 "{} · {}",

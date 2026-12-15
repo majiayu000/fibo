@@ -4,9 +4,10 @@
 // names and counts only, from the conversation's log (the computer runs no git for it).
 import { useIsFocused, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, type ListRenderItemInfo, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { oops, sendToConversation } from '@/actions';
-import { type Card, type Machine, NOT_YET, remote, supports, useHub } from '@/remote/hub';
+import { type HubState, NOT_YET, type Phase, remote, supports } from '@/remote/hub';
+import { shallowEqual, useHubSelector } from '@/remote/selectors';
 import { type ReviewFile, useReviewed } from '@/store/reviewed';
 import { Icon } from '@/ui/icons';
 import { Btn, Nav, Notice, TITLE_WEIGHT, mono, useBottom } from '@/ui/kit';
@@ -17,6 +18,8 @@ import { type Theme, useTheme } from '@/ui/theme';
 import { notUi, tr } from '@/i18n';
 
 type Diff = { session?: string | null; cwd: string; branch?: string; files: ReviewFile[]; added: number; removed: number; truncated?: boolean; checks?: Check[]; summary?: boolean };
+
+const diffFileKey = (file: ReviewFile) => file.path;
 
 const FileCard = memo(function FileCard({
   f,
@@ -60,7 +63,7 @@ const FileCard = memo(function FileCard({
         </Pressable>
       </Pressable>
       {expanded && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }}>
+        <ScrollView horizontal nestedScrollEnabled directionalLockEnabled showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }}>
           <View style={{ flexGrow: 1, paddingBottom: 4 }}>
             {lines.map((l, i) =>
               l.kind === 'hunk' ? (
@@ -88,32 +91,58 @@ const FileCard = memo(function FileCard({
 
 type DiffRoute = { machine: string; terminal?: string; cwd?: string };
 
+type DiffTarget = {
+  online: boolean;
+  offlineError?: string;
+  canDiff: boolean;
+  canSend: boolean;
+  session: string | null;
+  phase: Phase | null;
+};
+
 export default function DiffScreen() {
   const { machine, terminal, cwd } = useLocalSearchParams<DiffRoute>();
-  const { machines } = useHub();
-  const m = machines.find((x) => x.id === machine);
-  const card = m?.cards.find((c) => c.id === terminal);
+  // Subscribe only to this computer's connection/diff capabilities and the target card's
+  // session/phase, so other machines or unrelated card churn never re-renders the diff view.
+  const selectTarget = useCallback(
+    (state: HubState): DiffTarget => {
+      const m = state.machines.find((x) => x.id === machine);
+      const card = terminal ? m?.cards.find((c) => c.id === terminal) : undefined;
+      return {
+        online: m?.status === 'online',
+        offlineError: m?.status === 'online' ? undefined : m?.error,
+        canDiff: supports(m, 'diff'),
+        canSend: supports(m, 'send'),
+        session: card?.session ?? null,
+        phase: card?.phase ?? null,
+      };
+    },
+    [machine, terminal],
+  );
+  const target = useHubSelector(selectTarget, shallowEqual);
   return (
-    <DiffDetail key={JSON.stringify([machine, terminal, cwd, card?.session])}
-      machine={machine} terminal={terminal} cwd={cwd} m={m} card={card} />
+    <DiffDetail
+      key={JSON.stringify([machine, terminal, cwd, target.session])}
+      machine={machine}
+      terminal={terminal}
+      cwd={cwd}
+      target={target}
+    />
   );
 }
 
-function DiffDetail({ machine, terminal, cwd, m, card }: DiffRoute & { m?: Machine; card?: Card }) {
+function DiffDetail({ machine, terminal, cwd, target }: DiffRoute & { target: DiffTarget }) {
   const t = useTheme();
   const bottom = useBottom();
-  const online = m?.status === 'online';
-  const cardSession = card?.session ?? null;
+  const { online, offlineError, canDiff: can, canSend, session: cardSession, phase } = target;
   // Read again when the Agent starts or ends a turn: a change asked for from this page lands
   // while it is open (2026-11-17 phone walk: +2 −1 stayed after the edit).
-  const phase = card?.phase ?? null;
-  const can = supports(m, 'diff');
   const [diff, setDiff] = useState<Diff | null>(null);
   const [error, setError] = useState('');
   const [openSet, setOpen] = useState<Record<string, boolean>>({});
   const [asking, setAsking] = useState(false);
   const [sent, setSent] = useState('');
-  const reviewed = useReviewed(machine, diff?.cwd ?? '', !!diff?.summary);
+  const { has: isReviewed, toggle: toggleReviewed } = useReviewed(machine, diff?.cwd ?? '', !!diff?.summary);
   const focused = useIsFocused();
   const visit = useRef<symbol | null>(null);
   useLayoutEffect(() => {
@@ -141,8 +170,9 @@ function DiffDetail({ machine, terminal, cwd, m, card }: DiffRoute & { m?: Machi
 
   const toggleOpen = useCallback((path: string) => setOpen((o) => ({ ...o, [path]: !o[path] })), []);
   const files = diff?.files ?? [];
+  const summaryOnly = !!diff?.summary;
   const check = checkLine(diff?.checks);
-  const seen = files.filter(reviewed.has).length;
+  const seen = files.filter(isReviewed).length;
   const words = diffWords(diff);
   const say = (text: string) => {
     const started = visit.current;
@@ -153,6 +183,20 @@ function DiffDetail({ machine, terminal, cwd, m, card }: DiffRoute & { m?: Machi
         if (visit.current === started) oops((e as Error).message);
       });
   };
+  const renderFile = useCallback(
+    ({ item: f }: ListRenderItemInfo<ReviewFile>) => (
+      <FileCard
+        f={f}
+        t={t}
+        seen={isReviewed(f)}
+        onTick={toggleReviewed}
+        open={!!openSet[f.path]}
+        onOpen={toggleOpen}
+        names={summaryOnly}
+      />
+    ),
+    [t, isReviewed, toggleReviewed, openSet, toggleOpen, summaryOnly],
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
@@ -169,7 +213,7 @@ function DiffDetail({ machine, terminal, cwd, m, card }: DiffRoute & { m?: Machi
         }
       />
       {!online ? (
-        <Notice text={m?.error ?? tr('电脑没连上')} />
+        <Notice text={offlineError ?? tr('电脑没连上')} />
       ) : !can ? (
         <Notice text={tr(NOT_YET)} />
       ) : error ? (
@@ -178,23 +222,19 @@ function DiffDetail({ machine, terminal, cwd, m, card }: DiffRoute & { m?: Machi
         <ActivityIndicator style={{ marginTop: 40 }} />
       ) : (
         <>
-          <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 16, gap: 10 }}>
-            {words.note !== '' && <Text style={{ fontSize: 12, color: t.dim, paddingHorizontal: 4 }}>{words.note}</Text>}
-            {files.length === 0 && <Notice text={words.empty} />}
-            {files.map((f) => (
-              <FileCard
-                key={f.path}
-                f={f}
-                t={t}
-                seen={reviewed.has(f)}
-                onTick={reviewed.toggle}
-                open={!!openSet[f.path]}
-                onOpen={toggleOpen}
-                names={!!diff.summary}
-              />
-            ))}
-            {diff.truncated && <Notice text={tr('改动太多，只列出了一部分')} />}
-          </ScrollView>
+          <FlatList
+            data={files}
+            keyExtractor={diffFileKey}
+            renderItem={renderFile}
+            directionalLockEnabled
+            initialNumToRender={10}
+            maxToRenderPerBatch={8}
+            windowSize={5}
+            contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 16, gap: 10 }}
+            ListHeaderComponent={words.note !== '' ? <Text style={{ fontSize: 12, color: t.dim, paddingHorizontal: 4 }}>{words.note}</Text> : undefined}
+            ListEmptyComponent={<Notice text={words.empty} />}
+            ListFooterComponent={diff.truncated ? <Notice text={tr('改动太多，只列出了一部分')} /> : undefined}
+          />
           {files.length > 0 && (
             <View style={[s.sheet, s.sum, { backgroundColor: t.card, borderColor: t.line, marginBottom: bottom + 8 }]}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -210,7 +250,7 @@ function DiffDetail({ machine, terminal, cwd, m, card }: DiffRoute & { m?: Machi
                   </Text>
                 </View>
               </View>
-              {terminal && supports(m, 'send') && (
+              {terminal && canSend && (
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <Btn tall label={tr('要求修改')} onPress={() => setAsking(true)} />
                   <Btn tall primary label={tr('让它提交')} onPress={() => say(notUi('提交吧'))} />

@@ -34,6 +34,7 @@ mod launch_gate;
 mod launch_probe;
 mod live;
 mod lock;
+mod overlay;
 pub(crate) mod remote;
 mod report_back;
 mod runtime;
@@ -209,36 +210,7 @@ impl Host {
             return Ok(());
         }
         // Nothing to store; a new revision makes clients fetch the overlaid snapshot.
-        let next = self.workspace.clone();
-        self.commit(next)
-    }
-    /// The user answered the prompt on this terminal: it no longer waits on them.
-    fn answer_screen_wait(&mut self, terminal: &str) -> io::Result<()> {
-        self.screen_answered
-            .insert(terminal.into(), std::time::Instant::now());
-        self.http_asks.remove(terminal);
-        self.note_answer(terminal)?;
-        self.set_screen_wait(terminal, None)
-    }
-    /// A conversation waiting on the user learns when they answered, so its turn clock
-    /// leaves out only the wait and not the work after it (`Waited::answered`).
-    fn note_answer(&mut self, terminal: &str) -> io::Result<()> {
-        let Some(s) = self.workspace.current_agent(terminal).cloned() else {
-            return Ok(());
-        };
-        let open = (self.workspace.content.get(&s.id)).is_some_and(|c| c.waits_for_answer());
-        if !open || s.transcript.is_empty() {
-            return Ok(());
-        }
-        let cli = &s.cli_session_id;
-        let log = &s.transcript;
-        self.index.answered(s.runtime, cli, log)?;
-        let Some(card) = self.index.card_for(s.runtime, cli, log)? else {
-            return Ok(());
-        };
-        let mut next = self.workspace.clone();
-        next.content.insert(s.id, std::sync::Arc::new(card));
-        self.commit(next)
+        self.bump_overlay_revision()
     }
     /// Asks the CLIs off the lock (`claude agents --json`, Codex `thread/read`) and applies the
     /// result. Returns when to look again for sessions held back by the rate limit.
@@ -529,12 +501,12 @@ impl Host {
                 .insert(terminal.into(), next),
             None => self.recognition.terminal_reports.remove(terminal),
         };
-        self.publish_status()?;
         if turn_changed && self.workspace.current_agent(terminal).is_some() {
-            let next = self.workspace.clone();
-            self.commit(next)?;
+            // Nothing to store; a new revision makes clients fetch the overlaid snapshot.
+            self.bump_overlay_revision()
+        } else {
+            self.publish_status()
         }
-        Ok(())
     }
     /// The shell in `terminal` reported a new folder (OSC 7): `fibo list`, the tab's
     /// tooltip and the shell a restart reopens all go where it went.
@@ -576,9 +548,6 @@ impl Host {
                 changed |= self.hint(terminal, hint);
             }
         }
-        if changed {
-            self.publish_status()?;
-        }
         // Checked on every title change, but only a turn starting or stopping is news.
         let busy = self.workspace.current_agent(terminal).and_then(|s| {
             crate::agents::adapter(s.runtime)
@@ -588,8 +557,9 @@ impl Host {
         });
         if cue(&mut self.title_busy, terminal, busy, &self.workspace) {
             // Nothing to store; a new revision makes clients fetch the overlaid snapshot.
-            let next = self.workspace.clone();
-            self.commit(next)?;
+            self.bump_overlay_revision()?;
+        } else if changed {
+            self.publish_status()?;
         }
         Ok(())
     }
@@ -608,8 +578,7 @@ impl Host {
                 .map(|_| s.id.as_str())
         });
         if cue(&mut self.screen_busy, terminal, busy, &self.workspace) {
-            let next = self.workspace.clone();
-            self.commit(next)?;
+            self.bump_overlay_revision()?;
         }
         Ok(())
     }

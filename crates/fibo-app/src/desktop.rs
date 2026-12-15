@@ -33,8 +33,17 @@ pub enum NativeEvent {
 }
 /// The terminal in the focused pane of the active window, if any.
 #[derive(Default)]
-pub struct Watching(pub Option<String>);
+pub struct Watching(pub Option<(std::path::PathBuf, String)>);
 impl Global for Watching {}
+
+mod notices;
+pub(crate) use notices::{Source, receiver, routed, watched, withdraw};
+/// The isolated board walkthrough records identifiers instead of posting real banners.
+#[cfg(feature = "visual-test")]
+#[derive(Default)]
+pub(crate) struct NoticeProbe(pub Vec<(String, String)>);
+#[cfg(feature = "visual-test")]
+impl Global for NoticeProbe {}
 static EVENTS: OnceLock<UnboundedSender<NativeEvent>> = OnceLock::new();
 /// The menu bar, notifications and Dock. macOS has them through AppKit; elsewhere they do not
 /// exist yet, and the window does not depend on them.
@@ -43,7 +52,9 @@ static EVENTS: OnceLock<UnboundedSender<NativeEvent>> = OnceLock::new();
 mod native;
 #[cfg(feature = "visual-test")]
 pub use native::snapshot;
-pub use native::{mark_menus, request_attention, route_applied, set_dock_icon, show};
+pub use native::{
+    mark_menus, notifications_enable, request_attention, route_applied, set_dock_icon, show,
+};
 extern "C" fn route(value: *const c_char) {
     event(value, NativeEvent::Route);
 }
@@ -65,7 +76,7 @@ fn event(value: *const c_char, convert: fn(String) -> NativeEvent) {
 /// A session's news for a banner: its dedupe key, the state, and its content for `body`.
 /// Waiting and failed sessions call you; a finished turn (Review) gets a banner too, but
 /// no sound: it does not block anything.
-fn fact<'a>(w: &'a Workspace, s: &AgentSession) -> Option<(String, State, &'a Content)> {
+pub(crate) fn fact<'a>(w: &'a Workspace, s: &AgentSession) -> Option<(String, State, &'a Content)> {
     let c = w.content.get(&s.id)?;
     // Banners follow the one count of 要你处理: nothing the window would not list.
     if !status::needs_you(w, s, now()) {
@@ -110,7 +121,11 @@ pub(crate) struct Banner {
     pub urgent: bool,
     pub approval: bool,
 }
-fn entered(before: &Workspace, after: &Workspace, watching: Option<&str>) -> Vec<Banner> {
+pub(crate) fn entered(
+    before: &Workspace,
+    after: &Workspace,
+    watching: Option<&str>,
+) -> Vec<Banner> {
     let (notify, sound) = (after.settings.notifications, after.settings.sound);
     if !notify && !sound {
         return vec![];
@@ -162,7 +177,7 @@ fn entered(before: &Workspace, after: &Workspace, watching: Option<&str>) -> Vec
 }
 /// Sessions that needed you and no longer do: answered here or in the terminal, or gone.
 /// Their banner would otherwise sit in Notification Center asking for what is done.
-fn left(before: &Workspace, after: &Workspace) -> Vec<String> {
+pub(crate) fn left(before: &Workspace, after: &Workspace) -> Vec<String> {
     let after_by_id: rustc_hash::FxHashMap<&str, &AgentSession> = after
         .agent_sessions
         .iter()
@@ -562,7 +577,7 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
                 link.since = fresh;
             }
             let watching = if ready {
-                cx.update(|cx| cx.try_global::<Watching>().and_then(|w| w.0.clone()))
+                cx.update(|cx| watched(cx, |path| path == socket))
             } else {
                 None
             };
@@ -596,65 +611,9 @@ pub fn start(socket: &Path, initial: Workspace, cx: &mut App) -> UnboundedReceiv
                 for session in withdrawn {
                     cx.update(|_| native::withdraw(&session));
                 }
+                let source = Source::primary(&socket);
                 for banner in banners {
-                    let Banner {
-                        session,
-                        key,
-                        title,
-                        body,
-                        urgent,
-                        approval,
-                    } = banner;
-                    let request_action = native::APPROVAL_ACTION && approval;
-                    let socket_claim = socket.clone();
-                    let claim_session = session.clone();
-                    match cx
-                        .background_spawn(async move {
-                            rpc(
-                                &socket_claim,
-                                &Request::ClaimNotification {
-                                    session: claim_session,
-                                    key,
-                                    approval: request_action,
-                                },
-                            )
-                        })
-                        .await
-                    {
-                        Ok(Reply::NotificationClaimed(true)) => {
-                            let settings = &after.settings;
-                            cx.update(|_| {
-                                if settings.notifications {
-                                    native::notify(
-                                        &session,
-                                        &title,
-                                        &body,
-                                        settings.sound && urgent,
-                                        approval,
-                                        None,
-                                    );
-                                } else {
-                                    native::play_sound();
-                                }
-                            });
-                        }
-                        Ok(Reply::ApprovalNotification { token, subject }) if request_action => {
-                            cx.update(|_| {
-                                native::notify(
-                                    &session,
-                                    &title,
-                                    &subject,
-                                    after.settings.sound && urgent,
-                                    true,
-                                    Some(&token),
-                                );
-                            });
-                        }
-                        Err(e) => {
-                            cx.update(|cx| cx.set_global(Status(t!("通知去重记录失败：{e}", e))));
-                        }
-                        _ => (),
-                    }
+                    source.post(banner, &after.settings, |_, _| true, cx).await;
                 }
             }
             ready |= status.phase == RecognitionPhase::Healthy;

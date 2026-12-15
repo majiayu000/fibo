@@ -85,6 +85,8 @@ pub struct Pane {
     marked: String,
     selection: Range<usize>,
     bounds: Option<Bounds<Pixels>>,
+    /// Grid area at the last layout, excluding the margin a passive peek omits.
+    writer_size: gpui::Size<Pixels>,
     /// Cells at the saved text size; `metrics` are what this frame draws with.
     base_metrics: Option<screen::CellMetrics>,
     fit: Option<fit::Fit>,
@@ -196,12 +198,18 @@ pub enum PaneEvent {
     Typed,
 }
 impl gpui::EventEmitter<PaneEvent> for Pane {}
-struct BlinkTick;
+pub struct BlinkTick;
 impl gpui::Render for BlinkTick {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         gpui::Empty
     }
 }
+#[cfg(feature = "visual-test")]
+pub(super) static NON_BLINK_RENDERS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(feature = "visual-test")]
+pub(super) static BLINK_RENDERS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 impl Focusable for Pane {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -299,6 +307,7 @@ impl Pane {
             marked: String::new(),
             selection: 0..0,
             bounds: None,
+            writer_size: gpui::Size::default(),
             base_metrics: None,
             fit: None,
             pan: fit::Pan::default(),
@@ -351,12 +360,18 @@ impl Pane {
     /// Attaches again after the host dropped this pane's stream; the snapshot restores
     /// the screen, and input works again once the pane owns the terminal.
     fn recover(&mut self, cx: &mut Context<Self>) {
-        let (dropped, settled) = self.connection.state.lock().map_or((false, false), |s| {
+        let (dropped, settled, ready) = {
+            let s = crate::sync::lock(&self.connection.state);
             (
                 s.dropped,
                 !s.dropped && (s.vt.is_some() || s.error.is_some() || s.ended),
+                offline::link_back(&s),
             )
-        });
+        };
+        // A window in the background may not paint again after READY.
+        if ready && !self.peek && !self.held.is_empty() {
+            self.size_and_send_held();
+        }
         if settled {
             self.reconnect_delay = 0;
         }
@@ -411,11 +426,11 @@ impl Pane {
         self.connection.state.lock().ok()?.vt.as_ref()?.title()
     }
     /// Dropped files arrive as their paths, escaped for a shell, like any terminal. On
-    /// another computer those paths name nothing: pictures go there first.
+    /// another computer the files go there first, then its own paths are pasted.
     fn drop_paths(&mut self, paths: &gpui::ExternalPaths, cx: &mut Context<Self>) {
         if crate::attach::Host::of(&self.socket).attached() {
             let files = paths.paths().iter().cloned();
-            self.send_pictures(files.map(remote_image::Picture::File).collect(), cx);
+            self.send_attachments(files.map(remote_image::Attachment::File).collect(), cx);
             return;
         }
         let text = crate::terminal::terminal_input::dropped_paths(paths.paths());
@@ -424,24 +439,28 @@ impl Pane {
         }
     }
     fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focused = window.is_window_active() && self.focus.is_focused(window);
+        let focused = crate::ui::window_active(window) && self.focus.is_focused(window);
         if self.last_focus == focused {
             return;
         }
         self.last_focus = focused;
         self.restart_blink(cx);
         // Notifications skip the terminal the user is already looking at.
-        let watching = cx
-            .try_global::<crate::desktop::Watching>()
-            .and_then(|w| w.0.clone());
         if focused {
             self.bell = false;
-            cx.set_global(crate::desktop::Watching(Some(self.terminal.clone())));
-        } else if watching.as_deref() == Some(self.terminal.as_str()) {
+            cx.set_global(crate::desktop::Watching(Some((
+                self.socket.clone(),
+                self.terminal.clone(),
+            ))));
+        } else if cx
+            .try_global::<crate::desktop::Watching>()
+            .and_then(|w| w.0.as_ref())
+            .is_some_and(|(path, id)| *path == self.socket && *id == self.terminal)
+        {
             cx.set_global(crate::desktop::Watching(None));
         }
         let bytes = {
-            let state = self.connection.state.lock().unwrap();
+            let state = crate::sync::lock(&self.connection.state);
             state
                 .vt
                 .as_ref()

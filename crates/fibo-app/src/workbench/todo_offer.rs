@@ -4,30 +4,41 @@
 use super::*;
 
 /// Long enough to read a title and decide.
-const OFFER_FOR: Duration = Duration::from_secs(10);
+pub(super) const OFFER_FOR: Duration = Duration::from_secs(10);
 
 impl Workbench {
-    /// Called as a session's 标记完成 is sent. Next frame, so a toast the same click
-    /// shows (the board's 撤销) is kept: its undo stays beside 一起完成.
-    pub(super) fn offer_session_todos(&mut self, session: &str, cx: &mut Context<Self>) {
-        let todos: Vec<(String, String)> = (self.workspace.session_todos(session, now()))
-            .into_iter()
-            .map(|t| (t.id.clone(), t.title.clone()))
-            .collect();
-        let Some((_, title)) = todos.first().cloned() else {
-            return;
+    /// An ordinary edit's own confirmation, with no board action attached.
+    pub(super) fn offer_completed_session(&mut self, edit: &Edit, cx: &mut Context<Self>) {
+        let id = match edit {
+            Edit::SetOutcome {
+                id,
+                outcome: Outcome::Completed,
+                ..
+            }
+            | Edit::CleanupSession {
+                id,
+                outcome: Outcome::Completed,
+                ..
+            }
+            | Edit::CompleteReview { id, .. } => id,
+            _ => return,
         };
+        self.offer_session_todos(id, cx);
+    }
+
+    pub(super) fn session_todo_offer(&self, session: &str) -> Option<(String, Vec<String>)> {
+        let todos = self.workspace.session_todos(session, now());
+        let title = &todos.first()?.title;
         let text = match todos.len() {
             1 => t!("这个会话关联的待办「{title}」也完成吗？", title).to_owned(),
             n => t!("这个会话关联的 {n} 条待办也完成吗？", n).to_owned(),
         };
-        let ids = todos.into_iter().map(|(id, _)| id).collect();
-        cx.spawn(async move |this, cx| {
-            let _ = this.update(cx, |this, cx| {
-                let undo = this.overview.toast.take().and_then(|t| t.undo);
-                this.put_toast(text, undo, false, ids, OFFER_FOR, cx);
-            });
-        })
-        .detach();
+        Some((text, todos.into_iter().map(|t| t.id.clone()).collect()))
+    }
+
+    pub(super) fn offer_session_todos(&mut self, session: &str, cx: &mut Context<Self>) {
+        if let Some((text, ids)) = self.session_todo_offer(session) {
+            self.put_toast(text, None, false, ids, OFFER_FOR, cx);
+        }
     }
 }

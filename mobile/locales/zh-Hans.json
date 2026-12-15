@@ -1,0 +1,13 @@
+{
+  "ios": {
+    "CFBundleDisplayName": "Fibo",
+    "NSLocalNetworkUsageDescription": "连接同一个 Wi‑Fi 里电脑上的 Fibo 中继",
+    "NSPhotoLibraryUsageDescription": "选图片发给电脑上的 Agent",
+    "NSCameraUsageDescription": "扫描电脑上的配对二维码，或拍照发给电脑上的 Agent",
+    "NSMicrophoneUsageDescription": "把你说的话转成文字，发给电脑上的 Agent",
+    "NSSpeechRecognitionUsageDescription": "用系统的语音识别把你说的话转成文字"
+  },
+  "android": {
+    "app_name": "Fibo"
+  }
+}

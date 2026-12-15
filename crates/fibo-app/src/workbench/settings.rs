@@ -401,6 +401,8 @@ pub(super) struct SettingsView {
     machines_error: Option<String>,
     /// 插件: the catalog and what the last install did.
     market: plugins::Market,
+    /// Remains attached when a forward disappears while settings is open.
+    plugin_owner: Option<plugins::Owner>,
     /// 主题编辑器, open over 外观.
     editor: Option<theme_editor::Editor>,
 }
@@ -486,6 +488,7 @@ impl SettingsView {
             machine_field,
             machines_error,
             market: plugins::Market::default(),
+            plugin_owner: None,
             editor: None,
         }
     }

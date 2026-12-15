@@ -8,7 +8,7 @@ pub struct Fork {
     db: PathBuf,
     roots: Vec<(Agent, PathBuf)>,
     recent_days: u64,
-    gate: std::sync::Arc<std::sync::Mutex<Held>>,
+    gate: std::sync::Arc<std::sync::RwLock<Held>>,
 }
 
 impl Index {
@@ -44,6 +44,8 @@ impl Fork {
             counts: IoCounts::default(),
             gate: self.gate,
             touched: Vec::new(),
+            #[cfg(test)]
+            on_phase1_read: None,
         })
     }
 }

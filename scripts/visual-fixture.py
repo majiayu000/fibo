@@ -454,6 +454,17 @@ if sys.argv[1] == 'prepare':
         for project in (root / 'projects').iterdir():
             if worktrees and project.name == names[0]: continue
             subprocess.run(['git', '-C', str(project), 'init', '-q', '-b', 'feat/consolidate-local-sessions-and-more'], check=True)
+        if 'RemoteSpaceGit' in os.environ.get('MOORING_PAGE_LIST', ''):
+            repo = root / 'projects' / names[0]
+            def branch_git(*args):
+                subprocess.run(['git', '-C', str(repo), '-c', 'user.name=Fixture',
+                                '-c', 'user.email=fixture@example.test', *args], check=True)
+            branch_git('checkout', '-qb', 'topic')
+            branch_git('commit', '--no-gpg-sign', '--allow-empty', '-qm', 'base')
+            branch_git('remote', 'add', 'origin', '.')
+            branch_git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+            branch_git('branch', '--set-upstream-to=origin/main')
+            branch_git('commit', '--no-gpg-sign', '--allow-empty', '-qm', 'next')
         # A turn with no end, held by a live terminal: only that reaches the running column.
         script = 'exec 3<' + shlex.quote(str(logs / 'visual-4.jsonl')) + '; while IFS= read -r line; do printf "%s\\n" "$line"; done'
         r = rpc(root, {'Launch': {'id': 'p4', 'space': 's0', 'argv': [str(root / 'codex'), '-c', script], 'cwd': str(root / 'projects/工作空间'), 'cols': 90, 'rows': 35}}); assert 'Error' not in r, r

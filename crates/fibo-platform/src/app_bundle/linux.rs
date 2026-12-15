@@ -7,7 +7,13 @@ use std::process::{Command, Stdio};
 pub const INSTALLER: bool = false;
 pub const SUPPORTED: bool = false;
 pub const PAGE_ONLY: bool = true;
-const NO: &str = "Linux 上用新的安装包更新";
+
+fn no() -> &'static str {
+    bi!(
+        "Linux 上用新的安装包更新",
+        "Update with the new package on Linux"
+    )
+}
 
 /// `$XDG_CACHE_HOME/fibo/updates`, else `~/.cache/fibo/updates`: only the last check's time.
 pub fn cache_dir() -> Option<PathBuf> {
@@ -28,34 +34,38 @@ pub fn fetch(url: &str, allow_http: bool, max: u64) -> Result<Vec<u8>, String> {
         .arg(url)
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("运行 curl 失败：{e}"))?;
+        .map_err(|e| bi_fmt!("运行 curl 失败：{e}", "Failed to run curl: {e}"))?;
     if out.status.success() {
         return Ok(out.stdout);
     }
     let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
     Err(if err.is_empty() {
-        format!("curl 退出码 {:?}", out.status.code())
+        bi_fmt!(
+            "curl 退出码 {code:?}",
+            "curl exited with {code:?}",
+            code = out.status.code()
+        )
     } else {
         err
     })
 }
 pub fn download(_: &str, _: &Path, _: bool, _: u64) -> Result<(), String> {
-    Err(NO.into())
+    Err(no().into())
 }
 pub fn unzip(_: &Path, _: &Path) -> Result<(), String> {
-    Err(NO.into())
+    Err(no().into())
 }
 pub fn info(_: &Path, _: &str) -> Result<String, String> {
-    Err(NO.into())
+    Err(no().into())
 }
 pub fn verify_signature(_: &Path, _: &str) -> Result<(), String> {
-    Err(NO.into())
+    Err(no().into())
 }
 pub fn team_id(_: &Path) -> Result<String, String> {
-    Err(NO.into())
+    Err(no().into())
 }
 pub fn assess(_: &Path) -> Result<(), String> {
-    Err(NO.into())
+    Err(no().into())
 }
 pub fn same_owner(_: &Path, _: &Path) -> std::io::Result<bool> {
     Ok(true)
@@ -83,6 +93,6 @@ mod tests {
     fn the_release_check_goes_through_curl() {
         let err = fetch("https://127.0.0.1:1/", false, 1024).unwrap_err();
         assert!(err.contains("curl"), "{err}");
-        assert_ne!(err, NO);
+        assert_ne!(err, no());
     }
 }

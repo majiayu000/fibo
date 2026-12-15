@@ -3,6 +3,7 @@ mod event;
 mod gist;
 mod left_behind;
 mod plain;
+mod plan_menu;
 mod waited;
 use crate::model::AgentSession;
 #[cfg(test)]
@@ -11,6 +12,7 @@ pub use crate::subagents::{Subagent, Workflow, WorkflowRun, WorkflowStep};
 pub use gist::command_gist;
 pub use left_behind::LeftBehind;
 pub use plain::plain_line;
+pub use plan_menu::PlanMenu;
 use serde::{Deserialize, Serialize};
 pub use waited::Waited;
 
@@ -157,10 +159,10 @@ pub struct Content {
     /// Live display identity only. It neither authorizes a reply nor changes ordinary waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_notification: Option<String>,
-    /// The screen shows Claude's plan menu, 1 starting in auto mode and 2 asking before
-    /// edits: a phone offers those two as buttons. Live only, never stored.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub plan_menu: bool,
+    /// The screen shows Claude's plan menu: AutoOrManual (1 auto, 2 manual) or ManualOnly
+    /// (1 bypass permissions, 2 manual — phone hides 1). Live only, never stored.
+    #[serde(default, skip_serializing_if = "PlanMenu::is_none")]
+    pub plan_menu: PlanMenu,
     /// A child agent's explicit parent session id and task name, supplied by its adapter.
     #[serde(default)]
     pub parent: String,

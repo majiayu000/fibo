@@ -458,83 +458,112 @@ impl Workbench {
             .as_deref()
             .and_then(|f| self.workspace.spaces.iter().find(|s| s.id == f))
         {
-            let branch = self.git_branch(&space.cwd, cx);
-            let counts = self
-                .git_divergence(&space.cwd, cx)
-                .and_then(super::divergence::divergence_label);
-            // A line of text, not a box: the chip above already marks the space, and a box
-            // here reads as a row that is nearly but not quite as wide as the rows below.
-            // Its text sits on the column their state marks and headings sit on.
-            let edge = if self.sidebar.preset().group == fibo_core::sidebar::Grouping::Recent {
-                F::EDGE
-            } else {
-                T::S16
-            };
             out.push(
-                div()
-                    .mt(px(T::S8))
-                    // Not every list opens with a heading's own space above it.
-                    .mb(px(T::S4))
-                    .mx(px(edge))
-                    .flex()
-                    .items_center()
-                    .gap(px(T::S6))
-                    .text_size(px(T::SMALL))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_color(T::color(F::third()))
-                            .child(t!("只看")),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(T::color(F::bright()))
-                            .child(space.name.clone()),
-                    )
-                    .when_some(branch, |d, branch| {
-                        d.child(
-                            label(branch)
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(F::TAG))
-                                .text_color(T::color(F::third())),
-                        )
-                    })
-                    .when_some(counts, |d, counts| {
-                        d.child(
-                            label(counts)
-                                .flex_shrink_0()
-                                .text_size(px(F::TAG))
-                                .text_color(T::color(F::third()))
-                                .font_features(T::tabular()),
-                        )
-                    })
-                    .child(div().flex_1().min_w(px(T::S8)))
-                    .child(
-                        // Not `button()`: it sets a hover of its own, and a second one panics.
-                        div()
-                            .id("space-filter-clear")
-                            .role(gpui::accesskit::Role::Button)
-                            .aria_label(t!("看全部空间"))
-                            .flex_shrink_0()
-                            .h(px(T::ICON_HEIGHT))
-                            .flex()
-                            .items_center()
-                            .text_size(px(F::TAG))
-                            .text_color(T::color(F::third()))
-                            .cursor_pointer()
-                            .hover(|s| s.text_color(T::color(F::bright())))
-                            .child(t!("看全部"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.sidebar.space_filter = None;
-                                cx.notify();
-                            })),
-                    )
+                self.space_scope_line(&space.name, &space.cwd, None, cx)
                     .into_any_element(),
             );
         }
         out
+    }
+
+    pub(super) fn space_scope_line(
+        &self,
+        name: &str,
+        dir: &str,
+        remote: Option<usize>,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        use crate::ui::theme::Flat as F;
+        let (git, clear_id) = match remote {
+            Some(i) => (
+                self.space_owner(i)
+                    .map(|owner| owner.read(cx).branch_status(dir, true, cx))
+                    .unwrap_or_default(),
+                format!("machine-space-clear-{i}"),
+            ),
+            None => (
+                self.branch_status(dir, true, cx),
+                "space-filter-clear".to_owned(),
+            ),
+        };
+        // A line of text, not a box: the chip above already marks the space, and a box
+        // here reads as a row that is nearly but not quite as wide as the rows below.
+        // Its text sits on the column their state marks and headings sit on.
+        let edge = if remote.is_some()
+            || self.sidebar.preset().group == fibo_core::sidebar::Grouping::Recent
+        {
+            F::EDGE
+        } else {
+            T::S16
+        };
+        div()
+            .mt(px(T::S8))
+            // Not every list opens with a heading's own space above it.
+            .mb(px(T::S4))
+            .mx(px(edge))
+            .flex()
+            .items_center()
+            .gap(px(T::S6))
+            .text_size(px(T::SMALL))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(T::color(F::third()))
+                    .child(t!("只看")),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(T::color(F::bright()))
+                    .child(name.to_owned()),
+            )
+            .when_some(git.name, |d, branch| {
+                d.child(
+                    label(branch)
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(F::TAG))
+                        .text_color(T::color(F::third())),
+                )
+            })
+            .when_some(
+                git.upstream.and_then(super::divergence::divergence_label),
+                |d, counts| {
+                    d.child(
+                        label(counts)
+                            .flex_shrink_0()
+                            .text_size(px(F::TAG))
+                            .text_color(T::color(F::third()))
+                            .font_features(T::tabular()),
+                    )
+                },
+            )
+            .child(div().flex_1().min_w(px(T::S8)))
+            .child(
+                // Not `button()`: it sets a hover of its own, and a second one panics.
+                div()
+                    .id(gpui::SharedString::from(clear_id))
+                    .role(gpui::accesskit::Role::Button)
+                    .aria_label(t!("看全部空间"))
+                    .flex_shrink_0()
+                    .h(px(T::ICON_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .text_size(px(F::TAG))
+                    .text_color(T::color(F::third()))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(T::color(F::bright())))
+                    .child(t!("看全部"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if remote.is_some() {
+                            this.sidebar.machine_space = None;
+                        } else {
+                            this.sidebar.space_filter = None;
+                        }
+                        cx.notify();
+                    })),
+            )
     }
 }

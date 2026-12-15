@@ -21,9 +21,9 @@ impl Render for SettingsView {
             }
         {
             let scroll = self.market.scroll.clone();
-            self.market = plugins::Market::read(cx);
+            self.market = plugins::Market::read(self.plugin_owner.is_none(), cx);
             self.market.scroll = scroll;
-            self.read_there(cx);
+            self.read_there(false, cx);
         }
         let body = self.body(cx);
         let (title, description) = if searching {
@@ -228,7 +228,15 @@ impl Workbench {
         let busy = self.store.busy();
         let runtime = self.store.socket().parent().map(Path::to_path_buf);
         let remote = self.store.recognition().remote.clone();
-        let view = cx.new(|cx| SettingsView::new(values, busy, runtime, remote, cx));
+        let view = cx.new(|cx| {
+            let mut view = SettingsView::new(values, busy, runtime, remote, cx);
+            view.plugin_owner = self.host.attached().then(|| plugins::Owner {
+                name: self.host.name(),
+                socket: self.store.socket().to_owned(),
+                instance: self.store.instance().unwrap_or_default().to_owned(),
+            });
+            view
+        });
         cx.subscribe(&view, |this, view, action, cx| match action {
             SettingsAction::Close => this.close_settings(cx),
             SettingsAction::HooksChanged => this.read_hooks(cx),
@@ -239,13 +247,7 @@ impl Workbench {
             }
             SettingsAction::PluginsChanged => {
                 this.plugins_read_again(cx);
-                // The page changed this machine's plugins: an attached window's host is
-                // another machine's and has nothing new to read.
-                if this.host.attached() {
-                    reload_this_machine(cx);
-                } else {
-                    this.request(Request::ReloadPlugins, cx);
-                }
+                this.request(Request::ReloadPlugins, cx);
                 cx.notify();
             }
             SettingsAction::PreviewComplete(effect) => {
@@ -371,18 +373,6 @@ impl Workbench {
             cx.notify();
         });
     }
-}
-
-/// Tells this machine's host its plugins changed, from a window attached to another. No
-/// host running here is fine: it reads them when it starts.
-fn reload_this_machine(cx: &mut Context<Workbench>) {
-    let Ok(socket) = crate::attach::this_machine() else {
-        return;
-    };
-    cx.background_spawn(async move {
-        let _ = fibo_core::protocol::rpc(&socket, &Request::ReloadPlugins);
-    })
-    .detach();
 }
 
 #[cfg(all(test, debug_assertions, feature = "visual-test"))]

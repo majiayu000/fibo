@@ -221,10 +221,9 @@
 
 [machine]
 "{host} 上还没有装插件。" = "{host} has no plugins installed yet. "
-"{name} v{version}（关着）" = "{name} v{version} (off)"
-"{host} 上装了：{list}。" = "Installed on {host}: {list}. "
+"正在读取 {host} 上的插件…" = "Loading plugins on {host}…"
+"正在管理 {host} 上的插件。安装、开关和卸载都在这台电脑上生效。" = "Managing plugins on {host}. Installing, switching and uninstalling take effect on {host}."
 "读不到 {host} 上装了哪些插件：{e}。" = "Couldn't read which plugins {host} has: {e}. "
-"这个窗口连着 {host}：在这里安装的插件装到 {host} 上。{installed}「已安装」里列的、卸载和开关的仍是这台电脑的插件" = "This window shows {host}: plugins installed here go to {host}. {installed}Installed, uninstalling and switching on or off still act on this computer's plugins"
-"{host} 上的 Fibo 太旧，不能从这里给它装插件：先更新 {host} 上的 Fibo，或在它的终端里运行 fibo plugins install <id>" = "Fibo on {host} is too old to install plugins from here: update Fibo on {host} first, or run fibo plugins install <id> in one of its terminals"
 "装好了「{name}」v{version}，装在 {host} 上，已经生效" = "Installed “{name}” v{version} on {host}; it's in use"
 "没在 {host} 上装上「{name}」：{e}" = "Couldn't install “{name}” on {host}: {e}"
+"{host} 上的 Fibo 不支持这项插件操作，请先更新 {host} 上的 Fibo" = "This plugin action requires a newer version of Fibo on {host}. Update Fibo on {host} first."

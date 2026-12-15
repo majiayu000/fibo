@@ -197,7 +197,10 @@ impl Render for SidebarView {
         self.drawn.set(Instant::now());
         self.asked.set(false);
         #[cfg(feature = "visual-test")]
-        FIRED.store(false, std::sync::atomic::Ordering::Relaxed);
+        {
+            SIDEBAR_DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            FIRED.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
         let view = cx.entity();
         self.workbench
             .update(cx, |w, cx| {
@@ -366,6 +369,8 @@ impl Workbench {
     /// A pane drew or changed: the workbench shows its title, bell and header, so it
     /// draws again, the sidebar does not.
     pub(super) fn pane_changed(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "visual-test")]
+        PANE_CHANGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if self.search.is_open() {
             self.search.maybe_invalidate(cx);
         }
@@ -537,6 +542,10 @@ static CATCH_UPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsiz
 static FIRED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(feature = "visual-test")]
 static CHAINED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(feature = "visual-test")]
+static SIDEBAR_DRAWS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(feature = "visual-test")]
+static PANE_CHANGED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Checks turn the catch-up off, so a sidebar that missed a change shows it.
 fn catch_up_on() -> bool {

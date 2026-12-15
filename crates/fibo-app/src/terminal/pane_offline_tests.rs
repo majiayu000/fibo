@@ -44,6 +44,7 @@ fn state(dropped: bool, vt: bool, writable: bool, ended: bool) -> State {
         writable,
         error: None,
         request_error: None,
+        instance: None,
         cols: 80,
         rows: 24,
         socket: None,

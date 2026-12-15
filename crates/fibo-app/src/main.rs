@@ -18,6 +18,7 @@ mod lifecycle;
 mod machines;
 mod model;
 mod startup_error;
+mod sync;
 mod terminal;
 mod ui;
 mod update;
@@ -111,7 +112,11 @@ fn load_attached_workspace(
     read_workspace(
         |request| {
             attempt.check()?;
-            send(&mut stream, CONTROL, request)?;
+            // The opening read went with Hello. A default-space edit still
+            // waits for the actual workspace on this same connection.
+            if !matches!(request, Request::Workspace) {
+                send(&mut stream, CONTROL, request)?;
+            }
             match receive_reply(&mut stream)? {
                 Reply::Error(message) => Err(io::Error::other(message)),
                 reply => Ok(reply),
@@ -466,10 +471,40 @@ fn run() -> io::Result<()> {
                 let route = match event {
                     desktop::NativeEvent::Route(route) => route,
                     desktop::NativeEvent::AllowNotification(token) => {
-                        let socket = desktop_root.join("workbench.sock");
+                        let (socket, instance, token) =
+                            if let Some((id, value)) = desktop::routed(&token) {
+                                let socket = cx.update(|cx| {
+                                    cx.windows().iter().find_map(|handle| {
+                                        handle
+                                            .downcast::<workbench::Workbench>()?
+                                            .read(cx)
+                                            .ok()?
+                                            .notice_socket(id, cx)
+                                    })
+                                });
+                                let Some(socket) = socket else {
+                                    cx.update(|cx| {
+                                        cx.set_global(desktop::Status(
+                                            t!("通知来自已断开的电脑，请重新连接后查看").to_owned(),
+                                        ))
+                                    });
+                                    continue;
+                                };
+                                (socket, Some(id.to_owned()), value.to_owned())
+                            } else {
+                                (desktop_root.join("workbench.sock"), None, token)
+                            };
                         let request = Request::AllowNotification { token };
                         let result = cx
-                            .background_spawn(async move { rpc(&socket, &request) })
+                            .background_spawn(async move {
+                                match instance {
+                                    Some(id) => {
+                                        fibo_core::delivery::attempt_on(&socket, &id, &request)
+                                            .into_result()
+                                    }
+                                    None => rpc(&socket, &request),
+                                }
+                            })
                             .await;
                         if let Err(error) = result {
                             cx.update(|cx| cx.set_global(desktop::Status(error.to_string())));
@@ -494,7 +529,7 @@ fn run() -> io::Result<()> {
                                     if route == desktop::DIAGNOSTICS {
                                         view.show_diagnostics(window, cx)
                                     } else {
-                                        view.navigate_to(&route, window, cx)
+                                        view.open_notice(&route, window, cx)
                                     }
                                 });
                                 break;

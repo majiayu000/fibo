@@ -12,7 +12,7 @@ use std::sync::Arc;
 pub(super) struct Hosts {
     /// A workbench for each machine opened here, by its host in machines.json.
     pub(super) views: Vec<(String, Entity<Workbench>)>,
-    pub(super) outcomes: Vec<(RequestId, String)>,
+    pub(super) outcomes: HashMap<RequestId, board_drawer::PendingDrop>,
     pub(super) closing: Option<(RequestId, String)>,
     /// The one drawn in this window's place; None draws this workbench.
     pub(super) showing: Option<String>,
@@ -37,6 +37,8 @@ pub(super) struct Hosts {
     /// The machines list changed: reach those new to it on the next frame.
     pub(super) reach_again: bool,
     pub(super) remote_waiting: super::sidebar_machines::attention::RemoteWaiting,
+    /// One baseline per online, opted-in host, shared across its aliases.
+    pub(super) notices: HashMap<String, Arc<Workspace>>,
 }
 
 /// How long a machine that could not be reached waits before it is tried again.
@@ -68,10 +70,7 @@ pub(super) enum Go {
 pub(super) enum HostEvent {
     /// 「← 本机」.
     Home,
-    Receipt {
-        id: Option<RequestId>,
-        error: Option<String>,
-    },
+    Receipt(requests::Receipt),
     /// Its sidebar toggle or ⌘\: the window's own sidebar folds or comes back.
     ToggleSidebar,
     /// 下一个要你的 (⌘J or its chip): the next on any machine, as the window finds it.
@@ -142,7 +141,7 @@ impl Workbench {
             return;
         }
         let hosts: Vec<String> = (self.machines.iter())
-            .map(|m| m.view.lock().unwrap().spec.clone())
+            .map(|m| crate::sync::lock(&m.view).spec.clone())
             .filter(|spec| !spec.quiet)
             .map(|spec| spec.host)
             .collect();
@@ -161,8 +160,8 @@ impl Workbench {
                 match old.iter().position(|m| m.same_way(&remote)) {
                     Some(i) => {
                         let kept = old.remove(i);
-                        let spec = remote.view.lock().unwrap().spec.clone();
-                        kept.view.lock().unwrap().spec = spec;
+                        let spec = crate::sync::lock(&remote.view).spec.clone();
+                        crate::sync::lock(&kept.view).spec = spec;
                         kept
                     }
                     None => remote,
@@ -170,7 +169,10 @@ impl Workbench {
             })
             .collect();
         for removed in old {
-            let host = removed.view.lock().unwrap().spec.host.clone();
+            let host = crate::sync::lock(&removed.view).spec.host.clone();
+            self.hosts
+                .outcomes
+                .retain(|_, pending| !pending.belongs_to(&removed));
             drop(removed);
             let (close_peek, close_menu) = super::machines::retire_remote_targets(
                 self.peek
@@ -271,9 +273,7 @@ impl Workbench {
                         let socket = socket_of(&root);
                         let view = cx.new(|cx| Workbench::embedded(socket, workspace, window, cx));
                         cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
-                            HostEvent::Receipt { id, error } => {
-                                this.remote_receipt(id.as_ref(), error.as_deref(), cx)
-                            }
+                            HostEvent::Receipt(receipt) => this.remote_receipt(receipt, cx),
                             HostEvent::Home => this.show_home(window, cx),
                             HostEvent::ToggleSidebar => this.toggle_sidebar(cx),
                             HostEvent::NextWaiting => this.next_waiting(window, cx),
@@ -316,7 +316,7 @@ impl Workbench {
                                 };
                                 if this.machine_of(&again).is_some_and(|machine| {
                                     Arc::ptr_eq(&machine.view, &owner)
-                                        && !owner.lock().unwrap().spec.quiet
+                                        && !crate::sync::lock(&owner).spec.quiet
                                 }) {
                                     this.reach_host(again, window, cx);
                                 }
@@ -407,7 +407,7 @@ impl Workbench {
             .workspace_instance()
             .map(|instance| (instance.to_owned(), w.workspace.revision));
         let pins = w.workspace.pinned_terminals.clone();
-        let mut v = machine.view.lock().unwrap();
+        let mut v = crate::sync::lock(&machine.view);
         let mut waiting_changed = v.link != link || v.terminals != cards || v.snapshot != snapshot;
         let spaces_changed = v.spaces != spaces;
         let mut changed = waiting_changed || spaces_changed || v.pins != pins;
@@ -438,6 +438,7 @@ impl Workbench {
         }
         if waiting_changed {
             self.refresh_remote_waiting();
+            self.notify_machine(host, view, cx);
         }
         if changed {
             cx.notify();
@@ -448,7 +449,7 @@ impl Workbench {
     }
     fn set_link(&mut self, host: &str, link: Link) {
         if let Some(machine) = self.machine_of(host) {
-            machine.view.lock().unwrap().link = link;
+            crate::sync::lock(&machine.view).link = link;
             self.refresh_remote_waiting();
         }
     }
@@ -463,7 +464,7 @@ impl Workbench {
         let agent_names = (fibo_core::agent::Agent::all().into_iter())
             .map(|a| (a.key().to_lowercase(), a.name().to_owned()))
             .collect();
-        machine.view.lock().unwrap().machine = Some(fibo_remote::protocol::Machine {
+        crate::sync::lock(&machine.view).machine = Some(fibo_remote::protocol::Machine {
             id: if id.is_empty() { host.to_owned() } else { id },
             name: if name.is_empty() {
                 host.to_owned()
@@ -520,9 +521,10 @@ impl Workbench {
     pub(super) fn hosted_focus(&self, cx: &gpui::App) -> Option<String> {
         let host = self.hosts.showing.as_ref()?;
         let terminal = self.hosted_view()?.read(cx).nav.focused.clone()?;
-        let machine = (self.machines.iter()).find(|m| m.view.lock().unwrap().spec.host == *host)?;
+        let machine =
+            (self.machines.iter()).find(|m| crate::sync::lock(&m.view).spec.host == *host)?;
         Some(super::machines::remote_key(
-            &machine.view.lock().unwrap(),
+            &crate::sync::lock(&machine.view),
             &terminal,
         ))
     }
@@ -651,8 +653,9 @@ impl Workbench {
     }
     /// Whether `host` is online here as its own host says, and its spaces there.
     pub fn visual_machine_rows(&self, host: &str) -> Option<(bool, Vec<String>)> {
-        let machine = (self.machines.iter()).find(|m| m.view.lock().unwrap().spec.host == host)?;
-        let v = machine.view.lock().unwrap();
+        let machine =
+            (self.machines.iter()).find(|m| crate::sync::lock(&m.view).spec.host == host)?;
+        let v = crate::sync::lock(&machine.view);
         Some((
             v.link == Link::Online,
             v.spaces.iter().map(|s| s.id.clone()).collect(),
@@ -738,7 +741,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let index = (self.machines.iter())
-            .position(|m| m.view.lock().unwrap().spec.host == host)
+            .position(|m| crate::sync::lock(&m.view).spec.host == host)
             .expect("a machine in machines.json");
         self.pick_machine_space(index, space, window, cx);
     }

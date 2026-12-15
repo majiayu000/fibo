@@ -55,15 +55,37 @@ impl Held {
             Request::Workspace | Request::Edit { .. } | Request::Launch { .. }
         );
         let mut observed = None;
+        let refresh = matches!(request, Request::Workspace);
         let mut send = |since| {
             let wrapped = host.ask(since, request.clone());
-            deliver_with_hello(socket, &request, PATIENCE, |instance| {
+            let first = if refresh && host.brief && expected.is_some() {
+                &wrapped
+            } else {
+                &request
+            };
+            let reply = deliver_with_hello(socket, first, PATIENCE, |instance| {
                 // An ordinary rollover may happen between retries. The request still
                 // belongs to this machine, but only its previous instance knows our base.
                 let brief = host.brief && briefed && Some(instance.as_str()) == expected;
                 observed = Some(instance);
                 if brief { &wrapped } else { &request }
-            })
+            });
+            // A read may have crossed a restart. Never install its delta in
+            // the old feed, even if the stamp also exists in this process.
+            if refresh
+                && expected.is_some()
+                && observed.as_deref() != expected
+                && matches!(reply, Settled::Confirmed(_))
+            {
+                return Settled::Unknown {
+                    sent: true,
+                    error: std::io::Error::new(
+                        std::io::ErrorKind::Interrupted,
+                        "host instance changed",
+                    ),
+                };
+            }
+            reply
         };
         let settled = match send(self.latest()) {
             Settled::Confirmed(Reply::WorkspaceDelta(delta)) => match self.take(*delta) {

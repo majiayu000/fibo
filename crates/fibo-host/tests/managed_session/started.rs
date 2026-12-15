@@ -5,11 +5,15 @@
 use super::*;
 use std::path::Path;
 
+/// A 1-second submit window lets a real Enter match a prompt logged across a second boundary
+/// while cutting multi-second SUBMIT_WINDOW sleeps in this suite.
+const TEST_SUBMIT_WINDOW_MS: u64 = 1000;
+
 /// A shared-daemon Codex in `pane`, started with `prompt` on its command line. Its TUI draws
 /// `shown` (the task as Codex draws it: `code` without its backticks) and sees no Enter for
 /// it; a process that is not Codex holds the thread's log open, as the daemon does, and
-/// appends the turn the task opened once `gate` exists (at once without one), logged two
-/// seconds after this call: never before the host started the pane. Each line typed into
+/// appends the turn the task opened once `gate` exists (at once without one), logged one
+/// second after this call: never before the host started the pane. Each line typed into
 /// it afterwards is the thread's next prompt, logged as it is read.
 fn started_codex(
     h: &Host,
@@ -60,7 +64,7 @@ fn fake_codex(
         .status()
         .unwrap()
         .success());
-    let at = fibo_core::content::now() + 2;
+    let at = fibo_core::content::now() + 1;
     let meta = h.root.join(format!("{pane}-meta"));
     let meta_row = serde_json::json!({"type":"session_meta","payload":{"id":thread,"cwd":"/tmp"}});
     fs::write(&meta, format!("{meta_row}\n")).unwrap();
@@ -87,7 +91,7 @@ fn fake_codex(
     });
     let typed = r#"while read -r line; do [ "$line" = /quit ] && exit 0; [ -z "$line" ] && continue; now=$(/bin/date +%s); printf '{"timestamp":%s,"type":"event_msg","payload":{"type":"user_message","message":"%s"}}\n' "$now" "$line" >&3; done"#;
     let script = format!(
-        "/bin/cat < {fifo} >> {log} & exec 3> {fifo}; cat {meta} >&3; {draw}{wait}sleep 2; cat {turn} >&3; {typed}",
+        "/bin/cat < {fifo} >> {log} & exec 3> {fifo}; cat {meta} >&3; {draw}{wait}sleep 1; cat {turn} >&3; {typed}",
         fifo = q(&fifo),
         log = q(&logs.join(format!("{thread}.jsonl"))),
         meta = q(&meta),
@@ -223,7 +227,7 @@ fn two_terminals_drawing_their_task_verbatim_tell_apart_once_one_is_typed_into()
 }
 
 fn told_apart_by_typing(task: (&str, &str)) {
-    let h = Host::start();
+    let h = Host::start_with_submit_window_ms(TEST_SUBMIT_WINDOW_MS);
     h.setup();
     let [a, b] = ids();
     let start = || Some(AgentStart::new(Agent::Codex, Some(task.0.into())));
@@ -234,9 +238,7 @@ fn told_apart_by_typing(task: (&str, &str)) {
     });
     // Typed well after both tasks were logged: Enter that close to the other thread's task
     // would be evidence for that one as well, and then nothing tells them apart.
-    std::thread::sleep(Duration::from_secs(
-        fibo_host::recognition::SUBMIT_WINDOW + 2,
-    ));
+    h.wait_past_submit_window();
     let w = h.workspace();
     assert!(w.current_agent("p0").is_none() && w.current_agent("p1").is_none());
     type_into(&h, "p0", "only this pane goes on: list the two scripts\r");
@@ -274,9 +276,7 @@ fn typed_apart(h: &Host) -> String {
     wait_for(h, "p0's conversation never logged its task", |w| {
         logged(w, &[&a])
     });
-    std::thread::sleep(Duration::from_secs(
-        fibo_host::recognition::SUBMIT_WINDOW + 2,
-    ));
+    h.wait_past_submit_window();
     type_into(h, "p0", "only this pane goes on: list the two scripts\r");
     wait_for(h, "typing into p0 never bound it", |w| {
         current_is(w, "p0", &a)
@@ -303,21 +303,17 @@ fn twin_never_takes(h: &Host, a: &str, p0_holds: bool) {
 /// (`AssociateScreen`) compare screens again.
 #[test]
 fn a_conversation_told_apart_by_typing_stays_once_its_enter_is_old() {
-    let h = Host::start();
+    let h = Host::start_with_submit_window_ms(TEST_SUBMIT_WINDOW_MS);
     h.setup();
     let a = typed_apart(&h);
-    std::thread::sleep(Duration::from_secs(
-        fibo_host::recognition::SUBMIT_WINDOW + 2,
-    ));
+    h.wait_past_submit_window();
     for _ in 0..8 {
         type_into(&h, "p0", "\r");
-        std::thread::sleep(Duration::from_millis(150));
+        std::thread::sleep(Duration::from_millis(25));
     }
     // Clear of those presses: an Enter in p0 that close to p2's prompt is evidence for p0 too,
     // and p2 would bind nowhere.
-    std::thread::sleep(Duration::from_secs(
-        fibo_host::recognition::SUBMIT_WINDOW + 2,
-    ));
+    h.wait_past_submit_window();
     let [c] = ids();
     let other = "请检查发布脚本里的回滚步骤是否完整，然后只回答 ok";
     started_codex(&h, "p2", &c, (other, other), None, None);
@@ -332,7 +328,7 @@ fn a_conversation_told_apart_by_typing_stays_once_its_enter_is_old() {
 /// A newer host takes over: the presses an older one saw are not kept.
 #[test]
 fn a_conversation_told_apart_by_typing_stays_after_a_takeover() {
-    let mut h = Host::start();
+    let mut h = Host::start_with_submit_window_ms(TEST_SUBMIT_WINDOW_MS);
     h.setup();
     let a = typed_apart(&h);
     let _next = super::restart_binding::take_over(&mut h);
@@ -342,7 +338,7 @@ fn a_conversation_told_apart_by_typing_stays_after_a_takeover() {
 /// p0's Agent ends: no pane holds the conversation, and the twin still never ran it.
 #[test]
 fn a_conversation_told_apart_by_typing_stays_off_the_twin_once_its_agent_ends() {
-    let h = Host::start();
+    let h = Host::start_with_submit_window_ms(TEST_SUBMIT_WINDOW_MS);
     h.setup();
     let a = typed_apart(&h);
     type_into(&h, "p0", "/quit\r");

@@ -1,0 +1,413 @@
+//! Cross-language RPC op and core DTO wire contract between `fibo-remote` (Rust) and
+//! `mobile/` (TypeScript), pinned in `vectors/ops_v1.json`. Run with
+//! `MOORING_WRITE_VECTORS=1` after a deliberate protocol change to refresh the vector file.
+use fibo_remote::{
+    asks::{TrustAsk, UpdateAsk},
+    cards::{AgentControls, Todo, TodoNote, WaitKind},
+    ops::{is_capability, is_rpc_op, CAPABILITIES, OPS},
+    protocol::{Card, Hello, List, Machine, Phase, Space, VERSION},
+    role::Role,
+    subagent::{Subagent, Workflow, WorkflowStep},
+    usage::{AgentQuota, QuotaWindow, Quotas},
+};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+fn keys_of(value: &Value) -> Vec<String> {
+    let mut keys: Vec<String> = value
+        .as_object()
+        .expect("expected JSON object")
+        .keys()
+        .cloned()
+        .collect();
+    keys.sort();
+    keys
+}
+
+fn wait_kind_wire(kind: WaitKind) -> &'static str {
+    match kind {
+        WaitKind::Browser => "browser",
+        WaitKind::Form => "form",
+        WaitKind::FreeInput => "free_input",
+        WaitKind::Choices => "choices",
+        WaitKind::Menu => "menu",
+        WaitKind::Plan => "plan",
+        WaitKind::PlanManual => "plan_manual",
+    }
+}
+
+fn phase_wire(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Working => "working",
+        Phase::Waiting => "waiting",
+        Phase::Idle => "idle",
+        Phase::Shell => "shell",
+    }
+}
+
+fn sample_machine() -> Machine {
+    Machine {
+        id: "mach-1".into(),
+        name: "Studio Mac".into(),
+        agent_names: BTreeMap::from([
+            ("claude".into(), "Claude Code".into()),
+            ("codex".into(), "Codex".into()),
+        ]),
+    }
+}
+
+fn sample_card() -> Card {
+    let nested_agent = Subagent {
+        id: "sub-2".into(),
+        name: "tests".into(),
+        started: 1_764_999_920,
+        ended: None,
+        foreground: false,
+        stopped: false,
+        workflow: None,
+    };
+    let workflow = Workflow {
+        run: "run-1".into(),
+        phase: "verify".into(),
+        phases: vec!["plan".into(), "verify".into()],
+        steps: vec![WorkflowStep {
+            key: "step-1".into(),
+            phase: "verify".into(),
+            agent: nested_agent,
+        }],
+        detailed: true,
+        journal: true,
+        total: 2,
+    };
+    Card {
+        agent_name: "Claude Code".into(),
+        controls: Some(AgentControls {
+            steer: true,
+            send_now: true,
+            effort: true,
+            suggestion: true,
+            busy_input: Some("steer".into()),
+        }),
+        id: "term-1".into(),
+        space: "sp-1".into(),
+        tab: "tab-1".into(),
+        cwd: "/Users/dev/project".into(),
+        phase: Phase::Waiting,
+        agent: Some("claude".into()),
+        session: Some("sess-1".into()),
+        title: Some("Add contract tests".into()),
+        approval: Some("Allow running cargo test?".into()),
+        waiting: Some("Choose an option".into()),
+        wait_kind: Some(WaitKind::Choices),
+        status: Some("waiting".into()),
+        status_label: Some("等你回答".into()),
+        needs_you: true,
+        trust: Some(TrustAsk {
+            question: "Trust this folder?".into(),
+            folder: "/Users/dev/project".into(),
+        }),
+        update: Some(UpdateAsk {
+            question: "Update to 0.2.0?".into(),
+        }),
+        column: Some("needs".into()),
+        note: Some("Shared daemon".into()),
+        turn: Some("turn-7".into()),
+        outcome: Some("open".into()),
+        reminder_due: true,
+        outcome_seen: Some(json!("Open")),
+        outcome_version: Some("ver-42".into()),
+        updated: Some(1_765_000_000),
+        branch: Some("feat/contract".into()),
+        running_since: Some(1_764_999_900),
+        doing: Some("cargo test".into()),
+        workflows: vec!["review 1/2".into()],
+        model: Some("claude-opus-4".into()),
+        permission: Some("default".into()),
+        permission_full: Some(false),
+        subagents: vec![Subagent {
+            id: "sub-1".into(),
+            name: "code-review".into(),
+            started: 1_764_999_910,
+            ended: Some(1_764_999_950),
+            foreground: true,
+            stopped: false,
+            workflow: Some(workflow),
+        }],
+    }
+}
+
+fn sample_todo() -> Todo {
+    Todo {
+        agent_name: "Codex".into(),
+        id: "todo-1".into(),
+        space: "sp-1".into(),
+        title: "Verify mobile contract".into(),
+        agent: "codex".into(),
+        state: Some("working".into()),
+        state_label: Some("在跑".into()),
+        outcome_seen: Some(json!("Open")),
+        outcome_version: Some("todo-ver-1".into()),
+        said: "Keep Rust and TS in sync".into(),
+        acceptance: vec!["cargo test passes".into(), "bun test passes".into()],
+        notes: vec![TodoNote {
+            at: 1_765_000_010,
+            text: "Added ops_v1.json".into(),
+        }],
+        created: Some(1_765_000_000),
+        terminal: Some("term-1".into()),
+    }
+}
+
+fn sample_quota_report() -> Quotas {
+    Quotas {
+        agents: vec![AgentQuota {
+            agent: "claude".into(),
+            agent_name: "Claude Code".into(),
+            plan: "max".into(),
+            at: 1_765_000_020,
+            fresh_until: Some(1_765_003_620),
+            windows: vec![QuotaWindow {
+                minutes: 300,
+                level: "high".into(),
+                used: 42,
+                resets_at: 1_765_010_000,
+            }],
+        }],
+    }
+}
+
+fn sample_list_reply() -> List {
+    List {
+        machine: sample_machine(),
+        spaces: vec![Space {
+            id: "sp-1".into(),
+            name: "fibo".into(),
+            cwd: "/Users/dev/project".into(),
+        }],
+        quiet: vec![Space {
+            id: "sp-2".into(),
+            name: "archive".into(),
+            cwd: "/Users/dev/archive".into(),
+        }],
+        terminals: vec![sample_card()],
+        todos: vec![sample_todo()],
+    }
+}
+
+fn sample_hello_reply() -> Hello {
+    Hello {
+        version: VERSION,
+        machine: sample_machine(),
+        ops: OPS.iter().map(|op| (*op).to_owned()).collect(),
+        role: Role::Full,
+        requests: true,
+        os: Some("macos".into()),
+        app_version: Some("0.1.6".into()),
+        relays: vec!["https://relay.example.com".into()],
+        relay_migration: Some("mig-1".into()),
+    }
+}
+
+fn build_contract() -> Value {
+    let rpc_ops: Vec<&str> = OPS.iter().copied().filter(|op| is_rpc_op(op)).collect();
+    let card = sample_card();
+    let card_val = serde_json::to_value(&card).unwrap();
+    let card_minimal: Card = serde_json::from_value(json!({
+        "id": "term-legacy",
+        "space": "sp-1",
+        "tab": "tab-legacy",
+        "cwd": "/Users/dev/project",
+        "phase": "shell"
+    }))
+    .unwrap();
+    let card_minimal_val = serde_json::to_value(&card_minimal).unwrap();
+    let todo = sample_todo();
+    let todo_val = serde_json::to_value(&todo).unwrap();
+    let quota = sample_quota_report();
+    let quota_val = serde_json::to_value(&quota).unwrap();
+    let list = sample_list_reply();
+    let list_val = serde_json::to_value(&list).unwrap();
+    let hello = sample_hello_reply();
+    let hello_val = serde_json::to_value(&hello).unwrap();
+
+    let wait_kinds = [
+        WaitKind::Browser,
+        WaitKind::Form,
+        WaitKind::FreeInput,
+        WaitKind::Choices,
+        WaitKind::Menu,
+        WaitKind::Plan,
+        WaitKind::PlanManual,
+    ];
+    let phases = [Phase::Working, Phase::Waiting, Phase::Idle, Phase::Shell];
+
+    let fields = json!({
+        "Card": keys_of(&card_val),
+        "AgentControls": keys_of(&card_val["controls"]),
+        "Subagent": keys_of(&card_val["subagents"][0]),
+        "Workflow": keys_of(&card_val["subagents"][0]["workflow"]),
+        "WorkflowStep": keys_of(&card_val["subagents"][0]["workflow"]["steps"][0]),
+        "Todo": keys_of(&todo_val),
+        "TodoNote": keys_of(&todo_val["notes"][0]),
+        "QuotaReport": keys_of(&quota_val),
+        "AgentQuota": keys_of(&quota_val["agents"][0]),
+        "QuotaWindow": keys_of(&quota_val["agents"][0]["windows"][0]),
+        "ListReply": keys_of(&list_val),
+        "HelloReply": keys_of(&hello_val),
+    });
+
+    json!({
+        "about": "Cross-language RPC op and core DTO wire contract between fibo-remote (Rust) and mobile (TypeScript).",
+        "protocol_version": VERSION,
+        "ops": OPS,
+        "capabilities": CAPABILITIES,
+        "rpc_ops": rpc_ops,
+        "wait_kinds": wait_kinds.map(wait_kind_wire),
+        "phases": phases.map(phase_wire),
+        "fields": fields,
+        "samples": {
+            "card": card_val,
+            "card_minimal": card_minimal_val,
+            "todo": todo_val,
+            "quota_report": quota_val,
+            "list_reply": list_val,
+            "hello_reply": hello_val,
+        }
+    })
+}
+
+fn read_vector_file() -> Value {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("vectors/ops_v1.json");
+    if std::env::var_os("MOORING_WRITE_VECTORS").is_some() {
+        let now = build_contract();
+        std::fs::write(&path, serde_json::to_string_pretty(&now).unwrap() + "\n").unwrap();
+    }
+    serde_json::from_str(&std::fs::read_to_string(&path).expect("missing vectors/ops_v1.json"))
+        .expect("invalid JSON in vectors/ops_v1.json")
+}
+
+#[test]
+fn ops_list_matches_fibo_remote_ops_exactly() {
+    let vector = read_vector_file();
+    let vector_ops: Vec<&str> = vector["ops"]
+        .as_array()
+        .expect("ops must be an array")
+        .iter()
+        .map(|v| v.as_str().expect("op must be string"))
+        .collect();
+    let vector_set: BTreeSet<&str> = vector_ops.iter().copied().collect();
+    let rust_set: BTreeSet<&str> = OPS.iter().copied().collect();
+    assert_eq!(
+        vector_ops.len(),
+        vector_set.len(),
+        "duplicate op in ops_v1.json"
+    );
+    assert_eq!(
+        OPS.len(),
+        rust_set.len(),
+        "duplicate op in fibo_remote::ops::OPS"
+    );
+    assert_eq!(
+        vector_set, rust_set,
+        "vectors/ops_v1.json ops drifted from fibo_remote::ops::OPS"
+    );
+
+    let vector_caps: BTreeSet<&str> = vector["capabilities"]
+        .as_array()
+        .expect("capabilities must be an array")
+        .iter()
+        .map(|v| v.as_str().expect("capability must be string"))
+        .collect();
+    let rust_caps: BTreeSet<&str> = CAPABILITIES.iter().copied().collect();
+    assert_eq!(vector_caps, rust_caps);
+
+    let vector_rpc: BTreeSet<&str> = vector["rpc_ops"]
+        .as_array()
+        .expect("rpc_ops must be an array")
+        .iter()
+        .map(|v| v.as_str().expect("rpc op must be string"))
+        .collect();
+    let rust_rpc: BTreeSet<&str> = OPS.iter().copied().filter(|op| is_rpc_op(op)).collect();
+    assert_eq!(vector_rpc, rust_rpc);
+    assert!(
+        rust_rpc.len() >= 42,
+        "expected at least 42 callable RPC ops, found {}",
+        rust_rpc.len()
+    );
+    for cap in &rust_caps {
+        assert!(is_capability(cap));
+        assert!(!vector_rpc.contains(cap));
+    }
+}
+
+#[test]
+fn dto_top_level_fields_and_samples_match_contract() {
+    let vector = read_vector_file();
+    let generated = build_contract();
+    assert_eq!(
+        generated, vector,
+        "vectors/ops_v1.json drifted from fibo-remote DTO serialization; update both Rust and TS"
+    );
+
+    let assert_field_set = |name: &str, value: &Value| {
+        let expected: BTreeSet<String> = vector["fields"][name]
+            .as_array()
+            .unwrap_or_else(|| panic!("missing fields.{name} in ops_v1.json"))
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect();
+        let actual: BTreeSet<String> = keys_of(value).into_iter().collect();
+        assert_eq!(actual, expected, "{name} serialized fields drifted");
+    };
+
+    let card_value = serde_json::to_value(sample_card()).unwrap();
+    assert_field_set("Card", &card_value);
+    assert_field_set("AgentControls", &card_value["controls"]);
+    assert_field_set("Subagent", &card_value["subagents"][0]);
+    assert_field_set("Workflow", &card_value["subagents"][0]["workflow"]);
+    assert_field_set(
+        "WorkflowStep",
+        &card_value["subagents"][0]["workflow"]["steps"][0],
+    );
+
+    let todo_value = serde_json::to_value(sample_todo()).unwrap();
+    assert_field_set("Todo", &todo_value);
+    assert_field_set("TodoNote", &todo_value["notes"][0]);
+
+    let quota_value = serde_json::to_value(sample_quota_report()).unwrap();
+    assert_field_set("QuotaReport", &quota_value);
+    assert_field_set("AgentQuota", &quota_value["agents"][0]);
+    assert_field_set("QuotaWindow", &quota_value["agents"][0]["windows"][0]);
+
+    let list_value = serde_json::to_value(sample_list_reply()).unwrap();
+    assert_field_set("ListReply", &list_value);
+
+    let hello_value = serde_json::to_value(sample_hello_reply()).unwrap();
+    assert_field_set("HelloReply", &hello_value);
+
+    // Every sample in ops_v1.json must deserialize cleanly back into Rust wire types.
+    let parsed_card: Card = serde_json::from_value(vector["samples"]["card"].clone()).unwrap();
+    assert_eq!(parsed_card, sample_card());
+    let _parsed_minimal: Card =
+        serde_json::from_value(vector["samples"]["card_minimal"].clone()).unwrap();
+    let parsed_todo: Todo = serde_json::from_value(vector["samples"]["todo"].clone()).unwrap();
+    assert_eq!(parsed_todo, sample_todo());
+    let parsed_quota: Quotas =
+        serde_json::from_value(vector["samples"]["quota_report"].clone()).unwrap();
+    assert_eq!(parsed_quota, sample_quota_report());
+    let parsed_list: List =
+        serde_json::from_value(vector["samples"]["list_reply"].clone()).unwrap();
+    assert_eq!(parsed_list, sample_list_reply());
+    let parsed_hello: Hello =
+        serde_json::from_value(vector["samples"]["hello_reply"].clone()).unwrap();
+    assert_eq!(parsed_hello, sample_hello_reply());
+
+    for kind in vector["wait_kinds"].as_array().unwrap() {
+        let decoded: WaitKind = serde_json::from_value(kind.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), *kind);
+    }
+    for phase in vector["phases"].as_array().unwrap() {
+        let decoded: Phase = serde_json::from_value(phase.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), *phase);
+    }
+}

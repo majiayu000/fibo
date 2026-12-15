@@ -29,7 +29,7 @@ pub struct Workbench {
     title_drag: bool,
     error: Option<String>,
     /// The request whose outcome is unknown, for 重试 to send again under its id.
-    unsure: Option<Request>,
+    unsure: Option<requests::Retry>,
     /// A session a notification asked for before it was loaded, and the page the user was
     /// on then: opened once it loads, unless the user has moved on.
     pending_route: Option<(String, nav::SavedPage)>,
@@ -274,6 +274,7 @@ pub use layout::ChangesProbe;
 use layout::LayoutState;
 pub(crate) use menu_bar::install as install_menu_bar;
 mod nav;
+mod notifications;
 use filters::SpaceFilter;
 use nav::{Nav, Navigate};
 mod overview;
@@ -660,6 +661,10 @@ impl Workbench {
             && !drag.preserve_preview(&mut self.workspace, &mut w)
         {
             self.layout.drag = None;
+        }
+        if self.hosts.embedded && !self.workspace.settings.notifications && w.settings.notifications
+        {
+            crate::desktop::notifications_enable();
         }
         self.workspace = w;
         self.facts.forget();

@@ -70,9 +70,9 @@ impl crate::protocol::RequestId {
 /// it once), or one that only reads.
 pub fn resendable(request: &Request) -> bool {
     match request {
-        Request::Edit { request, .. } | Request::AddFolderSpace { request, .. } => {
-            request.is_some()
-        }
+        Request::Edit { request, .. }
+        | Request::DecideOutcome { request, .. }
+        | Request::AddFolderSpace { request, .. } => request.is_some(),
         Request::Brief(_, request) | Request::BriefAll(_, request) => resendable(request),
         Request::Launch { .. }
         | Request::LaunchTab { .. }
@@ -105,13 +105,22 @@ pub fn attempt(socket: &Path, request: &Request) -> Settled {
 
 /// A single attempt whose caller manages the wait between named receipt checks.
 pub fn attempt_with_timeout(socket: &Path, request: &Request, timeout: Duration) -> Settled {
-    attempt_with_hello(socket, timeout, |_| request)
+    attempt_with_hello(socket, timeout, None, |_| Some(request))
+}
+
+/// A decision based on a particular host's data must not follow a reused socket.
+/// Read Hello on the very connection that will carry the request.
+pub fn attempt_on(socket: &Path, instance: &str, request: &Request) -> Settled {
+    attempt_with_hello(socket, ATTEMPT_TIMEOUT, None, |current| {
+        (!instance.is_empty() && current == instance).then_some(request)
+    })
 }
 
 fn attempt_with_hello<'a>(
     socket: &Path,
     timeout: Duration,
-    request: impl FnOnce(String) -> &'a Request,
+    opening: Option<&Request>,
+    request: impl FnOnce(String) -> Option<&'a Request>,
 ) -> Settled {
     let stage = |name, e: io::Error| io::Error::new(e.kind(), format!("RPC {name}: {e}"));
     let unsent = |name, e| Settled::Unknown {
@@ -131,20 +140,36 @@ fn attempt_with_hello<'a>(
     if let Err(e) = send_client_hello(&mut stream) {
         return unsent("send hello", e);
     }
+    let send_failed = |e| Settled::Unknown {
+        sent: true,
+        error: stage("send request", e),
+    };
+    if let Some(read) = opening
+        && let Err(error) = send(&mut stream, CONTROL, read)
+    {
+        return send_failed(error);
+    }
     let request = match receive::<Reply>(&mut stream) {
         Ok(Reply::Hello {
             major: MAJOR,
             instance,
             ..
-        }) => request(instance),
+        }) => match request(instance) {
+            Some(request) => request,
+            None => return Settled::Refused(t!("后台连接已更换，请重新打开后再试").into()),
+        },
         Ok(reply) => return Settled::Refused(format!("handshake: {reply:?}")),
-        Err(e) => return unsent("receive hello", e),
+        Err(e) => {
+            return Settled::Unknown {
+                sent: opening.is_some(),
+                error: stage("receive hello", e),
+            };
+        }
     };
-    if let Err(e) = send(&mut stream, CONTROL, request) {
-        return Settled::Unknown {
-            sent: true,
-            error: stage("send request", e),
-        };
+    if opening.is_none()
+        && let Err(error) = send(&mut stream, CONTROL, request)
+    {
+        return send_failed(error);
     }
     match receive_reply(&mut stream) {
         Ok(Reply::Error(message)) => Settled::Refused(message),
@@ -161,19 +186,29 @@ pub fn deliver(socket: &Path, request: &Request, patience: Duration) -> Settled 
     deliver_with_hello(socket, request, patience, |_| request)
 }
 
-/// Choose the envelope after seeing each connection's host instance. All choices must
-/// carry the same request, which governs whether the operation can be retried.
+/// Choose a write's envelope after seeing the host instance. A workspace read can go
+/// with Hello: the caller still observes the instance before applying any delta.
 pub fn deliver_with_hello<'a>(
     socket: &Path,
     request: &Request,
     patience: Duration,
     mut envelope: impl FnMut(String) -> &'a Request,
 ) -> Settled {
+    let opening = match request {
+        Request::Workspace => Some(request),
+        Request::Brief(_, inner) | Request::BriefAll(_, inner)
+            if matches!(**inner, Request::Workspace) =>
+        {
+            Some(request)
+        }
+        _ => None,
+    };
     let start = Instant::now();
     let mut wait = Duration::from_millis(100);
     let mut ever_sent = false;
     loop {
-        let mut settled = attempt_with_hello(socket, ATTEMPT_TIMEOUT, &mut envelope);
+        let mut settled =
+            attempt_with_hello(socket, ATTEMPT_TIMEOUT, opening, |id| Some(envelope(id)));
         if let Settled::Unknown { sent, .. } = &mut settled {
             ever_sent |= *sent;
             *sent = ever_sent;
@@ -276,6 +311,65 @@ mod tests {
             Settled::Unknown { sent: true, .. }
         ));
         assert_eq!(tries.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn only_a_named_outcome_decision_can_retry_after_a_lost_receipt() {
+        use crate::model::{Outcome, SeenSession};
+        let decide = |request| Request::DecideOutcome {
+            edit: Edit::SetOutcome {
+                id: "session".into(),
+                outcome: Outcome::Completed,
+                seen: Some(SeenSession {
+                    outcome: Outcome::Open,
+                    turn: "turn".into(),
+                }),
+            },
+            version: "shown".into(),
+            request,
+        };
+        for (request, retry) in [(None, false), (Some(RequestId::fresh()), true)] {
+            let (socket, tries) = host(|_| ());
+            let settled = deliver(&socket, &decide(request), SHORT);
+            assert!(matches!(settled, Settled::Unknown { sent: true, .. }));
+            assert_eq!(tries.load(Ordering::SeqCst) > 1, retry);
+        }
+    }
+
+    #[test]
+    fn a_reused_socket_never_receives_the_old_windows_decision() {
+        let root = std::env::temp_dir().join(format!("fb-pin-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let socket = root.join("s");
+        let listener = local::Listener::bind(&socket).unwrap();
+        let server = std::thread::spawn(move || {
+            for same in [false, true] {
+                let mut stream = listener.accept().unwrap();
+                receive::<Request>(&mut stream).unwrap();
+                send(
+                    &mut stream,
+                    CONTROL,
+                    &Reply::Hello {
+                        major: MAJOR,
+                        instance: "current".into(),
+                        build: Default::default(),
+                    },
+                )
+                .unwrap();
+                let message = receive::<Request>(&mut stream);
+                if same {
+                    assert!(matches!(message.unwrap(), Request::ReloadPlugins));
+                    send(&mut stream, CONTROL, &Reply::Ok).unwrap();
+                } else {
+                    assert!(message.is_err());
+                }
+            }
+        });
+        let call = |id| attempt_on(&socket, id, &Request::ReloadPlugins);
+        assert!(matches!(call("previous"), Settled::Refused(_)));
+        assert!(matches!(call("current"), Settled::Confirmed(Reply::Ok)));
+        server.join().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

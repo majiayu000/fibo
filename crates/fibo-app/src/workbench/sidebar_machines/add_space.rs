@@ -33,7 +33,7 @@ impl Workbench {
     }
     /// Whether a space can be made there now: connected, through its own workbench here.
     pub(in crate::workbench) fn space_owner(&self, index: usize) -> Option<Entity<Workbench>> {
-        if self.machines.get(index)?.view.lock().unwrap().link != Link::Online {
+        if crate::sync::lock(&self.machines.get(index)?.view).link != Link::Online {
             return None;
         }
         self.machine_view(index)
@@ -41,7 +41,7 @@ impl Workbench {
     /// The space this machine's rows are narrowed to; one that has since gone narrows
     /// nothing.
     pub(in crate::workbench) fn machine_space_of(&self, index: usize) -> Option<rp::Space> {
-        let view = self.machines.get(index)?.view.lock().unwrap();
+        let view = crate::sync::lock(&self.machines.get(index)?.view);
         let id = self.sidebar.machine_space_for(&view.spec.host)?;
         view.spaces.iter().find(|s| s.id == id).cloned()
     }
@@ -145,7 +145,7 @@ impl Workbench {
         };
         // Its host's next list says so too; until then the chip is already there.
         if let Some(remote) = self.machines.get(index) {
-            let mut v = remote.view.lock().unwrap();
+            let mut v = crate::sync::lock(&remote.view);
             if !v.spaces.iter().any(|s| s.id == space.id) {
                 v.spaces.push(rp::Space {
                     id: space.id.clone(),
@@ -175,7 +175,7 @@ impl Workbench {
         let Some(host) = self.machine_host(index) else {
             return Vec::new();
         };
-        let spaces = self.machines[index].view.lock().unwrap().spaces.len();
+        let spaces = crate::sync::lock(&self.machines[index].view).spaces.len();
         let can_add = self.space_owner(index).is_some();
         let mut out = Vec::new();
         if !sections || spaces >= 2 {
@@ -192,9 +192,10 @@ impl Workbench {
             out.push(self.add_space_panel(index, adding, cx).into_any_element());
         }
         if let Some(space) = self.machine_space_of(index) {
-            if sections {
-                out.push(self.machine_scope_line(&space.name, cx).into_any_element());
-            }
+            out.push(
+                self.space_scope_line(&space.name, &space.cwd, Some(index), cx)
+                    .into_any_element(),
+            );
             if rows == 0 {
                 out.push(
                     self.empty_machine_space(index, space, cx)
@@ -297,52 +298,6 @@ impl Workbench {
                     })),
             )
     }
-    /// 「只看 X」 as this machine's own list says it.
-    fn machine_scope_line(&self, name: &str, cx: &Context<Self>) -> gpui::Div {
-        div()
-            .mt(px(T::S8))
-            .mb(px(T::S4))
-            .mx(px(F::EDGE))
-            .flex()
-            .items_center()
-            .gap(px(T::S6))
-            .font_family(T::UI_FONT)
-            .text_size(px(T::SMALL))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_color(T::color(F::third()))
-                    .child(t!("只看")),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(T::color(F::bright()))
-                    .child(name.to_owned()),
-            )
-            .child(div().flex_1().min_w(px(T::S8)))
-            .child(
-                div()
-                    .id("machine-space-clear")
-                    .role(gpui::accesskit::Role::Button)
-                    .aria_label(t!("看全部空间"))
-                    .flex_shrink_0()
-                    .h(px(T::ICON_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .text_size(px(F::TAG))
-                    .text_color(T::color(F::third()))
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(T::color(F::bright())))
-                    .child(t!("看全部"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.sidebar.machine_space = None;
-                        cx.notify();
-                    })),
-            )
-    }
     fn empty_machine_space(&self, index: usize, space: rp::Space, cx: &Context<Self>) -> gpui::Div {
         div()
             .mx(px(F::EDGE))
@@ -421,7 +376,7 @@ impl Workbench {
     }
     /// Space `id` there, as its host lists it: its name and folder.
     pub fn visual_machine_space_named(&self, index: usize, id: &str) -> Option<(String, String)> {
-        let view = self.machines.get(index)?.view.lock().unwrap();
+        let view = crate::sync::lock(&self.machines.get(index)?.view);
         (view.spaces.iter())
             .find(|s| s.id == id)
             .map(|s| (s.name.clone(), s.cwd.clone()))

@@ -1,0 +1,13 @@
+{
+  "ios": {
+    "CFBundleDisplayName": "Fibo",
+    "NSLocalNetworkUsageDescription": "Connect to the Fibo relay on a computer over the same Wi-Fi network",
+    "NSPhotoLibraryUsageDescription": "Choose photos to send to an Agent on your computer",
+    "NSCameraUsageDescription": "Scan the pairing QR code on your computer or take photos to send to an Agent",
+    "NSMicrophoneUsageDescription": "Turn your speech into text to send to an Agent on your computer",
+    "NSSpeechRecognitionUsageDescription": "Use system speech recognition to turn your speech into text"
+  },
+  "android": {
+    "app_name": "Fibo"
+  }
+}

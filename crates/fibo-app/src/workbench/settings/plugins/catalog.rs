@@ -4,6 +4,13 @@ use super::*;
 use fibo_core::effect::{self, Pick, Style};
 use fibo_core::plugin::Plugin;
 use fibo_core::plugin_category::Category;
+use fibo_core::protocol::InstalledPlugin;
+
+#[derive(Clone, Copy)]
+pub(super) enum Installed {
+    Here(&'static Plugin),
+    There(bool),
+}
 
 #[derive(Clone)]
 pub(super) struct Item {
@@ -16,7 +23,7 @@ pub(super) struct Item {
     pub(super) network: Option<bool>,
     pub(super) category: Category,
     /// Installed and loaded, on or off.
-    pub(super) plugin: Option<Plugin>,
+    pub(super) plugin: Option<Installed>,
     /// What can be installed under this id: not installed yet, or a newer version.
     pub(super) offer: Option<Offer>,
     /// `offer` is newer than what is installed.
@@ -34,7 +41,17 @@ impl Item {
         self.plugin.is_some() || self.builtin()
     }
     pub(super) fn enabled(&self) -> bool {
-        self.plugin.as_ref().is_none_or(|p| p.enabled)
+        match self.plugin {
+            Some(Installed::Here(p)) => p.enabled,
+            Some(Installed::There(on)) => on,
+            None => true,
+        }
+    }
+    pub(super) fn local(&self) -> Option<&'static Plugin> {
+        match self.plugin {
+            Some(Installed::Here(p)) => Some(p),
+            _ => None,
+        }
     }
     /// What it adds and whether it goes online, in the words the install question uses.
     pub(super) fn safety(&self) -> String {
@@ -74,18 +91,20 @@ pub(super) fn playing() -> Pick {
 }
 
 /// Every plugin once, in the order every list shows them.
-pub(super) fn items(offers: &[Offer]) -> Vec<Item> {
-    let presets = effect::presets();
+pub(super) fn items(offers: &[Offer], there: Option<&[InstalledPlugin]>) -> Vec<Item> {
+    let presets = if there.is_none() {
+        effect::presets()
+    } else {
+        &[]
+    };
     let style_of = |id: &str| id.strip_prefix("complete-").and_then(Style::parse);
     let mut out: Vec<Item> = Vec::new();
-    for p in plugin::report()
-        .iter()
-        .filter_map(|f| f.result.as_ref().ok())
-    {
+    let mut add = |p: InstalledPlugin, source: Installed| {
+        let version = (!p.version.is_empty()).then_some(p.version);
         let preset = presets.iter().find(|x| x.id == p.id);
         let update = offers.iter().find(|o| {
             o.entry.id == p.id
-                && p.version
+                && version
                     .as_deref()
                     .is_none_or(|v| market::newer(&o.entry.version, v))
         });
@@ -96,19 +115,35 @@ pub(super) fn items(offers: &[Offer]) -> Vec<Item> {
                 .description
                 .as_deref()
                 .map(|s| fibo_core::i18n::say(s).to_owned()),
-            version: p.version.clone(),
-            provides: p.provides.clone(),
-            touches: p.touches.clone(),
-            network: p.network,
+            version,
             category: Category::of(&p.provides),
-            plugin: Some(p.clone()),
+            provides: p.provides,
+            touches: p.touches,
+            network: p.network,
+            plugin: Some(source),
             offer: update.cloned(),
             update: update.is_some(),
-            complete: preset
-                .map(|x| x.complete)
-                .or_else(|| style_of(&p.id).map(Complete::of)),
+            complete: if there.is_none() {
+                preset
+                    .map(|x| x.complete)
+                    .or_else(|| style_of(&p.id).map(Complete::of))
+            } else {
+                None
+            },
             pick: preset.map(|x| Pick::Plugin(x.id.clone())),
         });
+    };
+    if let Some(list) = there {
+        for p in list {
+            add(p.clone(), Installed::There(p.enabled));
+        }
+    } else {
+        for p in plugin::report()
+            .iter()
+            .filter_map(|f| f.result.as_ref().ok())
+        {
+            add(p.into(), Installed::Here(p));
+        }
     }
     for o in offers {
         if out.iter().any(|i| i.id == o.entry.id) {
@@ -130,9 +165,14 @@ pub(super) fn items(offers: &[Offer]) -> Vec<Item> {
             plugin: None,
             offer: Some(o.clone()),
             update: false,
-            complete: style_of(&e.id).map(Complete::of),
+            complete: style_of(&e.id)
+                .filter(|_| there.is_none())
+                .map(Complete::of),
             pick: None,
         });
+    }
+    if there.is_some() {
+        return out;
     }
     for s in Style::BUILTIN {
         out.push(Item {

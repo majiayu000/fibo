@@ -6,7 +6,7 @@ import type { Space } from '../ui/spaces';
 
 export type Phase = 'working' | 'waiting' | 'idle' | 'shell';
 
-export type WaitKind = 'browser' | 'form' | 'free_input' | 'choices' | 'menu' | 'plan';
+export type WaitKind = 'browser' | 'form' | 'free_input' | 'choices' | 'menu' | 'plan' | 'plan_manual';
 
 /** A terminal as `list` gives it. */
 export type AgentControls = {
@@ -133,17 +133,40 @@ export type ListPayload = {
   spaces?: ListedSpace[];
   quiet?: ListedSpace[] | null;
   todos?: Todo[];
-  machine?: { name?: string; agent_names?: Record<string, string> };
+  machine?: { id?: string; name?: string; agent_names?: Record<string, string> };
 };
 
 export type ListReply = ListPayload & {
   terminals: Card[];
 };
 
+export type QuotaLevel = 'low' | 'mid' | 'high';
+
+export type QuotaWindow = {
+  minutes: number;
+  level?: QuotaLevel | string;
+  used: number;
+  resets_at: number;
+};
+
+export type AgentQuota = {
+  agent: string;
+  agent_name?: string;
+  plan?: string;
+  at: number;
+  fresh_until?: number | null;
+  windows: QuotaWindow[];
+};
+
+export type QuotaReport = {
+  agents: AgentQuota[];
+};
+
 export type HelloReply = {
   version: number;
   role?: 'view' | 'answer' | 'full';
   ops?: string[];
+  requests?: boolean;
   machine?: { id?: string; name?: string; agent_names?: Record<string, string> };
   os?: string | null;
   app_version?: string | null;

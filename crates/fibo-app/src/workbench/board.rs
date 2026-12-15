@@ -25,6 +25,10 @@ use pill::{name_pill, pill};
 
 pub(super) use fibo_core::status_group::{Column, column as column_of};
 
+pub(super) fn history_title() -> &'static str {
+    t!("稍后再看与已结束")
+}
+
 /// Each column keeps GPUI's measured item heights and its own scroll anchor.
 pub(super) struct ColumnList {
     pub(super) state: gpui::ListState,
@@ -434,7 +438,7 @@ impl Workbench {
                 todo_ids.len(),
                 self.card_list(Column::Todo, todo_ids, todo_indices, cx),
                 None,
-                window.is_window_active(),
+                crate::ui::window_active(window),
                 cx,
             )
             .into_any_element(),
@@ -493,7 +497,7 @@ impl Workbench {
                 count,
                 self.card_list(c, ids, indices, cx),
                 review,
-                window.is_window_active(),
+                crate::ui::window_active(window),
                 cx,
             );
             columns.push(self.shaking(c, column));
@@ -691,7 +695,7 @@ impl Workbench {
                 )
             })
             .child(
-                link("board-closed", t!("稍后再看与已结束").into()).on_click(cx.listener(
+                link("board-closed", history_title().into()).on_click(cx.listener(
                     |this, _, _, cx| {
                         this.overview.show_closed = true;
                         cx.notify();

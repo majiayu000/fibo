@@ -33,8 +33,26 @@ impl Pane {
     pub fn visual_first_screen(&self) -> bool {
         self.capture.is_some() && !self.screen.rows.is_empty()
     }
+    pub fn visual_blink_tick(&self) -> gpui::Entity<super::BlinkTick> {
+        self.blink_tick.clone()
+    }
+    pub fn visual_blink_active(&self) -> bool {
+        self.should_blink() && self.blink_task.is_some()
+    }
+    pub fn visual_blink_on(&self) -> bool {
+        self.blink_on
+    }
+    pub fn visual_non_blink_renders() -> usize {
+        super::NON_BLINK_RENDERS.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    pub fn visual_blink_renders() -> usize {
+        super::BLINK_RENDERS.load(std::sync::atomic::Ordering::Relaxed)
+    }
     pub fn visual_type(&mut self, text: &str, cx: &mut Context<Self>) {
         self.input(text.as_bytes().to_vec(), cx);
+    }
+    pub fn visual_drop(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        self.drop_paths(&gpui::ExternalPaths([path].into_iter().collect()), cx);
     }
     pub fn visual_pointer(&mut self, text: &str, cx: &mut Context<Self>) {
         self.pointer(text.as_bytes().to_vec(), cx);

@@ -1,5 +1,4 @@
-# cargo deny check. CI runs `advisories` and `sources`; licenses and bans are for
-# running by hand until they are clean enough to gate on.
+# cargo deny check. CI gates on all four checks: advisories, sources, licenses and bans.
 
 [advisories]
 # Unmaintained crates count only when one of ours names them: the rest come in through GPUI

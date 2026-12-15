@@ -450,7 +450,7 @@ pub(super) fn apply_official(
             }
         }
     }
-    {
+    let mut prev_content: HashMap<&str, Option<Arc<Content>>> = {
         let mut host = lock(shared)?;
         let before = host.recognition.official.clone();
         for (cli, error) in outcomes {
@@ -465,8 +465,11 @@ pub(super) fn apply_official(
         if host.recognition.official != before {
             host.publish_status()?;
         }
-    }
-    let mut cards = Vec::new();
+        due.iter()
+            .map(|(s, _)| (s.id.as_str(), host.workspace.content.get(&s.id).cloned()))
+            .collect()
+    };
+    let mut cards: Vec<(&AgentSession, Option<Content>)> = Vec::new();
     for (session, _) in due {
         let status = found
             .iter()
@@ -481,32 +484,63 @@ pub(super) fn apply_official(
         if !polled {
             continue;
         }
-        cards.push(session);
+        let card = index.card_for(
+            session.runtime,
+            &session.cli_session_id,
+            &session.transcript,
+        )?;
+        cards.push((session, card));
     }
     if !cards.is_empty() {
-        let mut host = lock(shared)?;
-        let mut next = host.workspace.clone();
-        let mut changed = false;
-        for session in cards {
-            if !next
-                .agent_sessions
-                .iter()
-                .any(|current| current.id == session.id && current.transcript == session.transcript)
-            {
-                continue;
+        for attempt in 0..3 {
+            let mut host = lock(shared)?;
+            if attempt < 2 {
+                let mut stale = Vec::new();
+                for (i, (session, _)) in cards.iter().enumerate() {
+                    let now_content = host.workspace.content.get(&session.id).cloned();
+                    let changed = prev_content
+                        .get(session.id.as_str())
+                        .is_some_and(|prev| match (prev, &now_content) {
+                            (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
+                            (None, None) => false,
+                            _ => true,
+                        });
+                    if changed {
+                        stale.push((i, now_content));
+                    }
+                }
+                if !stale.is_empty() {
+                    drop(host);
+                    for (i, now_content) in stale {
+                        let session = cards[i].0;
+                        cards[i].1 = index.card_for(
+                            session.runtime,
+                            &session.cli_session_id,
+                            &session.transcript,
+                        )?;
+                        prev_content.insert(session.id.as_str(), now_content);
+                    }
+                    continue;
+                }
             }
-            if let Some(card) = index.card_for(
-                session.runtime,
-                &session.cli_session_id,
-                &session.transcript,
-            )? {
-                changed = true;
-                next.content
-                    .insert(session.id.clone(), std::sync::Arc::new(card));
+            let mut next = host.workspace.clone();
+            let mut changed = false;
+            for (session, card) in cards {
+                if !next.agent_sessions.iter().any(|current| {
+                    current.id == session.id && current.transcript == session.transcript
+                }) {
+                    continue;
+                }
+                if let Some(card) = card {
+                    changed = true;
+                    next.content
+                        .insert(session.id.clone(), std::sync::Arc::new(card));
+                }
             }
-        }
-        if changed {
-            host.commit(next)?;
+            if changed {
+                host.commit(next)?;
+            }
+            break;
         }
     }
     match errors.is_empty() {

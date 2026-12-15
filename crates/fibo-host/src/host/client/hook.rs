@@ -62,10 +62,9 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 let Some(event) = event.as_deref() else {
                     return Err(io::Error::other(detached::UNMANAGED));
                 };
-                let mut host = lock(shared)?;
-                let mut next = host.workspace.clone();
-                detached::apply(
-                    &mut next,
+                // Validate and update the index completely outside the global Host lock.
+                let (path, mut card) = detached::prepare(
+                    &workspace,
                     &index,
                     runtime,
                     &cli_session_id,
@@ -73,7 +72,49 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                     event,
                     &facts,
                 )?;
-                host.commit(next)?;
+                let mut prev_content = workspace
+                    .agent_sessions
+                    .iter()
+                    .find(|s| {
+                        s.runtime == runtime
+                            && s.cli_session_id == cli_session_id
+                            && s.transcript == path
+                    })
+                    .and_then(|s| workspace.content.get(&s.id).cloned());
+                for attempt in 0..3 {
+                    let mut host = lock(shared)?;
+                    if attempt < 2 {
+                        let now_content = host
+                            .workspace
+                            .agent_sessions
+                            .iter()
+                            .find(|s| {
+                                s.runtime == runtime
+                                    && s.cli_session_id == cli_session_id
+                                    && s.transcript == path
+                            })
+                            .and_then(|s| host.workspace.content.get(&s.id).cloned());
+                        let changed = match (&prev_content, &now_content) {
+                            (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
+                            (None, None) => false,
+                            _ => true,
+                        };
+                        if changed {
+                            prev_content = now_content;
+                            drop(host);
+                            card = index
+                                .card_for(runtime, &cli_session_id, &path)?
+                                .ok_or_else(|| {
+                                    io::Error::other("Background hook card is no longer indexed")
+                                })?;
+                            continue;
+                        }
+                    }
+                    let mut next = host.workspace.clone();
+                    detached::commit_card(&mut next, runtime, &cli_session_id, &path, card)?;
+                    host.commit(next)?;
+                    break;
+                }
                 return Ok(Reply::Ok);
             }
             let path = if transcript.is_empty() {
@@ -116,10 +157,20 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             } else {
                 return Err(io::Error::other("Hook transcript not written yet"));
             };
-            let mut host = lock(shared)?;
-            let mut next = host.workspace.clone();
+            let in_place = matches!(
+                facts.source.as_deref(),
+                Some("clear" | "resume" | "compact")
+            );
+            // Validate binding and run index hook + card read outside the global Host lock
+            // so `Host` lock never waits behind `Index::gate` or SQLite index writes.
+            let base = if written {
+                lock(shared)?.workspace.clone()
+            } else {
+                workspace.clone()
+            };
+            let mut prepared = base.clone();
             crate::recognition::apply_hook(
-                &mut next,
+                &mut prepared,
                 runtime,
                 pid,
                 named,
@@ -127,10 +178,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 &observed,
                 &processes,
                 ended,
-                matches!(
-                    facts.source.as_deref(),
-                    Some("clear" | "resume" | "compact")
-                ),
+                in_place,
             )?;
             if let Some(event) = event.filter(|_| written) {
                 index.hook(
@@ -141,14 +189,66 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                     &facts,
                 )?;
             }
+            let mut card = index.card_for(observed.runtime, &observed.cli_id, &observed.path)?;
+            let mut prev_content = base
+                .agent_sessions
+                .iter()
+                .find(|s| s.runtime == runtime && s.cli_session_id == cli_session_id)
+                .and_then(|s| base.content.get(&s.id).cloned());
+            let mut host = {
+                let mut attempt = 0u8;
+                loop {
+                    let host = lock(shared)?;
+                    if host.workspace.revision != base.revision && attempt < 2 {
+                        let now_content = host
+                            .workspace
+                            .agent_sessions
+                            .iter()
+                            .find(|s| s.runtime == runtime && s.cli_session_id == cli_session_id)
+                            .and_then(|s| host.workspace.content.get(&s.id).cloned());
+                        let changed = match (&prev_content, &now_content) {
+                            (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
+                            (None, None) => false,
+                            _ => true,
+                        };
+                        if changed {
+                            prev_content = now_content;
+                            attempt += 1;
+                            drop(host);
+                            card = index.card_for(
+                                observed.runtime,
+                                &observed.cli_id,
+                                &observed.path,
+                            )?;
+                            continue;
+                        }
+                    }
+                    break host;
+                }
+            };
+            let mut next = if host.workspace.revision == base.revision {
+                prepared
+            } else {
+                let mut next = host.workspace.clone();
+                crate::recognition::apply_hook(
+                    &mut next,
+                    runtime,
+                    pid,
+                    named,
+                    &cli_session_id,
+                    &observed,
+                    &processes,
+                    ended,
+                    in_place,
+                )?;
+                next
+            };
             if let Some(s) = next
                 .agent_sessions
                 .iter()
                 .find(|s| s.runtime == runtime && s.cli_session_id == cli_session_id)
             {
-                if let Some(card) =
-                    index.card_for(observed.runtime, &observed.cli_id, &observed.path)?
-                {
+                if let Some(card) = card {
                     next.content.insert(s.id.clone(), std::sync::Arc::new(card));
                 }
                 if written {

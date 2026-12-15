@@ -140,12 +140,12 @@ impl Pane {
         }
         self.peek = false;
         if self.host().attached() {
-            let wake = self.wake.clone();
-            self.connection = Connection::new(&self.socket, &self.terminal, true, wake);
+            self.take_input(Vec::new(), cx);
+        } else {
+            cx.notify();
         }
-        cx.notify();
     }
-    /// Attach as the writer on explicit use. Held bytes wait for the first resize.
+    /// Attach as the writer on explicit use. Held bytes wait for the writable screen.
     pub(crate) fn take_input(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
         let wake = self.wake.clone();
         self.connection = Connection::new(&self.socket, &self.terminal, true, wake);
@@ -165,9 +165,42 @@ impl Pane {
                 && (self.connection.watch || s.vt.is_some())
         })
     }
-    /// Deliver the first typed bytes after the writable pane sent its own size.
-    pub(super) fn send_held(&mut self) {
-        if self.held.is_empty() {
+    /// Use the host's live grid until the pane has a real measurement. A hidden
+    /// window might not get a first frame at all. Once measured, send the saved
+    /// font's grid before input, even if the read-only view enlarged its text.
+    fn sync_writer_size(&mut self) -> bool {
+        let Some(base) = self.base_metrics else {
+            return true;
+        };
+        let dims = (
+            (self.writer_size.width / base.width)
+                .floor()
+                .clamp(2., 400.) as u16,
+            (self.writer_size.height / base.height)
+                .floor()
+                .clamp(1., 200.) as u16,
+        );
+        let cell = base.device_pixels(self.scale);
+        if (self.requested_size, self.requested_cell) != (dims, cell) {
+            if self
+                .connection
+                .send(Request::Resize {
+                    cols: dims.0,
+                    rows: dims.1,
+                    cell_width: cell.0,
+                    cell_height: cell.1,
+                })
+                .is_err()
+            {
+                return false;
+            }
+            self.requested_size = dims;
+            self.requested_cell = cell;
+        }
+        true
+    }
+    pub(super) fn size_and_send_held(&mut self) {
+        if !self.sync_writer_size() || self.held.is_empty() {
             return;
         }
         let bytes = std::mem::take(&mut self.held);
@@ -203,8 +236,20 @@ impl Pane {
         if self.keep_offline(&bytes, origin == Origin::Typed, cx) {
             return true;
         }
-        let ready = self.connection.state.lock().is_ok_and(|s| s.vt.is_some());
+        let (ready, writer) = {
+            let s = crate::sync::lock(&self.connection.state);
+            (s.vt.is_some(), super::offline::link_back(&s))
+        };
         if !ready && self.host().attached() {
+            self.held = bytes;
+            return true;
+        }
+        // READY may already have fired between taking the pane and typing.
+        if writer
+            && origin == Origin::Typed
+            && self.requested_size == (0, 0)
+            && !self.sync_writer_size()
+        {
             self.held = bytes;
             return true;
         }
@@ -378,4 +423,102 @@ impl Pane {
         let _ = window;
         cx.stop_propagation();
     }
+}
+
+#[cfg(all(test, feature = "visual-test"))]
+#[gpui::test]
+fn a_ready_writer_sends_size_then_held_keys_without_another_frame(cx: &mut gpui::TestAppContext) {
+    use fibo_core::terminal::Vt;
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let (tx, rx) = futures::channel::mpsc::unbounded();
+        let mut pane = Pane::with(
+            Connection::unstarted(false),
+            "test.sock".into(),
+            "t",
+            tx,
+            rx,
+            cx,
+        );
+        pane.peek = true;
+        pane
+    });
+    cx.run_until_parked();
+    pane.update(cx, |p, cx| {
+        assert!(p.bounds.is_some() && p.base_metrics.is_some(), "the preview was measured");
+        p.held = b"hello".to_vec();
+        crate::sync::lock(&p.connection.state).vt = Some(Vt::new(80, 24).unwrap());
+        p.recover(cx);
+        assert_eq!(p.held, b"hello", "a passive viewer must never write");
+        p.peek = false;
+        p.input(b"-far\r".to_vec(), cx);
+        p.recover(cx);
+        assert_eq!(p.held, b"hello-far\r", "still waiting for input ownership");
+        crate::sync::lock(&p.connection.state).writable = true;
+        p.recover(cx);
+        p.recover(cx);
+        let sent = p.connection.finish_unstarted();
+        assert!(matches!(sent.as_slice(), [
+            Request::Resize { cols, rows, cell_width, cell_height },
+            Request::Input { bytes, lossy: false }
+        ] if *cols > 2 && *rows > 1 && *cell_width > 0 && *cell_height > 0 && bytes == b"hello-far\r"),
+            "one size and one input, in order: {sent:?}");
+        assert!(p.held.is_empty());
+
+        // A fast attach can also finish between the click and the first key.
+        // No further wake or frame is guaranteed then, either.
+        p.connection = Connection::unstarted(false);
+        p.requested_size = (0, 0);
+        {
+            let mut state = crate::sync::lock(&p.connection.state);
+            state.vt = Some(Vt::new(80, 24).unwrap());
+            state.writable = true;
+        }
+        p.input(b"fast\r".to_vec(), cx);
+        let sent = p.connection.finish_unstarted();
+        assert!(matches!(sent.as_slice(), [
+            Request::Resize { .. },
+            Request::Input { bytes, lossy: false }
+        ] if bytes == b"fast\r"), "size must precede even a fast writer's first key: {sent:?}");
+    });
+}
+
+#[cfg(all(test, feature = "visual-test"))]
+#[gpui::test]
+fn typing_before_first_layout_keeps_the_host_grid_until_measured(cx: &mut gpui::TestAppContext) {
+    use fibo_core::terminal::Vt;
+    let (pane, cx) = cx.add_window_view(|_, cx| {
+        let (tx, rx) = futures::channel::mpsc::unbounded();
+        Pane::with(
+            Connection::unstarted(false),
+            "test.sock".into(),
+            "t",
+            tx,
+            rx,
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    pane.update(cx, |p, cx| {
+        let measurement = p.base_metrics.take().unwrap();
+        {
+            let mut state = crate::sync::lock(&p.connection.state);
+            state.vt = Some(Vt::new(80, 24).unwrap());
+            state.writable = true;
+        }
+        p.held = b"first".to_vec();
+        p.recover(cx);
+        assert!(p.held.is_empty(), "READY must not need a first paint");
+        p.input(b" line\r".to_vec(), cx);
+        assert_eq!(p.requested_size, (0, 0), "no invented size");
+        p.base_metrics = Some(measurement);
+        p.size_and_send_held();
+        let sent = p.connection.finish_unstarted();
+        assert!(
+            matches!(sent.as_slice(), [
+            Request::Input { bytes, lossy: false },
+            Request::Resize { cols, rows, .. },
+        ] if bytes == b"first line\r" && *cols > 2 && *rows > 1),
+            "{sent:?}"
+        );
+    });
 }

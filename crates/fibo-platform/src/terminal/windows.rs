@@ -348,13 +348,19 @@ fn write_input(mut input: &File, bytes: &[u8]) -> io::Result<()> {
         let end = super::slice_end(bytes, accepted, super::SLICE);
         match input.write(&bytes[accepted..end]) {
             Ok(0) => {
-                return Err(io::Error::other(format!(
-                    "终端已关闭，已接受 {accepted} 字节"
+                return Err(io::Error::other(bi_fmt!(
+                    "终端已关闭，已接受 {accepted} 字节",
+                    "Terminal closed after accepting {accepted} bytes"
                 )));
             }
             Ok(n) => accepted += n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(io::Error::other(format!("{e}; 已接受 {accepted} 字节"))),
+            Err(e) => {
+                return Err(io::Error::other(bi_fmt!(
+                    "{e}; 已接受 {accepted} 字节",
+                    "{e}; accepted {accepted} bytes"
+                )));
+            }
         }
     }
     Ok(())

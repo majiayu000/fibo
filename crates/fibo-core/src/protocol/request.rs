@@ -49,6 +49,9 @@ pub enum Request {
     ClaimNotification {
         session: String,
         key: String,
+        /// When another computer is displaying this workspace, its own receipt.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        desktop: Option<String>,
         /// The bundled desktop can display a scoped approval action if the host can issue one.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         approval: bool,
@@ -89,6 +92,11 @@ pub enum Request {
     },
     /// The plugins installed on this host's machine. Hosts before it answer with an error.
     Plugins,
+    ChangePlugin {
+        id: String,
+        change: PluginChange,
+        force: bool,
+    },
     WatchRecognition,
     /// A fifteen-second measurement stream, cancelled by disconnecting this socket.
     Diagnose,
@@ -131,7 +139,7 @@ pub enum Request {
         request: Option<RequestId>,
         edit: Edit,
     },
-    /// A phone decision using an exact outcome version. Replays return its original version.
+    /// A decision using an exact outcome version. Replays return its original version.
     DecideOutcome {
         edit: Edit,
         version: String,
@@ -340,6 +348,9 @@ pub enum Request {
     /// Branches for the visible folders on this host, in the order requested.
     GitBranches {
         dirs: Vec<String>,
+        /// A true entry requests ahead/behind for the space at that index.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        upstream: Vec<bool>,
     },
     /// The net Git worktree changes in the given terminal's current folder:
     /// [`Reply::GitChanges`].
@@ -379,6 +390,12 @@ pub enum Request {
     /// dropped), PNG, JPEG, GIF or WebP as base64: kept on this machine as a phone's is.
     /// Replies `Text`, its path here, for the window to paste. Hosts before it refuse it.
     SaveImage {
+        data: String,
+    },
+    /// A regular file dropped on a desktop terminal. Only the basename and
+    /// base64 content cross the link. The host chooses the destination.
+    SaveFile {
+        name: String,
         data: String,
     },
     /// The folders in `path` on this machine (`~` is its home) for another computer's

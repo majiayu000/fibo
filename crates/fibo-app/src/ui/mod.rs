@@ -21,3 +21,26 @@ pub mod themes;
 pub mod tone;
 pub mod widgets;
 pub mod words;
+
+#[cfg(feature = "visual-test")]
+static FORCE_WINDOW_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the window is treated as active for focus/animation gating.
+///
+/// Outside `visual-test`, this is a direct pass-through to `window.is_window_active()`.
+/// Unattended performance probes can hold it active so off-screen/background runs still
+/// exercise real cursor-blink and board-motion timers deterministically.
+#[inline]
+pub fn window_active(window: &gpui::Window) -> bool {
+    #[cfg(feature = "visual-test")]
+    if FORCE_WINDOW_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    window.is_window_active()
+}
+
+#[cfg(feature = "visual-test")]
+pub fn visual_hold_window_active(active: bool) -> bool {
+    FORCE_WINDOW_ACTIVE.swap(active, std::sync::atomic::Ordering::Relaxed)
+}

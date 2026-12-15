@@ -99,6 +99,9 @@ while not rpc('Workspace')['Workspace']['agent_sessions']:
     assert time.time() < deadline, 'never indexed'; time.sleep(0.2)
 pid = next(t for t in rpc('Workspace')['Workspace']['terminals'] if t['id'] == 'far')['pid']
 print(list(rpc({'Hook': {'runtime': 'Codex', 'pid': pid, 'cli_session_id': 'far-codex', 'transcript': log, 'ended': False, 'event': None}})))
+settings = rpc('Workspace')['Workspace']['settings']
+settings['notifications'] = True
+assert 'Workspace' in rpc({'Edit': {'edit': {'Settings': settings}}})
 PY
 PATH=$R/bin:$PATH HOME=$R/home CLAUDE_CONFIG_DIR=$R/claude CODEX_HOME=$R/home/.codex MOORING_REMOTE_BOARD_EVIDENCE=1 \
   perl -e 'alarm 120; exec @ARGV' $REPO/target/debug/fibo-app --runtime $R/rt --visual-evidence $R/shots > $R/app.log 2>&1

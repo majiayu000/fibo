@@ -7,7 +7,13 @@ use std::process::{Command, Output, Stdio};
 pub const SUPPORTED: bool = true;
 pub const INSTALLER: bool = true;
 pub const PAGE_ONLY: bool = false;
-const NO: &str = "Windows 上由安装程序更新";
+
+fn no() -> &'static str {
+    bi!(
+        "Windows 上由安装程序更新",
+        "Updated by the installer on Windows"
+    )
+}
 /// No console window flashes up from the window's process.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
@@ -27,7 +33,7 @@ fn run(mut command: Command, what: &str) -> Result<Output, String> {
         .stdin(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
         .output()
-        .map_err(|e| format!("运行 {what} 失败：{e}"))?;
+        .map_err(|e| bi_fmt!("运行 {what} 失败：{e}", "Failed to run {what}: {e}"))?;
     if out.status.success() {
         return Ok(out);
     }
@@ -35,7 +41,13 @@ fn run(mut command: Command, what: &str) -> Result<Output, String> {
     Err([text(&out.stderr), text(&out.stdout)]
         .into_iter()
         .find(|t| !t.is_empty())
-        .unwrap_or_else(|| format!("{what} 退出码 {:?}", out.status.code())))
+        .unwrap_or_else(|| {
+            bi_fmt!(
+                "{what} 退出码 {code:?}",
+                "{what} exited with {code:?}",
+                code = out.status.code()
+            )
+        }))
 }
 
 fn curl(allow_http: bool, max: u64, seconds: u32) -> Command {
@@ -62,19 +74,19 @@ pub fn download(url: &str, to: &Path, allow_http: bool, max: u64) -> Result<(), 
 }
 
 pub fn unzip(_: &Path, _: &Path) -> Result<(), String> {
-    Err(NO.into())
+    Err(no().into())
 }
 pub fn info(_: &Path, _: &str) -> Result<String, String> {
-    Err(NO.into())
+    Err(no().into())
 }
 pub fn verify_signature(_: &Path, _: &str) -> Result<(), String> {
-    Err(NO.into())
+    Err(no().into())
 }
 pub fn team_id(_: &Path) -> Result<String, String> {
-    Err(NO.into())
+    Err(no().into())
 }
 pub fn assess(_: &Path) -> Result<(), String> {
-    Err(NO.into())
+    Err(no().into())
 }
 pub fn same_owner(_: &Path, _: &Path) -> std::io::Result<bool> {
     Ok(true)

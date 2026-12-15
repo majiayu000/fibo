@@ -363,6 +363,7 @@ fn a_permission_wait_reaches_the_first_banner_without_enabling_terminal_answers(
     let claim = Request::ClaimNotification {
         session: "live".into(),
         key: "waiting:turn:7:1".into(),
+        desktop: None,
         approval: true,
     };
     // No authenticated provider. The first claim can open, the next is a duplicate.
@@ -372,6 +373,32 @@ fn a_permission_wait_reaches_the_first_banner_without_enabling_terminal_answers(
             serde_json::to_value(reply).unwrap(),
             json!({"NotificationClaimed":expected})
         );
+    }
+    // Two routes to the same desktop share a receipt. Another desktop gets its own.
+    for (desktop, expected) in [("desk", true), ("desk", false), ("laptop", true)] {
+        let remote = Request::ClaimNotification {
+            session: "live".into(),
+            key: "waiting:turn:7:1".into(),
+            desktop: Some(desktop.into()),
+            approval: false,
+        };
+        assert!(matches!(client::dispatch(&shared, remote).unwrap(),
+            Reply::NotificationClaimed(received) if received == expected));
+    }
+    for (sound, expected) in [(false, false), (true, true), (true, false)] {
+        {
+            let mut host = lock(&shared).unwrap();
+            host.workspace.settings.notifications = false;
+            host.workspace.settings.sound = sound;
+        }
+        let sound_only = Request::ClaimNotification {
+            session: "live".into(),
+            key: "waiting:turn:7:2".into(),
+            desktop: None,
+            approval: false,
+        };
+        assert!(matches!(client::dispatch(&shared, sound_only).unwrap(),
+            Reply::NotificationClaimed(received) if received == expected));
     }
     let mut host = lock(&shared).unwrap();
     let question = explain(
