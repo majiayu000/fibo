@@ -292,13 +292,14 @@ impl Render for TextTip {
 #[derive(Clone)]
 pub(super) struct TabTip {
     title: String,
+    pub(super) worktree: bool,
     status: Option<Status>,
     /// Why the tab asks for you: the error or the question, so the dot is never a riddle.
     reason: Option<String>,
     cwd: Option<String>,
 }
 impl Workbench {
-    pub(super) fn tab_tip(&self, title: &str, ids: &[String]) -> TabTip {
+    pub(super) fn tab_tip(&self, title: &str, ids: &[String], cx: &Context<Self>) -> TabTip {
         let sessions = self.current_on(ids);
         let (status, reason) = sessions
             .iter()
@@ -321,11 +322,17 @@ impl Workbench {
             .iter()
             .find(|id| Some(*id) == self.nav.focused.as_ref())
             .or(ids.first());
-        let cwd = first
+        let dir = first
             .and_then(|id| self.workspace.terminals.iter().find(|t| &t.id == id))
-            .map(|t| home_relative(&self.host, &t.cwd));
+            .map(|t| t.cwd.as_str());
+        let branch = dir
+            .filter(|d| *d != self.workspace.space_start_dir(&self.nav.space))
+            .and_then(|d| self.git_branch(d, cx))
+            .filter(|b| b.starts_with(fibo_core::new_worktree::BRANCH_PREFIX));
+        let cwd = dir.map(|d| home_relative(&self.host, d));
         TabTip {
-            title: title.to_owned(),
+            worktree: branch.is_some(),
+            title: branch.map_or_else(|| title.to_owned(), |b| format!("{title} · {b}")),
             status,
             reason,
             cwd,

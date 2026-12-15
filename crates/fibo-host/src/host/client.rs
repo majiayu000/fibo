@@ -677,7 +677,12 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             let made = crate::folders::make_dir(&path)?;
             Ok(Reply::Text(made.to_string_lossy().into_owned()))
         }
-        Request::NewWorktree { from, name } => Ok(Reply::Text(new_worktree::make(&from, &name)?)),
+        Request::WorktreeOptions { from } => new_worktree::options(Path::new(&from)),
+        Request::NewWorktree { from, name, base } => Ok(Reply::Text(new_worktree::make(
+            &from,
+            &name,
+            base.as_deref(),
+        )?)),
         Request::TerminalCwd { id } => {
             let host = lock(shared)?;
             let terminal = host

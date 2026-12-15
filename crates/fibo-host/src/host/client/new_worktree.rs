@@ -68,9 +68,30 @@ fn branch_exists(dir: &Path, branch: &str) -> bool {
     .is_ok()
 }
 
+fn sibling(root: &Path) -> io::Result<PathBuf> {
+    folder(root).ok_or_else(|| io::Error::other(t!("这里不是 git 仓库，开不了新 worktree")))
+}
+
+pub(super) fn options(from: &Path) -> io::Result<Reply> {
+    let (_, root, _) = roots(from)?;
+    let refs = git(
+        from,
+        [
+            os("for-each-ref"),
+            os("--format=%(refname:strip=2)"),
+            os("refs/heads/"),
+        ],
+    )
+    .map_err(io::Error::other)?;
+    Ok(Reply::WorktreeOptions {
+        folder: sibling(&root)?.to_string_lossy().into_owned(),
+        branches: refs.lines().map(str::to_owned).collect(),
+    })
+}
+
 /// Makes it and returns its path; on failure leaves no folder, branch or registration.
-pub(super) fn make(from: &str, name: &str) -> io::Result<String> {
-    make_checked(Path::new(from), name, None, || Ok(()))
+pub(super) fn make(from: &str, name: &str, base: Option<&str>) -> io::Result<String> {
+    make_checked(Path::new(from), name, base, None, || Ok(()))
 }
 
 /// The phone may choose a source only inside the named space. A linked checkout
@@ -92,12 +113,13 @@ pub(super) fn make_in_space(
     if !from.is_dir() || !from.starts_with(&space) {
         return Err(denied());
     }
-    make_checked(&from, name, Some(&space), authorize)
+    make_checked(&from, name, None, Some(&space), authorize)
 }
 
 fn make_checked(
     from: &Path,
     name: &str,
+    base: Option<&str>,
     space: Option<&Path>,
     authorize: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<String> {
@@ -112,8 +134,21 @@ fn make_checked(
     } else {
         root
     };
-    let home = folder(&root)
-        .ok_or_else(|| io::Error::other(t!("这里不是 git 仓库，开不了新 worktree")))?;
+    let home = sibling(&root)?;
+    // Resolve only an exact local ref. A branch removed while the dialog was open must fail.
+    let start = match base {
+        Some(branch) => git(
+            from,
+            [
+                os("show-ref"),
+                os("--verify"),
+                os("--hash"),
+                os(&format!("refs/heads/{branch}")),
+            ],
+        )
+        .map_err(io::Error::other)?,
+        None => "HEAD".to_owned(),
+    };
     let name = fibo_core::new_worktree::name(name);
     let Some((path, branch)) = (0..TRIES)
         .map(|n| candidate(&home, &name, n))
@@ -134,7 +169,7 @@ fn make_checked(
             os("-b"),
             os(&branch),
             path.as_os_str(),
-            os("HEAD"),
+            os(&start),
         ],
     );
     match added {
@@ -206,13 +241,62 @@ mod tests {
     #[test]
     fn makes_a_branch_from_head_beside_the_repository() {
         let (base, repo) = repo("make");
-        let made = PathBuf::from(make(repo.to_str().unwrap(), "Fix login").unwrap());
-        assert_eq!(made, base.join("app-worktrees/fix-login"));
+        let made = PathBuf::from(make(repo.to_str().unwrap(), "Fix login", None).unwrap());
+        assert_eq!(made, base.join("app.worktrees/fix-login"));
         assert_eq!(std::fs::read_to_string(made.join("a.txt")).unwrap(), "one");
         assert!(branch_exists(&repo, "fibo/fix-login"));
         // A second with the same name gets the next one; nothing is reused.
-        let again = PathBuf::from(make(made.to_str().unwrap(), "Fix login").unwrap());
-        assert_eq!(again, base.join("app-worktrees/fix-login-2"));
+        let again = PathBuf::from(make(made.to_str().unwrap(), "Fix login", None).unwrap());
+        assert_eq!(again, base.join("app.worktrees/fix-login-2"));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn selected_branch_starts_at_its_own_commit() {
+        let (base, repo) = repo("branch");
+        run(&repo, &["branch", "release/one"]);
+        std::fs::write(repo.join("a.txt"), "two").unwrap();
+        run(&repo, &["commit", "-am", "two"]);
+        let Reply::WorktreeOptions { folder, branches } = options(&repo).unwrap() else {
+            panic!()
+        };
+        assert_eq!(Path::new(&folder), base.join("app.worktrees"));
+        assert_eq!(branches, ["main", "release/one"]);
+        let from = repo.to_str().unwrap();
+        let made = make(from, "Fix Login", Some("release/one")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(Path::new(&made).join("a.txt")).unwrap(),
+            "one"
+        );
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "two");
+        run(&repo, &["branch", "-d", "release/one"]);
+        assert!(make(from, "gone", Some("release/one")).is_err());
+        assert!(!branch_exists(&repo, "fibo/gone"));
+        assert!(!base.join("app.worktrees/gone").exists());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn opening_from_an_older_checkout_keeps_it_in_place() {
+        let (base, repo) = repo("sibling");
+        let existing = base.join("app-worktrees/old");
+        run(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "fibo/old",
+                existing.to_str().unwrap(),
+            ],
+        );
+        std::fs::write(existing.join("a.txt"), "pending").unwrap();
+        let made = make(existing.to_str().unwrap(), "old", None).unwrap();
+        assert_eq!(Path::new(&made), base.join("app.worktrees/old-2"));
+        assert_eq!(
+            std::fs::read_to_string(existing.join("a.txt")).unwrap(),
+            "pending"
+        );
         let _ = std::fs::remove_dir_all(base);
     }
 
@@ -220,11 +304,11 @@ mod tests {
     fn a_taken_branch_or_folder_is_skipped_not_overwritten() {
         let (base, repo) = repo("taken");
         run(&repo, &["branch", "fibo/x"]);
-        std::fs::create_dir_all(base.join("app-worktrees/x-2")).unwrap();
-        std::fs::write(base.join("app-worktrees/x-2/keep"), "mine").unwrap();
-        let made = make(repo.to_str().unwrap(), "x").unwrap();
-        assert!(made.ends_with("app-worktrees/x-3"));
-        let kept = std::fs::read_to_string(base.join("app-worktrees/x-2/keep")).unwrap();
+        std::fs::create_dir_all(base.join("app.worktrees/x-2")).unwrap();
+        std::fs::write(base.join("app.worktrees/x-2/keep"), "mine").unwrap();
+        let made = make(repo.to_str().unwrap(), "x", None).unwrap();
+        assert!(made.ends_with("app.worktrees/x-3"));
+        let kept = std::fs::read_to_string(base.join("app.worktrees/x-2/keep")).unwrap();
         assert_eq!(kept, "mine");
         let _ = std::fs::remove_dir_all(base);
     }
@@ -237,8 +321,8 @@ mod tests {
         std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(make(repo.to_str().unwrap(), "broken").is_err());
-        assert!(!base.join("app-worktrees").exists());
+        assert!(make(repo.to_str().unwrap(), "broken", None).is_err());
+        assert!(!base.join("app.worktrees").exists());
         assert!(!branch_exists(&repo, "fibo/broken"));
         let _ = std::fs::remove_dir_all(base);
     }
@@ -247,7 +331,9 @@ mod tests {
     fn outside_a_repository_it_says_so() {
         let dir = std::env::temp_dir().join(format!("fibo-new-wt-none-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let error = make(dir.to_str().unwrap(), "x").unwrap_err().to_string();
+        let error = make(dir.to_str().unwrap(), "x", None)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("git"), "{error}");
         let _ = std::fs::remove_dir_all(dir);
     }

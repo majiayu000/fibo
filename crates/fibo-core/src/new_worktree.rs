@@ -1,5 +1,5 @@
 //! Where a session's own git worktree goes and what its branch is called (#600,
-//! docs/worktree-sessions/spec.md): beside the repository in `<repo>-worktrees/<name>`, on a
+//! docs/worktree-sessions/spec.md): beside the repository in `<repo>.worktrees/<name>`, on a
 //! new `fibo/<name>` branch. The host makes it; every entry (window, `fibo run`, phone)
 //! names it here.
 use std::path::{Path, PathBuf};
@@ -36,11 +36,11 @@ pub fn name(title: &str) -> String {
     }
 }
 
-/// The folder holding a repository's session worktrees: `<parent>/<repo>-worktrees`, outside
+/// The folder holding a repository's session worktrees: `<parent>/<repo>.worktrees`, outside
 /// the repository so nothing has to be ignored. `main_root` is the main worktree's folder.
 pub fn folder(main_root: &Path) -> Option<PathBuf> {
     let repo = main_root.file_name()?.to_string_lossy();
-    Some(main_root.parent()?.join(format!("{repo}-worktrees")))
+    Some(main_root.parent()?.join(format!("{repo}.worktrees")))
 }
 
 /// The `n`-th place to try (0 first): `name`, then `name-2`, `name-3`… A taken folder or
@@ -71,7 +71,7 @@ mod tests {
     #[test]
     fn places_sit_beside_the_repository_and_count_up() {
         let folder = folder(Path::new("/code/fibo")).unwrap();
-        assert_eq!(folder, Path::new("/code/fibo-worktrees"));
+        assert_eq!(folder, Path::new("/code/fibo.worktrees"));
         assert_eq!(
             candidate(&folder, "fix", 0),
             (folder.join("fix"), "fibo/fix".to_owned())

@@ -120,7 +120,7 @@ impl Workbench {
             let title = self.tab_name(tab, cx);
             // Carried, the tab keeps its place as the gap and its contents step aside.
             let carried = self.tab_carried(&id, cx);
-            let tip = self.tab_tip(&title, &ids);
+            let tip = self.tab_tip(&title, &ids, cx);
             let dragged = self.dragged_tab(&id, &title, agent, terminal_style);
             let group_name = gpui::SharedString::from(format!("tab-group-{id}"));
             // Shown on the current tab, and on the others while hovered, like a browser.
@@ -202,6 +202,16 @@ impl Workbench {
                     })
                     .text_size(px(T::MONO_SIZE))
                     .text_color(T::color(if active { T::primary() } else { T::secondary() }))
+                    .when(tip.worktree, |d| {
+                        d.child(crate::workbench::layout::veil(
+                            carried,
+                            gpui::svg()
+                                .path("icons/worktree.svg")
+                                .size(px(T::ICON_GLYPH))
+                                .flex_shrink_0()
+                                .text_color(T::color(T::link())),
+                        ))
+                    })
                     .when_some(agent.filter(|_| !terminal_style && marks), |d, a| {
                         d.child(crate::workbench::layout::veil(
                             carried,

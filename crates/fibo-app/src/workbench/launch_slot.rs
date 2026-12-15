@@ -284,14 +284,19 @@ impl Workbench {
                     .unwrap_or_else(|| space_dir.clone())
             });
         // Its own worktree only for new work, named after the to-do or the Agent and time.
-        let worktree = (worktree && new_work && pending_cwd.is_none()).then(|| match task {
-            Some(t) => t.title.clone(),
-            None => format!(
-                "{} {}",
-                agent.map_or("shell", |a| a.executable()),
-                fibo_core::time::clock(now())
-            ),
-        });
+        let mut worktree = worktree.filter(|_| new_work && pending_cwd.is_none());
+        if let Some(start) = &mut worktree
+            && start.name.is_empty()
+        {
+            start.name = match task {
+                Some(t) => t.title.clone(),
+                None => format!(
+                    "{} {}",
+                    agent.map_or("shell", |a| a.executable()),
+                    fibo_core::time::clock(now())
+                ),
+            };
+        }
         // The worktree action is offered for this space's repository. A shell in
         // another checkout (or one which has since run cd) must not redirect the
         // Git write. A vanished repository should fail, not fall back to home.

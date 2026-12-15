@@ -235,7 +235,7 @@ impl Workbench {
                 split,
                 task: Some(task),
                 another,
-                worktree,
+                worktree: worktree.then(Default::default),
                 ..Launch::default()
             },
             cx,

@@ -192,10 +192,10 @@ fn phone_worktree_open_replays_once_and_stays_in_the_selected_space() {
     }
     let siblings = fs::canonicalize(&h.root)
         .unwrap()
-        .join("repository-worktrees");
+        .join("repository.worktrees");
     assert!(!siblings.exists());
     assert!(!repo.join(".git/refs/heads/fibo").exists());
-    assert!(!h.root.join("separate-checkout-worktrees").exists());
+    assert!(!h.root.join("separate-checkout.worktrees").exists());
     assert!(!separate_metadata.join("worktrees").exists());
     assert!(!separate_metadata.join("refs/heads/fibo").exists());
     assert!(h.workspace().terminals.is_empty());
@@ -265,6 +265,7 @@ fn phone_worktree_open_replays_once_and_stays_in_the_selected_space() {
     assert_eq!(fs::read_dir(&siblings).unwrap().count(), 1);
     let local = h
         .call(Request::NewWorktree {
+            base: None,
             from: linked_checkout.to_string_lossy().into_owned(),
             name: "local continuation".into(),
         })
@@ -393,7 +394,7 @@ fn a_slow_worktree_checkout_does_not_block_ordinary_launch_or_cleanup() {
         interrupted
     });
     assert!(!disposable.exists());
-    let retained = repo.with_file_name("slow-worktrees").join("slow-checkout");
+    let retained = repo.with_file_name("slow.worktrees").join("slow-checkout");
     assert!(retained.is_dir());
     let error = interrupted["reason"].as_str().unwrap();
     assert!(

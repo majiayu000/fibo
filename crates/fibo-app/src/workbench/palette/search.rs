@@ -428,7 +428,7 @@ impl Workbench {
         }
         match hit {
             Hit::NewSession => self.launch(false, None, cx),
-            Hit::NewWorktree => self.open_worktree_tab(cx),
+            Hit::NewWorktree => self.show_worktree_form(window, cx),
             Hit::NextWaiting => self.next_waiting(window, cx),
             Hit::View(id) => self.choose_sidebar_preset(&id, cx),
             Hit::Machine(index) => self.switch_machine_quiet(index, cx),

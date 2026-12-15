@@ -37,6 +37,10 @@ pub(super) fn start(
     std::fs::write(repo.join("README"), "app\n").unwrap();
     git(&["add", "."]);
     git(&["commit", "-q", "-m", "first"]);
+    git(&["branch", "release/one"]);
+    std::fs::write(repo.join("main-only"), "main").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "second"]);
     git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     git(&[
         "symbolic-ref",
@@ -115,6 +119,37 @@ pub(super) fn start(
                     .unwrap();
                 }
             }
+            if n > 0 {
+                for _ in 0..60 {
+                    wait(100).await;
+                    if handle
+                        .update(cx, |v, _, a| v.visual_worktree_ready(n == 1, a))
+                        .unwrap()
+                    {
+                        break;
+                    }
+                }
+                let click = |cx: &mut gpui::AsyncApp| {
+                    cx.update_window(handle.into(), |_, w, a| {
+                        let at = workbench::Workbench::visual_base_button().expect("branch choice");
+                        native_click(w, a, at, gpui::MouseButton::Left);
+                    })
+                    .unwrap();
+                };
+                if n == 1 {
+                    shot("worktree-name", cx);
+                    click(cx);
+                    wait(250).await;
+                    shot("worktree-bases", cx);
+                    click(cx);
+                    wait(250).await;
+                }
+                shot(&format!("worktree-ready-{n}"), cx);
+                cx.update_window(handle.into(), |_, w, a| {
+                    w.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), a);
+                })
+                .unwrap();
+            }
             let mut cwd = String::new();
             for _ in 0..60 {
                 wait(250).await;
@@ -128,9 +163,14 @@ pub(super) fn start(
                 }
             }
             shot(&format!("{}-terminal-{n}", n + 2), cx);
+            assert!(!cwd.is_empty(), "worktree {n} did not launch");
             let name = Path::new(&cwd).file_name().unwrap().to_str().unwrap();
-            let checkout = repo.with_file_name("app-worktrees").join(name);
+            let checkout = repo.with_file_name("app.worktrees").join(name);
             assert_eq!(Path::new(&cwd), checkout);
+            if n == 1 {
+                assert_eq!(name, "fix-login");
+            }
+            assert_eq!(checkout.join("main-only").exists(), n != 1);
             let branch = std::process::Command::new("git")
                 .args(["-C", &cwd, "branch", "--show-current"])
                 .output()
@@ -149,6 +189,33 @@ pub(super) fn start(
                 made
             );
         }
+        // Cancelling a freshly opened picker must not create a checkout.
+        cx.update_window(handle.into(), |_, w, a| {
+            native_click(
+                w,
+                a,
+                workbench::Workbench::visual_take_worktree_button().unwrap(),
+                gpui::MouseButton::Left,
+            );
+        })
+        .unwrap();
+        wait(250).await;
+        cx.update_window(handle.into(), |_, w, a| {
+            w.dispatch_keystroke(gpui::Keystroke::parse("escape").unwrap(), a);
+        })
+        .unwrap();
+        wait(250).await;
+        assert!(
+            !handle
+                .update(cx, |v, _, a| v.visual_worktree_ready(false, a))
+                .unwrap()
+        );
+        assert_eq!(
+            std::fs::read_dir(repo.with_file_name("app.worktrees"))
+                .unwrap()
+                .count(),
+            3
+        );
         for (n, (_, cwd)) in made.iter().enumerate() {
             let body = std::fs::read_to_string(Path::new(cwd).join("README")).unwrap();
             assert_eq!(body, format!("session {n}\n"));
