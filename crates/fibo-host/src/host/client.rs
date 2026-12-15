@@ -364,22 +364,29 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         Request::ClaimNotification {
             session,
             key,
+            desktop,
             approval,
         } => {
-            {
+            let action = {
                 let host = lock(shared)?;
-                if !host.workspace.settings.notifications
+                let settings = &host.workspace.settings;
+                let receipt = match desktop {
+                    Some(id) => serde_json::to_string(&(id, &session)).map_err(io::Error::other)?,
+                    None => session.clone(),
+                };
+                if !(settings.notifications || settings.sound)
                     || !host
                         .workspace
                         .agent_sessions
                         .iter()
                         .any(|s| s.id == session)
-                    || !host.store.claim_notification(&session, &key)?
+                    || !host.store.claim_notification(&receipt, &key)?
                 {
                     return Ok(Reply::NotificationClaimed(false));
                 }
-            }
-            let action = approval
+                settings.notifications && approval
+            };
+            let action = action
                 .then(|| super::http_ask::notification(shared, &session))
                 .flatten();
             Ok(action.unwrap_or(Reply::NotificationClaimed(true)))

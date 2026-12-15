@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-15
-decision-makers: majiayu000
+decision-makers: Codex
 ---
 
 # 「已安装」和插件操作跟随设置窗口里的电脑

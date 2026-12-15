@@ -446,13 +446,17 @@ impl Pane {
         self.last_focus = focused;
         self.restart_blink(cx);
         // Notifications skip the terminal the user is already looking at.
-        let watching = cx
-            .try_global::<crate::desktop::Watching>()
-            .and_then(|w| w.0.clone());
         if focused {
             self.bell = false;
-            cx.set_global(crate::desktop::Watching(Some(self.terminal.clone())));
-        } else if watching.as_deref() == Some(self.terminal.as_str()) {
+            cx.set_global(crate::desktop::Watching(Some((
+                self.socket.clone(),
+                self.terminal.clone(),
+            ))));
+        } else if cx
+            .try_global::<crate::desktop::Watching>()
+            .and_then(|w| w.0.as_ref())
+            .is_some_and(|(path, id)| *path == self.socket && *id == self.terminal)
+        {
             cx.set_global(crate::desktop::Watching(None));
         }
         let bytes = {

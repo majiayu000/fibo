@@ -11,6 +11,7 @@ pub(super) fn start(
     directory: PathBuf,
     cx: &mut App,
 ) -> bool {
+    cx.set_global(crate::desktop::NoticeProbe::default());
     cx.spawn(async move |cx| {
         let executor = cx.background_executor().clone();
         let wait = move |ms| executor.timer(Duration::from_millis(ms));
@@ -170,6 +171,50 @@ pub(super) fn start(
         }
         assert!(done, "dropped on 做完了 but the other machine put it back");
         shoot("remote-board-done.png", cx);
+
+        // Bring a review back on the remote host. Two routes there must yield one
+        // scoped notification. The OS boundary is replaced by NoticeProbe.
+        assert!(cx.update(|a| a.global::<crate::desktop::NoticeProbe>().0.is_empty()), "startup sent old alerts");
+        handle.update(cx, |v, _, cx| v.visual_settle_remote(0, "far", false, cx)).unwrap();
+        for _ in 0..80 {
+            wait(100).await;
+            if cx.update(|a| !a.global::<crate::desktop::NoticeProbe>().0.is_empty()) { break; }
+        }
+        wait(250).await;
+        let alerts = cx.update(|a| a.global::<crate::desktop::NoticeProbe>().0.clone());
+        assert_eq!(alerts.len(), 1, "a remote turn should alert once");
+        let (route, title) = &alerts[0];
+        let (instance, _) = crate::desktop::routed(route).expect("unscoped remote click");
+        assert!(title.starts_with("far"));
+        handle.update(cx, |v, window, cx| {
+            assert!(v.notice_socket(instance, cx).is_some());
+            assert!(v.notice_socket("retired", cx).is_none());
+            v.visual_set_machine_quiet(0, true, cx);
+            if alias {
+                assert!(v.notice_socket(instance, cx).is_some(), "the other alias is still online");
+                v.visual_set_machine_quiet(1, true, cx);
+            }
+            assert!(v.notice_socket(instance, cx).is_none(), "a quiet host accepted an action");
+            v.visual_set_machine_quiet(0, false, cx);
+            if alias {
+                v.visual_set_machine_quiet(1, false, cx);
+            }
+            v.open_notice(route, window, cx);
+            assert!(v.visual_hosted().is_some());
+        }).unwrap();
+        wait(400).await;
+        assert_eq!(cx.update(|a| a.global::<crate::desktop::NoticeProbe>().0.len()), 1);
+        shoot("remote-notice.png", cx);
+        handle.update(cx, |v, _, cx| {
+            assert_eq!(v.visual_hosted().unwrap().read(cx).visual_focused().as_deref(), Some("far"));
+            v.visual_show_board(cx);
+            v.visual_settle_remote(0, "far", true, cx);
+        }).unwrap();
+        for _ in 0..80 {
+            wait(100).await;
+            if columns(cx).iter().any(|(t,c)| t == "far" && *c == "done") {break;}
+        }
+        eprintln!("remote notification PASS: one alert, routed to its own terminal");
 
         // 「＋」: a shell in a new tab there, that machine drawn here.
         let before = far.read_with(cx, |w, _| w.visual_tab_ids());

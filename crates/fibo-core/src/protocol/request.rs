@@ -49,6 +49,9 @@ pub enum Request {
     ClaimNotification {
         session: String,
         key: String,
+        /// When another computer is displaying this workspace, its own receipt.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        desktop: Option<String>,
         /// The bundled desktop can display a scoped approval action if the host can issue one.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         approval: bool,

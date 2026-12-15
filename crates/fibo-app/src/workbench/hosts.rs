@@ -37,6 +37,8 @@ pub(super) struct Hosts {
     /// The machines list changed: reach those new to it on the next frame.
     pub(super) reach_again: bool,
     pub(super) remote_waiting: super::sidebar_machines::attention::RemoteWaiting,
+    /// One baseline per online, opted-in host, shared across its aliases.
+    pub(super) notices: HashMap<String, Arc<Workspace>>,
 }
 
 /// How long a machine that could not be reached waits before it is tried again.
@@ -436,6 +438,7 @@ impl Workbench {
         }
         if waiting_changed {
             self.refresh_remote_waiting();
+            self.notify_machine(host, view, cx);
         }
         if changed {
             cx.notify();
