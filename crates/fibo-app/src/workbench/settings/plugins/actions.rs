@@ -1,6 +1,7 @@
 //! What the plugin page's buttons do: installing after asking, removing, switching. Each runs
 //! off the UI thread, since a plugin's setup or teardown may take seconds.
 use super::*;
+use fibo_core::protocol::{PluginChange, Reply, Request};
 
 impl SettingsView {
     /// Every way to install or update starts here: fetch it, read what it does, and ask
@@ -161,31 +162,9 @@ impl SettingsView {
         force: bool,
         cx: &mut Context<Self>,
     ) {
-        self.market.working = Some(id.clone());
-        self.market.done = None;
-        self.market.stuck = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let which = id.clone();
-            let result = cx
-                .background_spawn(async move { plugin::uninstall(&which, force) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.market.working = None;
-                if result.is_err() {
-                    this.market.stuck = Some((id, name.clone(), true));
-                }
-                this.market.done = Some(match result {
-                    Ok(None) => Ok(t!("卸载了「{name}」", name)),
-                    Ok(Some(w)) => Ok(t!("卸载了「{name}」。注意：{w}", name, w)),
-                    Err(e) => Err(t!("没卸掉「{name}」：{e}", name, e)),
-                });
-                this.plugins_changed(cx);
-            });
-        })
-        .detach();
+        self.change_plugin(id, name, PluginChange::Uninstall, force, cx);
     }
-    /// Off the UI thread, like `uninstall`: turning one on or off runs its setup or teardown.
+
     pub(super) fn switch_plugin(
         &mut self,
         id: String,
@@ -193,25 +172,84 @@ impl SettingsView {
         force: bool,
         cx: &mut Context<Self>,
     ) {
+        let name = match &self.plugin_owner {
+            Some(_) => self
+                .market
+                .there
+                .as_ref()
+                .and_then(|r| r.as_ref().ok())
+                .and_then(|list| list.iter().find(|p| p.id == id))
+                .map(|p| &p.name),
+            None => plugin::installed(&id).map(|p| &p.name),
+        }
+        .unwrap_or(&id)
+        .clone();
+        self.change_plugin(id, name, PluginChange::SetEnabled(on), force, cx);
+    }
+
+    /// Setup and teardown run off the UI thread, on the machine that supplied this row.
+    fn change_plugin(
+        &mut self,
+        id: String,
+        name: String,
+        change: PluginChange,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let owner = self.plugin_owner.clone();
         self.market.working = Some(id.clone());
         self.market.stuck = None;
+        self.market.done = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let which = id.clone();
-            let result = cx
-                .background_spawn(async move { plugin::set_enabled(&which, on, force) })
+            let reply = cx
+                .background_spawn(async move {
+                    match owner {
+                        Some(owner) => owner.call(&Request::ChangePlugin {
+                            id: which,
+                            change,
+                            force,
+                        }),
+                        None => Ok(Reply::PluginChanged(change.apply(&which, force))),
+                    }
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.market.working = None;
-                match result {
-                    Ok(None) => {}
-                    Ok(Some(w)) => this.market.done = Some(Ok(t!("停用了。注意：{w}", w))),
-                    Err(e) if on => this.text_error = Some(t!("没能打开插件：{e}", e)),
-                    Err(e) => {
-                        let name = plugin::installed(&id).map_or(id.clone(), |p| p.name.clone());
-                        this.market.done = Some(Err(t!("没能停用「{name}」：{e}", name, e)));
-                        this.market.stuck = Some((id, name, false));
+                if this.plugin_owner.is_none() {
+                    this.market.working = None;
+                }
+                let result = match reply {
+                    Ok(Reply::PluginChanged(result)) => result,
+                    failure => {
+                        this.market.working = None;
+                        this.market.done = Some(Err(match failure {
+                            Err(e) => e,
+                            Ok(other) => format!("{other:?}"),
+                        }));
+                        cx.notify();
+                        return;
                     }
+                };
+                if result.is_err() && change != PluginChange::SetEnabled(true) {
+                    this.market.stuck = Some((id, name.clone(), change == PluginChange::Uninstall));
+                }
+                match change {
+                    PluginChange::Uninstall => {
+                        this.market.done = Some(match result {
+                            Ok(None) => Ok(t!("卸载了「{name}」", name)),
+                            Ok(Some(w)) => Ok(t!("卸载了「{name}」。注意：{w}", name, w)),
+                            Err(e) => Err(t!("没卸掉「{name}」：{e}", name, e)),
+                        });
+                    }
+                    PluginChange::SetEnabled(on) => match result {
+                        Ok(None) => {}
+                        Ok(Some(w)) => this.market.done = Some(Ok(t!("停用了。注意：{w}", w))),
+                        Err(e) if on => this.text_error = Some(t!("没能打开插件：{e}", e)),
+                        Err(e) => {
+                            this.market.done = Some(Err(t!("没能停用「{name}」：{e}", name, e)))
+                        }
+                    },
                 }
                 this.plugins_changed(cx);
             });

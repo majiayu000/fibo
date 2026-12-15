@@ -512,7 +512,8 @@ impl SettingsView {
                             columns,
                         ))
                         .when(
-                            c == Category::Effects
+                            self.plugin_owner.is_none()
+                                && c == Category::Effects
                                 && self.market.category == Some(c)
                                 && query.is_empty(),
                             |d| d.child(self.face_tile(cx)),

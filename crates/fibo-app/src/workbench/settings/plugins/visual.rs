@@ -10,14 +10,19 @@ impl Workbench {
             v.plugin_owner = Some(Owner {
                 name: "studio".into(),
                 socket: "/unused/workbench.sock".into(),
+                instance: "studio".into(),
             });
-            v.market = Market::read(cx);
+            v.market = Market::read(false, cx);
             v.market.tab = Tab::Installed;
             v.market.there = Some(Ok(vec![fibo_core::protocol::InstalledPlugin {
                 id: "studio-build".into(),
                 name: "Studio Build".into(),
                 version: "2.1.0".into(),
                 enabled: false,
+                provides: vec![Kind::Actions],
+                description: None,
+                touches: vec![],
+                network: None,
             }]));
             cx.notify();
         });

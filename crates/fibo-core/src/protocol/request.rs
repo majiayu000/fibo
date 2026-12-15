@@ -89,6 +89,11 @@ pub enum Request {
     },
     /// The plugins installed on this host's machine. Hosts before it answer with an error.
     Plugins,
+    ChangePlugin {
+        id: String,
+        change: PluginChange,
+        force: bool,
+    },
     WatchRecognition,
     /// A fifteen-second measurement stream, cancelled by disconnecting this socket.
     Diagnose,

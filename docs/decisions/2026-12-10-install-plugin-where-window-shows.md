@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by 2026-12-15-plugin-owner.md
 date: 2026-12-10
 decision-makers: majiayu000
 ---
@@ -47,3 +47,5 @@ todo `5aebd283`：在 apple 的窗口挂接 agentos，右下角说「没有装 c
 ## More Information
 
 推翻 #785 `Rejected:` 的一半（安装那部分）；来源会话见提交的 `Agent-Session`。
+
+2026-12-15 用户要求把开关和卸载也交给插件所在的电脑。[新决定](2026-12-15-plugin-owner.md)保留安装和确认规则，替换「不做」里的管理范围。

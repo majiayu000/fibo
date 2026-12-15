@@ -396,6 +396,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Ok)
         }
         Request::Plugins => plugins::installed(),
+        Request::ChangePlugin { id, change, force } => plugins::change(shared, &id, change, force),
         Request::InstallPlugin {
             id,
             version,

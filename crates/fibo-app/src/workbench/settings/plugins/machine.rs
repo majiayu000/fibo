@@ -1,10 +1,7 @@
-//! Which computer this page's plugins are on. In a window attached to another machine,
-//! 安装 installs on that machine: its host fetches and sets it up there, as
-//! `fibo plugins install <id>@<version>` in one of its terminals would, and what the window
-//! shows from plugins (the status bar's quota, the context ring) is read there. 已安装,
-//! uninstalling and switching still act on this computer's own plugins, and the page says so.
+//! Installed, Discover and details share one owner for this settings panel.
+//! A missing host cannot turn an attached action into a local one.
 use super::*;
-use fibo_core::protocol::{InstalledPlugin, PluginInstall, Reply, Request, rpc};
+use fibo_core::protocol::{InstalledPlugin, PluginInstall, Reply, Request};
 
 /// An install waiting for 确认安装: checked here, or by the attached machine's host, which
 /// said what it will do there.
@@ -50,39 +47,34 @@ pub(super) fn scope_note(
     there: Option<&Result<Vec<InstalledPlugin>, String>>,
 ) -> Option<String> {
     let host = attached?;
-    let installed = match there {
-        None => String::new(),
+    Some(match there {
+        None => t!("正在读取 {host} 上的插件…", host),
         Some(Ok(list)) if list.is_empty() => t!("{host} 上还没有装插件。", host),
-        Some(Ok(list)) => {
-            let names: Vec<String> = list
-                .iter()
-                .map(|p| match p.enabled {
-                    true => format!("{} v{}", p.name, p.version),
-                    false => t!(
-                        "{name} v{version}（关着）",
-                        name = p.name,
-                        version = p.version
-                    ),
-                })
-                .collect();
-            let list = names.join(t!("、"));
-            t!("{host} 上装了：{list}。", host, list)
-        }
-        Some(Err(e)) if too_old(e) => return Some(old_host(host)),
+        Some(Ok(_)) => t!(
+            "正在管理 {host} 上的插件。安装、开关和卸载都在这台电脑上生效。",
+            host
+        ),
+        Some(Err(e)) if too_old(e) => old_host(host),
         Some(Err(e)) => t!("读不到 {host} 上装了哪些插件：{e}。", host, e),
-    };
-    Some(t!(
-        "这个窗口连着 {host}：在这里安装的插件装到 {host} 上。{installed}「已安装」里列的、卸载和开关的仍是这台电脑的插件",
-        host,
-        installed
-    ))
+    })
 }
 
 fn old_host(host: &str) -> String {
     t!(
-        "{host} 上的 Fibo 太旧，不能从这里给它装插件：先更新 {host} 上的 Fibo，或在它的终端里运行 fibo plugins install <id>",
+        "{host} 上的 Fibo 不支持这项插件操作，请先更新 {host} 上的 Fibo",
         host
     )
+}
+
+impl Owner {
+    pub(super) fn call(&self, request: &Request) -> Result<Reply, String> {
+        use fibo_core::delivery::{self, Settled};
+        match delivery::attempt_on(&self.socket, &self.instance, request) {
+            Settled::Confirmed(reply) => Ok(reply),
+            Settled::Refused(e) if too_old(&e) => Err(old_host(&self.name)),
+            failure => Err(failure.words().unwrap_or_default()),
+        }
+    }
 }
 
 /// What a finished install on `host` says, or why it did not go.
@@ -99,7 +91,6 @@ pub(super) fn installed_there(
             version,
             host
         )),
-        Err(e) if too_old(&e) => Err(old_host(host)),
         Err(e) => Err(t!("没在 {host} 上装上「{name}」：{e}", host, name, e)),
     }
 }
@@ -115,25 +106,37 @@ impl SettingsView {
                 .px(px(T::S16))
                 .py(px(T::S10))
                 .text_size(px(T::SMALL))
-                .text_color(Tone::Warn.ink())
+                .text_color(if matches!(self.market.there, Some(Err(_))) {
+                    Tone::Warn.ink()
+                } else {
+                    T::color(T::secondary())
+                })
                 .child(note)
         })
     }
     /// What the attached machine has installed, asked of its host in the background.
-    pub(in crate::workbench) fn read_there(&mut self, cx: &mut Context<Self>) {
-        let Some(Owner { socket, .. }) = self.plugin_owner.clone() else {
+    pub(in crate::workbench) fn read_there(&mut self, reload: bool, cx: &mut Context<Self>) {
+        let Some(owner) = self.plugin_owner.clone() else {
             return;
         };
+        cx.notify();
         cx.spawn(async move |this, cx| {
-            let reply = cx
-                .background_spawn(async move { rpc(&socket, &Request::Plugins) })
+            let result = cx
+                .background_spawn(async move {
+                    if reload {
+                        match owner.call(&Request::ReloadPlugins)? {
+                            Reply::Ok => crate::attach::Host::of(&owner.socket).ask_quotas_again(),
+                            other => return Err(format!("{other:?}")),
+                        }
+                    }
+                    match owner.call(&Request::Plugins)? {
+                        Reply::Plugins(list) => Ok(list),
+                        other => Err(format!("{other:?}")),
+                    }
+                })
                 .await;
-            let result = match reply {
-                Ok(Reply::Plugins(list)) => Ok(list),
-                Ok(other) => Err(format!("{other:?}")),
-                Err(e) => Err(e.to_string()),
-            };
             let _ = this.update(cx, |this, cx| {
+                this.market.working = None;
                 this.market.there = Some(result);
                 cx.notify();
             });
@@ -149,7 +152,7 @@ impl SettingsView {
         confirmed: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(Owner { socket, name: host }) = self.plugin_owner.clone() else {
+        let Some(owner) = self.plugin_owner.clone() else {
             return false;
         };
         let (id, name, version) = (
@@ -167,27 +170,24 @@ impl SettingsView {
             confirmed,
         };
         cx.spawn(async move |this, cx| {
-            let asked = socket.clone();
+            let host = owner.name.clone();
             let reply = cx
-                .background_spawn(async move { rpc(&asked, &request) })
+                .background_spawn(async move { owner.call(&request) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.market.working = None;
                 let result = match reply {
                     Ok(Reply::PluginInstall(PluginInstall::Ask(lines))) => {
+                        this.market.working = None;
                         this.market.confirm = Some(Confirm::There { offer, lines });
                         this.open_item(id, cx);
                         return;
                     }
                     Ok(Reply::PluginInstall(PluginInstall::Done)) => Ok(()),
                     Ok(other) => Err(format!("{other:?}")),
-                    Err(e) => Err(e.to_string()),
+                    Err(e) => Err(e),
                 };
                 this.market.done = Some(installed_there(&name, &version, &host, result));
-                this.read_there(cx);
-                // Its quota reading shows without waiting for the next periodic ask.
-                crate::attach::Host::of(&socket).ask_quotas_again();
-                cx.notify();
+                this.plugins_changed(cx);
             });
         })
         .detach();
@@ -205,15 +205,34 @@ mod tests {
             name: "Claude 额度".into(),
             version: "0.4.0".into(),
             enabled,
+            provides: vec![Kind::Quota],
+            description: None,
+            touches: vec![],
+            network: None,
         }
+    }
+
+    #[test]
+    fn the_attached_inventory_owns_its_switch_and_cannot_pick_a_local_effect() {
+        let list = [quota(false)];
+        let items = catalog::items(&[], Some(&list));
+        assert_eq!(items.len(), 1);
+        let item = &items[0];
+        assert!(item.installed());
+        assert!(!item.builtin());
+        assert!(!item.enabled());
+        assert!(item.local().is_none());
+        assert_eq!(item.id, list[0].id);
+        assert!(item.pick.is_none());
+        assert!(catalog::items(&[], Some(&[])).is_empty());
     }
 
     #[test]
     fn an_attached_window_says_its_installs_go_to_that_machine() {
         assert_eq!(scope_note(None, None), None);
         let note = scope_note(Some("agentos"), Some(&Ok(vec![quota(true)]))).unwrap();
-        assert!(note.contains("装到 agentos 上"), "{note}");
-        assert!(note.contains("Claude 额度 v0.4.0"), "{note}");
+        assert!(note.contains("管理 agentos 上的插件"), "{note}");
+        assert!(note.contains("安装、开关和卸载"), "{note}");
         let ok = installed_there("Claude 额度", "0.4.0", "agentos", Ok(())).unwrap();
         assert!(ok.contains("装在 agentos 上"), "{ok}");
     }
@@ -223,10 +242,8 @@ mod tests {
     #[test]
     fn an_older_host_is_told_apart_in_words() {
         let refusal = "unsupported or invalid request: unknown variant `Plugins`".to_owned();
-        let note = scope_note(Some("agentos"), Some(&Err(refusal.clone()))).unwrap();
+        let note = scope_note(Some("agentos"), Some(&Err(refusal))).unwrap();
         assert!(note.contains("先更新 agentos 上的 Fibo"), "{note}");
-        let failed = installed_there("Claude 额度", "0.4.0", "agentos", Err(refusal)).unwrap_err();
-        assert!(failed.contains("先更新 agentos 上的 Fibo"), "{failed}");
-        assert!(!failed.contains("unknown variant"), "{failed}");
+        assert!(!note.contains("unknown variant"), "{note}");
     }
 }

@@ -13,7 +13,7 @@ impl SettingsView {
     /// Tells the player what the page now wants played.
     pub(in crate::workbench) fn sync_player(&mut self, cx: &mut Context<Self>) {
         use crate::workbench::complete::Play;
-        let items = catalog::items(&self.market.offers());
+        let items = self.plugin_items();
         let of = |id: &str| items.iter().find(|i| i.id == id).and_then(|i| i.complete);
         let now = match (&self.market.hover, &self.market.open, self.market.opened) {
             (Some((id, from)), ..) => of(id).map(|c| (c, Play::Loop(*from))),

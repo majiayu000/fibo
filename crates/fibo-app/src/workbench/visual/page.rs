@@ -438,6 +438,10 @@ impl Workbench {
                     "About" => Page::About,
                     _ => Page::General,
                 };
+                // A fixture can change which computer owns the panel between captures.
+                if page == Page::Plugins && self.settings.is_some() {
+                    self.close_settings(cx);
+                }
                 self.show_settings_page(page, window, cx);
                 if settings == "Settings-RemotePlugins" {
                     self.visual_remote_plugins(cx);

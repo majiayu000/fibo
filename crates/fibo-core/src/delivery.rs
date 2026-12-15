@@ -105,14 +105,22 @@ pub fn attempt(socket: &Path, request: &Request) -> Settled {
 
 /// A single attempt whose caller manages the wait between named receipt checks.
 pub fn attempt_with_timeout(socket: &Path, request: &Request, timeout: Duration) -> Settled {
-    attempt_with_hello(socket, timeout, None, |_| request)
+    attempt_with_hello(socket, timeout, None, |_| Some(request))
+}
+
+/// A decision based on a particular host's data must not follow a reused socket.
+/// Read Hello on the very connection that will carry the request.
+pub fn attempt_on(socket: &Path, instance: &str, request: &Request) -> Settled {
+    attempt_with_hello(socket, ATTEMPT_TIMEOUT, None, |current| {
+        (!instance.is_empty() && current == instance).then_some(request)
+    })
 }
 
 fn attempt_with_hello<'a>(
     socket: &Path,
     timeout: Duration,
     opening: Option<&Request>,
-    request: impl FnOnce(String) -> &'a Request,
+    request: impl FnOnce(String) -> Option<&'a Request>,
 ) -> Settled {
     let stage = |name, e: io::Error| io::Error::new(e.kind(), format!("RPC {name}: {e}"));
     let unsent = |name, e| Settled::Unknown {
@@ -146,7 +154,10 @@ fn attempt_with_hello<'a>(
             major: MAJOR,
             instance,
             ..
-        }) => request(instance),
+        }) => match request(instance) {
+            Some(request) => request,
+            None => return Settled::Refused(t!("后台连接已更换，请重新打开后再试").into()),
+        },
         Ok(reply) => return Settled::Refused(format!("handshake: {reply:?}")),
         Err(e) => {
             return Settled::Unknown {
@@ -196,7 +207,8 @@ pub fn deliver_with_hello<'a>(
     let mut wait = Duration::from_millis(100);
     let mut ever_sent = false;
     loop {
-        let mut settled = attempt_with_hello(socket, ATTEMPT_TIMEOUT, opening, &mut envelope);
+        let mut settled =
+            attempt_with_hello(socket, ATTEMPT_TIMEOUT, opening, |id| Some(envelope(id)));
         if let Settled::Unknown { sent, .. } = &mut settled {
             ever_sent |= *sent;
             *sent = ever_sent;
@@ -322,6 +334,42 @@ mod tests {
             assert!(matches!(settled, Settled::Unknown { sent: true, .. }));
             assert_eq!(tries.load(Ordering::SeqCst) > 1, retry);
         }
+    }
+
+    #[test]
+    fn a_reused_socket_never_receives_the_old_windows_decision() {
+        let root = std::env::temp_dir().join(format!("fb-pin-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let socket = root.join("s");
+        let listener = local::Listener::bind(&socket).unwrap();
+        let server = std::thread::spawn(move || {
+            for same in [false, true] {
+                let mut stream = listener.accept().unwrap();
+                receive::<Request>(&mut stream).unwrap();
+                send(
+                    &mut stream,
+                    CONTROL,
+                    &Reply::Hello {
+                        major: MAJOR,
+                        instance: "current".into(),
+                        build: Default::default(),
+                    },
+                )
+                .unwrap();
+                let message = receive::<Request>(&mut stream);
+                if same {
+                    assert!(matches!(message.unwrap(), Request::ReloadPlugins));
+                    send(&mut stream, CONTROL, &Reply::Ok).unwrap();
+                } else {
+                    assert!(message.is_err());
+                }
+            }
+        });
+        let call = |id| attempt_on(&socket, id, &Request::ReloadPlugins);
+        assert!(matches!(call("previous"), Settled::Refused(_)));
+        assert!(matches!(call("current"), Settled::Confirmed(Reply::Ok)));
+        server.join().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -25,6 +25,7 @@ use gallery::Tab;
 pub(super) struct Owner {
     pub(super) name: String,
     pub(super) socket: PathBuf,
+    pub(super) instance: String,
 }
 
 /// The catalog as the page last read it.
@@ -84,7 +85,7 @@ impl Market {
     pub(super) fn loaded(&self) -> bool {
         self.player.is_some()
     }
-    pub(in crate::workbench) fn read(cx: &mut Context<SettingsView>) -> Self {
+    pub(in crate::workbench) fn read(local: bool, cx: &mut Context<SettingsView>) -> Self {
         let search = cx.new(|cx| {
             crate::ui::field::Field::new(t!("搜索插件"), "", cx)
                 .compact()
@@ -102,17 +103,19 @@ impl Market {
             spot,
             ..Self::default()
         };
-        market.read_catalog();
+        market.read_catalog(local);
         market
     }
     /// The catalog from disk again; what you were looking at stays.
-    fn read_catalog(&mut self) {
+    fn read_catalog(&mut self, local: bool) {
         (self.bundled, self.bundled_error) = match market::bundled() {
             Ok(b) => (b, None),
             Err(e) => (vec![], Some(e)),
         };
-        self.showcase = showcase::read_all(&self.bundled);
-        self.failing_runs = read_failing_runs();
+        if local {
+            self.showcase = showcase::read_all(&self.bundled);
+            self.failing_runs = read_failing_runs();
+        }
     }
     /// The plugin whose stage plays.
     fn play_id(&self) -> Option<&str> {
@@ -199,8 +202,23 @@ fn read_failing_runs() -> std::collections::HashMap<String, Vec<fibo_core::plugi
 }
 
 impl SettingsView {
+    fn plugin_items(&self) -> Vec<Item> {
+        let there = self.plugin_owner.as_ref().map(|_| {
+            self.market
+                .there
+                .as_ref()
+                .and_then(|list| list.as_deref().ok())
+                .unwrap_or_default()
+        });
+        catalog::items(&self.market.offers(), there)
+    }
     /// Reads the plugins again and tells the workbench and the host.
     pub(super) fn plugins_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(owner) = &self.plugin_owner {
+            crate::attach::Host::of(&owner.socket).ask_quotas_again();
+            self.read_there(false, cx);
+            return;
+        }
         plugin::reload();
         self.market.showcase = showcase::read_all(&self.market.offers());
         self.market.failing_runs = read_failing_runs();
@@ -314,7 +332,7 @@ impl SettingsView {
         if let Some(d) = &item.description {
             note.push(d.clone());
         }
-        if let Some(p) = &item.plugin {
+        if let Some(p) = item.local() {
             note.extend(p.warnings.iter().cloned());
             if let Some(failing) = self.market.failing_runs.get(&p.id) {
                 let now = fibo_core::content::now();
@@ -337,10 +355,10 @@ impl SettingsView {
         if item.complete.is_some() || item.update {
             controls = controls.child(self.item_control(item, false, cx));
         }
-        if let Some(p) = item.plugin.as_ref().filter(|_| item.complete.is_none()) {
-            let on = p.enabled;
+        if item.plugin.is_some() && item.complete.is_none() {
+            let on = item.enabled();
             controls = controls.child(
-                self.switch(format!("plugin-switch-{}", p.id), on, cx)
+                self.switch(format!("plugin-switch-{}", item.id), on, cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         if this.market.working.is_none() {
@@ -422,6 +440,31 @@ impl SettingsView {
             )
             .child(controls)
             .into_any_element()
+    }
+    fn reload_plugins_row(&self, cx: &Context<Self>) -> gpui::Div {
+        div().pt(px(T::S20)).child(card().child(self.row(
+            true,
+            t!("重新读取"),
+            t!("手动改了插件目录，或在终端里用 fibo plugins install 装了插件后，点这里马上生效"),
+            secondary("plugins-reload", t!("重新读取")).on_click(cx.listener(|this, _, _, cx| {
+                if this.market.working.is_some() {
+                    return;
+                }
+                this.market.read_catalog(this.plugin_owner.is_none());
+                this.market.confirm = None;
+                this.market.removing = None;
+                this.market.done = None;
+                this.market.stuck = None;
+                this.market.face = None;
+                this.market.editing = None;
+                if this.plugin_owner.is_some() {
+                    this.market.there = None;
+                    this.read_there(true, cx);
+                } else {
+                    this.plugins_changed(cx);
+                }
+            })),
+        )))
     }
     fn installed_tab(&self, items: &[Item], cx: &Context<Self>) -> gpui::Div {
         use fibo_core::agent;
@@ -513,8 +556,10 @@ impl SettingsView {
                 .iter()
                 .filter(|i| i.category == c && i.installed())
                 .collect();
-            let now = catalog::playing();
-            rows.sort_by_key(|i| i.pick.as_ref() != Some(&now));
+            if self.plugin_owner.is_none() {
+                let now = catalog::playing();
+                rows.sort_by_key(|i| i.pick.as_ref() != Some(&now));
+            }
             if rows.is_empty() {
                 continue;
             }
@@ -523,6 +568,9 @@ impl SettingsView {
                 group = group.child(self.installed_row(n == 0, item, cx));
             }
             page = page.child(heading(c.label())).child(group);
+        }
+        if self.plugin_owner.is_some() {
+            return page.child(self.reload_plugins_row(cx));
         }
         // What did not load cannot be turned off or updated, but can always be taken away.
         let broken: Vec<gpui::AnyElement> = plugin::report()
@@ -561,21 +609,7 @@ impl SettingsView {
                 .child(heading(t!("没有加载")))
                 .child(card().children(broken));
         }
-        page = page.child(div().pt(px(T::S20)).child(card().child(self.row(
-            true,
-            t!("重新读取"),
-            t!("手动改了插件目录，或在终端里用 fibo plugins install 装了插件后，点这里马上生效"),
-            secondary("plugins-reload", t!("重新读取")).on_click(cx.listener(|this, _, _, cx| {
-                this.market.read_catalog();
-                this.market.confirm = None;
-                this.market.working = None;
-                this.market.done = None;
-                this.market.stuck = None;
-                this.market.face = None;
-                this.market.editing = None;
-                this.plugins_changed(cx);
-            })),
-        ))));
+        page = page.child(self.reload_plugins_row(cx));
         // ── 声明文件明细 ──
         let opened = self.market.files_open;
         page = page.child(
@@ -667,8 +701,17 @@ impl SettingsView {
             return div().pt(px(T::S8)).child(card().child(self.face_card(cx)));
         }
         let page = div().flex().flex_col().children(self.machine_notice());
-        let page = page.children(gallery::switch_notice());
-        let items = catalog::items(&self.market.offers());
+        if self.plugin_owner.is_some() {
+            match &self.market.there {
+                None => return page,
+                Some(Err(_)) => return page.child(self.reload_plugins_row(cx)),
+                Some(Ok(_)) => {}
+            }
+        }
+        let page = page.when(self.plugin_owner.is_none(), |p| {
+            p.children(gallery::switch_notice())
+        });
+        let items = self.plugin_items();
         if let Some(item) = self
             .market
             .open

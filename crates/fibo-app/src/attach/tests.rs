@@ -21,8 +21,7 @@ fn a_host_is_one_short_folder_of_its_own() {
         .join("client/client.sock");
     assert!(root.as_os_str().len() < 104, "{}", root.display());
 }
-/// An attached window's settings change this machine's plugins: their reload goes to
-/// this machine's host, not to the forward the window draws.
+/// A local service and a standalone attached window must have different sockets.
 #[test]
 fn this_machines_host_is_not_the_attached_ones() {
     let attached = root("agentos").unwrap().join("workbench.sock");

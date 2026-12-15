@@ -50,6 +50,52 @@ fn installed(h: &Host) -> Vec<(String, String)> {
 }
 
 #[test]
+fn switching_and_removing_the_same_id_affect_only_the_owner() {
+    let here = Host::start_bare();
+    let there = Host::start_bare();
+    for h in [&here, &there] {
+        h.call(Request::InstallPlugin {
+            id: "theme-paper".into(),
+            version: shipped_version("theme-paper"),
+            confirmed: false,
+        })
+        .unwrap();
+    }
+    let change = |change| {
+        there.call(Request::ChangePlugin {
+            id: "theme-paper".into(),
+            change,
+            force: false,
+        })
+    };
+    let enabled = |h: &Host| match h.call(Request::Plugins).unwrap() {
+        Reply::Plugins(list) => {
+            assert_eq!(list.len(), 1);
+            assert!(list[0].provides.contains(&fibo_core::plugin::Kind::Themes));
+            list[0].enabled
+        }
+        x => panic!("{x:?}"),
+    };
+    for on in [false, true] {
+        assert!(matches!(
+            change(PluginChange::SetEnabled(on)).unwrap(),
+            Reply::PluginChanged(Ok(None))
+        ));
+        assert_eq!(enabled(&there), on);
+        assert!(enabled(&here));
+    }
+    assert!(matches!(
+        change(PluginChange::Uninstall).unwrap(),
+        Reply::PluginChanged(Ok(None))
+    ));
+    assert!(installed(&there).is_empty());
+    assert!(!there.root.join("plugins/theme-paper").exists());
+    assert!(change(PluginChange::SetEnabled(false)).is_err());
+    assert!(enabled(&here));
+    assert!(here.root.join("plugins/theme-paper/plugin.json").is_file());
+}
+
+#[test]
 fn an_attached_window_installs_on_the_machine_it_shows() {
     let h = Host::start_bare();
     assert_eq!(installed(&h), vec![]);

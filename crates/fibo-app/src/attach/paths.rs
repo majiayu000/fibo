@@ -55,8 +55,8 @@ pub(super) fn clear_embedded(local: &Path, both: bool) {
     }
 }
 
-/// This machine's own host, which an attached window's settings change too: plugins and
-/// the rest of `~/.config/fibo` are this machine's, whichever host the window shows.
+/// The local service lives outside an attached window's forwarding directory.
+#[cfg(test)]
 pub fn this_machine() -> io::Result<PathBuf> {
     Ok(runtime()?.join("workbench.sock"))
 }
