@@ -13,6 +13,16 @@ test('a reply splits into the blocks it is drawn from', () => {
   expect(find(parseMarkdown(md) as N, 'code')?.lang).toBe('rust');
 });
 
+test('indented code reaches the Markdown parser without punctuation', () => {
+  expect(first('    total = 42')).toMatchObject({ type: 'code', value: 'total = 42' });
+  expect(first('\tresult')).toMatchObject({ type: 'code', value: 'result' });
+  const reply = '示例\r\n\r\n    alpha\r\n      beta';
+  expect(kinds(reply)).toEqual(['paragraph', 'code']);
+  expect(find(parsed(reply) as N, 'code')?.value).toBe('alpha\n  beta');
+  expect(kinds('   not code')).toEqual(['paragraph']);
+  expect(kinds('intro\n    continuation')).toEqual(['paragraph']);
+});
+
 test('an unclosed fence keeps the rest as code', () => {
   expect(kinds('看这个\n\n```\na\nb')).toEqual(['paragraph', 'code']);
 });
