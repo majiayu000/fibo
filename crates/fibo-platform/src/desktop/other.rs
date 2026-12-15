@@ -6,16 +6,13 @@ pub const NOTIFIER: super::Notifier = if cfg!(windows) {
 } else {
     super::Notifier::Tool
 };
-pub const FILE_MANAGER: &str = if cfg!(windows) {
-    "资源管理器"
+const FILE_MANAGER_PAIR: (&str, &str) = if cfg!(windows) {
+    bi_pair!("资源管理器", "File Explorer")
 } else {
-    "文件管理器"
+    bi_pair!("文件管理器", "file manager")
 };
-pub const FILE_MANAGER_EN: &str = if cfg!(windows) {
-    "File Explorer"
-} else {
-    "file manager"
-};
+pub const FILE_MANAGER: &str = FILE_MANAGER_PAIR.0;
+pub const FILE_MANAGER_EN: &str = FILE_MANAGER_PAIR.1;
 
 /// Notepad on Windows, which every install has; elsewhere the desktop's handler for the file.
 pub fn open_as_text(path: &std::path::Path) -> std::io::Result<()> {

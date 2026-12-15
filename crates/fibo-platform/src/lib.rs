@@ -7,6 +7,8 @@
 //!
 //! Above this crate nothing asks which system it is on (`tests/boundary.rs` checks).
 //! See docs/platform/index.html.
+#[macro_use]
+pub mod i18n;
 pub mod app_bundle;
 pub mod clipboard;
 pub mod clock;

@@ -69,9 +69,10 @@ fn through_links(path: &Path) -> io::Result<PathBuf> {
             Err(e) => return Err(e),
         }
     }
-    Err(io::Error::other(format!(
-        "{} 的符号链接层数太多，未改动",
-        path.display()
+    Err(io::Error::other(bi_fmt!(
+        "{path} 的符号链接层数太多，未改动",
+        "Too many levels of symbolic links for {path}; left unchanged",
+        path = path.display()
     )))
 }
 

@@ -255,8 +255,12 @@ impl Adapter for Codex {
                 "agent_message" => {
                     codex_items::item_said(parser, text(&p["message"]), at, source, false)
                 }
-                "approval_request" | "permission_request" | "request_user_input" => {
+                "approval_request"
+                | "permission_request"
+                | "request_user_input"
+                | "request_user_input_async" => {
                     parser.child_wait_from = None;
+                    parser.async_question = p["type"] == "request_user_input_async";
                     parser.card.waiting = question_summary(p);
                     parser.card.choices = question_choices(p);
                     parser.phase(Turn::Waiting, "", at, source);

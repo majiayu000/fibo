@@ -130,6 +130,10 @@ pub enum WaitKind {
     /// Claude's menu to start on a plan: `2` starts and asks before each edit, `1` starts in
     /// auto mode, `3` takes words on what to change. Phones from before it read it as `Menu`.
     Plan,
+    /// Claude's plan menu when option `1` switches to bypass permissions: only `2` (start
+    /// and ask before edits) and `3` (change plan) are offered as buttons; `1` is never shown.
+    /// Older phones (including ones that offer `1` for `Plan`) fall back to ↑ ↓ Enter keys.
+    PlanManual,
 }
 
 /// Capabilities of the actual host adapter; old hosts leave them absent.

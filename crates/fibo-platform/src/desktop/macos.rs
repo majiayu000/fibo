@@ -2,8 +2,9 @@ pub const HAS_COMMAND_KEY: bool = true;
 pub const DRAWS_WINDOW_BUTTONS: bool = false;
 pub const WINDOW_BUTTONS_ARE_DOTS: bool = true;
 pub const NOTIFIER: super::Notifier = super::Notifier::App;
-pub const FILE_MANAGER: &str = "访达";
-pub const FILE_MANAGER_EN: &str = "Finder";
+const FILE_MANAGER_PAIR: (&str, &str) = bi_pair!("访达", "Finder");
+pub const FILE_MANAGER: &str = FILE_MANAGER_PAIR.0;
+pub const FILE_MANAGER_EN: &str = FILE_MANAGER_PAIR.1;
 
 /// TextEdit, or whatever the account set for plain text.
 pub fn open_as_text(path: &std::path::Path) -> std::io::Result<()> {

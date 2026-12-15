@@ -31,7 +31,7 @@ fn wait_unbound(h: &Host, pane: &str) {
 
 #[test]
 fn a_thread_resumed_in_a_new_pane_moves_there_with_its_next_prompt() {
-    let h = Host::start();
+    let h = Host::start_with_submit_window_ms(0);
     h.setup();
     let [thread] = ids();
     let gate = h.root.join("resumed");
@@ -62,7 +62,7 @@ fn a_thread_resumed_in_a_new_pane_moves_there_with_its_next_prompt() {
     // The pane it left says it is unbound, and its exit does not end the moved session;
     // with the prompt scrolled out of reach nothing could bind it back.
     // (Past SUBMIT_WINDOW, or this Enter would count as evidence for the prompt.)
-    std::thread::sleep(Duration::from_secs(5));
+    h.wait_past_submit_window();
     for _ in 0..21 {
         type_in(&h, "new", &"say:……\n".repeat(10));
         std::thread::sleep(Duration::from_millis(50));
@@ -181,41 +181,56 @@ fn associate(h: &Host, pane: &str) -> Option<String> {
 /// A thread's log with a prompt the pane never painted, its comparisons used up by a turn
 /// that kept appending: only a user asking can still tie it to a screen.
 fn exhausted_thread(h: &Host, thread: &str, prompt: &str) -> PathBuf {
+    exhausted_threads(h, &[(thread, prompt)])
+        .into_iter()
+        .next()
+        .unwrap()
+}
+
+fn exhausted_threads(h: &Host, items: &[(&str, &str)]) -> Vec<PathBuf> {
     use std::io::Write;
-    let log = h.root.join(format!("logs/codex/{thread}.jsonl"));
-    fs::create_dir_all(log.parent().unwrap()).unwrap();
-    fs::write(
-        &log,
-        format!(
-            "{}\n{}\n",
-            serde_json::json!({"type":"session_meta","payload":{"id":thread,"cwd":"/tmp"}}),
-            serde_json::json!({"timestamp":fibo_core::content::now(),"type":"event_msg","payload":{"type":"user_message","message":prompt}}),
-        ),
-    )
-    .unwrap();
+    let logs: Vec<PathBuf> = items
+        .iter()
+        .map(|(thread, prompt)| {
+            let log = h.root.join(format!("logs/codex/{thread}.jsonl"));
+            fs::create_dir_all(log.parent().unwrap()).unwrap();
+            fs::write(
+                &log,
+                format!(
+                    "{}\n{}\n",
+                    serde_json::json!({"type":"session_meta","payload":{"id":thread,"cwd":"/tmp"}}),
+                    serde_json::json!({"timestamp":fibo_core::content::now(),"type":"event_msg","payload":{"type":"user_message","message":prompt}}),
+                ),
+            )
+            .unwrap();
+            log
+        })
+        .collect();
     for _ in 0..8 {
-        let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
-        writeln!(
-            file,
-            "{}",
-            serde_json::json!({"type":"event_msg","payload":{"type":"agent_reasoning","text":"…"}})
-        )
-        .unwrap();
+        for log in &logs {
+            let mut file = fs::OpenOptions::new().append(true).open(log).unwrap();
+            writeln!(
+                file,
+                "{}",
+                serde_json::json!({"type":"event_msg","payload":{"type":"agent_reasoning","text":"…"}})
+            )
+            .unwrap();
+        }
         std::thread::sleep(Duration::from_millis(300));
     }
-    log
+    logs
 }
 
 #[test]
 fn asking_ties_an_unbound_pane_to_the_conversation_on_its_screen() {
-    let h = Host::start();
+    let h = Host::start_with_submit_window_ms(0);
     h.setup();
     let [thread] = ids();
     let prompt = "把这个问题提交成 issue 并注明来源";
     daemon_codex(&h, "p", "proj", &[], "");
     wait_unbound(&h, "p");
     // Past SUBMIT_WINDOW, or the Enter above would count as evidence for the prompt.
-    std::thread::sleep(Duration::from_secs(4));
+    h.wait_past_submit_window();
     exhausted_thread(&h, &thread, prompt);
     // Words it has not shown name nothing.
     assert_eq!(associate(&h, "p"), None);
@@ -236,7 +251,7 @@ fn asking_ties_an_unbound_pane_to_the_conversation_on_its_screen() {
 
 #[test]
 fn asking_does_not_guess_between_panes_or_threads() {
-    let h = Host::start();
+    let h = Host::start_with_submit_window_ms(0);
     h.setup();
     let [two_panes, first, second] = ids();
     let shared = "两个窗格都显示这同一句提问内容";
@@ -246,7 +261,7 @@ fn asking_does_not_guess_between_panes_or_threads() {
     for pane in ["a", "b", "c"] {
         wait_unbound(&h, pane);
     }
-    std::thread::sleep(Duration::from_secs(4));
+    h.wait_past_submit_window();
     exhausted_thread(&h, &two_panes, shared);
     type_in(&h, "a", &format!("say:› {shared}\n"));
     type_in(&h, "b", &format!("say:› {shared}\n"));
@@ -255,13 +270,12 @@ fn asking_does_not_guess_between_panes_or_threads() {
     assert_eq!(associate(&h, "b"), None);
     // One screen showing two threads' newest prompts. (Past SUBMIT_WINDOW, or the Enters
     // above would make these threads fit the other panes too, and hide the case.)
-    std::thread::sleep(Duration::from_secs(4));
+    h.wait_past_submit_window();
     let (one, other) = (
         "同一个窗格里第一条对话的提问",
         "同一个窗格里第二条对话的提问",
     );
-    exhausted_thread(&h, &first, one);
-    exhausted_thread(&h, &second, other);
+    exhausted_threads(&h, &[(&first, one), (&second, other)]);
     type_in(&h, "c", &format!("say:› {one}\n"));
     type_in(&h, "c", &format!("say:› {other}\n"));
     std::thread::sleep(Duration::from_millis(300));

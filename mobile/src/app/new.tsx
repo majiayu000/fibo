@@ -19,6 +19,7 @@ import { Icon } from '@/ui/icons';
 import { Label, Nav, Notice, Switch, mono } from '@/ui/kit';
 import type { Picture } from '@/ui/pictures';
 import { KeyboardSafe } from '@/ui/keyboard';
+import { NEW_TASK_LAYOUT } from '@/ui/newTaskLayout';
 import { SpaceField } from '@/ui/spacefield';
 import { addSpaceAsk, ignoredPick, landing, pickSpace, worktreeFolderInSpace } from '@/ui/spaces';
 import { tilde } from '@/ui/status';
@@ -216,7 +217,7 @@ export default function NewTask() {
   return (
     <KeyboardSafe style={{ backgroundColor: t.bg }}>
       <Nav close big title={tr('新会话')} sub={tr('在电脑上开一个新终端，运行 Agent')} />
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 8, gap: 16, paddingBottom: 16 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
+      <ScrollView style={NEW_TASK_LAYOUT.scroll} contentContainerStyle={NEW_TASK_LAYOUT.scrollContent} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
         <View style={s.field}>
           <Label>{tr('电脑')}</Label>
           <Pressable onPress={() => setPicking(!picking)} style={[s.sel, { backgroundColor: t.card, borderColor: t.line }]}>
@@ -261,7 +262,7 @@ export default function NewTask() {
           <Pressable
             disabled={!m}
             onPress={() => m && router.push({ pathname: '/dirs', params: { machine: m.id, ...(cwd && { at: cwd, device: m.link.device }) } })}
-            style={[s.sel, { height: 56, backgroundColor: t.card, borderColor: t.line }]}
+            style={[s.sel, { minHeight: 56, height: undefined, paddingVertical: 8, backgroundColor: t.card, borderColor: t.line }]}
           >
             <Icon name="folder" size={20} color={t.dim} />
             <View style={{ flex: 1, gap: 2 }}>
@@ -307,25 +308,27 @@ export default function NewTask() {
           </Text>
         )}
       </ScrollView>
-      <Composer
-        agent={m?.agentNames?.[draft.agent] || draft.agent}
-        // Two Agents: a tap on the name is the other one.
-        onModel={() => setDraft({ agent: draft.agent === 'claude' ? 'codex' : 'claude' })}
-        running={false}
-        canStop={false}
-        offline={false}
-        onStop={() => undefined}
-        onSend={start}
-        onError={oops}
-        canAttach={canPicture}
-        onResume={canResume && !resume ? findLast : undefined}
-        sendsEmpty={!!resume}
-        placeholder={resume ? tr('接着说什么（可以不写）') : tr('要它做什么…')}
-        kept={{ text: draft.prompt, pictures: [] }}
-        onKeep={keep}
-        onTranscribe={transcribe}
-        voiceOwner={voiceOwner}
-      />
+      <View style={NEW_TASK_LAYOUT.footer}>
+        <Composer
+          agent={m?.agentNames?.[draft.agent] || draft.agent}
+          // Two Agents: a tap on the name is the other one.
+          onModel={() => setDraft({ agent: draft.agent === 'claude' ? 'codex' : 'claude' })}
+          running={false}
+          canStop={false}
+          offline={false}
+          onStop={() => undefined}
+          onSend={start}
+          onError={oops}
+          canAttach={canPicture}
+          onResume={canResume && !resume ? findLast : undefined}
+          sendsEmpty={!!resume}
+          placeholder={resume ? tr('接着说什么（可以不写）') : tr('要它做什么…')}
+          kept={{ text: draft.prompt, pictures: [] }}
+          onKeep={keep}
+          onTranscribe={transcribe}
+          voiceOwner={voiceOwner}
+        />
+      </View>
     </KeyboardSafe>
   );
 }

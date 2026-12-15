@@ -56,6 +56,7 @@ impl Index {
         let was_held = held.entries.remove(path).is_some();
         if removed > 0 || was_held {
             held.removed.push(path.to_owned());
+            held.writes.record(path);
         }
         self.touched.retain(|t| t.path != path);
         self.touched.extend(touched.map(|p| p.publish(held)));
@@ -95,7 +96,7 @@ impl Index {
                 continue;
             }
             let mut held = gate
-                .lock()
+                .write()
                 .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
             self.delete_log(&mut held, &path)?;
         }
@@ -126,20 +127,14 @@ impl Index {
         &self,
         publish: impl FnOnce(&[String]) -> io::Result<()>,
     ) -> io::Result<()> {
-        let mut held = self
-            .gate
-            .lock()
-            .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
+        let mut held = self.write_held()?;
         let removed = std::mem::take(&mut held.removed);
         drop(held);
         if removed.is_empty() {
             return Ok(());
         }
         if let Err(error) = publish(&removed) {
-            let mut held = self
-                .gate
-                .lock()
-                .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
+            let mut held = self.write_held()?;
             held.removed.extend(removed);
             return Err(error);
         }

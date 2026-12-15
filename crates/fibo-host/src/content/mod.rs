@@ -142,82 +142,6 @@ pub(crate) fn patch_lines(patch: &str) -> Vec<(String, u32, u32)> {
     }
     out
 }
-/// The option labels, in order, of a question tool asking one single-choice question. Several
-/// questions, or one taking several answers, are a form: a number key ticks one item there
-/// and sends nothing, so buttons that each send a number would answer wrong. None then: a
-/// phone shows the terminal and the keys instead.
-pub(crate) fn question_choices(v: &Value) -> Vec<String> {
-    v.get("questions")
-        .and_then(Value::as_array)
-        .filter(|q| q.len() == 1)
-        .and_then(|q| q.first())
-        .filter(|q| !q["multiSelect"].as_bool().unwrap_or(false))
-        .and_then(|q| q["options"].as_array())
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|o| o.as_str().or_else(|| o["label"].as_str()))
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-/// A tool that asks the person a question with options, rather than asking to run something.
-fn is_question_tool(name: &str) -> bool {
-    name == "AskUserQuestion"
-        || name.ends_with("request_user_input")
-        || name.ends_with("request_user_input_async")
-}
-pub(crate) fn question_summary(v: &Value) -> String {
-    let questions = v.get("questions").and_then(Value::as_array);
-    if let Some(questions) = questions {
-        return short(
-            &questions
-                .iter()
-                .filter_map(|q| {
-                    let prompt = q["question"].as_str().or_else(|| q["title"].as_str())?;
-                    let options = q["options"]
-                        .as_array()
-                        .map(|items| {
-                            items
-                                .iter()
-                                .filter_map(|o| {
-                                    o.as_str()
-                                        .or_else(|| o["label"].as_str())
-                                        .map(str::to_owned)
-                                })
-                                .collect::<Vec<_>>()
-                                .join(" / ")
-                        })
-                        .unwrap_or_default();
-                    // The question's short title leads, 【范围】, for the status chip's phrase
-                    // (fibo-core reasons rule `question-header`).
-                    let title = q["header"]
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|h| !h.is_empty() && !h.contains(['【', '】', '\n']))
-                        .map(|h| format!("【{h}】"))
-                        .unwrap_or_default();
-                    Some(if options.is_empty() {
-                        format!("{title}{prompt}")
-                    } else {
-                        format!("{title}{prompt}（{options}）")
-                    })
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-            600,
-        );
-    }
-    short(
-        v["question"]
-            .as_str()
-            .or_else(|| v["message"].as_str())
-            .or_else(|| v["reason"].as_str())
-            .unwrap_or("需要在原终端回答问题或审批"),
-        600,
-    )
-}
 pub fn seconds(v: &Value) -> u64 {
     v.as_str()
         .and_then(|s| s.parse::<jiff::Timestamp>().ok())
@@ -253,6 +177,10 @@ pub struct Parser {
     /// The turn a subagent's dialog interrupted, restored once that dialog is gone.
     #[serde(default)]
     pub(crate) child_wait_from: Option<Turn>,
+    /// Waiting on a non-blocking question (`request_user_input_async`): its own ack and
+    /// subsequent `clock.sleep` calls must not overwrite `Turn::Waiting` back to `Running`.
+    #[serde(default)]
+    pub(crate) async_question: bool,
     /// The card's name came from a title the user or the desktop app set, which a
     /// generated title does not replace.
     #[serde(default)]
@@ -274,7 +202,7 @@ pub struct Parser {
     pub(crate) rules: u32,
 }
 /// Bumped when parsing rules change what a saved state means; such states are reseeded.
-pub const RULES: u32 = 22;
+pub const RULES: u32 = 23;
 /// What `claude agents --json` says about a live session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Official {
@@ -356,6 +284,14 @@ impl Parser {
     ) {
         let s = if user {
             self.machine_prompt(&s);
+            if self.async_question && s.contains("<send_user_message_question_reply>") {
+                self.async_question = false;
+                if self.card.turn == Turn::Waiting {
+                    self.card.turn = Turn::Running;
+                    self.card.waiting.clear();
+                    self.card.choices.clear();
+                }
+            }
             user_text(&s)
         } else {
             s
@@ -391,6 +327,7 @@ impl Parser {
                 self.card.asks.remove(1);
             }
             self.card.turn = Turn::Running;
+            self.async_question = false;
             self.card.waiting.clear();
             self.card.choices.clear();
             self.card.error.clear();
@@ -424,11 +361,19 @@ impl Parser {
             self.card.running_command = None;
             self.completed_while_waiting = false;
             self.child_wait_from = None;
+            self.async_question = false;
         }
         let still_waiting = self.card.turn == Turn::Waiting
             && !self.card.waiting.is_empty()
+            && !self.async_question
             && turn == Turn::Completed;
         self.completed_while_waiting |= still_waiting;
+        if self.async_question && matches!(turn, Turn::Completed | Turn::Interrupted | Turn::Error)
+        {
+            self.async_question = false;
+            self.card.waiting.clear();
+            self.card.choices.clear();
+        }
         self.card.turn = if still_waiting { Turn::Waiting } else { turn };
         self.card.updated = self.card.updated.max(at);
         self.record("turn", format!("{turn:?}"), id, None, at, source);
@@ -462,12 +407,19 @@ impl Parser {
         if is_question_tool(name) {
             self.card.turn = Turn::Waiting;
             self.child_wait_from = None;
+            self.async_question = is_async_question_tool(name);
             self.card.waiting = question_summary(&args);
             self.card.choices = question_choices(&args);
         } else if name == "ExitPlanMode" {
             self.card.turn = Turn::Waiting;
             self.child_wait_from = None;
+            self.async_question = false;
             self.card.waiting = plan_waiting(&args);
+            self.card.choices.clear();
+        } else if self.card.turn == Turn::Waiting && self.async_question && !is_sleep_tool(name) {
+            self.card.turn = Turn::Running;
+            self.async_question = false;
+            self.card.waiting.clear();
             self.card.choices.clear();
         }
         self.calls.insert(
@@ -704,6 +656,7 @@ impl Parser {
         } else {
             self.completed_while_waiting = false;
             self.child_wait_from = None;
+            self.async_question = false;
         }
         self.card.signal = signal.into();
         self.card.signal_at = at;
@@ -789,7 +742,11 @@ pub fn hook_facts(v: &Value) -> HookFacts {
     }
 }
 mod hook_question;
-pub(crate) use hook_question::{claude_plan_args, is_plan_file};
-use hook_question::{hook_question, plan_waiting, PLAN_PATH};
+pub(crate) use hook_question::{
+    claude_plan_args, is_plan_file, question_choices, question_summary,
+};
+use hook_question::{
+    hook_question, is_async_question_tool, is_question_tool, is_sleep_tool, plan_waiting, PLAN_PATH,
+};
 #[cfg(test)]
 mod tests;

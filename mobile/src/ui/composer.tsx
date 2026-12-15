@@ -17,7 +17,7 @@ import { useBottomOverKeyboard } from './keyboard';
 import { noOutline } from './kit';
 import { modelName } from './parse';
 import { MAX_PICTURES, type Picture, pick } from './pictures';
-import { joinSpoken } from './spoken';
+import { sendSpoken } from './voiceSend';
 import { useTheme } from './theme';
 import { tr } from '../i18n';
 import { remembered } from '../store/kv';
@@ -42,6 +42,7 @@ export function Composer({
   onUseSuggestion,
   onModel,
   onPermission,
+  onOpenSheet,
   canAttach,
   canSteer,
   onError,
@@ -62,6 +63,8 @@ export function Composer({
   /** Each tag opens what can be picked; a computer that cannot change them leaves it a fact. */
   onModel?: () => void;
   onPermission?: () => void;
+  /** Fired when the + sheet opens so the caller can refresh live settings (e.g. Claude permission). */
+  onOpenSheet?: () => void;
   running: boolean;
   controls?: AgentControls | null;
   canStop: boolean;
@@ -150,10 +153,26 @@ export function Composer({
       sending.current = false;
     }
   }
-  // Words typed before switching go out in front of what is said.
+  // Hold-to-talk sends only the spoken words, keeping any unsent draft in the box intact.
+  async function goSpoken(spoken: string) {
+    if (!spoken.trim() || sending.current) return;
+    sending.current = true;
+    dictation.cancel();
+    sentAt.current = Date.now();
+    setJustSent(true);
+    clearTimeout(sentTimer.current);
+    sentTimer.current = setTimeout(() => setJustSent(false), STOP_AFTER_SEND_MS);
+    try {
+      await sendSpoken(update, spoken, (clean) => onSend(clean, [], how));
+    } catch (error) {
+      onError?.((error as Error).message);
+    } finally {
+      sending.current = false;
+    }
+  }
   const hold = useHold(dictation, {
     owner: voiceOwner,
-    said: (text) => void go(joinSpoken(draft, text), pictures),
+    said: (text) => void goSpoken(text),
     nothing: () => onError?.(tr('没听清，按住再说一次')),
   });
   const talkPicked = useSyncExternalStore(mode.subscribe, () => mode.get().talk);
@@ -255,7 +274,10 @@ export function Composer({
             accessibilityRole="button"
             accessibilityLabel={tr('添加图片和这个对话的设置')}
             disabled={picking}
-            onPress={() => setChoosing(true)}
+            onPress={() => {
+              setChoosing(true);
+              onOpenSheet?.();
+            }}
             style={({ pressed }) => [s.round, { backgroundColor: t.well, opacity: picking ? 0.35 : pressed ? 0.6 : 1 }]}
           >
             <Icon name="plus" size={17} width={2.2} color={t.text} />

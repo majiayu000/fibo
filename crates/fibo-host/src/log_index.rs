@@ -14,8 +14,11 @@ mod chat;
 mod deletion;
 mod elide;
 mod fork;
+mod gate;
 #[cfg(test)]
 mod held_trim_tests;
+#[cfg(test)]
+mod lock_tests;
 mod recovery;
 mod search;
 mod tools;
@@ -24,6 +27,10 @@ mod update;
 
 use elide::Elide;
 pub use fork::Fork;
+pub use gate::Held;
+#[cfg(test)]
+use gate::HELD_CLEAN;
+use gate::{Entry, FLUSH_AFTER};
 pub use recovery::Recovery;
 /// How long a turn may run before its prompt is logged and still be the one it opened.
 const TURN_LEAD: u64 = 120;
@@ -37,7 +44,7 @@ pub struct IoCounts {
     pub bytes: u64,
     pub writes: u64,
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Cursor {
     dev: u64,
     inode: u64,
@@ -57,76 +64,6 @@ struct Cursor {
     elide: Elide,
 }
 
-/// How long a moving log's card and cursor may stay ahead of the database.
-const FLUSH_AFTER: Duration = Duration::from_secs(1);
-/// Clean entries kept for logs that stopped moving.
-const HELD_CLEAN: usize = 64;
-/// One log's state while it is being read: the card and the cursor it was read to. The
-/// database holds the same pair as of the last flush, so a restart that replays events
-/// from the checkpoint continues from a consistent snapshot.
-struct Entry {
-    runtime: Agent,
-    cursor: Cursor,
-    parser: crate::content::Parser,
-    /// Since when this entry is ahead of the database.
-    dirty: Option<std::time::Instant>,
-    /// The subagents on disk, read again only when their meta files change: each line
-    /// filters them against the card, but listing and parsing every meta per line costs
-    /// as much as the line itself once a conversation has run a dozen.
-    subagents: Option<Vec<fibo_core::content::Subagent>>,
-    used: std::time::Instant,
-}
-/// The single owner of the cards being read, shared by every fork of an index and
-/// guarded by its gate: each line updates the entry in memory instead of loading and
-/// saving the whole card. The checkpoint never passes an event whose entry is unflushed.
-#[derive(Default)]
-pub struct Held {
-    entries: std::collections::HashMap<String, Entry>,
-    /// The newest event folded into an unflushed entry.
-    pending_event: Option<u64>,
-    removed: Vec<String>,
-}
-impl Held {
-    fn oldest_dirty(&self) -> Option<std::time::Instant> {
-        self.entries.values().filter_map(|e| e.dirty).min()
-    }
-    /// Forget clean entries beyond the limit, least recently used first.
-    fn trim(&mut self) {
-        let excess = self.entries.len().saturating_sub(HELD_CLEAN);
-        if excess >= 8 {
-            let mut clean: Vec<_> = self
-                .entries
-                .iter()
-                .enumerate()
-                .filter(|(_, (_, entry))| entry.dirty.is_none())
-                .map(|(order, (path, entry))| ((entry.used, order), path))
-                .collect();
-            if clean.len() > excess {
-                // At the same time, the old scan picked the first map entry.
-                clean.select_nth_unstable_by_key(excess, |(key, _)| *key);
-                clean.truncate(excess);
-            }
-            let expired: Vec<_> = clean.into_iter().map(|(_, path)| path.clone()).collect();
-            for path in expired {
-                self.entries.remove(&path);
-            }
-            return;
-        }
-        // A small trim keeps the allocation-free scan for selecting candidates.
-        for _ in 0..excess {
-            let Some(key) = self
-                .entries
-                .iter()
-                .filter(|(_, e)| e.dirty.is_none())
-                .min_by_key(|(_, e)| e.used)
-                .map(|(k, _)| k.clone())
-            else {
-                return;
-            };
-            self.entries.remove(&key);
-        }
-    }
-}
 fn write_cursor(db: &Connection, key: &str, runtime: Agent, c: &Cursor) -> io::Result<()> {
     db.prepare_cached("INSERT INTO log_files VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(path) DO UPDATE SET runtime=excluded.runtime,dev=excluded.dev,inode=excluded.inode,offset=excluded.offset,pending=excluded.pending,discard=excluded.discard,cli_id=excluded.cli_id,cwd=excluded.cwd,updated=excluded.updated").map_err(err)?.execute(
         params![key,runtime.executable(),i64::try_from(c.dev).map_err(err)?,i64::try_from(c.inode).map_err(err)?,i64::try_from(c.offset).map_err(err)?,c.pending,c.discard,c.identity.as_ref().map(|v| &v.0),c.identity.as_ref().map(|v| &v.1),i64::try_from(c.updated).map_err(err)?]).map_err(err)?;
@@ -141,14 +78,19 @@ fn write_cursor(db: &Connection, key: &str, runtime: Agent, c: &Cursor) -> io::R
     }
     touch::write(db, key, c)
 }
+#[cfg(test)]
+pub(crate) type Phase1ReadHook = std::sync::Arc<dyn Fn(&Path) + Send + Sync>;
+
 pub struct Index {
     db: Connection,
     pub roots: Vec<(Agent, PathBuf)>,
     pub counts: IoCounts,
     pub recent_days: u64,
-    gate: std::sync::Arc<std::sync::Mutex<Held>>,
+    gate: std::sync::Arc<std::sync::RwLock<Held>>,
     /// Parents whose card a subagent's log changed during the current batch.
     touched: Vec<Transcript>,
+    #[cfg(test)]
+    pub(crate) on_phase1_read: Option<Phase1ReadHook>,
 }
 impl Index {
     pub fn open(root: &Path, roots: Vec<(Agent, PathBuf)>) -> io::Result<Self> {
@@ -203,9 +145,21 @@ impl Index {
             roots,
             recent_days: 7,
             counts: IoCounts::default(),
-            gate: std::sync::Arc::new(std::sync::Mutex::new(Held::default())),
+            gate: std::sync::Arc::new(std::sync::RwLock::new(Held::default())),
             touched: Vec::new(),
+            #[cfg(test)]
+            on_phase1_read: None,
         })
+    }
+    fn read_held(&self) -> io::Result<std::sync::RwLockReadGuard<'_, Held>> {
+        self.gate
+            .read()
+            .map_err(|_| io::Error::other("log cursor lock poisoned"))
+    }
+    fn write_held(&self) -> io::Result<std::sync::RwLockWriteGuard<'_, Held>> {
+        self.gate
+            .write()
+            .map_err(|_| io::Error::other("log cursor lock poisoned"))
     }
     /// A second connection to this same index. Under the host lock, take
     /// [`Index::forker`] and open it after the lock is let go.
@@ -425,21 +379,29 @@ impl Index {
     }
     pub fn finish_recovery(&mut self, scopes: &[PathBuf]) -> io::Result<()> {
         // A completed scan may have missed deletion events inside its repaired subtree.
-        let gate = self.gate.clone();
-        let mut held = gate
-            .lock()
-            .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
+        // Check filesystem existence off-lock first; only take `gate.write()` for actual deletes.
+        let mut missing = Vec::new();
         for scope in scopes {
             if !self.can_confirm_absence(scope)? {
                 continue;
             }
             for path in self.logs_under(scope)? {
+                if deletion::regular_file(Path::new(&path))?.is_none() {
+                    missing.push(path);
+                }
+            }
+        }
+        if !missing.is_empty() {
+            let gate = self.gate.clone();
+            let mut held = gate
+                .write()
+                .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
+            for path in missing {
                 if deletion::regular_file(Path::new(&path))?.is_some() {
                     continue;
                 }
                 if let Err(error) = self.delete_log(&mut held, &path) {
-                    held.entries.clear();
-                    held.pending_event = None;
+                    held.reset();
                     return Err(error);
                 }
             }
@@ -469,39 +431,52 @@ impl Index {
     /// caller after the last few minutes need not read every log ever seen (34k rows on a
     /// long-used install) on each batch.
     pub fn cached_since(&self, since: u64) -> io::Result<Vec<Transcript>> {
-        let held = self
-            .gate
-            .lock()
-            .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
+        let held = self.read_held()?;
         let mut out = cached(&self.db, since)?;
+        if held.entries.is_empty() {
+            return Ok(out);
+        }
+        let mut seen = std::collections::HashSet::with_capacity(held.entries.len());
+        out.retain_mut(|o| {
+            let Some((key, e)) = held.entries.get_key_value(&o.path) else {
+                return true;
+            };
+            let Some((cli_id, cwd)) = &e.cursor.identity else {
+                return true;
+            };
+            seen.insert(key.as_str());
+            // Memory outranks the row either way, so an older update in memory drops it.
+            if e.cursor.updated < since {
+                return false;
+            }
+            o.runtime = e.runtime;
+            o.cli_id.clone_from(cli_id);
+            o.cwd.clone_from(cwd);
+            o.updated = e.cursor.updated;
+            true
+        });
         for (path, e) in &held.entries {
+            if seen.contains(path.as_str()) {
+                continue;
+            }
             let Some((cli_id, cwd)) = &e.cursor.identity else {
                 continue;
             };
-            let t = Transcript {
-                runtime: e.runtime,
-                cli_id: cli_id.clone(),
-                path: path.clone(),
-                cwd: cwd.clone(),
-                updated: e.cursor.updated,
-            };
-            // Memory outranks the row either way, so an older update in memory drops it.
-            let keep = t.updated >= since;
-            match out.iter().position(|o| &o.path == path) {
-                Some(i) if keep => out[i] = t,
-                Some(i) => drop(out.remove(i)),
-                None if keep => out.push(t),
-                None => (),
+            if e.cursor.updated >= since {
+                out.push(Transcript {
+                    runtime: e.runtime,
+                    cli_id: cli_id.clone(),
+                    path: path.clone(),
+                    cwd: cwd.clone(),
+                    updated: e.cursor.updated,
+                });
             }
         }
         Ok(out)
     }
     /// Paths for one Hook identity, including unflushed changes held in memory.
     pub fn paths_for(&self, runtime: Agent, cli_id: &str) -> io::Result<Vec<String>> {
-        let held = self
-            .gate
-            .lock()
-            .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
+        let held = self.read_held()?;
         let mut query = self
             .db
             .prepare_cached("SELECT path FROM log_files WHERE runtime=?1 AND cli_id=?2")
@@ -610,26 +585,42 @@ impl Index {
     }
     /// Logs of recent subagents of these threads, newest first, at most `limit`.
     pub fn child_logs(&self, parents: &[(Agent, String)], limit: usize) -> io::Result<Vec<String>> {
+        if limit == 0 || parents.is_empty() {
+            return Ok(Vec::new());
+        }
         let since = fibo_core::content::now().saturating_sub(86400) as i64;
+        let sql_limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut q = self
             .db
             .prepare_cached(
-                "SELECT l.path FROM subagent_links l JOIN log_files f ON f.path=l.path WHERE l.parent=?1 AND l.updated>=?2 AND f.runtime=?3 ORDER BY l.updated DESC",
+                "SELECT l.path,l.updated FROM subagent_links l JOIN log_files f ON f.path=l.path WHERE l.parent=?1 AND l.updated>=?2 AND f.runtime=?3 ORDER BY l.updated DESC LIMIT ?4",
             )
             .map_err(err)?;
-        let mut out = Vec::new();
+        if parents.len() == 1 {
+            let (runtime, parent) = &parents[0];
+            let rows = q
+                .query_map(
+                    params![parent, since, runtime.executable(), sql_limit],
+                    |r| r.get::<_, String>(0),
+                )
+                .map_err(err)?;
+            return rows.collect::<Result<Vec<_>, _>>().map_err(err);
+        }
+        let mut out: Vec<(i64, String)> = Vec::new();
         for (runtime, parent) in parents {
             let rows = q
-                .query_map(params![parent, since, runtime.executable()], |r| {
-                    r.get::<_, String>(0)
-                })
+                .query_map(
+                    params![parent, since, runtime.executable(), sql_limit],
+                    |r| Ok((r.get::<_, i64>(1)?, r.get::<_, String>(0)?)),
+                )
                 .map_err(err)?;
             for row in rows {
                 out.push(row.map_err(err)?);
             }
         }
+        out.sort_by_key(|(updated, _)| std::cmp::Reverse(*updated));
         out.truncate(limit);
-        Ok(out)
+        Ok(out.into_iter().map(|(_, path)| path).collect())
     }
     pub fn card(&self, path: &str) -> io::Result<Option<fibo_core::content::Content>> {
         self.card_at(&self.db, path, None)
@@ -658,10 +649,7 @@ impl Index {
         path: &str,
         owner: Option<(Agent, &str)>,
     ) -> io::Result<Option<fibo_core::content::Content>> {
-        let held = self
-            .gate
-            .lock()
-            .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
+        let held = self.read_held()?;
         let mut card = match held.entries.get(path) {
             Some(e) => owner
                 .is_none_or(|(runtime, id)| {

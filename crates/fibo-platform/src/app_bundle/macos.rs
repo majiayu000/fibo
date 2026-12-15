@@ -16,7 +16,7 @@ fn run(mut command: Command, what: &str) -> Result<Output, String> {
     let out = command
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("运行 {what} 失败：{e}"))?;
+        .map_err(|e| bi_fmt!("运行 {what} 失败：{e}", "Failed to run {what}: {e}"))?;
     if out.status.success() {
         return Ok(out);
     }
@@ -24,7 +24,13 @@ fn run(mut command: Command, what: &str) -> Result<Output, String> {
     Err([text(&out.stderr), text(&out.stdout)]
         .into_iter()
         .find(|t| !t.is_empty())
-        .unwrap_or_else(|| format!("{what} 退出码 {:?}", out.status.code())))
+        .unwrap_or_else(|| {
+            bi_fmt!(
+                "{what} 退出码 {code:?}",
+                "{what} exited with {code:?}",
+                code = out.status.code()
+            )
+        }))
 }
 
 fn curl(allow_http: bool, max: u64, seconds: u32) -> Command {
@@ -60,7 +66,8 @@ pub fn info(app: &Path, key: &str) -> Result<String, String> {
     let mut c = Command::new("/usr/bin/plutil");
     c.args(["-extract", key, "raw", "-o", "-"])
         .arg(app.join("Contents/Info.plist"));
-    let out = run(c, "plutil").map_err(|e| format!("读不了 {key}：{e}"))?;
+    let out =
+        run(c, "plutil").map_err(|e| bi_fmt!("读不了 {key}：{e}", "Could not read {key}: {e}"))?;
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
@@ -87,7 +94,7 @@ pub fn team_id(app: &Path) -> Result<String, String> {
         .lines()
         .find_map(|l| l.strip_prefix("TeamIdentifier="))
         .map(|t| t.trim().to_owned())
-        .ok_or_else(|| "签名里没有 Team ID".into())
+        .ok_or_else(|| bi!("签名里没有 Team ID", "No Team ID in signature").into())
 }
 
 pub fn assess(app: &Path) -> Result<(), String> {

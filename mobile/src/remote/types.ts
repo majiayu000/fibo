@@ -6,7 +6,7 @@ import type { Space } from '../ui/spaces';
 
 export type Phase = 'working' | 'waiting' | 'idle' | 'shell';
 
-export type WaitKind = 'browser' | 'form' | 'free_input' | 'choices' | 'menu' | 'plan';
+export type WaitKind = 'browser' | 'form' | 'free_input' | 'choices' | 'menu' | 'plan' | 'plan_manual';
 
 /** A terminal as `list` gives it. */
 export type AgentControls = {

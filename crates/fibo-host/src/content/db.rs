@@ -108,6 +108,7 @@ struct ParserState<'a> {
     executions: &'a BTreeMap<String, String>,
     completed_while_waiting: bool,
     child_wait_from: &'a Option<Turn>,
+    async_question: bool,
     custom_name: bool,
     #[serde(rename = "_rules", serialize_with = "current_rules")]
     rules: &'a u32,
@@ -126,6 +127,7 @@ impl<'a> From<&'a Parser> for ParserState<'a> {
             executions,
             completed_while_waiting,
             child_wait_from,
+            async_question,
             custom_name,
             inherited: _,
             file_mtime: _,
@@ -143,6 +145,7 @@ impl<'a> From<&'a Parser> for ParserState<'a> {
             executions,
             completed_while_waiting: *completed_while_waiting,
             child_wait_from,
+            async_question: *async_question,
             custom_name: *custom_name,
             rules,
         }
@@ -287,6 +290,7 @@ mod db_tests {
         p.custom_name = true;
         p.completed_while_waiting = true;
         p.child_wait_from = Some(Turn::Running);
+        p.async_question = true;
         p.evicted_files.insert(99);
         p.executions.insert("e1".into(), "c1".into());
         save_state(&db, "/p.jsonl", &p).unwrap();
@@ -311,6 +315,7 @@ mod db_tests {
         assert!(loaded.custom_name);
         assert!(loaded.completed_while_waiting);
         assert_eq!(loaded.child_wait_from, Some(Turn::Running));
+        assert!(loaded.async_question);
         assert!(loaded.evicted_files.contains(&99));
         assert_eq!(loaded.executions.get("e1").map(String::as_str), Some("c1"));
         assert_eq!(loaded.rules, RULES);

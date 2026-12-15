@@ -35,7 +35,10 @@ pub fn cpu_ticks() -> io::Result<[u32; 4]> {
         result
     };
     if result != 0 {
-        return Err(io::Error::other(format!("整机 CPU 统计不可读（{result}）")));
+        return Err(io::Error::other(bi_fmt!(
+            "整机 CPU 统计不可读（{result}）",
+            "Cannot read system CPU stats ({result})"
+        )));
     }
     Ok(info.cpu_ticks)
 }

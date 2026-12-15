@@ -179,13 +179,18 @@ impl Parser {
                 }
             }
         }
+        let stays_waiting_async = self.async_question
+            && ((is_async_question_tool(&call.name) && !code.is_some_and(|n| n != 0))
+                || is_sleep_tool(&call.name));
         if self.card.turn == Turn::Waiting
+            && !stays_waiting_async
             && (code.is_some()
                 || call.name == "AskUserQuestion"
                 || call.name == "ExitPlanMode"
                 || call.name.contains("request_user_input"))
         {
             self.card.turn = Turn::Running;
+            self.async_question = false;
             self.card.waiting.clear();
             self.card.choices.clear();
         }

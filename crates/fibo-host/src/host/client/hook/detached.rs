@@ -8,15 +8,15 @@ use std::{io, path::Path, sync::Arc};
 
 pub(super) const UNMANAGED: &str = "Hook process is not a descendant of a managed terminal";
 
-pub(super) fn apply(
-    workspace: &mut Workspace,
+pub(super) fn prepare(
+    workspace: &Workspace,
     index: &Index,
     runtime: Agent,
     cli_id: &str,
     reported: &str,
     event: &str,
     facts: &HookFacts,
-) -> io::Result<()> {
+) -> io::Result<(String, fibo_core::content::Content)> {
     if !workspace
         .background_jobs
         .iter()
@@ -39,22 +39,62 @@ pub(super) fn apply(
             "Background hook transcript disagrees with index",
         ));
     }
+    if !workspace.agent_sessions.iter().any(|session| {
+        session.runtime == runtime
+            && session.cli_session_id == cli_id
+            && session.transcript == *path
+    }) {
+        return Err(io::Error::other(
+            "Background hook has no matching workspace session",
+        ));
+    }
+    index.hook(runtime, cli_id, path, event, facts)?;
+    let card = index
+        .card_for(runtime, cli_id, path)?
+        .ok_or_else(|| io::Error::other("Background hook card is no longer indexed"))?;
+    Ok((path.clone(), card))
+}
+
+pub(super) fn commit_card(
+    workspace: &mut Workspace,
+    runtime: Agent,
+    cli_id: &str,
+    path: &str,
+    card: fibo_core::content::Content,
+) -> io::Result<()> {
+    if !workspace
+        .background_jobs
+        .iter()
+        .any(|job| job.runtime == runtime && job.cli_session_id == cli_id)
+    {
+        return Err(io::Error::other(UNMANAGED));
+    }
     let session = workspace
         .agent_sessions
         .iter()
         .find(|session| {
             session.runtime == runtime
                 && session.cli_session_id == cli_id
-                && session.transcript == *path
+                && session.transcript == path
         })
         .ok_or_else(|| io::Error::other("Background hook has no matching workspace session"))?;
     let id = session.id.clone();
-    index.hook(runtime, cli_id, path, event, facts)?;
-    let card = index
-        .card_for(runtime, cli_id, path)?
-        .ok_or_else(|| io::Error::other("Background hook card is no longer indexed"))?;
     workspace.content.insert(id, Arc::new(card));
     Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn apply(
+    workspace: &mut Workspace,
+    index: &Index,
+    runtime: Agent,
+    cli_id: &str,
+    reported: &str,
+    event: &str,
+    facts: &HookFacts,
+) -> io::Result<()> {
+    let (path, card) = prepare(workspace, index, runtime, cli_id, reported, event, facts)?;
+    commit_card(workspace, runtime, cli_id, &path, card)
 }
 
 #[cfg(test)]
