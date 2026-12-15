@@ -147,3 +147,21 @@ test('a plan offers its two starts by their own keys and its 3 for what to chang
   expect(old.options).toEqual([]);
   expect(old.keys).toBe(true);
 });
+
+// 2026-12-10 walk (L23): when Claude allows bypass permissions, option 1 switches to BYPASS
+// PERMISSIONS; the phone hides option 1 and offers only safe option 2 and option 3 (改计划…).
+test('a bypass-mode plan hides option 1 and offers only safe manual start (2) and change (3)', () => {
+  const text = '【计划】按这个计划开始做吗？\nPlan: add plan-ok\n1、Append';
+  const manual = waitView(text, 'plan_manual')!;
+  expect(manual.plan).toBe(true);
+  expect(manual.keys).toBe(false);
+  expect(manual.options).toEqual([{ key: '2', label: '开始（改动逐个问我）' }]);
+  expect(manual.options.some((o) => o.key === '1')).toBe(false);
+  expect(otherKey(manual, 'claude')).toBe('3');
+  expect(sendBlocked(manual, text, false, 'plan_manual')).toContain('Esc');
+  // Unknown wait_kind on an older phone falls back safely to ↑ ↓ Enter keys, never offering 1.
+  const legacy = waitView(text, 'future_plan' as never)!;
+  expect(legacy.plan).toBeFalsy();
+  expect(legacy.options).toEqual([]);
+  expect(legacy.keys).toBe(true);
+});

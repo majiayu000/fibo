@@ -228,5 +228,18 @@
     "rule": "plan-keep-planning",
     "question": "Would you like to proceed?",
     "note": "Claude Code 2.0.30 的计划菜单，不是录屏：从 2.1.340 真屏改出，菜单文字取自 2.0.30 的 cli.js（1 Yes, and auto-accept edits，3 No, keep planning，没开放行模式时）。问句和审批一样，没有这条规则就被审批拿走"
+  },
+  "approval-wrapped-65col.txt": {
+    "state": "waiting",
+    "rule": "approval",
+    "question": "Do you want to proceed?",
+    "note": "65 列窄分屏的 Claude 审批框（11-26 phone-walk-2 同款宽度）：Tip 62 列处折行，续行以 2 字符词 to 开头（62+1+2=65），旧宽度判断漏掉 to auto mode\" below",
+    "ask": {
+      "kind": "Bash command",
+      "subject": "touch phone-walk-approved.txt",
+      "note": "Create empty approval marker file"
+    },
+    "always": "2",
+    "always_label": "允许，这个项目以后都能访问 /Users/x/t"
   }
 }

@@ -1,4 +1,5 @@
 use super::*;
+mod async_question_tests;
 mod doing_tests;
 mod time_tests;
 mod turn_tests;

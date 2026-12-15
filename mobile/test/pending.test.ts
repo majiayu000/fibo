@@ -4,6 +4,7 @@ import {
   addPending,
   beginQueuedNow,
   forgetPending,
+  pendingBubbleState,
   pendingDisplayMatches,
   pendingFor,
   pruneExpiredPending,
@@ -253,4 +254,39 @@ test('forgetPending clears pending bubbles and in-flight send-now claims for one
   claimB?.();
   forgetPending('forget-pending-a');
   forgetPending('forget-pending-b');
+});
+
+// 2026-11-26 real-device finding (L80): while Claude pauses on approval or a question before
+// flushing the user record to the log, a delivered idle send must not stay stuck on 「发送中…」.
+test('a delivered idle send drops 「发送中…」 while waiting on approval/question or running', () => {
+  const base: Pending = { ...draft, id: 10, sentTurn: 'turn-1' };
+  const idleCtx = { awaitingLog: false, running: false, waiting: false, currentTurn: 'turn-1', canSendNow: false };
+
+  // Still in flight (write not yet resolved): always shows 「发送中…」 even if waiting.
+  expect(pendingBubbleState(base, { ...idleCtx, waiting: true })).toEqual({ kind: 'pending', reason: 'sending' });
+
+  // Write succeeded, still idle on same turn: keeps 「发送中…」 until the agent picks it up.
+  const delivered: Pending = { ...base, delivered: true };
+  expect(pendingBubbleState(delivered, idleCtx)).toEqual({ kind: 'pending', reason: 'sending' });
+
+  // Agent entered approval/question wait, started running, or moved to a new turn -> delivered.
+  expect(pendingBubbleState(delivered, { ...idleCtx, waiting: true })).toEqual({ kind: 'delivered' });
+  expect(pendingBubbleState(delivered, { ...idleCtx, running: true })).toEqual({ kind: 'delivered' });
+  expect(pendingBubbleState(delivered, { ...idleCtx, currentTurn: 'turn-2' })).toEqual({ kind: 'delivered' });
+
+  // Cross-generation placeholder stays pending until confirmed by the new log.
+  expect(pendingBubbleState(delivered, { ...idleCtx, waiting: true, awaitingLog: true })).toEqual({
+    kind: 'pending',
+    reason: 'sending',
+  });
+
+  // Queued, steered, and sent-now bubbles preserve their own semantics even after delivery.
+  expect(pendingBubbleState({ ...delivered, how: 'queue', queued: true }, { ...idleCtx, waiting: true, canSendNow: true }))
+    .toEqual({ kind: 'queued-tap' });
+  expect(pendingBubbleState({ ...delivered, how: 'queue', queued: true }, { ...idleCtx, waiting: true, canSendNow: false }))
+    .toEqual({ kind: 'pending', reason: 'how' });
+  expect(pendingBubbleState({ ...delivered, how: 'queue', now: true }, { ...idleCtx, waiting: true }))
+    .toEqual({ kind: 'pending', reason: 'sent-now' });
+  expect(pendingBubbleState({ ...delivered, queued: true }, { ...idleCtx, waiting: true }))
+    .toEqual({ kind: 'pending', reason: 'busy' });
 });

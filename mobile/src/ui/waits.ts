@@ -23,11 +23,17 @@ export type WaitView = {
 /**
  * The plan menu's starts, safest first: 2 asks before each edit, 1 switches the session to
  * auto mode. As an approval, 允许 pressed 1 and handed the session over (v0.1.6 walk). Only
- * a host that read option 1 as auto mode says `plan`; an older one says `menu` and gets keys.
+ * a host that read option 1 as auto mode says `plan`; when option 1 switches to bypass
+ * permissions the host says `plan_manual`, hiding option 1 and keeping safe option 2 + 3.
+ * Older phones treat `plan_manual` as an unknown kind and fall back safely to ↑ ↓ Enter.
  */
 const PLAN: [string, string][] = [
   ['2', tk('开始（改动逐个问我）')],
   ['1', tk('开始并切 auto')],
+];
+
+const PLAN_MANUAL: [string, string][] = [
+  ['2', tk('开始（改动逐个问我）')],
 ];
 
 /** Waits only the computer can finish, by the words the host gives them (reasons.json). */
@@ -38,8 +44,9 @@ const COMPUTER: [RegExp, string][] = [
 
 export function waitView(waiting: string | null | undefined, waitKind?: WaitKind | null): WaitView | null {
   if (!waiting) return null;
-  if (waitKind === 'plan') {
-    const options = PLAN.map(([key, label]) => ({ key, label: tr(label) }));
+  if (waitKind === 'plan' || waitKind === 'plan_manual') {
+    const items = waitKind === 'plan' ? PLAN : PLAN_MANUAL;
+    const options = items.map(([key, label]) => ({ key, label: tr(label) }));
     return { text: waiting.trim(), options, keys: false, computer: '', plan: true };
   }
   const options = choices(waiting);

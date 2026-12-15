@@ -173,8 +173,10 @@ fn wait_kind(c: &crate::content::Content) -> Option<rp::WaitKind> {
     if c.waiting.is_empty() {
         return None;
     }
-    if c.plan_menu {
-        return Some(rp::WaitKind::Plan);
+    match c.plan_menu {
+        crate::content::PlanMenu::AutoOrManual => return Some(rp::WaitKind::Plan),
+        crate::content::PlanMenu::ManualOnly => return Some(rp::WaitKind::PlanManual),
+        crate::content::PlanMenu::None => (),
     }
     if !c.choices.is_empty() {
         return Some(rp::WaitKind::Choices);
@@ -291,10 +293,16 @@ mod tests {
         );
         let plan = crate::content::Content {
             waiting: "【计划】按这个计划开始做吗？\n1、写".into(),
-            plan_menu: true,
+            plan_menu: crate::content::PlanMenu::AutoOrManual,
             ..Default::default()
         };
         assert_eq!(wait_kind(&plan), Some(rp::WaitKind::Plan));
+        let manual_only = crate::content::Content {
+            waiting: "【计划】按这个计划开始做吗？\n1、写".into(),
+            plan_menu: crate::content::PlanMenu::ManualOnly,
+            ..Default::default()
+        };
+        assert_eq!(wait_kind(&manual_only), Some(rp::WaitKind::PlanManual));
     }
 
     /// A shell whose program reports its own state reaches the phone with that state, as
