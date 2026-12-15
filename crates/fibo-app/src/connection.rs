@@ -13,6 +13,8 @@ const OUTBOX_LIMIT: usize = 1 << 20;
 
 pub struct State {
     pub vt: Option<Vt>,
+    /// The host that attached this terminal, for uploads over a separate stream.
+    pub instance: Option<String>,
     pub writable: bool,
     pub error: Option<String>,
     pub request_error: Option<String>,
@@ -71,6 +73,7 @@ impl Connection {
             watch,
             state: Arc::new(Mutex::new(State {
                 vt: None,
+                instance: None,
                 writable: false,
                 error: None,
                 request_error: None,
@@ -129,10 +132,14 @@ impl Connection {
                         clipboard: elsewhere,
                     },
                 )?;
-                match receive::<Reply>(&mut stream)? {
-                    Reply::Hello { major: MAJOR, .. } => (),
+                let instance = match receive::<Reply>(&mut stream)? {
+                    Reply::Hello {
+                        major: MAJOR,
+                        instance,
+                        ..
+                    } => instance,
                     r => return Err(io::Error::other(format!("handshake: {r:?}"))),
-                }
+                };
                 match receive::<Reply>(&mut stream)? {
                     Reply::Attached {
                         writable,
@@ -140,6 +147,7 @@ impl Connection {
                         rows,
                     } => {
                         let mut state = crate::sync::lock(&state);
+                        state.instance = Some(instance);
                         state.writable = writable;
                         state.cols = cols;
                         state.rows = rows;
@@ -443,6 +451,7 @@ mod tests {
             watch: false,
             state: Arc::new(Mutex::new(State {
                 vt: None,
+                instance: None,
                 writable: false,
                 error: None,
                 request_error: None,
@@ -618,6 +627,7 @@ mod tests {
         futures::executor::block_on(wake.next()).unwrap();
         {
             let state = connection.state.lock().unwrap();
+            assert_eq!(state.instance.as_deref(), Some("test"));
             assert_eq!(state.request_error.as_deref(), Some("refused"));
             assert!(state.writable);
             assert!(!state.dropped);

@@ -2,7 +2,7 @@
 //! Only the paths the owning host acknowledges can go into the terminal.
 use super::Pane;
 use base64::Engine;
-use fibo_core::protocol::{MAX_DROP_BYTES, Reply, Request, rpc};
+use fibo_core::protocol::{MAX_DROP_BYTES, Reply, Request};
 use gpui::{Context, prelude::*};
 use std::io::Read;
 use std::path::PathBuf;
@@ -15,6 +15,14 @@ pub(super) enum Attachment {
 }
 
 impl Pane {
+    fn attachment_owner(&self) -> Option<String> {
+        let state = self.connection.state.lock().ok()?;
+        if state.dropped || state.ended {
+            return None;
+        }
+        state.instance.clone()
+    }
+
     /// Sends the attachments to this pane's host, then pastes their paths there; nothing is
     /// pasted when one of them can't go.
     pub(super) fn send_attachments(
@@ -23,19 +31,29 @@ impl Pane {
         cx: &mut Context<Self>,
     ) {
         let socket = self.socket.clone();
+        let Some(owner) = self.attachment_owner() else {
+            self.local_error = Some(t!("无法确认这台电脑的身份，请重新连接").into());
+            cx.notify();
+            return;
+        };
         self.local_error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
+            let instance = owner.clone();
             let sent = cx
                 .background_spawn(async move {
                     (attachments.into_iter())
-                        .map(|p| upload(&socket, p))
+                        .map(|p| upload(&socket, &instance, p))
                         .collect::<Result<Vec<_>, String>>()
                 })
                 .await;
             this.update(cx, |pane, cx| match sent {
-                Ok(paths) => {
+                Ok(paths) if pane.attachment_owner().as_ref() == Some(&owner) => {
                     pane.prefill(&crate::terminal::terminal_input::dropped_paths(&paths), cx);
+                }
+                Ok(_) => {
+                    pane.local_error = Some(t!("后台连接已更换，请重新打开后再试").into());
+                    cx.notify();
                 }
                 Err(e) => {
                     pane.local_error = Some(e);
@@ -91,9 +109,13 @@ fn request(attachment: Attachment) -> Result<Request, String> {
     })
 }
 
-fn upload(socket: &std::path::Path, attachment: Attachment) -> Result<PathBuf, String> {
+fn upload(
+    socket: &std::path::Path,
+    instance: &str,
+    attachment: Attachment,
+) -> Result<PathBuf, String> {
     let request = request(attachment)?;
-    match rpc(socket, &request) {
+    match fibo_core::delivery::attempt_on(socket, instance, &request).into_result() {
         Ok(Reply::Text(path)) => Ok(PathBuf::from(path)),
         Ok(other) => Err(format!("unexpected reply: {other:?}")),
         Err(e) => Err(refusal(
@@ -149,6 +171,35 @@ mod tests {
         assert!(sent.starts_with(b"\x89PNG"));
         assert!(as_sent(b"%PDF-1.7".to_vec()).is_err());
         assert!(as_sent(b"fn main() {}".to_vec()).is_err());
+    }
+
+    #[test]
+    fn a_replaced_forward_gets_no_file_bytes() {
+        use fibo_core::protocol::{CONTROL, MAJOR, receive, send};
+        let dir = std::env::temp_dir().join(format!("fb-up-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("notes.txt");
+        std::fs::write(&file, "notes").unwrap();
+        let socket = dir.join("s");
+        let listener = fibo_platform::local::Listener::bind(&socket).unwrap();
+        let peer = std::thread::spawn(move || {
+            let mut stream = listener.accept().unwrap();
+            assert!(matches!(
+                receive(&mut stream).unwrap(),
+                Request::Hello { .. }
+            ));
+            let hello = Reply::Hello {
+                major: MAJOR,
+                instance: "replacement".into(),
+                build: Default::default(),
+            };
+            send(&mut stream, CONTROL, &hello).unwrap();
+            assert!(receive::<Request>(&mut stream).is_err());
+        });
+        let result = upload(&socket, "original", Attachment::File(file));
+        peer.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(result.is_err());
     }
 
     #[test]
