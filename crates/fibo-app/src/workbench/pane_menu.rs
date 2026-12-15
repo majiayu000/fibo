@@ -242,7 +242,13 @@ mod tests {
     fn running() -> Workspace {
         let mut w = fibo_core::sample::every_state();
         std::sync::Arc::make_mut(w.content.get_mut("running").unwrap()).turn_key = "first".into();
-        w.agent_runs.insert("running".into(), "original".into());
+        w.agent_runs.insert(
+            "running".into(),
+            RunStamp {
+                token: "original".into(),
+                input: Some(0),
+            },
+        );
         w
     }
 
@@ -275,10 +281,22 @@ mod tests {
             }
         }
         assert!(menu.interrupt(&w, &seen, true).is_err());
-        w.agent_runs.insert("running".into(), "restarted".into());
+        w.agent_runs.insert(
+            "running".into(),
+            RunStamp {
+                token: "restarted".into(),
+                input: Some(0),
+            },
+        );
         assert!(menu.interrupt(&w, &seen, false).is_err());
         assert!(!menu.still_open(Some(&opened(&w, &seen, "pty-running"))));
-        w.agent_runs.insert("running".into(), "original".into());
+        w.agent_runs.insert(
+            "running".into(),
+            RunStamp {
+                token: "original".into(),
+                input: Some(0),
+            },
+        );
         std::sync::Arc::make_mut(w.content.get_mut("running").unwrap()).turn_key = "second".into();
         assert!(menu.interrupt(&w, &seen, false).is_err());
     }
@@ -290,7 +308,13 @@ mod tests {
         w.agent_runs.clear();
         let no_run = opened(&w, &seen, "pty-running");
         assert!(no_run.interrupt(&w, &seen, false).is_err());
-        w.agent_runs.insert("running".into(), "new".into());
+        w.agent_runs.insert(
+            "running".into(),
+            RunStamp {
+                token: "new".into(),
+                input: Some(0),
+            },
+        );
         assert!(no_run.interrupt(&w, &seen, false).is_err());
         let old = opened(&w, &seen, "pty-running");
         std::sync::Arc::make_mut(w.content.get_mut("running").unwrap())

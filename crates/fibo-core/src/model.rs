@@ -32,7 +32,7 @@ pub struct Workspace {
     /// Session -> opaque identity of the observed CLI binding. Only present on
     /// live snapshots. A restart or a rebind requires a new observation.
     #[serde(default)]
-    pub agent_runs: std::collections::HashMap<String, String>,
+    pub agent_runs: std::collections::HashMap<String, RunStamp>,
     /// Terminal -> what the host started its Agent with, until it first runs a conversation.
     #[serde(default)]
     pub agent_starts: std::collections::HashMap<String, AgentStart>,
@@ -388,8 +388,13 @@ impl Workspace {
         Some(AgentRun {
             terminal: session.terminal.clone()?,
             session: session.id.clone(),
-            token: self.agent_runs.get(&session.id)?.clone(),
+            token: self.agent_runs.get(&session.id)?.token.clone(),
         })
+    }
+
+    /// User input invalidates a close, but leaves the process target intact.
+    pub fn review_input(&self, session: &str) -> Option<u64> {
+        self.agent_runs.get(session)?.input
     }
 
     /// One desktop event per visible wait, failure or finished turn. The window
@@ -665,7 +670,7 @@ pub use content_map::ContentMap;
 pub use history::History;
 pub use outcome_versions::OutcomeVersions;
 mod edit;
-pub use edit::{AgentRun, Edit, SeenSession};
+pub use edit::{AgentRun, Edit, RunStamp, SeenSession};
 mod pins;
 mod shared_row;
 pub use shared_row::SharedRow;

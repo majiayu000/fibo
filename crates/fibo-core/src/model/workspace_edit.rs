@@ -74,10 +74,14 @@ impl Workspace {
         seen: &SeenSession,
         version: &str,
         run: Option<&AgentRun>,
+        input: Option<u64>,
     ) -> Result<(), String> {
         let session = facts.check_seen(id, seen)?;
         if facts.session_outcome_version(id).as_deref() != Some(version) {
             return Err(t!("这次看到的结局已变，请刷新后再操作").into());
+        }
+        if run.is_some() && (input.is_none() || facts.review_input(id) != input) {
+            return Err(t!("终端有新输入或关闭条件已变化，已保留画面").into());
         }
         let terminal = run.map(|r| r.terminal.as_str());
         if crate::status::live_terminal(facts, session).map(|t| t.id.as_str()) != terminal
@@ -496,14 +500,21 @@ impl Workspace {
                 seen,
                 version,
                 run,
+                input,
             } => self.complete_review(
                 snapshot.ok_or(t!("这个会话现在不能验收，请刷新后再操作"))?,
                 &id,
                 &seen,
                 &version,
                 run.as_ref(),
+                input,
             )?,
-            Edit::CloseCompleted { run, turn, version } => {
+            Edit::CloseCompleted {
+                run,
+                input,
+                turn,
+                version,
+            } => {
                 let changed = t!("完成记录、运行的 Agent 或轮次已变化，已保留画面");
                 let facts = snapshot.ok_or(changed)?;
                 let s = facts.current_agent(&run.terminal).ok_or(changed)?;
@@ -519,6 +530,9 @@ impl Workspace {
                         .is_none()
                 {
                     return Err(changed.into());
+                }
+                if facts.review_input(&s.id) != Some(input) {
+                    return Err(t!("终端有新输入或关闭条件已变化，已保留画面").into());
                 }
                 if let Some(reason) = crate::status::close_refusal(facts, s) {
                     return Err(reason);

@@ -156,6 +156,7 @@ impl Workbench {
         let seen = self.workspace.seen_session(session);
         if self.overview.cleanup_review {
             Edit::AcceptReview {
+                input: self.workspace.review_input(&id),
                 version: self
                     .workspace
                     .session_outcome_version(&id)

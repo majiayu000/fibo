@@ -8,6 +8,7 @@ pub(super) struct AgentProcess {
     pub terminal: String,
     started: Option<u64>,
     token: String,
+    input: Option<Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl Host {
@@ -29,6 +30,10 @@ impl Host {
                 terminal: terminal.into(),
                 started,
                 token: uuid::Uuid::new_v4().to_string(),
+                input: self
+                    .terminals
+                    .get(terminal)
+                    .and_then(|t| lock(t).ok().map(|live| live.input.input_counter())),
             },
         );
         true
@@ -36,17 +41,29 @@ impl Host {
 
     /// A wrapper plus a CLI may be indistinguishable until one exits. Never
     /// select an arbitrary pid or issue a permit without a known birth time.
-    pub(super) fn agent_runs(&self) -> HashMap<String, String> {
+    pub(super) fn agent_runs(&self) -> HashMap<String, RunStamp> {
         let mut candidates = HashMap::new();
         for p in self.agent_pids.values() {
             candidates
                 .entry(&p.session)
                 .and_modify(|target| *target = None)
-                .or_insert(p.started.map(|_| &p.token));
+                .or_insert(p.started.map(|_| p));
         }
         candidates
             .into_iter()
-            .filter_map(|(session, token)| Some((session.clone(), token?.clone())))
+            .filter_map(|(session, process)| {
+                let process = process?;
+                Some((
+                    session.clone(),
+                    RunStamp {
+                        token: process.token.clone(),
+                        input: process
+                            .input
+                            .as_ref()
+                            .map(|counter| counter.load(Ordering::Relaxed)),
+                    },
+                ))
+            })
             .collect()
     }
 

@@ -41,6 +41,7 @@ fn pane(h: &Host, id: &str, dir: &str) {
     let script = format!(
         r#"echo $$ > {}; while read -r line; do case "$line" in
         replace) exec /bin/sleep 60 ;;
+        slow) echo ready > {}; read -r next ;;
         park) set -m; /bin/sh -c {} ;;
         menu_job) set -m; /bin/sh -c {} ;;
         choose)
@@ -56,6 +57,7 @@ fn pane(h: &Host, id: &str, dir: &str) {
         *) break ;;
         esac; done"#,
         shell_quote(&pid_file.to_string_lossy()),
+        shell_quote(&h.root.join("started").to_string_lossy()),
         shell_quote(&format!(
             "echo $$ > {}; exec /bin/sleep 10",
             shell_quote(&h.root.join("foreground.pid").to_string_lossy())
@@ -153,6 +155,7 @@ fn completion(w: &Workspace, terminal: &str) -> Request {
             seen: w.seen_session(session),
             version: w.session_outcome_version(&session.id).unwrap(),
             run: Some(w.agent_run(terminal).expect("verified review target")),
+            input: w.review_input(&session.id),
         },
     }
 }
@@ -402,6 +405,7 @@ fn mark(h: &Host) -> Edit {
         panic!("decision had no effect")
     };
     Edit::CloseCompleted {
+        input: w.review_input(&s.id).unwrap(),
         run: w.agent_run("first").unwrap(),
         turn: seen.turn,
         version,
@@ -445,6 +449,11 @@ fn a_live_decision_only_applies_to_the_execution_selected_before_queueing() {
 fn an_animation_closes_the_confirmed_decision_only_once_even_though_it_displays_closed() {
     let h = fixture();
     let close = mark(&h);
+    h.call(Request::SendInput {
+        id: "first".into(),
+        bytes: b"\x1b[O".to_vec(),
+    })
+    .unwrap();
     let w = h.workspace();
     assert_eq!(
         of(&w, w.current_agent("first").unwrap(), now()),
@@ -459,6 +468,44 @@ fn an_animation_closes_the_confirmed_decision_only_once_even_though_it_displays_
     let after = h.workspace();
     assert!(after.terminal_tab("first").is_none());
     assert_eq!(after.outcome_history.len(), w.outcome_history.len());
+}
+
+#[test]
+fn input_after_the_review_card_was_shown_invalidates_that_card() {
+    let h = fixture();
+    let old = completion(&h.workspace(), "first");
+    report(&h, "slow");
+    assert_eq!(wait_file(&h.root.join("started")).trim(), "ready");
+    assert!(
+        h.call(old).is_err(),
+        "a stale review closed after new input"
+    );
+    assert_eq!(
+        h.workspace().current_agent("first").unwrap().outcome,
+        Outcome::Open
+    );
+}
+
+#[test]
+fn typing_after_completion_keeps_the_pane_before_any_turn_evidence_arrives() {
+    let h = fixture();
+    let close = mark(&h);
+    report(&h, "slow");
+    assert_eq!(wait_file(&h.root.join("started")).trim(), "ready");
+    assert!(
+        send_close(&h, close).is_err(),
+        "the old timer closed a CLI that accepted new input"
+    );
+    let w = h.workspace();
+    assert_eq!(
+        w.current_turn(&w.current_agent("first").unwrap().id),
+        Some("one")
+    );
+    assert_eq!(
+        w.current_agent("first").unwrap().outcome,
+        Outcome::Completed
+    );
+    assert!(w.terminal_tab("first").is_some());
 }
 
 #[test]
@@ -625,6 +672,7 @@ fn review_from_a_different_execution_or_an_old_window_keeps_the_original_pane() 
                 seen,
                 version,
                 run: Some(run),
+                ..
             },
         ..
     } = &mut old

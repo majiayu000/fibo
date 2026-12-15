@@ -16,6 +16,7 @@ pub(super) struct ShownSession {
     version: Option<String>,
     pub(super) terminal: Option<String>,
     pub(super) run: Option<AgentRun>,
+    input: Option<u64>,
 }
 
 impl ShownSession {
@@ -26,6 +27,7 @@ impl ShownSession {
             version: w.session_outcome_version(&s.id),
             terminal: live_terminal(w, s).map(|t| t.id.clone()),
             run: w.session_run(s),
+            input: w.review_input(&s.id),
         }
     }
 
@@ -79,10 +81,10 @@ impl ShownSession {
         })
     }
 
-    pub(super) fn close_target(&self) -> Option<(AgentRun, String)> {
+    pub(super) fn close_target(&self) -> Option<(AgentRun, String, u64)> {
         let run = self.run.clone()?;
         let SeenSession { turn, .. } = &self.seen;
-        (!turn.is_empty()).then(|| (run, turn.clone()))
+        (!turn.is_empty()).then_some((run, turn.clone(), self.input?))
     }
 }
 
@@ -469,7 +471,13 @@ mod tests {
     fn displayed_pane() -> (Workspace, ShownSession) {
         let mut w = fibo_core::sample::every_state();
         w.outcome_versions = OutcomeVersions::begin("host".into());
-        w.agent_runs.insert("review".into(), "first".into());
+        w.agent_runs.insert(
+            "review".into(),
+            RunStamp {
+                token: "first".into(),
+                input: Some(0),
+            },
+        );
         std::sync::Arc::make_mut(w.content.get_mut("review").unwrap()).turn_key = "shown".into();
         let shown = ShownSession::capture(&w, w.current_agent("pty-review").unwrap());
         (w, shown)
@@ -491,9 +499,15 @@ mod tests {
             Receipt::new(&request, &Settled::Refused("changed".into()), false).id,
             Some(id.clone())
         );
-        w.agent_runs.insert("review".into(), "second".into());
+        w.agent_runs.insert(
+            "review".into(),
+            RunStamp {
+                token: "second".into(),
+                input: Some(0),
+            },
+        );
         assert!(mark(&w).is_err());
-        assert_eq!(shown.close_target(), Some((old, "shown".into())));
+        assert_eq!(shown.close_target(), Some((old, "shown".into(), 0)));
     }
 
     #[test]
@@ -525,7 +539,13 @@ mod tests {
         };
         assert!(matches!(mark(&w), Ok(Request::DecideOutcome { .. })));
         assert_eq!(shown.close_target(), None);
-        w.agent_runs.insert("review".into(), "new".into());
+        w.agent_runs.insert(
+            "review".into(),
+            RunStamp {
+                token: "new".into(),
+                input: Some(0),
+            },
+        );
         assert!(mark(&w).is_err());
         assert_eq!(shown.close_target(), None);
     }

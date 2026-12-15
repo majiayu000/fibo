@@ -291,6 +291,20 @@ fn apply(
             .collect(),
         _ => Vec::new(),
     };
+    // Nothing may enter this PTY after its input count has been checked.
+    // A paste still awaiting Enter is also a pending write.
+    let _pause = if owner.is_some() {
+        let pause = match stopped.first().and_then(|id| host.terminals.get(id)) {
+            Some(terminal) => lock(terminal)?.input.pause_if_idle()?,
+            None => None,
+        };
+        if pause.is_none() {
+            return Ok(Err(t!("终端有新输入或关闭条件已变化，已保留画面").into()));
+        }
+        pause
+    } else {
+        None
+    };
     let snapshot = match &edit {
         Edit::AcceptReview { run, .. } => Some(host.review_snapshot(run.as_ref())?),
         Edit::CloseCompleted { run, .. } => Some(host.review_snapshot(Some(run))?),

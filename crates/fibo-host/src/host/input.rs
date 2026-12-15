@@ -6,6 +6,7 @@
 //! after five seconds, with a paste cut in the middle. Here one thread per terminal types, in
 //! the order asked, and whoever asked waits with no lock held.
 use std::io;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -34,6 +35,7 @@ struct Queued {
 #[derive(Default)]
 struct Queue {
     state: Mutex<Queued>,
+    typed: Arc<AtomicU64>,
     idle: Condvar,
     message: Mutex<()>,
 }
@@ -113,6 +115,15 @@ impl Input {
                         None => Ok(bytes),
                     };
                     let result = bytes.and_then(|bytes| {
+                        // Count even a partial write. A rejected guard, terminal
+                        // reply, pointer report or change of focus is not typing.
+                        if done.is_some()
+                            && !pointer
+                            && !bytes.is_empty()
+                            && !matches!(bytes.as_slice(), b"\x1b[I" | b"\x1b[O")
+                        {
+                            queue.typed.fetch_add(1, Ordering::Relaxed);
+                        }
                         if pointer {
                             write_pointer(&mut writer, &bytes)
                         } else {
@@ -223,6 +234,11 @@ impl Input {
         Ok(())
     }
 
+    /// A running Agent can project this without locking every PTY on each snapshot.
+    pub(super) fn input_counter(&self) -> Arc<AtomicU64> {
+        self.queue.typed.clone()
+    }
+
     pub(super) fn pause_if_idle(&self) -> io::Result<Option<InputPause>> {
         let mut state = lock(&self.queue.state)?;
         if state.pending != 0 || state.paused {
@@ -267,7 +283,7 @@ fn writable(state: &Queued) -> io::Result<()> {
     if state.paused {
         return Err(io::Error::new(
             io::ErrorKind::WouldBlock,
-            t!("后台正在交接，请稍后再发送"),
+            t!("终端正在交接或关闭，请稍后再发送"),
         ));
     }
     Ok(())

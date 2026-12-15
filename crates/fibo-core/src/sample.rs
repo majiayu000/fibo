@@ -181,7 +181,15 @@ pub fn every_state() -> Workspace {
         .agent_sessions
         .iter()
         .filter(|s| s.current)
-        .map(|s| (s.id.clone(), format!("fixture-{}", s.id)))
+        .map(|s| {
+            (
+                s.id.clone(),
+                RunStamp {
+                    token: format!("fixture-{}", s.id),
+                    input: Some(0),
+                },
+            )
+        })
         .collect();
     w.adopt_tab_names();
     w

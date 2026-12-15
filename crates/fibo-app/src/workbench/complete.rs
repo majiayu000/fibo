@@ -292,9 +292,15 @@ impl Workbench {
                     .expect("matched animation");
                 if !preview {
                     match (run.applied, target) {
-                        (Some(version), Some((run, turn))) => {
-                            this.edit(Edit::CloseCompleted { run, turn, version }, cx)
-                        }
+                        (Some(version), Some((run, turn, input))) => this.edit(
+                            Edit::CloseCompleted {
+                                run,
+                                turn,
+                                input,
+                                version,
+                            },
+                            cx,
+                        ),
                         (Some(_), None) => {
                             this.error =
                                 Some(t!("已标记完成，无法确认原来的终端和轮次，已保留画面").into())
