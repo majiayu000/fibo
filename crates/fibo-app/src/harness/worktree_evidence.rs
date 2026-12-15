@@ -119,6 +119,7 @@ pub(super) fn start(
                     .unwrap();
                 }
             }
+            let mut preview = None;
             if n > 0 {
                 for _ in 0..60 {
                     wait(100).await;
@@ -144,6 +145,9 @@ pub(super) fn start(
                     click(cx);
                     wait(250).await;
                 }
+                preview = handle
+                    .update(cx, |v, _, a| v.visual_worktree_name(a))
+                    .unwrap();
                 shot(&format!("worktree-ready-{n}"), cx);
                 cx.update_window(handle.into(), |_, w, a| {
                     w.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), a);
@@ -169,6 +173,23 @@ pub(super) fn start(
             assert_eq!(Path::new(&cwd), checkout);
             if n == 1 {
                 assert_eq!(name, "fix-login");
+            } else {
+                let mut words = name.split('-');
+                for word in words.by_ref().take(2) {
+                    assert!(word.bytes().all(|b| b.is_ascii_lowercase()), "{name}");
+                }
+                assert!(name.contains('-'));
+            }
+            if n > 0 {
+                let expected = preview.unwrap();
+                if made
+                    .iter()
+                    .any(|(_, dir)| Path::new(dir).ends_with(&expected))
+                {
+                    assert_eq!(name, format!("{expected}-2"));
+                } else {
+                    assert_eq!(name, expected);
+                }
             }
             assert_eq!(checkout.join("main-only").exists(), n != 1);
             let branch = std::process::Command::new("git")

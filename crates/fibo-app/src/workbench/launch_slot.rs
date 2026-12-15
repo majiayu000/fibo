@@ -283,18 +283,14 @@ impl Workbench {
                     .or_else(|| inherited.map(|t| t.cwd.clone()))
                     .unwrap_or_else(|| space_dir.clone())
             });
-        // Its own worktree only for new work, named after the to-do or the Agent and time.
+        // Its own worktree only for new work, use the task title when available.
         let mut worktree = worktree.filter(|_| new_work && pending_cwd.is_none());
         if let Some(start) = &mut worktree
             && start.name.is_empty()
         {
             start.name = match task {
                 Some(t) => t.title.clone(),
-                None => format!(
-                    "{} {}",
-                    agent.map_or("shell", |a| a.executable()),
-                    fibo_core::time::clock(now())
-                ),
+                None => fibo_core::new_worktree::random_name(),
             };
         }
         // The worktree action is offered for this space's repository. A shell in

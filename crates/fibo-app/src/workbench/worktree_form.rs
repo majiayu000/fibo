@@ -28,8 +28,7 @@ impl Form {
 impl Workbench {
     pub(super) fn show_worktree_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let from = self.workspace.space_start_dir(&self.nav.space).to_owned();
-        let fallback =
-            fibo_core::new_worktree::name(&format!("shell {}", fibo_core::time::clock(now())));
+        let fallback = fibo_core::new_worktree::random_name();
         let field = cx.new(|cx| {
             Field::new(t!("工作树名称"), "", cx)
                 .compact()
@@ -293,6 +292,9 @@ thread_local! {
 impl Workbench {
     pub fn visual_base_button() -> Option<gpui::Point<gpui::Pixels>> {
         BASE_BUTTON.take()
+    }
+    pub fn visual_worktree_name(&self, cx: &gpui::App) -> Option<String> {
+        self.layout.worktree_form.as_ref().map(|f| f.name(cx))
     }
     pub fn visual_worktree_ready(&mut self, custom: bool, cx: &mut Context<Self>) -> bool {
         let Some(form) = self

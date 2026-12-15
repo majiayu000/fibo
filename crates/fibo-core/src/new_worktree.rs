@@ -10,6 +10,21 @@ pub const BRANCH_PREFIX: &str = "fibo/";
 const FALLBACK: &str = "session";
 const MAX_CHARS: usize = 40;
 
+/// Pick once per untitled launch so the dialog can keep its preview stable.
+/// The host handles collisions the same way as for a user-supplied name.
+pub fn random_name() -> String {
+    const ADJECTIVES: [&str; 16] = [
+        "amber", "blue", "calm", "coral", "dawn", "dusty", "golden", "green", "lucky", "misty",
+        "quiet", "red", "silver", "snowy", "sunny", "swift",
+    ];
+    const ANIMALS: [&str; 16] = [
+        "bear", "cat", "crane", "deer", "duck", "falcon", "fox", "hare", "koala", "lynx", "otter",
+        "owl", "panda", "seal", "tiger", "whale",
+    ];
+    let id = uuid::Uuid::new_v4().as_bytes()[0] as usize;
+    format!("{}-{}", ADJECTIVES[id >> 4], ANIMALS[id & 15])
+}
+
 /// A branch- and folder-safe name from a to-do title or a task's first sentence: letters
 /// and digits in any script, everything else one `-`. Never empty.
 pub fn name(title: &str) -> String {
@@ -56,6 +71,16 @@ pub fn candidate(folder: &Path, name: &str, n: usize) -> (PathBuf, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_names_are_two_readable_words_and_survive_normalization() {
+        let generated = random_name();
+        let (first, second) = generated.split_once('-').unwrap();
+        for word in [first, second] {
+            assert!(!word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase()));
+        }
+        assert_eq!(name(&generated), generated);
+    }
 
     #[test]
     fn names_keep_words_in_any_script_and_drop_the_rest() {
