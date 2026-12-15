@@ -14,6 +14,9 @@ mod model;
 #[path = "../src/terminal/screen.rs"]
 #[allow(dead_code)]
 mod screen;
+#[path = "../src/sync.rs"]
+#[allow(dead_code)]
+mod sync;
 #[path = "../src/ui/theme.rs"]
 #[allow(dead_code)]
 mod theme;

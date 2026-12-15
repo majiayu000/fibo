@@ -41,7 +41,7 @@ pub(super) fn rings(shown: usize) -> bool {
 /// How long ago every ring is held to have started, in visual tests; `None` runs the clock.
 #[cfg(feature = "visual-test")]
 fn held() -> Option<Duration> {
-    *probe::HELD.lock().unwrap()
+    *crate::sync::lock(&probe::HELD)
 }
 #[cfg(not(feature = "visual-test"))]
 fn held() -> Option<Duration> {
@@ -159,7 +159,7 @@ impl Workbench {
 impl Workbench {
     /// Holds every ring at `ms` past its jump; `None` lets it run.
     pub fn visual_hold_landing(ms: Option<u64>) {
-        *probe::HELD.lock().unwrap() = ms.map(Duration::from_millis);
+        *crate::sync::lock(&probe::HELD) = ms.map(Duration::from_millis);
     }
     /// The pane the last jump rang, while its ring shows.
     pub fn visual_landing(&self) -> Option<String> {

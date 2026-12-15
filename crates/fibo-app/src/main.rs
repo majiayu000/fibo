@@ -18,6 +18,7 @@ mod lifecycle;
 mod machines;
 mod model;
 mod startup_error;
+mod sync;
 mod terminal;
 mod ui;
 mod update;

@@ -270,7 +270,7 @@ impl Workbench {
                 return div().into_any_element();
             };
             let ws_idx = indices.get(index).copied().flatten();
-            let animate = window.is_window_active() && !fibo_core::effect::reduce_motion();
+            let animate = crate::ui::window_active(window) && !fibo_core::effect::reduce_motion();
             entity.update(app, |this, cx| {
                 let card = if column == Column::Todo {
                     lookup_task(&this.workspace.tasks, ws_idx, row_id).map_or_else(

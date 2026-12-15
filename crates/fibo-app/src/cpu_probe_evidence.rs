@@ -42,6 +42,8 @@ mod ack;
 mod decorations;
 #[path = "cpu_probe_evidence/history.rs"]
 mod history;
+#[path = "cpu_probe_evidence/isolation.rs"]
+mod isolation;
 #[path = "cpu_probe_evidence/plugins.rs"]
 mod plugins;
 #[path = "cpu_probe_evidence/recognition.rs"]
@@ -321,6 +323,10 @@ pub(super) fn start(
             };
             let line = if name == "redraw-check" {
                 redraw_check(handle, &pane, &directory, cx).await
+            } else if name == "blink-check" {
+                isolation::blink_check(handle, &pane, cx).await
+            } else if name == "board-isolation" {
+                isolation::board_isolation(handle, cx).await
             } else if name == "title-check" {
                 recognition::title_check(handle, cx)
             } else if name == "recognition-check" {

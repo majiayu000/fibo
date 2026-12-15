@@ -196,12 +196,18 @@ pub enum PaneEvent {
     Typed,
 }
 impl gpui::EventEmitter<PaneEvent> for Pane {}
-struct BlinkTick;
+pub struct BlinkTick;
 impl gpui::Render for BlinkTick {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         gpui::Empty
     }
 }
+#[cfg(feature = "visual-test")]
+pub(super) static NON_BLINK_RENDERS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(feature = "visual-test")]
+pub(super) static BLINK_RENDERS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 impl Focusable for Pane {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -424,7 +430,7 @@ impl Pane {
         }
     }
     fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focused = window.is_window_active() && self.focus.is_focused(window);
+        let focused = crate::ui::window_active(window) && self.focus.is_focused(window);
         if self.last_focus == focused {
             return;
         }
@@ -441,7 +447,7 @@ impl Pane {
             cx.set_global(crate::desktop::Watching(None));
         }
         let bytes = {
-            let state = self.connection.state.lock().unwrap();
+            let state = crate::sync::lock(&self.connection.state);
             state
                 .vt
                 .as_ref()

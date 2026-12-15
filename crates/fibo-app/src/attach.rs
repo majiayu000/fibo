@@ -74,7 +74,7 @@ impl Forward {
     }
 
     fn info(&self) -> std::sync::MutexGuard<'_, Option<Info>> {
-        self.info.lock().unwrap()
+        crate::sync::lock(&self.info)
     }
     /// Asks the way `via` what that machine is.
     fn ask(&self, via: Via) -> io::Result<Answer> {
@@ -99,9 +99,9 @@ impl Forward {
         }
         self.learn_identity(via, &machine.0);
         if via == Via::Ssh {
-            *self.remote.lock().unwrap() = remote;
+            *crate::sync::lock(&self.remote) = remote;
         } else {
-            *self.preferred_relay.lock().unwrap() = preferred_relay;
+            *crate::sync::lock(&self.preferred_relay) = preferred_relay;
         }
         let mut info = self.info();
         if info.is_none() || via == Via::Ssh {
@@ -114,7 +114,7 @@ impl Forward {
         Ok(())
     }
     fn learn_identity(&self, via: Via, id: &str) {
-        let mut ids = self.ids.lock().unwrap();
+        let mut ids = crate::sync::lock(&self.ids);
         let relay_was_only_identity = ids[slot(Via::Ssh)].as_deref().is_none_or(str::is_empty)
             && ids[slot(Via::Relay)].is_some();
         ids[slot(via)] = Some(id.to_owned());
@@ -126,7 +126,7 @@ impl Forward {
                 t!("配对的不是这台（重新 fibo remote join）").to_owned(),
                 relay_was_only_identity,
             );
-            if let Some(mut child) = self.children[slot(Via::Relay)].lock().unwrap().take() {
+            if let Some(mut child) = crate::sync::lock(&self.children[slot(Via::Relay)]).take() {
                 let _ = child.kill();
                 let _ = child.wait();
             }
@@ -158,7 +158,7 @@ impl Host {
             true => socket.to_owned(),
             false => socket.join("workbench.sock"),
         };
-        let forwards = FORWARDS.lock().unwrap();
+        let forwards = crate::sync::lock(&FORWARDS);
         Host(forwards.iter().find(|f| f.local == local).cloned())
     }
     /// Another machine's: its folders, files, shell and Agents are there, not here.
@@ -173,7 +173,7 @@ impl Host {
             .as_ref()
             .ok_or_else(|| io::Error::other("not attached"))?;
         let check_registered = || -> io::Result<()> {
-            let registered = FORWARDS.lock().unwrap();
+            let registered = crate::sync::lock(&FORWARDS);
             attempt.check()?;
             if forward.stopped.load(Ordering::Acquire)
                 || !registered.iter().any(|f| Arc::ptr_eq(f, forward))
@@ -244,7 +244,7 @@ impl Host {
         if (f.spec.via == Via::Relay && f.ways.is_none())
             || f.ways
                 .as_ref()
-                .is_some_and(|ways| ways.is_stopped() || f.remote.lock().unwrap().is_empty())
+                .is_some_and(|ways| ways.is_stopped() || crate::sync::lock(&f.remote).is_empty())
         {
             return Some(Err(io::Error::other(t!(
                 "{host} 经中继连着，这里不能在那台上运行命令；到那台电脑上操作，或改用 ssh 连它",
@@ -278,7 +278,7 @@ fn pinned_command(forward: &Forward, args: &[&str]) -> io::Result<String> {
     let expected = quote_posix(expected);
     drop(info);
     let identity =
-        PathBuf::from(forward.remote.lock().unwrap().as_str()).with_file_name("machine-id");
+        PathBuf::from(crate::sync::lock(&forward.remote).as_str()).with_file_name("machine-id");
     let identity = quote_posix(&identity.to_string_lossy());
     let problem = quote_posix(problem);
     let quoted: Vec<String> = args.iter().map(|arg| quote_posix(arg)).collect();
@@ -336,7 +336,7 @@ pub fn start(host: &str, root: &Path, attempt: &Attempt) -> io::Result<Host> {
     let kept = register(&forward, root, attempt, relay)?;
     if let Err(e) = ensure_forward(&kept, attempt) {
         let removed = if Arc::ptr_eq(&kept, &forward) {
-            let mut forwards = FORWARDS.lock().unwrap();
+            let mut forwards = crate::sync::lock(&FORWARDS);
             let mut removed = None;
             forwards.retain(|f| {
                 if !Arc::ptr_eq(f, &forward) {
@@ -436,7 +436,7 @@ fn register(
     attempt: &Attempt,
     relay: Option<About>,
 ) -> io::Result<Arc<Forward>> {
-    let mut forwards = FORWARDS.lock().unwrap();
+    let mut forwards = crate::sync::lock(&FORWARDS);
     attempt.check()?;
     if let Some(kept) = forwards.iter().find(|f| f.local == forward.local) {
         return Ok(kept.clone());
@@ -470,7 +470,7 @@ fn register(
 
 /// The ways to `host` as this window takes them now; None while it is not reached.
 pub fn route(host: &str) -> Option<Route> {
-    let forwards = FORWARDS.lock().unwrap();
+    let forwards = crate::sync::lock(&FORWARDS);
     let f = forwards.iter().find(|f| f.spec.host == host)?;
     match &f.ways {
         Some(ways) => ways.route(true),
@@ -512,7 +512,7 @@ fn ensure_forward(forward: &Forward, attempt: &Attempt) -> io::Result<()> {
             if local::Stream::connect(&forward.local).is_ok() {
                 return Ok(());
             }
-            if let Some(error) = forward.ssh_problem.lock().unwrap().as_ref() {
+            if let Some(error) = crate::sync::lock(&forward.ssh_problem).as_ref() {
                 return Err(io::Error::other(error.clone()));
             }
             std::thread::sleep(Duration::from_millis(100));
@@ -551,7 +551,7 @@ fn stop_forward(forward: &Forward) {
         ways.stop();
     }
     for child in &forward.children {
-        if let Some(mut child) = child.lock().unwrap().take() {
+        if let Some(mut child) = crate::sync::lock(child).take() {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -564,7 +564,7 @@ fn stop_forward(forward: &Forward) {
 }
 pub fn forget(host: &str) {
     let removed: Vec<Arc<Forward>> = {
-        let mut forwards = FORWARDS.lock().unwrap();
+        let mut forwards = crate::sync::lock(&FORWARDS);
         let mut removed = Vec::new();
         forwards.retain(|f| {
             if f.spec.host != host {
@@ -595,7 +595,7 @@ pub fn forget(host: &str) {
 /// Ends every forward as the app quits.
 pub fn stop() {
     let removed: Vec<Arc<Forward>> = {
-        let mut forwards = FORWARDS.lock().unwrap();
+        let mut forwards = crate::sync::lock(&FORWARDS);
         for forward in forwards.iter() {
             forward.stopped.store(true, Ordering::Release);
         }
@@ -691,23 +691,18 @@ fn relay_about(spec: &Spec) -> io::Result<Answer> {
 /// The first forward's running `ssh -L`, for the evidence that drops it and sees it back.
 #[cfg(feature = "visual-test")]
 pub fn visual_link_pid() -> Option<u32> {
-    let forwards = FORWARDS.lock().unwrap();
+    let forwards = crate::sync::lock(&FORWARDS);
     let first = forwards.first()?;
-    (first.children[slot(first.spec.via)]
-        .lock()
-        .unwrap()
-        .as_ref())
-    .map(Child::id)
+    crate::sync::lock(&first.children[slot(first.spec.via)])
+        .as_ref()
+        .map(Child::id)
 }
 /// Ends that `ssh -L` as a dropped network would; its supervisor starts another.
 #[cfg(feature = "visual-test")]
 pub fn visual_drop_link() {
-    let forwards = FORWARDS.lock().unwrap();
+    let forwards = crate::sync::lock(&FORWARDS);
     if let Some(forward) = forwards.first()
-        && let Some(child) = forward.children[slot(forward.spec.via)]
-            .lock()
-            .unwrap()
-            .as_mut()
+        && let Some(child) = crate::sync::lock(&forward.children[slot(forward.spec.via)]).as_mut()
     {
         let _ = child.kill();
     }

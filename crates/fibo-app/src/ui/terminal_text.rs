@@ -159,32 +159,32 @@ fn state() -> &'static RwLock<TerminalText> {
     TEXT.get_or_init(|| RwLock::new(TerminalText::load()))
 }
 pub fn current() -> TerminalText {
-    state().read().unwrap().clone()
+    crate::sync::read(state()).clone()
 }
 #[cfg(feature = "visual-test")]
 pub fn visual_cursor_blink(enabled: bool) -> bool {
-    std::mem::replace(&mut state().write().unwrap().cursor_blink, enabled)
+    std::mem::replace(&mut crate::sync::write(state()).cursor_blink, enabled)
 }
 pub fn size() -> f32 {
-    state().read().unwrap().size
+    crate::sync::read(state()).size
 }
 pub fn option_key() -> OptionKey {
-    state().read().unwrap().option_key
+    crate::sync::read(state()).option_key
 }
 pub fn line_height() -> f32 {
-    state().read().unwrap().line_height
+    crate::sync::read(state()).line_height
 }
 pub fn padding_of() -> f32 {
-    state().read().unwrap().padding
+    crate::sync::read(state()).padding
 }
 pub fn faint() -> f32 {
-    state().read().unwrap().faint
+    crate::sync::read(state()).faint
 }
 pub fn min_contrast() -> f32 {
-    state().read().unwrap().min_contrast
+    crate::sync::read(state()).min_contrast
 }
 pub fn cursor_shape() -> CursorDefault {
-    state().read().unwrap().cursor_shape
+    crate::sync::read(state()).cursor_shape
 }
 /// Changes whenever a setting does, for what is laid out once from them.
 pub fn generation() -> u64 {
@@ -194,7 +194,7 @@ pub fn generation() -> u64 {
 /// the file, or uninstalled since) would fall through to a proportional face whose letters
 /// miss the cells; the monospace default stands in, and the setting stays as you wrote it.
 pub fn face(mut face: gpui::Font, installed: impl Fn(&str) -> bool) -> gpui::Font {
-    let text = state().read().unwrap();
+    let text = crate::sync::read(state());
     if !text.family.is_empty() && installed(&text.family) {
         face.family = text.family.clone().into();
     }
@@ -206,7 +206,7 @@ pub fn face(mut face: gpui::Font, installed: impl Fn(&str) -> bool) -> gpui::Fon
 /// The face for text past ASCII, given the terminal's own.
 pub fn non_ascii_face(face: &gpui::Font) -> gpui::Font {
     let mut out = face.clone();
-    let text = state().read().unwrap();
+    let text = crate::sync::read(state());
     if !text.non_ascii_family.is_empty() {
         out.family = text.non_ascii_family.clone().into();
     }
@@ -219,7 +219,7 @@ pub fn path() -> Option<PathBuf> {
 pub fn update(value: TerminalText) -> Result<(), String> {
     let path = path().ok_or(t!("找不到配置目录"))?;
     let value = save_at(&path, value)?;
-    *state().write().unwrap() = value;
+    *crate::sync::write(state()) = value;
     GENERATION.fetch_add(1, Ordering::Relaxed);
     Ok(())
 }

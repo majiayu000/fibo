@@ -293,7 +293,7 @@ impl Workbench {
         out
     }
     fn machine_cards(&self, index: usize, space: Option<&str>) -> Vec<RemoteCard> {
-        let view = self.machines[index].view.lock().unwrap();
+        let view = crate::sync::lock(&self.machines[index].view);
         let machine =
             (view.machine.as_ref()).map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
         let online = view.link == Link::Online;
@@ -323,7 +323,7 @@ impl Workbench {
     }
     fn remote_card_at(&self, id: &str) -> Option<RemoteCard> {
         let (index, target, ended) = parse(id)?;
-        let view = self.machines.get(index)?.view.lock().unwrap();
+        let view = crate::sync::lock(&self.machines.get(index)?.view);
         let machine =
             (view.machine.as_ref()).map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
         let (target, column) = if ended {
@@ -433,10 +433,7 @@ impl Workbench {
         let open = r.target.clone();
         let route = std::sync::Arc::downgrade(&self.machines[index].view);
         let name = r.machine.clone();
-        let instance = self.machines[index]
-            .view
-            .lock()
-            .unwrap()
+        let instance = crate::sync::lock(&self.machines[index].view)
             .snapshot
             .as_ref()
             .map(|(id, _)| id.clone());
@@ -461,7 +458,7 @@ impl Workbench {
                     return;
                 };
                 {
-                    let view = route.lock().unwrap();
+                    let view = crate::sync::lock(&route);
                     if view.link != Link::Online
                         || view.spec.quiet
                         || matches!(open, Target::Session(_)) && instance.is_none()

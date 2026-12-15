@@ -36,7 +36,7 @@ impl Pane {
             return false;
         }
         let result = (|| {
-            let state = self.connection.state.lock().unwrap();
+            let state = crate::sync::lock(&self.connection.state);
             let Some(v) = state.vt.as_ref().filter(|_| state.writable) else {
                 return Ok(None);
             };
@@ -459,7 +459,7 @@ impl Pane {
                 continue;
             }
             let result = {
-                let mut state = self.connection.state.lock().unwrap();
+                let mut state = crate::sync::lock(&self.connection.state);
                 let read_only = !state.writable;
                 if let Some(v) = &mut state.vt {
                     let to = ScrollViewport::Delta(if lines > 0 { -1 } else { 1 });

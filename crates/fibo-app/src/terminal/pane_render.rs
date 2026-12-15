@@ -75,13 +75,18 @@ impl Render for Pane {
             && self.capture.is_some()
             && !self.connection.dirty.load(Ordering::Acquire);
         if !blink_only {
+            #[cfg(feature = "visual-test")]
+            super::NON_BLINK_RENDERS.fetch_add(1, Ordering::Relaxed);
             self.restore_reading(window, cx);
             self.refresh_cwd(cx);
             self.connection.dirty.store(false, Ordering::Release);
             self.sync_scheme();
+        } else {
+            #[cfg(feature = "visual-test")]
+            super::BLINK_RENDERS.fetch_add(1, Ordering::Relaxed);
         }
         let shared = self.connection.state.clone();
-        let mut state = shared.lock().unwrap();
+        let mut state = crate::sync::lock(&shared);
         if !blink_only {
             if let Some(vt) = state.vt.as_mut() {
                 self.showing_kept = false;
