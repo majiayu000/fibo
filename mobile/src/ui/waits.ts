@@ -107,6 +107,8 @@ export function stillBlocks(
 
 /**
  * An Agent started but no conversation yet: it may be showing a menu of its own first (an
- * update offer, a login choice), which no log or hook reports. The terminal and its keys.
+ * update offer, a login choice), which no log or hook reports. Only a preview is safe.
  */
-export const starting = (): WaitView => ({ text: tr('Agent 还没开始对话；它要是在终端里问你什么，在这里答'), options: [], keys: true, computer: '' });
+export const starting = (): WaitView => ({
+  text: tr('Agent 还没开始对话'), options: [], keys: false, computer: tr('可以先看终端，有问题请在电脑上处理'),
+});

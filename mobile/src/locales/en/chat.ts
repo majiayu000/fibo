@@ -37,7 +37,8 @@ export const chat: Record<string, Entry> = {
   '它在等你从上面的选项里选一个；想说别的，先按 Esc 关掉选择框': 'It’s waiting for you to pick one of the options above. To say something else, press Esc to close the menu first',
   '它开着一个选择框，这段话会落进框里、回车会选中当前那一项。确定要发，再点一次发送':
     'A menu is open: this text will go into it and Return will pick the highlighted item. To send it anyway, tap Send again',
-  'Agent 还没开始对话；它要是在终端里问你什么，在这里答': 'The Agent hasn’t started a conversation yet. If it asks you something in the terminal, answer here',
+  'Agent 还没开始对话': 'The agent hasn’t started a conversation yet',
+  '可以先看终端，有问题请在电脑上处理': 'Preview the terminal here and handle any prompts on the computer.',
   不信任: 'Don’t trust',
   跳过这次: 'Skip this time',
   现在更新: 'Update now',

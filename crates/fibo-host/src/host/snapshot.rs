@@ -176,6 +176,17 @@ impl Host {
                 Some(_) => (),
                 None => c.screen_check = seen.fallback(),
             }
+            // Numbered buttons and their labels must describe the same observation.
+            // A transcript from an earlier dialog may still be waiting for input.
+            if let Some(question) = seen.question() {
+                if seen.rule().is_some_and(|r| r.id == "choice") {
+                    c.waiting = question.to_owned();
+                    c.choices = wait::numbered_choices(seen);
+                } else if crate::screen_plan::is_plan(seen) {
+                    c.waiting = seen.plan.as_deref().unwrap_or(question).to_owned();
+                    c.choices.clear();
+                }
+            }
         }
         // What the program itself reports outranks every guess above and the log: it is
         // the program's own word, not a reading of its output.

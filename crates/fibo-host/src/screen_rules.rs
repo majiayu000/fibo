@@ -346,6 +346,7 @@ pub struct Explained {
     pub found: Result<Hit, Vec<Miss>>,
     /// The host may bind a reply to the command, diff or plan above the menu.
     pub(crate) context: Option<[u8; 32]>,
+    pub(crate) plan: Option<String>,
 }
 /// A menu's 「don't ask again」 option: the key that takes it and its words as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -358,6 +359,7 @@ impl PartialEq for Explained {
         Arc::ptr_eq(&self.rules, &other.rules)
             && self.found == other.found
             && self.context == other.context
+            && self.plan == other.plan
     }
 }
 impl Eq for Explained {}
@@ -551,6 +553,7 @@ pub fn explain(rules: Arc<Rules>, tail: &str) -> Explained {
                     rules,
                     found,
                     context: None,
+                    plan: None,
                 };
             }
             Err(miss) => misses.push(miss),
@@ -560,6 +563,7 @@ pub fn explain(rules: Arc<Rules>, tail: &str) -> Explained {
         rules,
         found: Err(misses),
         context: None,
+        plan: None,
     }
 }
 /// A numbered menu entry: whether a cursor marks it, its number, its text.

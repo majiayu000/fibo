@@ -426,6 +426,8 @@ fn a_permission_wait_reaches_the_first_banner_without_enabling_terminal_answers(
         host.snapshot().content["live"].as_ref(),
         &Content {
             live_pending: true,
+            waiting: "Which option?".into(),
+            choices: vec!["First".into(), "Second".into()],
             ..waiting
         }
     );

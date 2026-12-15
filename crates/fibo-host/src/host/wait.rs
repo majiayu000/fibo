@@ -85,6 +85,12 @@ impl Host {
         if wait.session != s.id {
             return None;
         }
+        if crate::screen_plan::is_plan(screen)
+            && (screen.plan.is_none()
+                || crate::screen_plan::auto_or_manual(screen) == fibo_core::content::PlanMenu::None)
+        {
+            return None;
+        }
         let run = self.run_token(terminal)?;
         let mut hash = Sha256::new()
             .chain_update(run)
@@ -288,6 +294,32 @@ impl Host {
     }
 }
 
+/// The card serializes choices as 1..n. Unknown or missing numbers must
+/// not be silently renumbered, even if a log supplies plausible labels.
+pub(super) fn numbered_choices(seen: &Explained) -> Vec<String> {
+    if !seen.rule().is_some_and(|r| r.id == "choice") {
+        return Vec::new();
+    }
+    let mut labels = Vec::new();
+    if let Ok(hit) = &seen.found {
+        for (_, n, text) in hit
+            .evidence
+            .iter()
+            .filter_map(|l| crate::screen_rules::option(l))
+        {
+            if n as usize != labels.len() + 1 || text.is_empty() {
+                return Vec::new();
+            }
+            labels.push(text.to_owned());
+        }
+    }
+    if labels.len() < 2 {
+        Vec::new()
+    } else {
+        labels
+    }
+}
+
 fn menu_key(seen: &Explained, key: &str) -> bool {
     use fibo_core::content::PlanMenu;
     if !seen.waiting() || seen.blocks_chat_input() {
@@ -307,12 +339,9 @@ fn menu_key(seen: &Explained, key: &str) -> bool {
         return true;
     }
     key.len() == 1
-        && seen.found.as_ref().is_ok_and(|hit| {
-            hit.evidence
-                .iter()
-                .filter_map(|line| crate::screen_rules::option(line))
-                .any(|(_, number, _)| number.to_string() == key)
-        })
+        && key
+            .parse::<usize>()
+            .is_ok_and(|n| (1..=numbered_choices(seen).len()).contains(&n))
 }
 
 /// A single menu press is prepared at the head of the PTY writer queue.
@@ -377,6 +406,75 @@ pub(super) fn press(
 mod tests {
     use super::*;
     use crate::screen_rules::{default_rules, explain};
+    #[test]
+    fn a_phone_can_only_act_on_numbers_from_the_observed_screen() {
+        let (mut host, root) = crate::host::tests::fixture();
+        host.workspace = fibo_core::sample::every_state();
+        let id = "pty-running";
+        host.bind_process(std::process::id(), id, "running");
+        let c = Arc::make_mut(host.workspace.content.get_mut("running").unwrap());
+        c.turn = fibo_core::content::Turn::Waiting;
+        c.waiting = "Old question".into();
+        c.choices = vec!["production".into(), "staging".into()];
+        let original = include_str!("../../tests/fixtures/screens/claude/choice-deploy.txt");
+        let observe = |host: &mut Host, screen: &str| {
+            let seen = explain(default_rules(), screen);
+            assert!(seen.waiting());
+            host.set_screen_wait(id, Some(seen)).unwrap();
+            fibo_core::remote_cards::cards(
+                &host.snapshot(),
+                &host.recognition,
+                fibo_core::content::now(),
+            )
+            .into_iter()
+            .find(|c| c.id == id)
+            .unwrap()
+        };
+        let card = observe(&mut host, original);
+        assert!(card.wait_instance.is_some());
+        let text = card.waiting.unwrap();
+        assert!(text.contains("要部署到哪个环境"), "{text}");
+        assert!(
+            text.contains("1. staging") && text.contains("2. production"),
+            "{text}"
+        );
+        let changed = observe(&mut host, &original.replace("staging", "preview"));
+        assert_ne!(card.wait_instance, changed.wait_instance);
+        assert!(changed.waiting.unwrap().contains("1. preview"));
+        let gap = original.replace("2. production", "4. production");
+        assert!(!menu_key(&explain(default_rules(), &gap), "1"));
+        assert!(menu_key(&explain(default_rules(), &gap), "down"));
+        assert_eq!(host.workspace.content["running"].waiting, "Old question");
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_a_menu_with_its_own_plan_body_can_offer_a_plan_start() {
+        let (mut host, root) = crate::host::tests::fixture();
+        host.workspace = fibo_core::sample::every_state();
+        let id = "pty-running";
+        host.bind_process(std::process::id(), id, "running");
+        let original = include_str!("../../tests/fixtures/screens/claude/plan-wide-real.txt");
+        let mut seen = explain(default_rules(), original);
+        let log = Arc::make_mut(host.workspace.content.get_mut("running").unwrap());
+        log.turn = fibo_core::content::Turn::Waiting;
+        log.waiting = "Old plan".into();
+        log.choices = vec!["Old option".into()];
+        host.set_screen_wait(id, Some(seen.clone())).unwrap();
+        assert!(host.wait_instance(id).is_none());
+        approval::bind_context(&mut seen, original).unwrap();
+        host.set_screen_wait(id, Some(seen)).unwrap();
+        let view = host.snapshot();
+        let content = &view.content["running"];
+        assert!(content.wait_instance.is_some());
+        assert!(content.waiting.contains("walk-plan"));
+        assert!(!content.waiting.contains("BYPASS"));
+        assert!(content.choices.is_empty());
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn same_words_cannot_authorize_another_command_plan_or_execution() {
         let (mut host, root) = crate::host::tests::fixture();

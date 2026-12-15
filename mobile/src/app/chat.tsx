@@ -721,7 +721,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       {!!view && (
         <WaitPanel
           key={JSON.stringify([machine, device, terminal, ...approvalScope(card)])}
-          view={view} canKey={supports(m, 'keys') && (starting ? !card?.session : !!card?.session && !!instance)}
+          view={view} canKey={supports(m, 'keys') && !starting && !!card?.session && !!instance}
           onKey={press} onTerminal={() => setTerm(true)}
         />
       )}

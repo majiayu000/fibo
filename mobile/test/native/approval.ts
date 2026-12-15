@@ -127,6 +127,13 @@ test('a new pairing receives neither a draft nor a write from the previous one',
   expect(sent.map(x => x.op)).toEqual(['answer']);
 });
 
+test('a startup prompt has no target for a delayed Enter, even before the conversation starts', async () => {
+  const shell = { id: 't', agent: 'codex', phase: 'shell' } as Card;
+  machine.cards = [shell];
+  await expect(pressWaitKey('m', 'pair', shell, 'enter')).rejects.toThrow('问题已变化');
+  expect(sent).toHaveLength(0);
+});
+
 test('one wait choice carries the observation, never a delayed text or enter', async () => {
   const menu = { ...card, approval: undefined, waiting: 'one or two?', turn: '1' };
   machine.cards = [{ ...menu }];

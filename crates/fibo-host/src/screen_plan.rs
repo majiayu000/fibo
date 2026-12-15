@@ -13,6 +13,28 @@ pub(crate) fn is_plan(seen: &Explained) -> bool {
         .is_some_and(|r| matches!(r.id.as_str(), "plan" | "plan-keep-planning"))
 }
 
+/// Present only the body bounded by the current plan's own separators.
+pub(crate) fn body(tail: &str) -> Option<String> {
+    let (_, shown) = tail.rsplit_once("Here is Claude's plan:")?;
+    let mut lines = shown
+        .lines()
+        .map(str::trim_end)
+        .skip_while(|l| l.is_empty());
+    let separator = |line: &str| line.trim().starts_with("╌╌╌");
+    if !separator(lines.next()?) {
+        return None;
+    }
+    let mut body = Vec::new();
+    for line in lines {
+        if separator(line) {
+            let text = body.join("\n").trim().to_owned();
+            return (!text.is_empty()).then_some(text);
+        }
+        body.push(line);
+    }
+    None
+}
+
 /// Classifies Claude's plan-confirmation menu on screen for safe phone buttons.
 pub fn auto_or_manual(seen: &Explained) -> PlanMenu {
     let Some(hit) = seen.found.as_ref().ok() else {

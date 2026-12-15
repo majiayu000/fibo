@@ -51,6 +51,9 @@ pub(super) fn bind_context(
         .approval()
         .map(|_| crate::screen_ask::described_approval(seen, tail))
         .transpose()?;
+    if crate::screen_plan::is_plan(seen) {
+        seen.plan = crate::screen_plan::body(tail);
+    }
     let digest = match ask.as_ref() {
         Some(ask) if !ask.subject.is_empty() && !ask.truncated => {
             Sha256::digest(serde_json::to_vec(ask).map_err(io::Error::other)?)
