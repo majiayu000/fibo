@@ -38,7 +38,7 @@ pub fn of_program(state: &str) -> Status {
 pub fn apply(c: &mut Content, r: &ProgramReport) {
     c.live_pending |= r.child_pending
         || pending(&r.state)
-        || c.waits_for_answer()
+        || matches!(c.turn, Turn::Running | Turn::Waiting | Turn::Error)
         || c.background.is_some_and(|b| b.keeps_working() || b.wakes())
         || c.left_behind_detail().is_some();
     let turn = turn(&r.state);

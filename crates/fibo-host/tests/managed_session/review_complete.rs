@@ -291,6 +291,29 @@ fn a_live_prompt_vetoes_the_same_turn_and_only_a_new_request_can_retry() {
 }
 
 #[test]
+fn a_previous_done_report_cannot_hide_the_next_running_turn_from_review() {
+    let h = fixture();
+    report(&h, "done");
+    wait_for(&h, "completion report", |w| {
+        w.content
+            .get(&w.current_agent("first").unwrap().id)
+            .is_some_and(|c| c.signal_detail.contains("done"))
+    });
+    append_turn(&h, "two", false);
+    wait_for_turn(&h, "first", "two", Status::Review);
+    let w = h.workspace();
+    assert!(h.call(completion(&w, "first")).is_err());
+    assert!(h.workspace().terminal_tab("first").is_some());
+    assert_eq!(
+        h.workspace().current_agent("first").unwrap().outcome,
+        Outcome::Open
+    );
+    append_turn(&h, "three", true);
+    wait_for_turn(&h, "first", "three", Status::Review);
+    h.call(completion(&h.workspace(), "first")).unwrap();
+}
+
+#[test]
 fn root_done_does_not_discard_a_childs_request_for_input() {
     let h = fixture();
     let request = completion(&h.workspace(), "first");
