@@ -52,7 +52,13 @@ Download from the [latest release](https://github.com/majiayu000/fibo/releases/l
 brew install --cask majiayu000/tap/fibo
 ```
 
-Open Fibo, run `claude` or `codex` in its terminal, and the session shows up in the sidebar. A release downloaded from GitHub updates itself; one installed with Homebrew updates with `brew upgrade --cask fibo` (see [How do I update?](#faq)).
+**Try two sessions on macOS.** Fibo includes the integrations, not the agent CLIs.
+
+1. Open Fibo. If the welcome page says your CLI is missing, use **Install guide** and then **Installed? Look again**. If you already have a shell, skip the welcome steps.
+2. On the welcome page, check the folder or click **Choose project folder…**, then click **Empty terminal**. In that shell, run `claude` or `codex`.
+3. Leave the first session open. Press **⌘T** (the default for a new tab) and run the same CLI or the other one there. Check both sessions in the sidebar. Sessions started outside Fibo only appear on the board.
+
+A release downloaded from GitHub updates itself; one installed with Homebrew updates with `brew upgrade --cask fibo` (see [How do I update?](#faq)).
 
 **Windows (preview):** run `Fibo-Setup-<version>.exe`; it installs for your user only, no admin needed. The installer is not code-signed yet, so SmartScreen warns about an unknown publisher: choose *More info*, then *Run anyway*. The Windows build does not update itself; run the newer installer to update, after ending the terminals in Fibo first: on Windows the host cannot yet hand its terminals to the new version. 0.1.4 was tried on a real Windows x64 machine.
 
