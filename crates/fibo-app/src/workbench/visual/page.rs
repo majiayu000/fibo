@@ -17,6 +17,7 @@ impl Workbench {
             name,
             "Overview"
                 | "SpaceFromBoard"
+                | "RemoteSpaceFromBoard"
                 | "OverviewEnd"
                 | "OverviewList"
                 | "RemoteHistory"
@@ -65,6 +66,18 @@ impl Workbench {
         }
         match name {
             "SpaceFromBoard" => self.new_space(window, cx),
+            "RemoteSpaceFromBoard" => {
+                self.visual_remote_history(true, window, cx);
+                self.visual_choose_preset("machine-rail", cx);
+                self.set_machine_scope(Some("studio".into()));
+                let view = self.machine_view_by_host("studio").unwrap();
+                cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                self.visual_begin_add_machine_space(
+                    self.machine_index("studio").unwrap(),
+                    window,
+                    cx,
+                );
+            }
             // The status bar's 工作中 popover beside the sidebar: one session, one color.
             "StatusSessions" => self.statusbar = Some(super::statusbar::StatusPop::Sessions),
             // 额度's popover, with MOORING_FIXTURE_QUOTA_SPARE a week about to go unused.
