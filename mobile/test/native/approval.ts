@@ -10,7 +10,8 @@ mock.module('react-native', () => rn());
 let settings: () => Promise<{ confirmDanger: boolean }>;
 mock.module('../../src/store/settings', () => ({ readSettings: () => settings() }));
 const target = { machine: 'm', device: 'pair', terminal: 't', session: 's' };
-const card = { id: 't', session: 's', phase: 'waiting', approval: 'approve?', wait_instance: 'a' } as Card;
+const terminal: Card = { id: 't', space: 'space', tab: 'tab', cwd: '/tmp/example', phase: 'waiting' };
+const card: Card = { ...terminal, session: 's', approval: 'approve?', wait_instance: 'a' };
 const ask = { ...askFrom(null, 'approve?'), device: 'pair', instance: 'a' };
 const question = { text: 'approve?', instance: 'a' };
 const options = { device: 'pair', capability: 'approvalscope' };
@@ -56,8 +57,10 @@ test('a stop names the original execution without a legacy turn field, even if t
 });
 
 for (const op of ['trust', 'update'] as const) {
-  const prompt = { question: 'Trust?', folder: '/tmp/example' };
-  const shown = { id: 't', wait_instance: 'first', [op]: prompt } as Card;
+  const shown: Card = {
+    ...terminal, wait_instance: 'first',
+    ...(op === 'trust' ? { trust: { question: 'Trust?', folder: terminal.cwd } } : { update: { question: 'Update?' } }),
+  };
 
   test(op + ' binds the original pairing and startup prompt, even before a conversation exists', async () => {
     machine.ops = [op];
@@ -66,7 +69,7 @@ for (const op of ['trust', 'update'] as const) {
     expect(sent).toEqual([{
       op, options: { device: 'pair', capability: op },
       fields: {
-        terminal: 't', ...(op === 'trust' ? { folder: prompt.folder } : {}),
+        terminal: 't', ...(op === 'trust' ? { folder: terminal.cwd } : {}),
         [op]: { accept: false, instance: 'first' },
       },
     }]);
@@ -176,7 +179,7 @@ test('a new pairing receives neither a draft nor a write from the previous one',
 });
 
 test('a startup prompt has no target for a delayed Enter, even before the conversation starts', async () => {
-  const shell = { id: 't', agent: 'codex', phase: 'shell' } as Card;
+  const shell: Card = { ...terminal, agent: 'codex', phase: 'shell' };
   machine.cards = [shell];
   await expect(pressWaitKey('m', 'pair', shell, 'enter')).rejects.toThrow('问题已变化');
   expect(sent).toHaveLength(0);
