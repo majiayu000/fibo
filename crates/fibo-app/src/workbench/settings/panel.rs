@@ -229,11 +229,10 @@ impl Workbench {
         }
         self.search.hide();
         let values = self.workspace.settings.clone();
-        let busy = self.store.busy();
         let runtime = self.store.socket().parent().map(Path::to_path_buf);
         let remote = self.store.recognition().remote.clone();
         let view = cx.new(|cx| {
-            let mut view = SettingsView::new(values, busy, runtime, remote, cx);
+            let mut view = SettingsView::new(values, runtime, remote, cx);
             view.plugin_owner = self.host.attached().then(|| plugins::Owner {
                 name: self.host.name(),
                 socket: self.store.socket().to_owned(),
@@ -265,7 +264,13 @@ impl Workbench {
                     cx.notify();
                 }
             }
-            SettingsAction::Change(change) => this.edit(Edit::SetSetting(*change), cx),
+            SettingsAction::Change(change) => {
+                let id = this.edit_named(Edit::SetSetting(*change), cx);
+                view.update(cx, |v, cx| {
+                    v.start_setting(id, *change);
+                    cx.notify();
+                });
+            }
             SettingsAction::Remote {
                 enabled,
                 relay,
@@ -415,9 +420,43 @@ mod keyboard_tests {
     }
 
     #[gpui::test]
+    fn only_the_panels_pending_setting_can_settle_it(cx: &mut TestAppContext) {
+        let panel =
+            cx.new(|cx| SettingsView::new(Settings::default(), None, Default::default(), cx));
+        let id = RequestId::fresh();
+        let mut receipt = requests::Receipt {
+            id: Some(id.clone()),
+            error: None,
+            unknown_sent: None,
+            applied: None,
+            notice: Some("saved, refresh failed".into()),
+        };
+        panel.update(cx, |v, _| {
+            // A launch or a previous panel's edit may already be in flight.
+            assert!(v.saving.is_none());
+            assert!(!v.finish_setting(&receipt));
+            let seen = v.values.sound;
+            v.start_setting(id.clone(), Setting::Sound { seen, value: !seen });
+            receipt.id = Some(RequestId::fresh());
+            assert!(!v.finish_setting(&receipt));
+            assert!(v.owns_setting(Some(&id)));
+            assert_eq!(v.values.sound, seen);
+            receipt.id = Some(id);
+            assert!(v.finish_setting(&receipt));
+            assert_eq!(v.values.sound, !seen);
+            assert_eq!(v.save_note, receipt.notice);
+            assert!(v.saving.is_none());
+            // A later unrelated receipt cannot erase the warning.
+            receipt.notice = None;
+            assert!(!v.finish_setting(&receipt));
+            assert!(v.save_note.is_some());
+        });
+    }
+
+    #[gpui::test]
     fn default_agent_menu_keeps_its_opening_value_after_a_refresh(cx: &mut TestAppContext) {
-        let settings = cx
-            .new(|cx| SettingsView::new(Settings::default(), false, None, Default::default(), cx));
+        let settings =
+            cx.new(|cx| SettingsView::new(Settings::default(), None, Default::default(), cx));
         let choice = cx.new(|cx| {
             cx.subscribe(&settings, |choice, _, event, _| {
                 if let SettingsAction::Change(change) = event {
@@ -447,7 +486,7 @@ mod keyboard_tests {
             let outside_focus = cx.focus_handle().tab_stop(true);
             let settings = cx.new(|cx| {
                 let mut settings =
-                    SettingsView::new(Settings::default(), false, None, Default::default(), cx);
+                    SettingsView::new(Settings::default(), None, Default::default(), cx);
                 settings.page = Page::Notifications;
                 settings
             });

@@ -369,8 +369,9 @@ pub(super) struct SettingsView {
     keyboard_switches: Option<std::cell::RefCell<std::collections::BTreeMap<String, bool>>>,
     pub(super) page: Page,
     pub(super) values: Settings,
-    pub(super) busy: bool,
-    pub(super) save_error: Option<String>,
+    /// Only a write submitted by this panel can change its save indicator.
+    saving: Option<(RequestId, Setting)>,
+    save_note: Option<String>,
     text_error: Option<String>,
     /// Shared by the terminal font pickers until settings is closed and reopened.
     installed_font_names: std::cell::OnceCell<Vec<String>>,
@@ -420,7 +421,6 @@ impl SettingsView {
 impl SettingsView {
     pub(super) fn new(
         values: Settings,
-        busy: bool,
         runtime: Option<PathBuf>,
         remote: fibo_core::protocol::RemoteStatus,
         cx: &mut Context<Self>,
@@ -469,8 +469,8 @@ impl SettingsView {
             keyboard_switches: None,
             page: Page::General,
             values,
-            busy,
-            save_error: None,
+            saving: None,
+            save_note: None,
             text_error: None,
             installed_font_names: std::cell::OnceCell::new(),
             query,
@@ -493,9 +493,39 @@ impl SettingsView {
             editor: None,
         }
     }
+    pub(super) fn owns_setting(&self, id: Option<&RequestId>) -> bool {
+        self.saving
+            .as_ref()
+            .is_some_and(|(pending, _)| Some(pending) == id)
+    }
+
+    pub(super) fn start_setting(&mut self, id: RequestId, change: Setting) {
+        self.saving = Some((id, change));
+        self.save_note = None;
+    }
+
+    pub(super) fn finish_setting(&mut self, receipt: &requests::Receipt) -> bool {
+        if !self.owns_setting(receipt.id.as_ref()) {
+            return false;
+        }
+        // A confirmed field is known even when the full workspace could not
+        // be refreshed. Keep newer edits if the field changed in the meantime.
+        if receipt.notice.is_some()
+            && let Some((_, change)) = &self.saving
+            && let Ok(values) = self.values.changed(*change)
+        {
+            self.values = values;
+        }
+        self.save_note = receipt.message().map(str::to_owned);
+        if receipt.unknown_sent.is_none() {
+            self.saving = None;
+        }
+        true
+    }
+
     /// Sends a workspace setting to the host; nothing while the last one is saving.
     fn change(&self, cx: &mut Context<Self>, setting: Setting) {
-        if !self.busy {
+        if self.saving.is_none() || self.save_note.is_some() {
             cx.emit(SettingsAction::Change(setting));
         }
     }
@@ -705,10 +735,10 @@ impl SettingsView {
     }
     /// Saving, saved, or why it failed: one line under the pages.
     fn status(&self) -> gpui::Div {
-        let error = self.save_error.as_ref().or(self.text_error.as_ref());
+        let error = self.save_note.as_ref().or(self.text_error.as_ref());
         let (mark, text, color) = match error {
             Some(error) => ("!", error.clone(), Tone::Danger.ink()),
-            None if self.busy => ("…", t!("正在保存").into(), T::color(T::secondary())),
+            None if self.saving.is_some() => ("…", t!("正在保存").into(), T::color(T::secondary())),
             None => ("✓", t!("更改自动保存").into(), T::color(T::secondary())),
         };
         div()

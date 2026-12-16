@@ -54,7 +54,7 @@ impl Workbench {
                 relay: TEST_RELAY.into(),
                 ..Default::default()
             };
-            let mut panel = SettingsView::new(Settings::default(), false, None, remote, cx);
+            let mut panel = SettingsView::new(Settings::default(), None, remote, cx);
             panel.keyboard_switches = Some(Default::default());
             panel
         });

@@ -114,6 +114,8 @@ fn queued_save_retry(
 pub(super) struct Receipt {
     pub(super) id: Option<RequestId>,
     pub(super) error: Option<String>,
+    /// A confirmed write whose current workspace could not be read.
+    pub(super) notice: Option<String>,
     /// None for a definitive reply. Otherwise whether the request may have arrived.
     pub(super) unknown_sent: Option<bool>,
     pub(super) applied: Option<String>,
@@ -137,12 +139,20 @@ impl Receipt {
         Self {
             id,
             error: settled.words(),
+            notice: None,
             unknown_sent: match settled {
                 Settled::Unknown { sent, .. } => Some(*sent),
                 _ => None,
             },
             applied,
         }
+    }
+    fn refreshed(mut self, failure: Option<&str>) -> Self {
+        self.notice = failure.map(|e| t!("变更已保存，工作区刷新失败，请核对结果（{e}）", e));
+        self
+    }
+    pub(super) fn message(&self) -> Option<&str> {
+        self.error.as_deref().or(self.notice.as_deref())
     }
     fn belongs_to(&self, hosts: &hosts::Hosts) -> bool {
         self.id.as_ref().is_some_and(|id| {
@@ -163,10 +173,15 @@ impl Workbench {
     /// Marks a user action in flight; the label appears only if it outlasts 300ms.
     pub(super) fn begin_busy(&mut self, request: Option<&Request>, cx: &mut Context<Self>) {
         let seq = self.store.begin_busy(request);
-        if let Some(view) = &self.settings {
+        if let Some(Request::Edit {
+            request: Some(id),
+            edit: Edit::SetSetting(change),
+        }) = request
+            && let Some(view) = &self.settings
+            && view.read(cx).owns_setting(Some(id))
+        {
             view.update(cx, |v, cx| {
-                v.busy = true;
-                v.save_error = None;
+                v.start_setting(id.clone(), *change);
                 cx.notify();
             });
         }
@@ -221,7 +236,8 @@ impl Workbench {
                         .store
                         .observe_receipt(sent.as_deref(), instance.as_deref());
                 let save = this.tasks.uncertain_save(&request, &mut settled);
-                let receipt = Receipt::new(&request, &settled, current);
+                let receipt =
+                    Receipt::new(&request, &settled, current).refreshed(sync_error.as_deref());
                 let id = receipt.id.clone();
                 let mark = id
                     .as_ref()
@@ -287,8 +303,8 @@ impl Workbench {
                     }
                 }
                 this.settle_save(&receipt, current, cx);
-                if let Some(e) = &sync_error {
-                    this.error = Some(t!("变更已保存，工作区刷新失败，请核对结果（{e}）", e));
+                if let Some(notice) = &receipt.notice {
+                    this.error = Some(notice.clone());
                     this.unsure = None;
                 }
                 // OutcomeApplied carries the write's version, not a workspace snapshot.
@@ -301,12 +317,13 @@ impl Workbench {
                     this.sync(cx);
                 }
                 this.settle_drop(&receipt, cx);
-                if let Some(view) = &this.settings {
+                if let Some(view) = &this.settings
+                    && receipt.id.is_some()
+                {
                     view.update(cx, |v, cx| {
-                        v.values = this.workspace.settings.clone();
-                        v.busy = this.store.busy();
-                        v.save_error = receipt.error.clone();
-                        cx.notify();
+                        if v.finish_setting(&receipt) {
+                            cx.notify();
+                        }
                     });
                 }
                 if this.hosts.embedded {
@@ -319,16 +336,16 @@ impl Workbench {
     }
     pub(super) fn remote_receipt(&mut self, receipt: &Receipt, cx: &mut Context<Self>) {
         if !receipt.belongs_to(&self.hosts) {
-            if let Some(error) = &receipt.error {
-                self.remote_note = Some(error.clone());
+            if let Some(message) = receipt.message() {
+                self.remote_note = Some(message.to_owned());
                 cx.notify();
             }
             return;
         }
         let id = receipt.id.as_ref();
         let error = receipt.error.as_deref();
-        if let Some(error) = error {
-            self.error = Some(error.to_owned());
+        if let Some(message) = receipt.message() {
+            self.error = Some(message.to_owned());
             self.unsure = None;
         }
         self.settle_drop(receipt, cx);
@@ -540,6 +557,27 @@ mod tests {
             Some("lost"),
             Some(&retry)
         ));
+    }
+
+    #[test]
+    fn a_confirmed_write_reports_a_read_failure_without_becoming_retryable() {
+        let request = Request::Edit {
+            request: Some(RequestId::fresh()),
+            edit: Edit::SetSetting(Setting::Sound {
+                seen: false,
+                value: true,
+            }),
+        };
+        let receipt = Receipt::new(&request, &Settled::Confirmed(Reply::Ok), false)
+            .refreshed(Some("refresh failed"));
+        assert!(receipt.error.is_none());
+        assert!(!receipt.can_retry(&request));
+        assert!(!receipt.belongs_to(&hosts::Hosts::default()));
+        assert!(
+            receipt
+                .message()
+                .is_some_and(|s| s.contains("refresh failed"))
+        );
     }
 
     #[test]
