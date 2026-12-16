@@ -332,3 +332,5 @@
 "前景和背景的对比度只有 {contrast}:1，低于 {readable}:1，文字可能看不清" = "Foreground/background contrast is {contrast}:1, below {readable}:1; text may be hard to read"
 "找不到背景图 {path}" = "Background image not found: {path}"
 "应写成 #rrggbb，写的是 {value}" = "Expected #rrggbb, got {value}"
+"{id} 的版本和目录里登记的不一致，没有安装" = "The version of {id} differs from the listing. Nothing was installed."
+"插件版本、开关或确认内容已变化，请重新检查后再安装" = "The plugin version, enabled state or confirmation details changed. Review them again before installing."

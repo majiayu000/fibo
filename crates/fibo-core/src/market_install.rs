@@ -8,8 +8,9 @@ use std::{fs, io};
 pub struct Prepared {
     pub(super) stage: Option<PathBuf>,
     pub(super) plugins: PathBuf,
-    pub(super) source: InstalledFrom,
-    pub id: String,
+    pub(super) offer: Offer,
+    pub(super) confirmation: String,
+    pub(super) enabled: bool,
     /// What it will do once installed, read from the package.
     pub disclosure: Vec<String>,
     /// What it can do that the installed version cannot; empty on a first install.
@@ -26,7 +27,104 @@ impl Drop for Prepared {
         }
     }
 }
+fn digest(value: &impl Serialize) -> String {
+    sha256(&serde_json::to_vec(value).expect("plugin facts are strings, bytes and numbers"))
+}
+
+impl Offer {
+    /// The listing the window chose, including file hashes and publisher. A different
+    /// catalog path or an extra historical version doesn't change this package.
+    pub fn fingerprint(&self) -> String {
+        let e = &self.entry;
+        let publisher = match &self.publisher {
+            Publisher::Official => None,
+            Publisher::Signed { name, .. } => Some(name.clone()),
+            Publisher::Unsigned => Some(self.origin_key()),
+        };
+        digest(&(
+            &e.id,
+            &e.version,
+            &e.name,
+            &e.description,
+            &e.provides,
+            &e.touches,
+            e.network,
+            e.mooring,
+            &e.files,
+            publisher,
+            self.publisher.key(),
+        ))
+    }
+}
+
 impl Prepared {
+    pub fn offer(&self) -> &Offer {
+        &self.offer
+    }
+    pub fn confirmation(&self) -> &str {
+        &self.confirmation
+    }
+    /// A successful commit leaves this switch in place. Changing it invalidates the review.
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Both before asking and under the install lock. Bind the question to this copy
+    /// and what would be lost or run, never to unrelated plugins in the same directory.
+    pub(super) fn review(&mut self, p: &Plugin) -> Result<Option<PathBuf>, String> {
+        let (plugins, offer) = (&self.plugins, &self.offer);
+        let e = &offer.entry;
+        self.enabled = !plugin::disabled(plugins)
+            .map_err(|e| e.to_string())?
+            .contains(&e.id);
+        no_conflict(plugins, p)?;
+        let old = plugin::discover(plugins)
+            .into_iter()
+            .find_map(|f| f.result.ok().filter(|o| o.id == e.id));
+        self.added = old.as_ref().map(|o| added(o, p)).unwrap_or_default();
+        self.replacing = old
+            .as_ref()
+            .map(|o| replacing(plugins, o, p, e, offer))
+            .unwrap_or_default();
+        // Nothing vouches for a first install from outside: say who it is, or that nobody says.
+        if old.is_none() {
+            self.replacing.extend(match &offer.publisher {
+                Publisher::Official => None,
+                Publisher::Signed { .. } => Some(t!(
+                    "发布者：{who}，第一次见到这个密钥，以后换了会问你",
+                    who = offer.publisher.said()
+                )),
+                Publisher::Unsigned => {
+                    Some(t!("这个目录没有签名，不能确认文件是谁发的").to_owned())
+                }
+            });
+        }
+        self.must_ask = !self.replacing.is_empty()
+            || match &old {
+                None => runs_commands(&p.provides),
+                Some(_) => !self.added.is_empty(),
+            };
+        self.confirmation = digest(&(
+            offer.fingerprint(),
+            old.as_ref().map(|o| {
+                (
+                    o.dir.as_os_str().as_encoded_bytes(),
+                    &o.version,
+                    &o.provides,
+                    &o.touches,
+                    o.network,
+                    declared(o),
+                )
+            }),
+            self.enabled,
+            self.must_ask,
+            &self.added,
+            &self.replacing,
+            &self.disclosure,
+        ));
+        Ok(old.map(|o| o.dir))
+    }
+
     /// What to tell someone before they confirm, one line each.
     pub fn lines(&self) -> Vec<String> {
         let what = if self.added.is_empty() {
@@ -36,26 +134,31 @@ impl Prepared {
         };
         self.replacing.iter().chain(what).cloned().collect()
     }
-    /// Swaps it in as `<plugins>/<id>`, replacing whichever directory holds this id now,
+    /// Swaps it in as `<plugins>/<id>`, replacing the copy reviewed above,
     /// and runs its setup. Only a setup that worked makes it the installed version: when an
     /// update's fails, the old version comes back; when a first install's fails, it stays
     /// but off. Either way what the failed setup managed is undone as far as its teardown
     /// can, and no failure is called installed.
     pub fn commit(mut self) -> Result<PathBuf, String> {
         use crate::setup::Phase;
-        let stage = self.stage.take().ok_or(t!("已经装过了"))?;
-        let (plugins, id) = (self.plugins.clone(), self.id.clone());
+        let (plugins, id) = (self.plugins.clone(), self.offer.entry.id.clone());
+        let _held = plugin::lock(&plugins)?;
+        let stage = self.stage.as_ref().ok_or(t!("已经装过了"))?;
+        for f in &self.offer.entry.files {
+            let bytes = fs::read(stage.join(&f.path)).map_err(|e| e.to_string())?;
+            self.offer.verify(f, &bytes)?;
+        }
+        let staged = plugin::check(stage)?;
+        let shown = self.confirmation.clone();
+        let target = self.review(&staged)?;
+        if self.confirmation != shown {
+            return Err(t!("插件版本、开关或确认内容已变化，请重新检查后再安装").into());
+        }
+        let stage = self.stage.take().expect("checked above");
         let discard = |err: String| {
             let _ = std::fs::remove_dir_all(&stage);
             err
         };
-        let _held = plugin::lock(&plugins).map_err(discard)?;
-        let off = plugin::disabled(&plugins).map_err(|e| discard(e.to_string()))?;
-        let target = plugin::discover(&plugins)
-            .into_iter()
-            .find(|f| f.result.as_ref().is_ok_and(|p| p.id == id))
-            .map(|f| f.dir)
-            .filter(|d| d.parent() == Some(plugins.as_path()));
         let target = match target {
             Some(dir) => dir,
             // `<id>` may hold another plugin (an example copied and renamed) or a broken
@@ -69,7 +172,7 @@ impl Prepared {
             }
             None => plugins.join(&id),
         };
-        let on = !off.contains(&id);
+        let on = self.enabled;
         let had = target.exists();
         let provides_setup =
             |dir: &Path| plugin::check(dir).is_ok_and(|p| p.provides.contains(&Kind::Setup));
@@ -144,8 +247,14 @@ impl Prepared {
     }
     /// Keeps where it came from, for the next time something offers to replace it.
     fn save_source(&self) {
-        if let Err(error) = write_source(&self.plugins, &self.id, &self.source) {
-            eprintln!("plugin {}: failed to save {SOURCE_FILE}: {error}", self.id);
+        let e = &self.offer.entry;
+        let source = InstalledFrom {
+            from: self.offer.origin_key(),
+            files: e.files.iter().map(|f| f.path.clone()).collect(),
+            key: self.offer.publisher.key(),
+        };
+        if let Err(error) = write_source(&self.plugins, &e.id, &source) {
+            eprintln!("plugin {}: failed to save {SOURCE_FILE}: {error}", e.id);
         }
     }
 }

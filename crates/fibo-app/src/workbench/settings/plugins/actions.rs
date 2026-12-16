@@ -29,7 +29,7 @@ impl SettingsView {
                 Ok(p) if p.must_ask => {
                     this.market.working = None;
                     // The question is asked where its answer can be read in full.
-                    let id = p.id.clone();
+                    let id = p.offer().entry.id.clone();
                     this.market.confirm = Some(machine::Confirm::Here(p));
                     this.open_item(id, cx);
                 }
@@ -52,7 +52,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.market.confirm = None;
-        self.market.working = Some(prepared.id.clone());
+        self.market.working = Some(prepared.offer().entry.id.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move { prepared.commit() }).await;

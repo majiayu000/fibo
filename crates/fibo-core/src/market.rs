@@ -651,6 +651,16 @@ impl Offer {
             Source::Remote(_) => t!("远程目录"),
         }
     }
+    fn verify(&self, f: &FileEntry, bytes: &[u8]) -> Result<(), String> {
+        if bytes.len() as u64 != f.size || sha256(bytes) != f.sha256 {
+            return Err(t!(
+                "{id} 的 {path} 和目录里登记的不一致（大小或 sha256 不对），没有安装",
+                id = self.entry.id,
+                path = f.path
+            ));
+        }
+        Ok(())
+    }
     /// Fetches and checks it into a staging directory without touching what is installed.
     /// A package that says more than its listing, or whose files the loaders refuse, stops
     /// here: an update can never replace a working plugin with one that does not load.
@@ -668,12 +678,9 @@ impl Offer {
         let mut prepared = Prepared {
             stage: Some(stage.clone()),
             plugins: plugins.to_owned(),
-            source: InstalledFrom {
-                from: self.origin_key(),
-                files: e.files.iter().map(|f| f.path.clone()).collect(),
-                key: self.publisher.key(),
-            },
-            id: e.id.clone(),
+            offer: self.clone(),
+            confirmation: String::new(),
+            enabled: false,
             disclosure: vec![],
             added: vec![],
             replacing: vec![],
@@ -681,13 +688,7 @@ impl Offer {
         };
         for f in &e.files {
             let bytes = self.fetch(&f.path)?;
-            if bytes.len() as u64 != f.size || sha256(&bytes) != f.sha256 {
-                return Err(t!(
-                    "{id} 的 {path} 和目录里登记的不一致（大小或 sha256 不对），没有安装",
-                    id = e.id,
-                    path = f.path
-                ));
-            }
+            self.verify(f, &bytes)?;
             let to = stage.join(&f.path);
             if let Some(parent) = to.parent() {
                 std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
@@ -701,6 +702,9 @@ impl Offer {
                 got = p.id,
                 expected = e.id
             ));
+        }
+        if p.version.as_deref().unwrap_or("0.0.0") != e.version {
+            return Err(t!("{id} 的版本和目录里登记的不一致，没有安装", id = e.id));
         }
         // What you are shown may never be less than what the package says of itself.
         if let Some(k) = p.provides.iter().find(|k| !e.provides.contains(k)) {
@@ -724,34 +728,8 @@ impl Offer {
             ));
         }
         loadable(&p)?;
-        no_conflict(plugins, &p)?;
-        let old = plugin::discover(plugins)
-            .into_iter()
-            .find_map(|f| f.result.ok().filter(|o| o.id == e.id));
         prepared.disclosure = disclosure_of(&p);
-        prepared.added = old.as_ref().map(|o| added(o, &p)).unwrap_or_default();
-        prepared.replacing = old
-            .as_ref()
-            .map(|o| replacing(plugins, o, &p, e, self))
-            .unwrap_or_default();
-        // Nothing vouches for a first install from outside: say who it is, or that nobody says.
-        if old.is_none() {
-            prepared.replacing.extend(match &self.publisher {
-                Publisher::Official => None,
-                Publisher::Signed { .. } => Some(t!(
-                    "发布者：{who}，第一次见到这个密钥，以后换了会问你",
-                    who = self.publisher.said()
-                )),
-                Publisher::Unsigned => {
-                    Some(t!("这个目录没有签名，不能确认文件是谁发的").to_owned())
-                }
-            });
-        }
-        prepared.must_ask = !prepared.replacing.is_empty()
-            || match &old {
-                None => runs_commands(&p.provides),
-                Some(_) => !prepared.added.is_empty(),
-            };
+        prepared.review(&p)?;
         Ok(prepared)
     }
     /// Installs it as `<plugins>/<id>`, replacing an installed copy of the same id

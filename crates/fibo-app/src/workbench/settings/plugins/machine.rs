@@ -12,7 +12,7 @@ pub(in crate::workbench) enum Confirm {
 impl Confirm {
     pub(super) fn id(&self) -> &str {
         match self {
-            Confirm::Here(p) => &p.id,
+            Confirm::Here(p) => &p.offer().entry.id,
             Confirm::There { offer, .. } => &offer.entry.id,
         }
     }
