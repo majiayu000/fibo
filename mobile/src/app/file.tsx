@@ -8,6 +8,7 @@ import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { NOT_YET, remote, supports, useHub } from '@/remote/hub';
 import { Btn, Nav, Notice, mono, useBottom } from '@/ui/kit';
 import { Markdown } from '@/ui/markdown';
+import { previewLocation } from '@/ui/md/filelink';
 import { useTheme } from '@/ui/theme';
 import { tr } from '@/i18n';
 
@@ -54,9 +55,7 @@ function FileDetail({ machine, terminal, path }: { machine: string; terminal: st
     Clipboard.setStringAsync(full).catch(() => undefined);
     setCopied(tr('已复制路径 {path}', { path: full }));
   };
-  const name = full.split('/').pop() || full;
-  // A link in the file is from the file's folder, not the conversation's.
-  const near = (p: string) => (/^[/~]/.test(p) || !read ? p : `${read.path.replace(/[^/]*$/, '')}${p}`);
+  const { name, near } = previewLocation(full);
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
