@@ -91,7 +91,7 @@ describe('a question', () => {
 
 test('an empty first context line still counts when Git suppresses its prefix', () => {
   const header = '@@ -8,3 +12,3 @@';
-  const expected = [
+  const expected: ReturnType<typeof diffLines> = [
     { kind: 'hunk', text: header },
     { kind: 'ctx', no: 12, text: '' },
     { kind: 'del', no: 9, text: 'old' },
