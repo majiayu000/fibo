@@ -46,18 +46,6 @@ impl Host {
         let next = self.workspace.clone();
         self.commit(next)
     }
-    /// A host just started has seen no screen go quiet, and a quiet screen stays quiet.
-    pub(super) fn screens_to_read(&self) -> Vec<(String, LiveTerminal)> {
-        self.workspace
-            .agent_sessions
-            .iter()
-            .filter(|s| s.current)
-            .filter_map(|s| {
-                let id = s.terminal.as_ref()?;
-                Some((id.clone(), self.terminals.get(id)?.clone()))
-            })
-            .collect()
-    }
     /// Sessions whose log says the turn ended while the screen says a command runs.
     pub(super) fn looking(&self) -> Vec<Looking> {
         self.shell_watch

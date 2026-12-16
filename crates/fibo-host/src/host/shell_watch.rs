@@ -241,18 +241,6 @@ impl Host {
         }
     }
 }
-/// A new host has seen no screen go quiet yet, and a quiet one will not again: a question
-/// on it, or a command it says was left running, would go unread.
-fn read_screens(shared: &Shared) {
-    let Ok(screens) = lock(shared).map(|host| host.screens_to_read()) else {
-        return;
-    };
-    for (id, live) in screens {
-        if let Err(e) = check_screen_wait(&live, shared, &id) {
-            eprintln!("background shells: {e}");
-        }
-    }
-}
 /// Finds and judges the commands of `looking`. `claimed` remembers what each log said about
 /// a process, since reading a log is the slow part; a young one may not be logged yet.
 fn look_for_commands(
@@ -347,7 +335,6 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
         host.shell_watch.started = Some(Instant::now());
     }
     let weak = Arc::downgrade(shared);
-    let mut screens_read = false;
     let mut claimed = HashMap::new();
     let mut commands = WorkerHealth::new(shared, HostWorker::CommandLookup);
     let mut shell_scan = WorkerHealth::new(shared, HostWorker::ShellScan);
@@ -382,10 +369,6 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
                     eprintln!("background shells: {e}");
                 }
             }
-        }
-        if !screens_read {
-            screens_read = true;
-            read_screens(&shared);
         }
         let Ok((targets, looking)) =
             lock(&shared).map(|host| (host.shell_targets(), host.looking()))
