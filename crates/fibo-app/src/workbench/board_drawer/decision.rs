@@ -271,7 +271,7 @@ mod tests {
     fn a_late_plugin_reload_preserves_the_remote_drop_retry(cx: &mut gpui::TestAppContext) {
         use crate::machines::{Remote, Spec};
         use gpui::VisualContext;
-        use std::{os::unix::net::UnixListener, time::Instant};
+        use std::os::unix::net::UnixListener;
 
         let socket = std::env::temp_dir().join(format!("fibo-reload-{}.sock", std::process::id()));
         let listener = UnixListener::bind(&socket).unwrap();
@@ -308,7 +308,7 @@ mod tests {
             )
         });
         let id = RequestId::fresh();
-        let sent = Instant::now();
+        let sent = std::time::SystemTime::now();
         let retry = bench.update(cx, |w, cx| {
             let (_, mut session) = drag_tests::card();
             w.machines.push(Remote::new(Spec::new("remote".into())));
