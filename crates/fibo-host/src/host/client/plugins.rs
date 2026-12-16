@@ -108,6 +108,10 @@ fn with_reload(
 
 /// Reads this machine's plugins again: `Request::ReloadPlugins`.
 pub(super) fn reload(shared: &Shared) -> io::Result<()> {
+    // Each connection can reload. Keep discovery through publication in order
+    // without holding the workspace lock over file reads or mirror startup.
+    static RELOAD: Mutex<()> = Mutex::new(());
+    let _reload = lock(&RELOAD)?;
     plugin::reload();
     let home = fibo_platform::dirs::home().unwrap_or_default();
     crate::agents::mirror::sync(&home);
