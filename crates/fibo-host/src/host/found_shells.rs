@@ -43,8 +43,7 @@ impl Host {
                 self.shell_watch.forget(&id);
             }
         }
-        let next = self.workspace.clone();
-        self.commit(next)
+        self.bump_overlay_revision()
     }
     /// Sessions whose log says the turn ended while the screen says a command runs.
     pub(super) fn looking(&self) -> Vec<Looking> {

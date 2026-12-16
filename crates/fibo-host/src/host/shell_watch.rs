@@ -321,8 +321,7 @@ fn look_for_commands(
         }
     }
     if changed {
-        let next = host.workspace.clone();
-        if let Err(e) = host.commit(next) {
+        if let Err(e) = host.bump_overlay_revision() {
             eprintln!("background shells: {e}");
         }
     }
@@ -344,8 +343,7 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
         };
         let Ok(lost) = lock(&shared).map(|mut host| {
             if host.shell_watch.just_settled() {
-                let next = host.workspace.clone();
-                if let Err(e) = host.commit(next) {
+                if let Err(e) = host.bump_overlay_revision() {
                     eprintln!("background shells: {e}");
                 }
             }
@@ -364,8 +362,7 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
             host.shell_watch.recovered(&session, tasks);
             // A search that found nothing changes what the snapshot says.
             if host.shell_watch.search_found_nothing(&session) {
-                let next = host.workspace.clone();
-                if let Err(e) = host.commit(next) {
+                if let Err(e) = host.bump_overlay_revision() {
                     eprintln!("background shells: {e}");
                 }
             }
@@ -401,8 +398,7 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
                 let changed = host.shell_watch.judge(&targets, &host.workspace, &seen);
                 // Nothing to store; a new revision makes clients fetch the overlaid snapshot.
                 if changed {
-                    let next = host.workspace.clone();
-                    if let Err(e) = host.commit(next) {
+                    if let Err(e) = host.bump_overlay_revision() {
                         eprintln!("background shells: {e}");
                     }
                 }
@@ -416,7 +412,7 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
     Ok(())
 }
 
-// Commits can announce new work, including the commit made by this watcher itself.
+// Revisions can announce new work, including this watcher's own observations.
 // While already watching, none is evidence for a second observation before EVERY.
 fn wait_for_next_look(rx: &std::sync::mpsc::Receiver<()>, interval: Duration) -> bool {
     let due = Instant::now() + interval;
@@ -439,7 +435,7 @@ mod tests {
     fn commits_cannot_accelerate_background_shell_observations() {
         let (tx, rx) = sync_channel(1);
         let interval = Duration::from_millis(40);
-        tx.send(()).unwrap(); // includes the watcher's own commit
+        tx.send(()).unwrap(); // includes the watcher's own observation
         let began = Instant::now();
         assert!(wait_for_next_look(&rx, interval));
         assert!(began.elapsed() >= interval);

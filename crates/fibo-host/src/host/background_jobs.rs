@@ -84,7 +84,39 @@ fn publish(shared: &Shared, jobs: Vec<BackgroundJob>) -> std::io::Result<()> {
     if host.workspace.background_jobs == jobs {
         return Ok(());
     }
-    let mut next = host.workspace.clone();
-    next.background_jobs = jobs;
-    host.commit(next)
+    host.workspace.background_jobs = jobs;
+    host.bump_overlay_revision()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_live_conversation_appears_and_leaves_even_if_saving_would_fail() {
+        let (mut host, root) = super::super::tests::fixture();
+        let before = host.workspace.revision;
+        host.store.refuse_next_commit();
+        let shared = Arc::new(std::sync::Mutex::new(host));
+        let jobs = vec![BackgroundJob {
+            runtime: Agent::Claude,
+            cli_session_id: "s".into(),
+            id: "job".into(),
+        }];
+        publish(&shared, jobs.clone()).unwrap();
+        publish(&shared, jobs.clone()).unwrap();
+        {
+            let host = lock(&shared).unwrap();
+            assert_eq!(host.snapshot().background_jobs, jobs);
+            assert_eq!(host.workspace.revision, before + 1);
+        }
+        publish(&shared, vec![]).unwrap();
+        let host = lock(&shared).unwrap();
+        assert!(host.snapshot().background_jobs.is_empty());
+        assert_eq!(host.workspace.revision, before + 2);
+        assert!(host.recognition.workspace_write_error.is_none());
+        drop(host);
+        drop(shared);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

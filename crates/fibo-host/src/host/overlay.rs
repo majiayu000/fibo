@@ -2,9 +2,8 @@
 use super::*;
 
 impl Host {
-    /// Advances `workspace.revision` for live observations overlaid only in `snapshot()`
-    /// (`screen_waits`, `title_busy`, `screen_busy`, `terminal_reports`) without cloning
-    /// `Workspace` or opening a SQLite write transaction.
+    /// Publish a change to live observations or time-based display state without
+    /// opening a SQLite write transaction. Persisted decisions still use `commit`.
     ///
     /// Monotonicity invariant: the next persisted `commit_applying` derives its revision
     /// from `self.workspace.revision + 1` and writes that value to SQLite `meta.revision`.
