@@ -81,6 +81,7 @@ function ToolCallDetail({ machine, session, call }: { machine: string; session: 
 
   const text = texts && (part === 'output' ? texts.output : texts.input);
   const end = ends[part];
+  const problem = error || text?.chunkError;
 
   /** The next stretch of the part on screen; with `all`, on until nothing is missing. */
   const fetchMore = useCallback(
@@ -88,9 +89,9 @@ function ToolCallDetail({ machine, session, call }: { machine: string; session: 
       const r = remote(machine);
       if (!r || fetching) return;
       setFetching(true);
+      let now = text;
       try {
         let at = end;
-        let now = text;
         while (now && missing(now, at) > 0 && !left.current) {
           const piece = await r.request<{ text: string; next: number }>('toolcall', { session, call, part, offset: at });
           if (left.current) break;
@@ -103,7 +104,12 @@ function ToolCallDetail({ machine, session, call }: { machine: string; session: 
           if (!all) break;
         }
       } catch (e) {
-        if (!left.current) setError((e as Error).message);
+        // A failed stretch belongs only to the part and snapshot that requested it.
+        const failed = now;
+        if (!left.current && failed) {
+          const chunkError = (e as Error).message;
+          setTexts((old) => old && old[part] === failed ? { ...old, [part]: { ...failed, chunkError } } : old);
+        }
       } finally {
         if (!left.current) setFetching(false);
       }
@@ -187,7 +193,8 @@ function ToolCallDetail({ machine, session, call }: { machine: string; session: 
               <Btn label={tr('全部取完')} disabled={fetching} onPress={() => fetchMore(true)} />
             </View>
           )}
-          {!!(note || error) && <Notice text={note || error} tone={error ? 'danger' : undefined} style={{ paddingVertical: 2 }} />}
+          {!!problem && <Notice text={problem} tone="danger" style={{ paddingVertical: 2 }} />}
+          {!!note && <Notice text={note} style={{ paddingVertical: 2 }} />}
           {part === 'output' && !detail.output ? (
             <Notice text={tr('还没有结果：可能还没跑完，也可能结果没有写进记录')} />
           ) : text && !text.total ? (
