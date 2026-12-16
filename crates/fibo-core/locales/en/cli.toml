@@ -644,3 +644,8 @@
 "今天到期或已过期的 Fibo 待办 {n} 条：在合适的时候提醒用户一句，别丢下手头的事去做。" = "{n} Fibo todos are due today or overdue: mention them to the user when it fits; do not drop the current work to do them."
 "- 还有 {n} 条，fibo todo list 能看全" = "- {n} more; run fibo todo list to see all"
 " · 到期 {n}" = " · due {n}"
+"待办已记下（{id}），--work 未能确认会话关联。请核对该待办，避免重复添加\n{e}" = "Todo saved ({id}). Could not confirm the --work session link. Check this todo to avoid adding a duplicate.\n{e}"
+"无法确认终端 {id} 是否已启动，请先用 fibo list 核对\n{error}" = "Could not confirm whether terminal {id} started. Check fibo list before trying again.\n{error}"
+"{error}\n读取终端布局失败（{e}）" = "{error}\nCould not read the terminal layout ({e})"
+"终端 {id} 已启动，未继续摆放或停止。请先用 fibo list 核对\n{detail}" = "Terminal {id} started. Fibo left it running without retrying placement. Check fibo list before trying again.\n{detail}"
+"终端 {id} 已启动，请先用 fibo list 核对\n放入标签失败（{error}）\n无法确认已停止（{e}）" = "Terminal {id} started. Check fibo list before trying again.\nTab placement failed ({error})\nCould not confirm the terminal stopped ({e})"
