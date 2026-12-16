@@ -1,6 +1,5 @@
-//! The status bar's update item: there only while a release is offered. A click installs it,
-//! or on Linux opens its release page; when this copy cannot install it (Homebrew, no
-//! permission, a failed check) the click opens 设置 › 关于, which says why and what to do.
+//! A click installs the offer, opens its release page on Linux, or retries a pending
+//! restart. For Homebrew and failed installs, 设置 › 关于 explains what to do.
 use super::statusbar::item;
 use super::*;
 use crate::update::{self, Phase};
@@ -52,13 +51,20 @@ impl Workbench {
                     current = u.current
                 ),
             ),
+            Phase::RestartPending { message, .. } => (
+                t!("{version} 已安装 · 重启", version),
+                Tone::Warn,
+                message.clone(),
+            ),
             Phase::Failed { message, .. } => {
                 (t!("{version} 没装上", version), Tone::Warn, message.clone())
             }
             _ => return None,
         };
-        // `install` opens the release page for `Page`.
-        let installs = matches!(u.phase, Phase::Available(_) | Phase::Page(_));
+        let direct_action = matches!(
+            u.phase,
+            Phase::Available(_) | Phase::Page(_) | Phase::RestartPending { .. }
+        );
         let busy = matches!(u.phase, Phase::Installing(_));
         Some(
             item("status-update", false)
@@ -68,7 +74,7 @@ impl Workbench {
                 .child(div().text_color(tone.ink()).child(text))
                 .tooltip(super::diagnostics::tip(vec![tip]))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    if installs {
+                    if direct_action {
                         update::install(cx);
                     } else if !busy {
                         this.show_settings_page(settings::Page::About, window, cx);

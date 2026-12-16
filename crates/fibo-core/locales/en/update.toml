@@ -17,6 +17,7 @@
 "正在下载并校验 {version}…" = "Downloading and verifying {version}…"
 "打开发布页" = "Open Release Page"
 "重试" = "Retry"
+"重启 Fibo" = "Restart Fibo"
 "有新版本 {version}（当前 {current}），从发布页下载新的安装包" = "{version} is available (current {current}); download the new package from the release page"
 "有新版本 {version}；这份由 Homebrew 安装，请运行 {v2}" = "{version} is available; this copy was installed with Homebrew, run {v2}"
 
@@ -30,12 +31,13 @@
 "新版本 {version}" = "New version {version}"
 "这份由 Homebrew 安装：运行 {v1}" = "Installed with Homebrew: run {v1}"
 "{version} 没装上" = "{version} didn't install"
+"{version} 已安装 · 重启" = "{version} installed · Restart"
 "当前 {current}；点击打开发布页，下载新的安装包" = "Current {current}; click to open the release page and download the new package"
 
 [app]
 "无法保存 {display}：{e}" = "Couldn't save {display}: {e}"
 "找不到缓存目录" = "No cache folder found"
-"已装好新版本，但没能自动重启（{e}），请退出后重新打开" = "The new version is installed but couldn't restart ({e}); quit and open it again"
+"已安装 {version}，但自动重启失败（{e}）。也可以退出后重新打开 Fibo。" = "{version} is installed, but the automatic restart failed ({e}). You can also quit and reopen Fibo."
 "没能启动安装程序（{e}），请从发布页下载" = "Couldn't start the installer ({e}); download it from the release page"
 
 [install]
