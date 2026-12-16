@@ -26,6 +26,18 @@ test('a logged message shows its pictures the way it read while sending', () => 
   expect(shownWords('@me 你好')).toBe('@me 你好');
 });
 
+test('logging a picture does not flatten the text displayed and copied from the bubble', () => {
+  const text = 'Compare:\n  first  value\n\tsecond\n\n说明';
+  for (const line of [text + '[Image #1]', '[Image 1] ' + text, text + '\n\n@/u/phone-images/a.jpg']) {
+    expect(wordsBeside(line)).toBe(text);
+    expect(shownWords(line)).toBe('[1 张图片] ' + text);
+    expect(sameWords(line, text, 1)).toBe(true);
+  }
+  expect(wordsBeside('[Image #1] [Image #2]')).toBe('');
+  expect(shownWords('one [Image #1] two  words')).toBe('[1 张图片] one two  words');
+  expect(shownWords(text)).toBe(text);
+});
+
 test('written while the computer is away, a message still knows its conversation', () => {
   expect(sendTarget('s1', true, 's2')).toBe('s1');
   expect(sendTarget(null, false, 's2')).toBe('s2');
