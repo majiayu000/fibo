@@ -260,7 +260,7 @@ fn persist_exit(host: &mut Host, terminal: &LiveTerminal, id: &str) -> io::Resul
     host.released_logs.extend(released);
     if host.recognition.terminal_reports.remove(id).is_some() {
         if let Err(e) = host.publish_status() {
-            eprintln!("publish terminal {id} recognition: {e}");
+            log::warn!("publish terminal {id} recognition: {e}");
         }
     }
     if let Some(events) = &host.log_events {
@@ -278,7 +278,7 @@ fn persist_exit(host: &mut Host, terminal: &LiveTerminal, id: &str) -> io::Resul
     if state == ProcessState::Exited {
         if cleanup::clear_terminal_runtime(host, id) {
             if let Err(e) = host.publish_status() {
-                eprintln!("publish terminal {id} exit cleanup: {e}");
+                log::warn!("publish terminal {id} exit cleanup: {e}");
             }
         }
         release_ended(host);
@@ -318,7 +318,7 @@ pub(super) fn release_ended(host: &mut Host) {
     }
     if changed {
         if let Err(e) = host.publish_status() {
-            eprintln!("publish released terminal cleanup: {e}");
+            log::warn!("publish released terminal cleanup: {e}");
         }
     }
 }
@@ -357,13 +357,13 @@ pub(super) fn run_live(
             &id_read,
             initial_check,
         ) {
-            eprintln!("terminal {id_read}: {e}");
+            log::warn!("terminal {id_read}: {e}");
         }
         if let Ok(mut live) = lock(&terminal_read) {
             live.drained = true;
         }
         if let Err(e) = record_exit(&shared_read, &terminal_read, &id_read) {
-            eprintln!("persist terminal {id_read}: {e}");
+            log::error!("persist terminal {id_read}: {e}");
         }
     });
     match reaper {
@@ -376,10 +376,10 @@ pub(super) fn run_live(
                         live.exit_code = code;
                     }
                     if let Err(e) = record_exit(&shared_wait, &terminal, &id) {
-                        eprintln!("persist exit {id}: {e}");
+                        log::error!("persist exit {id}: {e}");
                     }
                 }
-                Err(error) => eprintln!("wait terminal: {error}"),
+                Err(error) => log::warn!("wait terminal: {error}"),
             });
         }
         Reaper::Pid(pid) => {
@@ -400,7 +400,7 @@ pub(super) fn run_live(
                         live.exit_code = None;
                     }
                     if let Err(e) = record_exit(&shared_wait, &terminal, &id) {
-                        eprintln!("persist exit {id}: {e}");
+                        log::error!("persist exit {id}: {e}");
                     }
                 });
             }
@@ -433,7 +433,7 @@ pub(super) fn pump(
             term::Read::Quiet => {
                 drop(live);
                 quiet_at = check_screen_wait(terminal, shared, id).unwrap_or_else(|e| {
-                    eprintln!("terminal {id}: screen check: {e}");
+                    log::warn!("terminal {id}: screen check: {e}");
                     None
                 });
                 continue;
@@ -470,7 +470,7 @@ pub(super) fn pump(
             // Host before Live is the lock order; release this terminal first.
             drop(live);
             if let Err(e) = lock(shared).and_then(|mut host| host.program_said(id, said)) {
-                eprintln!("terminal {id}: program status: {e}");
+                log::warn!("terminal {id}: program status: {e}");
             }
             live = lock(terminal)?;
         }
@@ -480,7 +480,7 @@ pub(super) fn pump(
             drop(live);
             match lock(shared) {
                 Ok(mut host) => host.commands_finished(id, pwd, finished),
-                Err(e) => eprintln!("terminal {id}: command hooks: {e}"),
+                Err(e) => log::warn!("terminal {id}: command hooks: {e}"),
             }
             live = lock(terminal)?;
         }
@@ -513,12 +513,12 @@ pub(super) fn pump(
         drop(live);
         if let Some(title) = changed {
             if let Err(e) = lock(shared).and_then(|mut host| host.title_changed(id, &title)) {
-                eprintln!("terminal {id}: title: {e}");
+                log::warn!("terminal {id}: title: {e}");
             }
         }
         if let Some(dir) = moved {
             if let Err(e) = lock(shared).and_then(|mut host| host.shell_moved(id, dir)) {
-                eprintln!("terminal {id}: folder: {e}");
+                log::warn!("terminal {id}: folder: {e}");
             }
         }
         if let Some(tail) = tail {
@@ -531,7 +531,7 @@ pub(super) fn pump(
                 }
                 host.screen_busy(id, &tail)
             }) {
-                eprintln!("terminal {id}: working line: {e}");
+                log::warn!("terminal {id}: working line: {e}");
             }
         }
     }
@@ -631,7 +631,7 @@ pub(super) fn attach(
             Ok(())
         })();
         if let Err(e) = result {
-            eprintln!("terminal stream ended: {e}");
+            log::info!("terminal stream ended: {e}");
         }
         let _ = writer_guard.shutdown(std::net::Shutdown::Both);
     });

@@ -131,6 +131,7 @@ pub fn run(args: impl Iterator<Item = String>) -> io::Result<()> {
     if a.has("report") {
         exit_with_parent();
     }
+    crate::remote_log::start(a.has("report"), &a.socket);
     if a.value("relay").is_some()
         || a.has("devices")
         || a.value("revoke").is_some()

@@ -71,7 +71,7 @@ pub(super) fn start_archiving(shared: &Shared) {
         };
         let result = lock(&shared).and_then(|mut host| host.archive_idle());
         if let Err(e) = archive.observe(result) {
-            eprintln!("archiving idle conversations: {e}");
+            log::warn!("archiving idle conversations: {e}");
         }
     });
 }

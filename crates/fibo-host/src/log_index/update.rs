@@ -426,7 +426,7 @@ impl Index {
             // One log this user cannot read (written by `sudo claude`, say) is skipped;
             // failing here would stop every other session from updating.
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-                eprintln!("跳过读不了的对话记录 {}：{e}", path.display());
+                log::warn!("跳过读不了的对话记录 {}：{e}", path.display());
                 return Ok(PreparedUpdate::Noop(None));
             }
             Err(e) => return Err(e),

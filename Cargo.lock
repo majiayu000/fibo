@@ -2219,6 +2219,7 @@ dependencies = [
  "hmac 0.12.1",
  "jiff",
  "libc",
+ "log",
  "memchr",
  "qrcode",
  "regex",
@@ -2240,6 +2241,7 @@ version = "0.1.2"
 dependencies = [
  "cc",
  "libc",
+ "log",
  "regex",
  "windows-sys 0.61.2",
 ]

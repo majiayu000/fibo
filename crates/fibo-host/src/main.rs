@@ -7,6 +7,7 @@ mod plugins_cmd;
 mod programs;
 mod relay;
 mod remote;
+mod remote_log;
 mod themes_cmd;
 
 fn main() {
@@ -41,9 +42,9 @@ fn main() {
 /// exited with EMFILE, leaving every pane black. Raise the soft limit as far as allowed.
 fn raise_open_file_limit() {
     match fibo_platform::process::raise_open_file_limit() {
-        Ok(Some(wanted)) => eprintln!("fibo: open file limit raised to {wanted}"),
+        Ok(Some(wanted)) => log::info!("open file limit raised to {wanted}"),
         Ok(None) => (),
-        Err(e) => eprintln!("fibo: open file limit: {e}"),
+        Err(e) => log::warn!("open file limit: {e}"),
     }
 }
 
@@ -89,9 +90,15 @@ fn run() -> std::io::Result<()> {
         return Ok(());
     }
     let mut args = rest.into_iter();
+    // The host and the relay worker keep a file (each sets it up below); every other
+    // command prints warnings where its caller reads them.
+    if !matches!(cmd.name, "serve" | "remote") {
+        let _ = fibo_platform::log_file::init(fibo_platform::log_file::Sink::Stderr(
+            log::LevelFilter::Warn,
+        ));
+    }
     match cmd.name {
         "serve" => {
-            raise_open_file_limit();
             let mut remaining = Vec::new();
             let mut days = 7;
             let mut takeover = false;
@@ -114,6 +121,19 @@ fn run() -> std::io::Result<()> {
             }
             let runtime = runtime_dir(remaining.into_iter())?;
             let root = std::path::Path::new(&runtime);
+            // Before anything else writes: from here stderr ends up in host.log too. A log that
+            // cannot be opened does not keep the host from serving. The runtime is made
+            // private here, as the window does, before the log's file lands in it.
+            if !root.exists() {
+                fibo_platform::fs::create_private_dir(root)?;
+            }
+            if let Err(e) = fibo_platform::log_file::init(fibo_platform::log_file::Sink::File {
+                path: &root.join("host.log"),
+                stderr: fibo_platform::log_file::Stderr::Join,
+            }) {
+                eprintln!("fibo: host.log: {e}");
+            }
+            raise_open_file_limit();
             fibo_core::plugin_context::set_runtime(root);
             plugins_cmd::write_agents_md();
             fibo_host::cli_setup::install(root);

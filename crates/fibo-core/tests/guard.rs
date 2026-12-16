@@ -279,6 +279,14 @@ fn count(root: &Path) -> BTreeMap<String, usize> {
                 out.insert(format!("in-front\t{rel}"), n);
             }
         }
+        // The host logs through `log` (docs/decisions/2026-12-16-logging.md): a bare
+        // `eprintln!` there has no time or level, and only a command's own output keeps one.
+        if rel.starts_with("crates/fibo-host/src/") {
+            let n = body.matches("eprintln!").count();
+            if n > 0 {
+                out.insert(format!("eprintln\t{rel}"), n);
+            }
+        }
         // The keymap reads chords; ui/words.rs says a label's Mac spelling in this system's words.
         if !rel.ends_with("keymap.rs") && !rel.ends_with("ui/words.rs") {
             let n = key.find_iter(&body).count();

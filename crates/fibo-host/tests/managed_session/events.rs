@@ -185,6 +185,17 @@ fn events_stream_every_change_once_in_order_and_a_stalled_reader_blocks_nobody()
     next("terminal_exited", &|n| {
         n.event == "terminal_exited" && n.terminal.as_deref() == Some("ev")
     });
+    // The same history in host.log, by id and rule, without the approval's words
+    // (docs/decisions/2026-12-16-logging.md §6).
+    let log = std::fs::read_to_string(h.root.join("host.log")).unwrap();
+    for want in [
+        "terminal ev running",
+        "-> Waiting; rule: live: turn waits",
+        "terminal ev ended",
+    ] {
+        assert!(log.contains(want), "{want:?} missing from host.log:\n{log}");
+    }
+    assert!(!log.contains("Do you want to proceed?"), "{log}");
     // Twice the stalled one's backlog (4096 notices; the burst stayed under it: one in its
     // writer's stuck frame, one queued) plus its socket. A terminal ends once its output is read.
     h.call(h.launch("flood", &marks(12288))).unwrap();

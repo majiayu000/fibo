@@ -343,7 +343,7 @@ impl Host {
                         host.bump_overlay_revision()
                     };
                     if let Err(e) = result {
-                        eprintln!("cli api: {e}");
+                        log::warn!("cli api: {e}");
                     }
                 }
                 return;
