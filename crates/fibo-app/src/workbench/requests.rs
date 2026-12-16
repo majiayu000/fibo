@@ -3,7 +3,7 @@
 //! (docs/request-envelope/spec.md, step C).
 use super::*;
 use fibo_core::delivery::{PATIENCE, Settled};
-use std::time::Instant;
+use std::time::SystemTime;
 #[cfg(test)]
 #[path = "launch_wait_tests.rs"]
 mod launch_wait_tests;
@@ -95,8 +95,8 @@ impl ShownSession {
 /// undo context. A later request must not inherit either.
 pub(super) enum Retry {
     Save(RequestId),
-    Request(Request, Option<Instant>),
-    Board(RequestId, board_drawer::PendingDrop, Option<Instant>),
+    Request(Request, Option<SystemTime>),
+    Board(RequestId, board_drawer::PendingDrop, Option<SystemTime>),
 }
 
 /// A save retried from its editor can be waiting behind a different write.
@@ -121,12 +121,18 @@ pub(super) struct Receipt {
     pub(super) notice: Option<String>,
     pub(super) unknown: bool,
     /// First attempt that may have arrived. None when definitely unsent.
-    pub(super) sent_at: Option<Instant>,
+    pub(super) sent_at: Option<SystemTime>,
     pub(super) applied: Option<String>,
 }
 
-pub(super) fn expired(sent_at: Option<Instant>) -> bool {
-    sent_at.is_some_and(|t| t.elapsed() + PATIENCE >= Duration::from_secs(REQUEST_KEPT_SECS))
+pub(super) fn expired(sent_at: Option<SystemTime>) -> bool {
+    // The Host expires receipts by wall time, including time the laptop spent asleep.
+    // A clock that went backwards cannot establish that the receipt is still available.
+    sent_at.is_some_and(|sent| {
+        !sent
+            .elapsed()
+            .is_ok_and(|age| age.saturating_add(PATIENCE) < Duration::from_secs(REQUEST_KEPT_SECS))
+    })
 }
 
 impl Receipt {
@@ -134,7 +140,7 @@ impl Receipt {
         request: &Request,
         settled: &Settled,
         current: bool,
-        started: Instant,
+        started: SystemTime,
     ) -> Self {
         let id = match request {
             Request::Edit { request, .. }
@@ -226,7 +232,7 @@ impl Workbench {
     pub(super) fn request_after(
         &mut self,
         request: Request,
-        previous: Option<Instant>,
+        previous: Option<SystemTime>,
         cx: &mut Context<Self>,
     ) {
         if self.store.busy() {
@@ -235,7 +241,7 @@ impl Workbench {
         }
         self.begin_busy(Some(&request), cx);
         let sent = self.store.instance().map(str::to_owned);
-        let started = previous.unwrap_or_else(Instant::now);
+        let started = previous.unwrap_or_else(SystemTime::now);
         let blocked = expired(previous);
         let task = (!blocked).then(|| cx.background_spawn(self.store.deliver(request.clone())));
         cx.spawn(async move |this, cx| {
@@ -246,7 +252,7 @@ impl Workbench {
                 None => (
                     None,
                     Settled::Refused(
-                        t!("上次操作结果未知，已超过回执保留时间，未重试。请先核对工作区").into(),
+                        t!("无法确认上次操作的回执仍在保留期内，未重试。请先核对工作区").into(),
                     ),
                     None,
                 ),
@@ -574,7 +580,7 @@ mod tests {
     fn an_embedded_failure_only_settles_its_own_pending_operation() {
         let id = RequestId::fresh();
         let refused = Settled::Refused("changed".into());
-        let receipt = Receipt::new(&decision(&id), &refused, false, Instant::now());
+        let receipt = Receipt::new(&decision(&id), &refused, false, SystemTime::now());
         let mut hosts = hosts::Hosts::default();
         assert!(!receipt.belongs_to(&hosts));
         hosts.closing = Some((id, "original".into()));
@@ -583,11 +589,12 @@ mod tests {
             &decision(&RequestId::fresh()),
             &refused,
             false,
-            Instant::now(),
+            SystemTime::now(),
         );
         assert!(!other.belongs_to(&hosts));
         assert!(
-            !Receipt::new(&Request::Workspace, &refused, false, Instant::now()).belongs_to(&hosts)
+            !Receipt::new(&Request::Workspace, &refused, false, SystemTime::now())
+                .belongs_to(&hosts)
         );
     }
 
@@ -602,7 +609,7 @@ mod tests {
                 sent,
                 error: std::io::Error::other("lost"),
             };
-            let receipt = Receipt::new(&unnamed, &lost, false, Instant::now());
+            let receipt = Receipt::new(&unnamed, &lost, false, SystemTime::now());
             assert_eq!(receipt.can_retry(&unnamed), !sent);
             assert!(receipt.can_retry(&decision(&RequestId::fresh())));
         }
@@ -640,7 +647,7 @@ mod tests {
                 &request,
                 &Settled::Refused("changed".into()),
                 false,
-                Instant::now()
+                SystemTime::now()
             )
             .id,
             Some(id.clone())
@@ -719,7 +726,7 @@ mod tests {
             &decision(&first),
             &Settled::Refused("missing".into()),
             false,
-            Instant::now(),
+            SystemTime::now(),
         );
         assert_eq!(refused.id, Some(first));
         assert_eq!(refused.error.as_deref(), Some("missing"));
@@ -729,7 +736,7 @@ mod tests {
             version: Some("written".into()),
             current: Some(Outcome::Completed),
         });
-        let confirmed = Receipt::new(&decision(&second), &success, true, Instant::now());
+        let confirmed = Receipt::new(&decision(&second), &success, true, SystemTime::now());
         assert_eq!(confirmed.id, Some(second));
         assert_eq!(confirmed.error, None);
         assert!(!confirmed.unknown);
@@ -749,7 +756,7 @@ mod tests {
                 current,
             });
             assert!(
-                Receipt::new(&request, &result, live, Instant::now())
+                Receipt::new(&request, &result, live, SystemTime::now())
                     .applied
                     .is_none()
             );
@@ -758,7 +765,7 @@ mod tests {
             sent: true,
             error: std::io::Error::other("lost"),
         };
-        let receipt = Receipt::new(&request, &lost, false, Instant::now());
+        let receipt = Receipt::new(&request, &lost, false, SystemTime::now());
         assert!(receipt.error.is_some());
         assert!(receipt.unknown && receipt.sent_at.is_some());
         assert!(receipt.applied.is_none());

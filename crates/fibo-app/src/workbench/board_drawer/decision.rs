@@ -63,7 +63,7 @@ impl PendingDrop {
         self,
         id: RequestId,
         from: Option<Column>,
-        sent_at: Option<std::time::Instant>,
+        sent_at: Option<std::time::SystemTime>,
         window: &mut Workbench,
         cx: &mut Context<Workbench>,
     ) -> bool {
@@ -173,7 +173,7 @@ impl Workbench {
         &mut self,
         id: RequestId,
         pending: PendingDrop,
-        sent_at: Option<std::time::Instant>,
+        sent_at: Option<std::time::SystemTime>,
         cx: &mut Context<Self>,
     ) {
         self.overview.toast.take_if(|t| t.refused);

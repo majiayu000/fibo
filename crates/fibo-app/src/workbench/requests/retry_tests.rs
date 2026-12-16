@@ -45,7 +45,7 @@ fn a_confirmed_write_reports_a_read_failure_without_becoming_retryable() {
         &request,
         &Settled::Confirmed(Reply::Ok),
         false,
-        Instant::now(),
+        SystemTime::now(),
     )
     .refreshed(Some("refresh failed"));
     assert!(receipt.error.is_none());
@@ -78,10 +78,17 @@ fn ordinary_and_board_retries_keep_the_first_possible_delivery_through_queueing(
             edit,
         },
     ];
-    let now = Instant::now();
+    let now = SystemTime::now();
     let old = now - Duration::from_secs(REQUEST_KEPT_SECS);
     for request in requests {
-        for (sent, start, allowed) in [(false, old, true), (true, now, true), (true, old, false)] {
+        for (sent, start, allowed) in [
+            (false, old, true),
+            (true, now, true),
+            (true, old, false),
+            (true, old + PATIENCE, false),
+            // A backwards clock cannot prove the Host still has the receipt.
+            (true, now + Duration::from_secs(60), false),
+        ] {
             let lost = Settled::Unknown {
                 sent,
                 error: std::io::Error::other("wire"),

@@ -3,7 +3,7 @@
 use super::*;
 #[cfg(test)]
 use fibo_core::delivery::Settled;
-use std::time::Instant;
+use std::time::SystemTime;
 
 pub(super) struct Save {
     pub(super) id: RequestId,
@@ -11,7 +11,7 @@ pub(super) struct Save {
     pub(super) start: bool,
     page: nav::SavedPage,
     waiting: bool,
-    sent_at: Option<Instant>,
+    sent_at: Option<SystemTime>,
     /// A defer form submits a deadline but edits a reason and a number of hours.
     pub(super) defer_fields: Option<[String; 2]>,
 }
@@ -327,7 +327,7 @@ mod tests {
                 error: std::io::Error::other("wire"),
             },
             false,
-            Instant::now(),
+            SystemTime::now(),
         )
     }
 
@@ -427,7 +427,7 @@ mod tests {
             let pending = save("a");
             let mut receipt = lost(&pending.request(), sent);
             if sent {
-                receipt.sent_at = Some(Instant::now() - Duration::from_secs(REQUEST_KEPT_SECS));
+                receipt.sent_at = Some(SystemTime::now() - Duration::from_secs(REQUEST_KEPT_SECS));
             }
             let mut ui = TaskUi {
                 quick_save: Some(pending),

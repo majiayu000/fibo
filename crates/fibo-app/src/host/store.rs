@@ -11,7 +11,7 @@ use std::{
     future::Future,
     io,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// A host restart drops the status link for a moment and it reconnects on its own;
@@ -62,7 +62,7 @@ pub struct Store {
     in_flight: Option<Request>,
     /// Requests made while another user action was in flight, in order.
     /// A retry also keeps the first attempt that may have reached the Host.
-    queued: VecDeque<(Request, Option<Instant>)>,
+    queued: VecDeque<(Request, Option<SystemTime>)>,
     /// The launch asked for while another action was in flight; it runs after `queued`.
     held_launch: Option<Launch>,
     recognition: RecognitionStatus,
@@ -303,7 +303,7 @@ impl Store {
     }
     /// Independent todo drafts may have identical titles. Only a repeat of
     /// the same named submission can share the first one's receipt.
-    pub fn hold(&mut self, request: Request, sent: Option<Instant>) {
+    pub fn hold(&mut self, request: Request, sent: Option<SystemTime>) {
         let key = repeat_key(&request);
         let repeats = |r: &Request| match (&request, r) {
             (
@@ -325,7 +325,7 @@ impl Store {
         }
         self.queued.push_back((request, sent));
     }
-    pub fn next_queued(&mut self) -> Option<(Request, Option<Instant>)> {
+    pub fn next_queued(&mut self) -> Option<(Request, Option<SystemTime>)> {
         // A successful save may already have started its Agent. Popping a
         // request now would send it straight back to the tail of this queue.
         (!self.busy).then(|| self.queued.pop_front()).flatten()
