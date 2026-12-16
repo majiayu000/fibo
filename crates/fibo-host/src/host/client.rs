@@ -3,6 +3,7 @@
 use super::*;
 use fibo_platform::local;
 pub(super) mod agent_control;
+mod computers;
 mod edit;
 mod hook;
 mod last_dir;
@@ -671,6 +672,10 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             remote.refresh();
             Ok(Reply::Text(link))
         }
+        Request::RemotePairComputer { name } => {
+            computers::pair(supervisor(shared)?.as_ref(), &name)
+        }
+        Request::RemoteJoin { link, name } => computers::join(&link, name.as_deref()),
         Request::RemoteDevice { device, change } => {
             let remote = supervisor(shared)?;
             let socket = remote.socket();

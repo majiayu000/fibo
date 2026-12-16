@@ -22,6 +22,7 @@ mod keys;
 mod look;
 mod notifications;
 mod overlay;
+mod pair_back;
 mod panel;
 mod plugins;
 mod remote;
@@ -348,6 +349,8 @@ pub(super) enum SettingsAction {
     PluginsChanged,
     /// The other machines list was saved: connect to them afresh.
     MachinesChanged,
+    /// 「也配反方向」: pair this machine to the one named, and have it join.
+    PairBack(String),
     /// A CLI's hooks were installed or removed here: the window reads them again.
     HooksChanged,
     /// Phones on a relay: on or off, the relay, and its key (None keeps the saved one);
@@ -401,6 +404,8 @@ pub(super) struct SettingsView {
     machines: Vec<crate::machines::Spec>,
     machine_field: Entity<Field>,
     machines_error: Option<String>,
+    /// 「也配反方向」 for one machine: in flight, or what it came to.
+    pair_back: Option<(String, pair_back::PairBack)>,
     /// 插件: the catalog and what the last install did.
     market: plugins::Market,
     /// Remains attached when a forward disappears while settings is open.
@@ -490,6 +495,7 @@ impl SettingsView {
             machines,
             machine_field,
             machines_error,
+            pair_back: None,
             market: plugins::Market::default(),
             plugin_owner: None,
             reload_after_close: None,

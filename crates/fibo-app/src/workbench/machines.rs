@@ -57,11 +57,17 @@ impl Workbench {
     /// machines.json and the relay pairings kept while the window is open: `fibo remote
     /// join` in a terminal adds a machine or a way to one, and the window takes it without
     /// a restart. A file that does not read (half edited by hand) leaves the machines as
-    /// they are.
+    /// they are. A window attached to one machine (「在新窗口打开」) runs its own forward
+    /// there instead: when the way to it changes, that forward starts again the new way.
     pub(super) fn follow_machines_file(&mut self, cx: &mut Context<Self>) {
-        if self.host.attached() {
-            return;
-        }
+        let own = (self.host.attached())
+            .then(|| {
+                Some((
+                    self.host.name(),
+                    self.store.socket().parent()?.to_path_buf(),
+                ))
+            })
+            .flatten();
         let stopped = Arc::new(AtomicBool::new(false));
         let stop = stopped.clone();
         cx.on_release(move |_, _| {
@@ -96,7 +102,23 @@ impl Workbench {
             })
             .detach();
         cx.spawn(async move |this, cx| {
+            let way = |host: &str| Remote::new(crate::machines::current(host));
+            let mut kept = own.as_ref().map(|(host, _)| way(host));
             while rx.next().await.is_some() {
+                if let (Some((host, root)), Some(kept)) = (&own, kept.as_mut()) {
+                    let fresh = way(host);
+                    if !kept.same_way(&fresh) {
+                        *kept = fresh;
+                        let (host, root) = (host.clone(), root.clone());
+                        let restart = cx.background_executor().spawn(async move {
+                            crate::attach::restart(&host, &root).map_err(|e| (host, e))
+                        });
+                        if let Err((host, e)) = restart.await {
+                            eprintln!("reaching {host} the new way failed: {e}");
+                        }
+                    }
+                    continue;
+                }
                 let Ok(()) = this.update(cx, |this, cx| {
                     this.reload_machines(cx);
                     cx.notify();

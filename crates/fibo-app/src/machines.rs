@@ -207,6 +207,14 @@ pub fn file() -> Option<PathBuf> {
     fibo_core::agent::config_dir().map(|d| d.join("machines.json"))
 }
 
+/// `host` as machines.json says now; one it does not list (removed, or never written) is
+/// reached by ssh, as a window attached to it always was.
+pub fn current(host: &str) -> Spec {
+    (load().unwrap_or_default().into_iter())
+        .find(|s| s.host == host)
+        .unwrap_or_else(|| Spec::new(host.to_owned()))
+}
+
 pub fn load() -> io::Result<Vec<Spec>> {
     load_from(&file().ok_or_else(|| io::Error::other(t!("找不到配置目录")))?)
 }
