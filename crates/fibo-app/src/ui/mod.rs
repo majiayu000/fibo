@@ -19,6 +19,7 @@ pub mod terminal_text;
 pub mod theme;
 pub mod themes;
 pub mod tone;
+pub mod verbose_log;
 pub mod widgets;
 pub mod words;
 

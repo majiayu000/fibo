@@ -285,7 +285,7 @@ pub(super) fn time_ways(
             let (rtt, link) = round_trip(&beside(local, via), kept[slot(via)].take(), PROBE_WAIT);
             kept[slot(via)] = link;
             if let Some(next) = ways.probed(via, rtt) {
-                eprintln!("forward {host}: now {}", next.word());
+                log::info!("forward {host}: now {}", next.word());
             }
         }
         let s = crate::sync::lock(&ways.state);

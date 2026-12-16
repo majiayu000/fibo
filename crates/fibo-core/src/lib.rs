@@ -53,6 +53,7 @@ pub mod terminal;
 pub mod text_search;
 pub mod theme;
 pub mod time;
+pub mod verbose_log;
 
 pub mod content;
 pub mod diagnostics;

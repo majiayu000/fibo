@@ -75,6 +75,12 @@ pub enum Request {
     /// Plugins were installed, removed or switched: read them again. The host swaps its
     /// rules and hooks; agents stay as registered at its start.
     ReloadPlugins,
+    /// 设置 › 通用 › 详细日志 changed (`verbose_log`): the host logs debug records or stops.
+    /// A host before 12-17 answers that it does not know it, and reads the setting when it
+    /// next starts.
+    VerboseLog {
+        on: bool,
+    },
     RecognitionStatus,
     /// Which registered Agent commands this host's login shell can find.
     AgentCommands,

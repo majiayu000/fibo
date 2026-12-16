@@ -168,7 +168,7 @@ fn load(cx: &mut App) {
         *picture.state() = match done {
             Ok(image) => Load::Ready(image),
             Err(error) => {
-                eprintln!("fibo: {error}");
+                log::warn!("{error}");
                 Load::Failed(error)
             }
         };

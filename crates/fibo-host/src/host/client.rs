@@ -425,6 +425,12 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             plugins::reload(shared)?;
             Ok(Reply::Ok)
         }
+        Request::VerboseLog { on } => {
+            // Before turning it off, so either way the switch is in the log.
+            log::info!("detailed logging {}", if on { "on" } else { "off" });
+            fibo_core::verbose_log::apply(on);
+            Ok(Reply::Ok)
+        }
         Request::Plugins => plugins::installed(),
         Request::ChangePlugin {
             target,

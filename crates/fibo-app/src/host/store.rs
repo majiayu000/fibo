@@ -567,13 +567,13 @@ fn stop_unplaced(socket: &Path, terminal: String) {
         _ => return,
     }
     if let Err(e) = rpc(socket, &Request::Stop { id: terminal }) {
-        eprintln!("停下没放进画面的终端失败: {e}");
+        log::warn!("停下没放进画面的终端失败: {e}");
     }
 }
 
 pub fn record_left(socket: &Path, at: u64) {
     if let Err(e) = rpc(socket, &Request::ClientLeft { at }) {
-        eprintln!("记录离开时间失败: {e}");
+        log::warn!("记录离开时间失败: {e}");
     }
 }
 /// Other pending actions deliberately coalesced by the window.

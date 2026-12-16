@@ -129,7 +129,7 @@ impl Page {
     }
 }
 /// Every searchable setting: its page, its title and the words that find it.
-const ENTRIES: [(Page, &str, &str); 42] = [
+const ENTRIES: [(Page, &str, &str); 44] = [
     (
         Page::General,
         "Agent Hook",
@@ -189,6 +189,16 @@ const ENTRIES: [(Page, &str, &str); 42] = [
         Page::General,
         tk!("查 PR 和 CI 状态"),
         tk!("github gh pull request pr ci checks 分支 看板 联网"),
+    ),
+    (
+        Page::General,
+        tk!("详细日志"),
+        tk!("诊断 日志 调试 debug log verbose 排查 问题"),
+    ),
+    (
+        Page::General,
+        tk!("日志文件"),
+        tk!("诊断 日志 host.log app.log crash.log 访达 报告 问题"),
     ),
     (
         Page::Look,
@@ -350,6 +360,9 @@ pub(super) enum SettingsAction {
     MachinesChanged,
     /// A CLI's hooks were installed or removed here: the window reads them again.
     HooksChanged,
+    /// 详细日志 was switched and saved here: the host is told, as it reads the file only
+    /// when it starts.
+    VerboseLog(bool),
     /// Phones on a relay: on or off, the relay, and its key (None keeps the saved one);
     /// `also`, the backup relay (None leaves it, empty removes it).
     Remote {

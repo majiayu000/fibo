@@ -8,6 +8,18 @@ pub fn default_config_home() -> Option<PathBuf> {
     home().map(|h| h.join(".config"))
 }
 
+#[cfg(target_os = "macos")]
+pub fn logs() -> Option<PathBuf> {
+    home().map(|h| h.join("Library/Logs/Fibo"))
+}
+#[cfg(not(target_os = "macos"))]
+pub fn logs() -> Option<PathBuf> {
+    std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home().map(|h| h.join(".local/state")))
+        .map(|base| base.join("fibo"))
+}
+
 pub fn user_name() -> Option<String> {
     // SAFETY: getpwuid's result is read at once, before anything could call it again, and only
     // while the name is copied out.
