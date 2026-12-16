@@ -158,9 +158,20 @@ export function shelve(a: Arranged, selected: string | null): Shelf {
   };
 }
 
+// Running and background share one group (core Status::moving). A newer background
+// card must not label a mixed group as all in background. Keep each row's own word.
+function groupWord(items: Item[]): string {
+  const first = items[0];
+  if (!first) return '';
+  const active = statusKey(first.c) === 'background'
+    ? items.find(({ c }) => statusKey(c) === 'running' && c.status_label)
+    : undefined;
+  return statusWord((active ?? first).c);
+}
+
 /** The fold's line, in the word the host gives these cards. */
 export const foldLabel = (items: Item[]) => {
-  const word = items[0] ? statusWord(items[0].c) : '';
+  const word = groupWord(items);
   return word ? `${word} · ${items.length}` : `${items.length}`;
 };
 
@@ -179,7 +190,7 @@ export const restLabel = (items: Item[]) => {
 export function elsewhereLine(s: Shelf): { asks: string; runs: string } | null {
   if (s.filter === null) return null;
   const n = s.runningElsewhere.length;
-  const word = n ? statusWord(s.runningElsewhere[0].c) : '';
+  const word = groupWord(s.runningElsewhere);
   const runs = n && word ? tr('{n} 个{word}', { n, word }) : '';
   if (s.elsewhere > 0) return { asks: tr('其他空间还有 {n} 件等你', { n: s.elsewhere }), runs: runs && ` · ${runs}` };
   return runs ? { asks: '', runs: tr('其他空间 {what}', { what: runs }) } : null;

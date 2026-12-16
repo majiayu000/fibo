@@ -321,6 +321,25 @@ describe('the space filter hides nothing silently', () => {
     expect(s.elsewhere).toBe(0);
     expect(s.waiting).toBe(1);
   });
+  test('a newer background card never renames the mixed running group or changes its order', () => {
+    for (const updated of [1, 3]) {
+      const bg = card('bg', 'background', updated, { status_label: '等后台' });
+      const run = card('run', 'running', 2, { status_label: '在跑' });
+      const group = lay([bg, run], null).running;
+      expect(foldLabel(group)).toBe('在跑 · 2');
+      expect(ids(group)).toEqual(updated === 3 ? ['bg', 'run'] : ['run', 'bg']);
+      expect(foldLabel(lay([bg], null).running)).toBe('等后台 · 1');
+    }
+  });
+  test('other spaces use the running group label even if a background card comes first', () => {
+    const cards = [
+      at('a', card('here', 'paused')),
+      at('b', card('bg', 'background', 2, { status_label: '等后台' })),
+      at('b', card('run', 'running', 1, { status_label: '在跑' })),
+    ];
+    expect(elsewhereLine(lay(cards, 'a'))).toEqual({ asks: '', runs: '其他空间 2 个在跑' });
+    expect(elsewhereLine(lay([...cards, at('b', approval('ask'))], 'a'))).toEqual({ asks: '其他空间还有 1 件等你', runs: ' · 2 个在跑' });
+  });
   test('what runs elsewhere is said too, or a filter hides every 在跑 without a word', () => {
     const run = (id: string) => card(id, 'running', 0, { status_label: '在跑' });
     // On a real phone: mooring shown, its 5 等你验收 listed, the 4 在跑 all in other spaces.
