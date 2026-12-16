@@ -15,7 +15,7 @@ pub struct StartupError {
 }
 
 pub fn show(message: String, root: &Path, cx: &mut App) {
-    eprintln!("Fibo: {message}");
+    log::error!("{message}");
     let root = root.to_path_buf();
     let bounds = gpui::Bounds::centered(None, gpui::size(px(640.), px(360.)), cx);
     let options = WindowOptions {
@@ -35,7 +35,7 @@ pub fn show(message: String, root: &Path, cx: &mut App) {
             }
         })
     }) {
-        eprintln!("error window: {e}");
+        log::error!("error window: {e}");
     }
     cx.activate(true);
 }

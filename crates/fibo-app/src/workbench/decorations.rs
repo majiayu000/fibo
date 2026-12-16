@@ -193,7 +193,7 @@ impl Workbench {
                 let line = cx
                     .background_spawn(async move {
                         d.run(&pane).unwrap_or_else(|e| {
-                            eprintln!("窗格装饰 {}：{e}", d.id);
+                            log::warn!("窗格装饰 {}：{e}", d.id);
                             None
                         })
                     })
