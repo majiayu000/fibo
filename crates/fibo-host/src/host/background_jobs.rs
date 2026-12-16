@@ -2,11 +2,12 @@
 //! `/fork`): the window lists them with the rest and opens one with the CLI's attach
 //! command. Each CLI that runs such jobs names a registry directory whose entries come and
 //! go with them (`Adapter::background_registry`); this looks at its file names and the jobs'
-//! pids every few seconds and asks the CLI (`Adapter::background_jobs`) only when they
-//! changed, so nothing runs while nothing changes.
+//! pids every few seconds. It asks the CLI on changes or after a failed observation.
 use super::{lock, HostWorker, Shared, WorkerHealth};
 use fibo_core::model::{Agent, BackgroundJob};
-use std::{collections::BTreeSet, path::PathBuf, sync::Arc, thread, time::Duration};
+use std::{
+    collections::BTreeSet, ffi::OsString, io, path::PathBuf, sync::Arc, thread, time::Duration,
+};
 
 const EVERY: Duration = Duration::from_secs(5);
 
@@ -23,47 +24,89 @@ pub(super) fn start(shared: &Shared, roots: &[(Agent, PathBuf)]) {
     let weak = Arc::downgrade(shared);
     let mut health = WorkerHealth::new(shared, HostWorker::BackgroundJobs);
     thread::spawn(move || {
-        let mut seen: Option<BTreeSet<(usize, String)>> = None;
-        let mut pids: Vec<u32> = vec![];
-        loop {
-            let listing = listing(&registries);
-            let ended = (pids.iter()).any(|&p| !fibo_platform::process::exists(p as i32));
-            if seen.as_ref() != Some(&listing) || ended {
-                let Some(shared) = weak.upgrade() else {
-                    return;
-                };
-                let result = ask(&registries).and_then(|(jobs, live)| {
-                    pids = live;
-                    publish(&shared, jobs)
-                });
-                // Waits for the next change rather than asking again every few seconds.
-                if let Err(e) = health.observe(result) {
-                    eprintln!("background jobs: {e}");
-                }
-                seen = Some(listing);
-            } else if weak.strong_count() == 0 {
-                return;
-            }
+        let mut watch = Watch::default();
+        while let Some(shared) = weak.upgrade() {
+            watch.check(&shared, &registries, &mut health);
+            drop(shared);
             thread::sleep(EVERY);
         }
     });
 }
 
-/// Each registry's file names.
-fn listing(registries: &[(Agent, PathBuf)]) -> BTreeSet<(usize, String)> {
-    let mut out = BTreeSet::new();
-    for (i, (_, dir)) in registries.iter().enumerate() {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            continue;
-        };
-        out.extend(entries.filter_map(|e| Some((i, e.ok()?.file_name().into_string().ok()?))));
-    }
-    out
+#[derive(Default)]
+struct Watch {
+    seen: Vec<BTreeSet<OsString>>,
+    pids: Vec<u32>,
+    retry: bool,
 }
 
-fn ask(registries: &[(Agent, PathBuf)]) -> std::io::Result<(Vec<BackgroundJob>, Vec<u32>)> {
+impl Watch {
+    fn check(
+        &mut self,
+        shared: &Shared,
+        registries: &[(Agent, PathBuf)],
+        health: &mut WorkerHealth,
+    ) {
+        let result = listing(registries, &self.seen).and_then(|names| {
+            if !self.retry
+                && self.seen == names
+                && self
+                    .pids
+                    .iter()
+                    .all(|&p| fibo_platform::process::exists(p as i32))
+            {
+                return Ok(());
+            }
+            let (jobs, live) = ask(registries, &names)?;
+            publish(shared, jobs)?;
+            self.seen = names;
+            self.pids = live;
+            Ok(())
+        });
+        // Leave the previous jobs intact and use the next regular observation to retry.
+        // WorkerHealth announces the second failure and subsequent recovery.
+        if let Err(e) = health.observe(result) {
+            if !self.retry {
+                eprintln!("background jobs: {e}");
+            }
+            self.retry = true;
+        } else {
+            self.retry = false;
+        }
+    }
+}
+
+/// A CLI may never have created a registry. Losing a populated one is not a confirmed
+/// empty read, and neither is a failed directory entry.
+fn listing(
+    registries: &[(Agent, PathBuf)],
+    seen: &[BTreeSet<OsString>],
+) -> io::Result<Vec<BTreeSet<OsString>>> {
+    registries
+        .iter()
+        .enumerate()
+        .map(|(i, (_, dir))| match std::fs::read_dir(dir) {
+            Ok(entries) => entries.map(|entry| Ok(entry?.file_name())).collect(),
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound
+                    && seen.get(i).is_none_or(BTreeSet::is_empty) =>
+            {
+                Ok(BTreeSet::new())
+            }
+            Err(e) => Err(e),
+        })
+        .collect()
+}
+
+fn ask(
+    registries: &[(Agent, PathBuf)],
+    names: &[BTreeSet<OsString>],
+) -> io::Result<(Vec<BackgroundJob>, Vec<u32>)> {
     let (mut jobs, mut pids) = (vec![], vec![]);
-    for (agent, registry) in registries {
+    for ((agent, registry), files) in registries.iter().zip(names) {
+        if files.is_empty() {
+            continue;
+        }
         for (cli_session_id, id, pid) in crate::agents::adapter(*agent).background_jobs(registry)? {
             pids.extend(pid);
             jobs.push(BackgroundJob {
@@ -79,7 +122,7 @@ fn ask(registries: &[(Agent, PathBuf)]) -> std::io::Result<(Vec<BackgroundJob>, 
     Ok((jobs, pids))
 }
 
-fn publish(shared: &Shared, jobs: Vec<BackgroundJob>) -> std::io::Result<()> {
+fn publish(shared: &Shared, jobs: Vec<BackgroundJob>) -> io::Result<()> {
     let mut host = lock(shared)?;
     if host.workspace.background_jobs == jobs {
         return Ok(());
@@ -118,5 +161,116 @@ mod tests {
         drop(host);
         drop(shared);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_registry_keeps_the_last_jobs_until_a_confirmed_empty_read() {
+        let (host, root) = super::super::tests::fixture();
+        let shared = Arc::new(std::sync::Mutex::new(host));
+        let mut health = WorkerHealth::new(&shared, HostWorker::BackgroundJobs);
+        let registry = root.join("sessions");
+        let dirs = [(Agent::Claude, registry.clone())];
+        let mut watch = Watch::default();
+        watch.check(&shared, &dirs, &mut health);
+        assert!(!watch.retry, "the CLI has never created this directory");
+
+        let jobs = vec![BackgroundJob {
+            runtime: Agent::Claude,
+            cli_session_id: "s".into(),
+            id: "job".into(),
+        }];
+        publish(&shared, jobs.clone()).unwrap();
+        watch.seen[0].insert("session.json".into());
+        let revision = lock(&shared).unwrap().workspace.revision;
+        let failed = || {
+            lock(&shared)
+                .unwrap()
+                .recognition
+                .failed_workers
+                .contains(&HostWorker::BackgroundJobs)
+        };
+        std::fs::write(&registry, "not a directory").unwrap();
+        watch.check(&shared, &dirs, &mut health);
+        assert!(watch.retry && !failed());
+        std::fs::remove_file(&registry).unwrap();
+        watch.check(&shared, &dirs, &mut health);
+        assert!(failed(), "a previously populated directory disappeared");
+        assert_eq!(lock(&shared).unwrap().workspace.background_jobs, jobs);
+        assert_eq!(lock(&shared).unwrap().workspace.revision, revision);
+
+        std::fs::create_dir(&registry).unwrap();
+        watch.check(&shared, &dirs, &mut health);
+        assert!(!failed());
+        assert!(lock(&shared).unwrap().workspace.background_jobs.is_empty());
+        assert_eq!(lock(&shared).unwrap().workspace.revision, revision + 1);
+        drop(shared);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_query_retries_on_unchanged_files_and_idles_after_success() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+        let (host, root) = super::super::tests::fixture();
+        // Only this child uses the fake CLI. No sleep: drive the watcher's regular ticks.
+        if std::env::var_os("FIBO_TEST_BG_CHILD").is_none() {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", thread::current().name().unwrap(), "--nocapture"])
+                .current_dir(&root)
+                .env("FIBO_TEST_BG_CHILD", "1")
+                .env("MOORING_CLAUDE_AGENTS", "./fixture-cli")
+                .output()
+                .unwrap();
+            let ran = root.join("calls").exists();
+            drop(host);
+            fs::remove_dir_all(root).unwrap();
+            assert!(
+                ran && child.status.success(),
+                "{}",
+                String::from_utf8_lossy(&child.stderr)
+            );
+            return;
+        }
+        fs::write("fixture-cli", "#!/bin/sh\necho call >> calls\ncat answer\n").unwrap();
+        fs::set_permissions("fixture-cli", fs::Permissions::from_mode(0o755)).unwrap();
+        let shared = Arc::new(std::sync::Mutex::new(host));
+        let mut health = WorkerHealth::new(&shared, HostWorker::BackgroundJobs);
+        let dirs = [(Agent::Claude, root.join("sessions"))];
+        fs::create_dir(&dirs[0].1).unwrap();
+        let mut watch = Watch::default();
+        let mut tick = || watch.check(&shared, &dirs, &mut health);
+        tick();
+        assert!(
+            !std::path::Path::new("calls").exists(),
+            "no CLI for an empty directory"
+        );
+        fs::write(dirs[0].1.join("fixture.json"), "{}").unwrap();
+        tick();
+        tick();
+        let failed = || {
+            lock(&shared)
+                .unwrap()
+                .recognition
+                .failed_workers
+                .contains(&HostWorker::BackgroundJobs)
+        };
+        assert!(failed());
+        fs::write(
+            "answer",
+            r#"[{"kind":"background", "sessionId":"s", "id":"job"}]"#,
+        )
+        .unwrap();
+        tick();
+        assert!(!failed());
+        assert_eq!(
+            lock(&shared).unwrap().workspace.background_jobs[0].id,
+            "job"
+        );
+        tick();
+        tick();
+        assert_eq!(fs::read_to_string("calls").unwrap().lines().count(), 3);
+        drop(shared);
+        fs::remove_dir_all(root).unwrap();
     }
 }

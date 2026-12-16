@@ -71,19 +71,36 @@ pub(crate) fn session(pid: u32, args: &[String]) -> Option<String> {
 pub(crate) fn jobs(registry: &Path) -> io::Result<Vec<(String, String, Option<u32>)>> {
     let program = match std::env::var("MOORING_CLAUDE_AGENTS") {
         Ok(program) => program,
-        Err(_) => {
-            let pids = std::fs::read_dir(registry)?
-                .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-                .filter_map(|name| name.strip_suffix(".json")?.parse::<u32>().ok())
-                .filter(|&pid| fibo_platform::process::exists(pid as i32));
-            let mut programs = pids.filter_map(|pid| crate::official::claude_program(pid).ok());
-            match programs.next() {
-                Some(program) => program,
-                None => return Ok(vec![]),
-            }
-        }
+        Err(_) => match registered_program(std::fs::read_dir(registry)?)? {
+            Some(program) => program,
+            None => return Ok(vec![]),
+        },
     };
     Ok(background(&crate::official::rows(&program)?))
+}
+
+/// The watcher has already found files. A read error here can mean the registry changed
+/// during the query. A different live process can still supply an executable.
+fn registered_program(
+    entries: impl Iterator<Item = io::Result<std::fs::DirEntry>>,
+) -> io::Result<Option<String>> {
+    let mut result = Ok(None);
+    for entry in entries {
+        let name = entry?.file_name();
+        let Some(pid) = name
+            .to_str()
+            .and_then(|n| n.strip_suffix(".json")?.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if fibo_platform::process::exists(pid as i32) {
+            match crate::official::claude_program(pid) {
+                Ok(program) => return Ok(Some(program)),
+                Err(e) => result = Err(e),
+            }
+        }
+    }
+    result
 }
 
 /// The background rows of `claude agents --json` that name an id to attach to.
@@ -101,6 +118,14 @@ pub(crate) fn background(rows: &[Value]) -> Vec<(String, String, Option<u32>)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_unreadable_registry_entry_is_not_evidence_that_no_process_is_live() {
+        assert!(registered_program(std::iter::empty()).unwrap().is_none());
+        let denied = io::ErrorKind::PermissionDenied;
+        let entries = std::iter::once(Err(io::Error::from(denied)));
+        assert_eq!(registered_program(entries).unwrap_err().kind(), denied);
+    }
+
     #[test]
     fn only_background_rows_with_an_attach_id_are_jobs() {
         let rows = [
