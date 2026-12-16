@@ -489,12 +489,16 @@ fn bridge_follows_plugin_changes_without_requiring_a_list_first() {
             send(&mut stream, CONTROL, &reply).unwrap();
         }
     });
-    let mut peer = Remote::open_at(
-        &root,
-        "phone",
-        None,
-        &[("HOME", &root), ("XDG_CONFIG_HOME", &root)],
-    );
+    let connect = || {
+        Remote::open_at(
+            &root,
+            "phone",
+            None,
+            &[("HOME", &root), ("XDG_CONFIG_HOME", &root)],
+        )
+    };
+    let mut peer = connect();
+    let mut after_restart = connect();
     let plugin = root.join("fibo/plugins/fake");
     let declare = |name| {
         fs::create_dir_all(&plugin).unwrap();
@@ -514,8 +518,11 @@ fn bridge_follows_plugin_changes_without_requiring_a_list_first() {
     };
     let listed =
         |peer: &mut Remote| peer.ok(json!({"op":"list"}))["machine"]["agent_names"]["fake"].clone();
-    // The bridge loaded its files at startup. The first status can already be newer.
+    // Both bridges started before installation. A restarted host may already
+    // be back at zero before the first status ever reaches the bridge.
     declare("Added");
+    let at_zero = listed(&mut after_restart);
+    drop(after_restart);
     *version.lock().unwrap() = ("first", 1);
     let first = listed(&mut peer);
     declare("Replaced");
@@ -548,7 +555,8 @@ fn bridge_follows_plugin_changes_without_requiring_a_list_first() {
     serving.join().unwrap();
     fs::remove_dir_all(&root).unwrap();
 
-    assert_eq!(probes, 3, "one status per list and none for a built-in");
+    assert_eq!(probes, 4, "one status per list and none for a built-in");
+    assert_eq!(at_zero, "Added", "first status after a restart");
     assert_eq!(
         [first, unchanged, replacement],
         ["Added", "Added", "Replaced"]

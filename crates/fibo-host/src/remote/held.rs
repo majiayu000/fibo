@@ -26,9 +26,8 @@ const YES: u8 = 1;
 const NO: u8 = 2;
 static UNDERSTOOD: AtomicU8 = AtomicU8::new(UNKNOWN);
 
-/// Keep the status and its host identity on the same connection. A bridge can
-/// outlive a host and also a plugin installed between process start and first use.
-pub(super) fn recognition(socket: &Path) -> io::Result<RecognitionStatus> {
+/// Keep the status and its host identity on the same connection.
+fn read_status(socket: &Path) -> io::Result<(String, RecognitionStatus)> {
     let request = Request::RecognitionStatus;
     let mut instance = String::new();
     let reply = fibo_core::delivery::deliver_with_hello(
@@ -45,31 +44,34 @@ pub(super) fn recognition(socket: &Path) -> io::Result<RecognitionStatus> {
         return Err(io::Error::other("unexpected reply"));
     };
     UNDERSTOOD.store(if status.brief_all { YES } else { NO }, Ordering::Relaxed);
-    follow_plugins(instance, status.plugins_revision);
-    Ok(status)
+    Ok((instance, status))
 }
 
-fn follow_plugins(instance: String, revision: u64) {
+/// A plugin may change and the host restart before the first plugin lookup.
+/// Even revision zero needs one fresh read for a previously unseen instance.
+pub(super) fn recognition(socket: &Path) -> io::Result<RecognitionStatus> {
+    let (instance, status) = read_status(socket)?;
+    let revision = status.plugins_revision;
     // Relay links share a process-wide registry. A second link must wait until
     // the first one's reload is published, even when both observed the same status.
     static SEEN: Mutex<Option<(String, u64)>> = Mutex::new(None);
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    let changed = match &*seen {
-        None => revision != 0,
-        Some((previous, before)) if previous == &instance && *before >= revision => return,
-        Some(_) => true,
-    };
-    if changed {
+    if seen
+        .as_ref()
+        .is_none_or(|(previous, before)| previous != &instance || *before < revision)
+    {
         fibo_core::plugin::reload();
+        *seen = Some((instance, revision));
     }
-    *seen = Some((instance, revision));
+    Ok(status)
 }
 
 /// The whole workspace as the host has it now.
 pub(crate) fn workspace(socket: &Path) -> io::Result<Workspace> {
     if UNDERSTOOD.load(Ordering::Relaxed) == UNKNOWN {
-        // A failed status request still permits reading the original whole workspace.
-        let _ = recognition(socket);
+        // Merely checking BriefAll support needs no plugin files. If the check
+        // fails, the original whole workspace is still available.
+        let _ = read_status(socket);
     }
     if UNDERSTOOD.load(Ordering::Relaxed) == YES {
         match briefed(socket) {
