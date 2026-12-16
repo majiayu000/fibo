@@ -498,25 +498,6 @@ impl Workspace {
         }
         times.into_iter().filter(|t| *t > now).min()
     }
-    pub fn task_terminal(&self, task: &str) -> Option<&Terminal> {
-        let running = |t: &&Terminal| t.state == ProcessState::Running;
-        self.terminals
-            .iter()
-            .filter(running)
-            .find(|t| {
-                self.current_agent(&t.id)
-                    .is_some_and(|s| s.task.as_deref() == Some(task))
-            })
-            .or_else(|| {
-                self.terminals.iter().filter(running).find(|t| {
-                    self.current_agent(&t.id).is_none()
-                        && self.pending_tasks.get(&t.id) != Some(&None)
-                        && self
-                            .terminal_tab(&t.id)
-                            .is_some_and(|tab| tab.default_task.as_deref() == Some(task))
-                })
-            })
-    }
 
     /// The tab name of a terminal as every surface outside the window shows it (the
     /// CLI, the phone, plugins): `tab_title` without the titles programs set, which

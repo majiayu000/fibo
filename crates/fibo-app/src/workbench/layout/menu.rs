@@ -64,16 +64,12 @@ impl Workbench {
                     );
                 }
             }
-            tk!("挂到待办…")
-            | tk!("为这个待办开一个会话")
-            | tk!("移到标签…")
-            | tk!("为什么是这个状态") => {
+            tk!("挂到待办…") | tk!("移到标签…") | tk!("为什么是这个状态") => {
                 if let Some(mut menu) = menu {
                     menu.page = match action {
                         tk!("挂到待办…") => MenuPage::Assign,
                         tk!("移到标签…") => MenuPage::Move,
-                        tk!("为什么是这个状态") => MenuPage::Why,
-                        _ => MenuPage::Sessions,
+                        _ => MenuPage::Why,
                     };
                     self.layout.menu = Some(menu);
                 }
@@ -162,9 +158,14 @@ impl Workbench {
         entries
     }
     /// The steps a pane's title once showed as buttons, now at the top of its menu:
-    /// 标记完成 when it is due, 看进度, 放入待办 while the tab has a todo to hand over,
+    /// 标记完成 when it is due, 看进度, 放入待办 while the pane has a todo to hand over,
     /// and 待办详情.
-    fn pane_entries(&self, menu: &PaneMenu, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
+    fn pane_entries(
+        &self,
+        menu: &PaneMenu,
+        task: Option<&Task>,
+        cx: &Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
         let terminal = menu.terminal.as_str();
         let session = self.pane_session(terminal);
         let status = self.pane_status(terminal).map(|(g, _)| g);
@@ -220,36 +221,38 @@ impl Workbench {
             );
         }
         let pane = self.layout.panes.get(terminal);
-        let tab_task = self
-            .workspace
-            .terminal_tab(terminal)
-            .and_then(|t| t.default_task.as_ref())
-            .and_then(|tid| self.workspace.tasks.iter().find(|t| &t.id == tid));
-        if let Some(text) = tab_task
-            .filter(|_| session.is_some())
-            .filter(|_| pane.is_some_and(|p| p.read(cx).handoff_state().is_none()))
-            .map(|t| self.task_handoff(t))
+        if task.is_some()
+            && menu.shown.is_some()
+            && pane.is_some_and(|p| p.read(cx).handoff_state().is_none())
         {
-            let target = terminal.to_owned();
+            let opened = menu.clone();
             out.push(
                 entry("place-task", t!("放入待办"))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.layout.menu = None;
-                        if let Some(p) = this.layout.panes.get(&target) {
-                            p.update(cx, |p, cx| p.place_text(text.clone(), cx));
+                        let Some(task) = this.take_menu_task(&opened, cx) else {
+                            return;
+                        };
+                        if let Some(p) = this.layout.panes.get(&opened.terminal)
+                            && p.read(cx).handoff_state().is_none()
+                        {
+                            let text = this.task_handoff(&task);
+                            p.update(cx, |p, cx| p.place_text(text, cx));
+                        } else {
+                            this.error = Some(t!("终端正在交接或关闭，请稍后再发送").into());
+                            this.unsure = None;
                         }
-                        cx.notify();
                     }))
                     .into_any_element(),
             );
         }
-        if let Some(task) = self.pane_task(terminal, session) {
-            let tid = task.id.clone();
+        if task.is_some() {
+            let opened = menu.clone();
             out.push(
                 entry("task-detail", t!("待办详情"))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.layout.menu = None;
-                        this.go(Navigate::Task(tid.clone()), cx);
+                        if let Some(task) = this.take_menu_task(&opened, cx) {
+                            this.go(Navigate::Task(task.id), cx);
+                        }
                     }))
                     .into_any_element(),
             );
@@ -262,17 +265,14 @@ impl Workbench {
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let session = self.current_agent(&menu.terminal);
-        let task = self
-            .workspace
-            .terminal_tab(&menu.terminal)
-            .and_then(|t| t.default_task.clone());
+        let task = menu.task(&self.workspace, session);
         let mut entries = Vec::new();
         match menu.page {
             MenuPage::Main => {
                 if let Some(target) = &menu.path {
                     entries.extend(self.path_entries(&menu.terminal, target, cx));
                 }
-                let own = self.pane_entries(menu, cx);
+                let own = self.pane_entries(menu, task.ok(), cx);
                 if !own.is_empty() {
                     entries.extend(own);
                     entries.push(menu_rule(usize::MAX));
@@ -290,9 +290,7 @@ impl Workbench {
                     };
                     // A greyed item says why on hover, so it doesn't read as broken.
                     let blocked = match title {
-                        tk!("为这个待办开一个会话") => {
-                            task.is_none().then_some(t!("这个标签没有设默认待办"))
-                        }
+                        tk!("为这个待办开一个会话") => task.err(),
                         tk!("停止 Agent") => {
                             match menu.shown.as_ref().and_then(|s| s.run.as_ref()) {
                                 None => Some(t!("Agent 进程身份未确认，未发送停止信号")),
@@ -322,9 +320,14 @@ impl Workbench {
                     let shortcut = menu_shortcut(title, &keys);
                     let terminal = menu.terminal.clone();
                     let action = title.to_owned();
-                    let process_menu =
-                        matches!(title, INTERRUPT_TURN | INTERRUPT_SHELL | tk!("停止 Agent"))
-                            .then(|| menu.clone());
+                    let opened = matches!(
+                        title,
+                        INTERRUPT_TURN
+                            | INTERRUPT_SHELL
+                            | tk!("停止 Agent")
+                            | tk!("为这个待办开一个会话")
+                    )
+                    .then(|| menu.clone());
                     entries.push(
                         button(gpui::SharedString::from(format!("menu-{title}")), "")
                             .aria_label(fibo_core::i18n::say(title))
@@ -357,10 +360,17 @@ impl Workbench {
                                 if blocked.is_some() {
                                     return;
                                 }
-                                if let Some(opened) = &process_menu {
-                                    this.process_from_menu(opened, &action, cx);
-                                } else {
-                                    this.menu_action(&terminal, &action, window, cx);
+                                match &opened {
+                                    Some(m) if action == tk!("为这个待办开一个会话") => {
+                                        if this.take_menu_task(m, cx).is_some() {
+                                            this.layout.menu = Some(PaneMenu {
+                                                page: MenuPage::Sessions,
+                                                ..m.clone()
+                                            });
+                                        }
+                                    }
+                                    Some(m) => this.process_from_menu(m, &action, cx),
+                                    None => this.menu_action(&terminal, &action, window, cx),
                                 }
                             }))
                             .into_any_element(),
@@ -415,8 +425,7 @@ impl Workbench {
             }
             MenuPage::Sessions => {
                 for agent in Agent::all() {
-                    let terminal = menu.terminal.clone();
-                    let task = task.clone();
+                    let opened = menu.clone();
                     entries.push(
                         button(
                             gpui::SharedString::from(format!("new-{}", agent.executable())),
@@ -424,10 +433,12 @@ impl Workbench {
                         )
                         .w_full()
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.layout.menu = None;
+                            let Some(task) = this.take_menu_task(&opened, cx) else {
+                                return;
+                            };
                             this.tasks.chosen_agent = Some(agent);
-                            this.layout.split_target = Some((terminal.clone(), Axis::Right));
-                            this.launch(true, task.clone(), cx);
+                            this.layout.split_target = Some((opened.terminal.clone(), Axis::Right));
+                            this.launch(true, Some(task.id), cx);
                         }))
                         .into_any_element(),
                     );

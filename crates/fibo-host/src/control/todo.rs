@@ -147,14 +147,12 @@ fn due_flag(a: &Args) -> io::Result<Option<Option<String>>> {
         .map(|v| parse_due(v, time::now()).map_err(io::Error::other))
         .transpose()
 }
-fn deliver_edit(a: &Args, edit: Edit) -> io::Result<()> {
+fn deliver_edit(a: &Args, edit: Edit) -> io::Result<Reply> {
     let request = Request::Edit {
         request: Some(RequestId::fresh()),
         edit,
     };
-    deliver(&a.socket, &request, PATIENCE)
-        .into_result()
-        .map(|_| ())
+    deliver(&a.socket, &request, PATIENCE).into_result()
 }
 fn print_json(value: &serde_json::Value) -> io::Result<()> {
     println!(
@@ -293,7 +291,11 @@ fn add(a: Args) -> io::Result<()> {
         agent: w.settings.default_agent,
     };
     let id = task.id.clone();
-    deliver_edit(&a, Edit::AddTaskFrom { task, session })?;
+    // A later failed read must not turn a confirmed add into a failed command.
+    let shown = match deliver_edit(&a, Edit::AddTaskFrom { task, session })? {
+        Reply::Workspace(w) => short_id(&w, &id),
+        _ => &id,
+    };
     // Only when asked: most things noted mid-conversation are not what it is working on.
     if let Some(session) = worker {
         deliver_edit(
@@ -302,7 +304,17 @@ fn add(a: Args) -> io::Result<()> {
                 id: session,
                 task: Some(id.clone()),
             },
-        )?;
+        )
+        .map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                t!(
+                    "待办已记下（{id}），--work 未能确认会话关联。请核对该待办，避免重复添加\n{e}",
+                    id,
+                    e
+                ),
+            )
+        })?;
     }
     // Last: a host too old for it has written the rest by then, and says so.
     if let Some(due) = due {
@@ -321,8 +333,7 @@ fn add(a: Args) -> io::Result<()> {
     if a.has("json") {
         return print_json(&serde_json::json!({ "id": id }));
     }
-    let w = workspace(&a.socket)?;
-    println!("{}", short_id(&w, &id));
+    println!("{shown}");
     Ok(())
 }
 
@@ -375,6 +386,7 @@ fn note(a: Args) -> io::Result<()> {
             done: a.has("done"),
         },
     )
+    .map(|_| ())
 }
 
 #[cfg(test)]

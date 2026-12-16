@@ -24,14 +24,9 @@ impl Workbench {
                     .map(|t| self.workspace.terminal_cwd(t))
             })
             .unwrap_or_default();
-        let task = session
-            .and_then(|s| s.task.clone())
-            .or_else(|| {
-                self.workspace
-                    .terminal_tab(terminal)
-                    .and_then(|t| t.default_task.clone())
-            })
-            .and_then(|id| self.workspace.tasks.iter().find(|t| t.id == id))
+        let task = self
+            .workspace
+            .pane_task(terminal, session)
             .map(|t| t.title.clone());
         ActionContext {
             cwd,
