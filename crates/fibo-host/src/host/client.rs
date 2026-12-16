@@ -164,7 +164,9 @@ pub(super) fn serve_client_with_role(
             send(&mut stream, CONTROL, &Reply::Error(reason.into()))?;
             continue;
         }
+        let (name, started) = (super::slow::name(&request), Instant::now());
         let result = super::brief::dispatch(&host, request);
+        super::slow::request(&name, started);
         let reply = result.unwrap_or_else(|e| Reply::Error(e.to_string()));
         send_reply(&mut stream, &reply, split_workspace)?;
     }

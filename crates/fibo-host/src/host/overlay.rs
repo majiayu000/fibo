@@ -12,26 +12,37 @@ impl Host {
     /// SQLite write happened here.
     pub(super) fn bump_overlay_revision(&mut self) -> io::Result<()> {
         self.workspace.revision += 1;
-        let hooked = !fibo_core::hook::all().is_empty();
-        let reporting = !self.report_back.is_empty();
-        if hooked || !self.event_subscribers.is_empty() || reporting {
-            let after = self.snapshot();
-            if hooked {
-                self.hooks.observe(&after);
-            }
-            if !self.event_subscribers.is_empty() {
-                let notices = self.events.changes(&after);
-                self.send_events(notices);
-            }
-            if reporting {
-                self.deliver_reports(&after);
-            }
-        }
+        self.observe_snapshot(!fibo_core::hook::all().is_empty());
         if let Some(tx) = &self.deadlines {
             let _ = tx.try_send(());
         }
         self.shell_watch.poke();
         self.publish_status()
+    }
+
+    /// Everything that watches what clients see (plugin hooks, `fibo events`, reports to a
+    /// parent session, the host log's state history) looks at one snapshot, after a commit
+    /// or an overlay change. With none of them on, no snapshot is made.
+    pub(super) fn observe_snapshot(&mut self, hooked: bool) {
+        let reporting = !self.report_back.is_empty();
+        let logging = log::log_enabled!(target: "fibo_host::host::status_log", log::Level::Info);
+        if !(hooked || !self.event_subscribers.is_empty() || reporting || logging) {
+            return;
+        }
+        let after = self.snapshot();
+        if hooked {
+            self.hooks.observe(&after);
+        }
+        if !self.event_subscribers.is_empty() {
+            let notices = self.events.changes(&after);
+            self.send_events(notices);
+        }
+        if reporting {
+            self.deliver_reports(&after);
+        }
+        if logging {
+            self.status_log.record(&after);
+        }
     }
 
     /// Dismiss the observed prompt before releasing the lock. Later I/O may

@@ -41,9 +41,11 @@ mod report_back;
 mod runtime;
 mod screen_match;
 mod shell_watch;
+mod slow;
 mod snapshot;
 mod start_dir;
 mod status;
+mod status_log;
 mod wait;
 mod wait_log;
 mod worker_health;
@@ -88,6 +90,7 @@ struct Host {
     /// `fibo events` connections, and what they were last told.
     event_subscribers: HashMap<u64, events::EventSubscriber>,
     events: events::Tracker,
+    status_log: status_log::StatusLog,
     exits: Option<fibo_platform::exit_watch::ExitWatch>,
     terminal_pids: HashMap<u32, (String, LiveTerminal)>,
     agent_pids: HashMap<u32, agent_run::AgentProcess>,
@@ -690,20 +693,7 @@ impl Host {
         let refit = headless_fit::changed(&self.workspace, &next);
         self.workspace = next;
         headless_fit::fit_all(self, &refit);
-        let reporting = !self.report_back.is_empty();
-        if hooked || !self.event_subscribers.is_empty() || reporting {
-            let after = self.snapshot();
-            if hooked {
-                self.hooks.observe(&after);
-            }
-            if !self.event_subscribers.is_empty() {
-                let notices = self.events.changes(&after);
-                self.send_events(notices);
-            }
-            if reporting {
-                self.deliver_reports(&after);
-            }
-        }
+        self.observe_snapshot(hooked);
         for id in bound {
             let (Some(shared), Some(terminal)) =
                 (self.myself.upgrade(), self.terminals.get(&id).cloned())
