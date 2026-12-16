@@ -17,6 +17,7 @@ on:
       - patches/**
       - packaging/windows/**
       - .github/workflows/package-windows.yml
+      - .github/workflows/installer-scope.yml
   # Nightly on main as well (#507): pull requests start this only when their paths match,
   # so main's own state on this platform was otherwise never checked.
   schedule:

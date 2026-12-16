@@ -204,6 +204,8 @@ esac
         root = ROOT / ".github/workflows"
         for name in ["package-linux.yml", "package-windows.yml"]:
             workflow = (root / name).read_text()
+            triggers = workflow.split("\n  pull_request:\n", 1)[1].split("\n  schedule:", 1)[0]
+            self.assertIn(".github/workflows/installer-scope.yml", triggers)
             self.assertIn("if: github.event_name == 'pull_request' && github.event.pull_request.changed_files == 1\n"
                           "    uses: ./.github/workflows/installer-scope.yml", workflow)
             self.assertIn("  package:\n    needs: changes\n"
