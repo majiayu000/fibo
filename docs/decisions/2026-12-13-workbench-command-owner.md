@@ -68,3 +68,11 @@ MOORING_EVIDENCE_TMP="$(mktemp -d /tmp/fibo-board.XXXXXX)" MOORING_FIXTURE_PR=1 
 ```sh
 MOORING_EVIDENCE_TMP="$(mktemp -d /tmp/fibo-alias.XXXXXX)" bash scripts/remote-board-evidence.sh
 ```
+
+## 2026-12-16　通知跳转和返回都跟着原连接
+
+从远机用 ⌘J 选中本机唯一的后台提问时，先显示本机，再打开没有窗格的会话卡片。临时查看另一台机器的状态一并结束。退出后回到原先选中的连接名，包括同一 Host 的第二个别名。
+
+点通知时，窗口只向目标连接请求刷新。目标尚未出现时保留当前焦点和返回点。用户先改选了另一项、后台实例已经更换，或目标已经消失，都不能让旧通知改写现在的高亮。存活但尚无标签的终端仍可建立标签。
+
+用 `cargo test -p fibo-app --features visual-test --bin fibo-app -- workbench::nav` 检查本机后台提问、同名会话、连接替换、焦点竞争和两次 Esc。
