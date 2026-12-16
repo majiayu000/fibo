@@ -225,7 +225,7 @@ fn pty_read_stall_under_load() {
     .unwrap();
 
     let cwd = project.to_string_lossy().into_owned();
-    let conversations: Vec<Conversation> = (0..terminals)
+    let mut conversations: Vec<Conversation> = (0..terminals)
         .map(|i| {
             let agent = if i % 2 == 0 {
                 Agent::Codex
@@ -241,6 +241,7 @@ fn pty_read_stall_under_load() {
             };
             Conversation {
                 terminal: format!("t{i}"),
+                hook_env: String::new(),
                 agent,
                 cli_id,
                 path,
@@ -248,7 +249,13 @@ fn pty_read_stall_under_load() {
             }
         })
         .collect();
-    for c in &conversations {
+    // The isolated PTY supplies its own hook environment to its test launcher.
+    let temporary = runtime.join("hook-env.sock");
+    let input = std::os::unix::net::UnixDatagram::bind(&temporary).unwrap();
+    input
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    for c in &mut conversations {
         fs::write(&c.path, c.header()).unwrap();
         let reply = f
             .call(&Request::Launch {
@@ -260,6 +267,8 @@ fn pty_read_stall_under_load() {
                     PRODUCER.into(),
                     title_ms.to_string(),
                     producer.clone(),
+                    temporary.to_string_lossy().into_owned(),
+                    HOOK_TOKEN_ENV.into(),
                 ],
                 cwd: cwd.clone(),
                 cols: 120,
@@ -270,7 +279,15 @@ fn pty_read_stall_under_load() {
             })
             .unwrap();
         assert!(!matches!(reply, Reply::Error(_)), "{reply:?}");
+        let mut value = [0u8; 256];
+        let n = input
+            .recv(&mut value)
+            .expect("terminal producer did not initialize");
+        assert!(n > 0 && n < value.len());
+        c.hook_env = std::str::from_utf8(&value[..n]).unwrap().to_owned();
     }
+    drop(input);
+    fs::remove_file(temporary).unwrap();
     // Bind every conversation to its terminal the way a starting Agent does.
     thread::sleep(Duration::from_secs(1));
     let mut bind = vec![];

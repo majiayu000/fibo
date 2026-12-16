@@ -29,6 +29,10 @@ pub(crate) fn wall_ns() -> u64 {
 /// spinner the way Claude Code animates its tab title.
 pub(crate) const PRODUCER: &str = r#"
 import os, sys, time
+if len(sys.argv) > 3:
+    import socket
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as fixture:
+        fixture.sendto(os.environ[sys.argv[4]].encode(), sys.argv[3])
 title_ms, flood = int(sys.argv[1]), sys.argv[2] == 'flood'
 pad = ('working on the task, reading files and running tests ' * 2)[:90]
 spin = '✳✶✻✽'
@@ -90,6 +94,7 @@ pub(crate) fn host_env(home: &Path) -> Vec<(String, String)> {
 /// One synthetic conversation per terminal: even terminals Codex, odd ones Claude.
 pub(crate) struct Conversation {
     pub(crate) terminal: String,
+    pub(crate) hook_env: String,
     pub(crate) agent: Agent,
     pub(crate) cli_id: String,
     pub(crate) path: PathBuf,
@@ -158,6 +163,7 @@ pub(crate) fn spawn_hook(
         .envs(host_env(home))
         .env(RUNTIME_ENV, rt)
         .env(TERMINAL_ENV, &c.terminal)
+        .env(HOOK_TOKEN_ENV, &c.hook_env)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
