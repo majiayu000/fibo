@@ -100,7 +100,8 @@ pub(super) enum Retry {
 pub(super) struct Receipt {
     pub(super) id: Option<RequestId>,
     pub(super) error: Option<String>,
-    pub(super) unknown: bool,
+    /// None for a definitive reply. Otherwise whether the request may have arrived.
+    pub(super) unknown_sent: Option<bool>,
     pub(super) applied: Option<String>,
 }
 
@@ -122,9 +123,25 @@ impl Receipt {
         Self {
             id,
             error: settled.words(),
-            unknown: matches!(settled, Settled::Unknown { .. }),
+            unknown_sent: match settled {
+                Settled::Unknown { sent, .. } => Some(*sent),
+                _ => None,
+            },
             applied,
         }
+    }
+    fn belongs_to(&self, hosts: &hosts::Hosts) -> bool {
+        self.id.as_ref().is_some_and(|id| {
+            hosts.outcomes.contains_key(id)
+                || hosts
+                    .closing
+                    .as_ref()
+                    .is_some_and(|(pending, _)| pending == id)
+        })
+    }
+    fn can_retry(&self, request: &Request) -> bool {
+        self.unknown_sent
+            .is_some_and(|sent| !sent || fibo_core::delivery::resendable(request))
     }
 }
 
@@ -141,6 +158,7 @@ impl Workbench {
         }
         self.error = None;
         self.unsure = None;
+        self.remote_note = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -178,6 +196,8 @@ impl Workbench {
             let _ = this.update(cx, |this, cx| {
                 this.end_busy();
                 let confirmed = matches!(settled, Settled::Confirmed(_));
+                let refused_edit = matches!(request, Request::Edit { .. })
+                    && matches!(settled, Settled::Refused(_));
                 let received_workspace =
                     matches!(&settled, Settled::Confirmed(Reply::Workspace(_)));
                 let decision = matches!(
@@ -216,8 +236,12 @@ impl Workbench {
                     _ => None,
                 };
                 let resized = this.settle_resize(id.as_ref(), confirmed_revision);
-                let awaiting_save =
-                    this.settle_quick_save(id.as_ref(), confirmed, receipt.unknown, cx);
+                let awaiting_save = this.settle_quick_save(
+                    id.as_ref(),
+                    confirmed,
+                    receipt.unknown_sent.is_some(),
+                    cx,
+                );
                 let start = if awaiting_save {
                     None
                 } else {
@@ -225,8 +249,8 @@ impl Workbench {
                 };
                 if let Some(words) = &receipt.error {
                     this.error = Some(words.clone());
-                    this.unsure = (receipt.unknown && (!decision || mark.is_some()))
-                        .then_some(Retry::Request(request));
+                    this.unsure = (receipt.can_retry(&request) && (!decision || mark.is_some()))
+                        .then_some((words.as_str().into(), Retry::Request(request)));
                 } else if let Settled::Confirmed(Reply::Workspace(w)) = settled {
                     if current
                         && w.revision >= this.workspace.revision
@@ -254,6 +278,7 @@ impl Workbench {
                 }
                 // OutcomeApplied carries the write's version, not a workspace snapshot.
                 if decision
+                    || refused_edit
                     || sync_error.is_some()
                     || resized && !confirmed
                     || received_workspace && this.store.behind(this.workspace.revision)
@@ -279,6 +304,13 @@ impl Workbench {
         .detach();
     }
     pub(super) fn remote_receipt(&mut self, receipt: &Receipt, cx: &mut Context<Self>) {
+        if !receipt.belongs_to(&self.hosts) {
+            if let Some(error) = &receipt.error {
+                self.remote_note = Some(error.clone());
+                cx.notify();
+            }
+            return;
+        }
         let id = receipt.id.as_ref();
         let error = receipt.error.as_deref();
         if let Some(error) = error {
@@ -315,8 +347,10 @@ impl Workbench {
         } else if let Some(launch) = self.store.next_launch() {
             self.launch_in_slot(launch, cx);
         }
-        self.error = self.error.take().or(error);
-        self.unsure = self.unsure.take().or(unsure);
+        if self.error.is_none() {
+            self.error = error;
+            self.unsure = unsure;
+        }
         cx.notify();
     }
     pub(super) fn shown_pane(&self, terminal: &str) -> Option<ShownSession> {
@@ -412,10 +446,14 @@ impl Workbench {
             self.go(Navigate::CloseForm, cx);
         }
     }
+    pub(super) fn shown_error(&self) -> Option<&str> {
+        self.store
+            .shown_error(self.error.as_deref().or(self.remote_note.as_deref()))
+    }
     /// The last request's error; when its outcome is unknown, a button sends it again
     /// under the same id, which the host applies at most once.
     pub(super) fn error_strip(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        let error = self.error.clone()?;
+        let error = self.shown_error()?.to_owned();
         let mut strip = div()
             .flex()
             .items_center()
@@ -423,10 +461,17 @@ impl Workbench {
             .px(px(T::S14))
             .py(px(T::S6))
             .child(label(error).text_color(Tone::Danger.ink()));
-        if self.unsure.is_some() {
+        if let Some((words, _)) = &self.unsure
+            && self.error.as_deref() == Some(&**words)
+        {
+            let shown = words.clone();
             strip = strip.child(button("retry-request", t!("重试")).on_click(cx.listener(
-                |this, _, _, cx| {
-                    if let Some(retry) = this.unsure.take() {
+                move |this, _, _, cx| {
+                    if this.error.as_deref() == Some(&*shown)
+                        && let Some((_, retry)) = this
+                            .unsure
+                            .take_if(|(now, _)| std::rc::Rc::ptr_eq(now, &shown))
+                    {
                         this.error = None;
                         match retry {
                             Retry::Request(request) => {
@@ -460,8 +505,11 @@ impl Workbench {
                 .px_0()
                 .text_color(T::color(T::muted()))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.error = None;
-                    this.unsure = None;
+                    if this.error.take().is_some() {
+                        this.unsure = None;
+                    } else if this.remote_note.take().is_none() {
+                        this.store.settle_sync(None);
+                    }
                     cx.notify();
                 })),
         );
@@ -472,6 +520,37 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_embedded_failure_only_settles_its_own_pending_operation() {
+        let id = RequestId::fresh();
+        let refused = Settled::Refused("changed".into());
+        let receipt = Receipt::new(&decision(&id), &refused, false);
+        let mut hosts = hosts::Hosts::default();
+        assert!(!receipt.belongs_to(&hosts));
+        hosts.closing = Some((id, "original".into()));
+        assert!(receipt.belongs_to(&hosts));
+        let other = Receipt::new(&decision(&RequestId::fresh()), &refused, false);
+        assert!(!other.belongs_to(&hosts));
+        assert!(!Receipt::new(&Request::Workspace, &refused, false).belongs_to(&hosts));
+    }
+
+    #[test]
+    fn a_lost_reply_cannot_offer_an_unnamed_write_again() {
+        let mut unnamed = decision(&RequestId::fresh());
+        if let Request::DecideOutcome { request, .. } = &mut unnamed {
+            *request = None;
+        }
+        for sent in [false, true] {
+            let lost = Settled::Unknown {
+                sent,
+                error: std::io::Error::other("lost"),
+            };
+            let receipt = Receipt::new(&unnamed, &lost, false);
+            assert_eq!(receipt.can_retry(&unnamed), !sent);
+            assert!(receipt.can_retry(&decision(&RequestId::fresh())));
+        }
+    }
 
     fn displayed_pane() -> (Workspace, ShownSession) {
         let mut w = fibo_core::sample::every_state();
@@ -581,7 +660,7 @@ mod tests {
         );
         assert_eq!(refused.id, Some(first));
         assert_eq!(refused.error.as_deref(), Some("missing"));
-        assert!(!refused.unknown);
+        assert_eq!(refused.unknown_sent, None);
         assert_eq!(refused.applied, None);
         let success = Settled::Confirmed(Reply::OutcomeApplied {
             version: Some("written".into()),
@@ -590,7 +669,7 @@ mod tests {
         let confirmed = Receipt::new(&decision(&second), &success, true);
         assert_eq!(confirmed.id, Some(second));
         assert_eq!(confirmed.error, None);
-        assert!(!confirmed.unknown);
+        assert_eq!(confirmed.unknown_sent, None);
         assert_eq!(confirmed.applied.as_deref(), Some("written"));
     }
 
@@ -614,7 +693,7 @@ mod tests {
         };
         let receipt = Receipt::new(&request, &lost, false);
         assert!(receipt.error.is_some());
-        assert!(receipt.unknown);
+        assert_eq!(receipt.unknown_sent, Some(true));
         assert!(receipt.applied.is_none());
     }
 }

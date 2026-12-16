@@ -30,7 +30,9 @@ pub struct Workbench {
     title_drag: bool,
     error: Option<String>,
     /// The request whose outcome is unknown, for 重试 to send again under its id.
-    unsure: Option<requests::Retry>,
+    unsure: Option<(std::rc::Rc<str>, requests::Retry)>,
+    /// An embedded host can fail while hidden. It owns its own retry.
+    remote_note: Option<String>,
     /// A session a notification asked for before it was loaded, and the page the user was
     /// on then: opened once it loads, unless the user has moved on.
     pending_route: Option<(String, nav::SavedPage)>,
@@ -495,6 +497,7 @@ impl Workbench {
             title_drag: false,
             error: None,
             unsure: None,
+            remote_note: None,
             pending_route: None,
             restarting: false,
             reconnecting: false,

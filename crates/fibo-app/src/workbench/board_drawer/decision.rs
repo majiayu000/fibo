@@ -119,8 +119,11 @@ impl Workbench {
             return;
         };
         if let Some(error) = &receipt.error {
-            if receipt.unknown {
-                self.unsure = Some(requests::Retry::Board(id.clone(), pending));
+            if receipt.unknown_sent.is_some() {
+                self.unsure = Some((
+                    error.as_str().into(),
+                    requests::Retry::Board(id.clone(), pending),
+                ));
             }
             self.show_toast(error.clone(), None, true, cx);
             return;

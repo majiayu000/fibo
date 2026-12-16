@@ -353,22 +353,13 @@ impl Store {
         self.syncing = false;
         std::mem::take(&mut self.sync_again)
     }
-    /// A background refresh's outcome on the window's error line: a failure shows, and a
-    /// later success clears only what a refresh put there, never a user action's error.
-    pub fn settle_sync(&mut self, shown: &mut Option<String>, failure: Option<String>) {
-        match failure {
-            Some(words) => {
-                *shown = Some(words.clone());
-                self.sync_error = Some(words);
-            }
-            None => {
-                if let Some(old) = self.sync_error.take()
-                    && shown.as_deref() == Some(old.as_str())
-                {
-                    *shown = None;
-                }
-            }
-        }
+    /// Refreshes have their own notice. They can neither replace an action's
+    /// receipt nor clear an identically worded error from that action.
+    pub fn settle_sync(&mut self, failure: Option<String>) {
+        self.sync_error = failure;
+    }
+    pub fn shown_error<'a>(&'a self, action: Option<&'a str>) -> Option<&'a str> {
+        action.or(self.sync_error.as_deref())
     }
     pub fn send(&self, request: Request) -> impl Future<Output = io::Result<Reply>> + use<> {
         let socket = self.socket.clone();

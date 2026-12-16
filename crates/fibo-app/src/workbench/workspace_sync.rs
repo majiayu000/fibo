@@ -27,7 +27,7 @@ impl Workbench {
                     Ok(_) => None,
                     Err(e) => Some(e.to_string()),
                 };
-                this.store.settle_sync(&mut this.error, failure);
+                this.store.settle_sync(failure);
                 cx.notify();
                 this.store.rest_after(started.elapsed())
             });

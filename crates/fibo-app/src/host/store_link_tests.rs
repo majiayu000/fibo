@@ -135,21 +135,20 @@ fn a_host_saying_interrupted_is_not_a_cut_link() {
 fn a_refresh_that_works_again_clears_only_its_own_error() {
     let (tx, _rx) = futures::channel::mpsc::unbounded();
     let mut store = Store::new("/nonexistent/mooring.sock".into(), tx);
-    let mut shown = None;
     let cut = "RPC receive reply: failed to fill whole buffer".to_owned();
-    store.settle_sync(&mut shown, Some(cut.clone()));
-    assert_eq!(shown.as_deref(), Some(cut.as_str()));
-    store.settle_sync(&mut shown, None);
-    assert_eq!(
-        shown, None,
-        "a refresh that worked left the last one's error"
-    );
+    store.settle_sync(Some(cut.clone()));
+    assert_eq!(store.shown_error(None), Some(cut.as_str()));
+    store.settle_sync(None);
+    assert_eq!(store.shown_error(None), None);
 
-    // A user action's error stays through a refresh, failed before or not.
-    store.settle_sync(&mut shown, Some(cut));
-    shown = Some("没发出去：后台没有响应".into());
-    store.settle_sync(&mut shown, None);
-    assert_eq!(shown.as_deref(), Some("没发出去：后台没有响应"));
+    // The action keeps its message (and retry) through a failed refresh.
+    let action = Some("没发出去：后台没有响应");
+    store.settle_sync(Some(cut.clone()));
+    assert_eq!(store.shown_error(action), action);
+    assert_eq!(store.shown_error(None), Some(cut.as_str()));
+    store.settle_sync(None);
+    assert_eq!(store.shown_error(action), action);
+    assert_eq!(store.shown_error(Some(&cut)), Some(cut.as_str()));
 }
 
 /// The host sends several statuses per change (titles, hints, commands); each one that

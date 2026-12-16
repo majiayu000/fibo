@@ -130,8 +130,8 @@ impl Workbench {
                 cx,
             ));
         }
-        let embedded_error = view.read(cx).error.as_deref();
-        if outer_error_visible(self.error.as_deref(), embedded_error)
+        let embedded_error = view.read(cx).shown_error();
+        if outer_error_visible(self.shown_error(), embedded_error)
             && let Some(strip) = self.error_strip(cx)
         {
             strips.push(strip.into_any_element());
