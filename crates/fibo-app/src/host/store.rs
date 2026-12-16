@@ -300,19 +300,32 @@ impl Store {
         self.in_flight = None;
         self.slow = false;
     }
-    /// A request made during another action waits its turn. Dropped only when it repeats
-    /// one still pending: a second creation of the same kind (a double click makes one,
-    /// not two) or a second refresh.
+    /// Independent todo drafts may have identical titles. Only a repeat of
+    /// the same named submission can share the first one's receipt.
     pub fn hold(&mut self, request: Request) {
         let key = repeat_key(&request);
-        let repeats = |r: &Request| key.is_some() && repeat_key(r) == key;
+        let repeats = |r: &Request| match (&request, r) {
+            (
+                Request::Edit {
+                    request: Some(id),
+                    edit: Edit::AddTask(task),
+                },
+                Request::Edit {
+                    request: Some(other),
+                    edit: Edit::AddTask(pending),
+                },
+            ) => id == other && task == pending,
+            _ => key.is_some() && repeat_key(r) == key,
+        };
         if self.in_flight.as_ref().is_some_and(repeats) || self.queued.iter().any(repeats) {
             return;
         }
         self.queued.push_back(request);
     }
     pub fn next_queued(&mut self) -> Option<Request> {
-        self.queued.pop_front()
+        // A successful save may already have started its Agent. Popping a
+        // request now would send it straight back to the tail of this queue.
+        (!self.busy).then(|| self.queued.pop_front()).flatten()
     }
     /// Whether a launch may start now; during another action it waits instead, the
     /// latest one asked for (a double click opens one terminal, not two).
@@ -323,7 +336,7 @@ impl Store {
         !self.busy
     }
     pub fn next_launch(&mut self) -> Option<Launch> {
-        self.held_launch.take()
+        (!self.busy).then(|| self.held_launch.take()).flatten()
     }
     /// Starts a background sync unless one is in flight; that one fetches again after.
     pub fn begin_sync(&mut self) -> bool {
@@ -551,11 +564,10 @@ pub fn record_left(socket: &Path, at: u64) {
         eprintln!("记录离开时间失败: {e}");
     }
 }
-/// What makes two pending requests the same click: creations by kind, a refresh.
+/// Other pending actions deliberately coalesced by the window.
 pub fn repeat_key(request: &Request) -> Option<String> {
     match request {
         Request::Edit { edit, .. } => match edit {
-            Edit::AddTask(_) => Some("add task".into()),
             Edit::AddSpace(_) => Some("add space".into()),
             Edit::SaveSessionTask { session, .. } => Some(format!("save {session}")),
             _ => None,

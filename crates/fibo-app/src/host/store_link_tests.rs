@@ -275,3 +275,64 @@ fn a_new_status_instance_waits_for_its_announced_workspace() {
     assert!(store.accept_workspace(Some("after-restart"), 3, 2));
     assert!(!store.reconnecting_workspace());
 }
+
+#[test]
+fn distinct_todos_with_the_same_title_queue_once_per_submission() {
+    use fibo_core::{
+        model::Edit,
+        protocol::{Request, RequestId},
+    };
+    let (tx, _rx) = futures::channel::mpsc::unbounded();
+    let mut store = Store::new("/nonexistent/audit.sock".into(), tx);
+    let create = |name: &str| {
+        let mut t = fibo_core::sample::every_state().tasks[0].clone();
+        t.id = name.to_string();
+        t.title = "same title".into();
+        Request::Edit {
+            request: Some(RequestId::fresh()),
+            edit: Edit::AddTask(t),
+        }
+    };
+    let a = create("A");
+    let b = create("B");
+    store.begin_busy(Some(&a));
+    store.hold(a.clone());
+    store.hold(b.clone());
+    store.hold(b.clone());
+    store.end_busy();
+    let Request::Edit { request: id, .. } = b else {
+        unreachable!()
+    };
+    assert!(
+        matches!(store.next_queued(), Some(Request::Edit { request, edit: Edit::AddTask(t) }) if t.id == "B" && request == id)
+    );
+    assert!(store.next_queued().is_none());
+}
+
+#[test]
+fn a_launch_after_a_save_does_not_rotate_the_remaining_queue() {
+    use fibo_core::{
+        model::Edit,
+        protocol::{Request, RequestId},
+    };
+    let (tx, _rx) = futures::channel::mpsc::unbounded();
+    let mut store = Store::new("/nonexistent/queued.sock".into(), tx);
+    store.begin_busy(None);
+    for id in ["b", "c"] {
+        store.hold(Request::Edit {
+            request: Some(RequestId::fresh()),
+            edit: Edit::ClosePane {
+                terminal: id.into(),
+            },
+        });
+    }
+    store.end_busy();
+    store.begin_busy(None); // The first save immediately starts its Agent.
+    assert!(store.next_queued().is_none());
+    store.end_busy();
+    for id in ["b", "c"] {
+        assert!(
+            matches!(store.next_queued(), Some(Request::Edit { edit: Edit::ClosePane{terminal}, .. }) if terminal == id)
+        );
+    }
+}
