@@ -14,6 +14,9 @@ pub(super) struct Wait {
     /// A keypress can leave the same question visible, with a different
     /// selection. Retire the old action even when its reminder stays put.
     pub action: uuid::Uuid,
+    /// The provider request observed for this wait. A consumed request can
+    /// outlive its screen, but must not advance its successor's reminder.
+    pub provider: Option<uuid::Uuid>,
     /// First input hides the screen prompt. An arrow may redraw that same prompt.
     hidden: Option<String>,
 }
@@ -33,6 +36,7 @@ impl Wait {
                 .unwrap_or_else(|| format!("waiting:{}", uuid::Uuid::new_v4())),
             logged: log.map(|c| c.waiting_episode),
             action: uuid::Uuid::new_v4(),
+            provider: None,
             changed: Instant::now(),
             hidden: None,
         }
@@ -69,6 +73,7 @@ impl Host {
                 key: handed.key,
                 logged: handed.logged,
                 action: uuid::Uuid::new_v4(),
+                provider: None,
                 changed: Instant::now(),
                 hidden: None,
             },

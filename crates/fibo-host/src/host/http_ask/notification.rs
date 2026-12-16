@@ -23,6 +23,8 @@ fn scope(host: &Host, terminal: &str) -> Option<(&'static Answers, Scope)> {
         || !owner.managed()
         || owner.cli_session_id.is_empty()
         || !host.terminals.contains_key(terminal)
+        || !host.waits.contains_key(terminal)
+        || (host.http_asks.contains_key(terminal) && host.ask_for_wait(terminal).is_none())
         || !host
             .screen_waits
             .get(terminal)
@@ -134,7 +136,7 @@ pub(in crate::host) fn notification(shared: &Shared, session: &str, key: &str) -
         endpoint: at,
         path,
     });
-    host.http_asks.insert(terminal, entry);
+    host.set_http_ask(terminal, entry);
     if first {
         host.bump_overlay_revision().ok()?;
     }

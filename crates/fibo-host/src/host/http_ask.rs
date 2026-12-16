@@ -93,11 +93,25 @@ impl Host {
         })
     }
 
+    fn set_http_ask(&mut self, terminal: String, entry: ScopedAsk) {
+        if let Some(wait) = self.waits.get_mut(&terminal) {
+            wait.provider = Some(entry.instance);
+        }
+        self.http_asks.insert(terminal, entry);
+    }
+
+    fn ask_for_wait(&self, terminal: &str) -> Option<&ScopedAsk> {
+        let instance = self.waits.get(terminal)?.provider?;
+        self.http_asks
+            .get(terminal)
+            .filter(|entry| entry.instance == instance)
+    }
+
     pub(super) fn shown_http_ask(&self, terminal: &str) -> Option<&ScopedAsk> {
         self.screen_waits
             .get(terminal)
             .filter(|seen| seen.waiting())?;
-        let entry = self.http_asks.get(terminal)?;
+        let entry = self.ask_for_wait(terminal)?;
         let owner = self.workspace.current_agent(terminal)?;
         (self.run_token(terminal) == Some(entry.run.as_str())
             && self.approval_target(terminal).as_ref() == Some(&entry.target)
@@ -254,7 +268,10 @@ impl Host {
                 };
                 let Ok(mut host) = lock(&shared) else { return };
                 if host.run_token(&id) != Some(&run)
-                    || host.waits.get(&id).is_some_and(|w| w.changed > started)
+                    || host
+                        .waits
+                        .get(&id)
+                        .map_or(followup.is_none(), |w| w.changed > started)
                     || host.approval_target(&id).as_ref() != Some(&target)
                     || !host.answers_of(&id).is_some_and(|(_, p, owner)| {
                         p == Some(pid)
@@ -290,23 +307,25 @@ impl Host {
                     Some(ask) => {
                         let Some(endpoint) = endpoint else { return };
                         let entry = ScopedAsk::new(target, sessions, ask, run, endpoint);
+                        let attached = host.ask_for_wait(&id);
                         // Learning a turn can invalidate an offered button. It cannot
                         // make a POST to this same provider request available again.
-                        if previous.is_some_and(|current| {
-                            current.same_request(&entry)
-                                || (current.consumed() && current.same_provider_request(&entry))
-                        }) {
+                        if attached.is_some_and(|current| current.same_request(&entry))
+                            || previous.is_some_and(|current| {
+                                current.consumed() && current.same_provider_request(&entry)
+                            })
+                        {
                             false
                         } else {
-                            // The observed wait owns the reminder. Learning the first
-                            // turn id keeps it, unless the provider also changed requests.
-                            // A known turn change has already retired the wait in log_waits.
-                            if previous
-                                .is_some_and(|current| !current.same_provider_request(&entry))
+                            // A new provider ID advances the wait only if the screen
+                            // or log hasn't already announced the next question.
+                            if !host.waits.contains_key(&id)
+                                || attached
+                                    .is_some_and(|current| !current.same_provider_request(&entry))
                             {
                                 host.observe_wait(&id, true);
                             }
-                            host.http_asks.insert(id.clone(), entry);
+                            host.set_http_ask(id.clone(), entry);
                             true
                         }
                     }
@@ -459,11 +478,11 @@ mod tests {
                 "Do you want to proceed?\n> 1. Yes\n  2. No",
             );
             assert!(screen.waiting());
-            host.screen_waits.insert(terminal.into(), screen);
+            host.set_screen_wait(terminal, Some(screen)).unwrap();
             let owner = host.workspace.current_agent(terminal).unwrap().clone();
             host.bind_process(std::process::id(), terminal, &owner.id);
             let sessions = host.approval_sessions(&owner).map(str::to_owned).collect();
-            host.http_asks.insert(
+            host.set_http_ask(
                 terminal.into(),
                 ScopedAsk {
                     target: host.approval_target(terminal).unwrap(),
