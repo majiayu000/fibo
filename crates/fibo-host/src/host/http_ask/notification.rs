@@ -127,7 +127,6 @@ pub(in crate::host) fn notification(shared: &Shared, session: &str, key: &str) -
             return None;
         }
         entry.instance = current.instance;
-        entry.next_notification = current.next_notification;
     }
     entry.notification = Some(Action {
         token: token.clone(),

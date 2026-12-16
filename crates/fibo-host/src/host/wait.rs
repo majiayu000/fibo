@@ -176,6 +176,11 @@ impl Host {
                     || after.waiting_episode > before.waiting_episode.saturating_add(1)
                 {
                     self.waits.remove(terminal);
+                    // The next provider read can only confirm this new turn or
+                    // dialog. It must not compare against the previous one's action.
+                    if new_turn || new_wait {
+                        self.http_asks.remove(terminal);
+                    }
                 }
             }
             if after.waits_for_answer() {

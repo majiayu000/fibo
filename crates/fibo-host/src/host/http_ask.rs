@@ -32,8 +32,6 @@ pub(super) struct ScopedAsk {
     pub(super) instance: uuid::Uuid,
     delivery: Delivery,
     notification: Option<notification::Action>,
-    /// A display key after a distinct API request replaces one answered by a notification.
-    next_notification: Option<String>,
 }
 
 impl ScopedAsk {
@@ -53,7 +51,6 @@ impl ScopedAsk {
             instance: uuid::Uuid::new_v4(),
             delivery: Delivery::Offered,
             notification: None,
-            next_notification: None,
         }
     }
 
@@ -67,12 +64,15 @@ impl ScopedAsk {
         self.delivery = Delivery::Used;
         true
     }
-    fn same_instance(&self, other: &Self) -> bool {
-        self.target == other.target
-            && self.run == other.run
+    fn same_provider_request(&self, other: &Self) -> bool {
+        self.run == other.run
             && self.endpoint == other.endpoint
             && self.ask.id == other.ask.id
             && self.ask.session == other.ask.session
+    }
+
+    fn same_instance(&self, other: &Self) -> bool {
+        self.target == other.target && self.same_provider_request(other)
     }
 
     fn same_request(&self, other: &Self) -> bool {
@@ -290,22 +290,21 @@ impl Host {
                 let changed = match asked {
                     Some(ask) => {
                         let Some(endpoint) = endpoint else { return };
-                        let mut entry = ScopedAsk::new(target, sessions, ask, run, endpoint);
+                        let entry = ScopedAsk::new(target, sessions, ask, run, endpoint);
                         if previous.is_some_and(|current| {
                             current.same_request(&entry)
                                 || (current.consumed() && current.same_instance(&entry))
                         }) {
                             false
                         } else {
-                            if previous.is_some_and(|current| !current.same_instance(&entry)) {
+                            // The observed wait owns the reminder. Learning the first
+                            // turn id keeps it, unless the provider also changed requests.
+                            // A known turn change has already retired the wait in log_waits.
+                            if previous_read
+                                .as_ref()
+                                .is_some_and(|current| !current.same_provider_request(&entry))
+                            {
                                 host.observe_wait(&id, true);
-                            }
-                            if let Some(current) = previous_read.as_ref() {
-                                entry.next_notification = if current.same_instance(&entry) {
-                                    current.next_notification.clone()
-                                } else {
-                                    Some(uuid::Uuid::new_v4().simple().to_string())
-                                };
                             }
                             host.http_asks.insert(id.clone(), entry);
                             true
@@ -356,7 +355,6 @@ impl Host {
             c.approval = a.question.clone();
             c.approval_kind = a.kind.clone();
             c.approval_always = a.always.clone();
-            c.approval_notification = entry.next_notification.clone();
         }
     }
 }
@@ -489,7 +487,6 @@ mod tests {
                     endpoint: cli_http::fixture_endpoint(),
                     run: host.run_token(terminal).unwrap().into(),
                     notification: None,
-                    next_notification: None,
                 },
             );
         };

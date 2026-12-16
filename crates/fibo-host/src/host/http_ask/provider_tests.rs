@@ -115,10 +115,18 @@ fn only_the_displayed_request_can_receive_one_post() {
             },
         }
     };
+    let event = || {
+        let host = lock(&shared).unwrap();
+        host.snapshot().content["ses"].event_key(fibo_core::hook::Event::Waiting)
+    };
+    let screen_event = event();
     let first = read();
+    assert_eq!(event(), screen_event, "the provider confirms the screen");
     state.store(2, Ordering::SeqCst);
     assert!(client::dispatch(&shared, first.clone()).is_err());
     let second = read();
+    let second_event = event();
+    assert_ne!(second_event, screen_event, "same wording, new provider id");
     assert!(
         matches!((&first,&second),(Request::AnswerInstance{instance:a,..},Request::AnswerInstance{instance:b,..}) if a!=b)
     );
@@ -143,9 +151,62 @@ fn only_the_displayed_request_can_receive_one_post() {
         .set_screen_wait("t", Some(screen()))
         .unwrap();
     let third = read();
+    let third_event = event();
+    assert_ne!(third_event, second_event);
+    {
+        let mut host = lock(&shared).unwrap();
+        let mut next = host.workspace.clone();
+        Arc::make_mut(next.content.get_mut("ses").unwrap()).turn_started = 10;
+        host.commit(next).unwrap();
+    }
+    assert_eq!(
+        event(),
+        third_event,
+        "a late timestamp only refines the turn"
+    );
+    let _ = read();
+    assert_eq!(event(), third_event, "the same request is confirmed again");
+    {
+        let mut host = lock(&shared).unwrap();
+        let mut next = host.workspace.clone();
+        Arc::make_mut(next.content.get_mut("ses").unwrap()).turn_key = "learned-later".into();
+        host.commit(next).unwrap();
+    }
+    assert_eq!(event(), third_event, "the turn id arrives after the prompt");
+    state.store(4, Ordering::SeqCst);
+    let fourth = read();
+    assert_ne!(
+        event(),
+        third_event,
+        "a new provider id still replaces the old one"
+    );
+    assert!(client::dispatch(&shared, third).is_err());
+    let mut latest = fourth;
+    // The log can also get there first, both on a new turn and on another
+    // dialog in the same turn. Its event survives the provider confirmation.
+    for number in [5, 6] {
+        let previous = event();
+        {
+            let mut host = lock(&shared).unwrap();
+            let mut next = host.workspace.clone();
+            let c = Arc::make_mut(next.content.get_mut("ses").unwrap());
+            c.turn_key = "next-turn".into();
+            c.turn = fibo_core::content::Turn::Waiting;
+            c.begin_wait();
+            host.commit(next).unwrap();
+            assert!(!host.http_asks.contains_key("t"));
+        }
+        let next_event = event();
+        assert_ne!(next_event, previous);
+        state.store(number, Ordering::SeqCst);
+        let request = read();
+        assert_eq!(event(), next_event);
+        assert!(client::dispatch(&shared, latest).is_err());
+        latest = request;
+    }
     state.store(0, Ordering::SeqCst);
     worker.join().unwrap();
-    let error = client::dispatch(&shared, third).unwrap_err();
+    let error = client::dispatch(&shared, latest).unwrap_err();
     assert_eq!(
         error.to_string(),
         approval::gone().to_string(),
