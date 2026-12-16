@@ -148,6 +148,14 @@ export function diffLines(patch: string): DiffLine[] {
   return out;
 }
 
+/** A capped patch can stop before its first changed line, or be omitted entirely. */
+export function patchNotice(file: { patch: string; truncated?: boolean }, lines: DiffLine[]): string {
+  if (!file.truncated) return file.patch ? '' : tr('没有可显示的文本改动');
+  return lines.some((line) => line.kind === 'add' || line.kind === 'del')
+    ? tr('…太长，只显示了前面一部分')
+    : tr('受大小限制，未显示改动行');
+}
+
 /** "5 小时窗口", "本周", or the window's length. */
 export function windowName(minutes: number): string {
   if (minutes === 300) return tr('5 小时窗口');
