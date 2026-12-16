@@ -21,6 +21,10 @@ pub struct TaskLog {
     pub source: Option<String>,
     #[serde(default)]
     pub notes: Vec<TaskNote>,
+    /// The day to look at it again, `YYYY-MM-DD` on this machine's calendar (`task_due`).
+    /// Logs written before this have none; an older build rewriting a log drops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

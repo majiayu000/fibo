@@ -408,6 +408,7 @@ impl Workspace {
                 text,
                 done,
             } => self.add_task_note(task, session, text, done)?,
+            Edit::SetTaskDue { task, due } => self.set_task_due(task, due)?,
             edit @ (Edit::CreateTab { .. }
             | Edit::RenameTab { .. }
             | Edit::MoveTab { .. }

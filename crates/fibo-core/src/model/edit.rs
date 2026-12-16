@@ -50,6 +50,12 @@ pub enum Edit {
         #[serde(default)]
         done: bool,
     },
+    /// The day to look at a todo again, `YYYY-MM-DD`; None clears it. Never changes
+    /// what the user wrote. A host older than this refuses it as an unknown edit.
+    SetTaskDue {
+        task: String,
+        due: Option<String>,
+    },
     SetTaskOutcome {
         id: String,
         outcome: Outcome,
