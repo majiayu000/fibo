@@ -272,20 +272,6 @@ impl Workbench {
         };
         c.turn_file_count()
     }
-    /// The todo a pane's work counts toward: its conversation's own, else its tab's.
-    pub(in crate::workbench) fn pane_task(
-        &self,
-        id: &str,
-        s: Option<&AgentSession>,
-    ) -> Option<&Task> {
-        s.and_then(|s| s.task.as_ref())
-            .or_else(|| {
-                self.workspace
-                    .terminal_tab(id)
-                    .and_then(|t| t.default_task.as_ref())
-            })
-            .and_then(|tid| self.workspace.tasks.iter().find(|t| &t.id == tid))
-    }
     /// Under a pane's title while its turn waits for you to check it: `这一轮改了 3 个文件 ·
     /// 验收标准 1/3`, then 标记完成, the only solid button in the window. To say what is
     /// wrong, type in the terminal below. A part with nothing to say is left out.
@@ -299,7 +285,7 @@ impl Workbench {
         // The session's own state ink, as its title's chip has it.
         let ink = g.colors().1;
         let files = self.turn_files(s);
-        let task = self.pane_task(id, Some(s));
+        let task = self.workspace.pane_task(id, Some(s));
         let mut facts = div()
             .flex_1()
             .min_w_0()

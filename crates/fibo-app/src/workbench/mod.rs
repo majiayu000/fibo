@@ -73,6 +73,7 @@ pub struct Workbench {
 #[derive(Clone)]
 struct PaneMenu {
     terminal: String,
+    task: Option<String>,
     shown: Option<ShownSession>,
     /// An unbound Agent also has no shown conversation. Only a shell gets Ctrl-C.
     shell: bool,
@@ -153,7 +154,7 @@ pub(super) enum Closing {
     /// A pane 标记完成 could not tie to a conversation: closing is all that is left of it.
     Unmatched(String),
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum MenuPage {
     Main,
     Sessions,

@@ -64,11 +64,30 @@ impl PaneMenu {
     /// An old click cannot pick up a replacement menu, even on the same terminal.
     fn still_open(&self, current: Option<&Self>) -> bool {
         current.is_some_and(|m| {
-            matches!(m.page, MenuPage::Main)
+            m.page == self.page
                 && m.terminal == self.terminal
+                && m.task == self.task
                 && m.shell == self.shell
                 && m.shown == self.shown
         })
+    }
+
+    /// Opening a menu in a split does not give it the tab's default todo.
+    /// Recheck the conversation and its run, even if another one works on the same todo.
+    pub(super) fn task<'a>(
+        &self,
+        w: &'a Workspace,
+        session: Option<&AgentSession>,
+    ) -> Result<&'a Task, &'static str> {
+        let id = self.task.as_deref().ok_or(t!("这个窗格没有关联待办"))?;
+        let same_owner = match (&self.shown, session) {
+            (None, None) => true,
+            (Some(shown), Some(s)) => shown.id == s.id && shown.run == w.session_run(s),
+            _ => false,
+        };
+        w.pane_task(&self.terminal, session)
+            .filter(|t| same_owner && t.id == id)
+            .ok_or(t!("待办或对话已变，请重新打开菜单"))
     }
 
     fn interrupt(
@@ -139,12 +158,38 @@ impl Workbench {
     ) -> PaneMenu {
         let shown = self.shown_pane(id);
         PaneMenu {
+            task: self
+                .workspace
+                .pane_task(id, self.current_agent(id))
+                .map(|t| t.id.clone()),
             shell: shown.is_none() && shell(&self.workspace, self.store.recognition(), id),
             shown,
             terminal: id.to_owned(),
             position,
             page: MenuPage::Main,
             path,
+        }
+    }
+
+    pub(super) fn take_menu_task(
+        &mut self,
+        opened: &PaneMenu,
+        cx: &mut Context<Self>,
+    ) -> Option<Task> {
+        let result = if opened.still_open(self.layout.menu.as_ref()) {
+            self.layout.menu = None;
+            opened.task(&self.workspace, self.current_agent(&opened.terminal))
+        } else {
+            Err(t!("待办或对话已变，请重新打开菜单"))
+        };
+        cx.notify();
+        match result {
+            Ok(task) => Some(task.clone()),
+            Err(why) => {
+                self.error = Some(why.into());
+                self.unsure = None;
+                None
+            }
         }
     }
 
@@ -231,6 +276,7 @@ mod tests {
     fn opened(w: &Workspace, seen: &RecognitionStatus, id: &str) -> PaneMenu {
         PaneMenu {
             terminal: id.into(),
+            task: w.terminal_task(id).map(|t| t.id.clone()),
             shown: w.current_agent(id).map(|s| ShownSession::capture(w, s)),
             shell: shell(w, seen, id),
             position: gpui::point(px(0.), px(0.)),
@@ -250,6 +296,71 @@ mod tests {
             },
         );
         w
+    }
+
+    #[test]
+    fn menu_task_follows_its_own_pane_and_rejects_a_new_assignment() {
+        let mut w = running();
+        let seen = RecognitionStatus::default();
+        let first = "pty-split";
+        let second = "pty-split-two";
+        w.tabs
+            .iter_mut()
+            .find(|t| t.id == "tab-split")
+            .unwrap()
+            .default_task = Some("task".into());
+        w.tasks.push(Task {
+            id: "other".into(),
+            ..w.tasks[0].clone()
+        });
+        let assign = |w: &mut Workspace, session: &str, task: &str| {
+            w.edit(Edit::AssignTask {
+                id: session.into(),
+                task: Some(task.into()),
+            })
+            .unwrap()
+        };
+        assign(&mut w, "split", "task");
+        let a = opened(&w, &seen, first);
+        let unlinked = opened(&w, &seen, second);
+        assert!(unlinked.task(&w, w.current_agent(second)).is_err());
+        assign(&mut w, "split-two", "other");
+        let b = opened(&w, &seen, second);
+        assert_eq!(a.task(&w, w.current_agent(first)).unwrap().id, "task");
+        assert_eq!(b.task(&w, w.current_agent(second)).unwrap().id, "other");
+        assert!(unlinked.task(&w, w.current_agent(second)).is_err());
+        let picker = PaneMenu {
+            page: MenuPage::Sessions,
+            ..b.clone()
+        };
+        assert!(picker.still_open(Some(&picker)));
+        assert!(!picker.still_open(Some(&b)));
+        assign(&mut w, "split-two", "task");
+        assert!(!b.still_open(Some(&opened(&w, &seen, second))));
+        assert!(picker.task(&w, w.current_agent(second)).is_err());
+    }
+
+    #[test]
+    fn menu_task_does_not_follow_a_restart_or_another_conversation_on_the_same_todo() {
+        let mut w = running();
+        let seen = RecognitionStatus::default();
+        let id = "pty-running";
+        w.edit(Edit::AssignTask {
+            id: "running".into(),
+            task: Some("task".into()),
+        })
+        .unwrap();
+        let original = opened(&w, &seen, id);
+        assert_eq!(original.task(&w, w.current_agent(id)).unwrap().id, "task");
+        w.agent_runs.get_mut("running").unwrap().token = "restarted".into();
+        assert!(original.task(&w, w.current_agent(id)).is_err());
+        let restarted = opened(&w, &seen, id);
+        let mut next = w.current_agent(id).unwrap().clone();
+        next.id = "replacement".into();
+        next.cli_session_id = "another".into();
+        w.observe_agent(next).unwrap();
+        assert_eq!(w.terminal_task(id).unwrap().id, "task");
+        assert!(restarted.task(&w, w.current_agent(id)).is_err());
     }
 
     #[test]
