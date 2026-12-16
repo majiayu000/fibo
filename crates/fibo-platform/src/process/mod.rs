@@ -16,6 +16,12 @@ pub mod plugin;
 /// Returns false if the original process is gone or its identity has changed.
 pub use imp::terminate_if_started;
 
+/// Force a stop with the same process check. Windows already stops on the first request.
+#[cfg(unix)]
+pub use imp::kill_if_started;
+#[cfg(windows)]
+pub use imp::terminate_if_started as kill_if_started;
+
 /// What a command started: everything in it ends with `kill`. Dropping this ends nothing.
 pub struct Group(imp::Group);
 

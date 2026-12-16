@@ -664,7 +664,9 @@ impl Workbench {
         self.overview.here.is_some()
     }
     pub fn visual_restart_host(&mut self, cx: &mut Context<Self>) {
-        self.close_now(Closing::Host, cx);
+        if let Some(host) = crate::lifecycle::restart_target() {
+            self.close_now(Closing::Host(host), cx);
+        }
     }
     /// The terminal in focus and the one floating over it, for evidence scripts.
     pub fn visual_nav(&self) -> (Option<String>, Option<String>) {

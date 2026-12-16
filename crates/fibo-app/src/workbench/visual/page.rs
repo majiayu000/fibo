@@ -146,8 +146,8 @@ impl Workbench {
             // The close dialog over a waiting Agent, and over one whose turn is under way.
             // The top bar's entry for an older host, and its restart dialog.
             "RestartHost" => {
-                crate::lifecycle::visual_stale_host();
-                self.layout.confirm_close = Some(Closing::Host);
+                let host = crate::lifecycle::visual_stale_host();
+                self.layout.confirm_close = Some(Closing::Host(host));
             }
             "CloseIdle" | "CloseWorking" => {
                 if name == "CloseWorking"

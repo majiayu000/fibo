@@ -3,7 +3,7 @@
 //!
 //! After the swap this process quits and the new bundle starts with the same arguments, as
 //! `lifecycle::restart_host` does. Its `ensure_host` finds the old host running other code and
-//! has the new host take every terminal over (`spawn_host(root, true)`), exactly as when a
+//! has the new host take every terminal over (`spawn_host(root, Some(&stale))`), exactly as when a
 //! bundle is swapped by hand and the app reopened. On Windows (`core::INSTALLER`) the
 //! release's installer runs over the install once this process has quit, after stopping
 //! the host (its terminals cannot pass on there), and starts the new window. On Linux

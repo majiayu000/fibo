@@ -27,22 +27,33 @@ pub fn exists(pid: i32) -> bool {
 }
 
 pub fn kill(pid: i32) {
-    // SAFETY: a signal to one process; the caller has checked the id is one.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = signal(pid, libc::SIGKILL);
+}
+
+pub fn terminate_if_started(pid: u32, expected: u64) -> io::Result<bool> {
+    signal_if_started(pid, expected, libc::SIGTERM)
+}
+
+pub fn kill_if_started(pid: u32, expected: u64) -> io::Result<bool> {
+    signal_if_started(pid, expected, libc::SIGKILL)
 }
 
 /// Check immediately before signaling. Unix kill still addresses a numeric pid.
-pub fn terminate_if_started(pid: u32, expected: u64) -> io::Result<bool> {
+fn signal_if_started(pid: u32, expected: u64, sig: i32) -> io::Result<bool> {
     if pid == 0 || pid > i32::MAX as u32 || crate::inspect::started_micros(pid) != Some(expected) {
         return Ok(false);
     }
-    terminate(pid as i32)?;
+    signal(pid as i32, sig)?;
     Ok(true)
 }
 
 pub fn terminate(pid: i32) -> io::Result<()> {
+    signal(pid, libc::SIGTERM)
+}
+
+fn signal(pid: i32, sig: i32) -> io::Result<()> {
     // SAFETY: a signal to one process; the caller has checked the id is one.
-    if unsafe { libc::kill(pid, libc::SIGTERM) } < 0 {
+    if unsafe { libc::kill(pid, sig) } < 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())

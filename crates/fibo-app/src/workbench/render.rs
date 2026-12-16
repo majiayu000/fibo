@@ -168,14 +168,11 @@ impl Render for Workbench {
         }
         // The host runs older code than this app. One that can hand over is updated
         // in place; an older one must be restarted, which ends every terminal.
-        if crate::lifecycle::stale_host() {
+        if let Some(host) = crate::lifecycle::stale_target() {
             tail.push(
                 button(
                     "restart-host",
-                    match (
-                        self.restarting,
-                        crate::lifecycle::stale_build().is_some_and(|b| b.handoff),
-                    ) {
+                    match (self.restarting, host.build.handoff) {
                         (true, _) => t!("正在更新后台…"),
                         // Updated in place: every terminal keeps running.
                         (false, true) => t!("后台有更新 · 更新"),
@@ -183,17 +180,14 @@ impl Render for Workbench {
                     },
                 )
                 .text_color(T::color(T::secondary()))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.restarting {
-                        this.request_close(Closing::Host, cx);
+                        this.request_close(Closing::Host(host.clone()), cx);
                     }
                 }))
                 .into_any_element(),
             );
-        }
-        if !crate::lifecycle::stale_host()
-            && let Some(chip) = self.launch_chip(cx)
-        {
+        } else if let Some(chip) = self.launch_chip(cx) {
             tail.push(chip);
         }
         if self.anything_waits() {
