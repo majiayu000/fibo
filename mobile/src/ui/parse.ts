@@ -123,7 +123,11 @@ export function diffLines(patch: string): DiffLine[] {
   let old = 0;
   let neu = 0;
   let inHunk = false;
-  for (const line of patch.split('\n')) {
+  // Only the split sentinel is artificial. With diff.suppressBlankEmpty, even the
+  // first context line of a hunk can be an unprefixed empty line.
+  const rows = patch.split('\n');
+  if (rows.at(-1) === '') rows.pop();
+  for (const line of rows) {
     const h = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/);
     if (h) {
       old = Number(h[1]);
@@ -137,14 +141,10 @@ export function diffLines(patch: string): DiffLine[] {
     if (line.startsWith('+')) out.push({ kind: 'add', no: neu++, text: line.slice(1) });
     else if (line.startsWith('-')) out.push({ kind: 'del', no: old++, text: line.slice(1) });
     else if (line.startsWith(' ') || line === '') {
-      if (line === '' && out.at(-1)?.kind === 'hunk') continue;
       out.push({ kind: 'ctx', no: neu++, text: line.slice(1) });
       old++;
     }
   }
-  // A trailing empty context line is the patch's final newline.
-  const last = out.at(-1);
-  if (last && last.kind === 'ctx' && last.text === '') out.pop();
   return out;
 }
 

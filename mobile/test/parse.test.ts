@@ -89,6 +89,22 @@ describe('a question', () => {
   });
 });
 
+test('an empty first context line still counts when Git suppresses its prefix', () => {
+  const header = '@@ -8,3 +12,3 @@';
+  const expected = [
+    { kind: 'hunk', text: header },
+    { kind: 'ctx', no: 12, text: '' },
+    { kind: 'del', no: 9, text: 'old' },
+    { kind: 'add', no: 13, text: 'new' },
+    { kind: 'ctx', no: 14, text: 'tail' },
+  ];
+  expect(diffLines(header + '\n\n-old\n+new\n tail\n')).toEqual(expected);
+  expect(diffLines(header + '\n \n-old\n+new\n tail\n')).toEqual(expected);
+  expect(diffLines(header + '\n')).toEqual(expected.slice(0, 1));
+  expect(diffLines(header + '\n\n')).toEqual(expected.slice(0, 2));
+  expect(diffLines(header + '\n ')).toEqual(expected.slice(0, 2));
+});
+
 test('a patch numbers deletions by the old file, the rest by the new', () => {
   const lines = diffLines('diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -10,3 +10,3 @@ fn\n keep\n-old\n+new\n tail\n\\ No newline at end of file\n');
   expect(lines).toEqual([
