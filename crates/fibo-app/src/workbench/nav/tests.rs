@@ -421,12 +421,17 @@ mod routes {
             w.refresh_remote_waiting();
             w.open_notice("fibo-host:same-instance:fork", window, cx);
             assert!(w.hosts.showing.is_none());
-            assert!(w.store.next_queued().is_none());
             far.update(cx, |r, _| {
-                assert!(matches!(r.store.next_queued(), Some(Request::Workspace)));
+                r.end_busy();
+                assert!(matches!(
+                    r.store.next_queued(),
+                    Some((Request::Workspace, None))
+                ));
+                r.store.begin_busy(None);
             });
             w.open_pending_route(window, cx);
             far.update(cx, |r, _| {
+                r.end_busy();
                 assert!(r.store.next_queued().is_none());
                 r.workspace = question();
             });
@@ -435,6 +440,8 @@ mod routes {
             assert!(w.error.is_none());
             assert_eq!(w.hosts.showing.as_deref(), Some("relay"));
             assert_eq!(far.read(cx).overview.here.as_deref(), Some("fork"));
+            w.end_busy();
+            assert!(w.store.next_queued().is_none());
             w.show_home(window, cx);
             w.open_pending_route(window, cx);
             assert!(w.hosts.showing.is_none());
@@ -558,13 +565,82 @@ mod routes {
             assert!(w.hosts.showing.is_none());
             assert_eq!(w.nav.focused.as_deref(), Some("t0"));
             assert!(w.nav.pending_focus);
+            w.end_busy();
             assert!(matches!(
                 w.store.next_queued(),
-                Some(Request::Edit {
-                    edit: Edit::CreateTab { .. },
-                    ..
-                })
+                Some((
+                    Request::Edit {
+                        edit: Edit::CreateTab { .. },
+                        ..
+                    },
+                    None
+                ))
             ));
+        });
+    }
+
+    #[gpui::test]
+    fn a_late_notice_yields_to_a_new_draft_but_a_fresh_click_still_opens(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let mut workspace = crate::workbench::tests::fixture();
+        workspace.tabs[0].layout = None;
+        workspace.terminals.clear();
+        workspace.agent_sessions.clear();
+        let local = bench(cx, "here", workspace);
+        local.update_in(cx, |w, window, cx| {
+            w.nav = Nav::new("space".into(), Some("tab".into()), false);
+            w.store.begin_busy(None);
+            w.open_notice("fork", window, cx);
+            assert!(w.pending_route.is_some());
+
+            // Exercise the sidebar's 展开 path without starting an agent probe.
+            w.tasks.found = Some(Default::default());
+            w.show_quick_task(window, cx);
+            assert!(w.pending_route.is_none());
+            let title = &w.tasks.quick_task.as_ref().unwrap().0;
+            title.update(cx, |field, _| field.set_text("B"));
+            w.expand_quick_task(window, cx);
+            w.workspace.agent_sessions = question().agent_sessions;
+            w.open_pending_route(window, cx);
+            assert!(w.pending_route.is_none());
+            assert!(w.tasks.form.is_some(), "the late notice discarded draft B");
+            assert_eq!(w.tasks.form.as_ref().unwrap().fields[0].read(cx).text, "B");
+            assert!(!w.nav.overview());
+
+            w.open_notice("fork", window, cx);
+            assert!(w.tasks.form.is_none());
+            assert_eq!(w.overview.here.as_deref(), Some("fork"));
+        });
+    }
+
+    #[gpui::test]
+    fn closing_a_remote_draft_before_the_next_frame_does_not_revive_an_older_notice(
+        cx: &mut TestAppContext,
+    ) {
+        let cx = cx.add_empty_window();
+        let local = bench(cx, "here", Workspace::default());
+        let remote = bench(cx, "same-instance", Workspace::default());
+        local.update_in(cx, |w, window, cx| {
+            w.store.begin_busy(None);
+            w.machines.push(alias("relay"));
+            w.hosts.views.push(("relay".into(), remote.clone()));
+            w.subscribe_host(&remote, window, cx);
+            w.draw_host("relay".into(), cx);
+            w.open_notice("fork", window, cx);
+            assert!(w.pending_route.is_some());
+        });
+        remote.update_in(cx, |r, window, cx| {
+            r.hosts.embedded = true;
+            r.tasks.found = Some(Default::default());
+            r.show_form(FormKind::Task, window, cx);
+            r.close_form(cx);
+        });
+        local.update_in(cx, |w, window, cx| {
+            w.workspace = question();
+            w.open_pending_route(window, cx);
+            assert!(w.pending_route.is_none());
+            assert_eq!(w.hosts.showing.as_deref(), Some("relay"));
+            assert!(w.overview.here.is_none());
         });
     }
 }

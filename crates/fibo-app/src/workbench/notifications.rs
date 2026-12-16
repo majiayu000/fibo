@@ -31,7 +31,7 @@ impl Workbench {
     pub(crate) fn open_notice(&mut self, route: &str, window: &mut Window, cx: &mut Context<Self>) {
         // Even a second click on the current session supersedes a pending one.
         self.cancel_host_pick();
-        self.cancel_pending_notice();
+        self.cancel_pending_notice(cx);
         if !self.open_loaded_notice(route, true, window, cx) {
             self.pending_route = Some((route.to_owned(), self.spot(cx)));
             self.error = Some(fibo_core::i18n::say(ROUTE_PENDING).into());
@@ -45,14 +45,21 @@ impl Workbench {
         if self.spot(cx) == from && !self.open_loaded_notice(&route, false, window, cx) {
             self.pending_route = Some((route, from));
         } else {
-            self.cancel_pending_notice();
+            self.cancel_pending_notice(cx);
         }
     }
 
-    pub(super) fn cancel_pending_notice(&mut self) {
+    /// Cancel at the user's choice. An editor can open and close between two
+    /// window frames without ever changing the visible tab or the focused pane.
+    pub(super) fn cancel_pending_notice(&mut self, cx: &mut Context<Self>) {
+        if self.hosts.embedded {
+            cx.emit(hosts::HostEvent::CancelPendingNotice);
+            return;
+        }
         self.pending_route = None;
         if self.error.as_deref() == Some(fibo_core::i18n::say(ROUTE_PENDING)) {
             self.error = None;
+            cx.notify();
         }
     }
 

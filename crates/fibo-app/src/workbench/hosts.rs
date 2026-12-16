@@ -64,6 +64,7 @@ pub(super) enum HostEvent {
     /// 「← 本机」.
     Home,
     Receipt(requests::Receipt),
+    CancelPendingNotice,
     /// Its sidebar toggle or ⌘\: the window's own sidebar folds or comes back.
     ToggleSidebar,
     /// 下一个要你的 (⌘J or its chip): the next on any machine, as the window finds it.
@@ -120,6 +121,7 @@ impl Workbench {
         cx.subscribe_in(view, window, |this, _, event, window, cx| match event {
             HostEvent::Receipt(receipt) => this.remote_receipt(receipt, cx),
             HostEvent::Home => this.show_home(window, cx),
+            HostEvent::CancelPendingNotice => this.cancel_pending_notice(cx),
             HostEvent::ToggleSidebar => this.toggle_sidebar(cx),
             HostEvent::NextWaiting => this.next_waiting(window, cx),
             HostEvent::Back => this.go_back(window, cx),
@@ -131,7 +133,6 @@ impl Workbench {
         })
         .detach();
     }
-
     /// `host`'s own workbench in this window's place, at `go`; reached the first time.
     pub(super) fn show_host(
         &mut self,
@@ -141,7 +142,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         // A same-host row pick can still be waiting for the next focus pass.
-        self.cancel_pending_notice();
+        self.cancel_pending_notice(cx);
         if let Some((_, view)) = self.hosts.views.iter().find(|(h, _)| *h == host) {
             view.update(cx, |w, cx| {
                 w.hosts.go = go;
