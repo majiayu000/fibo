@@ -49,6 +49,12 @@ fn only_the_displayed_request_can_receive_one_post() {
                     }
                     Err(e) => panic!("{e}"),
                 };
+                // On Windows an accepted stream inherits the listener's nonblocking
+                // mode. Accept can finish before the client writes its request.
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
                 let mut buf = [0; 4096];
                 let n = stream.read(&mut buf).unwrap();
                 let sent = String::from_utf8_lossy(&buf[..n]);
