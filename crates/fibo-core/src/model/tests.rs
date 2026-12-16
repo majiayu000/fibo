@@ -145,19 +145,19 @@ fn tab(w: &mut Workspace, id: &str, space: &str, task: &str) {
 #[test]
 fn settings_reject_invalid_intervals_and_drive_stale_boundary() {
     let mut w = Workspace::default();
-    let settings = Settings {
-        stale_days: 0,
-        ..Default::default()
-    };
-    assert!(w.edit(Edit::Settings(settings)).is_err());
-    assert_eq!(w.settings, Settings::default());
-    let settings = Settings {
-        stale_days: 7,
-        away_minutes: 45,
-        ..Default::default()
-    };
-    w.edit(Edit::Settings(settings.clone())).unwrap();
-    assert_eq!(w.settings, settings);
+    let days = |value| Edit::SetSetting(Setting::StaleDays { seen: 3, value });
+    let minutes = |value| Edit::SetSetting(Setting::AwayMinutes { seen: 30, value });
+    for invalid in [days(0), days(366), minutes(0), minutes(1441)] {
+        assert_eq!(
+            w.edit(invalid).unwrap_err(),
+            t!("天数须为 1–365，离开分钟数须为 1–1440")
+        );
+        assert_eq!(w.settings, Settings::default());
+    }
+    w.edit(days(7)).unwrap();
+    w.edit(minutes(45)).unwrap();
+    assert_eq!(w.settings.stale_days, 7);
+    assert_eq!(w.settings.away_minutes, 45);
 }
 #[test]
 fn outcomes_expire_once_preserve_history_and_leave_processes_alone() {

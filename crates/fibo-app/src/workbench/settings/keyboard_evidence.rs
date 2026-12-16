@@ -63,9 +63,9 @@ impl Workbench {
         cx.subscribe(&settings, move |_, settings, action, cx| {
             settings.update(cx, |panel, cx| {
                 let record = match action {
-                    SettingsAction::Change(values) => {
-                        panel.values = values.clone();
-                        json!(["change", values])
+                    SettingsAction::Change(change) => {
+                        panel.values = panel.values.changed(*change).unwrap();
+                        json!(["change", panel.values])
                     }
                     SettingsAction::Remote {
                         enabled,

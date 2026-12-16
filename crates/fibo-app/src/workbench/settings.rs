@@ -342,7 +342,7 @@ pub(super) enum SettingsAction {
     /// 试播: play a completion animation (None: the one picked) on the focused pane
     /// without marking anything.
     PreviewComplete(Option<fibo_core::effect::Complete>),
-    Change(Settings),
+    Change(Setting),
     /// Plugins were installed, removed or switched and read again here: the workbench
     /// redraws what they feed and tells the host.
     PluginsChanged,
@@ -379,7 +379,8 @@ pub(super) struct SettingsView {
     runtime: Option<PathBuf>,
     /// The action waiting for its new chord.
     pub(super) recording: Option<Action>,
-    agent_menu: Option<Agent>,
+    /// The default when the menu opened, then the current highlight.
+    agent_menu: Option<(Agent, Agent)>,
     agent_scroll: gpui::ScrollHandle,
     /// A recorded chord another action already has: it moves only when confirmed.
     pub(super) taken: Option<(Action, Chord, Action)>,
@@ -493,13 +494,10 @@ impl SettingsView {
         }
     }
     /// Sends a workspace setting to the host; nothing while the last one is saving.
-    fn change(&self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Settings)) {
-        if self.busy {
-            return;
+    fn change(&self, cx: &mut Context<Self>, setting: Setting) {
+        if !self.busy {
+            cx.emit(SettingsAction::Change(setting));
         }
-        let mut values = self.values.clone();
-        edit(&mut values);
-        cx.emit(SettingsAction::Change(values));
     }
     fn nav_item(&self, page: Page, searching: bool, cx: &Context<Self>) -> impl IntoElement {
         let on = self.page == page && !searching;

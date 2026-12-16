@@ -265,11 +265,7 @@ impl Workbench {
                     cx.notify();
                 }
             }
-            SettingsAction::Change(values) => {
-                if !this.store.busy() {
-                    this.edit(Edit::Settings(values.clone()), cx);
-                }
-            }
+            SettingsAction::Change(change) => this.edit(Edit::SetSetting(*change), cx),
             SettingsAction::Remote {
                 enabled,
                 relay,
@@ -355,7 +351,10 @@ impl Workbench {
         cx: &gpui::App,
     ) -> (gpui::ScrollHandle, Option<Agent>) {
         let settings = self.settings.as_ref().unwrap().read(cx);
-        (settings.agent_scroll.clone(), settings.agent_menu)
+        (
+            settings.agent_scroll.clone(),
+            settings.agent_menu.map(|(_, agent)| agent),
+        )
     }
     pub(crate) fn visual_settings_plugins_loaded(&self, cx: &gpui::App) -> bool {
         self.settings
@@ -416,6 +415,32 @@ mod keyboard_tests {
     }
 
     #[gpui::test]
+    fn default_agent_menu_keeps_its_opening_value_after_a_refresh(cx: &mut TestAppContext) {
+        let settings = cx
+            .new(|cx| SettingsView::new(Settings::default(), false, None, Default::default(), cx));
+        let choice = cx.new(|cx| {
+            cx.subscribe(&settings, |choice, _, event, _| {
+                if let SettingsAction::Change(change) = event {
+                    *choice = Some(*change);
+                }
+            })
+            .detach();
+            None
+        });
+        let seen = Agent::default();
+        let mut others = Agent::all().into_iter().filter(|agent| *agent != seen);
+        let value = others.next().unwrap();
+        settings.update(cx, |view, cx| {
+            view.agent_menu = Some((seen, value));
+            view.values.default_agent = others.next().unwrap();
+            view.agent_menu_key("enter", cx);
+        });
+        let change = choice.read_with(cx, |choice, _| choice.unwrap());
+        assert_eq!(change, Setting::DefaultAgent { seen, value });
+        assert!(settings.read_with(cx, |view, _| view.values.changed(change).is_err()));
+    }
+
+    #[gpui::test]
     fn settings_tab_wraps_and_space_activates_the_focused_switch(cx: &mut TestAppContext) {
         let events = Rc::new(RefCell::new(Vec::new()));
         let (fixture, cx) = cx.add_window_view(|window, cx| {
@@ -429,9 +454,7 @@ mod keyboard_tests {
             window.focus(&settings.read(cx).focus.clone(), cx);
             let emitted = events.clone();
             cx.subscribe(&settings, move |_, _, event, _| match event {
-                SettingsAction::Change(values) => {
-                    emitted.borrow_mut().push(Some(values.clone()));
-                }
+                SettingsAction::Change(change) => emitted.borrow_mut().push(Some(*change)),
                 SettingsAction::Close => emitted.borrow_mut().push(None),
                 _ => {}
             })
@@ -475,13 +498,13 @@ mod keyboard_tests {
         assert_eq!(
             events.borrow().as_slice(),
             [
-                Some(Settings {
-                    notifications: true,
-                    ..Settings::default()
+                Some(Setting::Notifications {
+                    seen: false,
+                    value: true
                 }),
-                Some(Settings {
-                    sound: true,
-                    ..Settings::default()
+                Some(Setting::Sound {
+                    seen: false,
+                    value: true
                 }),
             ]
         );

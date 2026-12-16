@@ -25,11 +25,13 @@ impl SettingsView {
         let on = self.values.notifications;
         let mut switches = Vec::new();
         if notify {
+            let change = Setting::Notifications {
+                seen: on,
+                value: !on,
+            };
             let toggle = self
                 .switch("notifications-toggle", on, cx)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.change(cx, |v| v.notifications = !v.notifications)
-                }));
+                .on_click(cx.listener(move |this, _, _, cx| this.change(cx, change)));
             switches.push(
                 self.row(
                     true,
@@ -42,9 +44,11 @@ impl SettingsView {
         }
         // Off until chosen, so an upgrade stays quiet; it sounds without notifications too.
         if sound {
+            let seen = self.values.sound;
+            let change = Setting::Sound { seen, value: !seen };
             let toggle = self
-                .switch("sound-toggle", self.values.sound, cx)
-                .on_click(cx.listener(|this, _, _, cx| this.change(cx, |v| v.sound = !v.sound)));
+                .switch("sound-toggle", seen, cx)
+                .on_click(cx.listener(move |this, _, _, cx| this.change(cx, change)));
             switches.push(
                 self.row(
                     switches.is_empty(),

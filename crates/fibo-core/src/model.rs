@@ -651,7 +651,7 @@ pub use content_map::ContentMap;
 pub use history::History;
 pub use outcome_versions::OutcomeVersions;
 mod edit;
-pub use edit::{AgentRun, Edit, RunStamp, SeenSession};
+pub use edit::{AgentRun, Edit, RunStamp, SeenSession, Setting};
 mod pins;
 mod shared_row;
 pub use shared_row::SharedRow;

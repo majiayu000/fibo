@@ -16,9 +16,22 @@ pub struct AgentRun {
     pub token: String,
 }
 
+/// A control submits the single field it displayed, even if the workspace was
+/// refreshed while a menu was open. Other fields belong to their own controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Setting {
+    Notifications { seen: bool, value: bool },
+    Sound { seen: bool, value: bool },
+    StaleDays { seen: u32, value: u32 },
+    AwayMinutes { seen: u32, value: u32 },
+    DefaultAgent { seen: Agent, value: Agent },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Edit {
+    /// Legacy full writes have no field identity. Only a replay can succeed.
     Settings(Settings),
+    SetSetting(Setting),
     AddSpace(Space),
     /// Rename a space or point it at another directory.
     UpdateSpace(Space),

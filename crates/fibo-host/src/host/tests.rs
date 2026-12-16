@@ -78,6 +78,99 @@ pub(super) fn session(
     }
 }
 #[test]
+fn two_windows_settings_keep_the_other_change_after_restart() {
+    let (host, root) = fixture();
+    let a = host.workspace.settings.clone();
+    let b = a.clone();
+    let shared = Arc::new(Mutex::new(host));
+    for change in [
+        Setting::Notifications {
+            seen: a.notifications,
+            value: true,
+        },
+        Setting::Sound {
+            seen: b.sound,
+            value: true,
+        },
+    ] {
+        let edit = Edit::SetSetting(change);
+        let wire = serde_json::to_value(&edit).unwrap();
+        assert!(
+            wire.get("Settings").is_none(),
+            "a legacy Host must not apply a full write"
+        );
+        let reply = client::dispatch(
+            &shared,
+            Request::Edit {
+                edit: serde_json::from_value(wire).unwrap(),
+                request: Some(RequestId::fresh()),
+            },
+        )
+        .unwrap();
+        assert!(matches!(reply, Reply::Workspace(_)));
+    }
+    let expected = Settings {
+        notifications: true,
+        sound: true,
+        ..a
+    };
+    assert_eq!(lock(&shared).unwrap().workspace.settings, expected);
+    drop(shared);
+    let (store, loaded) = Store::open(&root).unwrap();
+    assert_eq!(loaded.settings, expected);
+    drop(store);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn settings_reject_a_conflicting_choice_and_legacy_full_write() {
+    let (host, root) = fixture();
+    let shared = Arc::new(Mutex::new(host));
+    let save = |edit, request| {
+        client::dispatch(
+            &shared,
+            Request::Edit {
+                edit,
+                request: Some(request),
+            },
+        )
+    };
+    let days = |seen, value| Edit::SetSetting(Setting::StaleDays { seen, value });
+    save(days(3, 7), RequestId::fresh()).unwrap();
+    // The same choice by another window is harmless.
+    save(days(3, 7), RequestId::fresh()).unwrap();
+    let request = RequestId::fresh();
+    let conflict = save(days(3, 14), request.clone()).unwrap_err();
+    assert_eq!(
+        conflict.to_string(),
+        t!("这项设置刚被改过，请核对最新值后再选")
+    );
+    let old: Edit = serde_json::from_value(serde_json::json!({
+        "Settings": { "stale_days": 3, "away_minutes": 15,
+                      "notifications": false, "default_agent": Agent::default() }
+    }))
+    .unwrap();
+    let legacy = save(old, RequestId::fresh()).unwrap_err();
+    assert_eq!(
+        legacy.to_string(),
+        t!("请更新 Fibo 后再改设置，现有设置已保留")
+    );
+    assert_eq!(lock(&shared).unwrap().workspace.settings.stale_days, 7);
+    save(days(7, 3), RequestId::fresh()).unwrap();
+    // A retry must return the original refusal even after someone restores the old value.
+    assert_eq!(
+        save(days(3, 14), request).unwrap_err().to_string(),
+        conflict.to_string()
+    );
+    assert_eq!(
+        lock(&shared).unwrap().workspace.settings,
+        Settings::default()
+    );
+    drop(shared);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_workspace_write_error_stays_visible_until_a_commit_succeeds() {
     let (mut host, root) = fixture();
     let revision = host.workspace.revision;
