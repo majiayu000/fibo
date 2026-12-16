@@ -328,3 +328,53 @@ fn a_known_busy_turn_needs_progress_even_after_the_startup_grace() {
     assert!(!prompt_ready(Some(&keyless), false, Phase::Working, grace));
     assert!(prompt_ready(None, true, Phase::Idle, Duration::ZERO));
 }
+
+#[test]
+fn prompt_wait_does_not_treat_a_lossy_ask_preview_as_a_receipt() {
+    use fibo_core::content::{Quote, Source};
+    use fibo_host::content::Parser;
+
+    let snapshot = |turn, asks: Vec<Quote>| {
+        let mut w = state(turn, "original-turn", 1);
+        w.agent_sessions
+            .iter_mut()
+            .find(|s| s.id == "review")
+            .unwrap()
+            .runtime = Agent::Codex;
+        std::sync::Arc::make_mut(w.content.get_mut("review").unwrap()).asks = asks;
+        w
+    };
+    let add = |parser: &mut Parser, text: &str, offset| {
+        let event = serde_json::json!({
+            "type": "event_msg",
+            "payload": { "type": "user_message", "message": text }
+        });
+        parser.add(
+            Agent::Codex,
+            &serde_json::to_vec(&event).unwrap(),
+            Source {
+                path: "fixture".into(),
+                inode: 7,
+                offset,
+            },
+        );
+    };
+    let prefix = "𠮷".repeat(1200);
+    for (sent, recorded) in [
+        ("check".to_owned(), "check\n> other detail".to_owned()),
+        ("check".to_owned(), "check\n~~~\ncode\n~~~".to_owned()),
+        (format!("{prefix}…"), format!("{prefix}Z")),
+    ] {
+        assert_ne!(sent, recorded);
+        let mut p = Parser::default();
+        add(&mut p, "initial ask", 20);
+        let busy = snapshot(Turn::Running, p.card.asks.clone());
+        add(&mut p, &recorded, 4096);
+        assert_eq!(p.card.asks.len(), 2);
+        assert_eq!(p.card.asks[1].text, sent);
+        let done = snapshot(Turn::Completed, p.card.asks);
+        let options = [sent.as_str(), "--wait", "--timeout", "0"];
+        let error = prompt_with_snapshots(vec![busy, done], &options).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+}
