@@ -9,6 +9,15 @@ export type SessionOutcome = Outcome | typeof SNOOZE;
 
 type SeenOutcome = Pick<Card, 'outcome_seen' | 'outcome_version'>;
 export type OutcomeUndo = { before: Outcome; version: string };
+export type TodoUndo = OutcomeUndo & { previousVersion: string };
+
+/** A completed todo leaves the list. Its old row may linger until the next refresh,
+ * but a different version on a visible row means the host superseded our decision. */
+export function currentTodoUndo(undo: TodoUndo | null, live?: Pick<Todo, 'outcome_version'>) {
+  const version = live?.outcome_version;
+  if (undo && version && version !== undo.previousVersion && version !== undo.version) return null;
+  return undo;
+}
 
 function observed(item: SeenOutcome) {
   if (item.outcome_seen == null || !item.outcome_version) {
