@@ -87,7 +87,7 @@ fn a_late_launch_does_not_cancel_a_second_save_and_start(cx: &mut gpui::TestAppC
         assert!(landed_a(this, &origin, cx).is_none());
         assert!(this.overview.toast.is_some());
         assert!(this.workspace.terminal_tab("pty-a").is_some());
-        let Some(Request::Edit { request, edit }) = this.store.next_queued() else {
+        let Some((Request::Edit { request, edit }, None)) = this.store.next_queued() else {
             panic!("B was lost");
         };
         let Edit::AddTask(b) = &edit else {
@@ -101,7 +101,9 @@ fn a_late_launch_does_not_cancel_a_second_save_and_start(cx: &mut gpui::TestAppC
             &requests::Receipt {
                 id: request,
                 error: None,
-                unknown_sent: None,
+                notice: None,
+                unknown: false,
+                sent_at: None,
                 applied: None,
             },
             true,
