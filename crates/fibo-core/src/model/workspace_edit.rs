@@ -202,21 +202,7 @@ impl Workspace {
             // Default only on the first proven association, not on moves/resumes.
             let first_binding = prior.is_none_or(|i| self.agent_sessions[i].terminal.is_none());
             if first_binding && observed.task.is_none() {
-                observed.task = self
-                    .pending_tasks
-                    .get(terminal_id)
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        self.terminal_tab(&terminal.id)
-                            .and_then(|t| t.default_task.clone())
-                    })
-                    // A todo you closed takes no new conversation, even from its own tab.
-                    .filter(|id| {
-                        !matches!(
-                            self.task_outcomes.get(id),
-                            Some(Outcome::Completed | Outcome::Abandoned)
-                        )
-                    });
+                observed.task = self.next_task_id(terminal_id).map(str::to_owned);
             }
             if observed.current {
                 let newly_current = prior.is_none_or(|i| {
