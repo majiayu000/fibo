@@ -15,10 +15,19 @@ use std::path::Path;
 use std::time::Duration;
 
 /// An Agent as cards name it (`claude`, `codex`): any CLI the registry knows.
-pub(super) fn agent_named(name: &str) -> io::Result<Agent> {
-    (Agent::all().into_iter())
-        .find(|a| control::agent_label(*a) == name)
-        .ok_or_else(|| io::Error::other(t!("不认识的 agent {name}", name)))
+pub(super) fn agent_named(socket: &Path, name: &str) -> io::Result<Agent> {
+    let find = || {
+        Agent::all()
+            .into_iter()
+            .find(|a| control::agent_label(*a) == name)
+    };
+    // Built-ins cannot be replaced. A declaration can appear, change commands
+    // or disappear between lists, including before the first list on this link.
+    if let Some(builtin) = find().filter(|a| a.spec().is_some_and(|s| s.file.is_none())) {
+        return Ok(builtin);
+    }
+    super::held::recognition(socket)?;
+    find().ok_or_else(|| io::Error::other(t!("不认识的 agent {name}", name)))
 }
 
 /// `open`: a shell in a new tab of the space that holds `cwd` (else the first space),
@@ -96,9 +105,9 @@ pub(super) fn open(
         }
         None => super::todos::workspace(socket)?,
     };
-    let agent = match request["agent"].as_str().filter(|a| !a.is_empty()) {
+    let explicit = match request["agent"].as_str().filter(|a| !a.is_empty()) {
         None => None,
-        Some(name) => Some(agent_named(name)?),
+        Some(name) => Some(agent_named(socket, name)?),
     };
     // A todo to work on: its Agent, in its space, handed its words and progress so far,
     // and the conversation started is counted as working for it.
@@ -109,7 +118,7 @@ pub(super) fn open(
                 .ok_or_else(|| io::Error::other(t!("这个待办不在了")))?,
         ),
     };
-    let agent = agent.or(task.map(|t| t.agent));
+    let agent = explicit.or(task.map(|t| t.agent));
     let handoff = task.map(|t| w.task_handoff(t, "fibo todo note"));
     let prompt =
         (request["prompt"].as_str().filter(|p| !p.trim().is_empty())).or(handoff.as_deref());
@@ -140,6 +149,11 @@ pub(super) fn open(
                 .ok_or_else(|| io::Error::other(t!("这段对话找不到了")))
         })
         .transpose()?;
+    // A todo or a resume can supply an Agent the phone did not name.
+    let runtime = session.map(|s| s.runtime).or(agent);
+    if let Some(inherited) = runtime.filter(|a| Some(*a) != explicit) {
+        agent_named(socket, &control::agent_label(inherited))?;
+    }
     // Validate launch arguments before returning an existing terminal or creating a tab.
     // Some CLIs cannot receive a new message while restoring an old conversation.
     let shell = shell::interactive();
@@ -150,7 +164,6 @@ pub(super) fn open(
     let pictures = super::images::wanted(socket, request)?;
     let (argv, agent_start) = match command {
         Some(c) => {
-            let runtime = session.map(|s| s.runtime).or(agent);
             let label = runtime.map(control::agent_label).unwrap_or_default();
             let (argv, first) =
                 fibo_host::agent_launch(&shell, &label, c, prompt, &pictures, session.is_some())?;

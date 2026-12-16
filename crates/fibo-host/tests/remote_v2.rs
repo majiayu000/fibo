@@ -384,19 +384,12 @@ fn remote_open_runs_an_agent_with_its_first_message_as_one_argument() {
         .contains("不能 open"));
 }
 
-#[test]
-fn remote_quota_reports_each_agents_reading_from_the_last_week() {
-    let h = Host::start();
-    let config = scratch(&h, "config");
-    let mut r = Remote::open(&h, Some("view"), &[("XDG_CONFIG_HOME", config.as_path())]);
-    assert_eq!(r.ok(json!({ "op": "quota" })), json!({ "agents": [] }));
-    drop(r);
+fn write_quota_plugin(config: &std::path::Path, reading: &std::path::Path) {
     // A quota plugin reading a file, as `claude-quota` reads Claude Code's status line.
     let plugin = config.join("fibo/plugins/q");
     fs::create_dir_all(&plugin).unwrap();
-    let reading = h.root.join("reading.json");
     fs::write(
-        &reading,
+        reading,
         json!({ "plan": "max", "five": { "used": 42.4, "at": 1_900_000_000 }, "week": { "used": 7 } }).to_string(),
     )
     .unwrap();
@@ -417,6 +410,16 @@ fn remote_quota_reports_each_agents_reading_from_the_last_week() {
         .to_string(),
     )
     .unwrap();
+}
+
+#[test]
+fn remote_quota_reports_each_agents_reading_from_the_last_week() {
+    let h = Host::start();
+    let config = scratch(&h, "config");
+    let mut r = Remote::open(&h, Some("view"), &[("XDG_CONFIG_HOME", config.as_path())]);
+    assert_eq!(r.ok(json!({ "op": "quota" })), json!({ "agents": [] }));
+    drop(r);
+    write_quota_plugin(&config, &h.root.join("reading.json"));
     let mut r = Remote::open(&h, Some("view"), &[("XDG_CONFIG_HOME", config.as_path())]);
     let q = r.ok(json!({ "op": "quota" }));
     let agents = q["agents"].as_array().unwrap();
@@ -434,4 +437,134 @@ fn remote_quota_reports_each_agents_reading_from_the_last_week() {
             { "minutes": 10080, "used": 7, "resets_at": 0, "level": "low" }
         ])
     );
+}
+
+#[test]
+fn bridge_follows_plugin_changes_without_requiring_a_list_first() {
+    use fibo_core::protocol::{receive, send, RecognitionStatus, Reply, Request, CONTROL, MAJOR};
+    use fibo_platform::local;
+    use std::sync::{Arc, Mutex};
+
+    // Use a private directory and a host that can be replaced without breaking stdio.
+    let root = std::env::temp_dir().join(format!("kl-{}", uuid::Uuid::new_v4().simple()));
+    fs::create_dir_all(&root).unwrap();
+    let socket = root.join("workbench.sock");
+    let listener = local::Listener::bind(&socket).unwrap();
+    let version = Arc::new(Mutex::new(("first", 0)));
+    let host = Arc::clone(&version);
+    let (asked, statuses) = std::sync::mpsc::channel();
+    let serving = std::thread::spawn(move || {
+        while let Ok(mut stream) = listener.accept() {
+            let Ok(Request::Hello { .. }) = receive::<Request>(&mut stream) else {
+                return;
+            };
+            let (instance, plugins_revision) = *host.lock().unwrap();
+            let hello = Reply::Hello {
+                major: MAJOR,
+                instance: instance.into(),
+                build: Default::default(),
+            };
+            send(&mut stream, CONTROL, &hello).unwrap();
+            let reply = match receive::<Request>(&mut stream).unwrap() {
+                Request::RecognitionStatus => {
+                    asked.send(()).unwrap();
+                    Reply::Recognition(RecognitionStatus {
+                        plugins_revision,
+                        ..Default::default()
+                    })
+                }
+                Request::Workspace => Reply::Workspace(Workspace {
+                    tasks: vec![Task {
+                        id: "task".into(),
+                        space: "missing".into(),
+                        title: "Task".into(),
+                        description: String::new(),
+                        acceptance: vec![],
+                        agent: Agent::from_key("fake"),
+                    }],
+                    ..Default::default()
+                }),
+                other => panic!("unexpected request {other:?}"),
+            };
+            send(&mut stream, CONTROL, &reply).unwrap();
+        }
+    });
+    let mut peer = Remote::open_at(
+        &root,
+        "phone",
+        None,
+        &[("HOME", &root), ("XDG_CONFIG_HOME", &root)],
+    );
+    let plugin = root.join("fibo/plugins/fake");
+    let declare = |name| {
+        fs::create_dir_all(&plugin).unwrap();
+        fs::write(
+            plugin.join("plugin.json"),
+            r#"{"api":1,"id":"fake","name":"Fake","provides":["agent"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            plugin.join("agent.json"),
+            json!({
+                "api":1, "id":"fake", "name":name, "executable":"fake-cli", "start":"fake-cli", "resume":"fake-cli --resume {id}"
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+    let listed =
+        |peer: &mut Remote| peer.ok(json!({"op":"list"}))["machine"]["agent_names"]["fake"].clone();
+    // The bridge loaded its files at startup. The first status can already be newer.
+    declare("Added");
+    *version.lock().unwrap() = ("first", 1);
+    let first = listed(&mut peer);
+    declare("Replaced");
+    let unchanged = listed(&mut peer);
+    *version.lock().unwrap() = ("second", 1);
+    let replacement = listed(&mut peer);
+    peer.ok(json!({"op":"lastsession","cwd":root,"agent":"claude"}));
+    let probes = statuses.try_iter().count();
+
+    let last = json!({"op":"lastsession", "cwd":root, "agent":"fake"});
+    fs::remove_dir_all(&plugin).unwrap();
+    *version.lock().unwrap() = ("second", 2);
+    let removed = peer.ask(last.clone());
+    declare("Restored");
+    *version.lock().unwrap() = ("second", 3);
+    let restored = peer.ask(last);
+    fs::remove_dir_all(&plugin).unwrap();
+    *version.lock().unwrap() = ("second", 4);
+    let open = peer.ask(json!({"op":"open","agent":"fake","space":"missing"}));
+    let inherited = peer.ask(json!({"op":"open","task":"task","space":"missing"}));
+
+    write_quota_plugin(&root, &root.join("reading.json"));
+    *version.lock().unwrap() = ("second", 5);
+    let quota = peer.ok(json!({"op":"quota"}));
+    fs::remove_dir_all(root.join("fibo/plugins/q")).unwrap();
+    *version.lock().unwrap() = ("third", 5);
+    let cleared = peer.ok(json!({"op":"quota"}));
+    drop(peer);
+    drop(local::Stream::connect(&socket).unwrap());
+    serving.join().unwrap();
+    fs::remove_dir_all(&root).unwrap();
+
+    assert_eq!(probes, 3, "one status per list and none for a built-in");
+    assert_eq!(
+        [first, unchanged, replacement],
+        ["Added", "Added", "Replaced"]
+    );
+    assert!(
+        removed["error"]
+            .as_str()
+            .is_some_and(|s| s.contains("fake")),
+        "{removed}"
+    );
+    assert!(restored["ok"].is_object(), "{restored}");
+    assert!(
+        open["error"].as_str().is_some_and(|s| s.contains("fake")),
+        "{open}"
+    );
+    assert_eq!(inherited["error"], open["error"]);
+    assert_eq!(quota["agents"][0]["plan"], "max", "{quota}");
+    assert_eq!(cleared["agents"], json!([]));
 }

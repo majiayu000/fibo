@@ -26,19 +26,50 @@ const YES: u8 = 1;
 const NO: u8 = 2;
 static UNDERSTOOD: AtomicU8 = AtomicU8::new(UNKNOWN);
 
-/// What a status read for other reasons says about the host, so a refresh needs no
-/// extra request to know.
-pub(super) fn note(status: &RecognitionStatus) {
-    let understood = if status.brief_all { YES } else { NO };
-    UNDERSTOOD.store(understood, Ordering::Relaxed);
+/// Keep the status and its host identity on the same connection. A bridge can
+/// outlive a host and also a plugin installed between process start and first use.
+pub(super) fn recognition(socket: &Path) -> io::Result<RecognitionStatus> {
+    let request = Request::RecognitionStatus;
+    let mut instance = String::new();
+    let reply = fibo_core::delivery::deliver_with_hello(
+        socket,
+        &request,
+        std::time::Duration::ZERO,
+        |id| {
+            instance = id;
+            &request
+        },
+    )
+    .into_result()?;
+    let Reply::Recognition(status) = reply else {
+        return Err(io::Error::other("unexpected reply"));
+    };
+    UNDERSTOOD.store(if status.brief_all { YES } else { NO }, Ordering::Relaxed);
+    follow_plugins(instance, status.plugins_revision);
+    Ok(status)
+}
+
+fn follow_plugins(instance: String, revision: u64) {
+    // Relay links share a process-wide registry. A second link must wait until
+    // the first one's reload is published, even when both observed the same status.
+    static SEEN: Mutex<Option<(String, u64)>> = Mutex::new(None);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let changed = match &*seen {
+        None => revision != 0,
+        Some((previous, before)) if previous == &instance && *before >= revision => return,
+        Some(_) => true,
+    };
+    if changed {
+        fibo_core::plugin::reload();
+    }
+    *seen = Some((instance, revision));
 }
 
 /// The whole workspace as the host has it now.
 pub(crate) fn workspace(socket: &Path) -> io::Result<Workspace> {
     if UNDERSTOOD.load(Ordering::Relaxed) == UNKNOWN {
-        if let Ok(Reply::Recognition(status)) = rpc(socket, &Request::RecognitionStatus) {
-            note(&status);
-        }
+        // A failed status request still permits reading the original whole workspace.
+        let _ = recognition(socket);
     }
     if UNDERSTOOD.load(Ordering::Relaxed) == YES {
         match briefed(socket) {
