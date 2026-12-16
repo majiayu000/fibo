@@ -436,6 +436,10 @@ impl Workbench {
         self.store
             .shown_error(self.error.as_deref().or(self.remote_note.as_deref()))
     }
+    pub(super) fn shown_retry(&self) -> Option<&std::rc::Rc<str>> {
+        let (words, _) = self.unsure.as_ref()?;
+        (self.error.as_deref() == Some(&**words)).then_some(words)
+    }
     /// The last request's error; when its outcome is unknown, a button sends it again
     /// under the same id, which the host applies at most once.
     pub(super) fn error_strip(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -447,9 +451,7 @@ impl Workbench {
             .px(px(T::S14))
             .py(px(T::S6))
             .child(label(error).text_color(Tone::Danger.ink()));
-        if let Some((words, _)) = &self.unsure
-            && self.error.as_deref() == Some(&**words)
-        {
+        if let Some(words) = self.shown_retry() {
             let shown = words.clone();
             strip = strip.child(button("retry-request", t!("重试")).on_click(cx.listener(
                 move |this, _, _, cx| {

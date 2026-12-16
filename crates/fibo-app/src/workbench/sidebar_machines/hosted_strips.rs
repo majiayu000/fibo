@@ -2,10 +2,13 @@
 //! fills the main area (`hosts::hosted_frame`).
 use super::*;
 
-/// Show the outer window's error strip unless the currently drawn embedded workbench is
-/// already showing the exact same error message.
-pub(super) fn outer_error_visible(outer: Option<&str>, embedded: Option<&str>) -> bool {
-    outer.is_some_and(|error| Some(error) != embedded)
+/// Equal text can share one notice, but only the issuing window owns its retry.
+pub(super) fn outer_error_visible(
+    outer: Option<&str>,
+    embedded: Option<&str>,
+    retry: bool,
+) -> bool {
+    outer.is_some_and(|error| retry || Some(error) != embedded)
 }
 
 impl Workbench {
@@ -131,8 +134,11 @@ impl Workbench {
             ));
         }
         let embedded_error = view.read(cx).shown_error();
-        if outer_error_visible(self.shown_error(), embedded_error)
-            && let Some(strip) = self.error_strip(cx)
+        if outer_error_visible(
+            self.shown_error(),
+            embedded_error,
+            self.shown_retry().is_some(),
+        ) && let Some(strip) = self.error_strip(cx)
         {
             strips.push(strip.into_any_element());
         }
@@ -145,11 +151,25 @@ mod tests {
     use super::outer_error_visible;
 
     #[test]
+    fn equal_messages_must_not_hide_the_owners_retry() {
+        assert!(outer_error_visible(Some("lost"), Some("lost"), true));
+        assert!(!outer_error_visible(None, Some("lost"), true));
+    }
+
+    #[test]
     fn outer_error_shows_unless_embedded_view_shows_the_same_error() {
-        assert!(!outer_error_visible(None, None));
-        assert!(!outer_error_visible(None, Some("remote err")));
-        assert!(outer_error_visible(Some("outer err"), None));
-        assert!(outer_error_visible(Some("outer err"), Some("remote err")));
-        assert!(!outer_error_visible(Some("same err"), Some("same err")));
+        assert!(!outer_error_visible(None, None, false));
+        assert!(!outer_error_visible(None, Some("remote err"), false));
+        assert!(outer_error_visible(Some("outer err"), None, false));
+        assert!(outer_error_visible(
+            Some("outer err"),
+            Some("remote err"),
+            false
+        ));
+        assert!(!outer_error_visible(
+            Some("same err"),
+            Some("same err"),
+            false
+        ));
     }
 }
