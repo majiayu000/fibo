@@ -230,7 +230,9 @@ mod tests {
             client: "approval delivery fixture".into(),
             id: "delivered".into(),
         };
-        host.store.started(&receipt).unwrap();
+        host.store
+            .started(crate::store::NamedWrite::new(&receipt, "allow").unwrap())
+            .unwrap();
         let logs = root.join("logs");
         fs::create_dir_all(&logs).unwrap();
         let logs = logs.canonicalize().unwrap();
@@ -286,7 +288,7 @@ mod tests {
             .workspace_write_error
             .as_deref()
             .is_some_and(|error| error.contains("fixture approval display failed")));
-        host.store.applied(&receipt).unwrap();
+        host.store.finished(&receipt, None).unwrap();
         drop(host);
         let (reopened, _) = Store::open_existing_for_handoff(&root, &Default::default()).unwrap();
         assert_eq!(reopened.settled(&receipt).unwrap(), Some(Ok(())));

@@ -116,13 +116,33 @@ fn typed_input_lands_once_even_when_sent_again() {
     let first = connect(&m.remote());
     first.request(input("one\r", Some("k1")), T).unwrap();
     drop(first);
+    let confirm = |key: &str, data: &str| {
+        rpc(
+            &m.root.join("workbench.sock"),
+            &Request::ConfirmInput {
+                request: RequestId {
+                    client: "remote:desk-1".into(),
+                    id: key.into(),
+                },
+                inner: Box::new(Request::SendInput {
+                    id: "far".into(),
+                    bytes: data.as_bytes().to_vec(),
+                }),
+            },
+        )
+    };
+    assert!(matches!(confirm("k1", "one\r"), Ok(Reply::Ok)));
+    assert!(confirm("k1", "changed\r").is_err());
+    assert!(confirm("k2", "changed\r").is_err());
     let again = connect(&m.remote());
+    assert!(again.request(input("changed\r", Some("k1")), T).is_err());
     again.request(input("one\r", Some("k1")), T).unwrap();
     // Arrows and control keys go as the emulator encoded them.
     again.request(input("two\x1b[D\r", Some("k2")), T).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let text = std::fs::read_to_string(&typed).unwrap();
     let _ = std::fs::remove_file(&typed);
+    assert!(!text.contains("changed"), "{text:?}");
     assert_eq!(text.matches("one").count(), 1, "{text:?}");
     assert!(text.contains("two\x1b[D"), "{text:?}");
     let empty = again.request(input("", None), T).unwrap_err();
@@ -450,6 +470,10 @@ fn another_desktop_opens_settles_and_ends() {
     };
     assert!((before + 3600..=fibo_core::time::now() + 3600).contains(&until));
     assert_eq!(relative["current"], json!(outcome()));
+    // A relative reminder is a different instruction from explicitly writing
+    // that exact resulting time. Retrying the relative one keeps the old time.
+    let explicit = settle(&ask, json!(outcome()), turn, "relative-snooze");
+    assert!(c.request(explicit, T).is_err());
     assert_eq!(c.request(snooze(), T).unwrap(), relative);
     desktop(Outcome::Open);
     let replay = c.request(snooze(), T).unwrap();

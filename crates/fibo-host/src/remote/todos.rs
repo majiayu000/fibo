@@ -15,38 +15,27 @@ pub(super) fn add(socket: &Path, request: &Value, client: Option<&str>) -> io::R
     if title.is_empty() {
         return Err(io::Error::other(t!("待办要有标题")));
     }
-    let w = workspace(socket)?;
-    let space = text(request, "space")?.to_owned();
-    let task = Task {
-        id: uuid::Uuid::new_v4().to_string(),
-        space,
+    let edit = Edit::NoteTask {
+        space: text(request, "space")?.to_owned(),
         title,
         description: request["said"].as_str().unwrap_or("").trim().to_owned(),
-        acceptance: vec![],
-        agent: w.settings.default_agent,
     };
-    edit_once(
-        socket,
-        request,
-        client,
-        Edit::AddTaskFrom {
-            task,
-            session: None,
-        },
-    )
+    edit_once(socket, request, client, edit)
 }
 
 /// `todooutcome`: the exact outcome and the one shown before this edit.
 pub(super) fn outcome(socket: &Path, request: &Value, client: Option<&str>) -> io::Result<Value> {
     let id = text(request, "task")?.to_owned();
-    let seen = Some(seen_outcome(request)?);
-    let outcome = next_outcome(request)?;
-    decide_once(
-        socket,
-        request,
-        client,
-        Edit::SetTaskOutcome { id, outcome, seen },
-    )
+    let seen = seen_outcome(request)?;
+    let edit = match next_outcome(request)? {
+        Some(outcome) => Edit::SetTaskOutcome {
+            id,
+            outcome,
+            seen: Some(seen),
+        },
+        None => Edit::SnoozeTask { id, seen },
+    };
+    decide_once(socket, request, client, edit)
 }
 
 pub(super) fn workspace(socket: &Path) -> io::Result<Workspace> {

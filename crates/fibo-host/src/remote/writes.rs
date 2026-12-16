@@ -449,33 +449,34 @@ pub(super) fn seen_outcome(request: &Value) -> io::Result<Outcome> {
 /// The field name is intentionally new so an older proxy cannot apply a versioned edit.
 const DEFER_ONE_HOUR: &str = "DeferOneHour";
 
-pub(super) fn next_outcome(request: &Value) -> io::Result<Outcome> {
+/// None means the explicit one-hour instruction. Only the host can choose
+/// its deadline after ruling out a replay.
+pub(super) fn next_outcome(request: &Value) -> io::Result<Option<Outcome>> {
     let value = request.get("next_outcome").ok_or_else(|| {
         io::Error::other(t!("手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本"))
     })?;
     if value.as_str() == Some(DEFER_ONE_HOUR) {
-        return Ok(Outcome::Deferred {
-            reason: t!("在手机上选了稍后提醒").into(),
-            until: fibo_core::time::now() + 3600,
-        });
+        return Ok(None);
     }
-    Ok(serde_json::from_value(value.clone())?)
+    Ok(Some(serde_json::from_value(value.clone())?))
 }
 
 /// Settlement and undo both use the outcome and turn the phone acted on.
 pub(super) fn outcome(socket: &Path, request: &Value, client: Option<&str>) -> io::Result<Value> {
     let id = text(request, "session")?.to_owned();
-    let seen = Some(SeenSession {
+    let seen = SeenSession {
         outcome: seen_outcome(request)?,
         turn: text(request, "turn")?.to_owned(),
-    });
-    let outcome = next_outcome(request)?;
-    decide_once(
-        socket,
-        request,
-        client,
-        Edit::SetOutcome { id, outcome, seen },
-    )
+    };
+    let edit = match next_outcome(request)? {
+        Some(outcome) => Edit::SetOutcome {
+            id,
+            outcome,
+            seen: Some(seen),
+        },
+        None => Edit::SnoozeSession { id, seen },
+    };
+    decide_once(socket, request, client, edit)
 }
 
 pub(super) fn decide_once(

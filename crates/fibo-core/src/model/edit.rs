@@ -36,6 +36,13 @@ pub enum Edit {
     /// Rename a space or point it at another directory.
     UpdateSpace(Space),
     AddTask(Task),
+    /// A phone submits the user's words. Resolve the new ID and default Agent
+    /// on first application, never while reconstructing a retry.
+    NoteTask {
+        space: String,
+        title: String,
+        description: String,
+    },
     /// A todo noted in a conversation, remembered as where it came from.
     AddTaskFrom {
         task: Task,
@@ -68,6 +75,15 @@ pub enum Edit {
     SetTaskDue {
         task: String,
         due: Option<String>,
+    },
+    /// A relative reminder stays relative on the wire, including on retries.
+    SnoozeTask {
+        id: String,
+        seen: Outcome,
+    },
+    SnoozeSession {
+        id: String,
+        seen: SeenSession,
     },
     SetTaskOutcome {
         id: String,
