@@ -228,6 +228,8 @@ pub enum Reply {
     },
     Ok,
     Text(String),
+    /// [`Request::DiagnosticLogs`]: each log there is, by its file name.
+    Logs(Vec<LogTail>),
     Approval(fibo_core_types::Ask),
     /// Folders by full path (`ListDirs`).
     Dirs(Vec<String>),
@@ -663,3 +665,10 @@ impl RecognitionStatus {
 
 #[cfg(test)]
 mod tests;
+
+/// The end of one log file (`Reply::Logs`), cut at a line start, secrets taken out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogTail {
+    pub name: String,
+    pub text: String,
+}

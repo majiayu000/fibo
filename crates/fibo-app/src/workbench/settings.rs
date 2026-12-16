@@ -363,6 +363,8 @@ pub(super) enum SettingsAction {
     /// 详细日志 was switched and saved here: the host is told, as it reads the file only
     /// when it starts.
     VerboseLog(bool),
+    /// 导出诊断包: every computer shown sends its logs into one new folder.
+    ExportDiagnostics,
     /// Phones on a relay: on or off, the relay, and its key (None keeps the saved one);
     /// `also`, the backup relay (None leaves it, empty removes it).
     Remote {

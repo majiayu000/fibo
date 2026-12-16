@@ -2,6 +2,7 @@
 extern crate fibo_core;
 
 mod control;
+mod hook_errors;
 mod hooks_cmd;
 mod plugins_cmd;
 mod programs;
@@ -256,8 +257,7 @@ fn scan(args: impl Iterator<Item = String>) -> std::io::Result<()> {
     Ok(())
 }
 fn hook(mut args: impl Iterator<Item = String>) -> std::io::Result<()> {
-    use fibo_core::{model::Agent, protocol::*};
-    use std::io::Read;
+    use fibo_core::protocol::RUNTIME_ENV;
     let mut runtime = None;
     let mut agent = None;
     while let Some(arg) = args.next() {
@@ -282,8 +282,18 @@ fn hook(mut args: impl Iterator<Item = String>) -> std::io::Result<()> {
     let Some(runtime) = runtime.or_else(|| std::env::var(RUNTIME_ENV).ok()) else {
         return Ok(());
     };
+    let result = hook_send(&runtime, agent.as_deref());
+    if let Err(e) = &result {
+        hook_errors::record(std::path::Path::new(&runtime), agent.as_deref(), e);
+    }
+    result
+}
+
+/// What `fibo hook` does once it knows its host: read the payload and hand it over.
+fn hook_send(runtime: &str, agent: Option<&str>) -> std::io::Result<()> {
+    use fibo_core::{model::Agent, protocol::*};
+    use std::io::Read;
     let agent = agent
-        .as_deref()
         .and_then(Agent::from_executable)
         .ok_or_else(|| std::io::Error::other(t!("fibo hook 要写 --agent codex|claude|grok")))?;
     let mut bytes = Vec::new();
@@ -316,7 +326,7 @@ fn hook(mut args: impl Iterator<Item = String>) -> std::io::Result<()> {
         token: fibo_host::hook_token_env(),
         cwd: value["cwd"].as_str().unwrap_or("").to_owned(),
     };
-    let root = std::path::Path::new(&runtime);
+    let root = std::path::Path::new(runtime);
     let reply = match rpc(&root.join("hook.sock"), &request) {
         Ok(reply) => reply,
         // Fall back to workbench.sock when talking to an older host without hook.sock.

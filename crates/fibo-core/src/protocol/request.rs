@@ -81,6 +81,11 @@ pub enum Request {
     VerboseLog {
         on: bool,
     },
+    /// The last `bytes` of each of this machine's logs, secrets taken out, for 导出诊断包
+    /// (`Reply::Logs`). A host before 12-17 answers that it does not know it.
+    DiagnosticLogs {
+        bytes: u64,
+    },
     RecognitionStatus,
     /// Which registered Agent commands this host's login shell can find.
     AgentCommands,

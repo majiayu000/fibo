@@ -165,12 +165,15 @@ impl SettingsView {
                         secondary("show-host-log", t!("后台日志"))
                             .on_click(move |_, _, cx| cx.reveal_path(&path)),
                     )
-                });
+                })
+                .child(secondary("export-diagnostics", t!("导出诊断包")).on_click(
+                    cx.listener(|_, _, _, cx| cx.emit(SettingsAction::ExportDiagnostics)),
+                ));
             rows.push(
                 self.row(
                     rows.is_empty(),
                     t!("日志文件"),
-                    t!("报告问题时把它们一起附上"),
+                    t!("报告问题时把它们一起附上。导出诊断包会收齐这里和已打开的其他电脑的日志，密钥先去掉"),
                     buttons,
                 )
                 .into_any_element(),
