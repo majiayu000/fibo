@@ -73,6 +73,33 @@ fn landed_a(
     this.reveal_launch("tab-a".into(), "pty-a", false, Some(origin), None, cx)
 }
 
+fn confirm_queued_save(this: &mut Workbench, cx: &mut Context<Workbench>) -> String {
+    let Some((Request::Edit { request, edit }, None)) = this.store.next_queued() else {
+        panic!("queued save missing");
+    };
+    let Edit::AddTask(task) = &edit else {
+        panic!("expected a new task")
+    };
+    let id = task.id.clone();
+    this.workspace.edit(edit).unwrap();
+    // Hold the launch to inspect it without opening a real terminal.
+    this.store.begin_busy(None);
+    this.settle_save(
+        &requests::Receipt {
+            id: request,
+            error: None,
+            notice: None,
+            unknown: false,
+            sent_at: None,
+            applied: None,
+        },
+        true,
+        cx,
+    );
+    this.end_busy();
+    id
+}
+
 #[gpui::test]
 fn a_late_launch_does_not_cancel_a_second_save_and_start(cx: &mut gpui::TestAppContext) {
     with_launch(cx, |this, origin, window, cx| {
@@ -87,29 +114,7 @@ fn a_late_launch_does_not_cancel_a_second_save_and_start(cx: &mut gpui::TestAppC
         assert!(landed_a(this, &origin, cx).is_none());
         assert!(this.overview.toast.is_some());
         assert!(this.workspace.terminal_tab("pty-a").is_some());
-        let Some((Request::Edit { request, edit }, None)) = this.store.next_queued() else {
-            panic!("B was lost");
-        };
-        let Edit::AddTask(b) = &edit else {
-            panic!("expected B")
-        };
-        let id = b.id.clone();
-        this.workspace.edit(edit).unwrap();
-        // Hold the launch to inspect it without opening a real terminal.
-        this.store.begin_busy(None);
-        this.settle_save(
-            &requests::Receipt {
-                id: request,
-                error: None,
-                notice: None,
-                unknown: false,
-                sent_at: None,
-                applied: None,
-            },
-            true,
-            cx,
-        );
-        this.end_busy();
+        let id = confirm_queued_save(this, cx);
         assert_eq!(this.store.next_launch().and_then(|l| l.task), Some(id));
         assert!(this.store.next_launch().is_none());
     });
@@ -209,5 +214,94 @@ fn a_hidden_workbench_keeps_a_notice_without_creating_an_input_target(
                 .is_some_and(|message| message.contains("A"))
         );
         assert!(this.unsure.is_none());
+    });
+}
+
+fn queue_left_capture(
+    this: &mut Workbench,
+    start: bool,
+    window: &mut Window,
+    cx: &mut Context<Workbench>,
+) {
+    let mut layout = Layout::Leaf("t0".into());
+    layout.split("t0", "t2".into(), Axis::Right);
+    this.workspace.tabs[0].layout = Some(layout);
+    this.workspace.terminals = super::super::tests::fixture()
+        .terminals
+        .into_iter()
+        .filter(|t| t.id == "t0" || t.id == "t2")
+        .collect();
+    this.nav.tab = Some("tab".into());
+    this.nav.focused = Some("t0".into());
+    this.show_quick_task(window, cx);
+    this.tasks
+        .quick_task
+        .as_ref()
+        .unwrap()
+        .0
+        .update(cx, |f, _| f.set_text("From left"));
+    this.save_quick_task(start, cx);
+}
+
+#[gpui::test]
+fn a_saved_task_cannot_steal_the_other_panes_focus_or_pending_launch(
+    cx: &mut gpui::TestAppContext,
+) {
+    with_launch(cx, |this, _, window, cx| {
+        queue_left_capture(this, true, window, cx);
+        let page = this.nav.page();
+        this.nav.focused = Some("t2".into());
+        assert_eq!(this.nav.page(), page);
+        assert!(!this.store.admit_launch(&Launch {
+            task: Some("a".into()),
+            ..Launch::default()
+        }));
+        this.error = Some("new error".into());
+        this.end_busy();
+        let saved = confirm_queued_save(this, cx);
+        assert!(this.workspace.tasks.iter().any(|t| t.id == saved));
+        assert_eq!(this.nav.focused.as_deref(), Some("t2"));
+        assert_eq!(
+            this.store.next_launch().and_then(|l| l.task).as_deref(),
+            Some("a")
+        );
+        assert!(this.store.next_launch().is_none());
+        assert_eq!(this.error.as_deref(), Some("new error"));
+        assert!(
+            this.overview
+                .toast
+                .as_ref()
+                .is_some_and(|t| t.text.contains("From left"))
+        );
+    });
+}
+
+#[gpui::test]
+fn expanding_a_pending_draft_keeps_its_original_start(cx: &mut gpui::TestAppContext) {
+    with_launch(cx, |this, _, window, cx| {
+        queue_left_capture(this, true, window, cx);
+        this.tasks.found = Some(HashSet::new());
+        this.expand_quick_task(window, cx);
+        this.end_busy();
+        let saved = confirm_queued_save(this, cx);
+        assert!(this.tasks.form.is_none());
+        assert_eq!(this.store.next_launch().and_then(|l| l.task), Some(saved));
+        assert!(this.store.next_launch().is_none());
+        assert!(this.overview.toast.is_none());
+    });
+}
+
+#[gpui::test]
+fn moving_between_panes_does_not_change_an_ordinary_save(cx: &mut gpui::TestAppContext) {
+    with_launch(cx, |this, _, window, cx| {
+        queue_left_capture(this, false, window, cx);
+        this.nav.focused = Some("t2".into());
+        this.end_busy();
+        let saved = confirm_queued_save(this, cx);
+        assert!(this.workspace.tasks.iter().any(|t| t.id == saved));
+        assert!(this.tasks.quick_task.is_none());
+        assert!(this.store.next_launch().is_none());
+        assert!(this.overview.toast.is_none());
+        assert_eq!(this.nav.focused.as_deref(), Some("t2"));
     });
 }

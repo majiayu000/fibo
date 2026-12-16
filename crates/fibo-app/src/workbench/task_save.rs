@@ -10,6 +10,8 @@ pub(super) struct Save {
     edit: Edit,
     pub(super) start: bool,
     page: nav::SavedPage,
+    /// The page alone does not identify a split pane within the same tab.
+    focused: Option<String>,
     waiting: bool,
     sent_at: Option<SystemTime>,
     /// A defer form submits a deadline but edits a reason and a number of hours.
@@ -31,12 +33,13 @@ impl Save {
         }
     }
 
-    fn new(edit: Edit, start: bool, page: nav::SavedPage) -> Self {
+    fn new(edit: Edit, start: bool, nav: &Nav) -> Self {
         Self {
             id: RequestId::fresh(),
             edit,
             start,
-            page,
+            page: nav.page(),
+            focused: nav.focused.clone(),
             waiting: true,
             sent_at: None,
             defer_fields: None,
@@ -82,8 +85,8 @@ impl Save {
         slot.take_if(|save| &save.id == id)
     }
 
-    fn launch(&self, confirmed: bool, page: &nav::SavedPage) -> Option<String> {
-        if confirmed && self.start && self.page == *page {
+    fn launch(&self, confirmed: bool, nav: &Nav) -> Option<String> {
+        if confirmed && self.start && self.page == nav.page() && self.focused == nav.focused {
             Some(self.task()?.id.clone())
         } else {
             None
@@ -188,7 +191,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Save {
         self.workspace.stamp(&mut edit);
-        let save = Save::new(edit, start, self.nav.page());
+        let save = Save::new(edit, start, &self.nav);
         self.request(save.request(), cx);
         save
     }
@@ -252,9 +255,6 @@ impl Workbench {
             }
             self.tasks.quick_task = None;
             self.tasks.quick_original = None;
-            if self.tasks.form.is_some() {
-                return;
-            }
             save
         } else if let Some(form) = &mut self.tasks.form
             && let Some(save) = Save::take(&mut form.sending, id)
@@ -262,11 +262,14 @@ impl Workbench {
             if !confirmed {
                 return;
             }
-            if !Self::same_form(form, &save, cx) || !visible || save.page != page {
+            let unchanged = Self::same_form(form, &save, cx);
+            if !unchanged || !visible || save.page != page {
                 if let Some(task) = save.task() {
                     form.original = Some(task.clone());
-                    if visible {
+                    if visible && !unchanged {
                         self.draft_updated(cx);
+                    } else if current && save.start {
+                        self.saved_without_start(task, visible, cx);
                     }
                 }
                 return;
@@ -276,13 +279,39 @@ impl Workbench {
         } else {
             return;
         };
-        if visible && let Some(task) = save.launch(current, &page) {
+        if visible
+            && self.tasks.form.is_none()
+            && let Some(task) = save.launch(current, &self.nav)
+        {
             if self.workspace.tasks.iter().any(|t| t.id == task) {
                 self.launch(false, Some(task), cx);
             } else {
                 self.error = Some(t!("待办已保存，当前工作区找不到它，未启动").into());
                 self.unsure = None;
             }
+        } else if current
+            && save.start
+            && let Some(task) = save.task()
+        {
+            self.saved_without_start(task, visible, cx);
+        }
+    }
+
+    fn saved_without_start(&mut self, task: &Task, visible: bool, cx: &mut Context<Self>) {
+        let message = t!(
+            "「{title}」已保存，未启动。需要时请在待办列表点「开始」",
+            title = &task.title
+        );
+        if !visible
+            || self
+                .overview
+                .toast
+                .as_ref()
+                .is_some_and(|t| t.refused || t.undo.is_some())
+        {
+            self.error.get_or_insert(message);
+        } else {
+            self.show_toast(message, None, false, cx);
         }
     }
 
@@ -312,11 +341,7 @@ mod tests {
     }
 
     fn save(title: &str) -> Save {
-        Save::new(
-            Save::task_edit(draft(title), None),
-            true,
-            Nav::default().page(),
-        )
+        Save::new(Save::task_edit(draft(title), None), true, &Nav::default())
     }
 
     fn lost(request: &Request, sent: bool) -> requests::Receipt {
@@ -366,7 +391,7 @@ mod tests {
         let mut second = Some(save("second"));
         let one = first.as_ref().unwrap().id.clone();
         let two = second.as_ref().unwrap().id.clone();
-        let page = Nav::default().page();
+        let page = Nav::default();
         assert!(Save::take(&mut first, &RequestId::fresh()).is_none());
         assert!(Save::take(&mut first, &two).is_none());
         let accepted = Save::take(&mut second, &two).unwrap();
@@ -374,7 +399,7 @@ mod tests {
             accepted.launch(true, &page),
             Some(accepted.task().unwrap().id.clone())
         );
-        let elsewhere = Nav::new("other".into(), None, false).page();
+        let elsewhere = Nav::new("other".into(), None, false);
         assert!(accepted.launch(true, &elsewhere).is_none());
         assert!(
             Save::take(&mut first, &one)
