@@ -229,11 +229,10 @@ impl Workbench {
         }
         self.search.hide();
         let values = self.workspace.settings.clone();
-        let busy = self.store.busy();
         let runtime = self.store.socket().parent().map(Path::to_path_buf);
         let remote = self.store.recognition().remote.clone();
         let view = cx.new(|cx| {
-            let mut view = SettingsView::new(values, busy, runtime, remote, cx);
+            let mut view = SettingsView::new(values, runtime, remote, cx);
             view.plugin_owner = self.host.attached().then(|| plugins::Owner {
                 name: self.host.name(),
                 socket: self.store.socket().to_owned(),
@@ -265,10 +264,12 @@ impl Workbench {
                     cx.notify();
                 }
             }
-            SettingsAction::Change(values) => {
-                if !this.store.busy() {
-                    this.edit(Edit::Settings(values.clone()), cx);
-                }
+            SettingsAction::Change(change) => {
+                let id = this.edit_named(Edit::SetSetting(*change), cx);
+                view.update(cx, |v, cx| {
+                    v.start_setting(id, *change);
+                    cx.notify();
+                });
             }
             SettingsAction::Remote {
                 enabled,
@@ -355,7 +356,10 @@ impl Workbench {
         cx: &gpui::App,
     ) -> (gpui::ScrollHandle, Option<Agent>) {
         let settings = self.settings.as_ref().unwrap().read(cx);
-        (settings.agent_scroll.clone(), settings.agent_menu)
+        (
+            settings.agent_scroll.clone(),
+            settings.agent_menu.map(|(_, agent)| agent),
+        )
     }
     pub(crate) fn visual_settings_plugins_loaded(&self, cx: &gpui::App) -> bool {
         self.settings
@@ -416,22 +420,81 @@ mod keyboard_tests {
     }
 
     #[gpui::test]
+    fn only_the_panels_pending_setting_can_settle_it(cx: &mut TestAppContext) {
+        let panel =
+            cx.new(|cx| SettingsView::new(Settings::default(), None, Default::default(), cx));
+        let id = RequestId::fresh();
+        let mut receipt = requests::Receipt {
+            id: Some(id.clone()),
+            error: None,
+            unknown: false,
+            sent_at: None,
+            applied: None,
+            notice: Some("saved, refresh failed".into()),
+        };
+        panel.update(cx, |v, _| {
+            // A launch or a previous panel's edit may already be in flight.
+            assert!(v.saving.is_none());
+            assert!(!v.finish_setting(&receipt));
+            let seen = v.values.sound;
+            v.start_setting(id.clone(), Setting::Sound { seen, value: !seen });
+            receipt.id = Some(RequestId::fresh());
+            assert!(!v.finish_setting(&receipt));
+            assert!(v.owns_setting(Some(&id)));
+            assert_eq!(v.values.sound, seen);
+            receipt.id = Some(id);
+            assert!(v.finish_setting(&receipt));
+            assert_eq!(v.values.sound, !seen);
+            assert_eq!(v.save_note, receipt.notice);
+            assert!(v.saving.is_none());
+            // A later unrelated receipt cannot erase the warning.
+            receipt.notice = None;
+            assert!(!v.finish_setting(&receipt));
+            assert!(v.save_note.is_some());
+        });
+    }
+
+    #[gpui::test]
+    fn default_agent_menu_keeps_its_opening_value_after_a_refresh(cx: &mut TestAppContext) {
+        let settings =
+            cx.new(|cx| SettingsView::new(Settings::default(), None, Default::default(), cx));
+        let choice = cx.new(|cx| {
+            cx.subscribe(&settings, |choice, _, event, _| {
+                if let SettingsAction::Change(change) = event {
+                    *choice = Some(*change);
+                }
+            })
+            .detach();
+            None
+        });
+        let seen = Agent::default();
+        let mut others = Agent::all().into_iter().filter(|agent| *agent != seen);
+        let value = others.next().unwrap();
+        settings.update(cx, |view, cx| {
+            view.agent_menu = Some((seen, value));
+            view.values.default_agent = others.next().unwrap();
+            view.agent_menu_key("enter", cx);
+        });
+        let change = choice.read_with(cx, |choice, _| choice.unwrap());
+        assert_eq!(change, Setting::DefaultAgent { seen, value });
+        assert!(settings.read_with(cx, |view, _| view.values.changed(change).is_err()));
+    }
+
+    #[gpui::test]
     fn settings_tab_wraps_and_space_activates_the_focused_switch(cx: &mut TestAppContext) {
         let events = Rc::new(RefCell::new(Vec::new()));
         let (fixture, cx) = cx.add_window_view(|window, cx| {
             let outside_focus = cx.focus_handle().tab_stop(true);
             let settings = cx.new(|cx| {
                 let mut settings =
-                    SettingsView::new(Settings::default(), false, None, Default::default(), cx);
+                    SettingsView::new(Settings::default(), None, Default::default(), cx);
                 settings.page = Page::Notifications;
                 settings
             });
             window.focus(&settings.read(cx).focus.clone(), cx);
             let emitted = events.clone();
             cx.subscribe(&settings, move |_, _, event, _| match event {
-                SettingsAction::Change(values) => {
-                    emitted.borrow_mut().push(Some(values.clone()));
-                }
+                SettingsAction::Change(change) => emitted.borrow_mut().push(Some(*change)),
                 SettingsAction::Close => emitted.borrow_mut().push(None),
                 _ => {}
             })
@@ -475,13 +538,13 @@ mod keyboard_tests {
         assert_eq!(
             events.borrow().as_slice(),
             [
-                Some(Settings {
-                    notifications: true,
-                    ..Settings::default()
+                Some(Setting::Notifications {
+                    seen: false,
+                    value: true
                 }),
-                Some(Settings {
-                    sound: true,
-                    ..Settings::default()
+                Some(Setting::Sound {
+                    seen: false,
+                    value: true
                 }),
             ]
         );

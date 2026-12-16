@@ -17,10 +17,13 @@ fn a_launch_during_another_action_starts_once_it_ends() {
     store.begin_busy(None);
     assert!(!store.admit_launch(&Launch::default()));
     assert!(!store.admit_launch(&additional));
-    store.hold(Request::Workspace);
+    store.hold(Request::Workspace, None);
     store.end_busy();
     // Requests asked for meanwhile go first; then the latest launch, once.
-    assert!(matches!(store.next_queued(), Some(Request::Workspace)));
+    assert!(matches!(
+        store.next_queued(),
+        Some((Request::Workspace, None))
+    ));
     assert_eq!(store.next_launch(), Some(additional));
     assert_eq!(store.next_launch(), None);
 }

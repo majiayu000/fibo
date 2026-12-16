@@ -11,7 +11,7 @@ use std::{
     future::Future,
     io,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// A host restart drops the status link for a moment and it reconnects on its own;
@@ -61,7 +61,8 @@ pub struct Store {
     /// The user action in flight, when it is a request (launches are not).
     in_flight: Option<Request>,
     /// Requests made while another user action was in flight, in order.
-    queued: VecDeque<Request>,
+    /// A retry also keeps the first attempt that may have reached the Host.
+    queued: VecDeque<(Request, Option<SystemTime>)>,
     /// The launch asked for while another action was in flight; it runs after `queued`.
     held_launch: Option<Launch>,
     recognition: RecognitionStatus,
@@ -300,19 +301,34 @@ impl Store {
         self.in_flight = None;
         self.slow = false;
     }
-    /// A request made during another action waits its turn. Dropped only when it repeats
-    /// one still pending: a second creation of the same kind (a double click makes one,
-    /// not two) or a second refresh.
-    pub fn hold(&mut self, request: Request) {
+    /// Independent todo drafts may have identical titles. Only a repeat of
+    /// the same named submission can share the first one's receipt.
+    pub fn hold(&mut self, request: Request, sent: Option<SystemTime>) {
         let key = repeat_key(&request);
-        let repeats = |r: &Request| key.is_some() && repeat_key(r) == key;
-        if self.in_flight.as_ref().is_some_and(repeats) || self.queued.iter().any(repeats) {
+        let repeats = |r: &Request| match (&request, r) {
+            (
+                Request::Edit {
+                    request: Some(id),
+                    edit: Edit::AddTask(task),
+                },
+                Request::Edit {
+                    request: Some(other),
+                    edit: Edit::AddTask(pending),
+                },
+            ) => id == other && task == pending,
+            _ => key.is_some() && repeat_key(r) == key,
+        };
+        if self.in_flight.as_ref().is_some_and(repeats)
+            || self.queued.iter().any(|(r, _)| repeats(r))
+        {
             return;
         }
-        self.queued.push_back(request);
+        self.queued.push_back((request, sent));
     }
-    pub fn next_queued(&mut self) -> Option<Request> {
-        self.queued.pop_front()
+    pub fn next_queued(&mut self) -> Option<(Request, Option<SystemTime>)> {
+        // A successful save may already have started its Agent. Popping a
+        // request now would send it straight back to the tail of this queue.
+        (!self.busy).then(|| self.queued.pop_front()).flatten()
     }
     /// Whether a launch may start now; during another action it waits instead, the
     /// latest one asked for (a double click opens one terminal, not two).
@@ -323,7 +339,7 @@ impl Store {
         !self.busy
     }
     pub fn next_launch(&mut self) -> Option<Launch> {
-        self.held_launch.take()
+        (!self.busy).then(|| self.held_launch.take()).flatten()
     }
     /// Starts a background sync unless one is in flight; that one fetches again after.
     pub fn begin_sync(&mut self) -> bool {
@@ -340,22 +356,13 @@ impl Store {
         self.syncing = false;
         std::mem::take(&mut self.sync_again)
     }
-    /// A background refresh's outcome on the window's error line: a failure shows, and a
-    /// later success clears only what a refresh put there, never a user action's error.
-    pub fn settle_sync(&mut self, shown: &mut Option<String>, failure: Option<String>) {
-        match failure {
-            Some(words) => {
-                *shown = Some(words.clone());
-                self.sync_error = Some(words);
-            }
-            None => {
-                if let Some(old) = self.sync_error.take()
-                    && shown.as_deref() == Some(old.as_str())
-                {
-                    *shown = None;
-                }
-            }
-        }
+    /// Refreshes have their own notice. They can neither replace an action's
+    /// receipt nor clear an identically worded error from that action.
+    pub fn settle_sync(&mut self, failure: Option<String>) {
+        self.sync_error = failure;
+    }
+    pub fn shown_error<'a>(&'a self, action: Option<&'a str>) -> Option<&'a str> {
+        action.or(self.sync_error.as_deref())
     }
     pub fn send(&self, request: Request) -> impl Future<Output = io::Result<Reply>> + use<> {
         let socket = self.socket.clone();
@@ -380,7 +387,7 @@ impl Store {
     pub fn deliver(
         &self,
         request: Request,
-    ) -> impl Future<Output = (Option<String>, Settled)> + use<> {
+    ) -> impl Future<Output = (Option<String>, Settled, Option<String>)> + use<> {
         let (feed, brief) = (self.feed.clone(), Understood::of(&self.recognition));
         async move { feed.deliver(request, brief) }
     }
@@ -421,7 +428,7 @@ impl Store {
         mut place: Edit,
         task: Option<String>,
         start_in: Option<String>,
-    ) -> impl Future<Output = (Option<String>, io::Result<Reply>)> + use<> {
+    ) -> impl Future<Output = (Option<String>, io::Result<Reply>, Option<String>)> + use<> {
         let socket = self.socket.clone();
         let (feed, brief) = (self.feed.clone(), Understood::of(&self.recognition));
         async move {
@@ -459,9 +466,9 @@ impl Store {
                     }
                     Ok(other) => {
                         let why = format!("unexpected reply: {other:?}");
-                        return (None, Err(io::Error::other(why)));
+                        return (None, Err(io::Error::other(why)), None);
                     }
-                    Err(e) => return (None, Err(worktree_refusal(e))),
+                    Err(e) => return (None, Err(worktree_refusal(e)), None),
                 }
             }
             if let Some(spaces) = spaces
@@ -486,40 +493,49 @@ impl Store {
                         axis,
                         task: task.clone(),
                     },
-                    _ => return (None, Err(io::Error::other("invalid task start placement"))),
+                    _ => {
+                        return (
+                            None,
+                            Err(io::Error::other("invalid task start placement")),
+                            None,
+                        );
+                    }
                 };
-                let (instance, result) = deliver(atomic);
-                return (instance, result.into_result());
+                let (instance, result, sync_error) = deliver(atomic);
+                return (instance, result.into_result(), sync_error);
             }
             let terminal = match &request {
                 Request::Launch { id, .. } => Some(id.clone()),
                 _ => None,
             };
-            let (mut instance, launched) = deliver(request);
+            let (mut instance, launched, mut sync_error) = deliver(request);
             // Lost on the way back, it may be running all the same.
             let maybe = matches!(launched, Settled::Unknown { sent: true, .. });
             let placed = match launched.into_result() {
-                Ok(Reply::Workspace(_)) => (|| {
-                    if let (Some(task), Some(terminal)) = (task, terminal.clone()) {
-                        let pending = Request::Edit {
+                Ok(reply) if matches!(reply, Reply::Workspace(_)) || sync_error.is_some() => {
+                    (|| {
+                        if let (Some(task), Some(terminal)) = (task, terminal.clone()) {
+                            let pending = Request::Edit {
+                                request: Some(RequestId::fresh()),
+                                edit: Edit::SetPendingTask {
+                                    terminal,
+                                    task: Some(task),
+                                },
+                            };
+                            deliver(pending).1.into_result()?;
+                        }
+                        let place = Request::Edit {
                             request: Some(RequestId::fresh()),
-                            edit: Edit::SetPendingTask {
-                                terminal,
-                                task: Some(task),
-                            },
+                            edit: place,
                         };
-                        deliver(pending).1.into_result()?;
-                    }
-                    let place = Request::Edit {
-                        request: Some(RequestId::fresh()),
-                        edit: place,
-                    };
-                    let (landed, placed) = deliver(place);
-                    instance = landed;
-                    placed.into_result()
-                })(),
+                        let (landed, placed, error) = deliver(place);
+                        instance = landed;
+                        sync_error = error;
+                        placed.into_result()
+                    })()
+                }
                 Ok(_) => Err(io::Error::other("launch response missing")),
-                Err(e) if !maybe => return (instance, Err(e)),
+                Err(e) if !maybe => return (instance, Err(e), None),
                 Err(e) => Err(e),
             };
             if placed.is_err()
@@ -527,7 +543,7 @@ impl Store {
             {
                 stop_unplaced(&socket, terminal);
             }
-            (instance, placed)
+            (instance, placed, sync_error)
         }
     }
 }
@@ -551,11 +567,10 @@ pub fn record_left(socket: &Path, at: u64) {
         eprintln!("记录离开时间失败: {e}");
     }
 }
-/// What makes two pending requests the same click: creations by kind, a refresh.
+/// Other pending actions deliberately coalesced by the window.
 pub fn repeat_key(request: &Request) -> Option<String> {
     match request {
         Request::Edit { edit, .. } => match edit {
-            Edit::AddTask(_) => Some("add task".into()),
             Edit::AddSpace(_) => Some("add space".into()),
             Edit::SaveSessionTask { session, .. } => Some(format!("save {session}")),
             _ => None,

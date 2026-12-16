@@ -346,12 +346,34 @@ impl Workbench {
             agent_missing: self.agent_missing(form.agent),
         }
     }
+    pub(super) fn same_form(form: &Form, save: &task_save::Save, cx: &gpui::App) -> bool {
+        if save.task().is_some() {
+            save.same_draft(Self::task_draft(form, cx))
+        } else {
+            save.defer_fields.as_ref().is_some_and(|fields| {
+                form.fields
+                    .iter()
+                    .zip(fields)
+                    .all(|(f, old)| &f.read(cx).text == old)
+            })
+        }
+    }
+
     /// Saves the open form; it closes on the host's receipt, and a second press while
     /// that is pending does nothing.
     pub(super) fn save_form(&mut self, start: bool, cx: &mut Context<Self>) {
-        let Some(mut form) = self.tasks.form.take_if(|f| f.sending.is_none()) else {
+        if let Some(form) = &self.tasks.form
+            && let Some(save) = &form.sending
+            && save.reuse(Self::same_form(form, save, cx))
+        {
+            let id = save.id.clone();
+            self.retry_save(&id, cx);
+            return;
+        }
+        let Some(mut form) = self.tasks.form.take() else {
             return;
         };
+        let mut defer_fields = None;
         let edit = match form.kind {
             FormKind::Defer | FormKind::TaskDefer => {
                 let values: Vec<String> = form
@@ -369,6 +391,7 @@ impl Workbench {
                     self.tasks.form = Some(form);
                     return;
                 }
+                defer_fields = Some([values[0].clone(), values[1].clone()]);
                 let outcome = Outcome::Deferred {
                     reason: values[0].clone(),
                     until: now() + hours.unwrap() * 3600,
@@ -407,20 +430,12 @@ impl Workbench {
                     cx.notify();
                     return;
                 }
-                let mut task = Self::task_draft(&form, cx);
-                if let Some(original) = &form.original {
-                    Edit::EditTask {
-                        before: Box::new(original.clone()),
-                        after: task,
-                    }
-                } else {
-                    task.id = id();
-                    task.acceptance = merge_criteria(task.acceptance);
-                    Edit::AddTask(task)
-                }
+                task_save::Save::task_edit(Self::task_draft(&form, cx), form.original.as_ref())
             }
         };
-        form.sending = Some(self.edit_maybe_start_task(edit, start, cx));
+        let mut save = self.submit_save(edit, start, cx);
+        save.defer_fields = defer_fields;
+        form.sending = Some(save);
         self.tasks.form = Some(form);
     }
     pub(super) fn form_panel(

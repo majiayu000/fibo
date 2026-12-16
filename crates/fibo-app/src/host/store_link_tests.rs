@@ -135,21 +135,20 @@ fn a_host_saying_interrupted_is_not_a_cut_link() {
 fn a_refresh_that_works_again_clears_only_its_own_error() {
     let (tx, _rx) = futures::channel::mpsc::unbounded();
     let mut store = Store::new("/nonexistent/mooring.sock".into(), tx);
-    let mut shown = None;
     let cut = "RPC receive reply: failed to fill whole buffer".to_owned();
-    store.settle_sync(&mut shown, Some(cut.clone()));
-    assert_eq!(shown.as_deref(), Some(cut.as_str()));
-    store.settle_sync(&mut shown, None);
-    assert_eq!(
-        shown, None,
-        "a refresh that worked left the last one's error"
-    );
+    store.settle_sync(Some(cut.clone()));
+    assert_eq!(store.shown_error(None), Some(cut.as_str()));
+    store.settle_sync(None);
+    assert_eq!(store.shown_error(None), None);
 
-    // A user action's error stays through a refresh, failed before or not.
-    store.settle_sync(&mut shown, Some(cut));
-    shown = Some("没发出去：后台没有响应".into());
-    store.settle_sync(&mut shown, None);
-    assert_eq!(shown.as_deref(), Some("没发出去：后台没有响应"));
+    // The action keeps its message (and retry) through a failed refresh.
+    let action = Some("没发出去：后台没有响应");
+    store.settle_sync(Some(cut.clone()));
+    assert_eq!(store.shown_error(action), action);
+    assert_eq!(store.shown_error(None), Some(cut.as_str()));
+    store.settle_sync(None);
+    assert_eq!(store.shown_error(action), action);
+    assert_eq!(store.shown_error(Some(&cut)), Some(cut.as_str()));
 }
 
 /// The host sends several statuses per change (titles, hints, commands); each one that
@@ -274,4 +273,68 @@ fn a_new_status_instance_waits_for_its_announced_workspace() {
     assert!(store.reconnecting_workspace());
     assert!(store.accept_workspace(Some("after-restart"), 3, 2));
     assert!(!store.reconnecting_workspace());
+}
+
+#[test]
+fn distinct_todos_with_the_same_title_queue_once_per_submission() {
+    use fibo_core::{
+        model::Edit,
+        protocol::{Request, RequestId},
+    };
+    let (tx, _rx) = futures::channel::mpsc::unbounded();
+    let mut store = Store::new("/nonexistent/audit.sock".into(), tx);
+    let create = |name: &str| {
+        let mut t = fibo_core::sample::every_state().tasks[0].clone();
+        t.id = name.to_string();
+        t.title = "same title".into();
+        Request::Edit {
+            request: Some(RequestId::fresh()),
+            edit: Edit::AddTask(t),
+        }
+    };
+    let a = create("A");
+    let b = create("B");
+    store.begin_busy(Some(&a));
+    store.hold(a.clone(), None);
+    store.hold(b.clone(), None);
+    store.hold(b.clone(), None);
+    store.end_busy();
+    let Request::Edit { request: id, .. } = b else {
+        unreachable!()
+    };
+    assert!(
+        matches!(store.next_queued(), Some((Request::Edit { request, edit: Edit::AddTask(t) }, None)) if t.id == "B" && request == id)
+    );
+    assert!(store.next_queued().is_none());
+}
+
+#[test]
+fn a_launch_after_a_save_does_not_rotate_the_remaining_queue() {
+    use fibo_core::{
+        model::Edit,
+        protocol::{Request, RequestId},
+    };
+    let (tx, _rx) = futures::channel::mpsc::unbounded();
+    let mut store = Store::new("/nonexistent/queued.sock".into(), tx);
+    store.begin_busy(None);
+    for id in ["b", "c"] {
+        store.hold(
+            Request::Edit {
+                request: Some(RequestId::fresh()),
+                edit: Edit::ClosePane {
+                    terminal: id.into(),
+                },
+            },
+            None,
+        );
+    }
+    store.end_busy();
+    store.begin_busy(None); // The first save immediately starts its Agent.
+    assert!(store.next_queued().is_none());
+    store.end_busy();
+    for id in ["b", "c"] {
+        assert!(
+            matches!(store.next_queued(), Some((Request::Edit { edit: Edit::ClosePane{terminal}, .. }, None)) if terminal == id)
+        );
+    }
 }

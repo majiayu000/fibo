@@ -158,8 +158,7 @@ mod tests {
     #[gpui::test]
     fn hook_status_starts_when_its_card_is_first_shown(cx: &mut gpui::TestAppContext) {
         let (settings, cx) = cx.add_window_view(|_, cx| {
-            let mut settings =
-                SettingsView::new(Settings::default(), false, None, Default::default(), cx);
+            let mut settings = SettingsView::new(Settings::default(), None, Default::default(), cx);
             settings.page = Page::Phones;
             settings
         });

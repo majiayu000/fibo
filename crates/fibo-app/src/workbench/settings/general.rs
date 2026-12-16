@@ -52,18 +52,20 @@ impl SettingsView {
                 } else {
                     t!("{value} 天", value)
                 };
+                let change = if away {
+                    Setting::AwayMinutes {
+                        seen: selected,
+                        value,
+                    }
+                } else {
+                    Setting::StaleDays {
+                        seen: selected,
+                        value,
+                    }
+                };
                 choices = choices.child(
-                    segment(format!("{away}-{value}"), text, value == selected).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.change(cx, |v| {
-                                if away {
-                                    v.away_minutes = value;
-                                } else {
-                                    v.stale_days = value;
-                                }
-                            })
-                        }),
-                    ),
+                    segment(format!("{away}-{value}"), text, value == selected)
+                        .on_click(cx.listener(move |this, _, _, cx| this.change(cx, change))),
                 );
             }
             tidy.push(
@@ -119,20 +121,21 @@ impl SettingsView {
         ])
     }
     fn default_agent_picker(&self, cx: &Context<Self>) -> gpui::Div {
+        let selected = self.values.default_agent;
         div()
             .relative()
             .child(
-                secondary("default-agent", self.values.default_agent.name())
+                secondary("default-agent", selected.name())
                     .w(px(T::SETTINGS_AGENT_WIDTH))
                     .justify_between()
                     .child("▾")
-                    .on_click(cx.listener(|this, _, window, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.agent_menu = if this.agent_menu.is_some() {
                             None
                         } else {
-                            Some(this.values.default_agent)
+                            Some((selected, selected))
                         };
-                        if let Some(agent) = this.agent_menu
+                        if let Some((_, agent)) = this.agent_menu
                             && let Some(ix) = Agent::all().iter().position(|a| *a == agent)
                         {
                             this.agent_scroll.scroll_to_item(ix);
@@ -141,7 +144,7 @@ impl SettingsView {
                         cx.notify();
                     })),
             )
-            .when_some(self.agent_menu, |d, highlighted| {
+            .when_some(self.agent_menu, |d, (seen, highlighted)| {
                 d.child(
                     gpui::deferred(
                         gpui::anchored()
@@ -182,20 +185,17 @@ impl SettingsView {
                                         cx.notify();
                                     }))
                                     .children(Agent::all().into_iter().map(|agent| {
+                                        let change = Setting::DefaultAgent { seen, value: agent };
                                         button(format!("agent-{}", agent.name()), agent.name())
                                             .w_full()
                                             .justify_between()
                                             .when(agent == highlighted, |d| {
                                                 d.bg(T::color(T::button_hover()))
                                             })
-                                            .child(if agent == self.values.default_agent {
-                                                "✓"
-                                            } else {
-                                                ""
-                                            })
+                                            .child(if agent == selected { "✓" } else { "" })
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.agent_menu = None;
-                                                this.change(cx, |v| v.default_agent = agent);
+                                                this.change(cx, change);
                                                 cx.notify();
                                             }))
                                     })),
@@ -208,14 +208,20 @@ impl SettingsView {
 
     /// Keep menu keys inside settings; Esc dismisses only the open picker.
     pub(super) fn agent_menu_key(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(highlighted) = self.agent_menu else {
+        let Some((seen, highlighted)) = self.agent_menu else {
             return;
         };
         match key {
             "escape" => self.agent_menu = None,
             "enter" | "space" => {
                 self.agent_menu = None;
-                self.change(cx, |v| v.default_agent = highlighted);
+                self.change(
+                    cx,
+                    Setting::DefaultAgent {
+                        seen,
+                        value: highlighted,
+                    },
+                );
             }
             "up" | "down" => {
                 let agents = Agent::all();
@@ -225,7 +231,7 @@ impl SettingsView {
                 } else {
                     (i + agents.len() - 1) % agents.len()
                 };
-                self.agent_menu = Some(agents[next]);
+                self.agent_menu = Some((seen, agents[next]));
                 self.agent_scroll.scroll_to_item(next);
             }
             _ => {}

@@ -10,6 +10,40 @@ fn validate_outcome(outcome: &Outcome) -> Result<(), String> {
     Ok(())
 }
 
+impl Settings {
+    /// Applying the same choice twice is harmless. A third value belongs to
+    /// someone else's change and must be shown before it can be replaced.
+    pub fn changed(&self, change: Setting) -> Result<Self, String> {
+        fn choose<T: Eq>(current: T, seen: T, value: T) -> Result<T, String> {
+            if current != seen && current != value {
+                return Err(t!("这项设置刚被改过，请核对最新值后再选").into());
+            }
+            Ok(value)
+        }
+
+        let mut next = self.clone();
+        match change {
+            Setting::Notifications { seen, value } => {
+                next.notifications = choose(self.notifications, seen, value)?
+            }
+            Setting::Sound { seen, value } => next.sound = choose(self.sound, seen, value)?,
+            Setting::StaleDays { seen, value } => {
+                next.stale_days = choose(self.stale_days, seen, value)?
+            }
+            Setting::AwayMinutes { seen, value } => {
+                next.away_minutes = choose(self.away_minutes, seen, value)?
+            }
+            Setting::DefaultAgent { seen, value } => {
+                next.default_agent = choose(self.default_agent, seen, value)?
+            }
+        }
+        if !(1..=365).contains(&next.stale_days) || !(1..=1440).contains(&next.away_minutes) {
+            return Err(t!("天数须为 1–365，离开分钟数须为 1–1440").into());
+        }
+        Ok(next)
+    }
+}
+
 impl Workspace {
     fn edit_review_branch(
         &mut self,
@@ -310,15 +344,8 @@ impl Workspace {
         snapshot: Option<&Workspace>,
     ) -> Result<(), String> {
         match edit {
-            Edit::Settings(settings) => {
-                if !(1..=365).contains(&settings.stale_days)
-                    || !(1..=1440).contains(&settings.away_minutes)
-                {
-                    return Err(t!("天数须为 1–365，离开分钟数须为 1–1440").into());
-                }
-                self.settings = settings;
-            }
-
+            Edit::Settings(_) => return Err(t!("请更新 Fibo 后再改设置，现有设置已保留").into()),
+            Edit::SetSetting(change) => self.settings = self.settings.changed(change)?,
             Edit::UpdateTask(task) => self.replace_task(task)?,
             Edit::EditTask { before, after } => self.edit_task(&before, after)?,
             Edit::TaskEvidence {

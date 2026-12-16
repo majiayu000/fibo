@@ -63,6 +63,7 @@ impl PendingDrop {
         self,
         id: RequestId,
         from: Option<Column>,
+        sent_at: Option<std::time::SystemTime>,
         window: &mut Workbench,
         cx: &mut Context<Workbench>,
     ) -> bool {
@@ -78,7 +79,7 @@ impl PendingDrop {
             }) {
                 return false;
             }
-            owner.request(request, cx);
+            owner.request_after(request, sent_at, cx);
             true
         });
         if sent != Some(true) {
@@ -106,7 +107,7 @@ impl Workbench {
             text: Some(text),
             decision,
         }
-        .send(RequestId::fresh(), Some(from), self, cx)
+        .send(RequestId::fresh(), Some(from), None, self, cx)
     }
 
     pub(in crate::workbench) fn settle_drop(
@@ -119,8 +120,11 @@ impl Workbench {
             return;
         };
         if let Some(error) = &receipt.error {
-            if receipt.unknown {
-                self.unsure = Some(requests::Retry::Board(id.clone(), pending));
+            if receipt.retry_in_time() {
+                self.unsure = Some((
+                    error.as_str().into(),
+                    requests::Retry::Board(id.clone(), pending, receipt.sent_at),
+                ));
             }
             self.show_toast(error.clone(), None, true, cx);
             return;
@@ -162,17 +166,18 @@ impl Workbench {
             text: None,
             decision: undo.clone(),
         };
-        self.retry_drop(RequestId::fresh(), pending, cx);
+        self.retry_drop(RequestId::fresh(), pending, None, cx);
     }
 
     pub(in crate::workbench) fn retry_drop(
         &mut self,
         id: RequestId,
         pending: PendingDrop,
+        sent_at: Option<std::time::SystemTime>,
         cx: &mut Context<Self>,
     ) {
         self.overview.toast.take_if(|t| t.refused);
-        if !pending.send(id, None, self, cx) {
+        if !pending.send(id, None, sent_at, self, cx) {
             self.card_changed(cx);
         }
     }

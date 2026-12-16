@@ -342,7 +342,7 @@ pub(super) enum SettingsAction {
     /// 试播: play a completion animation (None: the one picked) on the focused pane
     /// without marking anything.
     PreviewComplete(Option<fibo_core::effect::Complete>),
-    Change(Settings),
+    Change(Setting),
     /// Plugins were installed, removed or switched and read again here: the workbench
     /// redraws what they feed and tells the host.
     PluginsChanged,
@@ -369,8 +369,9 @@ pub(super) struct SettingsView {
     keyboard_switches: Option<std::cell::RefCell<std::collections::BTreeMap<String, bool>>>,
     pub(super) page: Page,
     pub(super) values: Settings,
-    pub(super) busy: bool,
-    pub(super) save_error: Option<String>,
+    /// Only a write submitted by this panel can change its save indicator.
+    saving: Option<(RequestId, Setting)>,
+    save_note: Option<String>,
     text_error: Option<String>,
     /// Shared by the terminal font pickers until settings is closed and reopened.
     installed_font_names: std::cell::OnceCell<Vec<String>>,
@@ -379,7 +380,8 @@ pub(super) struct SettingsView {
     runtime: Option<PathBuf>,
     /// The action waiting for its new chord.
     pub(super) recording: Option<Action>,
-    agent_menu: Option<Agent>,
+    /// The default when the menu opened, then the current highlight.
+    agent_menu: Option<(Agent, Agent)>,
     agent_scroll: gpui::ScrollHandle,
     /// A recorded chord another action already has: it moves only when confirmed.
     pub(super) taken: Option<(Action, Chord, Action)>,
@@ -419,7 +421,6 @@ impl SettingsView {
 impl SettingsView {
     pub(super) fn new(
         values: Settings,
-        busy: bool,
         runtime: Option<PathBuf>,
         remote: fibo_core::protocol::RemoteStatus,
         cx: &mut Context<Self>,
@@ -468,8 +469,8 @@ impl SettingsView {
             keyboard_switches: None,
             page: Page::General,
             values,
-            busy,
-            save_error: None,
+            saving: None,
+            save_note: None,
             text_error: None,
             installed_font_names: std::cell::OnceCell::new(),
             query,
@@ -492,14 +493,41 @@ impl SettingsView {
             editor: None,
         }
     }
-    /// Sends a workspace setting to the host; nothing while the last one is saving.
-    fn change(&self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Settings)) {
-        if self.busy {
-            return;
+    pub(super) fn owns_setting(&self, id: Option<&RequestId>) -> bool {
+        self.saving
+            .as_ref()
+            .is_some_and(|(pending, _)| Some(pending) == id)
+    }
+
+    pub(super) fn start_setting(&mut self, id: RequestId, change: Setting) {
+        self.saving = Some((id, change));
+        self.save_note = None;
+    }
+
+    pub(super) fn finish_setting(&mut self, receipt: &requests::Receipt) -> bool {
+        if !self.owns_setting(receipt.id.as_ref()) {
+            return false;
         }
-        let mut values = self.values.clone();
-        edit(&mut values);
-        cx.emit(SettingsAction::Change(values));
+        // A confirmed field is known even when the full workspace could not
+        // be refreshed. Keep newer edits if the field changed in the meantime.
+        if receipt.notice.is_some()
+            && let Some((_, change)) = &self.saving
+            && let Ok(values) = self.values.changed(*change)
+        {
+            self.values = values;
+        }
+        self.save_note = receipt.message().map(str::to_owned);
+        if !receipt.unknown {
+            self.saving = None;
+        }
+        true
+    }
+
+    /// Sends a workspace setting to the host; nothing while the last one is saving.
+    fn change(&self, cx: &mut Context<Self>, setting: Setting) {
+        if self.saving.is_none() || self.save_note.is_some() {
+            cx.emit(SettingsAction::Change(setting));
+        }
     }
     fn nav_item(&self, page: Page, searching: bool, cx: &Context<Self>) -> impl IntoElement {
         let on = self.page == page && !searching;
@@ -707,10 +735,10 @@ impl SettingsView {
     }
     /// Saving, saved, or why it failed: one line under the pages.
     fn status(&self) -> gpui::Div {
-        let error = self.save_error.as_ref().or(self.text_error.as_ref());
+        let error = self.save_note.as_ref().or(self.text_error.as_ref());
         let (mark, text, color) = match error {
             Some(error) => ("!", error.clone(), Tone::Danger.ink()),
-            None if self.busy => ("…", t!("正在保存").into(), T::color(T::secondary())),
+            None if self.saving.is_some() => ("…", t!("正在保存").into(), T::color(T::secondary())),
             None => ("✓", t!("更改自动保存").into(), T::color(T::secondary())),
         };
         div()

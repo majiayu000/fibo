@@ -14,18 +14,22 @@ pub(super) struct TaskUi {
     pub(super) form: Option<Form>,
     /// One-line capture in the sidebar; the full form is its "展开".
     pub(super) quick_task: Option<(Entity<Field>, gpui::Subscription)>,
-    pub(super) quick_save: Option<QuickSave>,
+    pub(super) quick_save: Option<task_save::Save>,
+    /// A changed title after a successful save still edits that same task.
+    pub(super) quick_original: Option<Task>,
     /// The card open in the board's 待办 column, and what it held when it last closed.
     pub(super) board_quick: Option<super::board::BoardQuick>,
     /// The space a closed card's words were for.
     pub(super) board_draft_space: Option<String>,
     pub(super) board_draft: String,
+    /// The board closes immediately to allow a second independent capture.
+    pub(super) board_saves: Vec<task_save::BoardSave>,
+    pub(super) board_reopened: Option<RequestId>,
+    pub(super) board_original: Option<Task>,
     /// The sidebar's todo list starts folded; sessions come first.
     pub(super) todos_open: bool,
     /// The folded part of the todo list (搁着 and closed) is shown.
     pub(super) todos_folded_open: bool,
-    /// Launches requested with a save, keyed by the exact edit that has to succeed.
-    pub(super) start_after_save: std::collections::HashMap<RequestId, String>,
     /// Agent commands the login shell finds; None until asked, or when it cannot tell.
     pub(super) found: Option<HashSet<String>>,
     pub(super) probing: bool,
@@ -34,28 +38,12 @@ pub(super) struct TaskUi {
     /// The criterion whose 「挂一条证据」 list is open.
     pub(super) attaching: Option<String>,
 }
-pub(super) struct QuickSave {
-    pub(super) request: RequestId,
-    task: Task,
-    pub(super) waiting: bool,
-}
 
 impl TaskUi {
-    pub(super) fn settle_start(&mut self, id: Option<&RequestId>, saved: bool) -> Option<String> {
-        let task = self.start_after_save.remove(id?)?;
-        saved.then_some(task)
+    pub(super) fn discard_quick_save(&mut self) {
+        self.quick_save = None;
+        self.quick_original = None;
     }
-
-    fn discard_quick_save(&mut self) {
-        // A save already in flight still starts if confirmed. An unknown
-        // save has no live request once its draft is abandoned.
-        if let Some(save) = self.quick_save.take()
-            && !save.waiting
-        {
-            self.start_after_save.remove(&save.request);
-        }
-    }
-
     /// The login shell answered (or could not) for the commands `asked`. The asking is over
     /// either way, so the next one can start; true when the Agents changed meanwhile (plugins
     /// read again) and this answer is for a list that no longer holds: ask again.
@@ -367,95 +355,45 @@ impl Workbench {
     }
     /// Only the title is needed to capture; the space and Agent come from where you are.
     pub(super) fn save_quick_task(&mut self, start: bool, cx: &mut Context<Self>) {
-        if self
-            .tasks
-            .quick_save
-            .as_ref()
-            .is_some_and(|save| save.waiting)
-        {
-            return;
-        }
         let Some((field, _)) = &self.tasks.quick_task else {
             return;
         };
         let title = field.read(cx).text.trim().to_owned();
+        if let Some(save) = &self.tasks.quick_save
+            && save.reuse(save.task().is_some_and(|task| task.title == title))
+        {
+            let id = save.id.clone();
+            self.retry_save(&id, cx);
+            return;
+        }
         if title.is_empty() {
             self.error = Some(t!("先写要做什么").into());
             cx.notify();
             return;
         }
-        if let Some(save) = &self.tasks.quick_save
-            && save.task.title == title
-        {
-            // A reply was lost. The same request settles the original save.
-            self.request(
-                Request::Edit {
-                    request: Some(save.request.clone()),
-                    edit: Edit::AddTask(save.task.clone()),
-                },
-                cx,
-            );
-            return;
-        }
-        self.tasks.discard_quick_save();
-        let task = Task {
-            id: id(),
-            space: self.nav.space.clone(),
-            title,
-            description: String::new(),
-            acceptance: vec![],
-            agent: self.workspace.settings.default_agent,
+        let original = self.tasks.quick_original.as_ref();
+        let draft = if let Some(task) = original {
+            Task {
+                title,
+                ..task.clone()
+            }
+        } else {
+            Task {
+                id: String::new(),
+                space: self.nav.space.clone(),
+                title,
+                description: String::new(),
+                acceptance: vec![],
+                agent: self.workspace.settings.default_agent,
+            }
         };
-        let request = self.edit_maybe_start_task(Edit::AddTask(task.clone()), start, cx);
-        self.tasks.quick_save = Some(QuickSave {
-            request,
-            task,
-            waiting: true,
-        });
+        let edit = task_save::Save::task_edit(draft, original);
+        self.tasks.quick_save = Some(self.submit_save(edit, start, cx));
     }
 
-    /// Returns whether an uncertain save still owns its eventual launch.
-    pub(super) fn settle_quick_save(
-        &mut self,
-        id: Option<&RequestId>,
-        confirmed: bool,
-        unknown: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(save) = self
-            .tasks
-            .quick_save
-            .as_mut()
-            .filter(|save| Some(&save.request) == id)
-        else {
-            return false;
-        };
-        if unknown {
-            save.waiting = false;
-            return true;
-        }
-        let save = self.tasks.quick_save.take().unwrap();
-        if confirmed
-            && self
-                .tasks
-                .quick_task
-                .as_ref()
-                .is_some_and(|(field, _)| field.read(cx).text.trim() == save.task.title)
-        {
-            self.tasks.quick_task = None;
-        }
-        false
-    }
     pub(super) fn expand_quick_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .tasks
-            .quick_save
-            .as_ref()
-            .is_some_and(|save| save.waiting)
-        {
-            return;
-        }
-        self.tasks.discard_quick_save();
+        let save = self.tasks.quick_save.take();
+        let original = self.tasks.quick_original.take();
         let title = self
             .tasks
             .quick_task
@@ -463,7 +401,18 @@ impl Workbench {
             .map(|(f, _)| f.read(cx).text.clone())
             .unwrap_or_default();
         self.show_form(FormKind::Task, window, cx);
-        if let Some(field) = self.tasks.form.as_ref().and_then(|f| f.fields.first()) {
+        if let Some(form) = &mut self.tasks.form {
+            if let Some(task) = save
+                .as_ref()
+                .and_then(task_save::Save::task)
+                .or(original.as_ref())
+            {
+                form.space.clone_from(&task.space);
+                form.agent = task.agent;
+            }
+            form.sending = save;
+            form.original = original;
+            let field = &form.fields[0];
             field.update(cx, |f, cx| {
                 f.set_text(&title);
                 cx.notify();
@@ -522,30 +471,5 @@ impl Workbench {
                         ),
                 ),
         )
-    }
-}
-
-#[cfg(test)]
-mod save_tests {
-    use super::*;
-
-    #[test]
-    fn only_the_matching_confirmed_save_can_launch_its_task() {
-        let mut ui = TaskUi::default();
-        let first = RequestId::fresh();
-        let second = RequestId::fresh();
-        let unrelated = RequestId::fresh();
-        ui.start_after_save.insert(first.clone(), "first".into());
-        ui.start_after_save.insert(second.clone(), "second".into());
-        assert_eq!(ui.settle_start(Some(&unrelated), true), None);
-        assert_eq!(ui.settle_start(Some(&unrelated), false), None);
-        assert_eq!(ui.settle_start(None, true), None);
-        assert_eq!(
-            ui.settle_start(Some(&second), true).as_deref(),
-            Some("second")
-        );
-        assert_eq!(ui.settle_start(Some(&first), false), None);
-        assert_eq!(ui.settle_start(Some(&first), true), None);
-        assert_eq!(ui.settle_start(Some(&second), true), None);
     }
 }

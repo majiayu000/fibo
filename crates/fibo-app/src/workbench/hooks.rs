@@ -124,9 +124,13 @@ impl Workbench {
             self.first_run.notify && !self.workspace.settings.notifications && !self.store.busy();
         self.first_run_pin(cx);
         if notify {
-            let mut settings = self.workspace.settings.clone();
-            settings.notifications = true;
-            self.edit(Edit::Settings(settings), cx);
+            self.edit(
+                Edit::SetSetting(Setting::Notifications {
+                    seen: false,
+                    value: true,
+                }),
+                cx,
+            );
         }
         if !self.first_run.with_hook {
             self.run_agent_here(agent, cx);
