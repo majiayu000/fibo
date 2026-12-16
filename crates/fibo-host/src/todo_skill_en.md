@@ -8,7 +8,7 @@ description: "When the user says 'note this down', 'add a todo', or 'follow up l
 
 1. Run `fibo todo list` first to check whether it is already tracked.
 2. If it already exists: `fibo todo note --task <id> "new progress or context"`.
-3. Otherwise: `fibo todo add "One-line title" --said "User's exact words" --done-when "what counts as done"`. If asked for a space, pass `--space <space>` using one of the spaces named in the error. If you start on it right away, add `--work`.
+3. Otherwise: `fibo todo add "One-line title" --said "User's exact words" --done-when "what counts as done"`. If asked for a space, pass `--space <space>` using one of the spaces named in the error. If you start on it right away, add `--work`. For something to do on a later day ("a week after launch", "count on 12-17"), add `--due 2026-12-30` instead of only putting the date in the title.
 
 Do not record: questions answered on the spot, decisions not to act ("keep them all for now"), or a bare link with nothing to do.
 
