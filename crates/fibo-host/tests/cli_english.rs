@@ -142,3 +142,42 @@ fn explain_translates_the_rule_name_and_the_reason_below_its_heading() {
         }
     }
 }
+
+#[test]
+fn plugin_index_check_keeps_its_stdout_stderr_and_exit_status() {
+    let tmp = TempDir::new("plugin-index");
+    let index = tmp.path().join("index.json");
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_fibo"))
+            .args(["plugins", "index"])
+            .arg(tmp.path())
+            .arg("--check")
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
+            .env_remove("XDG_CONFIG_HOME")
+            .env("MOORING_LANG", "en")
+            .env("FIBO_LANG", "en")
+            .output()
+            .expect("spawn fibo plugins index --check")
+    };
+
+    let stale = "{}";
+    std::fs::write(&index, stale).unwrap();
+    let out = run();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let expected = format!("{} is out of date", index.display());
+    assert_eq!(stderr.lines().collect::<Vec<_>>(), [expected.as_str()]);
+    assert_eq!(std::fs::read_to_string(&index).unwrap(), stale);
+
+    let current = fibo_core::market::render(&fibo_core::market::index_of(tmp.path()).unwrap());
+    std::fs::write(&index, &current).unwrap();
+    let out = run();
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let expected = format!("{} is up to date (unsigned)", index.display());
+    assert_eq!(stdout.lines().collect::<Vec<_>>(), [expected.as_str()]);
+    assert_eq!(std::fs::read_to_string(&index).unwrap(), current);
+}
