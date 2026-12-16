@@ -207,19 +207,30 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_failed_query_retries_on_unchanged_files_and_idles_after_success() {
         use std::fs;
-        use std::os::unix::fs::PermissionsExt;
         let (host, root) = super::super::tests::fixture();
         // Only this child uses the fake CLI. No sleep: drive the watcher's regular ticks.
         if std::env::var_os("FIBO_TEST_BG_CHILD").is_none() {
+            let cli = root.join(if cfg!(windows) {
+                "fixture-cli.cmd"
+            } else {
+                "fixture-cli"
+            });
+            #[cfg(windows)]
+            fs::write(&cli, "@echo call>>calls\r\n@type answer\r\n").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::write(&cli, "#!/bin/sh\necho call >> calls\ncat answer\n").unwrap();
+                fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+            }
             let child = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", thread::current().name().unwrap(), "--nocapture"])
                 .current_dir(&root)
                 .env("FIBO_TEST_BG_CHILD", "1")
-                .env("MOORING_CLAUDE_AGENTS", "./fixture-cli")
+                .env("MOORING_CLAUDE_AGENTS", cli)
                 .output()
                 .unwrap();
             let ran = root.join("calls").exists();
@@ -232,8 +243,6 @@ mod tests {
             );
             return;
         }
-        fs::write("fixture-cli", "#!/bin/sh\necho call >> calls\ncat answer\n").unwrap();
-        fs::set_permissions("fixture-cli", fs::Permissions::from_mode(0o755)).unwrap();
         let shared = Arc::new(std::sync::Mutex::new(host));
         let mut health = WorkerHealth::new(&shared, HostWorker::BackgroundJobs);
         let dirs = [(Agent::Claude, root.join("sessions"))];
