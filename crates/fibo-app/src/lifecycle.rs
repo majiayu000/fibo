@@ -275,7 +275,6 @@ pub fn spawn_host(root: &Path, replacing: Option<&RunningHost>) -> io::Result<()
     let replacement = if let Some(previous) = replacing {
         let digest = fibo_core::protocol::Build::digest(&daemon)
             .ok_or_else(|| io::Error::other(t!("无法核对新后台程序，请检查安装包后重试")))?;
-        previous.require_same(&hello_host(&socket)?.ok_or_else(host_changed)?)?;
         Some((&previous.instance, digest))
     } else {
         None
@@ -284,7 +283,7 @@ pub fn spawn_host(root: &Path, replacing: Option<&RunningHost>) -> io::Result<()
     command
         .args(["serve", "--runtime"])
         .arg(root)
-        .args(takeover.then_some("--takeover"))
+        .args(replacing.map(|host| format!("--takeover={}", host.instance)))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(log);
@@ -306,7 +305,10 @@ pub fn spawn_host(root: &Path, replacing: Option<&RunningHost>) -> io::Result<()
             break Ok(());
         }
         if let Some(status) = child.try_wait()? {
-            return Err(io::Error::other(if takeover {
+            return Err(io::Error::other(if let Some(previous) = replacing {
+                if let Ok(Some(current)) = hello_host(&socket) {
+                    previous.require_same(&current)?;
+                }
                 t!(
                     "新后台退出了（{status}），无法确认终端交接结果。请查看后台日志",
                     status

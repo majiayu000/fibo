@@ -111,12 +111,22 @@ struct Takeover {
     closing: Vec<HandedClose>,
     reports: Option<HandedReports>,
 }
-fn take_over(root: &Path) -> io::Result<Takeover> {
+fn take_over(root: &Path, expected: Option<&str>) -> io::Result<Takeover> {
     let mut stream = local::Stream::connect(root.join("workbench.sock"))?;
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
     send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
     match receive::<Reply>(&mut stream)? {
-        Reply::Hello { major: MAJOR, .. } => (),
+        Reply::Hello {
+            major: MAJOR,
+            instance,
+            ..
+        } => {
+            // A new owner can appear while this process starts or prepares its store.
+            // Check on the very connection about to freeze the old host.
+            if expected.is_some_and(|selected| instance.is_empty() || selected != instance) {
+                return Err(io::Error::other("the selected host changed before handoff"));
+            }
+        }
         other => return Err(io::Error::other(format!("old host refused: {other:?}"))),
     }
     send(&mut stream, CONTROL, &Request::Handoff)?;
@@ -269,6 +279,7 @@ pub(super) fn serve_runtime(
     roots: Vec<(Agent, std::path::PathBuf)>,
     recent_days: u64,
     takeover: bool,
+    expected: Option<&str>,
 ) -> io::Result<()> {
     if !std::sync::LazyLock::force(&BUILD).launch.is_empty() {
         // Every terminal inherits it: say so where whoever started it will look.
@@ -398,7 +409,7 @@ pub(super) fn serve_runtime(
             terminals,
             closing,
             reports,
-        } = take_over(root)?;
+        } = take_over(root, expected)?;
         lock(&host)?.report_back = report_back::ReportBack::from_handoff(reports);
         (Some(stream), terminals, closing)
     } else {
