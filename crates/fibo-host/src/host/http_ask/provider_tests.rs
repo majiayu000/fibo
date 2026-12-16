@@ -40,7 +40,19 @@ fn only_the_displayed_request_can_receive_one_post() {
     let worker = {
         let state = state.clone();
         thread::spawn(move || {
+            let respond = |mut stream: std::net::TcpStream, body: &str| {
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            };
+            let mut pending = None;
             while state.load(Ordering::SeqCst) != 0 {
+                if rx.try_recv().is_ok() {
+                    respond(pending.take().unwrap(), "true");
+                }
                 let (mut stream, _) = match listener.accept() {
                     Ok(pair) => pair,
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -59,21 +71,15 @@ fn only_the_displayed_request_can_receive_one_post() {
                 let n = stream.read(&mut buf).unwrap();
                 let sent = String::from_utf8_lossy(&buf[..n]);
                 let number = state.load(Ordering::SeqCst);
-                let body = if sent.starts_with("GET /permission ") {
-                    format!(
+                if sent.starts_with("GET /permission ") {
+                    let body = format!(
                         r#"[{{"id":"per_{number}","sessionID":"ses","permission":"bash","metadata":{{"command":"echo same"}}}}]"#
-                    )
+                    );
+                    respond(stream, &body);
                 } else {
                     tx.send(sent.lines().next().unwrap().to_owned()).unwrap();
-                    rx.recv_timeout(Duration::from_secs(3)).unwrap();
-                    "true".into()
-                };
-                write!(
-                    stream,
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
-                    body.len()
-                )
-                .unwrap();
+                    assert!(pending.replace(stream).is_none(), "only one POST");
+                }
             }
         })
     };
@@ -142,6 +148,33 @@ fn only_the_displayed_request_can_receive_one_post() {
         client::dispatch(&shared, second.clone()).is_err(),
         "the POST is still pending"
     );
+    {
+        let mut host = lock(&shared).unwrap();
+        let mut next = host.workspace.clone();
+        Arc::make_mut(next.content.get_mut("ses").unwrap()).turn_key = "learned-later".into();
+        host.commit(next).unwrap();
+    }
+    assert_eq!(
+        event(),
+        second_event,
+        "the turn id arrives after the prompt"
+    );
+    Host::read_http_ask(&shared, "t", None).join().unwrap();
+    assert!(
+        lock(&shared).unwrap().http_approval("t").is_none(),
+        "the same provider id is still in flight after the turn becomes known"
+    );
+    {
+        let mut host = lock(&shared).unwrap();
+        host.set_screen_wait("t", None).unwrap();
+        host.http_ask_read(&shared, "t", false).unwrap();
+        host.set_screen_wait("t", Some(screen())).unwrap();
+    }
+    Host::read_http_ask(&shared, "t", None).join().unwrap();
+    assert!(
+        lock(&shared).unwrap().http_approval("t").is_none(),
+        "a redraw cannot rearm a POST"
+    );
     resume.send(()).unwrap();
     assert!(matches!(reply.join().unwrap(), Ok(Reply::Ok)));
     assert!(client::dispatch(&shared, second).is_err());
@@ -166,13 +199,6 @@ fn only_the_displayed_request_can_receive_one_post() {
     );
     let _ = read();
     assert_eq!(event(), third_event, "the same request is confirmed again");
-    {
-        let mut host = lock(&shared).unwrap();
-        let mut next = host.workspace.clone();
-        Arc::make_mut(next.content.get_mut("ses").unwrap()).turn_key = "learned-later".into();
-        host.commit(next).unwrap();
-    }
-    assert_eq!(event(), third_event, "the turn id arrives after the prompt");
     state.store(4, Ordering::SeqCst);
     let fourth = read();
     assert_ne!(

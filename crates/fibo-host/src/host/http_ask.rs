@@ -156,9 +156,8 @@ impl Host {
         }
         if waiting {
             Self::read_http_ask(shared, id, None);
-        } else if !self.http_asks.get(id).is_some_and(|entry| {
-            entry.consumed() && self.approval_target(id).as_ref() == Some(&entry.target)
-        }) && self.http_asks.remove(id).is_some()
+        } else if !self.http_asks.get(id).is_some_and(ScopedAsk::consumed)
+            && self.http_asks.remove(id).is_some()
         {
             let next = self.workspace.clone();
             self.commit(next)?;
@@ -180,7 +179,6 @@ impl Host {
             .get(id)
             .filter(|entry| entry.delivery == Delivery::Answered)?;
         if self.approval_target(id).as_ref() != Some(&entry.target) {
-            self.http_asks.remove(id);
             return None;
         }
         let (_, pid, agent) = self.answers_of(id)?;
@@ -282,8 +280,9 @@ impl Host {
                 if previous != previous_read.as_ref() {
                     return;
                 }
-                let previous = previous.filter(|entry| entry.target == target);
-                if followup.is_some() && !previous.is_some_and(|e| e.delivery == Delivery::Answered)
+                if followup.is_some()
+                    && !previous
+                        .is_some_and(|e| e.target == target && e.delivery == Delivery::Answered)
                 {
                     return;
                 }
@@ -291,17 +290,18 @@ impl Host {
                     Some(ask) => {
                         let Some(endpoint) = endpoint else { return };
                         let entry = ScopedAsk::new(target, sessions, ask, run, endpoint);
+                        // Learning a turn can invalidate an offered button. It cannot
+                        // make a POST to this same provider request available again.
                         if previous.is_some_and(|current| {
                             current.same_request(&entry)
-                                || (current.consumed() && current.same_instance(&entry))
+                                || (current.consumed() && current.same_provider_request(&entry))
                         }) {
                             false
                         } else {
                             // The observed wait owns the reminder. Learning the first
                             // turn id keeps it, unless the provider also changed requests.
                             // A known turn change has already retired the wait in log_waits.
-                            if previous_read
-                                .as_ref()
+                            if previous
                                 .is_some_and(|current| !current.same_provider_request(&entry))
                             {
                                 host.observe_wait(&id, true);
