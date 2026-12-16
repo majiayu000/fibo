@@ -33,9 +33,9 @@ pub struct Workbench {
     unsure: Option<(std::rc::Rc<str>, requests::Retry)>,
     /// An embedded host can fail while hidden. It owns its own retry.
     remote_note: Option<String>,
-    /// A session a notification asked for before it was loaded, and the page the user was
-    /// on then: opened once it loads, unless the user has moved on.
-    pending_route: Option<(String, nav::SavedPage)>,
+    /// The notification route and the visible host, page and pane while it loads.
+    /// A newer choice takes precedence even if the local tab never changed.
+    pending_route: Option<(String, nav::Spot)>,
     /// The older host is being stopped; the app quits and reopens once it is gone.
     restarting: bool,
     /// 「重新连接」 is checking for the host and starting one if it is gone.

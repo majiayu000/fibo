@@ -103,8 +103,11 @@ impl Workbench {
                 title: String::new(),
                 layout: Some(Layout::Leaf(terminal_id.clone())),
             };
+            self.leave_host(cx);
             self.nav.space = tab.space.clone();
             self.nav.tab = Some(tab.id.clone());
+            // This known live terminal is waiting only for its tab to be created.
+            self.nav.focused = Some(terminal_id.clone());
             // The tab is only present once the host acknowledges CreateTab.
             self.go(Navigate::CreateTab, cx);
             self.edit(Edit::CreateTab { tab }, cx);

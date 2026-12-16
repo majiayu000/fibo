@@ -5,7 +5,7 @@ use super::{HostedSpot, Spot};
 
 impl Workbench {
     /// Where the user is now, to come back to.
-    fn spot(&self, cx: &gpui::App) -> Spot {
+    pub(in crate::workbench) fn spot(&self, cx: &gpui::App) -> Spot {
         let peek = self.peek.as_ref().and_then(|peek| {
             let route = peek.remote.as_ref()?.machine.clone();
             Some((route, peek.terminal.clone()))
@@ -43,7 +43,14 @@ impl Workbench {
             });
         }
         if self.hosted_view().is_some() {
-            return self.hosted_focus(cx);
+            let (route, target) = self
+                .front_remote_history(cx)
+                .or_else(|| self.front_remote_terminal(cx))?;
+            let view = crate::sync::lock(&self.machines[route].view);
+            return Some(super::super::machines::remote_key(&view, &target));
+        }
+        if self.board_in_front() && self.overview.here.is_some() {
+            return self.overview.here.clone();
         }
         let focused = self.nav.focused.as_ref()?;
         Some(

@@ -4,8 +4,6 @@ use super::*;
 mod here_card;
 mod tip;
 
-const ROUTE_PENDING: &str = tk!("会话还没载入，载入后自动打开");
-
 /// Which finished turns the user has not looked at yet.
 pub(super) struct Attention {
     /// Last live phase of each session whose agent runs in a Fibo terminal.
@@ -31,11 +29,11 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.nav.focused = Some(terminal_id.to_owned());
-        self.nav.pending_focus = true;
         let Some(tab) = self.workspace.terminal_tab(terminal_id) else {
             return false;
         };
+        self.nav.focused = Some(terminal_id.to_owned());
+        self.nav.pending_focus = true;
         self.nav.zoomed = super::pane_sync::zoom_kept(self.nav.zoomed.take(), terminal_id);
         self.nav.space = tab.space.clone();
         self.nav.tab = Some(tab.id.clone());
@@ -279,57 +277,6 @@ impl Workbench {
             );
         }
         menu
-    }
-    pub fn navigate_to(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.go(Navigate::Notification, cx);
-        self.search.hide();
-        if let Some(session) = self
-            .workspace
-            .agent_sessions
-            .iter()
-            .find(|s| s.id == id)
-            .cloned()
-        {
-            // Noted where it lands: a session still loading comes back here through
-            // open_pending_route, and noting the click too would count one jump twice.
-            self.note_jump(id, cx);
-            self.enter_card(&session, window, cx);
-            self.note_landed();
-            // Report actual selected layout and focused pane, not a queued route intent.
-            if !self.nav.overview()
-                && let Some(terminal) = live_terminal(&self.workspace, &session)
-                && self.nav.focused.as_deref() == Some(terminal.id.as_str())
-                && let Some(tab) = self.workspace.terminal_tab(&terminal.id)
-                && self.nav.tab.as_deref() == Some(tab.id.as_str())
-                && let Some(pane) = self.layout.panes.get(&terminal.id)
-                && pane.focus_handle(cx).is_focused(window)
-            {
-                crate::desktop::route_applied(id, &terminal.id, &tab.id);
-            }
-        } else {
-            self.request(Request::Workspace, cx);
-            // After the request: starting one clears the error line.
-            self.error = Some(fibo_core::i18n::say(ROUTE_PENDING).into());
-            self.pending_route = Some((id.to_owned(), self.nav.page()));
-        }
-    }
-    /// Opens the session a notification asked for once it has loaded; dropped if the
-    /// user went to another page meanwhile, as their own choice wins.
-    pub(super) fn open_pending_route(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((id, page)) = self.pending_route.take() else {
-            return;
-        };
-        let moved = page != self.nav.page();
-        if moved || self.workspace.agent_sessions.iter().any(|s| s.id == id) {
-            if self.error.as_deref() == Some(fibo_core::i18n::say(ROUTE_PENDING)) {
-                self.error = None;
-            }
-            if !moved {
-                self.navigate_to(&id, window, cx);
-            }
-        } else {
-            self.pending_route = Some((id, page));
-        }
     }
 }
 /// The card's receipts by kind: commands that exited 0, file changes, and failures.

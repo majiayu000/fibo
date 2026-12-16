@@ -111,6 +111,27 @@ impl Workbench {
             cx.notify();
         });
     }
+    pub(super) fn subscribe_host(
+        &self,
+        view: &Entity<Workbench>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.subscribe_in(view, window, |this, _, event, window, cx| match event {
+            HostEvent::Receipt(receipt) => this.remote_receipt(receipt, cx),
+            HostEvent::Home => this.show_home(window, cx),
+            HostEvent::ToggleSidebar => this.toggle_sidebar(cx),
+            HostEvent::NextWaiting => this.next_waiting(window, cx),
+            HostEvent::Back => this.go_back(window, cx),
+            HostEvent::Overview => this.show_overview(cx),
+            HostEvent::BackToBoard => {
+                this.leave_host(cx);
+                this.go(Navigate::BackToBoard, cx);
+            }
+        })
+        .detach();
+    }
+
     /// `host`'s own workbench in this window's place, at `go`; reached the first time.
     pub(super) fn show_host(
         &mut self,
@@ -119,6 +140,8 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A same-host row pick can still be waiting for the next focus pass.
+        self.cancel_pending_notice();
         if let Some((_, view)) = self.hosts.views.iter().find(|(h, _)| *h == host) {
             view.update(cx, |w, cx| {
                 w.hosts.go = go;
@@ -272,19 +295,7 @@ impl Workbench {
                     Ok((root, workspace)) => {
                         let socket = socket_of(&root);
                         let view = cx.new(|cx| Workbench::embedded(socket, workspace, window, cx));
-                        cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
-                            HostEvent::Receipt(receipt) => this.remote_receipt(receipt, cx),
-                            HostEvent::Home => this.show_home(window, cx),
-                            HostEvent::ToggleSidebar => this.toggle_sidebar(cx),
-                            HostEvent::NextWaiting => this.next_waiting(window, cx),
-                            HostEvent::Back => this.go_back(window, cx),
-                            HostEvent::Overview => this.show_overview(cx),
-                            HostEvent::BackToBoard => {
-                                this.leave_host(cx);
-                                this.go(Navigate::BackToBoard, cx);
-                            }
-                        })
-                        .detach();
+                        this.subscribe_host(&view, window, cx);
                         // Its rows in this sidebar, from its own workspace from now on.
                         let feed = host.clone();
                         cx.observe(&view, move |this, view, cx| {
@@ -505,12 +516,13 @@ impl Workbench {
             return None;
         }
         let route = self.front_remote_route()?;
-        let active = self.hosted_view()?;
-        let view = active.read(cx);
+        let view = self.hosted_view()?.read(cx);
         if !view.nav.overview() {
             return None;
         }
-        Some((route, view.overview.drawer.clone()?))
+        let board = &view.overview;
+        let session = board.drawer.as_ref().or(board.here.as_ref())?;
+        Some((route, session.clone()))
     }
     pub(super) fn front_remote_terminal(&self, cx: &gpui::App) -> Option<(usize, String)> {
         let route = self.front_remote_route()?;
@@ -520,17 +532,6 @@ impl Workbench {
             .and_then(|p| p.remote.as_ref().map(|r| r.terminal.clone()))
             .or_else(|| self.hosted_view()?.read(cx).nav.focused.clone())?;
         Some((route, terminal))
-    }
-    /// The terminal focused in the machine drawn here, as 下一个要你的 names it.
-    pub(super) fn hosted_focus(&self, cx: &gpui::App) -> Option<String> {
-        let host = self.hosts.showing.as_ref()?;
-        let terminal = self.hosted_view()?.read(cx).nav.focused.clone()?;
-        let machine =
-            (self.machines.iter()).find(|m| crate::sync::lock(&m.view).spec.host == *host)?;
-        Some(super::machines::remote_key(
-            &crate::sync::lock(&machine.view),
-            &terminal,
-        ))
     }
     /// Whether the sidebar is folded away; drawn embedded, whether the window's own is.
     pub(super) fn sidebar_folded(&self) -> bool {

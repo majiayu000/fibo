@@ -26,6 +26,8 @@ impl Render for Workbench {
         if self.sidebar.collapsed && self.regions.sidebar.contains_focused(window, cx) {
             self.restore_shown_focus(cx);
         }
+        // Resolve a late notification before choosing which workbench to draw.
+        self.settle_pending_route(window, cx);
         // Another machine's spaces picked: its own workbench beside this window's sidebar.
         if let Some(view) = self.hosted_view() {
             return self.hosted_frame(view, window, cx);
