@@ -171,6 +171,8 @@ fn the_right_route_and_revision_are_required_to_consume_an_invalid_token_receipt
             relay: RELAY.into(),
             device: f.phone.clone(),
             revision: expected.revision.clone(),
+            event: [0; 32],
+            allow_once: false,
             expires: devices::now() + 600,
         },
     );
@@ -254,6 +256,39 @@ fn waiting_can_upgrade_once_to_an_authenticated_approval_without_disclosing_its_
     assert_eq!(
         proof(&[7; 32], &"01".repeat(16)),
         "53d6ff8c044691ce72bd40407f13290c8be09b0bda9bad92c4b72edc876098f6"
+    );
+}
+
+#[test]
+fn a_wait_has_one_delivery_until_a_verified_action_becomes_available() {
+    let f = Fixture::new();
+    let d = f.register();
+    let mut state = f.hub.0.lock().unwrap();
+    let mut waiting = alert(&d, Kind::Waiting, false);
+    waiting.event.target.turn.clear();
+    assert_eq!(state.send(&d, waiting, 1000), Some(()));
+    // A delayed turn id and more informative text both belong to this same wait.
+    let ready = alert(&d, Kind::Approval, true);
+    assert_eq!(state.send(&d, alert(&d, Kind::Waiting, false), 1001), None);
+    assert_eq!(state.send(&d, alert(&d, Kind::Approval, false), 1002), None);
+    assert_eq!(state.send(&d, ready.clone(), 1003), Some(()));
+    let notice = state.pending.keys().next().unwrap().clone();
+    let mut revised = ready.clone();
+    revised.event.question = Some("src/main.rs".into());
+    assert_ne!(revised.event, ready.event);
+    assert_eq!(state.send(&d, revised.clone(), 1004), None);
+    // approval_gone retires any claim before a refined approval can arrive.
+    state.pending.clear();
+    assert!(state
+        .open(&f.phone, &notice, Action::AllowOnce, 1005)
+        .is_err());
+    assert_eq!(state.send(&d, revised.clone(), 1005), None);
+    revised.event.episode = "wait-2".into();
+    assert_eq!(state.send(&d, revised, 1006), Some(()));
+    assert_eq!(state.send(&d, ready, 1007), None, "late previous approval");
+    assert_eq!(
+        state.pending.values().next().unwrap().event.episode,
+        "wait-2"
     );
 }
 
@@ -442,6 +477,8 @@ fn opting_out_cancels_only_this_phones_queued_deliveries_on_the_original_path() 
                 relay: RELAY.into(),
                 device,
                 revision: revision.clone(),
+                event: [0; 32],
+                allow_once: false,
                 expires: devices::now() + 3600,
             },
         );

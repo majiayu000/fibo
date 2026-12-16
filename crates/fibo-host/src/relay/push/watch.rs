@@ -69,10 +69,13 @@ fn event(w: &Workspace, card: &Card) -> Option<Event> {
     let (kind, hook) = if card.approval.is_some() {
         (Kind::Approval, Hook::Waiting)
     } else {
-        match fibo_host::plugin_hooks::content_event(
-            fibo_core::status::of(w, owner, devices::now()),
-            content,
-        )? {
+        let state = fibo_core::status::of(w, owner, devices::now());
+        // A plugin can track interrupted turns as done. The phone keeps
+        // those in the inbox without ringing a completion alert.
+        if state == fibo_core::status::Status::Paused {
+            return None;
+        }
+        match fibo_host::plugin_hooks::content_event(state, content)? {
             Hook::Waiting => (Kind::Waiting, Hook::Waiting),
             Hook::Error => (Kind::Error, Hook::Error),
             Hook::Done => (Kind::Done, Hook::Done),
@@ -225,6 +228,30 @@ mod tests {
             .iter()
             .find(|c| c.id == "pty-waiting")
             .and_then(|c| event(w, c))
+    }
+
+    #[test]
+    fn an_interruption_is_a_hook_event_but_not_a_done_alert() {
+        use fibo_core::{content::Turn, status};
+        let mut w = fibo_core::sample::every_state();
+        let card = |w: &Workspace| {
+            fibo_core::remote_cards::cards(w, &RecognitionStatus::default(), devices::now())
+                .into_iter()
+                .find(|c| c.id == "pty-review")
+                .unwrap()
+        };
+        assert_eq!(event(&w, &card(&w)).unwrap().kind, Kind::Done);
+        Arc::make_mut(w.content.get_mut("review").unwrap()).turn = Turn::Interrupted;
+        let paused = card(&w);
+        assert!(paused.needs_you);
+        assert_eq!(paused.status.as_deref(), Some(status::Status::Paused.key()));
+        assert_eq!(
+            fibo_host::plugin_hooks::content_event(status::Status::Paused, &w.content["review"]),
+            Some(Hook::Done)
+        );
+        assert!(event(&w, &paused).is_none());
+        Arc::make_mut(w.content.get_mut("review").unwrap()).approval = "src/lib.rs".into();
+        assert_eq!(event(&w, &card(&w)).unwrap().kind, Kind::Approval);
     }
 
     #[test]

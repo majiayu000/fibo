@@ -89,6 +89,10 @@ struct Receipt {
     relay: String,
     device: String,
     revision: String,
+    // The local delivery outlives an offer revoked by approval_gone. Keep
+    // neither the prompt nor the contents of an error in a delivery receipt.
+    event: [u8; 32],
+    allow_once: bool,
     expires: u64,
 }
 
@@ -209,13 +213,22 @@ impl State {
         }
         self.pending.retain(|_, p| p.expires > now);
         self.receipts.retain(|_, r| r.expires > now);
+        // An episode already identifies the turn as first observed. Its
+        // wording and the subsequently confirmed turn belong to the action
+        // checks in Pending::valid, not to the decision to ring again.
+        use sha2::Digest;
+        let e = &alert.event;
+        let event: [u8; 32] =
+            Sha256::digest(serde_json::to_vec(&(&e.terminal, &e.target.session, &e.episode)).ok()?)
+                .into();
+        let allow_once = alert.offer.is_some();
         if self.pending.len() >= 1024
             || self.receipts.len() >= 4096
-            || self.pending.values().any(|p| {
-                p.device == alert.device
-                    && p.revision == alert.revision
-                    && p.event == alert.event
-                    && (p.offer.is_some() || alert.offer.is_none())
+            || self.receipts.values().any(|receipt| {
+                receipt.device == alert.device
+                    && receipt.revision == alert.revision
+                    && receipt.event == event
+                    && (receipt.allow_once || !allow_once)
             })
         {
             return None;
@@ -227,7 +240,7 @@ impl State {
             route: device.route_hash()?,
             language: prefs.language,
             kind: alert.event.kind,
-            allow_once: alert.offer.is_some(),
+            allow_once,
             expires: alert.expires,
             proof: proof(&device.key()?.bytes(), &notice),
             notice: notice.clone(),
@@ -243,6 +256,8 @@ impl State {
                 relay: sub.relay.clone(),
                 device: device.id.clone(),
                 revision: sub.revision.clone(),
+                event,
+                allow_once,
                 expires: now + 3600,
             },
         );
