@@ -1,0 +1,211 @@
+//! Exercise the actual sidebar, Store and receipt paths in a headless workbench.
+//! Only the host replies are supplied by the test.
+use super::*;
+
+fn with_launch(
+    cx: &mut gpui::TestAppContext,
+    run: impl FnOnce(&mut Workbench, TaskLaunch, &mut Window, &mut Context<Workbench>),
+) {
+    let (_, cx) = cx.add_window_view(|_, _| gpui::EmptyView);
+    cx.update(|window, cx| {
+        let mut w = super::super::tests::fixture();
+        w.tabs[0].layout = None;
+        w.tabs.push(Tab {
+            id: "other".into(),
+            ..w.tabs[0].clone()
+        });
+        w.tasks.push(Task {
+            id: "a".into(),
+            space: "space".into(),
+            title: "A".into(),
+            description: String::new(),
+            acceptance: vec![],
+            agent: Agent::Claude,
+        });
+        w.agent_sessions.clear();
+        w.terminals.clear();
+        let bench = cx.new(|cx| {
+            let mut bench =
+                Workbench::embedded("/nonexistent/launch-test.sock".into(), w, window, cx);
+            bench.machines.clear();
+            bench.restarting = true;
+            bench
+        });
+        bench.update(cx, |this, cx| {
+            this.hosts.embedded = false;
+            this.store.begin_busy(None);
+            run(
+                this,
+                TaskLaunch::capture(this, &this.workspace.tasks[0], Agent::Claude),
+                window,
+                cx,
+            );
+            this.hosts.embedded = true;
+        });
+    });
+}
+
+fn workspace_with_a(this: &Workbench) -> Workspace {
+    let mut w = this.workspace.clone();
+    w.revision += 1;
+    w.terminals.push(Terminal {
+        id: "pty-a".into(),
+        ..super::super::tests::fixture().terminals[0].clone()
+    });
+    w.tabs.push(Tab {
+        id: "tab-a".into(),
+        default_task: Some("a".into()),
+        layout: Some(Layout::Leaf("pty-a".into())),
+        ..w.tabs[0].clone()
+    });
+    w.agent_starts
+        .insert("pty-a".into(), AgentStart::new(Agent::Claude, None));
+    w
+}
+
+fn landed_a(
+    this: &mut Workbench,
+    origin: &TaskLaunch,
+    cx: &mut Context<Workbench>,
+) -> Option<Entity<Pane>> {
+    this.end_busy();
+    this.apply_host_workspace(None, workspace_with_a(this), cx);
+    this.reveal_launch("tab-a".into(), "pty-a", false, Some(origin), None, cx)
+}
+
+#[gpui::test]
+fn a_late_launch_does_not_cancel_a_second_save_and_start(cx: &mut gpui::TestAppContext) {
+    with_launch(cx, |this, origin, window, cx| {
+        this.show_quick_task(window, cx);
+        this.tasks
+            .quick_task
+            .as_ref()
+            .unwrap()
+            .0
+            .update(cx, |f, _| f.set_text("B"));
+        this.save_quick_task(true, cx);
+        assert!(landed_a(this, &origin, cx).is_none());
+        assert!(this.overview.toast.is_some());
+        assert!(this.workspace.terminal_tab("pty-a").is_some());
+        let Some(Request::Edit { request, edit }) = this.store.next_queued() else {
+            panic!("B was lost");
+        };
+        let Edit::AddTask(b) = &edit else {
+            panic!("expected B")
+        };
+        let id = b.id.clone();
+        this.workspace.edit(edit).unwrap();
+        // Hold the launch to inspect it without opening a real terminal.
+        this.store.begin_busy(None);
+        this.settle_save(
+            &requests::Receipt {
+                id: request,
+                error: None,
+                unknown_sent: None,
+                applied: None,
+            },
+            true,
+            cx,
+        );
+        this.end_busy();
+        assert_eq!(this.store.next_launch().and_then(|l| l.task), Some(id));
+        assert!(this.store.next_launch().is_none());
+    });
+}
+
+#[gpui::test]
+fn a_late_launch_keeps_the_tab_chosen_since_dispatch(cx: &mut gpui::TestAppContext) {
+    with_launch(cx, |this, origin, _, cx| {
+        this.nav.tab = Some("other".into());
+        this.go(Navigate::ChooseTab, cx);
+        assert!(landed_a(this, &origin, cx).is_none());
+        assert!(this.overview.toast.is_some());
+        assert!(this.workspace.terminal_tab("pty-a").is_some());
+        assert_eq!(this.nav.tab.as_deref(), Some("other"));
+    });
+}
+
+#[gpui::test]
+fn a_task_launch_still_enters_the_original_new_pane(cx: &mut gpui::TestAppContext) {
+    with_launch(cx, |this, origin, _, cx| {
+        let pane = landed_a(this, &origin, cx).expect("handoff target");
+        assert_eq!(this.nav.tab.as_deref(), Some("tab-a"));
+        assert_eq!(pane.read(cx).terminal_id(), "pty-a");
+    });
+}
+
+#[gpui::test]
+fn a_tab_default_without_the_original_agent_is_not_a_paste_target(cx: &mut gpui::TestAppContext) {
+    with_launch(cx, |this, origin, _, cx| {
+        let mut w = workspace_with_a(this);
+        w.agent_starts.clear();
+        this.end_busy();
+        this.apply_host_workspace(None, w, cx);
+        assert!(
+            this.reveal_launch("tab-a".into(), "pty-a", false, Some(&origin), None, cx)
+                .is_none()
+        );
+        assert!(this.overview.toast.is_some());
+    });
+}
+
+#[gpui::test]
+fn an_open_pane_can_finish_only_its_own_launch(cx: &mut gpui::TestAppContext) {
+    with_launch(cx, |this, origin, _, cx| {
+        let mut w = workspace_with_a(this);
+        let mut s = super::super::tests::fixture().agent_sessions[0].clone();
+        s.id = "first".into();
+        s.current = true;
+        s.task = Some("a".into());
+        s.terminal = Some("pty-a".into());
+        s.runtime = Agent::Claude;
+        w.agent_sessions.push(s);
+        w.agent_starts.clear();
+        w.agent_runs.insert(
+            "first".into(),
+            RunStamp {
+                token: "original".into(),
+                input: Some(0),
+            },
+        );
+        let run = w.agent_run("pty-a").unwrap();
+        this.end_busy();
+        this.nav.tab = Some("tab-a".into());
+        this.apply_host_workspace(None, w, cx);
+        let visible = this.layout.panes["pty-a"].clone();
+        let receive = |this: &mut Workbench, cx: &mut Context<Workbench>| {
+            this.reveal_launch(
+                "tab-a".into(),
+                "pty-a",
+                false,
+                Some(&origin),
+                Some(run.clone()),
+                cx,
+            )
+        };
+        assert_eq!(receive(this, cx), Some(visible));
+        this.workspace.terminals[0].state = ProcessState::Exited;
+        assert!(receive(this, cx).is_none());
+        this.workspace.terminals[0].state = ProcessState::Running;
+        this.workspace.agent_runs.get_mut("first").unwrap().token = "restarted".into();
+        assert!(receive(this, cx).is_none());
+        assert!(this.overview.toast.is_some());
+    });
+}
+
+#[gpui::test]
+fn a_hidden_workbench_keeps_a_notice_without_creating_an_input_target(
+    cx: &mut gpui::TestAppContext,
+) {
+    with_launch(cx, |this, origin, _, cx| {
+        this.hosts.embedded = true;
+        assert!(landed_a(this, &origin, cx).is_none());
+        assert!(this.layout.panes.is_empty());
+        assert!(
+            this.error
+                .as_deref()
+                .is_some_and(|message| message.contains("A"))
+        );
+        assert!(this.unsure.is_none());
+    });
+}

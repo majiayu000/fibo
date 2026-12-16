@@ -291,6 +291,7 @@
 "开一个 {name}" = "Start {name}"
 "{d}天{h}小时" = "{d}d{h}h"
 "{h}小时{m}分" = "{h}h{m}m"
+"已为「{title}」打开终端，内容未放入。请核对原窗格后选择「放入待办」" = "Opened the terminal for “{title}” without pasting the to-do. Check the original pane, then choose Add to to-do."
 "终端已打开，工作区刷新失败，请核对启动结果（{e}）" = "The terminal opened, but the workspace refresh failed. Check what started ({e})."
 "变更已保存，工作区刷新失败，请核对结果（{e}）" = "Changes saved, but the workspace refresh failed. Check the result ({e})."
 "上次操作结果未知，已超过回执保留时间，未重试。请先核对工作区" = "The previous result is unknown and its receipt has expired. No retry was sent. Check the workspace first."
