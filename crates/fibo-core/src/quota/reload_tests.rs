@@ -54,15 +54,19 @@ fn sources_sharing_a_file_each_read_their_own_pointer() {
             [("Claude".to_owned(), 11), ("Codex".to_owned(), 77)]
         );
         during = Some(source_revision());
-        load(vec![dir.join("quota.json")])
+        load(vec![])
     });
-    assert_eq!(used(), [("Claude".to_owned(), 77)]);
+    assert!(used().is_empty());
     assert_eq!(
         during,
         Some(original),
         "the old sources took the new revision"
     );
     assert_ne!(source_revision(), original);
+
+    // Only the real plugin reload can restore the source with its new pointer.
+    crate::plugin::reload();
+    assert_eq!(used(), [("Claude".to_owned(), 77)]);
 
     // A command that finishes after a new command has claimed its old index
     // cannot replace or clear the new reading.
@@ -77,7 +81,5 @@ fn sources_sharing_a_file_each_read_their_own_pointer() {
     record_command(original, 0, None);
     assert_eq!(RAN.lock().unwrap().as_ref().unwrap()[&0].at, 2);
 
-    crate::plugin::reload();
-    assert_eq!(used(), [("Claude".to_owned(), 77)]);
     let _ = std::fs::remove_dir_all(&root);
 }
