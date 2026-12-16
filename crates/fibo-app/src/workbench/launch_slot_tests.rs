@@ -25,14 +25,20 @@ fn with_launch(
         w.agent_sessions.clear();
         w.terminals.clear();
         let bench = cx.new(|cx| {
-            let mut bench =
-                Workbench::embedded("/nonexistent/launch-test.sock".into(), w, window, cx);
-            bench.machines.clear();
-            bench.restarting = true;
-            bench
+            let (status, _) = futures::channel::mpsc::unbounded();
+            let socket = std::env::temp_dir().join(format!("launch-{}.sock", id()));
+            let store = Store::new(socket, status);
+            let nav = Nav::new(w.tabs[0].space.clone(), Some(w.tabs[0].id.clone()), false);
+            Workbench::initial(
+                crate::attach::Host::of(store.socket()),
+                store,
+                w,
+                nav,
+                Search::new(window, cx),
+                cx,
+            )
         });
         bench.update(cx, |this, cx| {
-            this.hosts.embedded = false;
             this.store.begin_busy(None);
             run(
                 this,
@@ -40,7 +46,6 @@ fn with_launch(
                 window,
                 cx,
             );
-            this.hosts.embedded = true;
         });
     });
 }
