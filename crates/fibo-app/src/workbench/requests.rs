@@ -91,6 +91,7 @@ impl ShownSession {
 /// Retrying a board action also needs its owning workbench and the original
 /// undo context. A later request must not inherit either.
 pub(super) enum Retry {
+    Save(RequestId),
     Request(Request),
     Board(RequestId, board_drawer::PendingDrop),
 }
@@ -176,14 +177,6 @@ impl Workbench {
         self.store.end_busy();
     }
     pub(super) fn request(&mut self, request: Request, cx: &mut Context<Self>) {
-        if let Request::Edit {
-            request: Some(id), ..
-        } = &request
-            && let Some(save) = self.tasks.quick_save.as_mut()
-            && &save.request == id
-        {
-            save.waiting = true;
-        }
         if self.store.busy() {
             self.store.hold(request);
             return;
@@ -192,7 +185,7 @@ impl Workbench {
         let sent = self.store.instance().map(str::to_owned);
         let task = cx.background_spawn(self.store.deliver(request.clone()));
         cx.spawn(async move |this, cx| {
-            let (instance, settled, sync_error) = task.await;
+            let (instance, mut settled, sync_error) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.end_busy();
                 let confirmed = matches!(settled, Settled::Confirmed(_));
@@ -208,6 +201,7 @@ impl Workbench {
                     && this
                         .store
                         .observe_receipt(sent.as_deref(), instance.as_deref());
+                let save = this.tasks.uncertain_save(&request, &mut settled);
                 let receipt = Receipt::new(&request, &settled, current);
                 let id = receipt.id.clone();
                 let mark = id
@@ -236,21 +230,25 @@ impl Workbench {
                     _ => None,
                 };
                 let resized = this.settle_resize(id.as_ref(), confirmed_revision);
-                let awaiting_save = this.settle_quick_save(
-                    id.as_ref(),
-                    confirmed,
-                    receipt.unknown_sent.is_some(),
-                    cx,
-                );
-                let start = if awaiting_save {
-                    None
-                } else {
-                    this.tasks.settle_start(id.as_ref(), current)
-                };
                 if let Some(words) = &receipt.error {
                     this.error = Some(words.clone());
-                    this.unsure = (receipt.can_retry(&request) && (!decision || mark.is_some()))
-                        .then_some((words.as_str().into(), Retry::Request(request)));
+                    let retry = if let Some(id) = save {
+                        Some(Retry::Save(id))
+                    } else if receipt.can_retry(&request)
+                        && (!decision || mark.is_some())
+                        && !matches!(
+                            request,
+                            Request::Edit {
+                                edit: Edit::AddTask(_) | Edit::EditTask { .. },
+                                ..
+                            }
+                        )
+                    {
+                        Some(Retry::Request(request))
+                    } else {
+                        None
+                    };
+                    this.unsure = retry.map(|retry| (words.as_str().into(), retry));
                 } else if let Settled::Confirmed(Reply::Workspace(w)) = settled {
                     if current
                         && w.revision >= this.workspace.revision
@@ -268,10 +266,8 @@ impl Workbench {
                     if current && let Request::Edit { edit, .. } = &request {
                         this.offer_completed_session(edit, cx);
                     }
-                    if let Some(task) = start {
-                        this.launch(false, Some(task), cx);
-                    }
                 }
+                this.settle_save(&receipt, current, cx);
                 if let Some(e) = &sync_error {
                     this.error = Some(t!("变更已保存，工作区刷新失败，请核对结果（{e}）", e));
                     this.unsure = None;
@@ -286,7 +282,6 @@ impl Workbench {
                     this.sync(cx);
                 }
                 this.settle_drop(&receipt, cx);
-                this.form_settled(id, confirmed, cx);
                 if let Some(view) = &this.settings {
                     view.update(cx, |v, cx| {
                         v.values = this.workspace.settings.clone();
@@ -409,38 +404,6 @@ impl Workbench {
         self.request(Request::Edit { request, edit }, cx);
         id
     }
-    pub(super) fn edit_maybe_start_task(
-        &mut self,
-        edit: Edit,
-        start: bool,
-        cx: &mut Context<Self>,
-    ) -> RequestId {
-        let task = match &edit {
-            Edit::AddTask(task) | Edit::EditTask { after: task, .. } if start => {
-                Some(task.id.clone())
-            }
-            _ => None,
-        };
-        let request = self.edit_named(edit, cx);
-        if let Some(task) = task {
-            self.tasks.start_after_save.insert(request.clone(), task);
-        }
-        request
-    }
-    /// The open form's save got its receipt: it closes once confirmed and stays, with
-    /// what was typed, when refused or unknown.
-    fn form_settled(&mut self, id: Option<RequestId>, confirmed: bool, cx: &mut Context<Self>) {
-        let Some(form) = &mut self.tasks.form else {
-            return;
-        };
-        if id.is_none() || form.sending != id {
-            return;
-        }
-        form.sending = None;
-        if confirmed {
-            self.close_form(cx);
-        }
-    }
     pub(super) fn close_form(&mut self, cx: &mut Context<Self>) {
         if self.tasks.form.is_some() {
             self.go(Navigate::CloseForm, cx);
@@ -474,6 +437,7 @@ impl Workbench {
                     {
                         this.error = None;
                         match retry {
+                            Retry::Save(id) => this.retry_save(&id, cx),
                             Retry::Request(request) => {
                                 // Keep the same outcome receipt and retry affordance.
                                 // A late reply must never restart the animation.

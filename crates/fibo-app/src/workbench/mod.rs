@@ -176,7 +176,7 @@ struct Form {
     /// A save was pressed, so a missing title now shows as an error.
     tried: bool,
     /// Saved and waiting for the host's receipt: closes on it, stays open if refused.
-    sending: Option<RequestId>,
+    sending: Option<task_save::Save>,
     /// Typing in any field redraws the form's checks and preview.
     _watch: Vec<gpui::Subscription>,
 }
@@ -322,6 +322,7 @@ mod statusbar;
 mod statusbar_update;
 mod tabs;
 mod task_detail;
+mod task_save;
 mod tasks;
 mod workspace_sync;
 use tasks::TaskUi;
