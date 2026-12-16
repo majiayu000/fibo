@@ -31,7 +31,7 @@ impl Workbench {
     pub fn visual_click_row(&mut self, cli_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.visual_session_of(cli_id);
         let done = status_of(&self.workspace, &session) == Status::Closed;
-        self.click_row(&session, done, window, cx);
+        self.click_row(None, &session, done.then_some(&session.id), window, cx);
     }
     /// The completion card's 继续对话 action.
     pub fn visual_continue_cli_session(

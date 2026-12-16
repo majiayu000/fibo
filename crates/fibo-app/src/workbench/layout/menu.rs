@@ -1,4 +1,5 @@
 //! The pane, tab and icon menus and what their items do.
+use super::super::pane_menu::{INTERRUPT_SHELL, INTERRUPT_TURN};
 use super::*;
 
 impl Workbench {
@@ -52,13 +53,6 @@ impl Workbench {
                     pane.update(cx, |p, cx| p.open_search(window, cx));
                 }
             }
-            super::super::pane_menu::INTERRUPT_SHELL => {
-                if let Some(pane) = self.layout.panes.get(id) {
-                    pane.update(cx, |p, cx| p.interrupt(cx));
-                }
-            }
-            super::super::pane_menu::INTERRUPT_TURN => self.interrupt_turn(id, cx),
-            tk!("停止 Agent") => self.request_close(Closing::Agent(id.into()), cx),
             tk!("取消关联") => {
                 if let Some(session) = self.current_agent(id) {
                     self.edit(
@@ -170,7 +164,8 @@ impl Workbench {
     /// The steps a pane's title once showed as buttons, now at the top of its menu:
     /// 标记完成 when it is due, 看进度, 放入待办 while the tab has a todo to hand over,
     /// and 待办详情.
-    fn pane_entries(&self, terminal: &str, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
+    fn pane_entries(&self, menu: &PaneMenu, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
+        let terminal = menu.terminal.as_str();
         let session = self.pane_session(terminal);
         let status = self.pane_status(terminal).map(|(g, _)| g);
         let mut out = Vec::new();
@@ -180,25 +175,28 @@ impl Workbench {
                 .justify_start()
                 .border_0()
         };
-        if let Some(s) = session.filter(|s| {
-            s.outcome == Outcome::Open
+        if let Some(shown) = menu.shown.as_ref().filter(|s| {
+            s.seen.outcome == Outcome::Open
                 && self.completing(terminal).is_none()
                 && matches!(
                     status,
                     Some(Status::Review | Status::Background | Status::Paused)
                 )
         }) {
-            let (t, sid) = (terminal.to_owned(), s.id.clone());
+            let (t, shown) = (terminal.to_owned(), shown.clone());
             out.push(
                 entry("accept", t!("标记完成"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.layout.menu = None;
-                        this.complete_pane(t.clone(), sid.clone(), cx)
+                        this.complete_pane(t.clone(), &shown, cx);
                     }))
                     .into_any_element(),
             );
         }
-        if self.unbound_agent(terminal) && self.completing(terminal).is_none() {
+        if menu.shown.is_none()
+            && self.unbound_agent(terminal)
+            && self.completing(terminal).is_none()
+        {
             let t = terminal.to_owned();
             out.push(
                 entry("accept-unbound", t!("标记完成"))
@@ -274,14 +272,14 @@ impl Workbench {
                 if let Some(target) = &menu.path {
                     entries.extend(self.path_entries(&menu.terminal, target, cx));
                 }
-                let own = self.pane_entries(&menu.terminal, cx);
+                let own = self.pane_entries(menu, cx);
                 if !own.is_empty() {
                     entries.extend(own);
                     entries.push(menu_rule(usize::MAX));
                 }
                 let keys = crate::keymap::current(cx);
                 let zoomed = self.nav.zoomed.as_deref() == Some(&menu.terminal);
-                let agent = session.is_some();
+                let agent = !menu.shell;
                 for (i, row) in super::super::pane_menu::menu_rows(zoomed, agent)
                     .into_iter()
                     .enumerate()
@@ -295,10 +293,22 @@ impl Workbench {
                         tk!("为这个待办开一个会话") => {
                             task.is_none().then_some(t!("这个标签没有设默认待办"))
                         }
-                        tk!("挂到待办…") | tk!("停止 Agent") => session
+                        tk!("停止 Agent") => {
+                            match menu.shown.as_ref().and_then(|s| s.run.as_ref()) {
+                                None => Some(t!("Agent 进程身份未确认，未发送停止信号")),
+                                Some(run)
+                                    if self.workspace.agent_run(&menu.terminal).as_ref()
+                                        != Some(run) =>
+                                {
+                                    Some(t!("Agent 进程身份已变化，未发送停止信号"))
+                                }
+                                _ => None,
+                            }
+                        }
+                        tk!("挂到待办…") => session
                             .is_none()
                             .then_some(t!("这个终端里没有识别到 Agent")),
-                        super::super::pane_menu::INTERRUPT_TURN => self.interrupt_blocked(session),
+                        INTERRUPT_TURN | INTERRUPT_SHELL => self.interrupt_blocked(menu),
                         tk!("在编辑器里看滚动内容") => {
                             super::scrollback_blocked(&self.host)
                         }
@@ -312,6 +322,9 @@ impl Workbench {
                     let shortcut = menu_shortcut(title, &keys);
                     let terminal = menu.terminal.clone();
                     let action = title.to_owned();
+                    let process_menu =
+                        matches!(title, INTERRUPT_TURN | INTERRUPT_SHELL | tk!("停止 Agent"))
+                            .then(|| menu.clone());
                     entries.push(
                         button(gpui::SharedString::from(format!("menu-{title}")), "")
                             .aria_label(fibo_core::i18n::say(title))
@@ -341,7 +354,12 @@ impl Workbench {
                                 })
                             })
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                if blocked.is_none() {
+                                if blocked.is_some() {
+                                    return;
+                                }
+                                if let Some(opened) = &process_menu {
+                                    this.process_from_menu(opened, &action, cx);
+                                } else {
                                     this.menu_action(&terminal, &action, window, cx);
                                 }
                             }))

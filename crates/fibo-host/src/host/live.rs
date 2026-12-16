@@ -661,10 +661,11 @@ pub(super) fn attach(
         });
     }
     while let Some(batch) = inbox.take() {
-        let (mut typed_ok, mut submitted_ok) = (false, false);
+        let (mut typed_at, mut submitted_ok) = (None, false);
         let mut replies = Vec::with_capacity(batch.len());
         for request in batch {
-            let (typed, submitted) = input_marks(&request);
+            let (typed, submitted) = input::input_marks(&request);
+            let started = Instant::now();
             let result = (|| -> io::Result<()> {
                 let mut live = lock(&terminal)?;
                 if live.owner != Some(connection) || live.exited {
@@ -717,7 +718,9 @@ pub(super) fn attach(
                 }
                 Ok(())
             })();
-            typed_ok |= typed && result.is_ok();
+            if typed && result.is_ok() {
+                typed_at.get_or_insert(started);
+            }
             submitted_ok |= submitted && result.is_ok();
             replies.push(
                 result
@@ -728,9 +731,9 @@ pub(super) fn attach(
         // Once per batch, not per key: these take the host's lock. Before the acknowledgements:
         // whoever answered a prompt reads the workspace on the ack and must find it answered.
         let settled = (|| -> io::Result<()> {
-            if typed_ok {
+            if let Some(started) = typed_at {
                 // The user is answering here; the prompt is no longer waiting on them.
-                overlay::answer_screen_wait(&host, &terminal_id)?;
+                overlay::answer_screen_wait(&host, &terminal_id, started)?;
             }
             if submitted_ok {
                 record_submission(&host, &terminal_id)?;
@@ -753,43 +756,5 @@ pub(super) fn attach(
     Err(reason.unwrap_or_else(|| io::ErrorKind::UnexpectedEof.into()))
 }
 
-/// Pointer / mouse tracking frames (`lossy: true`) are never keyboard answers and must
-/// not clear a pending screen wait or record a submission.
-fn input_marks(request: &Request) -> (bool, bool) {
-    match request {
-        Request::Input {
-            bytes,
-            lossy: false,
-        } => (true, bytes.contains(&b'\r') || bytes.contains(&b'\n')),
-        _ => (false, false),
-    }
-}
-
 #[cfg(test)]
 mod shutdown_tests;
-
-#[cfg(test)]
-mod input_mark_tests {
-    use super::*;
-
-    #[test]
-    fn lossy_pointer_input_never_marks_typed_or_submitted() {
-        let mouse_with_cr = Request::Input {
-            bytes: b"\x1b[<35;10;13M\r".to_vec(),
-            lossy: true,
-        };
-        assert_eq!(input_marks(&mouse_with_cr), (false, false));
-
-        let key = Request::Input {
-            bytes: b"y".to_vec(),
-            lossy: false,
-        };
-        assert_eq!(input_marks(&key), (true, false));
-
-        let enter = Request::Input {
-            bytes: b"\r".to_vec(),
-            lossy: false,
-        };
-        assert_eq!(input_marks(&enter), (true, true));
-    }
-}

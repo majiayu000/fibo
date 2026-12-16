@@ -13,8 +13,9 @@ const SHOWN: usize = 6;
 
 /// The field under 「换目录」 while a path there is typed.
 pub(super) struct FolderField {
-    space: String,
-    field: Entity<Field>,
+    pub(super) target: SpaceFilter,
+    popup: Option<gpui::Point<gpui::Pixels>>,
+    pub(super) field: Entity<Field>,
     _watch: [gpui::Subscription; 2],
     text: String,
     /// The folders in the typed path's folder, by full path, as its host listed them.
@@ -79,7 +80,13 @@ fn refusal(error: &str) -> String {
 
 impl Workbench {
     /// 「输入那台电脑上的路径…」: the field, starting at home there.
-    fn begin_folder_field(&mut self, space: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn begin_folder_field(
+        &mut self,
+        target: SpaceFilter,
+        popup: Option<gpui::Point<gpui::Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let text = "~/".to_owned();
         let field = cx.new(|cx| {
             Field::new(t!("那台电脑上的路径"), &text, cx)
@@ -109,7 +116,8 @@ impl Workbench {
         });
         window.focus(&field.focus_handle(cx), cx);
         self.layout.folder_field = Some(FolderField {
-            space,
+            target,
+            popup,
             field,
             _watch: [events, changes],
             text,
@@ -121,8 +129,21 @@ impl Workbench {
         self.list_folders(false, cx);
         cx.notify();
     }
+    fn folder_socket(&mut self, cx: &mut Context<Self>) -> Option<PathBuf> {
+        let typing = self.layout.folder_field.as_ref()?;
+        if let Some(owner) = self.sidebar_source(typing.target.host.as_deref(), cx) {
+            return Some(owner.store.socket().to_owned());
+        }
+        self.layout.folder_field = None;
+        self.error = Some(t!("那台电脑没连上").to_owned());
+        cx.notify();
+        None
+    }
+
     fn list_folders(&mut self, settle: bool, cx: &mut Context<Self>) {
-        let socket = self.store.socket().to_owned();
+        let Some(socket) = self.folder_socket(cx) else {
+            return;
+        };
         let Some(typing) = &mut self.layout.folder_field else {
             return;
         };
@@ -185,24 +206,20 @@ impl Workbench {
             return;
         };
         self.layout.choosing_dir = None;
-        let Some(space) = self.workspace.spaces.iter().find(|s| s.id == typing.space) else {
-            return;
-        };
-        let pinned = Space {
-            cwd: cwd.to_owned(),
-            ..space.clone()
-        };
-        self.space_dir_chosen(&pinned.id, &pinned.cwd);
-        self.edit(Edit::UpdateSpace(pinned), cx);
-        self.nav.pending_focus = true;
+        self.on_sidebar_owner(typing.target.host.as_deref(), cx, |w, cx| {
+            w.set_space_dir(&typing.target.id, cwd.to_owned(), cx);
+        });
+        self.restore_shown_focus(cx);
         cx.notify();
     }
     /// Makes `path` there, then makes it the space's folder.
     fn make_folder(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(socket) = self.folder_socket(cx) else {
+            return;
+        };
         let Some(typing) = &mut self.layout.folder_field else {
             return;
         };
-        let socket = self.store.socket().to_owned();
         let made = cx.background_spawn(async move { rpc(&socket, &Request::MakeDir { path }) });
         typing.request = Some(cx.spawn(async move |this, cx| {
             let made = made.await;
@@ -229,7 +246,8 @@ impl Workbench {
         space: &Space,
         cx: &Context<Self>,
     ) -> Vec<gpui::AnyElement> {
-        let typing = (self.layout.folder_field.as_ref()).filter(|t| t.space == space.id);
+        let typing = (self.layout.folder_field.as_ref())
+            .filter(|t| t.popup.is_none() && t.target.id == space.id);
         let Some(typing) = typing else {
             let id = space.id.clone();
             return vec![
@@ -243,11 +261,51 @@ impl Workbench {
                 .text_size(px(T::SMALL))
                 .text_color(T::color(T::link()))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.begin_folder_field(id.clone(), window, cx)
+                    this.begin_folder_field(SpaceFilter::local(id.clone()), None, window, cx)
                 }))
                 .into_any_element(),
             ];
         };
+        self.folder_rows(typing, &self.host, cx)
+    }
+
+    /// A menu over a running tab uses the same picker as an empty tab. The
+    /// field stays in the window, every path operation goes to its owner.
+    pub(super) fn choose_space_folder(
+        &mut self,
+        target: SpaceFilter,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if target.host.is_none() && !self.host.attached() {
+            self.choose_space_dir(Some(target.id), window, cx);
+            return;
+        }
+        let position = self
+            .layout
+            .space_menu
+            .take()
+            .map_or_else(|| gpui::point(px(T::S20), px(T::TOP)), |(_, at)| at);
+        self.begin_folder_field(target, Some(position), window, cx);
+    }
+
+    pub(super) fn folder_popup(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        let typing = self.layout.folder_field.as_ref()?;
+        let at = typing.popup?;
+        let owner = self.sidebar_source(typing.target.host.as_deref(), cx)?;
+        Some(
+            self.popup(at, self.folder_rows(typing, &owner.host, cx), cx, |this| {
+                this.layout.folder_field = None
+            }),
+        )
+    }
+
+    fn folder_rows(
+        &self,
+        typing: &FolderField,
+        host: &crate::attach::Host,
+        cx: &Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
         let row = |id: String, words: String| {
             button(id, words)
                 .h(px(T::ROW * 0.8))
@@ -257,7 +315,8 @@ impl Workbench {
         };
         let mut rows = vec![
             div()
-                .w(px(T::HERE_WIDTH))
+                .when(typing.popup.is_some(), |d| d.w_full())
+                .when(typing.popup.is_none(), |d| d.w(px(T::HERE_WIDTH)))
                 .h(px(T::ROW))
                 .px(px(T::S8 - T::BORDER_WIDTH))
                 .rounded(px(T::CONTROL_RADIUS))
@@ -272,7 +331,7 @@ impl Workbench {
             rows.push(
                 row(
                     format!("empty-tab-dir-found-{n}"),
-                    home_relative(&self.host, path),
+                    home_relative(host, path),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.folder_chosen(&chosen, cx)))
                 .into_any_element(),
@@ -313,7 +372,7 @@ impl Workbench {
     ) {
         if self.layout.folder_field.is_none() {
             self.layout.choosing_dir = Some(space.to_owned());
-            self.begin_folder_field(space.to_owned(), window, cx);
+            self.begin_folder_field(SpaceFilter::local(space.to_owned()), None, window, cx);
         }
         if let Some(typing) = &self.layout.folder_field {
             typing.field.update(cx, |f, cx| {

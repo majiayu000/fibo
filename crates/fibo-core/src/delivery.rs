@@ -72,6 +72,7 @@ pub fn resendable(request: &Request) -> bool {
     match request {
         Request::Edit { request, .. }
         | Request::DecideOutcome { request, .. }
+        | Request::DecideRunOutcome { request, .. }
         | Request::AddFolderSpace { request, .. } => request.is_some(),
         Request::Brief(_, request) | Request::BriefAll(_, request) => resendable(request),
         Request::Launch { .. }
@@ -79,6 +80,7 @@ pub fn resendable(request: &Request) -> bool {
         | Request::Once { .. }
         | Request::Workspace
         | Request::RecognitionStatus
+        | Request::AgentCommands
         | Request::Quotas
         | Request::Plugins
         | Request::ReloadPlugins => true,

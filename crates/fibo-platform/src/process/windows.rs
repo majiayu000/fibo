@@ -6,8 +6,9 @@ use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentThread, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
-    SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, TerminateProcess, WaitForSingleObject,
+    GetCurrentThread, INFINITE, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+    TerminateProcess, WaitForSingleObject,
 };
 
 /// Neither a console nor a Ctrl+C to share with whatever started it.
@@ -155,6 +156,29 @@ pub fn kill(pid: i32) {
             TerminateProcess(process.as_raw_handle(), 1);
         }
     }
+}
+
+/// Verify and stop on one handle. Reopening the pid could refer to a new process.
+pub fn terminate_if_started(pid: u32, expected: u64) -> io::Result<bool> {
+    // SAFETY: ownership of a successful OpenProcess result is transferred once.
+    unsafe {
+        let raw = OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
+            0,
+            pid,
+        );
+        if raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let process = OwnedHandle::from_raw_handle(raw);
+        if crate::inspect::handle_started_micros(&process)? != expected {
+            return Ok(false);
+        }
+        if TerminateProcess(process.as_raw_handle(), 1) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(true)
 }
 
 pub fn terminate(pid: i32) -> io::Result<()> {

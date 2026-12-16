@@ -652,7 +652,7 @@ impl Parser {
         }
         self.card.end_wait(before, at);
         if self.card.turn == Turn::Waiting {
-            self.card.waiting_episode += 1;
+            self.card.begin_wait();
         } else {
             self.completed_while_waiting = false;
             self.child_wait_from = None;

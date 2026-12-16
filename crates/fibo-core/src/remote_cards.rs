@@ -9,6 +9,15 @@ use crate::subagents::WorkflowRun;
 use crate::{status, status_group};
 use fibo_core_types as rp;
 
+/// A remote card's optional turn has the same pre-first-turn meaning as a
+/// local ControlTarget. A shell cannot answer on a conversation's behalf.
+pub fn control_target(card: &rp::Card) -> Option<crate::protocol::ControlTarget> {
+    Some(crate::protocol::ControlTarget {
+        session: card.session.clone()?,
+        turn: card.turn.clone().unwrap_or_default(),
+    })
+}
+
 /// The spaces listed, and those put aside, as the cards name them.
 pub fn spaces(w: &Workspace) -> (Vec<rp::Space>, Vec<rp::Space>) {
     let space = |s: &Space| rp::Space {
@@ -82,6 +91,10 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
         None => rp::Phase::Shell,
     };
     let unbound = unbound(w, seen, &t.id);
+    let update = seen
+        .terminal_update
+        .get(&t.id)
+        .filter(|_| trust.is_none() && unbound.is_some());
     let note = unbound.filter(|_| trust.is_none()).and_then(|_| {
         (seen.terminal_update.get(&t.id).map(|p| p.note()))
             .or_else(|| seen.terminal_notes.get(&t.id).map(|n| n.note.clone()))
@@ -101,6 +114,7 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
         phase,
         agent: agent.map(|a| a.key().to_lowercase()),
         session: session.map(|s| s.id.clone()),
+        run: session.and_then(|s| w.session_run(s)).map(|run| run.token),
         title: Some(
             session
                 .map(|s| w.session_title(s))
@@ -108,6 +122,11 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
                 .unwrap_or_else(|| cwd.clone()),
         ),
         approval: content.and_then(|c| said(&c.approval)),
+        wait_instance: match (trust, update) {
+            (Some(p), _) => said(&p.instance),
+            (_, Some(p)) => said(&p.instance),
+            _ => content.and_then(|c| c.wait_instance.clone()),
+        },
         waiting: content.and_then(|c| asked(c).or_else(|| said(crate::i18n::say(&c.waiting)))),
         wait_kind: content.and_then(|c| wait_kind(c)),
         status: status.map(|s| s.key().to_owned()),
@@ -119,11 +138,9 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
         }),
         // Before any conversation, with no folder to trust first. `note` still says it for
         // phones from before they could answer it.
-        update: (seen.terminal_update.get(&t.id))
-            .filter(|_| trust.is_none() && unbound.is_some())
-            .map(|p| rp::UpdateAsk {
-                question: p.question.clone(),
-            }),
+        update: update.map(|p| rp::UpdateAsk {
+            question: p.question.clone(),
+        }),
         column: session
             .and_then(|s| status_group::column(w, s, now))
             .map(|c| c.key().to_owned()),
@@ -330,6 +347,7 @@ mod tests {
         seen.terminal_reports.insert(
             shell.clone(),
             crate::protocol::ProgramReport {
+                child_pending: false,
                 state: "blocked".into(),
                 kind: None,
                 progress: None,
@@ -396,6 +414,7 @@ mod tests {
         seen.terminal_update.insert(
             id.clone(),
             crate::protocol::UpdatePrompt {
+                instance: String::new(),
                 agent: crate::agent::Agent::Codex,
                 question: "Update available · 0.169.0 → 0.172.0".into(),
             },
@@ -410,6 +429,7 @@ mod tests {
         seen.terminal_trust.insert(
             id.clone(),
             crate::protocol::TrustPrompt {
+                instance: String::new(),
                 agent: crate::agent::Agent::Codex,
                 question: "Trust this folder?".into(),
                 folder: "/project".into(),

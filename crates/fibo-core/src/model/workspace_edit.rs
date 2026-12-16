@@ -69,23 +69,31 @@ impl Workspace {
     }
     fn complete_review(
         &mut self,
+        facts: &Workspace,
         id: &str,
         seen: &SeenSession,
         version: &str,
-        terminal: Option<&str>,
+        run: Option<&AgentRun>,
+        input: Option<u64>,
     ) -> Result<(), String> {
-        let session = self.check_seen(id, seen)?;
-        if self.session_outcome_version(id).as_deref() != Some(version) {
+        let session = facts.check_seen(id, seen)?;
+        if facts.session_outcome_version(id).as_deref() != Some(version) {
             return Err(t!("这次看到的结局已变，请刷新后再操作").into());
         }
-        if crate::status::live_terminal(self, session).map(|t| t.id.as_str()) != terminal
-            || terminal.is_some_and(|t| self.current_agent(t).is_none_or(|s| s.id != id))
+        if run.is_some() && (input.is_none() || facts.review_input(id) != input) {
+            return Err(t!("终端有新输入或关闭条件已变化，已保留画面").into());
+        }
+        let terminal = run.map(|r| r.terminal.as_str());
+        if crate::status::live_terminal(facts, session).map(|t| t.id.as_str()) != terminal
+            || run.is_some_and(|r| {
+                r.session != id || facts.agent_run(&r.terminal).as_ref() != Some(r)
+            })
         {
             return Err(t!("这个会话的终端已变，请刷新后再验收").into());
         }
         let now = crate::content::now();
-        if !crate::status::can_complete_review(self, session, now) {
-            return Err(t!("这个会话现在不能验收，请刷新后再操作").into());
+        if let Some(reason) = crate::status::review_refusal(facts, session, now) {
+            return Err(reason);
         }
         if let Some(terminal) = terminal {
             self.edit_tabs(Edit::ClosePane {
@@ -305,6 +313,16 @@ impl Workspace {
         }
     }
     pub fn edit(&mut self, edit: Edit) -> Result<(), String> {
+        self.edit_with_snapshot(edit, None)
+    }
+
+    /// Review and conditional closure need live evidence. This read-only snapshot may
+    /// omit archived sessions. Always apply edits to the full workspace.
+    pub fn edit_with_snapshot(
+        &mut self,
+        edit: Edit,
+        snapshot: Option<&Workspace>,
+    ) -> Result<(), String> {
         match edit {
             Edit::Settings(settings) => {
                 if !(1..=365).contains(&settings.stale_days)
@@ -476,12 +494,53 @@ impl Workspace {
                 }
                 self.change_outcome(&id, outcome, at, not_ui!("用户操作"))?;
             }
-            Edit::CompleteReview {
+            Edit::CompleteReview {} => return Err(t!("请更新 Fibo 后重新验收，已保留画面").into()),
+            Edit::AcceptReview {
                 id,
                 seen,
                 version,
-                terminal,
-            } => self.complete_review(&id, &seen, &version, terminal.as_deref())?,
+                run,
+                input,
+            } => self.complete_review(
+                snapshot.ok_or(t!("这个会话现在不能验收，请刷新后再操作"))?,
+                &id,
+                &seen,
+                &version,
+                run.as_ref(),
+                input,
+            )?,
+            Edit::CloseCompleted {
+                run,
+                input,
+                turn,
+                version,
+            } => {
+                let changed = t!("完成记录、运行的 Agent 或轮次已变化，已保留画面");
+                let facts = snapshot.ok_or(changed)?;
+                let s = facts.current_agent(&run.terminal).ok_or(changed)?;
+                if s.outcome != Outcome::Completed
+                    || facts.session_outcome_version(&s.id).as_ref() != Some(&version)
+                    || facts.current_turn(&s.id) != Some(turn.as_str())
+                    || facts.agent_run(&run.terminal).as_ref() != Some(&run)
+                    || crate::status::live_terminal(facts, s).is_none()
+                    || facts
+                        .content
+                        .get(&s.id)
+                        .and_then(|c| c.ended_turn())
+                        .is_none()
+                {
+                    return Err(changed.into());
+                }
+                if facts.review_input(&s.id) != Some(input) {
+                    return Err(t!("终端有新输入或关闭条件已变化，已保留画面").into());
+                }
+                if let Some(reason) = crate::status::close_refusal(facts, s) {
+                    return Err(reason);
+                }
+                self.edit_tabs(Edit::ClosePane {
+                    terminal: run.terminal,
+                })?;
+            }
             Edit::AssignTask { id, task } => {
                 if task
                     .as_ref()

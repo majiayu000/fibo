@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 /// The reply to `ask`: what an approval asks about, read on the machine.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ask {
+    /// Issued for the exact prompt and CLI execution returned by a scoped read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
     /// The question on screen, as a card's `approval` has it.
     pub question: String,
     /// The title as the CLI writes it: `Bash command`, `Edit file`.

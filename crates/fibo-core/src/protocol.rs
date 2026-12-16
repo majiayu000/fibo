@@ -12,7 +12,8 @@ pub mod revert;
 pub use frame::*;
 pub use host_worker::HostWorker;
 pub use input::{
-    AgentControl, ApprovalAnswer, ControlTarget, PictureInput, TrustPrompt, TurnInput, UpdatePrompt,
+    AgentControl, ApprovalAnswer, ControlTarget, FirstAnswer, PictureInput, TrustPrompt, TurnInput,
+    UpdatePrompt,
 };
 pub use large_reply::{receive_client_hello, receive_reply, send_client_hello, send_reply};
 pub use plugins::{InstalledPlugin, PluginChange, PluginInstall};
@@ -198,6 +199,8 @@ pub enum Reply {
         subject: String,
     },
     Recognition(RecognitionStatus),
+    /// None if the login shell could not answer. An empty list means it found none.
+    AgentCommands(Option<Vec<String>>),
     /// [`Request::Quotas`].
     Quotas(Vec<(crate::agent::Agent, crate::quota::Quota)>),
     /// [`Request::InstallPlugin`].
@@ -239,7 +242,7 @@ pub enum Reply {
         session: Option<String>,
         text: Option<String>,
     },
-    /// [`Request::AwaitInterrupt`]: the turn ended; whether a command it left was closed too.
+    /// [`AgentControl::AwaitInterrupt`]: the turn ended; whether a command it left was closed too.
     Interrupted {
         closed_background: bool,
     },
@@ -371,6 +374,16 @@ pub struct Handed {
     /// Per-terminal capability token authenticating `Request::Hook` after handoff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hook_token: Option<String>,
+    /// Display identity only. A receiving host must re-observe approval rights.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<HandedWait>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedWait {
+    pub target: ControlTarget,
+    pub key: String,
+    pub logged: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -514,6 +527,9 @@ pub struct TerminalNote {
 /// Protocol: its own words, kept as reported. A program that says nothing has none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgramReport {
+    /// Another record still needs attention even if this root reports completion.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub child_pending: bool,
     /// idle, working, done, blocked or error.
     pub state: String,
     /// permission, question or auth, when a blocked program said which.

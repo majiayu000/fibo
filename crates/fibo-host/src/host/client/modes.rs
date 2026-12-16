@@ -263,6 +263,7 @@ mod tests {
             http_asks: HashMap::new(),
             screen_waits: HashMap::new(),
             screen_answered: HashMap::new(),
+            waits: HashMap::new(),
             title_busy: HashMap::new(),
             screen_busy: HashMap::new(),
             hooks: Default::default(),

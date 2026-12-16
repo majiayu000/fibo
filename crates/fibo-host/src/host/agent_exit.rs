@@ -21,14 +21,23 @@ impl Host {
         }
         // A wrapper's child can exit first. Only exit of the last associated PID changes
         // the session, and a later rebind wins over a previously deferred write.
-        let Some(id) = self.agent_pids.remove(&pid) else {
+        let Some(process) = self.agent_pids.remove(&pid) else {
             return launch;
         };
+        let id = process.session;
+        let before = self.workspace.revision;
         let persisted = self.persist_agent_exit(&id);
         if persisted.is_err() && self.pending_agent_exits.sessions.insert(id) {
             self.wake_exit_retry();
         }
-        launch.and(persisted)
+        // The last pid can leave before a failed write is retried. A remaining
+        // wrapper can also become unambiguous without changing the stored session.
+        let published = if self.workspace.revision == before {
+            self.bump_overlay_revision()
+        } else {
+            Ok(())
+        };
+        launch.and(persisted).and(published)
     }
 
     pub(super) fn launch_attempt_exited(
@@ -85,7 +94,7 @@ impl Host {
     }
 
     fn persist_agent_exit(&mut self, id: &str) -> io::Result<()> {
-        if self.agent_pids.values().any(|other| other == id) {
+        if self.agent_pids.values().any(|other| other.session == id) {
             return Ok(());
         }
         let mut next = self.workspace.clone();
@@ -232,8 +241,8 @@ mod tests {
         next.agent_sessions
             .push(super::super::tests::session("assistant", 10, Some("shell"), true).into());
         host.commit(next).unwrap();
-        host.agent_pids.insert(11, "assistant".into());
-        host.agent_pids.insert(12, "assistant".into());
+        host.bind_process(11, "shell", "assistant");
+        host.bind_process(12, "shell", "assistant");
         host.agent_exited(11).unwrap();
         assert!(host.workspace.current_agent("shell").is_some());
 
@@ -248,7 +257,7 @@ mod tests {
         assert!(host.workspace.current_agent("shell").is_some());
 
         db.execute_batch("DROP TRIGGER failed_exit").unwrap();
-        host.agent_pids.insert(13, "assistant".into());
+        host.bind_process(13, "shell", "assistant");
         host.retry_agent_exits().unwrap();
         assert!(
             host.workspace.current_agent("shell").is_some(),

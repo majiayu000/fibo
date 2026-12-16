@@ -169,7 +169,7 @@ impl Host {
     /// their Stop. Each (session, log, task ids) comes up once; reading the log takes long
     /// enough that the caller lets go of the host first.
     fn shells_lost(&mut self) -> Vec<(String, PathBuf, Vec<String>)> {
-        let live: HashSet<&String> = self.agent_pids.values().collect();
+        let live: HashSet<&String> = self.agent_pids.values().map(|p| &p.session).collect();
         let watch = &mut self.shell_watch;
         self.workspace
             .agent_sessions
@@ -188,7 +188,8 @@ impl Host {
     fn shell_targets(&self) -> Vec<(String, u32, Tasks)> {
         self.agent_pids
             .iter()
-            .filter_map(|(pid, id)| {
+            .filter_map(|(pid, p)| {
+                let id = &p.session;
                 let c = self.workspace.content.get(id)?;
                 // A turn that starts again clears its shells (see `Parser::phase`).
                 if c.shells.is_empty() {
@@ -549,6 +550,7 @@ mod tests {
         host.shell_watch
             .found_now("s", vec!["10".into(), "11".into()], &host.workspace, &both);
         let said = Said {
+            child_pending: false,
             state: "done".into(),
             kind: None,
             progress: None,
@@ -624,7 +626,7 @@ mod tests {
                 ..Default::default()
             }),
         );
-        host.agent_pids.insert(std::process::id(), "s".into());
+        host.bind_process(std::process::id(), "t", "s");
         let jobs = |host: &Host| {
             let mut w = host.workspace.clone();
             host.overlay_shells(&mut w);
@@ -694,7 +696,7 @@ mod tests {
                 ..Default::default()
             }),
         );
-        host.agent_pids.insert(std::process::id(), "s".into());
+        host.bind_process(std::process::id(), "t", "s");
         let lost = host.shells_lost();
         let (id, path, ids) = &lost[0];
         let tasks = crate::shell_log::commands_in_session(path, ids).unwrap();

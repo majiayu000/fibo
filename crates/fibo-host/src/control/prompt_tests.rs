@@ -304,7 +304,7 @@ fn a_known_busy_turn_needs_progress_even_after_the_startup_grace() {
         session: "review",
         prior_turn: Some("old"),
         phase: Phase::Working,
-        waiting_episode: 0,
+        waiting: None,
     };
     let ready = |key, secs| {
         let w = state(Turn::Completed, key, 2);

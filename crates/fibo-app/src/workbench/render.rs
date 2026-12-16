@@ -48,7 +48,7 @@ impl Render for Workbench {
             && self.layout.panes.is_empty();
         // A navigation or pane sync can still request focus after the user started typing.
         if self.nav.pending_focus
-            && (self.layout.worktree_form.is_some() || self.machine_name_focused(window, cx))
+            && (self.layout.worktree_form.is_some() || self.space_input_focused(window, cx))
         {
             self.nav.pending_focus = false;
         }

@@ -194,9 +194,20 @@ impl Workbench {
             cx.notify();
         }
     }
+    pub(super) fn toggle_card_menu(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.overview.here = None;
+        self.overview.card_menu = if self.overview.card_menu.as_ref().is_some_and(|s| s.id == id) {
+            None
+        } else {
+            self.shown_session(id)
+        };
+        cx.notify();
+    }
+
     pub(super) fn session_actions(
         &self,
         session: &AgentSession,
+        shown: &ShownSession,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let save = session.clone();
@@ -235,10 +246,9 @@ impl Workbench {
             ("reopen", t!("撤销结局"), Outcome::Open),
         ]
         .into_iter()
-        .filter(|(_, _, o)| *o != session.outcome)
+        .filter(|(_, _, o)| *o != shown.seen.outcome)
         {
-            let id = session.id.clone();
-            let settled = session.clone();
+            let settled = shown.clone();
             menu = menu.child(
                 button(gpui::SharedString::from(format!("card-{key}")), label).on_click(
                     cx.listener(move |this, _, window, cx| {
@@ -246,23 +256,16 @@ impl Workbench {
                         this.overview.card_menu = None;
                         // 标记完成 on a session with its terminal open goes to that pane
                         // and plays the animation there, as the pane's own button does.
-                        if outcome == Outcome::Completed
-                            && let Some(t) = live_terminal(&this.workspace, &settled)
+                        let focus = settled.terminal.as_ref().filter(|t| {
+                            outcome == Outcome::Completed
+                                && this.workspace.terminal_tab(t).is_some()
+                                && this.layout.panes.contains_key(*t)
+                        });
+                        if this.settle_session(&settled, outcome.clone(), focus.is_some(), cx)
+                            && let Some(t) = focus
                         {
-                            let t = t.id.clone();
-                            if this.focus_terminal(&t, window, cx) {
-                                this.settle_session(&settled, outcome.clone(), true, cx);
-                                return;
-                            }
+                            this.focus_terminal(t, window, cx);
                         }
-                        this.edit(
-                            Edit::SetOutcome {
-                                seen: None,
-                                id: id.clone(),
-                                outcome: outcome.clone(),
-                            },
-                            cx,
-                        );
                     }),
                 ),
             );

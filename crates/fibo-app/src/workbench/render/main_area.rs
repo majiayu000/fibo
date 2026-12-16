@@ -1,5 +1,6 @@
 //! The main column's notices, active page and pane grid.
 use super::*;
+use gpui::KeyDownEvent;
 
 fn menu_status(cx: &gpui::App, embedded: bool) -> Option<String> {
     // The menu bar watches the host of the outer window.
@@ -98,6 +99,14 @@ impl Workbench {
         if let Some(form) = &self.tasks.form {
             main = main.child(self.form_panel(form, window, cx));
         } else if let Some(page) = page {
+            // Enter must target the same rendered card as the button, even if
+            // the workspace changes before this listener runs.
+            let completion = self
+                .overview
+                .cleanup
+                .get(self.overview.cleanup_index)
+                .and_then(|id| self.workspace.agent_sessions.iter().find(|s| &s.id == id))
+                .map(|s| self.queue_completion(s));
             main = main.child(
                 div()
                     .flex_1()
@@ -117,7 +126,7 @@ impl Workbench {
                             }
                         }),
                     )
-                    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                         let k = &event.keystroke;
                         if this.review_changes_view().is_some() && !k.modifiers.modified() {
                             if k.key == "escape" {
@@ -133,7 +142,9 @@ impl Workbench {
                             }
                             return;
                         }
-                        if !k.modifiers.modified() && this.cleanup_key(&k.key, window, cx) {
+                        if !k.modifiers.modified()
+                            && this.cleanup_key(&k.key, completion.as_ref(), window, cx)
+                        {
                             cx.stop_propagation();
                             return;
                         }

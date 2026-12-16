@@ -4,11 +4,20 @@ pub(super) fn fixture() -> (Host, std::path::PathBuf) {
     fs::create_dir_all(&root).unwrap();
     let (store, _) = Store::open(&root).unwrap();
     let index = crate::log_index::Index::open(&root, vec![]).unwrap();
-    let transcripts = Arc::new(Mutex::new(index.fork(&root).unwrap()));
-    let host = Host {
+    (test_host(&root, store, Workspace::default(), index), root)
+}
+
+pub(super) fn test_host(
+    root: &Path,
+    store: Store,
+    workspace: Workspace,
+    index: crate::log_index::Index,
+) -> Host {
+    let transcripts = Arc::new(Mutex::new(index.fork(root).unwrap()));
+    Host {
         transcripts,
         store,
-        workspace: Workspace::default(),
+        workspace,
         terminals: HashMap::new(),
         terminal_tokens: HashMap::new(),
         closed: Default::default(),
@@ -37,6 +46,7 @@ pub(super) fn fixture() -> (Host, std::path::PathBuf) {
         http_asks: HashMap::new(),
         screen_waits: HashMap::new(),
         screen_answered: HashMap::new(),
+        waits: HashMap::new(),
         title_busy: HashMap::new(),
         screen_busy: HashMap::new(),
         hooks: Default::default(),
@@ -44,8 +54,7 @@ pub(super) fn fixture() -> (Host, std::path::PathBuf) {
         shell_watch: Default::default(),
         reconciled: HashMap::new(),
         remote: None,
-    };
-    (host, root)
+    }
 }
 pub(super) fn session(
     id: &str,
@@ -243,6 +252,7 @@ fn a_program_report_outranks_screen_guesses_and_ends_with_its_program() {
     host.title_busy
         .insert("t".into(), BusyCue::new("live", 1, None));
     let said = |state: &str, msg: &str| Said {
+        child_pending: false,
         state: state.into(),
         kind: None,
         progress: None,
@@ -319,9 +329,10 @@ fn a_permission_wait_reaches_the_first_banner_without_enabling_terminal_answers(
     use serde_json::json;
 
     let (mut host, root) = fixture();
+    host.workspace = fibo_core::sample::every_state();
     host.workspace.settings.notifications = true;
-    host.workspace.agent_sessions = vec![session("live", 0, Some("t"), true).into()];
-    let waiting = Content {
+    let mut waiting = Content {
+        interactive: true,
         turn: Turn::Waiting,
         turn_key: "turn".into(),
         turn_started: 7,
@@ -331,7 +342,7 @@ fn a_permission_wait_reaches_the_first_banner_without_enabling_terminal_answers(
     };
     host.workspace
         .content
-        .insert("live".into(), Arc::new(waiting.clone()));
+        .insert("waiting".into(), Arc::new(waiting.clone()));
     let declaration: serde_json::Value =
         serde_json::from_str(include_str!("../../../../plugins/opencode/agent.json")).unwrap();
     let rules =
@@ -342,18 +353,23 @@ fn a_permission_wait_reaches_the_first_banner_without_enabling_terminal_answers(
     ] {
         let tail = format!("┃  △ Permission required\n┃  → Read src/main.rs\n┃  {buttons}\n");
         host.screen_waits
-            .insert("t".into(), explain(rules.clone(), &tail));
+            .insert("pty-waiting".into(), explain(rules.clone(), &tail));
         let expected = Content {
             permission_prompt: true,
+            live_pending: true,
             ..waiting.clone()
         };
         let snapshot = host.snapshot();
-        assert_eq!(snapshot.content["live"].as_ref(), &expected);
-        assert_eq!(host.workspace.content["live"].as_ref(), &waiting);
+        assert_eq!(snapshot.content["waiting"].as_ref(), &expected);
+        assert_eq!(host.workspace.content["waiting"].as_ref(), &waiting);
 
         let mut old = serde_json::to_value(&expected).unwrap();
         assert_eq!(
             old.as_object_mut().unwrap().remove("permission_prompt"),
+            Some(json!(true))
+        );
+        assert_eq!(
+            old.as_object_mut().unwrap().remove("live_pending"),
             Some(json!(true))
         );
         assert_eq!(serde_json::from_value::<Content>(old).unwrap(), waiting);
@@ -361,7 +377,7 @@ fn a_permission_wait_reaches_the_first_banner_without_enabling_terminal_answers(
 
     let shared = Arc::new(Mutex::new(host));
     let claim = Request::ClaimNotification {
-        session: "live".into(),
+        session: "waiting".into(),
         key: "waiting:turn:7:1".into(),
         desktop: None,
         approval: true,
@@ -376,29 +392,27 @@ fn a_permission_wait_reaches_the_first_banner_without_enabling_terminal_answers(
     }
     // Two routes to the same desktop share a receipt. Another desktop gets its own.
     for (desktop, expected) in [("desk", true), ("desk", false), ("laptop", true)] {
-        let remote = Request::ClaimNotification {
-            session: "live".into(),
-            key: "waiting:turn:7:1".into(),
-            desktop: Some(desktop.into()),
-            approval: false,
-        };
-        assert!(matches!(client::dispatch(&shared, remote).unwrap(),
-            Reply::NotificationClaimed(received) if received == expected));
+        assert_eq!(
+            notification_claimed(&shared, "waiting", "waiting:turn:7:1", Some(desktop)),
+            expected
+        );
     }
+    waiting.begin_wait();
+    lock(&shared)
+        .unwrap()
+        .workspace
+        .content
+        .insert("waiting".into(), Arc::new(waiting.clone()));
     for (sound, expected) in [(false, false), (true, true), (true, false)] {
         {
             let mut host = lock(&shared).unwrap();
             host.workspace.settings.notifications = false;
             host.workspace.settings.sound = sound;
         }
-        let sound_only = Request::ClaimNotification {
-            session: "live".into(),
-            key: "waiting:turn:7:2".into(),
-            desktop: None,
-            approval: false,
-        };
-        assert!(matches!(client::dispatch(&shared, sound_only).unwrap(),
-            Reply::NotificationClaimed(received) if received == expected));
+        assert_eq!(
+            notification_claimed(&shared, "waiting", "waiting:turn:7:2", None),
+            expected
+        );
     }
     let mut host = lock(&shared).unwrap();
     let question = explain(
@@ -406,9 +420,103 @@ fn a_permission_wait_reaches_the_first_banner_without_enabling_terminal_answers(
         "Which option?\n❯ 1. First\n  2. Second\nEnter to select · Esc to cancel",
     );
     assert_eq!(question.question(), Some("Which option?"));
-    host.screen_waits.insert("t".into(), question);
-    assert_eq!(host.snapshot().content["live"].as_ref(), &waiting);
+    host.screen_waits.insert("pty-waiting".into(), question);
+    assert_eq!(
+        host.snapshot().content["waiting"].as_ref(),
+        &Content {
+            live_pending: true,
+            waiting: "Which option?".into(),
+            choices: vec!["First".into(), "Second".into()],
+            ..waiting
+        }
+    );
     drop(host);
+    drop(shared);
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn notification_claimed(shared: &Shared, session: &str, key: &str, desktop: Option<&str>) -> bool {
+    let request = Request::ClaimNotification {
+        desktop: desktop.map(str::to_owned),
+        session: session.into(),
+        key: key.into(),
+        approval: false,
+    };
+    let Reply::NotificationClaimed(claimed) = client::dispatch(shared, request).unwrap() else {
+        panic!("unexpected notification reply");
+    };
+    claimed
+}
+
+#[test]
+fn waits_are_unique_after_a_screen_only_answer() {
+    use fibo_core::hook::Event;
+    let (mut host, root) = fixture();
+    host.workspace = fibo_core::sample::every_state();
+    host.workspace.settings.notifications = true;
+    let shared = Arc::new(Mutex::new(host));
+    let ask = |topic: &str| {
+        let question = crate::screen_rules::explain(
+            crate::screen_rules::default_rules(),
+            &format!("{topic}?\n❯ 1. First\n  2. Second\nEnter to select · Esc to cancel"),
+        );
+        assert!(question.waiting());
+        let mut host = lock(&shared).unwrap();
+        host.set_screen_wait("pty-running", Some(question)).unwrap();
+        let snap = host.snapshot();
+        assert_eq!(
+            snap.content["running"].turn,
+            fibo_core::content::Turn::Waiting
+        );
+        snap.content["running"].event_key(Event::Waiting)
+    };
+    let claim = |key: &str| {
+        [None, Some("desk")].map(|desktop| notification_claimed(&shared, "running", key, desktop))
+    };
+    let a = ask("Which option");
+    assert_eq!(claim(&a), [true; 2]);
+    overlay::answer_screen_wait(&shared, "pty-running", Instant::now()).unwrap();
+    assert_eq!(
+        lock(&shared).unwrap().snapshot().content["running"].turn,
+        fibo_core::content::Turn::Running
+    );
+    let b = ask("Which color");
+    assert_ne!(a, b);
+    assert_eq!(claim(&b), [true; 2]);
+    let results = [claim(&a), claim(&b)];
+    drop(shared);
+    fs::remove_dir_all(root).unwrap();
+    assert_eq!(
+        results, [[false; 2]; 2],
+        "a late A must not replace B's receipt"
+    );
+}
+
+#[test]
+fn notification_claims_follow_current_attention_and_sound_settings() {
+    use fibo_core::hook::Event;
+    let (mut host, root) = fixture();
+    host.workspace = fibo_core::sample::every_state();
+    host.workspace.settings.sound = true;
+    host.workspace.settings.notifications = false;
+    let shared = Arc::new(Mutex::new(host));
+    let claim = |session: &str, event| {
+        let key = lock(&shared).unwrap().snapshot().content[session].event_key(event);
+        notification_claimed(&shared, session, &key, Some("desk"))
+    };
+    assert!(!claim("review", Event::Done));
+    assert!(claim("error", Event::Error));
+    lock(&shared).unwrap().workspace.settings.notifications = true;
+    assert!(claim("review", Event::Done));
+    for id in ["hidden", "deferred", "running"] {
+        assert!(!claim(id, Event::Waiting), "{id} has no waiting banner");
+    }
+    lock(&shared)
+        .unwrap()
+        .workspace
+        .quiet_spaces
+        .insert("space".into());
+    assert!(!claim("waiting", Event::Waiting));
     drop(shared);
     fs::remove_dir_all(root).unwrap();
 }

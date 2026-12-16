@@ -30,7 +30,21 @@ impl Workbench {
     pub(super) fn running_agents(&self, closing: &Closing) -> Vec<(String, Option<Phase>)> {
         let ids = match closing {
             Closing::Tab(id) => self.workspace.tab_terminals(id),
-            Closing::Pane(id) | Closing::Agent(id) | Closing::Unmatched(id) => vec![id.clone()],
+            Closing::Pane(id) | Closing::Unmatched(id) => vec![id.clone()],
+            Closing::Agent(run) => {
+                return self
+                    .workspace
+                    .agent_sessions
+                    .iter()
+                    .find(|s| s.id == run.session)
+                    .map(|s| {
+                        vec![(
+                            self.workspace.session_title(s),
+                            live_phase(&self.workspace, s),
+                        )]
+                    })
+                    .unwrap_or_default();
+            }
             Closing::Host => self.running_terminals(),
         };
         ids.into_iter()
@@ -62,7 +76,6 @@ impl Workbench {
         self.layout.menu = None;
         self.layout.tab_menu = None;
         self.layout.session_menu = None;
-        self.layout.remote_menu = None;
         self.layout.space_menu = None;
         let quiet = match closing {
             // A host that hands its terminals over ends none of them: nothing to confirm.
@@ -117,8 +130,8 @@ impl Workbench {
     pub(super) fn close_now(&mut self, closing: Closing, cx: &mut Context<Self>) {
         self.layout.confirm_close = None;
         // Only the Agent ends; its pane stays where it is, zoomed or not.
-        if let Closing::Agent(id) = closing {
-            return self.request(Request::StopAgent { id }, cx);
+        if let Closing::Agent(run) = closing {
+            return self.request(Request::StopRun(run), cx);
         }
         self.nav.zoomed = None;
         let (tab, edit) = match closing {

@@ -79,6 +79,7 @@ pub(super) fn send_queued_turn(
     id: &str,
     target: &ControlTarget,
 ) -> io::Result<()> {
+    let started = Instant::now();
     let (input, key) = {
         let host = lock(shared)?;
         let session = agent_control::session(&host.workspace, id, target)?;
@@ -106,7 +107,7 @@ pub(super) fn send_queued_turn(
         (live.input.clone(), key)
     };
     agent_control::write(shared, &input, id, Some(target), key, true)?;
-    typed_control(shared, id, key.contains(&b'\r'), Some(target))
+    typed_control(shared, id, key.contains(&b'\r'), Some(target), started)
 }
 
 #[derive(Clone, Copy)]
@@ -124,6 +125,7 @@ pub(super) fn send_message(
     submit: Option<&[u8]>,
     scope: MessageTarget<'_>,
 ) -> io::Result<()> {
+    let started = Instant::now();
     if text.contains('\x1b') {
         return Err(io::Error::other(t!("文本包含终端控制字符")));
     }
@@ -193,16 +195,19 @@ pub(super) fn send_message(
             MessageTarget::Session(session) => {
                 write_session(session, bytes.into_bytes(), true)?;
                 if let Some(session) = session {
-                    record_session_input(shared, id, session, false);
+                    record_session_input(shared, id, session, false, started);
                 }
             }
         }
-    }
-    // Do not clear a prompt that appeared during a report or attachment paste.
-    match scope {
-        MessageTarget::Session(None) => typed(shared, id, false)?,
-        MessageTarget::Control(target) => typed_control(shared, id, false, Some(target))?,
-        MessageTarget::Session(Some(_)) | MessageTarget::Report(_) | MessageTarget::Pictures(_) => {
+        // Do not clear a prompt that appeared during a report or attachment paste.
+        match scope {
+            MessageTarget::Session(None) => typed(shared, id, false, started)?,
+            MessageTarget::Control(target) => {
+                typed_control(shared, id, false, Some(target), started)?
+            }
+            MessageTarget::Session(Some(_))
+            | MessageTarget::Report(_)
+            | MessageTarget::Pictures(_) => {}
         }
     }
     let Some(submit) = submit else {
@@ -218,9 +223,13 @@ pub(super) fn send_message(
             target.write(shared, id, submit, false)?;
             // The message already went into the right pane. Status bookkeeping must
             // not make its receipt report a failure because the turn advanced.
-            if let Err(error) =
-                typed_control(shared, id, submit.contains(&b'\r'), target.control.as_ref())
-            {
+            if let Err(error) = typed_control(
+                shared,
+                id,
+                submit.contains(&b'\r'),
+                target.control.as_ref(),
+                started,
+            ) {
                 eprintln!("terminal {id}: recording a sent image message: {error}");
             }
             return Ok(());
@@ -231,10 +240,10 @@ pub(super) fn send_message(
     write_session(session, submit.to_vec(), false)?;
     let entered = submit.contains(&b'\r');
     if let Some(session) = session {
-        record_session_input(shared, id, session, entered);
+        record_session_input(shared, id, session, entered, started);
         Ok(())
     } else {
-        typed(shared, id, entered)
+        typed(shared, id, entered, started)
     }
 }
 
@@ -342,10 +351,20 @@ fn message_allowed(host: &Host, live: &live::Live, id: &str) -> io::Result<()> {
             crate::screen_rules::default_rules,
             crate::screen_rules::rules,
         );
-    if host.http_ask(id).is_some()
-        || menu == Some(OpenMenu::Approval)
-        || crate::screen_rules::explain(rules, &tail).blocks_chat_input()
+    let seen = crate::screen_rules::explain(rules, &tail);
+    let approval = host.http_ask(id).is_some() || seen.blocks_chat_input();
+    // A numbered choice or plan can take Enter even when option 1 isn't
+    // "Yes". A plain request for text has no numbered menu.
+    if !approval
+        && seen
+            .rule()
+            .is_some_and(|rule| rule.menu.side != crate::screen_rules::Side::None)
     {
+        return Err(io::Error::other(t!(
+            "它在等你选择，请先处理菜单，再检查输入框"
+        )));
+    }
+    if approval || menu == Some(OpenMenu::Approval) {
         return Err(io::Error::other(t!(
             "它在等你审批，先允许或拒绝，再发送消息"
         )));
@@ -410,6 +429,7 @@ pub(super) fn send_keys_for(
     keys: &[String],
     target: Option<&ControlTarget>,
 ) -> io::Result<()> {
+    let started = Instant::now();
     if keys.is_empty() || keys.len() > 64 {
         return Err(io::Error::other(t!("一次发 1 到 64 个按键")));
     }
@@ -443,10 +463,17 @@ pub(super) fn send_keys_for(
         (live.input.clone(), bytes)
     };
     agent_control::write(shared, &input, id, target, bytes, false)?;
-    typed_control(shared, id, keys.iter().any(|k| k == "enter"), target)
+    typed_control(
+        shared,
+        id,
+        keys.iter().any(|k| k == "enter"),
+        target,
+        started,
+    )
 }
 /// Raw input from another desktop's pane, written as it came.
 pub(in crate::host) fn type_input(shared: &Shared, id: &str, bytes: &[u8]) -> io::Result<()> {
+    let started = Instant::now();
     if bytes.is_empty() || bytes.len() > 64 << 10 {
         return Err(io::Error::other(t!("一次发 1 字节到 64 KiB")));
     }
@@ -464,58 +491,103 @@ pub(in crate::host) fn type_input(shared: &Shared, id: &str, bytes: &[u8]) -> io
         live.input.clone()
     };
     input.write(bytes)?;
-    typed(shared, id, bytes.contains(&b'\r'))
+    typed(shared, id, bytes.contains(&b'\r'), started)
 }
 /// How often the cursor is looked at again on the way to 「trust」, and how many times.
 const TRUST_STEP: Duration = Duration::from_millis(400);
 const TRUST_STEPS: usize = 6;
 
-/// Answers an Agent's 「trust this folder?」 from what the screen says right now, each key
-/// chosen from a fresh read: not trusting is Esc whatever the cursor is on; trusting
-/// is Enter only once the cursor is seen on that option. A CLI just up can swallow an arrow,
-/// so the arrow goes again if the cursor has not moved, and never a blind Enter.
-pub(in crate::host) fn answer_trust(
+/// Re-read the same startup prompt at the head of the writer queue before
+/// each key. An arrow on a trust picker may be swallowed. Enter is permitted
+/// only when the fresh screen actually shows the cursor on Yes.
+pub(in crate::host) fn answer_first(
     shared: &Shared,
     id: &str,
-    folder: &str,
-    trust: bool,
+    instance: Option<String>,
+    answer: FirstAnswer,
 ) -> io::Result<()> {
     let terminal = lock(shared)?
         .terminals
         .get(id)
         .cloned()
         .ok_or_else(|| io::Error::other("terminal not found"))?;
+    let input = lock(&terminal)?.input.clone();
     for _ in 0..TRUST_STEPS {
-        let (input, bytes, done) = {
+        let weak = Arc::downgrade(shared);
+        let terminal = terminal.clone();
+        let name = id.to_owned();
+        let instance = instance.clone();
+        let answer = answer.clone();
+        let (progress, pressed) = std::sync::mpsc::channel();
+        input.write_from(move || {
+            let shared = weak.upgrade().ok_or_else(approval::gone)?;
+            let host = lock(&shared)?;
+            let id = name.as_str();
+            if !host
+                .terminals
+                .get(id)
+                .is_some_and(|t| Arc::ptr_eq(t, &terminal))
+            {
+                return Err(approval::gone());
+            }
             let mut live = lock(&terminal)?;
             if live.exited {
                 return Err(io::Error::other("terminal has exited"));
             }
             let tail = live.vt.tail_text(usize::from(live.rows))?;
-            let seen = crate::screen_ask::trust_screen(&tail)
-                .filter(|s| s.folder == folder)
-                .ok_or_else(|| {
-                    io::Error::other(t!("画面上已经没有这个信任提示了，可能已经答过"))
-                })?;
-            let bytes = match (trust, seen.on_yes) {
-                (false, _) => b"\x1b".to_vec(),
-                (true, true) => b"\r".to_vec(),
-                (true, false) => {
-                    let cursor = live
-                        .vt
-                        .terminal()
-                        .mode(fibo_core::terminal::libghostty_vt::terminal::Mode::DECCKM)
-                        .unwrap_or(false);
-                    key_bytes(seen.toward_yes, cursor)?
+            let (bytes, done) = match answer {
+                FirstAnswer::Update { update } => {
+                    let stale = || io::Error::other(t!("它已经不在问要不要更新了"));
+                    let shown = crate::screen_ask::update_screen(&tail).ok_or_else(stale)?;
+                    if host.workspace.current_agent(id).is_some()
+                        || crate::screen_ask::trust_screen(&tail).is_some()
+                        || instance.is_some_and(|key| {
+                            !host.recognition.terminal_update.get(id).is_some_and(|p| {
+                                p.instance == key
+                                    && p.agent == shown.agent
+                                    && p.question == shown.question
+                            })
+                        })
+                    {
+                        return Err(stale());
+                    }
+                    (vec![if update { b'1' } else { 0x1b }], true)
+                }
+                FirstAnswer::Trust { folder, trust } => {
+                    let seen = crate::screen_ask::trust_screen(&tail)
+                        .filter(|s| s.folder == folder)
+                        .filter(|s| {
+                            instance.is_none_or(|key| {
+                                host.recognition.terminal_trust.get(id).is_some_and(|p| {
+                                    p.instance == key
+                                        && p.agent == s.agent
+                                        && p.question == s.question
+                                        && p.folder == s.folder
+                                })
+                            })
+                        })
+                        .ok_or_else(|| {
+                            io::Error::other(t!("画面上已经没有这个信任提示了，可能已经答过"))
+                        })?;
+                    match (trust, seen.on_yes) {
+                        (false, _) => (vec![0x1b], true),
+                        (true, true) => (vec![b'\r'], true),
+                        (true, false) => {
+                            let cursor = live
+                                .vt
+                                .terminal()
+                                .mode(fibo_core::terminal::libghostty_vt::terminal::Mode::DECCKM)
+                                .unwrap_or(false);
+                            (key_bytes(seen.toward_yes, cursor)?, false)
+                        }
+                    }
                 }
             };
             live.input_at = Some(Instant::now());
-            (live.input.clone(), bytes, !trust || seen.on_yes)
-        };
-        input.write(bytes)?;
-        // The card stops asking when the screen does, on its next quiet read: a key that
-        // did nothing leaves the question there to answer again.
-        if done {
+            let _ = progress.send(done);
+            Ok(bytes)
+        })?;
+        if pressed.recv().map_err(io::Error::other)? {
             return Ok(());
         }
         thread::sleep(TRUST_STEP);
@@ -524,78 +596,13 @@ pub(in crate::host) fn answer_trust(
         "光标没有移到「信任」那一项，没有按回车，请打开终端处理"
     )))
 }
-/// The key its CLI interrupts a turn with, while the terminal's conversation is working.
-/// The Agent stays and can be asked to go on, unlike `StopAgent`, which ends its process.
-/// A 「Task is still running」 menu on screen is answered instead, read under the lock the
-/// key goes out under: Enter only with the cursor on 「Cancel task」, since its other
-/// options leave the task running or quit the Agent.
-const PRESS_GAP_MS: u64 = 150;
-pub(super) fn interrupt(
-    shared: &Shared,
-    id: &str,
-    target: Option<&ControlTarget>,
-) -> io::Result<()> {
-    let w = lock(shared)?.snapshot();
-    let session = match target {
-        Some(target) => agent_control::session(&w, id, target)?,
-        None => w
-            .current_agent(id)
-            .ok_or_else(|| io::Error::other(t!("这个终端里没有 Agent 对话")))?,
-    };
-    let state = fibo_core::status::of(&w, session, fibo_core::content::now());
-    if state.phase() != fibo_core::status::Phase::Working {
-        return Err(io::Error::other(t!(
-            "Agent 现在是「{label}」，没有要中断的",
-            label = state.label()
-        )));
-    }
-    let cli = crate::agents::adapter(session.runtime);
-    let key = cli.interrupt_key();
-    let mut presses = 1;
-    let terminal = lock(shared)?
-        .terminals
-        .get(id)
-        .cloned()
-        .ok_or_else(|| io::Error::other("terminal not found"))?;
-    let input = {
-        let mut live = lock(&terminal)?;
-        if live.exited {
-            return Err(io::Error::other("terminal has exited"));
-        }
-        let tail = live.vt.tail_text(usize::from(live.rows))?;
-        let bytes: &[u8] = match crate::screen_ask::cancel_menu(&tail) {
-            None => {
-                presses = cli.interrupt_presses();
-                key
-            }
-            Some(menu) if menu.on_cancel => b"\r",
-            Some(_) => {
-                return Err(io::Error::other(t!(
-                    "画面上的菜单光标不在「Cancel task」上，没有替你选，请打开终端处理"
-                )));
-            }
-        };
-        live.input_at = Some(Instant::now());
-        let input = live.input.clone();
-        drop(live);
-        agent_control::write(shared, &input, id, target, bytes, true)?;
-        input
-    };
-    // Apart, or a CLI reads them as one Alt-Esc; the lock stays free for its output.
-    for _ in 1..presses {
-        thread::sleep(Duration::from_millis(PRESS_GAP_MS));
-        if !lock(&terminal)?.exited {
-            agent_control::write(shared, &input, id, target, key, false)?;
-        }
-    }
-    typed_control(shared, id, false, target)
-}
+
 /// The write succeeded. If the terminal has since rebound, leave the new
 /// conversation's question and the terminal's submission history alone.
-fn record_session_input(shared: &Shared, id: &str, session: &str, entered: bool) {
+fn record_session_input(shared: &Shared, id: &str, session: &str, entered: bool, started: Instant) {
     let result = lock(shared).and_then(|mut host| {
         if check_session(&host.workspace, id, Some(session)).is_ok() {
-            host.answer_screen_wait(id)?;
+            host.answer_screen_wait(id, started)?;
             if entered {
                 note_submission(&mut host, id);
             }
@@ -610,8 +617,8 @@ fn record_session_input(shared: &Shared, id: &str, session: &str, entered: bool)
 
 /// Same as typing in the app: the prompt on screen is no longer waiting on the user, and
 /// Enter submits.
-fn typed(shared: &Shared, id: &str, entered: bool) -> io::Result<()> {
-    typed_control(shared, id, entered, None)
+fn typed(shared: &Shared, id: &str, entered: bool, started: Instant) -> io::Result<()> {
+    typed_control(shared, id, entered, None, started)
 }
 
 fn typed_control(
@@ -619,13 +626,14 @@ fn typed_control(
     id: &str,
     entered: bool,
     target: Option<&ControlTarget>,
+    started: Instant,
 ) -> io::Result<()> {
     {
         let mut host = lock(shared)?;
         if let Some(target) = target {
             agent_control::session(&host.workspace, id, target)?;
         }
-        host.answer_screen_wait(id)?;
+        host.answer_screen_wait(id, started)?;
     }
     if entered {
         record_submission(shared, id)?;
@@ -655,8 +663,8 @@ mod session_tests {
 
         // The original received the bytes, then this terminal was rebound before
         // the sender got its receipt and tried to record the answer.
-        record_session_input(&shared, "t", "original", false);
-        record_session_input(&shared, "t", "original", true);
+        record_session_input(&shared, "t", "original", false, Instant::now());
+        record_session_input(&shared, "t", "original", true, Instant::now());
         {
             let host = lock(&shared).unwrap();
             assert!(
@@ -669,7 +677,7 @@ mod session_tests {
             assert!(!host.submits.contains_key("t"));
         }
 
-        record_session_input(&shared, "t", "replacement", true);
+        record_session_input(&shared, "t", "replacement", true, Instant::now());
         {
             let host = lock(&shared).unwrap();
             assert!(!host.screen_waits.contains_key("t"));

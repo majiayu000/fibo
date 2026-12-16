@@ -1,6 +1,21 @@
 //! What a sender asks of the workspace: one `Edit`, applied by `Workspace::edit`.
 use super::*;
 
+/// Projected per session. Only closing a reviewed pane depends on the input count.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunStamp {
+    pub token: String,
+    pub input: Option<u64>,
+}
+
+/// One Agent execution in a terminal. The token belongs to its observing host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentRun {
+    pub terminal: String,
+    pub session: String,
+    pub token: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Edit {
     Settings(Settings),
@@ -119,12 +134,22 @@ pub enum Edit {
         outcome: Outcome,
         seen: SeenSession,
     },
-    /// Finishes the seen review and closes its original live pane in one edit.
-    CompleteReview {
+    /// A request from an old client can replay its receipt, never acquire a target.
+    CompleteReview {},
+    /// A different wire name prevents an older host ignoring the binding.
+    AcceptReview {
         id: String,
         seen: SeenSession,
         version: String,
-        terminal: Option<String>,
+        run: Option<AgentRun>,
+        input: Option<u64>,
+    },
+    /// Close after a separately confirmed completion. Never repeats the decision.
+    CloseCompleted {
+        run: AgentRun,
+        input: u64,
+        turn: String,
+        version: String,
     },
     AssignTask {
         id: String,

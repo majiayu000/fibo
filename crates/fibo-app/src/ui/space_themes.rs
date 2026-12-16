@@ -67,6 +67,11 @@ pub fn entry(cx: &App) -> Option<&Entry> {
 }
 /// Whether the window should look again: a plain comparison, and none at all for someone
 /// who never gave a space a theme, because the workbench asks on every render.
+pub fn has_overrides(cx: &App) -> bool {
+    cx.try_global::<SpaceThemes>()
+        .is_some_and(|spaces| !spaces.chosen.is_empty())
+}
+
 pub fn needs_follow(space: &str, cx: &App) -> bool {
     cx.try_global::<SpaceThemes>()
         .is_some_and(|spaces| !spaces.chosen.is_empty() && spaces.current.as_deref() != Some(space))
@@ -80,10 +85,15 @@ pub fn follow(space: &str, cx: &mut App) {
 }
 /// Give a space a theme, or `None` to have it follow 外观 again.
 pub fn set(space: &str, theme: Option<&str>, cx: &mut App) -> Result<(), String> {
+    set_for(space, theme, space, cx)
+}
+
+/// Editing a different space from its sidebar menu leaves the visible one in charge.
+pub fn set_for(space: &str, theme: Option<&str>, active: &str, cx: &mut App) -> Result<(), String> {
     let mut spaces = cx.try_global::<SpaceThemes>().cloned().unwrap_or_default();
     let path = config_dir().ok_or(t!("找不到配置目录"))?.join(FILE);
     spaces.chosen = SpaceThemes::save_at(&path, space, theme)?;
-    spaces.current = Some(space.to_owned());
+    spaces.current = Some(active.to_owned());
     cx.set_global(spaces);
     super::appearance::apply(cx);
     crate::set_menus(cx);

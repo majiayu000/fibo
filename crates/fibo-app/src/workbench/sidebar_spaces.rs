@@ -30,7 +30,7 @@ impl Workbench {
             }
         }
         self.facts.forget();
-        self.sidebar.space_filter = (flag == Some("onespace")).then_some(other);
+        self.sidebar.space_filter = (flag == Some("onespace")).then_some(SpaceFilter::local(other));
     }
     /// `-bare`: narrowed to a space whose only row is a terminal no conversation is tied
     /// to; `-bareold`: to one whose only session is old, so 更早 opens the list unheaded.
@@ -78,18 +78,28 @@ impl Workbench {
                 .set_recognition(recognition, self.workspace.revision);
         }
         self.facts.forget();
-        self.sidebar.space_filter = Some(other);
+        self.sidebar.space_filter = Some(SpaceFilter::local(other));
     }
     pub(super) fn first_agent(&self) -> Agent {
         self.tasks
             .last_agent
             .unwrap_or(self.workspace.settings.default_agent)
     }
-    /// The window wears the current space's theme; asked on every render, and cheap.
+    pub(super) fn space_theme_key(&self, id: &str) -> String {
+        SpaceFilter {
+            host: self.host.attached().then(|| self.host.name()),
+            id: id.into(),
+        }
+        .key()
+    }
+    /// No remote key allocations per frame without overrides.
     pub(super) fn follow_space_theme(&self, cx: &mut Context<Self>) {
         use crate::ui::space_themes;
-        if space_themes::needs_follow(&self.nav.space, cx) {
-            let space = self.nav.space.clone();
+        if !space_themes::has_overrides(cx) {
+            return;
+        }
+        let space = self.space_theme_key(&self.nav.space);
+        if space_themes::needs_follow(&space, cx) {
             cx.defer(move |cx| space_themes::follow(&space, cx));
         }
     }
@@ -148,7 +158,10 @@ impl Workbench {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.layout.space_menu = None;
                     space_themes::toggle_menu(cx);
-                    if let Err(error) = space_themes::set(&space, theme.as_deref(), cx) {
+                    let shown = this.shown_workbench(cx);
+                    let active = shown.space_theme_key(&shown.nav.space);
+                    if let Err(error) = space_themes::set_for(&space, theme.as_deref(), &active, cx)
+                    {
                         eprintln!("fibo: {error}");
                     }
                     cx.notify();
@@ -177,7 +190,12 @@ impl Workbench {
             .gap(px(T::S4))
             .pb(px(T::S4))
             .font_family(T::UI_FONT);
-        if let Some((_, field, _)) = self.layout.renaming_space.as_ref().filter(|_| !all_spaces) {
+        if let Some((_, field, _)) = self
+            .layout
+            .renaming_space
+            .as_ref()
+            .filter(|(t, ..)| !all_spaces && t.host.is_none())
+        {
             return line.child(
                 div()
                     .flex_1()
@@ -230,10 +248,12 @@ impl Workbench {
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                            this.layout.space_menu = Some((this.nav.space.clone(), event.position));
-                            this.layout.space_switch = true;
-                            this.layout.space_removing = false;
-                            this.layout.space_quieting = false;
+                            this.open_space_menu(
+                                SpaceFilter::local(this.nav.space.clone()),
+                                event.position,
+                                true,
+                                cx,
+                            );
                             cx.stop_propagation();
                             cx.notify();
                         }),
@@ -279,14 +299,146 @@ impl Workbench {
                 .on_click(cx.listener(|this, _, window, cx| this.show_quick_task(window, cx))),
         )
     }
-    pub(super) fn space_tiles(&self, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
+    pub(super) fn space_tiles(
+        &self,
+        remote: Option<usize>,
+        cx: &Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let (owner, host, connected) = match remote {
+            None => (self, None, true),
+            Some(i) => {
+                let (Some(host), Some(view)) = (self.machine_host(i), self.machine_view(i)) else {
+                    return Vec::new();
+                };
+                (view.read(cx), Some(host), self.sidebar_owner(i).is_some())
+            }
+        };
+        let mut out = vec![
+            self.space_chips(owner, host.clone(), connected, cx)
+                .into_any_element(),
+        ];
+        if let Some(id) = self.sidebar.filtered_space(host.as_deref())
+            && let Some(space) = owner
+                .workspace
+                .spaces
+                .iter()
+                .find(|s| s.id == id && !owner.workspace.space_quiet(id))
+        {
+            let target = SpaceFilter::new(host.as_deref(), id);
+            out.push(self.space_scope_line(&target, space, cx).into_any_element());
+        }
+        out
+    }
+    /// The heading plus and the empty-space button both start a shell on their owner.
+    pub(super) fn open_space_shell(
+        &mut self,
+        host: Option<&str>,
+        id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let opened = self.on_sidebar_owner(host, cx, |owner, cx| {
+            if let Some(id) = id {
+                if !owner.workspace.spaces.iter().any(|s| s.id == id) {
+                    return false;
+                }
+                owner.open_space_tab(id, cx);
+            } else {
+                owner.leave_host(cx);
+            }
+            owner.launch(false, None, cx);
+            true
+        });
+        if opened == Some(true) {
+            self.close_peek(cx);
+            if let Some(host) = host {
+                self.draw_host(host.to_owned(), cx);
+            }
+            cx.notify();
+        }
+    }
+    pub(super) fn empty_space(&self, target: SpaceFilter, cx: &Context<Self>) -> gpui::Div {
         use crate::ui::theme::Flat as F;
-        let mut out: Vec<gpui::AnyElement> = vec![];
-        // The spaces as chips that wrap: each its colors, its name and how many of its
-        // sessions need you. A click narrows the list below to that space (and shows it on
-        // the right); a second click lists every space again.
-        let filter = self.space_filter().map(str::to_owned);
-        let needs = crate::model::session_state::needs_by_space(&self.workspace);
+        div()
+            .mx(px(F::EDGE))
+            .mt(px(T::S4))
+            .mb(px(T::S8))
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(T::S6))
+            .font_family(T::UI_FONT)
+            .text_size(px(F::TAG))
+            .text_color(T::color(F::third()))
+            .child(t!("这个空间还没有会话。"))
+            .when(
+                self.sidebar_source(target.host.as_deref(), cx).is_some(),
+                |d| {
+                    d.child(
+                        div()
+                            .id(gpui::SharedString::from(format!(
+                                "space-open-{}",
+                                target.key()
+                            )))
+                            .role(gpui::accesskit::Role::Button)
+                            .h(px(F::CHIP))
+                            .px(px(T::S8))
+                            .flex()
+                            .items_center()
+                            .rounded(px(T::CONTROL_RADIUS))
+                            .border(px(T::BORDER_WIDTH))
+                            .border_color(T::color(F::chip_line()))
+                            .text_color(T::color(F::second()))
+                            .cursor_pointer()
+                            .hover(|s| s.border_color(T::color(F::chip_on_line())))
+                            .child(t!("在这里开一个终端"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_space_shell(target.host.as_deref(), Some(&target.id), cx);
+                            })),
+                    )
+                },
+            )
+    }
+    pub(super) fn space_name_editor(
+        &self,
+        owner: &Self,
+        target: &SpaceFilter,
+    ) -> Option<gpui::Div> {
+        let (_, field, _) = self
+            .layout
+            .renaming_space
+            .as_ref()
+            .filter(|(editing, ..)| editing == target)?;
+        Some(
+            div()
+                .w_full()
+                .h(px(T::ICON_HEIGHT + T::S4))
+                .px(px(T::S8 - T::BORDER_WIDTH))
+                .flex()
+                .items_center()
+                .gap(px(T::S6))
+                .rounded(px(T::CONTROL_RADIUS))
+                .bg(T::color(T::raised()))
+                .border(px(T::BORDER_WIDTH))
+                .border_color(T::color(T::focus()))
+                .text_size(px(T::SMALL))
+                .child(owner.space_dot(&target.id, T::S10))
+                .child(div().flex_1().min_w_0().h_full().child(field.clone())),
+        )
+    }
+    pub(super) fn space_chips(
+        &self,
+        owner: &Self,
+        host: Option<String>,
+        connected: bool,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        use crate::ui::theme::Flat as F;
+        let filter = self.sidebar.filtered_space(host.as_deref());
+        let needs = if connected {
+            crate::model::session_state::needs_by_space(&owner.workspace)
+        } else {
+            Default::default()
+        };
         let mut chips = div()
             .flex()
             .flex_wrap()
@@ -296,42 +448,25 @@ impl Workbench {
             .pb(px(T::S2))
             .font_family(T::UI_FONT);
         let attended =
-            (self.workspace.spaces.iter()).filter(|s| !self.workspace.space_quiet(&s.id));
+            (owner.workspace.spaces.iter()).filter(|s| !owner.workspace.space_quiet(&s.id));
         for space in attended {
             let id = space.id.clone();
-            if let Some((_, field, _)) = self
-                .layout
-                .renaming_space
-                .as_ref()
-                .filter(|(s, ..)| s.id == id)
-            {
-                // Named in place: the chip widens into a field until Enter.
-                chips = chips.child(
-                    div()
-                        .w_full()
-                        .h(px(T::ICON_HEIGHT + T::S4))
-                        .px(px(T::S8 - T::BORDER_WIDTH))
-                        .flex()
-                        .items_center()
-                        .gap(px(T::S6))
-                        .rounded(px(T::CONTROL_RADIUS))
-                        .bg(T::color(T::raised()))
-                        .border(px(T::BORDER_WIDTH))
-                        .border_color(T::color(T::focus()))
-                        .text_size(px(T::SMALL))
-                        .child(self.space_dot(&space.id, T::S10))
-                        .child(div().flex_1().min_w_0().h_full().child(field.clone())),
-                );
+            let target = SpaceFilter {
+                host: host.clone(),
+                id: id.clone(),
+            };
+            if let Some(editor) = self.space_name_editor(owner, &target) {
+                chips = chips.child(editor);
                 continue;
             }
-            let on = filter.as_deref() == Some(id.as_str());
+            let on = filter == Some(id.as_str());
             let dimmed = filter.is_some() && !on;
-            let missing = super::dir_seen::space_dir_missing_async(&self.host, space, cx);
+            let missing = super::dir_seen::space_dir_missing_async(&owner.host, space, cx);
             let need = needs.get(id.as_str()).copied().unwrap_or(0);
-            let fix = id.clone();
+            let key = target.key();
             chips = chips.child(
                 div()
-                    .id(gpui::SharedString::from(format!("space-{id}")))
+                    .id(gpui::SharedString::from(format!("space-{key}")))
                     .role(gpui::accesskit::Role::Button)
                     .aria_label(if missing {
                         t!("{name}，目录不在了，点一下重新选择", name = space.name)
@@ -359,9 +494,9 @@ impl Workbench {
                     .cursor_pointer()
                     .hover(|s| s.border_color(T::color(F::chip_on_line())).opacity(1.))
                     .child(
-                        self.space_dot(&space.id, F::CHIP_DOT).relative().child(
+                        owner.space_dot(&space.id, F::CHIP_DOT).relative().child(
                             (self.sidebar.motion)
-                                .mark_spot(&format!("space:{id}"), false)
+                                .mark_spot(&format!("space:{key}"), false)
                                 .absolute()
                                 .size_full(),
                         ),
@@ -405,36 +540,33 @@ impl Workbench {
                     } else {
                         format!("{} · {}", space.name, space.cwd)
                     }]))
-                    .on_mouse_down(gpui::MouseButton::Right, {
-                        let id = id.clone();
-                        cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                            this.layout.space_menu = Some((id.clone(), event.position));
-                            this.layout.space_switch = false;
-                            this.layout.space_removing = false;
-                            this.layout.space_quieting = false;
-                            cx.stop_propagation();
-                            cx.notify();
-                        })
-                    })
-                    .on_click(
-                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                            if missing {
-                                this.choose_space_dir(Some(fix.clone()), window, cx);
-                                return;
-                            }
-                            if event.click_count() == 2 {
-                                this.rename_space(&id, window, cx);
-                                return;
-                            }
-                            this.toggle_space_filter(&id, cx);
-                        }),
-                    ),
+                    .when(!connected, |d| d.opacity(0.5))
+                    .when(connected, |d| {
+                        self.space_menu_on(d, target.clone(), cx)
+                            .on_click(cx.listener(
+                                move |this, event: &gpui::ClickEvent, window, cx| {
+                                    if missing {
+                                        this.choose_space_folder(target.clone(), window, cx);
+                                    } else if event.click_count() == 2 {
+                                        this.rename_space(target.clone(), window, cx);
+                                    } else {
+                                        this.click_space_chip(target.clone(), cx);
+                                    }
+                                },
+                            ))
+                    }),
             );
         }
+        if !connected {
+            return chips;
+        }
         // A new space is the last chip: a dashed ring with a plus.
-        chips = chips.child(
+        chips.child(
             div()
-                .id("add-space")
+                .id(gpui::SharedString::from(host.as_ref().map_or_else(
+                    || "add-space".to_owned(),
+                    |h| format!("machine-add-space-{h}"),
+                )))
                 .role(gpui::accesskit::Role::Button)
                 .aria_label(t!("新建空间"))
                 .size(px(F::CHIP))
@@ -450,46 +582,27 @@ impl Workbench {
                 .text_size(px(T::SMALL))
                 .text_color(T::color(F::third()))
                 .child("+")
-                .on_click(cx.listener(|this, _, window, cx| this.new_space(window, cx))),
-        );
-        out.push(chips.into_any_element());
-        // Narrowed to one space: what it is, its folder's branch, and the way back.
-        if let Some(space) = filter
-            .as_deref()
-            .and_then(|f| self.workspace.spaces.iter().find(|s| s.id == f))
-        {
-            out.push(
-                self.space_scope_line(&space.name, &space.cwd, None, cx)
-                    .into_any_element(),
-            );
-        }
-        out
+                .on_click(cx.listener(move |this, _, _, cx| this.new_space_on(host.clone(), cx))),
+        )
     }
 
-    pub(super) fn space_scope_line(
+    fn space_scope_line(
         &self,
-        name: &str,
-        dir: &str,
-        remote: Option<usize>,
+        target: &SpaceFilter,
+        space: &Space,
         cx: &Context<Self>,
     ) -> gpui::Div {
         use crate::ui::theme::Flat as F;
-        let (git, clear_id) = match remote {
-            Some(i) => (
-                self.space_owner(i)
-                    .map(|owner| owner.read(cx).branch_status(dir, true, cx))
-                    .unwrap_or_default(),
-                format!("machine-space-clear-{i}"),
-            ),
-            None => (
-                self.branch_status(dir, true, cx),
-                "space-filter-clear".to_owned(),
-            ),
-        };
+        let git = self
+            .sidebar_source(target.host.as_deref(), cx)
+            .map(|owner| owner.branch_status(&space.cwd, true, cx))
+            .unwrap_or_default();
+        let clear_id = format!("space-filter-clear-{}", target.key());
+        let name = &space.name;
         // A line of text, not a box: the chip above already marks the space, and a box
         // here reads as a row that is nearly but not quite as wide as the rows below.
         // Its text sits on the column their state marks and headings sit on.
-        let edge = if remote.is_some()
+        let edge = if target.host.is_some()
             || self.sidebar.preset().group == fibo_core::sidebar::Grouping::Recent
         {
             F::EDGE
@@ -557,12 +670,7 @@ impl Workbench {
                     .hover(|s| s.text_color(T::color(F::bright())))
                     .child(t!("看全部"))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if remote.is_some() {
-                            this.sidebar.machine_space = None;
-                        } else {
-                            this.sidebar.space_filter = None;
-                        }
-                        cx.notify();
+                        this.clear_space_filter(cx);
                     })),
             )
     }

@@ -31,6 +31,15 @@ pub fn kill(pid: i32) {
     unsafe { libc::kill(pid, libc::SIGKILL) };
 }
 
+/// Check immediately before signaling. Unix kill still addresses a numeric pid.
+pub fn terminate_if_started(pid: u32, expected: u64) -> io::Result<bool> {
+    if pid == 0 || pid > i32::MAX as u32 || crate::inspect::started_micros(pid) != Some(expected) {
+        return Ok(false);
+    }
+    terminate(pid as i32)?;
+    Ok(true)
+}
+
 pub fn terminate(pid: i32) -> io::Result<()> {
     // SAFETY: a signal to one process; the caller has checked the id is one.
     if unsafe { libc::kill(pid, libc::SIGTERM) } < 0 {
@@ -58,13 +67,15 @@ pub fn kill_group(group: i32) -> io::Result<()> {
     signal_group(group, libc::SIGKILL)
 }
 
+pub fn in_group(pid: u32, group: i32) -> bool {
+    // SAFETY: asks for one process's group. A process that just exited returns -1.
+    unsafe { libc::getpgid(pid as i32) == group }
+}
+
 pub fn group_members(group: i32) -> Vec<u32> {
     crate::inspect::all_pids()
         .into_iter()
-        .filter(|&pid| {
-            // SAFETY: asks for one process's group; a process that just exited returns -1.
-            unsafe { libc::getpgid(pid as i32) == group }
-        })
+        .filter(|&pid| in_group(pid, group))
         .collect()
 }
 

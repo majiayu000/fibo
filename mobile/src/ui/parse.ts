@@ -10,6 +10,9 @@ const filled = (line: string) => line.trim() && !/^[\s╭╮╰╯─━┄┈]+
 
 /** What an approval asks about, as the machine read it off the screen (`ask`). */
 export type Ask = {
+  /** Present only after a scoped read of this card on its original pairing. */
+  device?: string;
+  instance?: string;
   /** What it wants to run or touch; the question itself until the machine has said. */
   subject: string;
   /** Its kind as the prompt titles it: "Bash command", "Edit file". */

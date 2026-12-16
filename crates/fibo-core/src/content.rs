@@ -126,6 +126,14 @@ pub struct Content {
     /// Counts entries into Waiting, so one dialog reported by several signals is one event.
     #[serde(default)]
     pub waiting_episode: u32,
+    /// A live wait can precede its log record and can recur without any log change.
+    /// This display key is never written back to the parser.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_event: Option<String>,
+    /// Opaque target of the currently offered action. Never persisted or
+    /// recreated from a display key after takeover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_instance: Option<String>,
     /// How long this turn waited on the user (`clock_from`). Absent in cards written
     /// before 2026-11-18, whose clock counts from the turn's start as before.
     #[serde(default)]
@@ -150,6 +158,10 @@ pub struct Content {
     /// the session and ask the host for an action. This flag never grants one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub permission_prompt: bool,
+    /// A live prompt or unfinished child, even when a program reports the turn done.
+    /// Projected by the host only. A stale transcript excerpt is not a live prompt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live_pending: bool,
     /// Over a CLI's own API: its kind and what 「always」 grants. Live, never stored.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub approval_kind: String,

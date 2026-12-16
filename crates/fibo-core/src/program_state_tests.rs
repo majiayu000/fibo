@@ -5,6 +5,7 @@ use crate::status;
 
 fn report(state: &str) -> ProgramReport {
     ProgramReport {
+        child_pending: false,
         state: state.into(),
         kind: None,
         progress: None,

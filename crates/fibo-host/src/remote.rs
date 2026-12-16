@@ -391,6 +391,7 @@ fn hello(socket: &Path, access: &Access) -> io::Result<rp::Hello> {
         machine: machine(socket)?,
         ops: OPS
             .iter()
+            .filter(|op| access.device.is_none() || **op != "input")
             .filter(|op| crate::relay::push::advertised(access, op))
             .filter(|op| role.allows(op) && (**op != "transcribe" || transcribe::available(socket)))
             .map(|op| op.to_string())
@@ -498,19 +499,12 @@ fn unary(
             }
         }
         "send" => turn_input::send(socket, request, client),
+        "input" | "keys" if access.device.is_some() && asks::unscoped_input(request) => {
+            asks::replay_input(socket, client, request)
+        }
         "keys" => {
             modes::not_cycling(socket, request)?;
-            let keys = request["keys"]
-                .as_array()
-                .ok_or_else(|| io::Error::other(t!("keys 需要字符串数组")))?
-                .iter()
-                .map(|k| k.as_str().map(str::to_owned))
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| io::Error::other(t!("keys 需要字符串数组")))?;
-            let keys = Request::SendKeys {
-                id: terminal()?,
-                keys,
-            };
+            let keys = asks::keys(terminal()?, request)?;
             ok_reply(rpc(socket, &named(client, request, keys))?)
         }
         "input" => {
@@ -527,8 +521,7 @@ fn unary(
         "ask" => asks::ask(socket, &terminal()?, request),
         "modes" => modes::options(socket, request),
         "setmode" => modes::set(socket, request, client),
-        "trust" => asks::trust(socket, request, client),
-        "update" => asks::update(socket, request, client),
+        "trust" | "update" => asks::first(socket, request, client, access.device.is_some()),
         "chat" => chat::chat(socket, request),
         "suggestion" => chat::suggestion(socket, &terminal()?),
         "quota" => quota::quota(socket),

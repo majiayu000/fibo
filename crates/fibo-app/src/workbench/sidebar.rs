@@ -27,21 +27,46 @@ impl Workbench {
     }
     /// The space 会话优先 is narrowed to, while that space still exists.
     pub(super) fn space_filter(&self) -> Option<&str> {
-        self.sidebar.space_filter.as_deref().filter(|f| {
+        self.sidebar.filtered_space(None).filter(|f| {
             self.workspace.spaces.iter().any(|s| s.id == *f) && !self.workspace.space_quiet(f)
         })
     }
-    /// Narrows the list to a space and shows it, or lists every space again.
-    pub(super) fn toggle_space_filter(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.board_in_front() && self.space_filter() == Some(id) {
-            self.sidebar.space_filter = None;
-            cx.notify();
+    /// A chip narrows its own list. On the board the same press filters cards
+    /// without replacing the tab underneath. A second press clears either filter.
+    pub(super) fn click_space_chip(&mut self, target: SpaceFilter, cx: &mut Context<Self>) {
+        if target.host.is_none() {
+            self.set_machine_scope(None);
+        }
+        if self.board_in_front() {
+            self.filter_board_space(target, cx);
+        } else if self.sidebar.toggle_filter(target.clone()) {
+            self.show_space(&target, cx);
+        }
+        self.sidebar.motion.arrive_plain();
+        cx.notify();
+    }
+    pub(super) fn clear_space_filter(&mut self, cx: &mut Context<Self>) {
+        if self.board_in_front() {
+            self.overview.filter_space = None;
+        }
+        self.sidebar.space_filter = None;
+        cx.notify();
+    }
+    /// A chip and an empty board's start button open the very same tab. Peek
+    /// is a preference for terminals, never a reason to leave a space unopened.
+    pub(super) fn show_space(&mut self, target: &SpaceFilter, cx: &mut Context<Self>) {
+        if self
+            .on_sidebar_owner(target.host.as_deref(), cx, |owner, cx| {
+                owner.open_space_tab(&target.id, cx);
+            })
+            .is_none()
+        {
             return;
         }
-        self.sidebar.space_filter = Some(id.to_owned());
-        self.sidebar.machine_space = None;
-        self.set_machine_scope(None);
-        self.pick_space(id, cx);
+        if let Some(host) = &target.host {
+            self.draw_host(host.clone(), cx);
+        }
+        cx.notify();
     }
     /// A space's two colors on a round dot, as the 鸟瞰 board shows spaces.
     pub(super) fn space_dot(&self, id: &str, size: f32) -> gpui::Div {
@@ -86,40 +111,29 @@ impl Workbench {
             self.nav.space == id
         }
     }
-    pub(super) fn filter_board_space(
-        &mut self,
-        host: Option<String>,
-        id: &str,
-        cx: &mut Context<Self>,
-    ) {
+    fn filter_board_space(&mut self, target: SpaceFilter, cx: &mut Context<Self>) {
         // Terminal cleanup and hidden automation remain on their own workbench.
-        if host.is_some() {
+        if target.host.is_some() {
             self.overview.closed_only = false;
             self.overview.show_hidden = false;
         }
-        let filter = SpaceFilter {
-            host,
-            id: id.to_owned(),
-        };
-        let again = self.overview.filter_space.as_ref() == Some(&filter);
-        self.overview.filter_space = (!again).then_some(filter);
-        if again {
-            self.sidebar.space_filter = None;
-            self.sidebar.machine_space = None;
-        }
-        // A filter must not replace the tab or machine underneath the board.
+        let again = self.overview.filter_space.as_ref() == Some(&target);
+        self.overview.filter_space = (!again).then_some(target);
+        self.sidebar.space_filter = self.overview.filter_space.clone();
         self.go(Navigate::Space, cx);
     }
 
     pub(super) fn pick_space(&mut self, id: &str, cx: &mut Context<Self>) {
+        let target = SpaceFilter::local(id.into());
         if self.board_in_front() {
-            self.filter_board_space(None, id, cx);
+            self.filter_board_space(target, cx);
         } else {
-            self.open_space_tab(id, cx);
+            self.show_space(&target, cx);
         }
     }
 
     pub(super) fn open_space_tab(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.hosts.go = None;
         self.leave_host(cx);
         self.select_space(id);
         self.go(Navigate::ChooseTab, cx);

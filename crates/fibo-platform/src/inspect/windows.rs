@@ -524,13 +524,18 @@ pub fn usage(pid: u32) -> Option<super::Usage> {
 }
 
 pub fn started_micros(pid: u32) -> Option<u64> {
-    let process = open(pid)?;
+    handle_started_micros(&open(pid)?).ok()
+}
+
+pub(crate) fn handle_started_micros(process: &OwnedHandle) -> io::Result<u64> {
     // SAFETY: each FILETIME is written by the call.
     unsafe {
         let mut times: [FILETIME; 4] = std::mem::zeroed();
         let [created, exited, kernel, user] = &mut times;
-        (GetProcessTimes(process.as_raw_handle(), created, exited, kernel, user) != 0)
-            .then(|| micros_since_epoch(times[0]))
+        if GetProcessTimes(process.as_raw_handle(), created, exited, kernel, user) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(micros_since_epoch(times[0]))
     }
 }
 

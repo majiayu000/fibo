@@ -18,24 +18,35 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
     let mut host = match &edit {
         Edit::CloseTab { .. }
         | Edit::ClosePane { .. }
-        | Edit::CompleteReview { .. }
+        | Edit::AcceptReview { .. }
+        | Edit::CloseCompleted { .. }
         | Edit::RemoveSpace { .. } => launch_gate::ready(shared, None)?,
         _ => lock(shared)?,
     };
-    if let Some(r) = &request {
-        if let Some(first) = host.store.settled(r)? {
-            if first.is_err() {
-                if let Some(pending) = host.store.pending_close(r)? {
-                    closing::finish(&mut host, pending, Some(r), closing::Delivery::Replay)?;
-                    return Ok(Reply::Workspace(host.snapshot()));
-                }
-            }
-            return first
-                .map(|()| Reply::Workspace(host.snapshot()))
-                .map_err(io::Error::other);
-        }
+    if let Some(answer) = replay(&mut host, request.as_ref())? {
+        return Ok(answer);
     }
-    let refused = match apply(&mut host, edit, request.as_ref())? {
+    let run = match &edit {
+        Edit::AcceptReview { run: Some(run), .. } | Edit::CloseCompleted { run, .. } => Some(run),
+        _ => None,
+    };
+    let owner = if let Some(run) = run {
+        let observed = agent_run::observe_run(host, run);
+        host = launch_gate::ready(shared, None)?;
+        // The first sender or a retry might have settled during the process scan.
+        if let Some(answer) = replay(&mut host, request.as_ref())? {
+            return Ok(answer);
+        }
+        observed?
+    } else {
+        None
+    };
+    let result = if run.is_none() || owner.is_some() {
+        apply(&mut host, edit, request.as_ref(), owner)?
+    } else {
+        Err(t!("原来的 Agent 已变化，已保留画面，请刷新后再操作").into())
+    };
+    let refused = match result {
         Ok(reply) => return Ok(reply),
         Err(refused) => refused,
     };
@@ -45,12 +56,31 @@ pub(super) fn edit(shared: &Shared, edit: Edit, request: Option<RequestId>) -> i
     Err(io::Error::other(refused))
 }
 
+fn replay(host: &mut Host, request: Option<&RequestId>) -> io::Result<Option<Reply>> {
+    let Some(r) = request else {
+        return Ok(None);
+    };
+    let Some(first) = host.store.settled(r)? else {
+        return Ok(None);
+    };
+    if first.is_err() {
+        if let Some(pending) = host.store.pending_close(r)? {
+            closing::finish(host, pending, Some(r), closing::Delivery::Replay)?;
+            return Ok(Some(Reply::Workspace(host.snapshot())));
+        }
+    }
+    first
+        .map(|()| Some(Reply::Workspace(host.snapshot())))
+        .map_err(io::Error::other)
+}
+
 /// Read, validate and apply the decision under the same lock as native edits.
 pub(super) fn decide_outcome(
     shared: &Shared,
     edit: Edit,
     seen_version: &str,
     request: Option<RequestId>,
+    run: Option<AgentRun>,
 ) -> io::Result<Reply> {
     let mut host = lock(shared)?;
     let version = |w: &Workspace| match &edit {
@@ -70,23 +100,42 @@ pub(super) fn decide_outcome(
             .map(|s| s.outcome.clone()),
         _ => None,
     };
-    if let Some(request) = &request {
-        if let Some(first) = host.store.settled(request)? {
-            first.map_err(io::Error::other)?;
-            let applied = host.store.outcome_version(request)?;
-            let current = applied.as_ref().and_then(|applied| {
-                (version(&host.workspace).as_ref() == Some(applied))
-                    .then(|| outcome(&host.workspace))
-                    .flatten()
-            });
-            return Ok(Reply::OutcomeApplied {
-                version: applied,
-                current,
-            });
+    let replay = |host: &Host| -> io::Result<Option<Reply>> {
+        if let Some(request) = &request {
+            if let Some(first) = host.store.settled(request)? {
+                first.map_err(io::Error::other)?;
+                let applied = host.store.outcome_version(request)?;
+                let current = applied.as_ref().and_then(|applied| {
+                    (version(&host.workspace).as_ref() == Some(applied))
+                        .then(|| outcome(&host.workspace))
+                        .flatten()
+                });
+                return Ok(Some(Reply::OutcomeApplied {
+                    version: applied,
+                    current,
+                }));
+            }
         }
+        Ok(None)
+    };
+    if let Some(reply) = replay(&host)? {
+        return Ok(reply);
     }
+    let same_run = if let Some(run) = run {
+        let process = agent_run::observe_run(host, &run);
+        host = lock(shared)?;
+        if let Some(reply) = replay(&host)? {
+            return Ok(reply);
+        }
+        matches!(&edit, Edit::SetOutcome { id, outcome: Outcome::Completed, .. } if *id == run.session)
+            && process?.is_some_and(|owner| host.live_run(&run) == Some(owner))
+    } else {
+        true
+    };
     let mut next = host.workspace.clone();
-    let result = if version(&host.workspace).as_deref() == Some(seen_version) {
+    let result = if !same_run {
+        Err(t!("原来的 Agent 已变化，已保留画面，请刷新后再操作").into())
+    } else if version(&host.workspace).as_deref() == Some(seen_version) {
         next.edit(edit.clone())
     } else {
         Err(t!("这次看到的结局已变，请刷新后再操作").into())
@@ -171,6 +220,7 @@ fn apply(
     host: &mut Host,
     mut edit: Edit,
     request: Option<&RequestId>,
+    owner: Option<(u32, u64)>,
 ) -> io::Result<Result<Reply, String>> {
     if let Edit::SaveSessionTask { session, task } = &mut edit {
         let Some(s) = host
@@ -228,11 +278,10 @@ fn apply(
     // Closing a tab or a pane ends what ran in it; placement alone never does.
     let stopped = match &edit {
         Edit::CloseTab { id, .. } => host.workspace.tab_terminals(id),
-        Edit::ClosePane { terminal }
-        | Edit::CompleteReview {
-            terminal: Some(terminal),
-            ..
-        } => vec![terminal.clone()],
+        Edit::ClosePane { terminal } => vec![terminal.clone()],
+        Edit::AcceptReview { run: Some(run), .. } | Edit::CloseCompleted { run, .. } => {
+            vec![run.terminal.clone()]
+        }
         Edit::RemoveSpace { id } => host
             .workspace
             .tabs
@@ -242,12 +291,44 @@ fn apply(
             .collect(),
         _ => Vec::new(),
     };
+    // Nothing may enter this PTY after its input count has been checked.
+    // A paste still awaiting Enter is also a pending write.
+    let _pause = if owner.is_some() {
+        let pause = match stopped.first().and_then(|id| host.terminals.get(id)) {
+            Some(terminal) => lock(terminal)?.input.pause_if_idle()?,
+            None => None,
+        };
+        if pause.is_none() {
+            return Ok(Err(t!("终端有新输入或关闭条件已变化，已保留画面").into()));
+        }
+        pause
+    } else {
+        None
+    };
+    let snapshot = match &edit {
+        Edit::AcceptReview { run, .. } => Some(host.review_snapshot(run.as_ref())?),
+        Edit::CloseCompleted { run, .. } => Some(host.review_snapshot(Some(run))?),
+        _ => None,
+    };
     let mut next = host.workspace.clone();
-    if let Err(e) = next.edit(edit) {
+    if let Err(e) = next.edit_with_snapshot(edit, snapshot.as_ref()) {
         return Ok(Err(e));
     }
     super::last_dir::remember(host, &stopped, &mut next);
     let pending = closing::capture(host, &stopped)?;
+    // A suspended CLI can still be a live descendant while an unrelated
+    // foreground job now owns the PTY. Check the plan we would actually send.
+    if fibo_platform::process::FOREGROUND_GROUPS
+        && owner.is_some_and(|identity| {
+            !pending
+                .as_ref()
+                .is_some_and(|close| closing::owns_foreground(close, identity))
+        })
+    {
+        return Ok(Err(
+            t!("终端的前台任务已变化，已保留画面，请刷新后再操作").into()
+        ));
+    }
     // Legacy callers have no receipt to replay, but their stop still has to survive a host restart.
     let local_request = (request.is_none() && pending.is_some()).then(RequestId::fresh);
     let request = request.or(local_request.as_ref());

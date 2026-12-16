@@ -16,8 +16,7 @@ test('approving asks no fingerprint, even on a phone saved with the old lock on;
     oldLock: { approved: true, writes: 1 },
     answers: { duplicate: false, duplicateTrust: false, whilePending: 1, afterRetry: 2 },
     denial: { retried: true, told: true, writes: [
-      { terminal: 'terminal', session: 'denied-session', turn: '', question: 'question', allow: false, subject: 'test', detail: '' },
-      { terminal: 'terminal', session: 'denied-session', text: 'try a different approach', enter: true },
+      { terminal: 'terminal', session: 'denied-session', turn: '', question: { text: 'question', instance: 'a' }, allow: false, subject: 'test', detail: '' },
     ] },
     sent: [
       { terminal: 'terminal', session: 'original-session', text: 'feedback', enter: true },

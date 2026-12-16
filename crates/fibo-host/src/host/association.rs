@@ -312,7 +312,7 @@ impl Association {
             }
         }
         let bindings = crate::recognition::screen_bindings(&threads, &terminals);
-        super::screen_match::commit(shared, bindings, &panes, &cached)
+        super::screen_match::commit(shared, bindings, &workspace, &panes, &cached)
     }
 }
 /// Scoped index errors wait for a file event to try the scope again. If the index

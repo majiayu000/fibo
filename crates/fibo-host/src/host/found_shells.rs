@@ -15,15 +15,20 @@ pub(super) struct Looking {
     pub log: PathBuf,
 }
 
+pub(super) fn reports_background(runtime: Agent, tail: &str) -> bool {
+    match crate::agents::adapter(runtime).background_commands() {
+        BackgroundCommands::Screen(left) => left(tail),
+        BackgroundCommands::Hooks => false,
+    }
+}
+
 impl Host {
     /// A quiet screen, read: does its CLI say a command was left running?
     pub(super) fn screen_background(&mut self, terminal: &str, tail: &str) -> io::Result<()> {
-        let left = self.workspace.current_agent(terminal).is_some_and(|s| {
-            match crate::agents::adapter(s.runtime).background_commands() {
-                BackgroundCommands::Screen(left) => left(tail),
-                BackgroundCommands::Hooks => false,
-            }
-        });
+        let left = self
+            .workspace
+            .current_agent(terminal)
+            .is_some_and(|s| reports_background(s.runtime, tail));
         let watch = &mut self.shell_watch;
         if left == watch.on_screen.contains(terminal) {
             return Ok(());

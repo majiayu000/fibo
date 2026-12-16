@@ -40,6 +40,10 @@ pub(super) async fn one_row_lit(
     walk.run(handle, cx).await;
     cx.update(|cx| cx.set_global(crate::ui::peek::PeekChoice(true)));
     eprintln!("one row lit PASS");
+    handle
+        .update(cx, |v, window, cx| v.visual_check_session_menus(window, cx))
+        .unwrap();
+    eprintln!("same session menu and close confirmation PASS");
 }
 
 /// Against the real hosts: waits for machine 0's rows, picks the first open session on

@@ -59,7 +59,7 @@ const PROMO_SPACES: Record<string, { id: string; name: string; cwd: string }[]> 
   ],
 };
 
-const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'approvalscope', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome'];
+const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'approvalscope', 'agentcontrol', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome'];
 
 const card = (o: Record<string, unknown>) => ({
   space: 's-mooring',
@@ -69,6 +69,8 @@ const card = (o: Record<string, unknown>) => ({
   agent: 'claude',
   session: `sess-${o.id}`,
   turn: 'turn-1',
+  run: `run-${o.id}`,
+  ...(o.phase === 'waiting' && { wait_instance: `wait-${o.id}` }),
   outcome: 'open',
   needs_you: false,
   ...o,
@@ -250,7 +252,7 @@ function remote(machine: string) {
       case 'read':
         return { text: SCREEN };
       case 'ask':
-        return { session: f.session, turn: f.turn, question: 'Do you want to proceed?', kind: 'Bash command', subject: 'git push origin main', note: '推送 main 到远端', always: '允许，git push 命令以后不再询问' };
+        return { session: f.session, turn: f.turn, instance: `wait-${f.terminal}`, question: 'Do you want to proceed?', kind: 'Bash command', subject: 'git push origin main', note: '推送 main 到远端', always: '允许，git push 命令以后不再询问' };
       case 'suggestion':
         return { session: `sess-${f.terminal}`, text: '跑一下测试再提交' };
       case 'chat':

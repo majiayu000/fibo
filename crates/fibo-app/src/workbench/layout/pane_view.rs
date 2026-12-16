@@ -282,12 +282,7 @@ impl Workbench {
                             .panes
                             .get(&menu_at)
                             .and_then(|p| p.read(cx).path_target());
-                        this.layout.menu = Some(PaneMenu {
-                            terminal: menu_at.clone(),
-                            position: event.position(),
-                            page: MenuPage::Main,
-                            path,
-                        });
+                        this.layout.menu = Some(this.pane_menu(&menu_at, event.position(), path));
                         cx.notify();
                     })),
             );
@@ -373,12 +368,7 @@ impl Workbench {
                         .panes
                         .get(&menu_id)
                         .and_then(|p| p.read(cx).path_target());
-                    this.layout.menu = Some(PaneMenu {
-                        terminal: menu_id.clone(),
-                        position: event.position,
-                        page: MenuPage::Main,
-                        path,
-                    });
+                    this.layout.menu = Some(this.pane_menu(&menu_id, event.position, path));
                     cx.stop_propagation();
                     cx.notify();
                 }),

@@ -19,6 +19,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod agent_exit;
+mod agent_run;
 mod approval;
 mod archive;
 mod association;
@@ -43,6 +44,7 @@ mod shell_watch;
 mod snapshot;
 mod start_dir;
 mod status;
+mod wait;
 mod wait_log;
 mod worker_health;
 use association::*;
@@ -88,7 +90,7 @@ struct Host {
     events: events::Tracker,
     exits: Option<fibo_platform::exit_watch::ExitWatch>,
     terminal_pids: HashMap<u32, (String, LiveTerminal)>,
-    agent_pids: HashMap<u32, String>,
+    agent_pids: HashMap<u32, agent_run::AgentProcess>,
     /// Agent processes no evidence has tied to a conversation yet: their terminal and CLI.
     unbound_pids: HashMap<u32, (String, Agent)>,
     /// Logs of conversations whose pane just ended. Another pane may be showing one
@@ -115,6 +117,7 @@ struct Host {
     /// Terminal -> what its CLI's own API says it asks.
     http_asks: HashMap<String, http_ask::ScopedAsk>,
     screen_waits: HashMap<String, crate::screen_rules::Explained>,
+    waits: HashMap<String, wait::Wait>,
     /// Terminal -> when the user last answered what its screen asked. A quiet-screen read
     /// taken before then saw the question still drawn and must not bring it back.
     screen_answered: HashMap<String, std::time::Instant>,
@@ -191,27 +194,6 @@ fn geometry(cols: u16, rows: u16) -> io::Result<()> {
     Ok(())
 }
 impl Host {
-    fn set_screen_wait(
-        &mut self,
-        terminal: &str,
-        seen: Option<crate::screen_rules::Explained>,
-    ) -> io::Result<()> {
-        let before = self.screen_waits.get(terminal).and_then(|e| e.question());
-        let changed = before != seen.as_ref().and_then(|e| e.question());
-        if let Some(question) = before.filter(|_| seen.as_ref().is_none_or(|e| !e.waiting())) {
-            wait_log::ended(terminal, question);
-        }
-        match seen {
-            Some(e) => self.screen_waits.insert(terminal.into(), e),
-            None => self.screen_waits.remove(terminal),
-        };
-        // Why nothing matched rides along with the next revision; it is no change itself.
-        if !changed {
-            return Ok(());
-        }
-        // Nothing to store; a new revision makes clients fetch the overlaid snapshot.
-        self.bump_overlay_revision()
-    }
     /// Asks the CLIs off the lock (`claude agents --json`, Codex `thread/read`) and applies the
     /// result. Returns when to look again for sessions held back by the rate limit.
     /// Current sessions showing a dialog projected from one of their subagents.
@@ -289,6 +271,7 @@ impl Host {
         processes: &[crate::recognition::Process],
         files: &HashMap<u32, Vec<String>>,
     ) -> io::Result<()> {
+        let mut rebound = false;
         let old_seen = (
             self.recognition.terminal_hints.clone(),
             self.recognition.terminal_notes.clone(),
@@ -322,11 +305,17 @@ impl Host {
                     continue;
                 }
                 let id = session.id.clone();
-                if self.agent_pids.get(&process.pid) != Some(&id) {
-                    self.agent_pids.insert(process.pid, id);
+                if self.bind_process(process.pid, &terminal, &id) {
+                    rebound = true;
                     if let Some(exits) = &self.exits {
-                        if !exits.watch(process.pid)? {
-                            self.agent_exited(process.pid)?;
+                        match exits.watch(process.pid) {
+                            Ok(true) => (),
+                            Ok(false) => self.agent_exited(process.pid)?,
+                            Err(e) => {
+                                self.agent_pids.remove(&process.pid);
+                                self.bump_overlay_revision()?;
+                                return Err(e);
+                            }
                         }
                     }
                 }
@@ -391,7 +380,9 @@ impl Host {
                 }
             }
         }
-        if old_seen
+        if rebound {
+            self.bump_overlay_revision()?;
+        } else if old_seen
             != (
                 self.recognition.terminal_hints.clone(),
                 self.recognition.terminal_notes.clone(),
@@ -493,7 +484,10 @@ impl Host {
         if before == next.as_ref() {
             return Ok(());
         }
-        let turn_changed = before.map(|b| &b.state) != next.as_ref().map(|n| &n.state);
+        let turn_changed = before.map(|b| (&b.state, b.child_pending))
+            != next.as_ref().map(|n| (&n.state, n.child_pending));
+        let resuming = before.is_some();
+        let state_changed = before.map(|r| &r.state) != next.as_ref().map(|r| &r.state);
         match next {
             Some(next) => self
                 .recognition
@@ -501,6 +495,9 @@ impl Host {
                 .insert(terminal.into(), next),
             None => self.recognition.terminal_reports.remove(terminal),
         };
+        if state_changed {
+            self.program_wait(terminal, resuming);
+        }
         if turn_changed && self.workspace.current_agent(terminal).is_some() {
             // Nothing to store; a new revision makes clients fetch the overlaid snapshot.
             self.bump_overlay_revision()
@@ -568,7 +565,9 @@ impl Host {
         // A prompt answered into a running turn: its working line ticks every second, so the
         // quiet-screen read never comes and the prompt stayed waiting for the whole turn
         // (16-37 s, v0.1.4 RC1). Only a terminal that asked is read again.
-        if self.recognition.asks_first(terminal) {
+        // A redraw can clear the display in one chunk and paint the cursor in
+        // the next. Only the settled read in status treats a blank as gone.
+        if self.recognition.asks_first(terminal) && !tail.trim().is_empty() {
             self.read_first_asks(terminal, tail)?;
         }
         let busy = self.workspace.current_agent(terminal).and_then(|s| {
@@ -667,6 +666,19 @@ impl Host {
             let before = self.snapshot();
             self.hooks.changes(&before);
         }
+        // A binding that left must not silently become current again (A → B → A).
+        self.agent_pids.retain(|_, p| {
+            is.get(p.terminal.as_str())
+                .is_some_and(|s| s.id == p.session)
+        });
+        for (terminal, old) in was {
+            if is.get(terminal).is_none_or(|s| s.id != old.id) {
+                self.waits.remove(terminal);
+                self.screen_waits.remove(terminal);
+                self.http_asks.remove(terminal);
+            }
+        }
+        self.log_waits(&next, &is);
         // Reopening a pane supersedes its close, including any armed grace timer.
         self.closed.retain(|id, closing| {
             let unplaced = next.terminal_tab(id).is_none();

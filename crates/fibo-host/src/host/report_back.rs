@@ -77,8 +77,8 @@ impl ReportBack {
             child.into(),
             ReportLink {
                 parent,
-                last: now.as_ref().map(|(key, _)| key.clone()),
-                said: now.map(|(_, text)| text),
+                last: now.as_ref().map(|(key, _, _)| key.clone()),
+                said: now.map(|(_, text, _)| text),
             },
         );
         Ok(())
@@ -162,14 +162,14 @@ impl ReportBack {
             false
         });
         for (child, link) in self.links.iter_mut() {
-            let Some((key, text)) = turn_end(w, child) else {
+            let Some((key, text, event)) = turn_end(w, child) else {
                 continue;
             };
             if link.last.as_ref() == Some(&key) {
                 continue;
             }
             link.last = Some(key);
-            if link.said.as_ref() == Some(&text) {
+            if event != Event::Waiting && link.said.as_ref() == Some(&text) {
                 continue;
             }
             link.said = Some(text.clone());
@@ -239,7 +239,7 @@ impl ReportBack {
 }
 
 /// The turn end `child`'s Agent shows now, keyed so each is reported once, and its report.
-fn turn_end(w: &Workspace, child: &str) -> Option<(String, String)> {
+fn turn_end(w: &Workspace, child: &str) -> Option<(String, String, Event)> {
     let s = w.current_agent(child)?;
     let c = w.content.get(&s.id)?;
     let event = crate::plugin_hooks::event(status::of(w, s, now()), c.turn)?;
@@ -275,7 +275,7 @@ fn turn_end(w: &Workspace, child: &str) -> Option<(String, String)> {
         event.name(),
         clean(&body),
     );
-    Some((c.event_key(event), text))
+    Some((c.event_key(event), text, event))
 }
 
 /// One paste's worth of plain text: no control characters but line breaks and tabs.
@@ -432,6 +432,15 @@ mod tests {
             .contains("它在等回答：要覆盖 config.toml 吗？"));
         assert!(sent[0].text().contains("先问用户"));
         r.finish(sent.pop().unwrap(), Ok(()));
+        assert!(r.plan(&w).is_empty(), "a redraw is not another report");
+        Arc::make_mut(w.content.get_mut("c").unwrap()).begin_wait();
+        let mut next = r.plan(&w);
+        assert_eq!(
+            next.len(),
+            1,
+            "an identical next question still needs a reply"
+        );
+        r.finish(next.pop().unwrap(), Ok(()));
         w.terminals.retain(|t| t.id != "child");
         r.plan(&w);
         assert!(r.is_empty(), "the child exited");

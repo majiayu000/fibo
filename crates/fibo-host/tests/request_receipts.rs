@@ -432,7 +432,7 @@ fn a_remote_write_sent_again_after_a_reconnect_is_typed_once() {
     // A resend of a refused write is refused again, not tried a second time.
     let gone = Op::Keys {
         terminal: "gone".into(),
-        keys: vec!["enter".into()],
+        keys: fibo_remote::ops::KeyInput::Manual(vec!["enter".into()]),
         request: Some("r2".into()),
     };
     let refused = again.request(gone.clone(), t).unwrap_err().to_string();

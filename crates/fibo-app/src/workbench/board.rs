@@ -550,24 +550,13 @@ impl Workbench {
             Some(space) => space.host.as_deref(),
             None => self.hosts.behind_board.as_deref(),
         };
-        match host {
-            Some(host) => Some(
-                self.space_owner(self.machine_index(host)?)?
-                    .read(cx)
-                    .first_agent(),
-            ),
-            None => Some(self.first_agent()),
-        }
+        Some(self.sidebar_source(host, cx)?.first_agent())
     }
 
     pub(crate) fn enter_board_start_space(&mut self, cx: &mut Context<Self>) -> Option<Agent> {
         let first = self.board_agent(cx)?;
         if let Some(space) = self.overview.filter_space.clone() {
-            if let Some(host) = space.host {
-                self.draw_host(host, cx);
-            }
-            self.on_shown(cx, |w, cx| w.open_space_tab(&space.id, cx));
-            cx.notify();
+            self.show_space(&space, cx);
         } else {
             self.leave_overview(cx);
         }

@@ -107,6 +107,7 @@ pub(super) fn recognition_check(
         .unwrap();
     let mut status = original.clone();
     let trust = |i: usize| TrustPrompt {
+        instance: String::new(),
         agent: Default::default(),
         question: "Trust this folder?".into(),
         folder: format!("/probe-{i}"),

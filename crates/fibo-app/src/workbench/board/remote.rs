@@ -533,11 +533,6 @@ impl Workbench {
         showed
     }
 
-    /// Whether machine `index` is reached here, so its conversations can be settled.
-    pub(in crate::workbench) fn machine_manages(&self, index: usize) -> bool {
-        self.machine_view(index).is_some()
-    }
-
     /// Capture the remote card the user sees. The board's numerical slot may be
     /// reused while this is being dragged, so it never identifies a write.
     pub(in crate::workbench) fn drag_remote_card(

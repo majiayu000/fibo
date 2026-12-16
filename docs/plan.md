@@ -20,7 +20,9 @@
 4. **宿主内部**：状态线程只改内存，不做 I/O；写库在单独的线程里；PTY 读写不等全局状态；长期线程有监督者，出错时进入 Degraded 并显示出来，宿主不退出。
 5. **交接两阶段**：Prepare → READY → COMMIT → SERVING。READY 之前失败，旧宿主继续服务。
 6. **外来输入要显式授权**：本机进程（包括 Agent）可信；配对链接要先确认；每台手机独立 token。
-7. **每件事只有一个所有者**（11-03 加，第 3 条的推广）：会话的状态、名字、要你处理（11-03 起含等你验收和等后台，不再分处理和验收）、更新时间、目录、待办状态、状态词都只在 core 里决定一次——`status::of`、`session_title`、`status::needs_you` 和 `NEEDS_YOU`、`session_updated`、`terminal_cwd`、`status::task_state`、`Status::label`、`fibo_core::time`；看板列、侧栏分组和排序层级在 `status_group`，会话所属空间在 `Workspace::session_space`。窗口、菜单栏、`fibo` 命令、手机、插件只调它们，不读原始字段自己拼；对外数据（手机卡片含 `column`、`list --json`、插件事件）带上算好的值。名字只存在会话上，标签只给装着多个或零个会话的标签自己起名。守住它的是三条测试：`crates/fibo-core/tests/one_owner.rs`（样例和随机操作序列）、宿主各出口对 `sample::every_state()` 的对照、`tests/guard.rs` 棘轮（core 之外的原始字段读取和手写状态词、按键按文件计数，基线 `tests/guard-baseline.txt`，只许审查后改）。清单和来龙去脉在 `docs/single-source/index.html`。
+7. **每个事实只有一个所有者，判断用的输入也只认一份**（11-03 加，12-16 补充）。Host 把日志、终端画面、程序上报和后台任务合成现场快照。窗口根据快照展示和判断，Host 执行前用同一套来源的最新事实复核。持久化的工作区保留可恢复的数据，不能单独用来判断现场。
+   会话的状态、名字、要你处理、更新时间、目录、待办状态、状态词都由 Core 决定。入口有 `status::of`、`session_title`、`status::needs_you` 和 `NEEDS_YOU`、`session_updated`、`terminal_cwd`、`status::task_state`、`Status::label`、`fibo_core::time`。看板列、侧栏分组和排序层级在 `status_group`，会话所属空间在 `Workspace::session_space`。窗口、菜单栏、命令、手机和插件使用算好的值。名字只存在会话上，包含多个或零个会话的标签才另起名。由 `crates/fibo-core/tests/one_owner.rs`、宿主各出口对 `sample::every_state()` 的对照和 `tests/guard.rs` 守住。基线 `tests/guard-baseline.txt` 只许审查后改。详见 [单一来源清单](single-source/index.html)。
+8. **操作只对用户看到的目标生效，执行条件变了要拒绝并说明**。停进程认这一次启动，中断认这次启动的这一轮，回答认这一次提问。显示「等你验收」仍可能有未结束的工作。界面和 Host 共用 Core 的验收条件，界面决定按钮能否使用，Host 在执行前复核目标和条件。核对不上就保留现场，说明哪一步没有做。详见 [验收、停止和回答的目标](decisions/2026-12-16-action-targets.md)。
 
 ## 阶段
 

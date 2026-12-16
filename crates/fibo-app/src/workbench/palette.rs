@@ -619,9 +619,9 @@ impl Workbench {
             .map(|s| s.name.clone())
     }
     pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.on_shown(cx, |shown, cx| shown.open_palette(window, cx));
+        self.shortcut(crate::keymap::Action::Search, window, cx);
     }
-    fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.hide();
         self.search.open = true;
         self.search.worktree_space = self

@@ -94,7 +94,7 @@ impl Workbench {
             .filter(|h| self.hosts.views.iter().any(|(v, _)| v == h))
         {
             let go = match to.hosted {
-                Some(HostedSpot::Terminal(id)) => Some(super::super::hosts::Go::Terminal(id)),
+                Some(HostedSpot::Terminal(id)) => Some(id),
                 Some(HostedSpot::History(id)) => {
                     if let Some(route) = self.machine_index(&host)
                         && self.open_remote_board_session(route, &id, window, cx)
