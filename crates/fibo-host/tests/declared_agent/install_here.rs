@@ -129,3 +129,26 @@ fn an_attached_window_installs_on_the_machine_it_shows() {
     );
     assert!(h.root.join("plugins/theme-paper/plugin.json").is_file());
 }
+
+#[test]
+fn cli_install_reports_the_disabled_switch_even_without_a_host() {
+    let home = std::env::temp_dir().join(format!("kl-cli-{}", uuid::Uuid::new_v4().simple()));
+    let plugins = home.join(".config/fibo/plugins");
+    fs::create_dir_all(&plugins).unwrap();
+    fs::write(plugins.join("disabled.json"), r#"["theme-paper"]"#).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_fibo"))
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("MOORING_RUNTIME", &home)
+        .env("MOORING_PLUGIN_CATALOG", catalog())
+        .env("MOORING_LANG", "zh")
+        .args(["plugins", "install", "theme-paper"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{out:?}");
+    assert!(text.contains("停用") && !text.contains("生效"), "{text}");
+    assert!(plugins.join("theme-paper/plugin.json").is_file());
+    fs::remove_dir_all(home).unwrap();
+}
