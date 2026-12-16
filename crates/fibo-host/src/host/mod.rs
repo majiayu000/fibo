@@ -745,16 +745,18 @@ pub fn serve_with_options(
     roots: Vec<(Agent, std::path::PathBuf)>,
     recent_days: u64,
 ) -> io::Result<()> {
-    serve_runtime(root, roots, recent_days, false)
+    serve_runtime(root, roots, recent_days, false, None)
 }
 /// Starts by taking every running terminal over from the host already serving `root`,
 /// which then exits; its shells and Agents keep running under this host.
+/// Window replacements name the selected instance. A bare CLI takeover names only the runtime.
 pub fn serve_taking_over(
     root: &Path,
     roots: Vec<(Agent, std::path::PathBuf)>,
     recent_days: u64,
+    expected: Option<&str>,
 ) -> io::Result<()> {
-    serve_runtime(root, roots, recent_days, true)
+    serve_runtime(root, roots, recent_days, true, expected)
 }
 
 /// This machine's name, as the shell's $HOST spells it in OSC 7 reports.

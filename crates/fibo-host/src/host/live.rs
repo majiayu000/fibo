@@ -344,8 +344,19 @@ pub(super) fn run_live(
     let shared_read = Arc::clone(shared);
     let terminal_read = Arc::clone(&terminal);
     let id_read = id.clone();
+    // An inherited screen may already show a prompt, before any conversation
+    // is bound. Read queued PTY bytes first and use the ordinary quiet checks
+    // for the initial observation and any further settling they request.
+    let initial_check = matches!(reaper, Reaper::Pid(_)).then(Instant::now);
     thread::spawn(move || {
-        if let Err(e) = pump(reader, &terminal_read, replies, &shared_read, &id_read) {
+        if let Err(e) = pump(
+            reader,
+            &terminal_read,
+            replies,
+            &shared_read,
+            &id_read,
+            initial_check,
+        ) {
             eprintln!("terminal {id_read}: {e}");
         }
         if let Ok(mut live) = lock(&terminal_read) {
@@ -403,10 +414,9 @@ pub(super) fn pump(
     replies: Arc<Mutex<Vec<u8>>>,
     shared: &Shared,
     id: &str,
+    mut quiet_at: Option<Instant>,
 ) -> io::Result<()> {
     let mut bytes = vec![0; 64 * 1024];
-    // One screen check per output burst once the screen has been still; no timer otherwise.
-    let mut quiet_at: Option<Instant> = None;
     // A running turn ticks its working line every second, so its screen is never quiet:
     // while output flows, the screen is also read for that line, at most this often.
     let mut busy_read: Option<Instant> = None;

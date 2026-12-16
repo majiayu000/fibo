@@ -149,8 +149,8 @@ pub(super) fn start_command(
 pub(super) enum Closing {
     Tab(String),
     Pane(String),
-    /// Restarting an older host: every terminal ends with it.
-    Host,
+    /// A restart confirmation belongs to the host shown when it was requested.
+    Host(crate::lifecycle::RunningHost),
     /// Stopping the Agent in this terminal; the terminal and its shell stay.
     Agent(AgentRun),
     /// A pane 标记完成 could not tie to a conversation: closing is all that is left of it.

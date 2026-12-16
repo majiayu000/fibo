@@ -45,10 +45,12 @@ impl Command {
     pub(crate) fn usage(&self) -> &'static str {
         i18n::say(self.usage)
     }
-    /// An explicit worktree name uses '=' so it cannot consume an Agent or its task.
+    /// Inline values leave the next argument alone. The window passes the
+    /// selected host instance on the existing internal takeover switch.
     fn flag<'a>(&self, raw: &'a str) -> (&'a str, Option<&'a str>) {
-        match (self.name, raw.strip_prefix("worktree=")) {
-            ("run", Some(name)) => ("worktree", Some(name)),
+        match (self.name, raw.split_once('=')) {
+            ("run", Some(("worktree", name))) => ("worktree", Some(name)),
+            ("serve", Some(("takeover", instance))) => ("takeover", Some(instance)),
             _ => (raw, None),
         }
     }

@@ -215,7 +215,7 @@ fn daemon_fixture() {
         roots.push((agent, root.join("logs").join(agent.key())));
     }
     if std::env::var_os("MOORING_FIXTURE_TAKEOVER").is_some() {
-        fibo_host::serve_taking_over(&root, roots, 7).unwrap();
+        fibo_host::serve_taking_over(&root, roots, 7, None).unwrap();
     } else {
         fibo_host::serve_with_roots(&root, roots).unwrap();
     }

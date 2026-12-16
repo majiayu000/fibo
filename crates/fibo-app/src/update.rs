@@ -3,7 +3,7 @@
 //!
 //! After the swap this process quits and the new bundle starts with the same arguments, as
 //! `lifecycle::restart_host` does. Its `ensure_host` finds the old host running other code and
-//! has the new host take every terminal over (`spawn_host(root, true)`), exactly as when a
+//! has the new host take every terminal over (`spawn_host(root, Some(&stale))`), exactly as when a
 //! bundle is swapped by hand and the app reopened. On Windows (`core::INSTALLER`) the
 //! release's installer runs over the install once this process has quit, after stopping
 //! the host (its terminals cannot pass on there), and starts the new window. On Linux
@@ -20,6 +20,11 @@ pub enum Phase {
     Latest(Version),
     Available(Release),
     Installing(Release),
+    /// The running process still has the old version, but the bundle was replaced.
+    RestartPending {
+        release: Release,
+        message: String,
+    },
     /// A check that failed; only a click on 检查更新 says so.
     CheckFailed(String),
     /// An install that did not happen. `page` is set when downloading by hand is the way on.
@@ -33,6 +38,31 @@ pub enum Phase {
     /// A newer release this copy cannot install itself (the Linux `.deb`); its page has the
     /// package.
     Page(Release),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Download,
+    Restart,
+    OpenPage,
+}
+
+impl Phase {
+    fn action(&self) -> Option<Action> {
+        match self {
+            Self::Available(_) | Self::Failed { page: false, .. } => Some(Action::Download),
+            Self::RestartPending { .. } => Some(Action::Restart),
+            Self::Page(_) | Self::Failed { page: true, .. } => Some(Action::OpenPage),
+            _ => None,
+        }
+    }
+
+    fn can_check(&self) -> bool {
+        !matches!(
+            self,
+            Self::Checking | Self::Installing(_) | Self::RestartPending { .. }
+        )
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -87,14 +117,13 @@ impl Updates {
             phase: Phase::Idle,
         }
     }
-    /// What the status bar offers: a release to install, one being installed, or one only
-    /// Homebrew or the release page can install.
+    /// The release shown in the status bar, including a new bundle awaiting restart.
     pub fn offered(&self) -> Option<&Release> {
         match &self.phase {
             Phase::Available(r) | Phase::Installing(r) | Phase::Homebrew(r) | Phase::Page(r) => {
                 Some(r)
             }
-            Phase::Failed { release, .. } => Some(release),
+            Phase::Failed { release, .. } | Phase::RestartPending { release, .. } => Some(release),
             _ => None,
         }
     }
@@ -153,7 +182,7 @@ fn check_if_due(cx: &mut App) {
 /// shown; the daily check fails quietly and tries again tomorrow.
 pub fn check(manual: bool, cx: &mut App) {
     let Some(u) = updates(cx) else { return };
-    if u.bundle.is_none() || matches!(u.phase, Phase::Checking | Phase::Installing(_)) {
+    if u.bundle.is_none() || !u.phase.can_check() {
         return;
     }
     let current = u.current.clone();
@@ -215,19 +244,18 @@ pub fn set_auto(on: bool, cx: &mut App) -> Result<(), String> {
     Ok(())
 }
 
-/// 立即更新: installs the offered release and restarts into it. Where this copy cannot be
-/// replaced (the Linux `.deb`, no permission), or Homebrew owns it, the release page or the
-/// brew command is the answer instead.
+/// Install the offered release or open its release page. After a successful bundle swap,
+/// only retry the restart.
 pub fn install(cx: &mut App) {
     let Some(u) = updates(cx) else { return };
     let (Some(bundle), Some(release)) = (u.bundle.clone(), u.offered().cloned()) else {
         return;
     };
-    match &u.phase {
-        Phase::Available(_) => {}
-        Phase::Page(_) | Phase::Failed { page: true, .. } => return cx.open_url(&release.page),
-        Phase::Failed { .. } => {}
-        _ => return,
+    match u.phase.action() {
+        Some(Action::Download) => {}
+        Some(Action::Restart) => return relaunch(&bundle, release, None, cx),
+        Some(Action::OpenPage) => return cx.open_url(&release.page),
+        None => return,
     }
     set_phase(Phase::Installing(release.clone()), cx);
     cx.spawn(async move |cx| {
@@ -254,7 +282,7 @@ pub fn install(cx: &mut App) {
             })
             .await;
         cx.update(|cx| match result {
-            Ok(installer) => relaunch(&bundle, installer, cx),
+            Ok(installer) => relaunch(&bundle, release, installer, cx),
             Err(core::Failure::Homebrew) => set_phase(Phase::Homebrew(release), cx),
             Err(failure) => {
                 eprintln!("update {}: {}", release.version, failure.message());
@@ -275,7 +303,7 @@ pub fn install(cx: &mut App) {
 /// Starts the new bundle once this process has gone, with the same arguments (`--runtime`),
 /// and quits. The new app's host takes the terminals over from the one running now. With an
 /// `installer` (Windows), that runs over the install first, then starts the window.
-fn relaunch(bundle: &std::path::Path, installer: Option<PathBuf>, cx: &mut App) {
+fn relaunch(bundle: &std::path::Path, release: Release, installer: Option<PathBuf>, cx: &mut App) {
     let pid = std::process::id();
     let args = std::env::args_os().skip(1);
     let started = match &installer {
@@ -288,23 +316,74 @@ fn relaunch(bundle: &std::path::Path, installer: Option<PathBuf>, cx: &mut App) 
     };
     match started {
         Ok(()) => cx.quit(),
-        // The new version is in place either way; the next start runs it.
-        Err(e) => {
-            let release = updates(cx).and_then(|u| u.offered().cloned());
-            if let Some(release) = release {
-                set_phase(
-                    Phase::Failed {
-                        release,
-                        message: if installer.is_some() {
-                            t!("没能启动安装程序（{e}），请从发布页下载", e)
-                        } else {
-                            t!("已装好新版本，但没能自动重启（{e}），请退出后重新打开", e)
-                        },
-                        page: installer.is_some(),
-                    },
-                    cx,
-                );
-            }
+        Err(e) => set_phase(start_failed(release, installer.is_some(), e), cx),
+    }
+}
+
+fn start_failed(release: Release, installer: bool, e: std::io::Error) -> Phase {
+    if installer {
+        Phase::Failed {
+            release,
+            message: t!("没能启动安装程序（{e}），请从发布页下载", e),
+            page: true,
         }
+    } else {
+        Phase::RestartPending {
+            message: t!(
+                "已安装 {version}，但自动重启失败（{e}）。也可以退出后重新打开 Fibo。",
+                version = release.version,
+                e
+            ),
+            release,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release() -> Release {
+        Release {
+            version: Version::parse("0.1.9").unwrap(),
+            page: String::new(),
+            zip: None,
+            sums: None,
+            installer: None,
+        }
+    }
+
+    #[test]
+    fn a_swapped_bundle_only_needs_a_restart() {
+        let updates = Updates {
+            bundle: Some("Fibo.app".into()),
+            current: Version::parse("0.1.8").unwrap(),
+            auto: true,
+            phase: start_failed(release(), false, std::io::Error::other("fixture")),
+        };
+        assert_eq!(updates.offered(), Some(&release()));
+        assert_eq!(updates.phase.action(), Some(Action::Restart));
+        assert!(!updates.phase.can_check());
+        assert!(
+            matches!(updates.phase, Phase::RestartPending { message, .. }
+            if message.contains("fixture") && message.contains("0.1.9"))
+        );
+    }
+
+    #[test]
+    fn installer_launch_failure_still_opens_the_release_page() {
+        let phase = start_failed(release(), true, std::io::Error::other("fixture"));
+        assert!(matches!(phase, Phase::Failed { page: true, .. }));
+        assert_eq!(phase.action(), Some(Action::OpenPage));
+        assert_eq!(Phase::Page(release()).action(), Some(Action::OpenPage));
+        assert_eq!(Phase::Homebrew(release()).action(), None);
+        assert_eq!(Phase::Installing(release()).action(), None);
+        let failed = Phase::Failed {
+            release: release(),
+            message: "download failed".into(),
+            page: false,
+        };
+        assert_eq!(failed.action(), Some(Action::Download));
+        assert!(failed.can_check());
     }
 }

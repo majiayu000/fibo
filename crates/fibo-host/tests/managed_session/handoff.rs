@@ -1,5 +1,77 @@
 use super::*;
 
+#[test]
+fn the_candidate_checks_the_selected_instance_before_requesting_handoff() {
+    use fibo_platform::local;
+    let h = Host::start();
+    h.setup();
+    // The window selected A. While the candidate was preparing, B acquired
+    // the same socket path. Observe Handoff without transferring any PTYs.
+    let original = h.root.join("previous.sock");
+    fs::rename(h.socket(), &original).unwrap();
+    let listener = local::Listener::bind(h.socket()).unwrap();
+    let (sent, observed) = std::sync::mpsc::channel();
+    let observer = std::thread::spawn(move || {
+        for _ in 0..3 {
+            let mut stream = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            assert!(matches!(
+                receive::<Request>(&mut stream).unwrap(),
+                Request::Hello { major: MAJOR }
+            ));
+            send(
+                &mut stream,
+                CONTROL,
+                &Reply::Hello {
+                    major: MAJOR,
+                    instance: "B".into(),
+                    build: Default::default(),
+                },
+            )
+            .unwrap();
+            let handoff = match receive::<Request>(&mut stream) {
+                Ok(Request::Handoff) => true,
+                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => false,
+                other => panic!("unexpected handoff request: {other:?}"),
+            };
+            sent.send(handoff).unwrap();
+        }
+    });
+    let home = h.root.join("candidate-home");
+    fs::create_dir(&home).unwrap();
+    let received = ["--takeover=A", "--takeover=B", "--takeover"].map(|mode| {
+        let output = Command::new(env!("CARGO_BIN_EXE_fibo"))
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("MOORING_NO_CLI_SETUP", "1")
+            .env("MOORING_NO_SHELL_INTEGRATION", "1")
+            .current_dir(&home)
+            .args(["serve", "--runtime"])
+            .arg(&h.root)
+            .arg(mode)
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success(),
+            "stub must not complete the handoff"
+        );
+        observed
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|_| panic!("{mode}: {}", String::from_utf8_lossy(&output.stderr)))
+    });
+    observer.join().unwrap();
+    fs::remove_file(h.socket()).unwrap();
+    fs::rename(original, h.socket()).unwrap();
+    assert_eq!(received, [false, true, true]);
+    assert!(matches!(
+        h.call(Request::Workspace),
+        Ok(Reply::Workspace(_))
+    ));
+}
+
 /// The candidate has staged a startup revision when it discovers the unreadable card.
 #[test]
 fn a_takeover_rejected_after_staging_startup_leaves_database_and_pty_intact() {
@@ -321,5 +393,83 @@ fn takeover_keeps_program_reports_for_the_original_pty() {
             "the original PTY never received input"
         );
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_takeover_rediscovers_quiet_startup_prompts_but_refuses_the_old_buttons() {
+    let mut host = Host::start();
+    host.setup();
+    for (id, screen) in [
+        (
+            "trust",
+            include_str!("../fixtures/screens/claude/trust-real.txt"),
+        ),
+        (
+            "update",
+            include_str!("../fixtures/screens/codex/update-real.txt"),
+        ),
+    ] {
+        let page = host.root.join(id);
+        fs::write(&page, screen).unwrap();
+        let cmd = format!(
+            "cat {}; read -r answer",
+            shell_quote(&page.to_string_lossy())
+        );
+        let mut launch = host.launch(id, &cmd);
+        if let Request::Launch { cols, rows, .. } = &mut launch {
+            *cols = 100;
+            *rows = 30;
+        }
+        host.call(launch).unwrap();
+    }
+
+    let prompts = |host: &Host| {
+        wait_for(host, "one of the silent screens wasn't checked", |_| {
+            let seen = recognition(host);
+            seen.terminal_trust.contains_key("trust") && seen.terminal_update.contains_key("update")
+        });
+        let w = host.workspace();
+        let cards =
+            fibo_core::remote_cards::cards(&w, &recognition(host), fibo_core::content::now());
+        ["trust", "update"].map(|id| {
+            let card = cards.iter().find(|c| c.id == id).unwrap();
+            assert_eq!(card.status.as_deref(), Some("waiting"));
+            assert!(card.needs_you && card.session.is_none());
+            let pid = w
+                .terminals
+                .iter()
+                .find(|t| t.id == id)
+                .unwrap()
+                .pid
+                .unwrap();
+            (pid, card.clone())
+        })
+    };
+    let before = prompts(&host);
+    host.child = super::restart_binding::take_over(&mut host);
+    for ((pid, old), (current, new)) in before.into_iter().zip(prompts(&host)) {
+        assert_eq!(pid, current);
+        assert_eq!(old.trust, new.trust);
+        assert_eq!(old.update, new.update);
+        assert!(old.wait_instance.is_some() && new.wait_instance.is_some());
+        assert_ne!(old.wait_instance, new.wait_instance);
+        let answer = match old.trust {
+            Some(t) => FirstAnswer::Trust {
+                folder: t.folder,
+                trust: false,
+            },
+            None => {
+                assert!(old.update.is_some());
+                FirstAnswer::Update { update: false }
+            }
+        };
+        assert!(host
+            .call(Request::AnswerFirst {
+                id: old.id,
+                instance: old.wait_instance,
+                answer,
+            })
+            .is_err());
     }
 }

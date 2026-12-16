@@ -9,7 +9,7 @@ pub struct StartupError {
     root: PathBuf,
     focus: FocusHandle,
     /// The first click on 重启后台 only asks: a host that cannot hand over ends every terminal.
-    confirming: bool,
+    confirming: Option<lifecycle::RunningHost>,
     /// What the last button could not do.
     failed: Option<String>,
 }
@@ -30,7 +30,7 @@ pub fn show(message: String, root: &Path, cx: &mut App) {
                 message,
                 root,
                 focus,
-                confirming: false,
+                confirming: None,
                 failed: None,
             }
         })
@@ -55,11 +55,11 @@ fn relaunch(cx: &mut App) -> std::io::Result<()> {
 impl Render for StartupError {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let log = self.root.join("host.log");
-        let replaceable = lifecycle::host_replaceable();
-        let restart_label = if self.confirming {
-            t!("确认重启后台：正在运行的终端会结束")
-        } else {
-            t!("重启后台")
+        let target = self.confirming.clone().or_else(lifecycle::restart_target);
+        let restart_label = match &self.confirming {
+            Some(host) if host.build.handoff => t!("确认重启后台并接管终端"),
+            Some(_) => t!("确认重启后台：正在运行的终端会结束"),
+            None => t!("重启后台"),
         };
         let mut actions = gpui::div().flex().flex_wrap().gap(px(T::S8)).child(
             button("startup-retry", t!("重试")).on_click(cx.listener(|this, _, _, cx| {
@@ -69,18 +69,18 @@ impl Render for StartupError {
                 }
             })),
         );
-        if replaceable {
+        if let Some(host) = target {
             actions = actions.child(button("startup-restart-host", restart_label).on_click(
-                cx.listener(|this, _, _, cx| {
-                    if !this.confirming {
-                        this.confirming = true;
+                cx.listener(move |this, _, _, cx| {
+                    if this.confirming.is_none() {
+                        this.confirming = Some(host.clone());
                         cx.notify();
                         return;
                     }
-                    match lifecycle::restart_host(&this.root) {
+                    match lifecycle::restart_host(&this.root, &host) {
                         Ok(()) => cx.quit(),
                         Err(e) => {
-                            this.confirming = false;
+                            this.confirming = None;
                             this.failed = Some(t!("没能重启后台：{e}", e));
                             cx.notify();
                         }

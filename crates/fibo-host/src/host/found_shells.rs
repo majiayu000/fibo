@@ -15,6 +15,26 @@ pub(super) struct Looking {
     pub log: PathBuf,
 }
 
+impl Looking {
+    /// Cache a negative match only once the command had time to reach a readable log.
+    pub(super) fn claims(
+        &self,
+        pid: u32,
+        command: &str,
+        claimed: &mut HashMap<(String, u32), bool>,
+    ) -> io::Result<bool> {
+        let key = (self.session.clone(), pid);
+        if let Some(known) = claimed.get(&key) {
+            return Ok(*known);
+        }
+        let ran = crate::cli_commands::log_ran(&self.log, command)?;
+        if ran || crate::background_shells::age(pid) > 60 {
+            claimed.insert(key, ran);
+        }
+        Ok(ran)
+    }
+}
+
 pub(super) fn reports_background(runtime: Agent, tail: &str) -> bool {
     match crate::agents::adapter(runtime).background_commands() {
         BackgroundCommands::Screen(left) => left(tail),
@@ -43,20 +63,7 @@ impl Host {
                 self.shell_watch.forget(&id);
             }
         }
-        let next = self.workspace.clone();
-        self.commit(next)
-    }
-    /// A host just started has seen no screen go quiet, and a quiet screen stays quiet.
-    pub(super) fn screens_to_read(&self) -> Vec<(String, LiveTerminal)> {
-        self.workspace
-            .agent_sessions
-            .iter()
-            .filter(|s| s.current)
-            .filter_map(|s| {
-                let id = s.terminal.as_ref()?;
-                Some((id.clone(), self.terminals.get(id)?.clone()))
-            })
-            .collect()
+        self.bump_overlay_revision()
     }
     /// Sessions whose log says the turn ended while the screen says a command runs.
     pub(super) fn looking(&self) -> Vec<Looking> {
@@ -124,5 +131,27 @@ impl Host {
                 c.turn = Turn::Completed;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cli_log_read_error_never_claims_a_command_was_absent() {
+        let (_, root) = crate::host::tests::fixture();
+        let target = Looking {
+            session: "s".into(),
+            agent: Agent::Codex,
+            cli_id: "s".into(),
+            log: root.join("delayed.jsonl"),
+        };
+        let mut claimed = HashMap::new();
+        assert!(target.claims(1, "cargo test", &mut claimed).is_err());
+        assert!(claimed.is_empty());
+        fs::write(&target.log, "cargo test").unwrap();
+        assert!(target.claims(1, "cargo test", &mut claimed).unwrap());
+        fs::remove_dir_all(root).unwrap();
     }
 }

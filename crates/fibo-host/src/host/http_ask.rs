@@ -173,8 +173,7 @@ impl Host {
         } else if !self.http_asks.get(id).is_some_and(ScopedAsk::consumed)
             && self.http_asks.remove(id).is_some()
         {
-            let next = self.workspace.clone();
-            self.commit(next)?;
+            self.bump_overlay_revision()?;
         }
         Ok(())
     }

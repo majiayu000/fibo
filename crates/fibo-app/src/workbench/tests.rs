@@ -460,7 +460,7 @@ fn closing_a_tab_of_several_splits_counts_them() {
     let mut w = fixture();
     assert_eq!(splits_closed(&w, &Closing::Tab("tab".into())), 4);
     assert_eq!(splits_closed(&w, &Closing::Pane("t0".into())), 0);
-    assert_eq!(splits_closed(&w, &Closing::Host), 0);
+    assert_eq!(splits_closed(&w, &Closing::Host(Default::default())), 0);
     w.tabs[0].layout = Some(Layout::Leaf("t0".into()));
     assert_eq!(splits_closed(&w, &Closing::Tab("tab".into())), 0);
 }

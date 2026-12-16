@@ -126,8 +126,20 @@ fn only_the_displayed_request_can_receive_one_post() {
         host.snapshot().content["ses"].event_key(fibo_core::hook::Event::Waiting)
     };
     let screen_event = event();
-    let first = read();
+    let commits = lock(&shared).unwrap().store.count_commits();
+    let _ = read();
     assert_eq!(event(), screen_event, "the provider confirms the screen");
+    {
+        let mut host = lock(&shared).unwrap();
+        let revision = host.workspace.revision;
+        host.http_ask_read(&shared, "t", false).unwrap();
+        host.http_ask_read(&shared, "t", false).unwrap();
+        assert!(host.http_ask("t").is_none());
+        assert_eq!(host.workspace.revision, revision + 1);
+        assert_eq!(commits.load(Ordering::SeqCst), 0);
+    }
+    let first = read();
+    assert_eq!(event(), screen_event, "the same question after a re-read");
     state.store(2, Ordering::SeqCst);
     assert!(client::dispatch(&shared, first.clone()).is_err());
     let second = read();

@@ -702,3 +702,33 @@ fn resumed_work_retires_the_log_wait_and_handoff_keeps_the_new_event() {
     drop(shared);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_background_footer_appears_once_without_consuming_the_next_write_failure() {
+    let (mut host, root) = super::super::tests::fixture();
+    host.workspace.agent_sessions =
+        vec![super::super::tests::session("s", 1, Some("t"), true).into()];
+    host.workspace.content.insert(
+        "s".into(),
+        Arc::new(Content {
+            turn: Turn::Completed,
+            ..Default::default()
+        }),
+    );
+    let before = host.workspace.revision;
+    host.store.refuse_next_commit();
+    let footer = "1 background terminal running · /ps to view · /stop to close";
+    for _ in 0..2 {
+        host.screen_background("t", footer).unwrap();
+        assert_eq!(host.workspace.revision, before + 1);
+        assert_eq!(host.snapshot().content["s"].background.unwrap().shells, 1);
+        assert!(host.recognition.workspace_write_error.is_none());
+    }
+    assert!(host.commit(host.workspace.clone()).is_err());
+    host.screen_background("t", "").unwrap();
+    assert!(host.snapshot().content["s"].background.is_none());
+    assert_eq!(host.workspace.revision, before + 2);
+    assert!(host.recognition.workspace_write_error.is_some());
+    drop(host);
+    fs::remove_dir_all(root).unwrap();
+}

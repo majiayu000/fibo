@@ -1,6 +1,17 @@
 use super::*;
 use fibo_platform::local;
 
+// Running and stale deadlines change projected status even when no deferred
+// decision needs to be reopened.
+fn publish_deadline(host: &mut Host, now: u64) -> io::Result<()> {
+    if !host.workspace.outcomes_due(now) {
+        return host.bump_overlay_revision();
+    }
+    let mut next = host.workspace.clone();
+    next.expire_outcomes(now);
+    host.commit(next)
+}
+
 // Wait for a deadline or a terminal exit that needs another write. No periodic polling.
 pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
     let (tx, rx) = sync_channel(1);
@@ -62,11 +73,7 @@ pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
                             return Ok(());
                         };
                         let mut host = lock(&shared)?;
-                        // Running and stale deadlines change projected status even
-                        // when there is no persisted outcome to expire.
-                        let mut next = host.workspace.clone();
-                        next.expire_outcomes(fibo_core::content::now());
-                        host.commit(next)?;
+                        publish_deadline(&mut host, fibo_core::content::now())?;
                     }
                 }
             }
@@ -104,12 +111,22 @@ struct Takeover {
     closing: Vec<HandedClose>,
     reports: Option<HandedReports>,
 }
-fn take_over(root: &Path) -> io::Result<Takeover> {
+fn take_over(root: &Path, expected: Option<&str>) -> io::Result<Takeover> {
     let mut stream = local::Stream::connect(root.join("workbench.sock"))?;
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
     send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
     match receive::<Reply>(&mut stream)? {
-        Reply::Hello { major: MAJOR, .. } => (),
+        Reply::Hello {
+            major: MAJOR,
+            instance,
+            ..
+        } => {
+            // A new owner can appear while this process starts or prepares its store.
+            // Check on the very connection about to freeze the old host.
+            if expected.is_some_and(|selected| instance.is_empty() || selected != instance) {
+                return Err(io::Error::other("the selected host changed before handoff"));
+            }
+        }
         other => return Err(io::Error::other(format!("old host refused: {other:?}"))),
     }
     send(&mut stream, CONTROL, &Request::Handoff)?;
@@ -262,6 +279,7 @@ pub(super) fn serve_runtime(
     roots: Vec<(Agent, std::path::PathBuf)>,
     recent_days: u64,
     takeover: bool,
+    expected: Option<&str>,
 ) -> io::Result<()> {
     if !std::sync::LazyLock::force(&BUILD).launch.is_empty() {
         // Every terminal inherits it: say so where whoever started it will look.
@@ -391,7 +409,7 @@ pub(super) fn serve_runtime(
             terminals,
             closing,
             reports,
-        } = take_over(root)?;
+        } = take_over(root, expected)?;
         lock(&host)?.report_back = report_back::ReportBack::from_handoff(reports);
         (Some(stream), terminals, closing)
     } else {
@@ -644,6 +662,31 @@ fn retry_runtime<S>(
 #[cfg(test)]
 mod socket_tests {
     use super::*;
+
+    #[test]
+    fn an_external_running_deadline_publishes_without_opening_a_write_transaction() {
+        use fibo_core::content::{Content, Turn};
+        let (mut host, root) = super::super::tests::fixture();
+        let session = super::super::tests::session("external", 100, None, false);
+        host.workspace.agent_sessions.push(session.into());
+        host.workspace.content.insert(
+            "external".into(),
+            Arc::new(Content {
+                turn: Turn::Running,
+                interactive: true,
+                updated: 100,
+                ..Default::default()
+            }),
+        );
+        let deadline = host.workspace.next_deadline(100).unwrap();
+        let before = host.workspace.revision;
+        let writes = host.store.count_commits();
+        publish_deadline(&mut host, deadline).unwrap();
+        assert_eq!(host.workspace.revision, before + 1);
+        assert_eq!(writes.load(Ordering::SeqCst), 0);
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn an_inherited_startup_is_prepared_again_after_sqlite_rolls_back_commit() {

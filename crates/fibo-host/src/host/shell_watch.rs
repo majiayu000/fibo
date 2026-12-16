@@ -81,13 +81,6 @@ impl ShellWatch {
             let _ = tx.try_send(());
         }
     }
-    /// What a session's log says its listed shells run. A Stop that came in the meantime
-    /// knows better, so it stays.
-    fn recovered(&mut self, session: &str, tasks: Tasks) {
-        if !tasks.is_empty() && !self.commands.contains_key(session) {
-            self.commands.insert(session.into(), tasks);
-        }
-    }
     /// One look's verdicts; whether any shell changed sides.
     fn judge(
         &mut self,
@@ -146,7 +139,8 @@ impl ShellWatch {
         match self.judged.get(&(session.to_owned(), task.to_owned())) {
             Some(j) => j.why.label(),
             None if self.job(session, task) => "宿主刚重启，还没看过进程",
-            None => "没看过进程：认不出 Agent，或它和子 Agent 的日志都没记这条命令",
+            None if self.search_found_nothing(session) => fibo_core::t!("日志里未找到这条命令"),
+            None => fibo_core::t!("尚未确认这条命令的进程"),
         }
     }
     fn settling(&self) -> bool {
@@ -166,23 +160,35 @@ impl ShellWatch {
 }
 impl Host {
     /// Live agents whose stored shells have no command in memory: the host restarted since
-    /// their Stop. Each (session, log, task ids) comes up once; reading the log takes long
-    /// enough that the caller lets go of the host first.
-    fn shells_lost(&mut self) -> Vec<(String, PathBuf, Vec<String>)> {
+    /// their Stop. Search outside the host lock, retrying only unconfirmed ids on error.
+    fn shells_lost(&self) -> Vec<(String, PathBuf, Vec<String>)> {
         let live: HashSet<&String> = self.agent_pids.values().map(|p| &p.session).collect();
-        let watch = &mut self.shell_watch;
         self.workspace
             .agent_sessions
             .iter()
             .filter(|s| live.contains(&s.id) && !s.transcript.is_empty())
-            .filter(|s| !watch.commands.contains_key(&s.id))
             .filter_map(|s| {
-                let c = self.workspace.content.get(&s.id)?;
-                let ids: Vec<_> = c.shells.iter().map(|t| t.id.clone()).collect();
-                (!ids.is_empty() && watch.searched.insert(s.id.clone()))
-                    .then(|| (s.id.clone(), PathBuf::from(&s.transcript), ids))
+                let ids = self.missing_commands(&s.id)?;
+                Some((s.id.clone(), PathBuf::from(&s.transcript), ids))
             })
             .collect()
+    }
+    fn missing_commands(&self, session: &str) -> Option<Vec<String>> {
+        let watch = &self.shell_watch;
+        if watch.searched.contains(session) {
+            return None;
+        }
+        let known = watch.commands.get(session);
+        let ids: Vec<_> = self
+            .workspace
+            .content
+            .get(session)?
+            .shells
+            .iter()
+            .filter(|s| !known.is_some_and(|list| list.iter().any(|(id, _)| *id == s.id)))
+            .map(|s| s.id.clone())
+            .collect();
+        (!ids.is_empty()).then_some(ids)
     }
     /// Sessions to look at: a live agent whose stopped turn left shells it listed.
     fn shell_targets(&self) -> Vec<(String, u32, Tasks)> {
@@ -241,29 +247,46 @@ impl Host {
         }
     }
 }
-/// A new host has seen no screen go quiet yet, and a quiet one will not again: a question
-/// on it, or a command it says was left running, would go unread.
-fn read_screens(shared: &Shared) {
-    let Ok(screens) = lock(shared).map(|host| host.screens_to_read()) else {
-        return;
-    };
-    for (id, live) in screens {
-        if let Err(e) = check_screen_wait(&live, shared, &id) {
-            eprintln!("background shells: {e}");
-        }
+/// A Stop while the log was being read knows better. An incomplete search may restore
+/// commands for some tasks but never counts as an empty result for the others.
+fn recover_shells(shared: &Shared, session: &str, log: &Path, ids: &[String]) -> io::Result<()> {
+    let mut tasks = Vec::new();
+    let result = crate::shell_log::commands_in_session(log, ids, &mut tasks);
+    let mut host = lock(shared)?;
+    if host.missing_commands(session).as_deref() != Some(ids)
+        || !host
+            .workspace
+            .agent_sessions
+            .iter()
+            .any(|s| s.id == session && Path::new(&s.transcript) == log)
+    {
+        return Ok(());
     }
+    if !tasks.is_empty() {
+        host.shell_watch
+            .commands
+            .entry(session.into())
+            .or_default()
+            .extend(tasks);
+    }
+    result?;
+    host.shell_watch.searched.insert(session.into());
+    if host.shell_watch.search_found_nothing(session) {
+        host.bump_overlay_revision()?;
+    }
+    Ok(())
 }
+
 /// Finds and judges the commands of `looking`. `claimed` remembers what each log said about
 /// a process, since reading a log is the slow part; a young one may not be logged yet.
 fn look_for_commands(
     shared: &Shared,
     looking: &[found_shells::Looking],
     claimed: &mut HashMap<(String, u32), bool>,
-    health: &mut WorkerHealth,
-) {
+) -> io::Result<()> {
     if looking.is_empty() {
         claimed.clear();
-        return;
+        return Ok(());
     }
     // Each CLI's processes once per look, whatever number of its sessions are looked for.
     let mut of_cli: HashMap<&'static str, Vec<(u32, String)>> = HashMap::new();
@@ -272,55 +295,43 @@ fn look_for_commands(
     let mut pids = HashSet::new();
     // The system names a process by its file; a test's fake CLI is a link to the shell.
     let fake = std::env::var("MOORING_CLI_PROCESS").ok();
-    for target in looking {
+    let mut result = Ok(());
+    'session: for target in looking {
         let owner_key = crate::agents::adapter(target.agent).conversation_env();
         let commands = of_cli
             .entry(target.agent.executable())
             .or_insert_with_key(|name| {
                 crate::cli_commands::commands_of(fake.as_deref().unwrap_or(name))
             });
-        let mine = commands
-            .iter()
-            .filter(|(pid, command)| {
-                let key = (target.session.clone(), *pid);
-                if let Some(known) = claimed.get(&key) {
-                    return *known;
+        let mut mine = Vec::new();
+        for (pid, command) in commands {
+            match target.claims(*pid, command, claimed) {
+                Ok(true) => (),
+                Ok(false) => continue,
+                Err(e) => {
+                    // Keep this session's last observation and try it again next time.
+                    result = Err(e);
+                    continue 'session;
                 }
-                let ran = crate::cli_commands::log_ran(&target.log, command).unwrap_or(false);
-                if ran || shells::age(*pid) > 60 {
-                    claimed.insert(key, ran);
-                }
-                ran
-            })
+            }
             // Check even cached log hits: the child of a shell may only appear
             // after the first look. Never use an environment id to grant a match.
-            .filter(|(pid, _)| {
-                owner_key.is_none_or(|key| {
-                    owners
-                        .entry((*pid, key))
-                        .or_insert_with(|| crate::cli_commands::conversation(*pid, key))
-                        .as_ref()
-                        .is_none_or(|owner| *owner == target.cli_id)
-                })
-            })
-            .map(|(pid, _)| {
+            if owner_key.is_none_or(|key| {
+                owners
+                    .entry((*pid, key))
+                    .or_insert_with(|| crate::cli_commands::conversation(*pid, key))
+                    .as_ref()
+                    .is_none_or(|owner| *owner == target.cli_id)
+            }) {
                 pids.insert(*pid);
-                pid.to_string()
-            })
-            .collect();
+                mine.push(pid.to_string());
+            }
+        }
         found.push((&target.session, mine));
     }
     // Share the socket scan, while each session sees only the roots its own log claimed.
-    let seen = match health.observe(shells::look_at(&pids)) {
-        Ok(seen) => seen,
-        Err(e) => {
-            eprintln!("background shells: {e}");
-            return;
-        }
-    };
-    let Ok(mut host) = lock(shared) else {
-        return;
-    };
+    let seen = shells::look_at(&pids)?;
+    let mut host = lock(shared)?;
     // Log and socket reads run outside the lock. Ignore sessions that moved on meanwhile.
     let still_looking: HashSet<_> = host.looking().into_iter().map(|s| s.session).collect();
     let mut changed = false;
@@ -333,11 +344,9 @@ fn look_for_commands(
         }
     }
     if changed {
-        let next = host.workspace.clone();
-        if let Err(e) = host.commit(next) {
-            eprintln!("background shells: {e}");
-        }
+        host.bump_overlay_revision()?;
     }
+    result
 }
 pub(super) fn start(shared: &Shared) -> io::Result<()> {
     let (tx, rx) = sync_channel(1);
@@ -347,7 +356,6 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
         host.shell_watch.started = Some(Instant::now());
     }
     let weak = Arc::downgrade(shared);
-    let mut screens_read = false;
     let mut claimed = HashMap::new();
     let mut commands = WorkerHealth::new(shared, HostWorker::CommandLookup);
     let mut shell_scan = WorkerHealth::new(shared, HostWorker::ShellScan);
@@ -357,8 +365,7 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
         };
         let Ok(lost) = lock(&shared).map(|mut host| {
             if host.shell_watch.just_settled() {
-                let next = host.workspace.clone();
-                if let Err(e) = host.commit(next) {
+                if let Err(e) = host.bump_overlay_revision() {
                     eprintln!("background shells: {e}");
                 }
             }
@@ -366,35 +373,36 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
         }) else {
             return;
         };
+        let mut failed = false;
         for (session, log, ids) in lost {
-            let tasks = crate::shell_log::commands_in_session(&log, &ids).unwrap_or_else(|e| {
+            if let Err(e) = recover_shells(&shared, &session, &log, &ids) {
                 eprintln!("background shells: {}: {e}", log.display());
-                vec![]
-            });
-            let Ok(mut host) = lock(&shared) else {
-                return;
-            };
-            host.shell_watch.recovered(&session, tasks);
-            // A search that found nothing changes what the snapshot says.
-            if host.shell_watch.search_found_nothing(&session) {
-                let next = host.workspace.clone();
-                if let Err(e) = host.commit(next) {
-                    eprintln!("background shells: {e}");
-                }
+                failed = true;
             }
-        }
-        if !screens_read {
-            screens_read = true;
-            read_screens(&shared);
         }
         let Ok((targets, looking)) =
             lock(&shared).map(|host| (host.shell_targets(), host.looking()))
         else {
             return;
         };
-        look_for_commands(&shared, &looking, &mut claimed, &mut commands);
+        if let Err(e) = look_for_commands(&shared, &looking, &mut claimed) {
+            eprintln!("background shells: {e}");
+            failed = true;
+        }
+        if failed {
+            commands.failed();
+        } else {
+            commands.recovered();
+        }
         drop(shared);
         if targets.is_empty() && looking.is_empty() {
+            // A failed log read needs a retry even when nothing else is being watched.
+            if failed {
+                if !wait_for_next_look(&rx, Duration::from_secs(shells::EVERY)) {
+                    return;
+                }
+                continue;
+            }
             // Not forever: an agent recognized after a restart announces itself to no one.
             match rx.recv_timeout(IDLE) {
                 Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (),
@@ -418,8 +426,7 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
                 let changed = host.shell_watch.judge(&targets, &host.workspace, &seen);
                 // Nothing to store; a new revision makes clients fetch the overlaid snapshot.
                 if changed {
-                    let next = host.workspace.clone();
-                    if let Err(e) = host.commit(next) {
+                    if let Err(e) = host.bump_overlay_revision() {
                         eprintln!("background shells: {e}");
                     }
                 }
@@ -433,7 +440,7 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
     Ok(())
 }
 
-// Commits can announce new work, including the commit made by this watcher itself.
+// Revisions can announce new work, including this watcher's own observations.
 // While already watching, none is evidence for a second observation before EVERY.
 fn wait_for_next_look(rx: &std::sync::mpsc::Receiver<()>, interval: Duration) -> bool {
     let due = Instant::now() + interval;
@@ -456,7 +463,7 @@ mod tests {
     fn commits_cannot_accelerate_background_shell_observations() {
         let (tx, rx) = sync_channel(1);
         let interval = Duration::from_millis(40);
-        tx.send(()).unwrap(); // includes the watcher's own commit
+        tx.send(()).unwrap(); // includes the watcher's own observation
         let began = Instant::now();
         assert!(wait_for_next_look(&rx, interval));
         assert!(began.elapsed() >= interval);
@@ -483,7 +490,9 @@ mod tests {
 
         let mut found = watch_started(Duration::from_secs(1));
         found.searched.insert("s".into());
-        found.recovered("s", vec![("b1".into(), "cargo test".into())]);
+        found
+            .commands
+            .insert("s".into(), vec![("b1".into(), "cargo test".into())]);
         assert!(found.job("s", "b1"), "found, the first look is coming");
 
         let old = watch_started(SETTLE + Duration::from_secs(1));
@@ -491,6 +500,7 @@ mod tests {
             !old.job("s", "b1"),
             "an agent never recognized: no spinning"
         );
+        assert_ne!(old.why("s", "b1"), empty.why("s", "b1"));
         assert!(!ShellWatch::default().job("s", "b1"));
 
         // A server's verdict wins at once, even while settling.
@@ -586,6 +596,90 @@ mod tests {
         watch.started = None;
         assert!(!watch.just_settled());
     }
+    fn stored_shells(host: &mut Host, log: &Path, ids: &[&str]) {
+        let mut session = crate::host::tests::session("s", 1, Some("t"), true);
+        session.transcript = log.to_string_lossy().into_owned();
+        host.workspace.agent_sessions = vec![session.into()];
+        host.workspace.content.insert(
+            "s".into(),
+            Arc::new(Content {
+                shells: ids
+                    .iter()
+                    .map(|id| ShellTask {
+                        id: (*id).into(),
+                        description: "wait".into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                background: Some(Background {
+                    shells: ids.len() as u32,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+        );
+        host.bind_process(std::process::id(), "t", "s");
+    }
+
+    #[test]
+    fn a_failed_log_read_neither_announces_an_empty_result_nor_prevents_retry() {
+        let (mut host, root) = crate::host::tests::fixture();
+        let log = root.join("delayed.jsonl");
+        stored_shells(&mut host, &log, &["b1"]);
+        host.shell_watch = watch_started(Duration::from_secs(1));
+        let lost = host.shells_lost();
+        let (_, path, ids) = &lost[0];
+        let writes = host.store.count_commits();
+        let revision = host.workspace.revision;
+        let shared = Arc::new(Mutex::new(host));
+        assert!(recover_shells(&shared, "s", path, ids).is_err());
+        {
+            let host = lock(&shared).unwrap();
+            assert!(host.shell_watch.job("s", "b1"), "not checked yet");
+            assert_eq!(host.shells_lost(), lost);
+            assert_eq!(host.workspace.revision, revision);
+        }
+        fs::write(log, "").unwrap();
+        recover_shells(&shared, "s", path, ids).unwrap();
+        let host = lock(&shared).unwrap();
+        assert!(!host.shell_watch.job("s", "b1"));
+        assert!(host.shells_lost().is_empty());
+        assert_eq!(host.workspace.revision, revision + 1);
+        assert_eq!(writes.load(Ordering::SeqCst), 0);
+        drop(host);
+        drop(shared);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn a_partial_read_keeps_confirmed_commands_and_retries_only_what_is_missing() {
+        let (mut host, root) = crate::host::tests::fixture();
+        let log = root.join("s.jsonl");
+        stored_shells(&mut host, &log, &["b1", "b2"]);
+        let rows = |id| {
+            serde_json::json!({"message":{"content":[
+                {"type":"tool_use","id":"t1","name":"Bash","input":{"command":id}},
+                {"type":"tool_result","tool_use_id":"t1","content":format!("with ID: {id}.")}
+            ]}})
+            .to_string()
+        };
+        fs::write(&log, rows("b1")).unwrap();
+        fs::create_dir(root.join("s")).unwrap();
+        let subs = root.join("s/subagents");
+        fs::write(&subs, "").unwrap();
+        let lost = host.shells_lost();
+        let shared = Arc::new(Mutex::new(host));
+        assert!(recover_shells(&shared, "s", &log, &lost[0].2).is_err());
+        let retry = lock(&shared).unwrap().shells_lost();
+        assert_eq!(retry[0].2, ["b2"]);
+        fs::remove_file(&subs).unwrap();
+        fs::create_dir(&subs).unwrap();
+        fs::write(subs.join("agent.jsonl"), rows("b2")).unwrap();
+        recover_shells(&shared, "s", &log, &retry[0].2).unwrap();
+        assert_eq!(lock(&shared).unwrap().shell_targets()[0].2.len(), 2);
+        drop(shared);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     /// A host just restarted: the session's shell is alive and listed in the store, and
     /// the command is known only to the log. Undoing the search leaves `jobs` at 0, which
     /// is the session showing 等后台 under 要你处理 while its polling loop still runs.
@@ -608,25 +702,7 @@ mod tests {
         ]
         .map(|r| r.to_string());
         fs::write(&log, rows.join("\n")).unwrap();
-        let mut session = crate::host::tests::session("s", 1, Some("t"), true);
-        session.transcript = log.to_string_lossy().into_owned();
-        host.workspace.agent_sessions = vec![session.into()];
-        host.workspace.content.insert(
-            "s".into(),
-            std::sync::Arc::new(Content {
-                shells: vec![ShellTask {
-                    id: "b1".into(),
-                    description: "wait".into(),
-                    ..Default::default()
-                }],
-                background: Some(Background {
-                    shells: 1,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }),
-        );
-        host.bind_process(std::process::id(), "t", "s");
+        stored_shells(&mut host, &log, &["b1"]);
         let jobs = |host: &Host| {
             let mut w = host.workspace.clone();
             host.overlay_shells(&mut w);
@@ -637,10 +713,11 @@ mod tests {
 
         let lost = host.shells_lost();
         assert_eq!(lost.len(), 1);
-        assert!(host.shells_lost().is_empty(), "the log is read only once");
         let (id, path, ids) = &lost[0];
-        let tasks = crate::shell_log::commands_in_session(path, ids).unwrap();
-        host.shell_watch.recovered(id, tasks);
+        let shared = Arc::new(Mutex::new(host));
+        recover_shells(&shared, id, path, ids).unwrap();
+        let host = &mut *lock(&shared).unwrap();
+        assert!(host.shells_lost().is_empty(), "read once on success");
         let targets = host.shell_targets();
         let looks: Vec<_> = targets.iter().map(|(_, p, t)| (*p, t.clone())).collect();
         let seen = shells::look(&looks).unwrap();
@@ -648,7 +725,7 @@ mod tests {
         let _ = child.wait();
         let _ = fs::remove_dir_all(&root);
         assert!(host.shell_watch.judge(&targets, &host.workspace, &seen));
-        assert_eq!(jobs(&host), 1);
+        assert_eq!(jobs(host), 1);
     }
     /// The same restart, for a shell a subagent started: Claude Code lists it with the
     /// session's, but only the subagent's log has its command. Undoing the search of those
@@ -679,28 +756,13 @@ mod tests {
         ]
         .map(|r| r.to_string());
         fs::write(subagents.join("agent-a1.jsonl"), rows.join("\n")).unwrap();
-        let mut session = crate::host::tests::session("s", 1, Some("t"), true);
-        session.transcript = log.to_string_lossy().into_owned();
-        host.workspace.agent_sessions = vec![session.into()];
-        host.workspace.content.insert(
-            "s".into(),
-            std::sync::Arc::new(Content {
-                shells: vec![ShellTask {
-                    id: "b1".into(),
-                    ..Default::default()
-                }],
-                background: Some(Background {
-                    shells: 1,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }),
-        );
-        host.bind_process(std::process::id(), "t", "s");
+        stored_shells(&mut host, &log, &["b1"]);
         let lost = host.shells_lost();
         let (id, path, ids) = &lost[0];
-        let tasks = crate::shell_log::commands_in_session(path, ids).unwrap();
-        host.shell_watch.recovered(id, tasks);
+        let shared = Arc::new(Mutex::new(host));
+        recover_shells(&shared, id, path, ids).unwrap();
+        let host = &mut *lock(&shared).unwrap();
+        assert!(host.shells_lost().is_empty(), "read once on success");
         let targets = host.shell_targets();
         let looks: Vec<_> = targets.iter().map(|(_, p, t)| (*p, t.clone())).collect();
         let seen = shells::look(&looks).unwrap();

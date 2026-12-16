@@ -37,12 +37,12 @@ use std::{
 
 fn ensure_host(root: &Path) -> io::Result<()> {
     if lifecycle::connected_host(&root.join("workbench.sock"))? {
-        let Some(stale) = lifecycle::stale_build() else {
+        let Some(stale) = lifecycle::stale_target() else {
             return Ok(());
         };
         // A host that can hand its terminals over is updated at once, terminals and all.
-        if stale.handoff {
-            lifecycle::spawn_host(root, true)?;
+        if stale.build.handoff {
+            lifecycle::spawn_host(root, Some(&stale))?;
             lifecycle::forget_stale_host();
             return Ok(());
         }
@@ -58,7 +58,7 @@ fn ensure_host(root: &Path) -> io::Result<()> {
         lifecycle::stop_host(root, &stale)?;
         lifecycle::forget_stale_host();
     }
-    lifecycle::spawn_host(root, false)
+    lifecycle::spawn_host(root, None)
 }
 
 pub(crate) use app_menu::{ChooseAppearance, ShowMenuPanel, ShowSettings, set_menus};

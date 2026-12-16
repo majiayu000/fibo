@@ -245,7 +245,7 @@ impl Workbench {
                     let root = socket
                         .parent()
                         .ok_or_else(|| std::io::Error::other(t!("找不到运行目录")))?;
-                    crate::lifecycle::spawn_host(root, false)
+                    crate::lifecycle::spawn_host(root, None)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {

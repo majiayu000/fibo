@@ -95,9 +95,12 @@ fn run() -> std::io::Result<()> {
             let mut remaining = Vec::new();
             let mut days = 7;
             let mut takeover = false;
+            let mut expected = None;
             while let Some(arg) = args.next() {
                 if arg == "--takeover" {
                     takeover = true;
+                } else if let Some(instance) = arg.strip_prefix("--takeover=") {
+                    expected = Some(instance.to_owned());
                 } else if arg == "--recent-days" {
                     days = args
                         .next()
@@ -110,20 +113,17 @@ fn run() -> std::io::Result<()> {
                 }
             }
             let runtime = runtime_dir(remaining.into_iter())?;
-            fibo_core::plugin_context::set_runtime(std::path::Path::new(&runtime));
-            let serve = if takeover {
-                fibo_host::serve_taking_over
-            } else {
-                fibo_host::serve_with_options
-            };
+            let root = std::path::Path::new(&runtime);
+            fibo_core::plugin_context::set_runtime(root);
             plugins_cmd::write_agents_md();
-            fibo_host::cli_setup::install(std::path::Path::new(&runtime));
+            fibo_host::cli_setup::install(root);
             fibo_host::start_mirrors();
-            serve(
-                std::path::Path::new(&runtime),
-                fibo_host::recognition::roots()?,
-                days,
-            )
+            let roots = fibo_host::recognition::roots()?;
+            if takeover || expected.is_some() {
+                fibo_host::serve_taking_over(root, roots, days, expected.as_deref())
+            } else {
+                fibo_host::serve_with_options(root, roots, days)
+            }
         }
         "scan" => scan(args),
         // Where another machine's window forwards to: this host's socket, as every
@@ -151,7 +151,7 @@ fn run() -> std::io::Result<()> {
                     return Err(std::io::Error::other(t!(
                         "没有叫 {other} 的说明；有：fibo --skill、fibo --skill plugins、fibo --skill session",
                         other
-                    )))
+                    )));
                 }
             }
             Ok(())

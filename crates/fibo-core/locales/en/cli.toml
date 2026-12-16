@@ -1,6 +1,8 @@
 # `fibo` CLI (`crates/fibo-host`): usage, skills, hooks, remote, themes, and plugins.
 
 # background_shells.rs
+"日志里未找到这条命令" = "The logs contain no record of this command."
+"尚未确认这条命令的进程" = "The process running this command has yet to be identified."
 "正在监听回复中给出的本机预览端口" = "Listening on the local preview port shared in the reply"
 "刚看到监听端口，连续两次才算服务" = "New listener. Two consecutive observations identify a service."
 
