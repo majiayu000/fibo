@@ -291,3 +291,5 @@
 "开一个 {name}" = "Start {name}"
 "{d}天{h}小时" = "{d}d{h}h"
 "{h}小时{m}分" = "{h}h{m}m"
+"终端已打开，工作区刷新失败，请核对启动结果（{e}）" = "The terminal opened, but the workspace refresh failed. Check what started ({e})."
+"变更已保存，工作区刷新失败，请核对结果（{e}）" = "Changes saved, but the workspace refresh failed. Check the result ({e})."

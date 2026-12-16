@@ -42,33 +42,34 @@ impl Understood {
 }
 
 impl Held {
-    /// Delivers `request`, asking for a delta when the host understands one.
+    /// The third result is a failed workspace read after a confirmed write.
+    /// It does not change the outcome of the write itself.
     pub fn deliver(
         &self,
         socket: &Path,
         request: Request,
         host: Understood,
         expected: Option<&str>,
-    ) -> (Option<String>, Settled) {
+    ) -> (Option<String>, Settled, Option<String>) {
         let briefed = matches!(
             request,
             Request::Workspace | Request::Edit { .. } | Request::Launch { .. }
         );
-        let mut observed = None;
-        let refresh = matches!(request, Request::Workspace);
-        let mut send = |since| {
+        let send = |request: &Request, since| {
+            let mut observed = None;
+            let refresh = matches!(request, Request::Workspace);
             let wrapped = host.ask(since, request.clone());
             let first = if refresh && host.brief && expected.is_some() {
                 &wrapped
             } else {
-                &request
+                request
             };
             let reply = deliver_with_hello(socket, first, PATIENCE, |instance| {
                 // An ordinary rollover may happen between retries. The request still
                 // belongs to this machine, but only its previous instance knows our base.
                 let brief = host.brief && briefed && Some(instance.as_str()) == expected;
                 observed = Some(instance);
-                if brief { &wrapped } else { &request }
+                if brief { &wrapped } else { request }
             });
             // A read may have crossed a restart. Never install its delta in
             // the old feed, even if the stamp also exists in this process.
@@ -77,32 +78,49 @@ impl Held {
                 && observed.as_deref() != expected
                 && matches!(reply, Settled::Confirmed(_))
             {
-                return Settled::Unknown {
-                    sent: true,
-                    error: std::io::Error::new(
-                        std::io::ErrorKind::Interrupted,
-                        "host instance changed",
-                    ),
-                };
+                return (
+                    observed,
+                    Settled::Unknown {
+                        sent: true,
+                        error: std::io::Error::new(
+                            std::io::ErrorKind::Interrupted,
+                            "host instance changed",
+                        ),
+                    },
+                );
             }
-            reply
+            (observed, reply)
         };
-        let settled = match send(self.latest()) {
+        let (instance, reply) = send(&request, self.latest());
+        let Settled::Confirmed(Reply::WorkspaceDelta(delta)) = reply else {
+            return (instance, reply, None);
+        };
+        if let Ok(workspace) = self.take(*delta) {
+            return (
+                instance,
+                Settled::Confirmed(Reply::Workspace(workspace)),
+                None,
+            );
+        }
+        // The base was evicted. Even a named write has already succeeded,
+        // so the second round trip is a read only.
+        let refreshed = match send(&Request::Workspace, None).1 {
             Settled::Confirmed(Reply::WorkspaceDelta(delta)) => match self.take(*delta) {
                 Ok(w) => Settled::Confirmed(Reply::Workspace(w)),
-                // The base was evicted while the request was in flight. Ask again
-                // with the same request id, this time for the whole workspace.
-                Err(_) => match send(None) {
-                    Settled::Confirmed(Reply::WorkspaceDelta(delta)) => match self.take(*delta) {
-                        Ok(w) => Settled::Confirmed(Reply::Workspace(w)),
-                        Err(e) => Settled::Refused(e),
-                    },
-                    other => other,
-                },
+                Err(e) => Settled::Refused(e),
             },
             other => other,
         };
-        (observed, settled)
+        if matches!(request, Request::Workspace)
+            || matches!(refreshed, Settled::Confirmed(Reply::Workspace(_)))
+        {
+            return (instance, refreshed, None);
+        }
+        let reason = match refreshed.into_result() {
+            Err(e) => e.to_string(),
+            Ok(_) => "workspace response missing".into(),
+        };
+        (instance, Settled::Confirmed(Reply::Ok), Some(reason))
     }
 
     /// The newest workspace held at `revision` or later, as the host sent it.

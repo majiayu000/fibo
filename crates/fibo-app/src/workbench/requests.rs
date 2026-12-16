@@ -174,7 +174,7 @@ impl Workbench {
         let sent = self.store.instance().map(str::to_owned);
         let task = cx.background_spawn(self.store.deliver(request.clone()));
         cx.spawn(async move |this, cx| {
-            let (instance, settled) = task.await;
+            let (instance, settled, sync_error) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.end_busy();
                 let confirmed = matches!(settled, Settled::Confirmed(_));
@@ -248,8 +248,13 @@ impl Workbench {
                         this.launch(false, Some(task), cx);
                     }
                 }
+                if let Some(e) = &sync_error {
+                    this.error = Some(t!("变更已保存，工作区刷新失败，请核对结果（{e}）", e));
+                    this.unsure = None;
+                }
                 // OutcomeApplied carries the write's version, not a workspace snapshot.
                 if decision
+                    || sync_error.is_some()
                     || resized && !confirmed
                     || received_workspace && this.store.behind(this.workspace.revision)
                 {

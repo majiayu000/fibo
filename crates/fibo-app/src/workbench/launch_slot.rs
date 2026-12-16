@@ -339,7 +339,7 @@ impl Workbench {
             guarded_agent.map(|_| tab_id.clone()),
         ));
         cx.spawn(async move |this, cx| {
-            let (instance, reply) = job.await;
+            let (instance, reply, sync_error) = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.end_busy();
                 match reply {
@@ -407,7 +407,14 @@ impl Workbench {
                     }
                     Ok(Reply::Workspace(_)) => this.sync(cx),
                     Ok(_) => {
-                        this.error = Some(t!("后台没有回话，Agent 可能没启动；再点一次试试").into())
+                        if let Some(e) = sync_error {
+                            this.error =
+                                Some(t!("终端已打开，工作区刷新失败，请核对启动结果（{e}）", e));
+                            this.sync(cx);
+                        } else {
+                            this.error =
+                                Some(t!("后台没有回话，Agent 可能没启动；再点一次试试").into())
+                        }
                     }
                     Err(e) => this.error = Some(t!("没能启动：{e}", e)),
                 }

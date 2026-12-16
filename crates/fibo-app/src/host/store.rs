@@ -393,7 +393,7 @@ impl Store {
     pub fn deliver(
         &self,
         request: Request,
-    ) -> impl Future<Output = (Option<String>, Settled)> + use<> {
+    ) -> impl Future<Output = (Option<String>, Settled, Option<String>)> + use<> {
         let (feed, brief) = (self.feed.clone(), Understood::of(&self.recognition));
         async move { feed.deliver(request, brief) }
     }
@@ -434,7 +434,7 @@ impl Store {
         mut place: Edit,
         task: Option<String>,
         start_in: Option<String>,
-    ) -> impl Future<Output = (Option<String>, io::Result<Reply>)> + use<> {
+    ) -> impl Future<Output = (Option<String>, io::Result<Reply>, Option<String>)> + use<> {
         let socket = self.socket.clone();
         let (feed, brief) = (self.feed.clone(), Understood::of(&self.recognition));
         async move {
@@ -472,9 +472,9 @@ impl Store {
                     }
                     Ok(other) => {
                         let why = format!("unexpected reply: {other:?}");
-                        return (None, Err(io::Error::other(why)));
+                        return (None, Err(io::Error::other(why)), None);
                     }
-                    Err(e) => return (None, Err(worktree_refusal(e))),
+                    Err(e) => return (None, Err(worktree_refusal(e)), None),
                 }
             }
             if let Some(spaces) = spaces
@@ -499,40 +499,49 @@ impl Store {
                         axis,
                         task: task.clone(),
                     },
-                    _ => return (None, Err(io::Error::other("invalid task start placement"))),
+                    _ => {
+                        return (
+                            None,
+                            Err(io::Error::other("invalid task start placement")),
+                            None,
+                        );
+                    }
                 };
-                let (instance, result) = deliver(atomic);
-                return (instance, result.into_result());
+                let (instance, result, sync_error) = deliver(atomic);
+                return (instance, result.into_result(), sync_error);
             }
             let terminal = match &request {
                 Request::Launch { id, .. } => Some(id.clone()),
                 _ => None,
             };
-            let (mut instance, launched) = deliver(request);
+            let (mut instance, launched, mut sync_error) = deliver(request);
             // Lost on the way back, it may be running all the same.
             let maybe = matches!(launched, Settled::Unknown { sent: true, .. });
             let placed = match launched.into_result() {
-                Ok(Reply::Workspace(_)) => (|| {
-                    if let (Some(task), Some(terminal)) = (task, terminal.clone()) {
-                        let pending = Request::Edit {
+                Ok(reply) if matches!(reply, Reply::Workspace(_)) || sync_error.is_some() => {
+                    (|| {
+                        if let (Some(task), Some(terminal)) = (task, terminal.clone()) {
+                            let pending = Request::Edit {
+                                request: Some(RequestId::fresh()),
+                                edit: Edit::SetPendingTask {
+                                    terminal,
+                                    task: Some(task),
+                                },
+                            };
+                            deliver(pending).1.into_result()?;
+                        }
+                        let place = Request::Edit {
                             request: Some(RequestId::fresh()),
-                            edit: Edit::SetPendingTask {
-                                terminal,
-                                task: Some(task),
-                            },
+                            edit: place,
                         };
-                        deliver(pending).1.into_result()?;
-                    }
-                    let place = Request::Edit {
-                        request: Some(RequestId::fresh()),
-                        edit: place,
-                    };
-                    let (landed, placed) = deliver(place);
-                    instance = landed;
-                    placed.into_result()
-                })(),
+                        let (landed, placed, error) = deliver(place);
+                        instance = landed;
+                        sync_error = error;
+                        placed.into_result()
+                    })()
+                }
                 Ok(_) => Err(io::Error::other("launch response missing")),
-                Err(e) if !maybe => return (instance, Err(e)),
+                Err(e) if !maybe => return (instance, Err(e), None),
                 Err(e) => Err(e),
             };
             if placed.is_err()
@@ -540,7 +549,7 @@ impl Store {
             {
                 stop_unplaced(&socket, terminal);
             }
-            (instance, placed)
+            (instance, placed, sync_error)
         }
     }
 }
