@@ -60,8 +60,7 @@ impl Index {
         }
         self.amend(runtime, cli_id, path, |parser, at, source| {
             if parser.waits_on_child() {
-                let started = parser.card.turn_started;
-                let kids = crate::content::children(&self.db, runtime, cli_id, at, started)?;
+                let kids = crate::content::children(&self.db, runtime, cli_id, at, parser)?;
                 parser.recheck_children(&kids, status, at, source.clone());
             }
             if let Some(status) = status {
@@ -711,7 +710,7 @@ pub(super) fn refresh_parent(
     };
     let mut record_write = false;
     let parser = if let Some(e) = held.entries.get_mut(&t.path) {
-        let kids = crate::content::children(db, runtime, parent, now, e.parser.card.turn_started)?;
+        let kids = crate::content::children(db, runtime, parent, now, &e.parser)?;
         if persist {
             let mut updated = e.parser.clone();
             updated.children(&kids, now, source);
@@ -726,7 +725,7 @@ pub(super) fn refresh_parent(
         }
     } else {
         let mut owner = crate::content::load(db, &t.path)?;
-        let kids = crate::content::children(db, runtime, parent, now, owner.card.turn_started)?;
+        let kids = crate::content::children(db, runtime, parent, now, &owner)?;
         owner.children(&kids, now, source);
         crate::content::save(db, &t.path, &owner)?;
         record_write = true;

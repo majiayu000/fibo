@@ -178,6 +178,54 @@ fn turn(i: &Index, path: &Path) -> Turn {
 }
 
 #[test]
+fn child_wait_handoffs_keep_the_current_question_until_it_really_changes() {
+    let f = Fixture::new();
+    let now = fibo_core::content::now();
+    let parent = seed(&f, "parent", None, now - 100);
+    let a = seed(&f, "alpha", Some("parent"), now - 90);
+    let b = seed(&f, "beta", Some("parent"), now - 80);
+    let mut i = f.index();
+    i.update_many([parent.clone(), a.clone(), b.clone()], 1)
+        .unwrap();
+    let key = parent.to_str().unwrap();
+    child_needs_approval(&mut i, &a, now - 70);
+    let first = i.card(key).unwrap().unwrap();
+    assert!(first.waiting.contains("alpha"), "{}", first.waiting);
+    append(&mut i, &parent, now - 65, "task_complete");
+    child_needs_approval(&mut i, &b, now - 60);
+    i.flush().unwrap();
+    drop(i);
+    let mut i = f.index();
+    poll(&i, key, None);
+    let still_first = i.card(key).unwrap().unwrap();
+    assert_eq!(still_first.waiting, first.waiting);
+    assert_eq!(still_first.active_wait(), first.active_wait());
+    append(&mut i, &a, now - 50, "turn_aborted");
+    let second = i.card(key).unwrap().unwrap();
+    assert!(second.waiting.contains("beta"), "{}", second.waiting);
+    assert_ne!(second.active_wait(), first.active_wait());
+    assert!(!second.same_unanswered_wait(&first));
+    // No intermediate parent snapshot, and the same child asks the same thing again.
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&b)
+        .unwrap()
+        .write_all(event(now - 40, "task_started").as_bytes())
+        .unwrap();
+    child_needs_approval(&mut i, &b, now - 40);
+    let third = i.card(key).unwrap().unwrap();
+    assert_eq!(third.waiting, second.waiting);
+    assert_ne!(third.active_wait(), second.active_wait());
+    poll(&i, key, None);
+    assert_eq!(
+        i.card(key).unwrap().unwrap().active_wait(),
+        third.active_wait()
+    );
+    append(&mut i, &b, now - 30, "turn_aborted");
+    assert_eq!(turn(&i, &parent), Turn::Completed);
+}
+
+#[test]
 fn a_silent_child_stops_holding_a_completed_parent_at_the_next_official_poll() {
     let f = Fixture::new();
     let now = fibo_core::content::now();

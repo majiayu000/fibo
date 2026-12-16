@@ -20,7 +20,7 @@ mod db;
 pub mod prompt_unread;
 mod result;
 mod rules;
-pub use children::{children, link_child, Children, CHILD_SIGNAL};
+pub use children::{children, link_child, ChildDialog, Children, CHILD_SIGNAL};
 pub use db::{card, load, save, save_records, save_state, schema};
 use rules::*;
 pub(crate) use rules::{claims_done, preview_ports, re, user_text};
@@ -177,6 +177,9 @@ pub struct Parser {
     /// The turn a subagent's dialog interrupted, restored once that dialog is gone.
     #[serde(default)]
     pub(crate) child_wait_from: Option<Turn>,
+    /// Which child's log episode owns the current dialog. Missing on older cards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) child_wait: Option<(String, u32)>,
     /// Waiting on a non-blocking question (`request_user_input_async`): its own ack and
     /// subsequent `clock.sleep` calls must not overwrite `Turn::Waiting` back to `Running`.
     #[serde(default)]
@@ -626,8 +629,16 @@ impl Parser {
         match &kids.waiting {
             Some(w) if self.card.turn != Turn::Waiting => {
                 self.child_wait_from = Some(self.card.turn);
-                self.card.waiting = w.clone();
+                self.child_wait = Some(w.id.clone());
+                self.card.waiting.clone_from(&w.text);
                 self.phase(Turn::Waiting, "", at, &source);
+            }
+            Some(w) if self.waits_on_child() => {
+                if self.child_wait.as_ref().is_some_and(|id| *id != w.id) {
+                    self.replace_dialog(CHILD_SIGNAL, at);
+                }
+                self.child_wait = Some(w.id.clone());
+                self.card.waiting.clone_from(&w.text);
             }
             None if self.card.turn == Turn::Waiting => {
                 if let Some(turn) = self.child_wait_from.take() {
@@ -645,9 +656,21 @@ impl Parser {
         self.card.keep_subagents(kids.subagents.clone());
         self.settle(before, CHILD_SIGNAL, at, String::new());
     }
+    fn replace_dialog(&mut self, signal: &str, at: u64) {
+        self.card.replace_wait(at);
+        self.card.updated = self.card.updated.max(at);
+        self.card.signal = signal.into();
+        self.card.signal_at = at;
+        self.card.signal_detail.clear();
+    }
     /// `detail` is the card's `signal_detail` when the turn changed, built only then.
     fn settle(&mut self, before: Turn, signal: &str, at: u64, detail: String) {
+        let child_gone = !self.waits_on_child() && self.child_wait.take().is_some();
         if self.card.turn == before {
+            // An explicit question from the parent took over a child's dialog.
+            if child_gone && before == Turn::Waiting {
+                self.replace_dialog(signal, at);
+            }
             return;
         }
         self.card.end_wait(before, at);

@@ -225,13 +225,24 @@ impl Index {
                 known,
                 defer,
             } => {
-                let adapter = crate::agents::adapter(runtime);
+                let links_children = crate::agents::adapter(runtime).links_children();
                 // Both update paths already hold BEGIN IMMEDIATE for writes.
                 // Any error here rolls back the whole batch in Index::finish.
                 let tx = &self.db;
+                // The parent reads the child's episode from its saved card in this
+                // transaction. Only a new dialog needs to bypass deferred writes.
+                let new_child_dialog = links_children
+                    && !parser.card.parent.is_empty()
+                    && parser.card.active_wait().is_some()
+                    && parser.card.active_wait()
+                        != held
+                            .entries
+                            .get(&key)
+                            .and_then(|e| e.parser.card.active_wait());
                 let now_written = !defer
                     || !in_db
                     || replaced
+                    || new_child_dialog
                     || !seeded
                     || refresh_initial_ask
                     || (c.identity.is_some() && !known);
@@ -256,18 +267,12 @@ impl Index {
                     ..Default::default()
                 };
                 let mut parent = None;
-                if adapter.links_children() {
+                if links_children {
                     if !parser.card.parent.is_empty() {
                         crate::content::link_child(tx, &key, &parser.card)?;
                         parent = Some(parser.card.parent.clone());
                     } else if let Some((id, _)) = &c.identity {
-                        let kids = crate::content::children(
-                            tx,
-                            runtime,
-                            id,
-                            now,
-                            parser.card.turn_started,
-                        )?;
+                        let kids = crate::content::children(tx, runtime, id, now, &parser)?;
                         parser.children(&kids, now, live(&key));
                     }
                 }
