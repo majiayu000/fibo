@@ -96,6 +96,19 @@ pub(super) enum Retry {
     Board(RequestId, board_drawer::PendingDrop),
 }
 
+/// A save retried from its editor can be waiting behind a different write.
+/// Its own stale notice must not be restored over the eventual success.
+fn queued_save_retry(
+    next: &Request,
+    error: Option<&str>,
+    pending: Option<&(std::rc::Rc<str>, Retry)>,
+) -> bool {
+    let Some((words, Retry::Save(saved))) = pending else {
+        return false;
+    };
+    error == Some(words) && matches!(next, Request::Edit {request:Some(id), ..} if id==saved)
+}
+
 /// A window can keep showing a previous error while this request succeeds.
 /// Only the result returned for this request may be sent to the board or its parent.
 pub(super) struct Receipt {
@@ -179,6 +192,12 @@ impl Workbench {
     pub(super) fn request(&mut self, request: Request, cx: &mut Context<Self>) {
         if self.store.busy() {
             self.store.hold(request);
+            return;
+        }
+        if self.tasks.expired_save(&request) {
+            self.error = Some(t!("这次保存已超过回执保留时间，请先核对工作区再操作").into());
+            self.unsure = None;
+            self.run_waiting(cx);
             return;
         }
         self.begin_busy(Some(&request), cx);
@@ -338,7 +357,11 @@ impl Workbench {
     pub(super) fn run_waiting(&mut self, cx: &mut Context<Self>) {
         let (error, unsure) = (self.error.take(), self.unsure.take());
         if let Some(next) = self.store.next_queued() {
+            let retrying = queued_save_retry(&next, error.as_deref(), unsure.as_ref());
             self.request(next, cx);
+            if retrying {
+                return;
+            }
         } else if let Some(launch) = self.store.next_launch() {
             self.launch_in_slot(launch, cx);
         }
@@ -484,6 +507,38 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_queued_retry_consumes_its_own_notice_only() {
+        let id = RequestId::fresh();
+        let retry = ("lost".into(), Retry::Save(id.clone()));
+        let request = |id| Request::Edit {
+            request: Some(id),
+            edit: Edit::AddTask(Task {
+                id: "task".into(),
+                space: "home".into(),
+                title: "title".into(),
+                description: String::new(),
+                acceptance: vec![],
+                agent: Agent::Claude,
+            }),
+        };
+        assert!(queued_save_retry(
+            &request(id.clone()),
+            Some("lost"),
+            Some(&retry)
+        ));
+        assert!(!queued_save_retry(
+            &request(id),
+            Some("new error"),
+            Some(&retry)
+        ));
+        assert!(!queued_save_retry(
+            &request(RequestId::fresh()),
+            Some("lost"),
+            Some(&retry)
+        ));
+    }
 
     #[test]
     fn an_embedded_failure_only_settles_its_own_pending_operation() {

@@ -71,16 +71,12 @@ impl Save {
         self.waiting || self.sent || unchanged
     }
 
-    fn retry(&mut self) -> Result<Option<Request>, &'static str> {
+    fn retry(&mut self) -> Option<Request> {
         if self.waiting {
-            return Ok(None);
-        }
-        if self.sent && self.created.elapsed() + PATIENCE >= Duration::from_secs(REQUEST_KEPT_SECS)
-        {
-            return Err(t!("这次保存已超过回执保留时间，请先核对工作区再操作"));
+            return None;
         }
         self.waiting = true;
-        Ok(Some(self.request()))
+        Some(self.request())
     }
 
     /// An unsent retry cannot turn an earlier lost reply into evidence of no write.
@@ -179,6 +175,25 @@ impl TaskUi {
             .find(|s| &s.id == id)
     }
 
+    /// Check at dispatch. A retry can spend its remaining receipt lifetime queued.
+    pub(super) fn expired_save(&mut self, request: &Request) -> bool {
+        let Request::Edit {
+            request: Some(id), ..
+        } = request
+        else {
+            return false;
+        };
+        let Some(save) = self.pending(id) else {
+            return false;
+        };
+        if save.sent && save.created.elapsed() + PATIENCE >= Duration::from_secs(REQUEST_KEPT_SECS)
+        {
+            save.waiting = false;
+            return true;
+        }
+        false
+    }
+
     /// Both the retry strip and the save button refer to this editor's request.
     pub(super) fn uncertain_save(
         &mut self,
@@ -213,19 +228,14 @@ impl Workbench {
     }
 
     pub(super) fn retry_save(&mut self, id: &RequestId, cx: &mut Context<Self>) {
-        let result = self
-            .tasks
-            .pending(id)
-            .ok_or(t!("原草稿已关闭，请先核对保存结果"))
-            .and_then(Save::retry);
-        match result {
-            Ok(Some(request)) => self.request(request, cx),
-            Ok(None) => (),
-            Err(e) => {
-                self.error = Some(e.into());
-                self.unsure = None;
-                cx.notify();
-            }
+        let Some(save) = self.tasks.pending(id) else {
+            self.error = Some(t!("原草稿已关闭，请先核对保存结果").into());
+            self.unsure = None;
+            cx.notify();
+            return;
+        };
+        if let Some(request) = save.retry() {
+            self.request(request, cx);
         }
     }
 
@@ -413,7 +423,7 @@ mod tests {
             quick_save: Some(original),
             ..TaskUi::default()
         };
-        assert!(ui.pending(&id).unwrap().retry().unwrap().is_none());
+        assert!(ui.pending(&id).unwrap().retry().is_none());
         assert_eq!(
             ui.uncertain_save(&request, &mut lost(true)),
             Some(id.clone())
@@ -422,11 +432,11 @@ mod tests {
         let pending = ui.pending(&id).unwrap();
         assert!(pending.same_draft(draft("a")));
         assert!(pending.reuse(pending.same_draft(draft("b"))));
-        let retry = pending.retry().unwrap().unwrap();
+        let retry = pending.retry().unwrap();
         assert!(
-            matches!(&retry, Request::Edit{request:Some(other),edit} if other==&id && edit==&pending.edit)
+            matches!(&retry, Request::Edit { request: Some(other), edit } if other == &id && edit == &pending.edit)
         );
-        assert!(pending.retry().unwrap().is_none());
+        assert!(pending.retry().is_none());
 
         let mut offline = lost(false);
         assert_eq!(ui.uncertain_save(&retry, &mut offline), Some(id.clone()));
@@ -437,9 +447,8 @@ mod tests {
         assert!(!saved.same_draft(draft("b")));
         let original = saved.task().unwrap();
         let corrected = Save::task_edit(draft("b"), Some(original));
-        assert!(
-            matches!(corrected,Edit::EditTask {before,after} if *before==*original && after.id==original.id && after.title=="b")
-        );
+        assert!(matches!(corrected, Edit::EditTask { before, after }
+                if *before == *original && after.id == original.id && after.title == "b"));
     }
 
     #[test]
@@ -450,8 +459,14 @@ mod tests {
             pending.failed_delivery(&mut arrived);
             assert!(pending.reuse(true));
             assert_eq!(pending.reuse(false), sent);
+            let retry = pending.retry().unwrap();
             pending.created -= Duration::from_secs(REQUEST_KEPT_SECS);
-            assert_eq!(pending.retry().is_err(), sent);
+            let mut ui = TaskUi {
+                quick_save: Some(pending),
+                ..TaskUi::default()
+            };
+            assert_eq!(ui.expired_save(&retry), sent);
+            assert_eq!(ui.quick_save.unwrap().waiting, !sent);
         }
     }
 
@@ -498,10 +513,10 @@ mod tests {
             ui.retry_board_draft("changed", "elsewhere"),
             Some(retry_id.clone())
         );
-        let retry = ui.pending(&retry_id).unwrap().retry().unwrap().unwrap();
+        let retry = ui.pending(&retry_id).unwrap().retry().unwrap();
         assert!(
-            matches!(retry, Request::Edit{edit:Edit::AddTask(task),request:Some(id)}
-            if id==retry_id && task.title=="b" && task.space=="original")
+            matches!(retry, Request::Edit { edit: Edit::AddTask(task), request: Some(id) }
+                if id == retry_id && task.title == "b" && task.space == "original")
         );
         ui.abandon_board_draft();
         assert!(ui.pending(&retry_id).is_none());
@@ -542,7 +557,8 @@ mod tests {
         store.end_busy();
         for s in [&a, &b] {
             assert!(
-                matches!(store.next_queued(),Some(Request::Edit{request:Some(id),edit}) if id==s.id && edit==s.edit)
+                matches!(store.next_queued(), Some(Request::Edit { request: Some(id), edit })
+                    if id == s.id && edit == s.edit)
             );
         }
         assert!(store.next_queued().is_none());
