@@ -80,7 +80,17 @@ impl Content {
     /// when `before` began: a wait that ends at `at` and was answered within it adds the
     /// time until that answer to this turn's.
     pub fn end_wait(&mut self, before: Turn, at: u64) {
-        if before != Turn::Waiting || self.turn == Turn::Waiting || self.turn_started == 0 {
+        if before == Turn::Waiting && self.turn != Turn::Waiting {
+            self.account_wait(at);
+        }
+    }
+    /// A different dialog took over without an intervening non-waiting sample.
+    pub fn replace_wait(&mut self, at: u64) {
+        self.account_wait(at);
+        self.begin_wait();
+    }
+    fn account_wait(&mut self, at: u64) {
+        if self.turn_started == 0 {
             return;
         }
         let from = self.wait_from();

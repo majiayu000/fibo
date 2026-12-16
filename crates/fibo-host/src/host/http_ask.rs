@@ -32,8 +32,6 @@ pub(super) struct ScopedAsk {
     pub(super) instance: uuid::Uuid,
     delivery: Delivery,
     notification: Option<notification::Action>,
-    /// A display key after a distinct API request replaces one answered by a notification.
-    next_notification: Option<String>,
 }
 
 impl ScopedAsk {
@@ -53,7 +51,6 @@ impl ScopedAsk {
             instance: uuid::Uuid::new_v4(),
             delivery: Delivery::Offered,
             notification: None,
-            next_notification: None,
         }
     }
 
@@ -67,12 +64,15 @@ impl ScopedAsk {
         self.delivery = Delivery::Used;
         true
     }
-    fn same_instance(&self, other: &Self) -> bool {
-        self.target == other.target
-            && self.run == other.run
+    fn same_provider_request(&self, other: &Self) -> bool {
+        self.run == other.run
             && self.endpoint == other.endpoint
             && self.ask.id == other.ask.id
             && self.ask.session == other.ask.session
+    }
+
+    fn same_instance(&self, other: &Self) -> bool {
+        self.target == other.target && self.same_provider_request(other)
     }
 
     fn same_request(&self, other: &Self) -> bool {
@@ -93,11 +93,25 @@ impl Host {
         })
     }
 
+    fn set_http_ask(&mut self, terminal: String, entry: ScopedAsk) {
+        if let Some(wait) = self.waits.get_mut(&terminal) {
+            wait.provider = Some(entry.instance);
+        }
+        self.http_asks.insert(terminal, entry);
+    }
+
+    fn ask_for_wait(&self, terminal: &str) -> Option<&ScopedAsk> {
+        let instance = self.waits.get(terminal)?.provider?;
+        self.http_asks
+            .get(terminal)
+            .filter(|entry| entry.instance == instance)
+    }
+
     pub(super) fn shown_http_ask(&self, terminal: &str) -> Option<&ScopedAsk> {
         self.screen_waits
             .get(terminal)
             .filter(|seen| seen.waiting())?;
-        let entry = self.http_asks.get(terminal)?;
+        let entry = self.ask_for_wait(terminal)?;
         let owner = self.workspace.current_agent(terminal)?;
         (self.run_token(terminal) == Some(entry.run.as_str())
             && self.approval_target(terminal).as_ref() == Some(&entry.target)
@@ -156,9 +170,8 @@ impl Host {
         }
         if waiting {
             Self::read_http_ask(shared, id, None);
-        } else if !self.http_asks.get(id).is_some_and(|entry| {
-            entry.consumed() && self.approval_target(id).as_ref() == Some(&entry.target)
-        }) && self.http_asks.remove(id).is_some()
+        } else if !self.http_asks.get(id).is_some_and(ScopedAsk::consumed)
+            && self.http_asks.remove(id).is_some()
         {
             let next = self.workspace.clone();
             self.commit(next)?;
@@ -180,7 +193,6 @@ impl Host {
             .get(id)
             .filter(|entry| entry.delivery == Delivery::Answered)?;
         if self.approval_target(id).as_ref() != Some(&entry.target) {
-            self.http_asks.remove(id);
             return None;
         }
         let (_, pid, agent) = self.answers_of(id)?;
@@ -256,7 +268,10 @@ impl Host {
                 };
                 let Ok(mut host) = lock(&shared) else { return };
                 if host.run_token(&id) != Some(&run)
-                    || host.waits.get(&id).is_some_and(|w| w.changed > started)
+                    || host
+                        .waits
+                        .get(&id)
+                        .map_or(followup.is_none(), |w| w.changed > started)
                     || host.approval_target(&id).as_ref() != Some(&target)
                     || !host.answers_of(&id).is_some_and(|(_, p, owner)| {
                         p == Some(pid)
@@ -282,32 +297,35 @@ impl Host {
                 if previous != previous_read.as_ref() {
                     return;
                 }
-                let previous = previous.filter(|entry| entry.target == target);
-                if followup.is_some() && !previous.is_some_and(|e| e.delivery == Delivery::Answered)
+                if followup.is_some()
+                    && !previous
+                        .is_some_and(|e| e.target == target && e.delivery == Delivery::Answered)
                 {
                     return;
                 }
                 let changed = match asked {
                     Some(ask) => {
                         let Some(endpoint) = endpoint else { return };
-                        let mut entry = ScopedAsk::new(target, sessions, ask, run, endpoint);
-                        if previous.is_some_and(|current| {
-                            current.same_request(&entry)
-                                || (current.consumed() && current.same_instance(&entry))
-                        }) {
+                        let entry = ScopedAsk::new(target, sessions, ask, run, endpoint);
+                        let attached = host.ask_for_wait(&id);
+                        // Learning a turn can invalidate an offered button. It cannot
+                        // make a POST to this same provider request available again.
+                        if attached.is_some_and(|current| current.same_request(&entry))
+                            || previous.is_some_and(|current| {
+                                current.consumed() && current.same_provider_request(&entry)
+                            })
+                        {
                             false
                         } else {
-                            if previous.is_some_and(|current| !current.same_instance(&entry)) {
+                            // A new provider ID advances the wait only if the screen
+                            // or log hasn't already announced the next question.
+                            if !host.waits.contains_key(&id)
+                                || attached
+                                    .is_some_and(|current| !current.same_provider_request(&entry))
+                            {
                                 host.observe_wait(&id, true);
                             }
-                            if let Some(current) = previous_read.as_ref() {
-                                entry.next_notification = if current.same_instance(&entry) {
-                                    current.next_notification.clone()
-                                } else {
-                                    Some(uuid::Uuid::new_v4().simple().to_string())
-                                };
-                            }
-                            host.http_asks.insert(id.clone(), entry);
+                            host.set_http_ask(id.clone(), entry);
                             true
                         }
                     }
@@ -356,7 +374,6 @@ impl Host {
             c.approval = a.question.clone();
             c.approval_kind = a.kind.clone();
             c.approval_always = a.always.clone();
-            c.approval_notification = entry.next_notification.clone();
         }
     }
 }
@@ -461,11 +478,11 @@ mod tests {
                 "Do you want to proceed?\n> 1. Yes\n  2. No",
             );
             assert!(screen.waiting());
-            host.screen_waits.insert(terminal.into(), screen);
+            host.set_screen_wait(terminal, Some(screen)).unwrap();
             let owner = host.workspace.current_agent(terminal).unwrap().clone();
             host.bind_process(std::process::id(), terminal, &owner.id);
             let sessions = host.approval_sessions(&owner).map(str::to_owned).collect();
-            host.http_asks.insert(
+            host.set_http_ask(
                 terminal.into(),
                 ScopedAsk {
                     target: host.approval_target(terminal).unwrap(),
@@ -489,7 +506,6 @@ mod tests {
                     endpoint: cli_http::fixture_endpoint(),
                     run: host.run_token(terminal).unwrap().into(),
                     notification: None,
-                    next_notification: None,
                 },
             );
         };

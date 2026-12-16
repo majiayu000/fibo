@@ -12,8 +12,7 @@ use std::sync::Condvar;
 #[derive(Default)]
 pub(super) struct Tracker {
     states: crate::plugin_hooks::Hooks,
-    /// Session -> the approval question its screen shows.
-    approvals: HashMap<String, String>,
+    approvals: HashMap<String, Approval>,
     running: HashSet<String>,
     /// Running terminal -> the conversation current in it, to say when it changes.
     sessions: HashMap<String, String>,
@@ -26,13 +25,28 @@ fn sessions(w: &Workspace) -> HashMap<String, String> {
         .filter_map(|t| Some((t.id.clone(), w.current_agent(&t.id)?.id.clone())))
         .collect()
 }
-fn approvals(w: &Workspace) -> HashMap<String, String> {
+/// A late provider can make the same question actionable. The public notice
+/// carries only the question; a subscriber must still request its own offer.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Approval {
+    question: String,
+    action: Option<String>,
+}
+fn approvals(w: &Workspace) -> HashMap<String, Approval> {
     w.agent_sessions
         .iter()
         .filter(|s| s.current)
         .filter_map(|s| {
             let c = w.content.get(&s.id)?;
-            (!c.approval.is_empty()).then(|| (s.id.clone(), c.approval.clone()))
+            (!c.approval.is_empty()).then(|| {
+                (
+                    s.id.clone(),
+                    Approval {
+                        question: c.approval.clone(),
+                        action: c.wait_instance.clone(),
+                    },
+                )
+            })
         })
         .collect()
 }
@@ -110,7 +124,7 @@ impl Tracker {
         asks.sort();
         out.extend(
             asks.iter()
-                .map(|(id, q)| session_notice("approval", w, id, q, at)),
+                .map(|(id, q)| session_notice("approval", w, id, &q.question, at)),
         );
         out
     }
@@ -130,8 +144,12 @@ impl Tracker {
         let mut gone: Vec<_> = self
             .approvals
             .iter()
-            .filter(|(id, q)| now_asking.get(*id) != Some(*q))
-            .map(|(id, q)| (id.clone(), q.clone()))
+            .filter(|(id, q)| {
+                now_asking.get(*id).is_none_or(|next| {
+                    q.question != next.question || (q.action.is_some() && q.action != next.action)
+                })
+            })
+            .map(|(id, q)| (id.clone(), q.question.clone()))
             .collect();
         gone.sort();
         out.extend(
@@ -146,7 +164,7 @@ impl Tracker {
         out.extend(
             shown
                 .iter()
-                .map(|(id, q)| session_notice("approval", w, id, q, at)),
+                .map(|(id, q)| session_notice("approval", w, id, &q.question, at)),
         );
         // A terminal now on another conversation (`/new`, `/clear`, an Agent started in a
         // shell): a phone showing it follows (plan stage 4); `detail` is the one before.
@@ -401,6 +419,34 @@ pub(super) fn subscribe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_identical_approval_can_gain_an_action_without_a_second_wait() {
+        let mut w = fibo_core::sample::every_state();
+        let c = Arc::make_mut(w.content.get_mut("running").unwrap());
+        c.turn = fibo_core::content::Turn::Waiting;
+        c.approval = "Allow read?".into();
+        c.waiting_event = Some("one-wait".into());
+        let mut tracker = Tracker::default();
+        tracker.seed(&w);
+        let mut update = |instance: &str| {
+            Arc::make_mut(w.content.get_mut("running").unwrap()).wait_instance =
+                Some(instance.into());
+            tracker
+                .changes(&w)
+                .into_iter()
+                .filter(|n| n.session == "running")
+                .map(|n| {
+                    assert_eq!(n.detail, "Allow read?");
+                    n.event
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(update("first"), ["approval"]);
+        assert!(update("first").is_empty());
+        assert_eq!(update("new-scope"), ["approval_gone", "approval"]);
+        assert!(update("new-scope").is_empty());
+    }
 
     fn waiting(s: &EventSubscriber) -> (usize, bool) {
         let b = lock(&s.queue.0).unwrap();

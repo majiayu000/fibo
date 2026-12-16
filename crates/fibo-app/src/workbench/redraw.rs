@@ -499,6 +499,9 @@ impl Workbench {
         async_cache::refresh_plugin_quotas(self.host.attached(), cx);
         async_cache::refresh_context_fills(&self.workspace, self.host.attached(), cx);
         super::dir_seen::flush_pending(cx);
+    }
+
+    pub(super) fn settle_pending_route(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pending_route.is_none() {
             return;
         }

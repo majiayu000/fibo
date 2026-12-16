@@ -4,6 +4,8 @@ use super::*;
 use crate::{desktop, machines::Link};
 use std::sync::Arc;
 
+const ROUTE_PENDING: &str = tk!("会话还没载入，载入后自动打开");
+
 impl Workbench {
     fn notice_owner(&self, instance: &str, cx: &gpui::App) -> Option<(String, Entity<Self>)> {
         self.hosts
@@ -27,23 +29,112 @@ impl Workbench {
     }
 
     pub(crate) fn open_notice(&mut self, route: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((instance, session)) = desktop::routed(route) else {
-            self.close_peek(cx);
-            self.leave_host(cx);
-            self.navigate_to(route, window, cx);
+        // Even a second click on the current session supersedes a pending one.
+        self.cancel_host_pick();
+        self.cancel_pending_notice(cx);
+        if !self.open_loaded_notice(route, true, window, cx) {
+            self.pending_route = Some((route.to_owned(), self.spot(cx)));
+            self.error = Some(fibo_core::i18n::say(ROUTE_PENDING).into());
+        }
+    }
+
+    pub(super) fn open_pending_route(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((route, from)) = self.pending_route.take() else {
             return;
         };
-        let Some((host, view)) = self.notice_owner(instance, cx) else {
-            self.error = Some(t!("通知来自已断开的电脑，请重新连接后查看").to_owned());
+        if self.spot(cx) == from && !self.open_loaded_notice(&route, false, window, cx) {
+            self.pending_route = Some((route, from));
+        } else {
+            self.cancel_pending_notice(cx);
+        }
+    }
+
+    /// Cancel at the user's choice. An editor can open and close between two
+    /// window frames without ever changing the visible tab or the focused pane.
+    pub(super) fn cancel_pending_notice(&mut self, cx: &mut Context<Self>) {
+        if self.hosts.embedded {
+            cx.emit(hosts::HostEvent::CancelPendingNotice);
+            return;
+        }
+        self.pending_route = None;
+        if self.error.as_deref() == Some(fibo_core::i18n::say(ROUTE_PENDING)) {
+            self.error = None;
             cx.notify();
-            return;
+        }
+    }
+
+    /// Only the window knows the visible route, so it owns the wait and the return
+    /// point. A missing session needs a refresh of just its own workspace, once.
+    fn open_loaded_notice(
+        &mut self,
+        route: &str,
+        refresh: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (id, owner) = if let Some((instance, id)) = desktop::routed(route) {
+            let Some(owner) = self.notice_owner(instance, cx) else {
+                self.error = Some(t!("通知来自已断开的电脑，请重新连接后查看").to_owned());
+                cx.notify();
+                return true;
+            };
+            (id, Some(owner))
+        } else {
+            (route, None)
         };
+        let target = owner.as_ref().map_or(&*self, |(_, view)| view.read(cx));
+        let Some(session) = target
+            .workspace
+            .agent_sessions
+            .iter()
+            .find(|s| s.id == id)
+            .cloned()
+        else {
+            if refresh {
+                if let Some((_, view)) = owner {
+                    view.update(cx, |w, cx| w.request(Request::Workspace, cx));
+                } else {
+                    self.request(Request::Workspace, cx);
+                }
+                cx.notify();
+            }
+            return false;
+        };
+
+        let from = self.spot(cx);
+        let here = self.here_key(cx);
         self.close_peek(cx);
-        self.show_host(host, None, window, cx);
-        view.update(cx, |w, cx| {
-            w.settle_hosts(window, cx);
-            w.navigate_to(session, window, cx);
-        });
+        if let Some((host, view)) = owner {
+            self.show_host(host, None, window, cx);
+            view.update(cx, |w, cx| {
+                w.settle_hosts(window, cx);
+                w.show_notice(&session, window, cx);
+            });
+        } else {
+            self.show_notice(&session, window, cx);
+        }
+        if let Some(key) = self.here_key(cx) {
+            self.nav.trail.jump(from, here.as_deref(), &key);
+            self.note_landed();
+        }
+        true
+    }
+
+    fn show_notice(&mut self, session: &AgentSession, window: &mut Window, cx: &mut Context<Self>) {
+        self.go(Navigate::Notification, cx);
+        self.search.hide();
+        self.enter_card(session, window, cx);
+        // Report actual selected layout and focused pane, not a queued route intent.
+        if !self.nav.overview()
+            && let Some(terminal) = live_terminal(&self.workspace, session)
+            && self.nav.focused.as_deref() == Some(terminal.id.as_str())
+            && let Some(tab) = self.workspace.terminal_tab(&terminal.id)
+            && self.nav.tab.as_deref() == Some(tab.id.as_str())
+            && let Some(pane) = self.layout.panes.get(&terminal.id)
+            && pane.focus_handle(cx).is_focused(window)
+        {
+            crate::desktop::route_applied(&session.id, &terminal.id, &tab.id);
+        }
     }
 
     fn watching_on(&self, instance: &str, cx: &gpui::App) -> Option<String> {

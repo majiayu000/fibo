@@ -160,6 +160,62 @@ describe('inbox lists', () => {
   });
 });
 
+describe('an interrupted turn the computer still counts as yours', () => {
+  // remote_cards::cards with a live terminal and Turn::Interrupted.
+  const stopped = card('stop', 'paused', 0, { phase: 'idle', column: 'needs', status_label: '停下了', needs_you: true, outcome: 'open' });
+  const view = (cards: Card[], status = 'online', space: string | null = null) => shelve(arrange([machine(cards, 'm', status)], []), space);
+
+  test('visible once without an urgent prompt, in the words from the host', async () => {
+    const s = view([stopped]);
+    expect([s.waiting, s.acts]).toEqual([1, 0]);
+    expect(pulse(s)).toEqual({ text: '1 个停下了', urgent: false });
+    expect(ids(s.ahead)).toEqual(['stop']);
+    expect([...s.pinned, ...s.review, ...s.behind]).toEqual([]);
+    const { setLanguage } = await import('../src/i18n');
+    setLanguage('en');
+    try {
+      expect(pulse(s)).toEqual({ text: '1 Stopped', urgent: false });
+    } finally {
+      setLanguage('auto');
+    }
+  });
+
+  test('a real approval takes precedence and a pause is counted before background activity', () => {
+    const question = view([{ ...stopped, approval: 'Proceed?' }]);
+    expect(ids(question.pinned)).toEqual(['stop']);
+    expect(question.ahead).toEqual([]);
+    expect([question.waiting, question.acts]).toEqual([1, 1]);
+    expect(pulse(question)).toEqual({ text: '1 个等你批准', urgent: true });
+
+    const error = card('err', 'error', 0, { status_label: '出错了' });
+    const s = view([stopped, error, card('bg', 'background')]);
+    expect(ids(s.ahead)).toEqual(['err', 'stop']);
+    expect(pulse(s)).toEqual({ text: '1 个出错了 · 1 个停下了', urgent: true });
+
+    const due = card('due', 'review', 0, { needs_you: true, reminder_due: true, status_label: '等你验收' });
+    const reminded = view([stopped, error, due]);
+    expect(ids(reminded.ahead)).toEqual(['err', 'due', 'stop']);
+    expect(pulse(reminded).text).toBe('1 个出错了 · 1 个等你验收');
+  });
+
+  test('the host decides what still needs attention, even on older and cached cards', () => {
+    for (const needs_you of [false, undefined]) {
+      const s = view([{ ...stopped, needs_you }]);
+      expect([s.waiting, s.acts]).toEqual([0, 0]);
+      expect(ids(s.behind)).toEqual(['stop']);
+      expect(pulse(s).text).toBe('都歇着');
+    }
+    const offline = view([stopped], 'offline');
+    expect(ids(offline.cached)).toEqual(['stop']);
+    expect(offline.waiting).toBe(0);
+    expect(pulse(offline).text).toBe('都歇着');
+    const filtered = view([stopped, card('here', 'running', 0, { cwd: '/here', status_label: '在跑' })], 'online', 'here');
+    expect([filtered.waiting, filtered.elsewhere]).toEqual([1, 0]);
+    expect(filtered.ahead).toEqual([]);
+    expect(pulse(filtered)).toEqual({ text: '1 个在跑', urgent: false });
+  });
+});
+
 describe('finished work folds, and does not read as nothing to do', () => {
   const review = (id: string, more: Partial<Card> = {}) => card(id, 'review', 0, { status_label: '等你验收', needs_you: true, ...more });
   const lay = (cards: Card[], selected: string | null = null, m = machine(cards)) => shelve(arrange([m], []), selected);

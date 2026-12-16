@@ -259,7 +259,7 @@ fn codex_subagent_header_names_its_parent_and_children_drive_the_parent() {
     // The subagent's approval is the parent's; once answered the parent is as before.
     let ask = Children {
         running: 1,
-        waiting: Some("子 Agent Hypatia：是否运行迁移？".into()),
+        waiting: Some(child_dialog("子 Agent Hypatia：是否运行迁移？")),
         ..Default::default()
     };
     p.children(&ask, 4, s.clone());
@@ -295,7 +295,7 @@ fn parent_showing_child_dialog(dialog: &str) -> Parser {
     p.children(
         &Children {
             running: 1,
-            waiting: Some(dialog.into()),
+            waiting: Some(child_dialog(dialog)),
             subagents: Vec::new(),
         },
         1,
@@ -313,7 +313,7 @@ fn parent_official_status_cannot_dismiss_a_child_dialog() {
         assert_eq!(p.card, waiting, "{status:?} describes only the parent");
         let kids = Children {
             running: 1,
-            waiting: Some("子 Agent：批准运行测试？".into()),
+            waiting: Some(child_dialog("子 Agent：批准运行测试？")),
             subagents: Vec::new(),
         };
         p.children(&kids, 3, Source::default());
@@ -390,6 +390,7 @@ fn explicit_parent_dialog_takes_ownership_from_a_child_projection() {
             }
         }
         assert_eq!(p.child_wait_from, None, "{input} owns the new dialog");
+        assert_eq!(p.card.active_wait(), Some(2), "{input} replaces the child");
         let waiting = p.card.waiting.clone();
         assert!(!waiting.is_empty());
         assert_ne!(waiting, "child approval");

@@ -324,6 +324,7 @@ impl Workbench {
     }
     /// Writing a todo happens where you asked: on the board there, in the column here.
     pub(super) fn show_quick_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_pending_notice(cx);
         if self.nav.overview() {
             self.overview.closed_only = false;
             self.overview.show_closed = false;

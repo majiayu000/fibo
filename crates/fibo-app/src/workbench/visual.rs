@@ -129,7 +129,7 @@ impl Workbench {
         self.go(Navigate::Fixture(false), cx);
         self.overview.here = None;
         self.workspace.agent_sessions.retain(|s| s.id != id);
-        self.navigate_to(id, window, cx);
+        self.open_notice(id, window, cx);
         let said = self.error.clone();
         if then_overview {
             self.show_overview(cx);

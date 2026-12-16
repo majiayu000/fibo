@@ -166,6 +166,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_pending_notice(cx);
         // Draw the form in the workbench that opened it, including from the window's sidebar.
         self.leave_host(cx);
         // A form owns the keyboard while the queue remains underneath it.
