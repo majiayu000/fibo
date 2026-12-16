@@ -17,6 +17,9 @@ const HOST_LOGS: &[&str] = &[
 const WINDOW_LOGS: &[&str] = &["app.log", "app.1.log", "crash.log"];
 /// What one file may give, whatever was asked.
 const MOST: u64 = 1 << 20;
+/// Read before the part kept, so a secret that starts above the cut (a private key's
+/// BEGIN line) is still seen whole by `redact` and its rest does not slip out.
+const MARGIN: u64 = 64 << 10;
 
 pub(super) fn read(socket: &std::path::Path, bytes: u64) -> io::Result<Reply> {
     let runtime = socket.parent().unwrap_or(std::path::Path::new("."));
@@ -28,14 +31,30 @@ pub(super) fn read(socket: &std::path::Path, bytes: u64) -> io::Result<Reply> {
     );
     let mut logs = Vec::new();
     for (name, path) in places {
-        if let Some(text) = tail(&path, bytes.min(MOST)) {
+        let keep = bytes.min(MOST);
+        if let Some(text) = tail(&path, keep + MARGIN) {
+            let clean = crate::redact::redact(&text);
             logs.push(LogTail {
                 name: name.to_owned(),
-                text: crate::redact::redact(&text).into_owned(),
+                text: last_lines(&clean, keep).to_owned(),
             });
         }
     }
     Ok(Reply::Logs(logs))
+}
+
+/// At most the last `bytes` of `text`, from the start of a line.
+fn last_lines(text: &str, bytes: u64) -> &str {
+    let Some(mut from) = text.len().checked_sub(bytes as usize) else {
+        return text;
+    };
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    match text[from..].find('\n') {
+        Some(cut) => &text[from + cut + 1..],
+        None => "",
+    }
 }
 
 /// The last `bytes` of the file from the first whole line; None when there is no file.
@@ -78,6 +97,27 @@ mod tests {
             !logs.iter().any(|l| l.name == "hook-errors.log"),
             "no file, no entry"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The cut falls inside a private key: its BEGIN line is above what is kept.
+    #[test]
+    fn a_key_cut_by_the_tail_is_still_taken_out() {
+        let dir = std::env::temp_dir().join(format!("fibo-diag-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let body = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0\n";
+        let text = format!(
+            "before\n-----BEGIN OPENSSH PRIVATE KEY-----\n{}-----END OPENSSH PRIVATE KEY-----\nafter 1\nafter 2\n",
+            body.repeat(20)
+        );
+        std::fs::write(dir.join("host.log"), &text).unwrap();
+        let Reply::Logs(logs) = read(&dir.join("workbench.sock"), 400).unwrap() else {
+            panic!("not logs");
+        };
+        let host = &logs.iter().find(|l| l.name == "host.log").unwrap().text;
+        assert!(host.ends_with("after 2\n"), "{host}");
+        assert!(!host.contains("QUJDREVG"), "key material left: {host}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

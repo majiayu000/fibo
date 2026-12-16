@@ -41,19 +41,21 @@ fn export(logs: &Path, machines: Vec<(String, PathBuf)>) -> std::io::Result<Path
         t.year, t.month, t.day, t.hour, t.minute, t.second
     );
     let folder = logs.join(format!("diagnostics-{stamp}"));
-    std::fs::create_dir_all(&folder)?;
+    // Paths and machine names are in it: this account's eyes only, as the logs themselves.
+    fibo_platform::fs::create_private_dir(&folder)?;
+    let mut used = std::collections::HashSet::new();
     let mut readme = format!(
         "Fibo {} diagnostics, {stamp} local time\n\n",
         env!("CARGO_PKG_VERSION")
     );
     for (name, socket) in machines {
-        let dir = folder.join(safe(&name));
+        let dir = folder.join(distinct(&mut used, &safe(&name)));
         let said = match rpc(&socket, &Request::DiagnosticLogs { bytes: BYTES }) {
             Ok(Reply::Logs(files)) => {
-                std::fs::create_dir_all(&dir)?;
+                fibo_platform::fs::create_private_dir(&dir)?;
                 for file in &files {
                     // A file name only: what another computer sends cannot pick a path here.
-                    std::fs::write(dir.join(safe(&file.name)), &file.text)?;
+                    write_private(&dir.join(safe(&file.name)), &file.text)?;
                 }
                 format!("{} files", files.len())
             }
@@ -63,8 +65,30 @@ fn export(logs: &Path, machines: Vec<(String, PathBuf)>) -> std::io::Result<Path
         };
         readme.push_str(&format!("{name}: {said}\n"));
     }
-    std::fs::write(folder.join("README.txt"), readme)?;
+    write_private(&folder.join("README.txt"), &readme)?;
     Ok(folder)
+}
+
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    fibo_platform::fs::private_file()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?
+        .write_all(text.as_bytes())
+}
+
+/// Two machines whose names clean up alike (or one called this-computer) each keep a folder.
+fn distinct(used: &mut std::collections::HashSet<String>, name: &str) -> String {
+    let base = if name.is_empty() { "machine" } else { name };
+    let mut pick = base.to_owned();
+    let mut n = 2;
+    while !used.insert(pick.clone()) {
+        pick = format!("{base}-{n}");
+        n += 1;
+    }
+    pick
 }
 
 fn safe(name: &str) -> String {
