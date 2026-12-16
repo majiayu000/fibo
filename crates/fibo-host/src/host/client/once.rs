@@ -3,6 +3,7 @@
 //! edit it changes nothing stored, so it is marked begun before it acts and settled
 //! after: a host killed in between answers a resend 「不确定」 instead of typing again.
 use super::*;
+use crate::store::NamedWrite;
 use fibo_core::protocol::RequestId;
 
 use fibo_core::modes::ModeRequest;
@@ -36,7 +37,20 @@ impl Drop for NamedInput<'_> {
     }
 }
 
-pub(super) fn confirm_applied(shared: &Shared, request: &RequestId) -> io::Result<Reply> {
+pub(super) fn is_sending() -> bool {
+    !ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+}
+
+fn input<'a>(request: &'a RequestId, inner: &Request) -> io::Result<NamedWrite<'a>> {
+    NamedWrite::new(request, ("input", inner))
+}
+
+pub(super) fn confirm_input(
+    shared: &Shared,
+    request: &RequestId,
+    inner: &Request,
+) -> io::Result<Reply> {
+    let write = input(request, inner)?;
     // The screen can already reflect the keystroke while its first write is still settling.
     let active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
     drop(
@@ -44,10 +58,9 @@ pub(super) fn confirm_applied(shared: &Shared, request: &RequestId) -> io::Resul
             .wait_while(active, |writes| writes.iter().any(|(r, _)| r == request))
             .unwrap_or_else(|e| e.into_inner()),
     );
-    if matches!(lock(shared)?.store.settled(request)?, Some(Ok(()))) {
-        Ok(Reply::Ok)
-    } else {
-        Err(io::Error::other("no applied request"))
+    match lock(shared)?.store.replay(write)? {
+        Some(result) => result.map(|()| Reply::Ok).map_err(io::Error::other),
+        None => Err(io::Error::other("no applied request")),
     }
 }
 
@@ -80,10 +93,11 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
             )))
         }
     };
+    let write = input(&request, &inner)?;
     let _turn = NamedInput::take(&request, terminal);
     {
         let mut host = lock(shared)?;
-        if let Some(first) = host.store.settled(&request)? {
+        if let Some(first) = host.store.replay(write)? {
             return first.map(|()| Reply::Ok).map_err(io::Error::other);
         }
         // The older bridge named each attachment separately. A handoff in the middle
@@ -97,18 +111,18 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
                 return Err(pictures::check_terminal(t!("旧版留下了附件输入记录")));
             }
         }
-        host.store.started(&request)?;
+        host.store.started(write)?;
     }
     let result = dispatch(shared, inner);
     let mut host = lock(shared)?;
     match &result {
-        Ok(_) => host.store.applied(&request)?,
+        Ok(_) => host.store.finished(&request, None)?,
         // An approval or trust prompt was up and nothing was typed: the phone resends
         // under the same id once it is answered, and that resend has to act.
         Err(e) if e.get_ref().is_some_and(|inner| inner.is::<NotTyped>()) => {
             host.store.forgotten(&request)?
         }
-        Err(e) => host.store.refused(&request, &e.to_string())?,
+        Err(e) => host.store.finished(&request, Some(&e.to_string()))?,
     }
     result
 }
@@ -126,10 +140,6 @@ mod tests {
             client: "approval receipt fixture".into(),
             id: "accepted".into(),
         };
-        host.store.started(&receipt).unwrap();
-        host.store.applied(&receipt).unwrap();
-        host.store = Store::open(&root).unwrap().0;
-        let shared = Arc::new(Mutex::new(host));
         let answer = Request::AnswerPrompt(ApprovalAnswer {
             id: "no terminal in this fixture".into(),
             target: Some(ControlTarget {
@@ -142,9 +152,42 @@ mod tests {
             allow: true,
             ..Default::default()
         });
+        let write = NamedWrite::new(&receipt, ("input", &answer)).unwrap();
+        host.store.started(write).unwrap();
+        host.store.finished(&receipt, None).unwrap();
+        host.store = Store::open(&root).unwrap().0;
+        let shared = Arc::new(Mutex::new(host));
+        let mut changed = answer.clone();
+        let Request::AnswerPrompt(other) = &mut changed else {
+            unreachable!()
+        };
+        other.allow = false;
+        assert!(once(&shared, receipt.clone(), changed)
+            .unwrap_err()
+            .to_string()
+            .contains("请求号"));
         assert!(matches!(once(&shared, receipt, answer), Ok(Reply::Ok)));
         drop(shared);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn handover_waits_for_the_receipt_after_the_last_byte() {
+        let (host, root) = crate::host::tests::fixture();
+        let shared = Arc::new(Mutex::new(host));
+        let request = RequestId {
+            client: "handover".into(),
+            id: "pending".into(),
+        };
+        let pending = NamedInput::take(&request, "handover-receipt");
+        let (old, new) = local::Stream::pair().unwrap();
+        drop(new);
+        // No PTY bytes remain. Handoff must still time out before contacting the peer.
+        let err = super::super::hand_over_until(old, &shared, Instant::now()).unwrap_err();
+        drop(pending);
+        drop(shared);
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
     }
 
     #[test]

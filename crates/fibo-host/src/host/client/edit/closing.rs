@@ -195,11 +195,12 @@ mod tests {
             }],
             plans: vec![plan.clone()],
         };
+        let write = NamedWrite::new(&request, "original close").unwrap();
         // A failed HUP leaves both the target and its armed deadline.
         host.commit_applying(
             host.workspace.clone(),
             Some(AppliedRequest {
-                id: &request,
+                write,
                 space: None,
                 closing: Some(&pending),
                 opening: None,
@@ -209,7 +210,12 @@ mod tests {
         .unwrap();
         let armed = Arc::new(Closing::new(plan));
         host.closed.insert(id.into(), Arc::clone(&armed));
-        let replay = super::super::replay(&mut host, Some(&request));
+        let other = NamedWrite::new(&request, "unrelated edit").unwrap();
+        assert!(super::super::replay(&mut host, Some(other))
+            .unwrap_err()
+            .to_string()
+            .contains("请求号"));
+        let replay = super::super::replay(&mut host, Some(write));
         let kept = host.store.pending_close(&request).unwrap();
         let live = child.try_wait().unwrap().is_none();
         let status = child.wait().unwrap();
@@ -221,7 +227,7 @@ mod tests {
         );
         assert!(live && Arc::ptr_eq(&armed, &host.closed[id]));
         assert_eq!(kept.unwrap().targets.len(), 1);
-        assert!(super::super::replay(&mut host, Some(&request))
+        assert!(super::super::replay(&mut host, Some(write))
             .unwrap()
             .is_some());
         assert_eq!(host.store.settled(&request).unwrap(), Some(Ok(())));

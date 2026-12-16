@@ -72,29 +72,71 @@ pub(super) fn ask(socket: &Path, terminal: &str, request: &Value) -> io::Result<
     }
 }
 
-// Old phones sent independent named keys, raw text and Enter. A full
-// terminal viewer may still type immediate keys, but a replayable phone
-// command needs the original prompt even on its first attempt.
-pub(super) fn unscoped_input(request: &Value) -> bool {
-    request["op"] == "input" || (request["keys"].is_array() && request.get("request").is_some())
+// Paired answers must carry a request name. A full terminal viewer may
+// still type immediate keys. Old multi-step phone input can only query a receipt.
+pub(super) fn check_phone_request(op: &str, request: &Value) -> io::Result<()> {
+    if (matches!(op, "answer" | "trust" | "update" | "stop" | "input")
+        || (op == "keys" && (!request["keys"].is_array() || request.get("request").is_some())))
+        && request["request"].as_str().is_none_or(str::is_empty)
+    {
+        return Err(io::Error::other(t!(
+            "手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本"
+        )));
+    }
+    Ok(())
 }
 
-pub(super) fn replay_input(
+pub(super) fn input(
     socket: &Path,
     client: Option<&str>,
     request: &Value,
+    paired: bool,
+) -> io::Result<Value> {
+    let id = text(request, "terminal")?.to_owned();
+    let inner = if request["op"] == "input" {
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(text(request, "data")?)
+            .map_err(|e| io::Error::other(t!("data 不是 base64：{e}", e)))?;
+        Request::SendInput { id, bytes }
+    } else {
+        keys(id, request)?
+    };
+    match &inner {
+        Request::SendInput { .. } if paired => return replay_input(socket, client, request, inner),
+        Request::SendKeys { .. } if paired && request.get("request").is_some() => {
+            return replay_input(socket, client, request, inner);
+        }
+        Request::SendInput { id, bytes } => super::guard::check_input_bytes(socket, id, bytes)?,
+        Request::SendKeys { .. } => super::modes::not_cycling(socket, request)?,
+        _ => {}
+    }
+    ok_reply(rpc(socket, &named(client, request, inner))?)
+}
+
+fn replay_input(
+    socket: &Path,
+    client: Option<&str>,
+    request: &Value,
+    inner: Request,
 ) -> io::Result<Value> {
     let Some(id) = super::named_id(client, request) else {
         return Err(io::Error::other(t!(
             "手机和电脑的 Fibo 协议不一致，请把两端更新到同一版本"
         )));
     };
-    let reply = rpc(socket, &Request::ConfirmApplied(id))
-        .map_err(|e| io::Error::other(t!("旧版手机的输入未重发，请核对终端并更新手机：{e}", e)))?;
+    let reply = rpc(
+        socket,
+        &Request::ConfirmInput {
+            request: id,
+            inner: Box::new(inner),
+        },
+    )
+    .map_err(|e| io::Error::other(t!("旧版手机的输入未重发，请核对终端并更新手机：{e}", e)))?;
     ok_reply(reply)
 }
 
-pub(super) fn keys(id: String, request: &Value) -> io::Result<Request> {
+fn keys(id: String, request: &Value) -> io::Result<Request> {
     use fibo_remote::ops::KeyInput;
     let keys = match serde_json::from_value::<KeyInput>(request["keys"].clone())
         .map_err(|_| io::Error::other(t!("keys 需要字符串数组")))?
@@ -268,6 +310,19 @@ mod api_tests {
                 matches!(first_answer(&request, true), Ok(Request::AnswerFirst{instance:Some(key),..}) if key=="observed")
             );
         }
+    }
+
+    #[test]
+    fn paired_answers_are_named_but_manual_viewer_keys_are_immediate() {
+        for op in ["answer", "trust", "update", "stop", "input", "keys"] {
+            let mut value = json!({"keys":{"key":"2"}});
+            assert!(check_phone_request(op, &value).is_err());
+            value["request"] = json!("");
+            assert!(check_phone_request(op, &value).is_err());
+            value["request"] = json!("original");
+            check_phone_request(op, &value).unwrap();
+        }
+        check_phone_request("keys", &json!({"keys":["up"]})).unwrap();
     }
 
     #[test]

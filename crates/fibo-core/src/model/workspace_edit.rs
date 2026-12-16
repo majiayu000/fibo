@@ -1,6 +1,13 @@
 //! The `Workspace` methods that change it; the ones that only read stay in `model.rs`.
 use super::*;
 
+fn remind_in_an_hour() -> Outcome {
+    Outcome::Deferred {
+        reason: t!("在手机上选了稍后提醒").into(),
+        until: crate::time::now() + 3600,
+    }
+}
+
 fn validate_outcome(outcome: &Outcome) -> Result<(), String> {
     if let Outcome::Deferred { reason, until } = outcome
         && (reason.trim().is_empty() || *until == 0)
@@ -356,6 +363,20 @@ impl Workspace {
             } => {
                 self.edit_task_evidence(&task, &criterion, evidence, attach)?;
             }
+            Edit::SnoozeSession { id, seen } => {
+                return self.edit(Edit::SetOutcome {
+                    id,
+                    seen: Some(seen),
+                    outcome: remind_in_an_hour(),
+                });
+            }
+            Edit::SnoozeTask { id, seen } => {
+                return self.edit(Edit::SetTaskOutcome {
+                    id,
+                    seen: Some(seen),
+                    outcome: remind_in_an_hour(),
+                });
+            }
             Edit::SetTaskOutcome { id, outcome, seen } => {
                 if !self.tasks.iter().any(|t| t.id == id) {
                     return Err(t!("待办不存在").into());
@@ -414,6 +435,21 @@ impl Workspace {
                 *existing = space;
             }
             Edit::AddTask(task) => self.push_task(task)?,
+            Edit::NoteTask {
+                space,
+                title,
+                description,
+            } => self.add_task_from(
+                Task {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    space,
+                    title,
+                    description,
+                    acceptance: vec![],
+                    agent: self.settings.default_agent,
+                },
+                None,
+            )?,
             Edit::AddTaskFrom { task, session } => self.add_task_from(task, session)?,
             Edit::AddTaskNote {
                 task,

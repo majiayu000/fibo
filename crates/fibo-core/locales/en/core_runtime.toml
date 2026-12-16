@@ -1,5 +1,11 @@
 # English for fibo-core runtime, workspace model, content summaries, quota, and diagnostics.
 
+[receipts]
+"旧回执无法核对原请求，未重新执行，请先检查原结果" = "This older receipt cannot verify the original request. Nothing was repeated. Check the result first."
+"这个请求号已用于不同的操作，未重新执行，请核对原结果" = "This request ID was used for a different action. Nothing was repeated. Check the original result."
+"没有找到进行中的写入，结果未确认，请检查原操作" = "No pending write was found. Check the original action before trying again."
+"没有找到原来的启动结果，请核对终端" = "The original launch result is missing. Check the terminal."
+
 [agent]
 "被后面的 {path} 取代" = "Replaced by later {path}"
 "读不了：{e}#runtime" = "Couldn't read: {e}"

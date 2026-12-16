@@ -478,7 +478,11 @@ fn unary(
 ) -> io::Result<Value> {
     let role = access.role;
     let terminal = || text(request, "terminal").map(str::to_owned);
-    match request["op"].as_str().unwrap_or_default() {
+    let op = request["op"].as_str().unwrap_or_default();
+    if access.device.is_some() {
+        asks::check_phone_request(op, request)?;
+    }
+    match op {
         "push" | "pushopen" | "pushanswer" => crate::relay::push::request(socket, access, request),
         "list" => full_list(socket, role),
         "read" => {
@@ -499,24 +503,7 @@ fn unary(
             }
         }
         "send" => turn_input::send(socket, request, client),
-        "input" | "keys" if access.device.is_some() && asks::unscoped_input(request) => {
-            asks::replay_input(socket, client, request)
-        }
-        "keys" => {
-            modes::not_cycling(socket, request)?;
-            let keys = asks::keys(terminal()?, request)?;
-            ok_reply(rpc(socket, &named(client, request, keys))?)
-        }
-        "input" => {
-            use base64::Engine;
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(text(request, "data")?)
-                .map_err(|e| io::Error::other(t!("data 不是 base64：{e}", e)))?;
-            let id = terminal()?;
-            guard::check_input_bytes(socket, &id, &bytes)?;
-            let input = Request::SendInput { id, bytes };
-            ok_reply(rpc(socket, &named(client, request, input))?)
-        }
+        "keys" | "input" => asks::input(socket, client, request, access.device.is_some()),
         "answer" => asks::answer(socket, request, client, access.device.as_ref()),
         "ask" => asks::ask(socket, &terminal()?, request),
         "modes" => modes::options(socket, request),

@@ -134,6 +134,17 @@ fn a_named_edit_takes_effect_once_across_hangups_and_restarts() {
     let resent = h.call(Some(id("app", "2")), done("t3")).unwrap_err();
     assert_eq!(resent.to_string(), first.to_string());
 
+    // The sender reused 2 for a different decision. Neither a stored error nor
+    // a stored success is a receipt for new arguments.
+    let changed = h.call(Some(id("app", "2")), done("t1")).unwrap_err();
+    assert!(changed.to_string().contains("请求号"), "{changed}");
+    assert_eq!(
+        h.call(Some(id("app", "2")), done("t3"))
+            .unwrap_err()
+            .to_string(),
+        first.to_string()
+    );
+
     // The host restarts: every outcome is still known.
     h.stop();
     let h = Host::start(&root);
@@ -143,6 +154,39 @@ fn a_named_edit_takes_effect_once_across_hangups_and_restarts() {
     ));
     let resent = h.call(Some(id("app", "2")), done("t3")).unwrap_err();
     assert_eq!(resent.to_string(), first.to_string());
+    let mut changed = task("t1");
+    let Edit::AddTask(ref mut changed_task) = changed else {
+        unreachable!()
+    };
+    changed_task.title = "different title".into();
+    assert!(h
+        .call(Some(id("app", "1")), changed)
+        .unwrap_err()
+        .to_string()
+        .contains("请求号"));
+    h.call(Some(id("app", "1")), task("t1")).unwrap();
+    for other in [
+        Request::Once {
+            request: id("app", "1"),
+            inner: Box::new(Request::SendKeys {
+                id: "missing".into(),
+                keys: vec!["enter".into()],
+            }),
+        },
+        Request::DecideOutcome {
+            request: Some(id("app", "1")),
+            version: String::new(),
+            edit: done("t1"),
+        },
+        Request::RemoteOpen {
+            request: id("app", "1"),
+            fingerprint: "another operation".into(),
+            launch: None,
+        },
+    ] {
+        let err = rpc(&root.join("workbench.sock"), &other).unwrap_err();
+        assert!(err.to_string().contains("请求号"), "{err}");
+    }
     let mut tasks = h.tasks();
     tasks.sort();
     assert_eq!(tasks, ["t1", "t2", "t3"]);

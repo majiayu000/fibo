@@ -192,7 +192,10 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
             "this system cannot hand a running terminal over",
         ));
     }
-    let deadline = Instant::now() + Duration::from_secs(10);
+    hand_over_until(stream, shared, Instant::now() + Duration::from_secs(10))
+}
+
+fn hand_over_until(stream: local::Stream, shared: &Shared, deadline: Instant) -> io::Result<()> {
     loop {
         let mut host = launch_gate::ready(shared, None)?;
         let frozen = Instant::now();
@@ -200,14 +203,14 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
         // These commits can also start a child report.
         retry_terminal_exits(&mut host)?;
         host.retry_agent_exits()?;
-        // Typing can finish before the report's queue records the result. Keep the
-        // original host responsible for settling the receipt before handoff.
-        if host.report_back.is_sending() {
+        // The last byte can reach the PTY before a named input or a child report
+        // has recorded its result. Let the original host settle it before handoff.
+        if host.report_back.is_sending() || once::is_sending() || launch::checking_out() {
             drop(host);
             if Instant::now() >= deadline {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    "an Agent report is still being sent; the current host still owns it",
+                    "a write is still settling; the current host still owns it",
                 ));
             }
             thread::sleep(Duration::from_millis(20));
@@ -457,7 +460,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         } => edit::decide_outcome(shared, edit, &version, request, Some(run)),
         Request::AddFolderSpace { path, request } => edit::add_folder_space(shared, &path, request),
         Request::Once { request, inner } => once::once(shared, request, *inner),
-        Request::ConfirmApplied(request) => once::confirm_applied(shared, &request),
+        Request::ConfirmInput { request, inner } => once::confirm_input(shared, &request, &inner),
         request @ (Request::Launch { .. }
         | Request::LaunchTab { .. }
         | Request::RemoteOpen { .. }

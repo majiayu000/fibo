@@ -44,6 +44,61 @@ fn schema_stamp_follows_the_startup_commit_and_keeps_existing_data() {
 }
 
 #[test]
+fn an_old_receipt_is_not_a_permit_for_a_new_operation() {
+    use fibo_core::protocol::RequestId;
+    let root = runtime();
+    let (store, _) = Store::open(&root).unwrap();
+    let id = RequestId::fresh();
+    store.0.execute_batch("DROP TABLE request_intents").unwrap();
+    // Same four-column insert as the previous host, including a pending shutdown.
+    store
+        .0
+        .execute(
+            "INSERT INTO requests VALUES(?1,?2,unixepoch(),?3)",
+            params![id.client, id.id, "\0started"],
+        )
+        .unwrap();
+    let old = r#"{"host_instance":"previous","targets":[{"terminal":"original","pid":0,"started":null}]}"#;
+    store
+        .0
+        .execute(
+            "INSERT INTO close_requests VALUES(?1,?2,?3)",
+            params![id.client, id.id, old],
+        )
+        .unwrap();
+    drop(store);
+    let (preflight, _) = Store::open_existing_for_handoff(&root, &Default::default()).unwrap();
+    let exists = |store: &Store| store.0.table_exists(None, "request_intents").unwrap();
+    assert!(!exists(&preflight));
+    drop(preflight);
+    drop(Store::begin_startup(&root).unwrap());
+    let (preflight, _) = Store::open_existing_for_handoff(&root, &Default::default()).unwrap();
+    assert!(
+        !exists(&preflight),
+        "an aborted handoff rolls back the schema"
+    );
+    drop(preflight);
+    let (store, _) = Store::open(&root).unwrap();
+    assert!(exists(&store));
+    let other = NamedWrite::new(&id, "different operation").unwrap();
+    assert!(store
+        .replay(other)
+        .unwrap_err()
+        .to_string()
+        .contains("旧回执"));
+    assert_eq!(
+        store.pending_close(&id).unwrap().unwrap().targets[0].terminal,
+        "original"
+    );
+    assert_eq!(
+        store.settled(&id).unwrap(),
+        Some(Err(REQUEST_UNSURE.into()))
+    );
+    drop(store);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_future_schema_is_refused_without_rewriting_the_database() {
     let root = runtime();
     let file = root.join("workbench.sqlite");
