@@ -1,6 +1,15 @@
 // A copy button's work: the text goes to the clipboard, and a note says so for a moment.
 import * as Clipboard from 'expo-clipboard';
 
+/** On web the clipboard can decline a write by returning false, without throwing. */
+export async function tryCopy(text: string): Promise<boolean> {
+  try {
+    return await Clipboard.setStringAsync(text);
+  } catch {
+    return false;
+  }
+}
+
 /** How long 「已复制」 stays. */
 export const NOTE_MS = 3000;
 

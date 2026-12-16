@@ -6,11 +6,12 @@ let copied: string[] = [];
 mock.module('expo-clipboard', () => ({
   setStringAsync: async (text: string) => {
     copied.push(text);
-    return true;
+    if (text === 'clipboard unavailable') throw new Error('unavailable');
+    return text !== 'clipboard denied';
   },
 }));
 
-const { copyWithNote, NOTE_MS } = await import('../src/ui/copy');
+const { copyWithNote, NOTE_MS, tryCopy } = await import('../src/ui/copy');
 const { textRows } = await import('../src/ui/toolview');
 
 const later = globalThis.setTimeout;
@@ -25,6 +26,15 @@ test('the text goes out as the terminal has it, not as the rows draw it', () => 
   copyWithNote(long, '已复制', (n) => notes.push(n));
   expect(copied).toEqual([long]);
   expect(notes).toEqual(['已复制']);
+});
+
+test('a copy reports only an accepted write as successful', async () => {
+  copied = [];
+  const code = '  example\n\n  indented';
+  expect(await tryCopy(code)).toBe(true);
+  expect(await tryCopy('clipboard denied')).toBe(false);
+  expect(await tryCopy('clipboard unavailable')).toBe(false);
+  expect(copied).toEqual([code, 'clipboard denied', 'clipboard unavailable']);
 });
 
 test('the note goes away, unless the sheet has closed', async () => {
