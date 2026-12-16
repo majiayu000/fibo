@@ -61,7 +61,8 @@ pub struct Store {
     /// The user action in flight, when it is a request (launches are not).
     in_flight: Option<Request>,
     /// Requests made while another user action was in flight, in order.
-    queued: VecDeque<Request>,
+    /// A retry also keeps the first attempt that may have reached the Host.
+    queued: VecDeque<(Request, Option<Instant>)>,
     /// The launch asked for while another action was in flight; it runs after `queued`.
     held_launch: Option<Launch>,
     recognition: RecognitionStatus,
@@ -302,7 +303,7 @@ impl Store {
     }
     /// Independent todo drafts may have identical titles. Only a repeat of
     /// the same named submission can share the first one's receipt.
-    pub fn hold(&mut self, request: Request) {
+    pub fn hold(&mut self, request: Request, sent: Option<Instant>) {
         let key = repeat_key(&request);
         let repeats = |r: &Request| match (&request, r) {
             (
@@ -317,12 +318,14 @@ impl Store {
             ) => id == other && task == pending,
             _ => key.is_some() && repeat_key(r) == key,
         };
-        if self.in_flight.as_ref().is_some_and(repeats) || self.queued.iter().any(repeats) {
+        if self.in_flight.as_ref().is_some_and(repeats)
+            || self.queued.iter().any(|(r, _)| repeats(r))
+        {
             return;
         }
-        self.queued.push_back(request);
+        self.queued.push_back((request, sent));
     }
-    pub fn next_queued(&mut self) -> Option<Request> {
+    pub fn next_queued(&mut self) -> Option<(Request, Option<Instant>)> {
         // A successful save may already have started its Agent. Popping a
         // request now would send it straight back to the tail of this queue.
         (!self.busy).then(|| self.queued.pop_front()).flatten()

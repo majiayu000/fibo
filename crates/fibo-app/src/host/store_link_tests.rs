@@ -295,15 +295,15 @@ fn distinct_todos_with_the_same_title_queue_once_per_submission() {
     let a = create("A");
     let b = create("B");
     store.begin_busy(Some(&a));
-    store.hold(a.clone());
-    store.hold(b.clone());
-    store.hold(b.clone());
+    store.hold(a.clone(), None);
+    store.hold(b.clone(), None);
+    store.hold(b.clone(), None);
     store.end_busy();
     let Request::Edit { request: id, .. } = b else {
         unreachable!()
     };
     assert!(
-        matches!(store.next_queued(), Some(Request::Edit { request, edit: Edit::AddTask(t) }) if t.id == "B" && request == id)
+        matches!(store.next_queued(), Some((Request::Edit { request, edit: Edit::AddTask(t) }, None)) if t.id == "B" && request == id)
     );
     assert!(store.next_queued().is_none());
 }
@@ -318,12 +318,15 @@ fn a_launch_after_a_save_does_not_rotate_the_remaining_queue() {
     let mut store = Store::new("/nonexistent/queued.sock".into(), tx);
     store.begin_busy(None);
     for id in ["b", "c"] {
-        store.hold(Request::Edit {
-            request: Some(RequestId::fresh()),
-            edit: Edit::ClosePane {
-                terminal: id.into(),
+        store.hold(
+            Request::Edit {
+                request: Some(RequestId::fresh()),
+                edit: Edit::ClosePane {
+                    terminal: id.into(),
+                },
             },
-        });
+            None,
+        );
     }
     store.end_busy();
     store.begin_busy(None); // The first save immediately starts its Agent.
@@ -331,7 +334,7 @@ fn a_launch_after_a_save_does_not_rotate_the_remaining_queue() {
     store.end_busy();
     for id in ["b", "c"] {
         assert!(
-            matches!(store.next_queued(), Some(Request::Edit { edit: Edit::ClosePane{terminal}, .. }) if terminal == id)
+            matches!(store.next_queued(), Some((Request::Edit { edit: Edit::ClosePane{terminal}, .. }, None)) if terminal == id)
         );
     }
 }

@@ -293,7 +293,7 @@
 "{h}小时{m}分" = "{h}h{m}m"
 "终端已打开，工作区刷新失败，请核对启动结果（{e}）" = "The terminal opened, but the workspace refresh failed. Check what started ({e})."
 "变更已保存，工作区刷新失败，请核对结果（{e}）" = "Changes saved, but the workspace refresh failed. Check the result ({e})."
-"这次保存已超过回执保留时间，请先核对工作区再操作" = "The receipt for this save has expired. Check the workspace before continuing."
+"上次操作结果未知，已超过回执保留时间，未重试。请先核对工作区" = "The previous result is unknown and its receipt has expired. No retry was sent. Check the workspace first."
 "原草稿已关闭，请先核对保存结果" = "The original draft is closed. Check whether it was saved."
 "待办已保存，当前工作区找不到它，未启动" = "The to-do was saved but is missing from this workspace, so it was not started."
 "原待办已保存，当前修改还在草稿中，请再次保存" = "The original to-do was saved. Save again to apply your latest changes."

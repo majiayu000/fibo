@@ -1,7 +1,8 @@
 //! A save belongs to the editor that issued it. The request, task and action
 //! after success stay together across lost replies and a sidebar expansion.
 use super::*;
-use fibo_core::delivery::{PATIENCE, Settled};
+#[cfg(test)]
+use fibo_core::delivery::Settled;
 use std::time::Instant;
 
 pub(super) struct Save {
@@ -9,9 +10,8 @@ pub(super) struct Save {
     edit: Edit,
     pub(super) start: bool,
     page: nav::SavedPage,
-    created: Instant,
     waiting: bool,
-    sent: bool,
+    sent_at: Option<Instant>,
     /// A defer form submits a deadline but edits a reason and a number of hours.
     pub(super) defer_fields: Option<[String; 2]>,
 }
@@ -37,9 +37,8 @@ impl Save {
             edit,
             start,
             page,
-            created: Instant::now(),
             waiting: true,
-            sent: false,
+            sent_at: None,
             defer_fields: None,
         }
     }
@@ -68,7 +67,7 @@ impl Save {
 
     /// Only a definitely unsent draft can be replaced without checking its old intent.
     pub(super) fn reuse(&self, unchanged: bool) -> bool {
-        self.waiting || self.sent || unchanged
+        self.waiting || self.sent_at.is_some() || unchanged
     }
 
     fn retry(&mut self) -> Option<Request> {
@@ -77,13 +76,6 @@ impl Save {
         }
         self.waiting = true;
         Some(self.request())
-    }
-
-    /// An unsent retry cannot turn an earlier lost reply into evidence of no write.
-    fn failed_delivery(&mut self, sent: &mut bool) {
-        self.waiting = false;
-        self.sent |= *sent;
-        *sent = self.sent;
     }
 
     fn take(slot: &mut Option<Self>, id: &RequestId) -> Option<Self> {
@@ -175,41 +167,15 @@ impl TaskUi {
             .find(|s| &s.id == id)
     }
 
-    /// Check at dispatch. A retry can spend its remaining receipt lifetime queued.
-    pub(super) fn expired_save(&mut self, request: &Request) -> bool {
-        let Request::Edit {
-            request: Some(id), ..
-        } = request
-        else {
-            return false;
-        };
-        let Some(save) = self.pending(id) else {
-            return false;
-        };
-        if save.sent && save.created.elapsed() + PATIENCE >= Duration::from_secs(REQUEST_KEPT_SECS)
-        {
-            save.waiting = false;
-            return true;
+    /// A later failed attempt cannot reset the original receipt lifetime.
+    pub(super) fn uncertain_save(&mut self, receipt: &requests::Receipt) -> Option<RequestId> {
+        if !receipt.unknown {
+            return None;
         }
-        false
-    }
-
-    /// Both the retry strip and the save button refer to this editor's request.
-    pub(super) fn uncertain_save(
-        &mut self,
-        request: &Request,
-        settled: &mut Settled,
-    ) -> Option<RequestId> {
-        let Request::Edit {
-            request: Some(id), ..
-        } = request
-        else {
-            return None;
-        };
-        let Settled::Unknown { sent, .. } = settled else {
-            return None;
-        };
-        self.pending(id)?.failed_delivery(sent);
+        let id = receipt.id.as_ref()?;
+        let save = self.pending(id)?;
+        save.waiting = false;
+        save.sent_at = save.sent_at.or(receipt.sent_at);
         Some(id.clone())
     }
 }
@@ -235,7 +201,8 @@ impl Workbench {
             return;
         };
         if let Some(request) = save.retry() {
-            self.request(request, cx);
+            let previous = save.sent_at;
+            self.request_after(request, previous, cx);
         }
     }
 
@@ -249,7 +216,7 @@ impl Workbench {
         let Some(id) = receipt.id.as_ref() else {
             return;
         };
-        if receipt.unknown_sent.is_some() {
+        if receipt.unknown {
             return;
         }
         let confirmed = receipt.error.is_none();
@@ -352,11 +319,16 @@ mod tests {
         )
     }
 
-    fn lost(sent: bool) -> Settled {
-        Settled::Unknown {
-            sent,
-            error: std::io::Error::other("wire"),
-        }
+    fn lost(request: &Request, sent: bool) -> requests::Receipt {
+        requests::Receipt::new(
+            request,
+            &Settled::Unknown {
+                sent,
+                error: std::io::Error::other("wire"),
+            },
+            false,
+            Instant::now(),
+        )
     }
 
     fn expanded(save: Save) -> Form {
@@ -424,10 +396,7 @@ mod tests {
             ..TaskUi::default()
         };
         assert!(ui.pending(&id).unwrap().retry().is_none());
-        assert_eq!(
-            ui.uncertain_save(&request, &mut lost(true)),
-            Some(id.clone())
-        );
+        assert_eq!(ui.uncertain_save(&lost(&request, true)), Some(id.clone()));
         ui.form = Some(expanded(ui.quick_save.take().unwrap()));
         let pending = ui.pending(&id).unwrap();
         assert!(pending.same_draft(draft("a")));
@@ -438,9 +407,10 @@ mod tests {
         );
         assert!(pending.retry().is_none());
 
-        let mut offline = lost(false);
-        assert_eq!(ui.uncertain_save(&retry, &mut offline), Some(id.clone()));
-        assert!(matches!(offline, Settled::Unknown { sent: true, .. }));
+        let first = pending.sent_at;
+        assert!(first.is_some());
+        assert_eq!(ui.uncertain_save(&lost(&retry, false)), Some(id.clone()));
+        assert_eq!(ui.pending(&id).unwrap().sent_at, first);
         let form = ui.form.as_mut().unwrap();
         let saved = Save::take(&mut form.sending, &id).unwrap();
         assert!(saved.start);
@@ -454,19 +424,20 @@ mod tests {
     #[test]
     fn only_definitely_unsent_writes_can_be_replaced_or_retried_past_retention() {
         for sent in [false, true] {
-            let mut pending = save("a");
-            let mut arrived = sent;
-            pending.failed_delivery(&mut arrived);
-            assert!(pending.reuse(true));
-            assert_eq!(pending.reuse(false), sent);
-            let retry = pending.retry().unwrap();
-            pending.created -= Duration::from_secs(REQUEST_KEPT_SECS);
+            let pending = save("a");
+            let mut receipt = lost(&pending.request(), sent);
+            if sent {
+                receipt.sent_at = Some(Instant::now() - Duration::from_secs(REQUEST_KEPT_SECS));
+            }
             let mut ui = TaskUi {
                 quick_save: Some(pending),
                 ..TaskUi::default()
             };
-            assert_eq!(ui.expired_save(&retry), sent);
-            assert_eq!(ui.quick_save.unwrap().waiting, !sent);
+            ui.uncertain_save(&receipt);
+            let pending = ui.quick_save.unwrap();
+            assert!(pending.reuse(true));
+            assert_eq!(pending.reuse(false), sent);
+            assert_eq!(requests::expired(pending.sent_at), sent);
         }
     }
 
@@ -493,7 +464,7 @@ mod tests {
             ..TaskUi::default()
         };
         assert_eq!(
-            ui.uncertain_save(&request, &mut lost(true)),
+            ui.uncertain_save(&lost(&request, true)),
             Some(retry_id.clone())
         );
         ui.recover_board_draft();
@@ -536,7 +507,7 @@ mod tests {
             ui.board_draft.is_empty(),
             "pending capture must let another one open"
         );
-        ui.uncertain_save(&request, &mut lost(false));
+        ui.uncertain_save(&lost(&request, false));
         ui.recover_board_draft();
         assert_eq!(ui.retry_board_draft("a", "original"), Some(id.clone()));
         assert_eq!(ui.retry_board_draft("b", "original"), None);
@@ -552,12 +523,12 @@ mod tests {
         let mut store = Store::new("/nonexistent/fibo.sock".into(), tx);
         store.begin_busy(Some(&Request::Workspace));
         for s in [&a, &a, &b, &b] {
-            store.hold(s.request());
+            store.hold(s.request(), None);
         }
         store.end_busy();
         for s in [&a, &b] {
             assert!(
-                matches!(store.next_queued(), Some(Request::Edit { request: Some(id), edit })
+                matches!(store.next_queued(), Some((Request::Edit { request: Some(id), edit }, None))
                     if id == s.id && edit == s.edit)
             );
         }

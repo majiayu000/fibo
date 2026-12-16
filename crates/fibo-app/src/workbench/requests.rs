@@ -2,10 +2,13 @@
 //! dropped link is waited out with the same request; refused or unknown, it says so
 //! (docs/request-envelope/spec.md, step C).
 use super::*;
-use fibo_core::delivery::Settled;
+use fibo_core::delivery::{PATIENCE, Settled};
+use std::time::Instant;
 #[cfg(test)]
 #[path = "launch_wait_tests.rs"]
 mod launch_wait_tests;
+#[cfg(test)]
+mod retry_tests;
 
 /// The decision a button or an open menu actually showed. A later frame can
 /// replace its handler but cannot lend this one a newer turn or execution.
@@ -92,8 +95,8 @@ impl ShownSession {
 /// undo context. A later request must not inherit either.
 pub(super) enum Retry {
     Save(RequestId),
-    Request(Request),
-    Board(RequestId, board_drawer::PendingDrop),
+    Request(Request, Option<Instant>),
+    Board(RequestId, board_drawer::PendingDrop, Option<Instant>),
 }
 
 /// A save retried from its editor can be waiting behind a different write.
@@ -116,13 +119,23 @@ pub(super) struct Receipt {
     pub(super) error: Option<String>,
     /// A confirmed write whose current workspace could not be read.
     pub(super) notice: Option<String>,
-    /// None for a definitive reply. Otherwise whether the request may have arrived.
-    pub(super) unknown_sent: Option<bool>,
+    pub(super) unknown: bool,
+    /// First attempt that may have arrived. None when definitely unsent.
+    pub(super) sent_at: Option<Instant>,
     pub(super) applied: Option<String>,
 }
 
+pub(super) fn expired(sent_at: Option<Instant>) -> bool {
+    sent_at.is_some_and(|t| t.elapsed() + PATIENCE >= Duration::from_secs(REQUEST_KEPT_SECS))
+}
+
 impl Receipt {
-    fn new(request: &Request, settled: &Settled, current: bool) -> Self {
+    pub(super) fn new(
+        request: &Request,
+        settled: &Settled,
+        current: bool,
+        started: Instant,
+    ) -> Self {
         let id = match request {
             Request::Edit { request, .. }
             | Request::DecideOutcome { request, .. }
@@ -140,10 +153,8 @@ impl Receipt {
             id,
             error: settled.words(),
             notice: None,
-            unknown_sent: match settled {
-                Settled::Unknown { sent, .. } => Some(*sent),
-                _ => None,
-            },
+            unknown: matches!(settled, Settled::Unknown { .. }),
+            sent_at: matches!(settled, Settled::Unknown { sent: true, .. }).then_some(started),
             applied,
         }
     }
@@ -163,9 +174,11 @@ impl Receipt {
                     .is_some_and(|(pending, _)| pending == id)
         })
     }
+    pub(super) fn retry_in_time(&self) -> bool {
+        self.unknown && !expired(self.sent_at)
+    }
     fn can_retry(&self, request: &Request) -> bool {
-        self.unknown_sent
-            .is_some_and(|sent| !sent || fibo_core::delivery::resendable(request))
+        self.retry_in_time() && (self.sent_at.is_none() || fibo_core::delivery::resendable(request))
     }
 }
 
@@ -205,21 +218,44 @@ impl Workbench {
         self.store.end_busy();
     }
     pub(super) fn request(&mut self, request: Request, cx: &mut Context<Self>) {
+        self.request_after(request, None, cx);
+    }
+
+    /// A retry keeps the earliest possible delivery time, even across
+    /// queueing or a later attempt that never connected.
+    pub(super) fn request_after(
+        &mut self,
+        request: Request,
+        previous: Option<Instant>,
+        cx: &mut Context<Self>,
+    ) {
         if self.store.busy() {
-            self.store.hold(request);
-            return;
-        }
-        if self.tasks.expired_save(&request) {
-            self.error = Some(t!("这次保存已超过回执保留时间，请先核对工作区再操作").into());
-            self.unsure = None;
-            self.run_waiting(cx);
+            self.store.hold(request, previous);
             return;
         }
         self.begin_busy(Some(&request), cx);
         let sent = self.store.instance().map(str::to_owned);
-        let task = cx.background_spawn(self.store.deliver(request.clone()));
+        let started = previous.unwrap_or_else(Instant::now);
+        let blocked = expired(previous);
+        let task = (!blocked).then(|| cx.background_spawn(self.store.deliver(request.clone())));
         cx.spawn(async move |this, cx| {
-            let (instance, mut settled, sync_error) = task.await;
+            // Finish via the same asynchronous receipt path, including a
+            // board whose owner registered its pending drop after dispatch.
+            let (instance, mut settled, sync_error) = match task {
+                Some(task) => task.await,
+                None => (
+                    None,
+                    Settled::Refused(
+                        t!("上次操作结果未知，已超过回执保留时间，未重试。请先核对工作区").into(),
+                    ),
+                    None,
+                ),
+            };
+            if previous.is_some()
+                && let Settled::Unknown { sent, .. } = &mut settled
+            {
+                *sent = true;
+            }
             let _ = this.update(cx, |this, cx| {
                 this.end_busy();
                 let confirmed = matches!(settled, Settled::Confirmed(_));
@@ -235,9 +271,13 @@ impl Workbench {
                     && this
                         .store
                         .observe_receipt(sent.as_deref(), instance.as_deref());
-                let save = this.tasks.uncertain_save(&request, &mut settled);
-                let receipt =
-                    Receipt::new(&request, &settled, current).refreshed(sync_error.as_deref());
+                let mut receipt = Receipt::new(&request, &settled, current, started)
+                    .refreshed(sync_error.as_deref());
+                if blocked {
+                    receipt.unknown = true;
+                    receipt.sent_at = previous;
+                }
+                let save = this.tasks.uncertain_save(&receipt);
                 let id = receipt.id.clone();
                 let mark = id
                     .as_ref()
@@ -267,10 +307,11 @@ impl Workbench {
                 let resized = this.settle_resize(id.as_ref(), confirmed_revision);
                 if let Some(words) = &receipt.error {
                     this.error = Some(words.clone());
-                    let retry = if let Some(id) = save {
+                    let retry = if !receipt.can_retry(&request) {
+                        None
+                    } else if let Some(id) = save {
                         Some(Retry::Save(id))
-                    } else if receipt.can_retry(&request)
-                        && (!decision || mark.is_some())
+                    } else if (!decision || mark.is_some())
                         && !matches!(
                             request,
                             Request::Edit {
@@ -279,7 +320,7 @@ impl Workbench {
                             }
                         )
                     {
-                        Some(Retry::Request(request))
+                        Some(Retry::Request(request, receipt.sent_at))
                     } else {
                         None
                     };
@@ -373,9 +414,9 @@ impl Workbench {
     /// held launch. The ended action's error stays shown.
     pub(super) fn run_waiting(&mut self, cx: &mut Context<Self>) {
         let (error, unsure) = (self.error.take(), self.unsure.take());
-        if let Some(next) = self.store.next_queued() {
+        if let Some((next, previous)) = self.store.next_queued() {
             let retrying = queued_save_retry(&next, error.as_deref(), unsure.as_ref());
-            self.request(next, cx);
+            self.request_after(next, previous, cx);
             if retrying {
                 return;
             }
@@ -480,7 +521,7 @@ impl Workbench {
                         this.error = None;
                         match retry {
                             Retry::Save(id) => this.retry_save(&id, cx),
-                            Retry::Request(request) => {
+                            Retry::Request(request, previous) => {
                                 // Keep the same outcome receipt and retry affordance.
                                 // A late reply must never restart the animation.
                                 if let Request::DecideOutcome {
@@ -492,9 +533,11 @@ impl Workbench {
                                 {
                                     this.layout.pending_marks.insert(id.clone(), None);
                                 }
-                                this.request(request, cx);
+                                this.request_after(request, previous, cx);
                             }
-                            Retry::Board(id, pending) => this.retry_drop(id, pending, cx),
+                            Retry::Board(id, pending, previous) => {
+                                this.retry_drop(id, pending, previous, cx)
+                            }
                         }
                         cx.notify();
                     }
@@ -528,70 +571,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_queued_retry_consumes_its_own_notice_only() {
-        let id = RequestId::fresh();
-        let retry = ("lost".into(), Retry::Save(id.clone()));
-        let request = |id| Request::Edit {
-            request: Some(id),
-            edit: Edit::AddTask(Task {
-                id: "task".into(),
-                space: "home".into(),
-                title: "title".into(),
-                description: String::new(),
-                acceptance: vec![],
-                agent: Agent::Claude,
-            }),
-        };
-        assert!(queued_save_retry(
-            &request(id.clone()),
-            Some("lost"),
-            Some(&retry)
-        ));
-        assert!(!queued_save_retry(
-            &request(id),
-            Some("new error"),
-            Some(&retry)
-        ));
-        assert!(!queued_save_retry(
-            &request(RequestId::fresh()),
-            Some("lost"),
-            Some(&retry)
-        ));
-    }
-
-    #[test]
-    fn a_confirmed_write_reports_a_read_failure_without_becoming_retryable() {
-        let request = Request::Edit {
-            request: Some(RequestId::fresh()),
-            edit: Edit::SetSetting(Setting::Sound {
-                seen: false,
-                value: true,
-            }),
-        };
-        let receipt = Receipt::new(&request, &Settled::Confirmed(Reply::Ok), false)
-            .refreshed(Some("refresh failed"));
-        assert!(receipt.error.is_none());
-        assert!(!receipt.can_retry(&request));
-        assert!(!receipt.belongs_to(&hosts::Hosts::default()));
-        assert!(
-            receipt
-                .message()
-                .is_some_and(|s| s.contains("refresh failed"))
-        );
-    }
-
-    #[test]
     fn an_embedded_failure_only_settles_its_own_pending_operation() {
         let id = RequestId::fresh();
         let refused = Settled::Refused("changed".into());
-        let receipt = Receipt::new(&decision(&id), &refused, false);
+        let receipt = Receipt::new(&decision(&id), &refused, false, Instant::now());
         let mut hosts = hosts::Hosts::default();
         assert!(!receipt.belongs_to(&hosts));
         hosts.closing = Some((id, "original".into()));
         assert!(receipt.belongs_to(&hosts));
-        let other = Receipt::new(&decision(&RequestId::fresh()), &refused, false);
+        let other = Receipt::new(
+            &decision(&RequestId::fresh()),
+            &refused,
+            false,
+            Instant::now(),
+        );
         assert!(!other.belongs_to(&hosts));
-        assert!(!Receipt::new(&Request::Workspace, &refused, false).belongs_to(&hosts));
+        assert!(
+            !Receipt::new(&Request::Workspace, &refused, false, Instant::now()).belongs_to(&hosts)
+        );
     }
 
     #[test]
@@ -605,7 +602,7 @@ mod tests {
                 sent,
                 error: std::io::Error::other("lost"),
             };
-            let receipt = Receipt::new(&unnamed, &lost, false);
+            let receipt = Receipt::new(&unnamed, &lost, false, Instant::now());
             assert_eq!(receipt.can_retry(&unnamed), !sent);
             assert!(receipt.can_retry(&decision(&RequestId::fresh())));
         }
@@ -639,7 +636,13 @@ mod tests {
             run, edit: Edit::SetOutcome { seen: Some(seen), .. }, version, ..
         } if *run == old && seen == &shown.seen && Some(version) == shown.version.as_ref()));
         assert_eq!(
-            Receipt::new(&request, &Settled::Refused("changed".into()), false).id,
+            Receipt::new(
+                &request,
+                &Settled::Refused("changed".into()),
+                false,
+                Instant::now()
+            )
+            .id,
             Some(id.clone())
         );
         w.agent_runs.insert(
@@ -716,19 +719,20 @@ mod tests {
             &decision(&first),
             &Settled::Refused("missing".into()),
             false,
+            Instant::now(),
         );
         assert_eq!(refused.id, Some(first));
         assert_eq!(refused.error.as_deref(), Some("missing"));
-        assert_eq!(refused.unknown_sent, None);
+        assert!(!refused.unknown);
         assert_eq!(refused.applied, None);
         let success = Settled::Confirmed(Reply::OutcomeApplied {
             version: Some("written".into()),
             current: Some(Outcome::Completed),
         });
-        let confirmed = Receipt::new(&decision(&second), &success, true);
+        let confirmed = Receipt::new(&decision(&second), &success, true, Instant::now());
         assert_eq!(confirmed.id, Some(second));
         assert_eq!(confirmed.error, None);
-        assert_eq!(confirmed.unknown_sent, None);
+        assert!(!confirmed.unknown);
         assert_eq!(confirmed.applied.as_deref(), Some("written"));
     }
 
@@ -744,15 +748,19 @@ mod tests {
                 version: version.map(str::to_owned),
                 current,
             });
-            assert!(Receipt::new(&request, &result, live).applied.is_none());
+            assert!(
+                Receipt::new(&request, &result, live, Instant::now())
+                    .applied
+                    .is_none()
+            );
         }
         let lost = Settled::Unknown {
             sent: true,
             error: std::io::Error::other("lost"),
         };
-        let receipt = Receipt::new(&request, &lost, false);
+        let receipt = Receipt::new(&request, &lost, false, Instant::now());
         assert!(receipt.error.is_some());
-        assert_eq!(receipt.unknown_sent, Some(true));
+        assert!(receipt.unknown && receipt.sent_at.is_some());
         assert!(receipt.applied.is_none());
     }
 }

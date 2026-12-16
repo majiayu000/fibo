@@ -427,7 +427,8 @@ mod keyboard_tests {
         let mut receipt = requests::Receipt {
             id: Some(id.clone()),
             error: None,
-            unknown_sent: None,
+            unknown: false,
+            sent_at: None,
             applied: None,
             notice: Some("saved, refresh failed".into()),
         };

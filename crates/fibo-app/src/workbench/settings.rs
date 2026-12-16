@@ -517,7 +517,7 @@ impl SettingsView {
             self.values = values;
         }
         self.save_note = receipt.message().map(str::to_owned);
-        if receipt.unknown_sent.is_none() {
+        if !receipt.unknown {
             self.saving = None;
         }
         true
