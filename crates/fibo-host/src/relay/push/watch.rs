@@ -7,7 +7,7 @@ use fibo_core::{
     protocol::{receive, RecognitionStatus},
 };
 use fibo_remote::protocol::Card;
-use std::{path::PathBuf, sync::Weak, thread, time::Duration};
+use std::{collections::HashSet, path::PathBuf, sync::Weak, thread, time::Duration};
 
 pub(super) fn start(socket: PathBuf, state: Weak<Mutex<State>>) -> bool {
     thread::Builder::new()
@@ -38,19 +38,19 @@ fn listen(socket: &Path, state: &Weak<Mutex<State>>) -> io::Result<()> {
         if notices.iter().any(|n| n.event == "lagged") {
             return Err(expired());
         }
-        update(socket, &hub, notices)?;
+        update(socket, &hub, notices, snapshot)?;
     }
 }
 
 /// The same cards as the phone. No folder names or card data cross the public relay.
-fn snapshot(socket: &Path) -> io::Result<(Workspace, Vec<Card>)> {
+fn snapshot(socket: &Path) -> io::Result<Vec<Event>> {
     let w = remote::held::workspace(socket)?;
     let seen: RecognitionStatus = match rpc(socket, &Request::RecognitionStatus)? {
         Reply::Recognition(r) => r,
         _ => return Err(expired()),
     };
     let cards = fibo_core::remote_cards::cards(&w, &seen, devices::now());
-    Ok((w, cards))
+    Ok(cards.iter().filter_map(|card| event(&w, card)).collect())
 }
 
 fn event(w: &Workspace, card: &Card) -> Option<Event> {
@@ -91,46 +91,52 @@ fn event(w: &Workspace, card: &Card) -> Option<Event> {
         },
         episode: content.event_key(hook),
         question: card.approval.clone(),
+        action: card
+            .approval
+            .as_ref()
+            .and_then(|_| content.wait_instance.clone()),
     })
 }
 
 pub(super) fn current(socket: &Path, expected: &Event) -> io::Result<bool> {
-    let (w, cards) = snapshot(socket)?;
-    Ok(cards
-        .iter()
-        .find(|c| c.id == expected.terminal)
-        .and_then(|c| event(&w, c))
-        .as_ref()
-        == Some(expected))
+    Ok(snapshot(socket)?.contains(expected))
 }
 
-fn update(socket: &Path, hub: &Mutex<State>, notices: Vec<Notice>) -> io::Result<()> {
+pub(super) fn update(
+    socket: &Path,
+    hub: &Mutex<State>,
+    notices: Vec<Notice>,
+    read: impl FnOnce(&Path) -> io::Result<Vec<Event>>,
+) -> io::Result<()> {
     let mut relevant = Vec::new();
-    {
-        let mut state = hub.lock().map_err(|_| expired())?;
-        for n in notices {
-            match n.event.as_str() {
-                "started" | "session_switched" | "terminal_exited" | "approval_gone" => {
-                    state
-                        .pending
-                        .retain(|_, p| Some(&p.event.terminal) != n.terminal.as_ref());
+    let mut retired = HashSet::new();
+    for n in notices {
+        match n.event.as_str() {
+            "started" | "session_switched" | "terminal_exited" | "approval_gone" => {
+                if let Some(terminal) = n.terminal {
+                    retired.insert(terminal);
                 }
-                "waiting" | "approval" | "error" | "done" if !n.session.is_empty() => {
-                    relevant.push(n)
-                }
-                _ => (),
             }
+            "waiting" | "approval" | "error" | "done" if !n.session.is_empty() => relevant.push(n),
+            _ => (),
         }
     }
-    if relevant.is_empty() {
-        return Ok(());
-    }
-    let phones = devices::load_for_update(socket)?;
-    let phones = phones
-        .into_iter()
-        .filter(|d| d.push.is_some() && subscriptions::eligible(d, devices::now_ms()))
-        .collect::<Vec<_>>();
-    if phones.is_empty() {
+    let recheck = !retired.is_empty()
+        && hub
+            .lock()
+            .map_err(|_| expired())?
+            .pending
+            .values()
+            .any(|p| retired.contains(&p.event.terminal));
+    let phones = if relevant.is_empty() {
+        Vec::new()
+    } else {
+        devices::load_for_update(socket)?
+            .into_iter()
+            .filter(|d| d.push.is_some() && subscriptions::eligible(d, devices::now_ms()))
+            .collect()
+    };
+    if phones.is_empty() && !recheck {
         return Ok(());
     }
     // A waiting hook can precede the CLI's authenticated approval read. Coalesce the
@@ -138,11 +144,16 @@ fn update(socket: &Path, hub: &Mutex<State>, notices: Vec<Notice>) -> io::Result
     if relevant.iter().any(|n| n.event == "waiting") {
         thread::sleep(Duration::from_millis(200));
     }
-    let (w, cards) = snapshot(socket)?;
-    for card in &cards {
-        let Some(event) = event(&w, card) else {
-            continue;
-        };
+    let events = read(socket)?;
+    // The snapshot for A's waiting notice may already have delivered B. A
+    // delayed removal names only the terminal, so retire just stale handles.
+    if recheck {
+        hub.lock()
+            .map_err(|_| expired())?
+            .pending
+            .retain(|_, p| !retired.contains(&p.event.terminal) || events.contains(&p.event));
+    }
+    for event in events {
         let Some(n) = relevant.iter().find(|n| matches_event(&event, n)) else {
             continue;
         };
@@ -287,6 +298,7 @@ mod tests {
             kind: Kind::Waiting,
             episode: "waiting:round-a:1000:4".into(),
             question: None,
+            action: None,
         };
         let approval = Event {
             kind: Kind::Approval,
@@ -311,6 +323,7 @@ mod tests {
             kind: Kind::Approval,
             episode: "episode-1".into(),
             question: Some("one".into()),
+            action: None,
         };
         let matched = |event: &str, terminal: &str, session: &str, detail: &str| {
             let mut n = Notice::named(event, 1000);

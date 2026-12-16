@@ -66,6 +66,8 @@ struct Event {
     // Local only. Identifies a dialog even when two share a turn and a question.
     episode: String,
     question: Option<String>,
+    // Scope changes revoke old actions without announcing a new episode.
+    action: Option<String>,
 }
 
 #[derive(Clone)]

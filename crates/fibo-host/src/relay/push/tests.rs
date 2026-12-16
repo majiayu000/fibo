@@ -93,6 +93,7 @@ fn alert(device: &Device, kind: Kind, eligible: bool) -> Pending {
             episode: "wait-1".into(),
             kind,
             question: (kind == Kind::Approval).then(|| "src/lib.rs".into()),
+            action: eligible.then(|| "provider-a".into()),
         },
         expires: 1300,
         offer: eligible.then(|| Offer {
@@ -290,6 +291,74 @@ fn a_wait_has_one_delivery_until_a_verified_action_becomes_available() {
         state.pending.values().next().unwrap().event.episode,
         "wait-2"
     );
+}
+
+#[test]
+fn a_late_approval_gone_cannot_revoke_the_successor_already_sent_from_a_snapshot() {
+    use fibo_core::hook::Notice;
+    let mut f = Fixture::new();
+    let d = f.register();
+    let now = devices::now();
+    let mut a = alert(&d, Kind::Approval, true);
+    a.expires = now + push::TTL;
+    let mut b = a.clone();
+    b.event.episode = "new-provider-request".into();
+    b.event.action = Some("provider-b".into());
+    let mut gone = Notice::named("approval_gone", now);
+    gone.session = a.event.target.session.clone();
+    gone.terminal = Some(a.event.terminal.clone());
+    gone.detail = a.event.question.clone().unwrap();
+    // While a waiting notice for A coalesces, its snapshot already shows B.
+    let mut waiting = gone.clone();
+    waiting.event = "waiting".into();
+    watch::update(&f.socket, &f.hub.0, vec![waiting], |_| {
+        Ok(vec![b.event.clone()])
+    })
+    .unwrap();
+    let original = f
+        .hub
+        .0
+        .lock()
+        .unwrap()
+        .pending
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    let mut shown = gone.clone();
+    shown.event = "approval".into();
+    // The next frame retires A and confirms B with the same text and terminal.
+    watch::update(&f.socket, &f.hub.0, vec![gone.clone(), shown], |_| {
+        Ok(vec![b.event.clone()])
+    })
+    .unwrap();
+    assert!(f.rx.try_recv().is_ok());
+    assert!(f.rx.try_recv().is_err(), "no duplicate delivery");
+    // The ordinary card is still usable, and a verified upgrade must also
+    // survive a removal delivered in its own frame.
+    let notice = {
+        let mut state = f.hub.0.lock().unwrap();
+        let plain = state.open(&f.phone, &original, Action::Open, now).unwrap();
+        assert_eq!(plain.event, b.event);
+        assert_eq!(state.send(&d, b.clone(), now), Some(()));
+        state.pending.keys().next().unwrap().clone()
+    };
+    watch::update(&f.socket, &f.hub.0, vec![gone.clone()], |_| {
+        Ok(vec![b.event.clone()])
+    })
+    .unwrap();
+    let opened = f
+        .hub
+        .0
+        .lock()
+        .unwrap()
+        .open(&f.phone, &notice, Action::AllowOnce, now)
+        .unwrap();
+    assert_eq!(opened.event, b.event);
+    let mut changed = b.event;
+    changed.action = Some("new-scope".into());
+    watch::update(&f.socket, &f.hub.0, vec![gone], |_| Ok(vec![changed])).unwrap();
+    assert!(!f.hub.0.lock().unwrap().pending.contains_key(&notice));
 }
 
 #[test]
