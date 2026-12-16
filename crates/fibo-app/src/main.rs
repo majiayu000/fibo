@@ -209,6 +209,8 @@ fn main() {
     }
     #[cfg(feature = "visual-test")]
     harness::mark_main();
+    // Before the logger reads MOORING_LOG: FIBO_LOG is its other name (run() does it again).
+    fibo_core::legacy::adopt_old_env();
     // First, so `record_panics` wraps the log's panic hook and both get every panic.
     app_log::start();
     record_panics();

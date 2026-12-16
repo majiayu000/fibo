@@ -254,7 +254,7 @@ impl Workbench {
             SettingsAction::Close => this.close_settings(cx),
             SettingsAction::HooksChanged => this.read_hooks(cx),
             SettingsAction::VerboseLog(on) => {
-                this.request(Request::VerboseLog { on: *on }, cx);
+                crate::app_log::tell_own_host(this.store.socket(), *on);
             }
             SettingsAction::MachinesChanged => {
                 // The list as the file now has it; machines new to it are reached next frame.
