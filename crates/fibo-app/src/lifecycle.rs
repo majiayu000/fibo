@@ -225,8 +225,16 @@ pub fn spawn_host(root: &Path, takeover: bool) -> io::Result<()> {
         .create(true)
         .append(true)
         .open(root.join("host.log"))?;
+    let socket = root.join("workbench.sock");
     let daemon = host_program()?;
-    let digest = fibo_core::protocol::Build::digest(&daemon);
+    let replacement = if takeover {
+        let (previous, _) = hello_host(&socket)?;
+        let digest = fibo_core::protocol::Build::digest(&daemon)
+            .ok_or_else(|| io::Error::other(t!("无法核对新后台程序，请检查安装包后重试")))?;
+        Some((previous, digest))
+    } else {
+        None
+    };
     let mut command = std::process::Command::new(daemon);
     command
         .args(["serve", "--runtime"])
@@ -237,30 +245,25 @@ pub fn spawn_host(root: &Path, takeover: bool) -> io::Result<()> {
         .stderr(log);
     fibo_platform::process::detach(&mut command);
     let mut child = command.spawn()?;
-    let socket = root.join("workbench.sock");
     // 20 s either way: the first start of a freshly downloaded app waits on macOS checking
     // the host binary before it runs, and a busy machine adds to it; 5 s showed a stranger
     // 「后台启动超时」 on their first launch while the host came up a moment later.
     let until = std::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        // During a takeover the old host still answers; wait for this build's.
-        let serving = if takeover {
-            hello_build(&socket).is_ok_and(|b| Some(&b.digest) == digest.as_ref())
+    let result = loop {
+        // A misplaced host can be restarted with the exact same binary. Only the
+        // new child can confirm that its inherited terminals are ready.
+        let serving = if let Some((previous, digest)) = &replacement {
+            replacement_ready(&socket, previous, child.id(), digest)
         } else {
             fibo_core::protocol::rpc(&socket, &fibo_core::protocol::Request::Workspace).is_ok()
         };
         if serving {
-            std::thread::spawn(move || {
-                if let Err(e) = child.wait() {
-                    eprintln!("host wait: {e}");
-                }
-            });
-            return Ok(());
+            break Ok(());
         }
         if let Some(status) = child.try_wait()? {
             return Err(io::Error::other(if takeover {
                 t!(
-                    "新后台没能接手终端（{status}），旧后台照常运行；详情见后台日志",
+                    "新后台退出了（{status}），无法确认终端交接结果。请查看后台日志",
                     status
                 )
             } else {
@@ -268,19 +271,43 @@ pub fn spawn_host(root: &Path, takeover: bool) -> io::Result<()> {
             }));
         }
         if std::time::Instant::now() >= until {
-            return Err(io::Error::other(t!("后台启动超时，详情见后台日志")));
+            break Err(io::Error::other(if takeover {
+                t!("终端交接还未确认，新后台可能仍在恢复。请稍后重试或查看后台日志")
+            } else {
+                t!("后台启动超时，详情见后台日志")
+            }));
         }
         std::thread::sleep(Duration::from_millis(50));
-    }
+    };
+    // Past ACK this child may own the only PTY descriptors. Let it finish recovery
+    // even if the window stopped waiting, and reap it when it eventually exits.
+    std::thread::spawn(move || {
+        if let Err(e) = child.wait() {
+            eprintln!("host wait: {e}");
+        }
+    });
+    result
 }
-/// The build a host reports when greeted.
-fn hello_build(socket: &Path) -> io::Result<fibo_core::protocol::Build> {
+
+fn replacement_ready(socket: &Path, previous: &str, child: u32, digest: &str) -> bool {
+    hello_host(socket).is_ok_and(|(instance, build)| {
+        build.pid == child && build.digest == digest && !instance.is_empty() && instance != previous
+    })
+}
+
+/// The instance and build a host reports when greeted.
+fn hello_host(socket: &Path) -> io::Result<(String, fibo_core::protocol::Build)> {
     use fibo_core::protocol::*;
     let mut stream = local::Stream::connect(socket)?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
     send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
     match receive::<Reply>(&mut stream)? {
-        Reply::Hello { build, .. } => Ok(build),
+        Reply::Hello {
+            major: MAJOR,
+            instance,
+            build,
+        } => Ok((instance, build)),
         other => Err(io::Error::other(format!("{other:?}"))),
     }
 }
@@ -392,6 +419,48 @@ mod tests {
         ));
         std::fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn a_takeover_waits_for_the_spawned_process_even_on_the_same_build() {
+        use fibo_core::protocol::*;
+        let path = std::env::temp_dir().join(format!("kl-replace-{}.sock", std::process::id()));
+        let listener = local::Listener::bind(&path).unwrap();
+        let peer = std::thread::spawn(move || {
+            for (instance, pid, digest) in [
+                ("old", 11, "installed"),
+                ("other", 12, "installed"),
+                ("old", 13, "installed"),
+                ("", 13, "installed"),
+                ("new", 13, "different"),
+                ("new", 13, "installed"),
+            ] {
+                let mut stream = listener.accept().unwrap();
+                assert!(matches!(
+                    receive::<Request>(&mut stream).unwrap(),
+                    Request::Hello { major: MAJOR }
+                ));
+                send(
+                    &mut stream,
+                    CONTROL,
+                    &Reply::Hello {
+                        major: MAJOR,
+                        instance: instance.into(),
+                        build: Build {
+                            pid,
+                            digest: digest.into(),
+                            ..Default::default()
+                        },
+                    },
+                )
+                .unwrap();
+            }
+        });
+        let observed: [bool; 6] =
+            std::array::from_fn(|_| replacement_ready(&path, "old", 13, "installed"));
+        peer.join().unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(observed, [false, false, false, false, false, true]);
+    }
+
     #[test]
     fn old_hosts_are_reported_by_one_handshake_without_mutation() {
         use fibo_core::protocol::*;
