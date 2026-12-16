@@ -1,74 +1,35 @@
 //! Another desktop typing into this machine's terminal over `fibo remote` (multi-machine
 //! step 2, docs/multi-machine/spec.md): raw input lands once, and its echo comes back fast.
-#[path = "support/tied.rs"]
-mod tied;
+#[path = "remote_v2/common.rs"]
+mod common;
 use base64::Engine;
+use common::Host;
 use fibo_core::{model::*, protocol::*};
 use fibo_remote::client::Client;
 use fibo_remote::protocol::{Hello, Op, StreamBody};
 use serde_json::{json, Value};
-use std::os::unix::fs::DirBuilderExt;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-use tied::SpawnTied;
 
 const T: Duration = Duration::from_secs(10);
 
 /// A host of its own with one terminal running `script`.
-struct Machine {
-    child: tied::Tied,
-    root: PathBuf,
-}
-impl Machine {
-    fn start(script: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("kl-rt-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&root)
-            .unwrap();
-        let child = Command::new(env!("CARGO_BIN_EXE_fibo"))
-            .args(["serve", "--runtime"])
-            .arg(&root)
-            .env("MOORING_REMOTE_EXE", env!("CARGO_BIN_EXE_fibo"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn_tied()
-            .unwrap();
-        let socket = root.join("workbench.sock");
-        let until = Instant::now() + Duration::from_secs(30);
-        while rpc(&socket, &Request::Workspace).is_err() {
-            assert!(Instant::now() < until, "host never listened");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let space = Edit::AddSpace(Space {
-            id: "s".into(),
-            name: "Tests".into(),
-            cwd: "/tmp".into(),
-        });
-        rpc(
-            &socket,
-            &Request::Edit {
-                request: None,
-                edit: space,
-            },
-        )
+impl Host {
+    fn with_terminal(script: &str) -> Self {
+        let host = Self::start_empty(|_| ());
+        host.call(Request::Edit {
+            request: None,
+            edit: Edit::AddSpace(Space {
+                id: "s".into(),
+                name: "Tests".into(),
+                cwd: "/tmp".into(),
+            }),
+        })
         .unwrap();
-        let launch = Request::Launch {
-            id: "far".into(),
-            space: "s".into(),
-            argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
-            cwd: "/tmp".into(),
-            cols: 120,
-            rows: 30,
-            scheme: Default::default(),
-            colors: None,
-            start: None,
-        };
-        rpc(&socket, &launch).unwrap();
+        host.launch("far", Path::new("/tmp"), script);
         std::thread::sleep(Duration::from_millis(300));
-        Self { child, root }
+        host
     }
     fn remote(&self) -> Vec<String> {
         vec![
@@ -80,17 +41,6 @@ impl Machine {
         ]
     }
 }
-impl Drop for Machine {
-    fn drop(&mut self) {
-        let _ = rpc(
-            &self.root.join("workbench.sock"),
-            &Request::Stop { id: "far".into() },
-        );
-        self.child.kill_tree();
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
-
 fn connect(argv: &[String]) -> Client {
     let c = Client::spawn(argv).unwrap();
     let hello = Op::Hello {
@@ -112,7 +62,7 @@ fn input(text: &str, request: Option<&str>) -> Op {
 #[test]
 fn typed_input_lands_once_even_when_sent_again() {
     let typed = std::env::temp_dir().join(format!("kl-typed-{}", uuid::Uuid::new_v4().simple()));
-    let m = Machine::start(&format!("stty -echo; exec cat >> '{}'", typed.display()));
+    let m = Host::with_terminal(&format!("stty -echo; exec cat >> '{}'", typed.display()));
     let first = connect(&m.remote());
     first.request(input("one\r", Some("k1")), T).unwrap();
     drop(first);
@@ -159,7 +109,7 @@ fn key_echo_latency() {
     let argv: Vec<String> = match std::env::var("MOORING_LATENCY_CMD") {
         Ok(json) => serde_json::from_str(&json).unwrap(),
         Err(_) => {
-            local = Machine::start("exec cat > /dev/null");
+            local = Host::with_terminal("exec cat > /dev/null");
             local.remote()
         }
     };
@@ -229,7 +179,7 @@ fn key_echo_latency() {
 /// program sees the new size; a stream that only looks may not.
 #[test]
 fn a_taken_terminal_follows_the_remote_panes_size() {
-    let m = Machine::start(
+    let m = Host::with_terminal(
         "trap 'stty size' WINCH; stty size; while kill -0 $PPID 2>/dev/null; do sleep 0.05; done",
     );
     let c = connect(&m.remote());
@@ -290,12 +240,9 @@ fn a_taken_terminal_follows_the_remote_panes_size() {
 /// conversation with the turn it saw, and ends the terminal.
 #[test]
 fn another_desktop_opens_settles_and_ends() {
-    let m = Machine::start("exec sleep 30");
-    let socket = m.root.join("workbench.sock");
-    let workspace = || match rpc(&socket, &Request::Workspace).unwrap() {
-        Reply::Workspace(w) => w,
-        other => panic!("{other:?}"),
-    };
+    let m = Host::with_terminal("exec sleep 30");
+    let socket = m.socket();
+    let workspace = || m.workspace();
     let c = connect(&m.remote());
     let open = || Op::Open {
         cwd: Some("/tmp".into()),
@@ -316,16 +263,9 @@ fn another_desktop_opens_settles_and_ends() {
     assert_eq!(w.terminals.len(), 2);
     assert!(w.terminal_tab(&terminal).is_some());
 
-    // A Codex conversation in `far`'s place, to settle.
+    // Two consecutive sessions in the same terminal. Only the second has a card.
     let codex = m.root.join("codex");
     std::os::unix::fs::symlink("/bin/sh", &codex).unwrap();
-    let log = m.root.join("log.jsonl");
-    let meta = json!({"type": "session_meta", "payload": {"id": "far-codex", "cwd": "/tmp"}});
-    let started = json!({
-        "type": "event_msg", "timestamp": "2026-12-02T12:00:00Z",
-        "payload": {"type": "task_started", "turn_id": "unchanged-turn"},
-    });
-    std::fs::write(&log, format!("{meta}\n{started}\n")).unwrap();
     let pid_file = m.root.join("pid");
     let launch = Request::Launch {
         id: "agent".into(),
@@ -351,20 +291,34 @@ fn another_desktop_opens_settles_and_ends() {
         assert!(Instant::now() < until, "no pid");
         std::thread::sleep(Duration::from_millis(20));
     };
-    let hook = Request::Hook {
-        runtime: Agent::Codex,
-        pid,
-        cli_session_id: "far-codex".into(),
-        transcript: log.to_string_lossy().into_owned(),
-        ended: false,
-        event: None,
-        facts: Default::default(),
-        terminal: None,
-        token: None,
-        cwd: String::new(),
+    for id in ["earlier", "far-codex"] {
+        let log = m.root.join(format!("{id}.jsonl"));
+        let meta = json!({"type": "session_meta", "payload": {"id": id, "cwd": "/tmp"}});
+        let started = json!({
+            "type": "event_msg", "timestamp": "2026-12-02T12:00:00Z",
+            "payload": {"type": "task_started", "turn_id": "unchanged-turn"},
+        });
+        std::fs::write(&log, format!("{meta}\n{started}\n")).unwrap();
+        let hook = Request::Hook {
+            runtime: Agent::Codex,
+            pid,
+            cli_session_id: id.into(),
+            transcript: log.to_string_lossy().into_owned(),
+            ended: false,
+            event: None,
+            facts: Default::default(),
+            terminal: None,
+            token: None,
+            cwd: String::new(),
+        };
+        rpc(&socket, &hook).unwrap();
+    }
+    let session = {
+        let w = workspace();
+        let current = w.current_agent("agent").unwrap();
+        assert_eq!(current.cli_session_id, "far-codex");
+        current.id.clone()
     };
-    rpc(&socket, &hook).unwrap();
-    let session = workspace().agent_sessions[0].id.clone();
     let card = || -> Value {
         let list = c.request(Op::List, T).unwrap();
         list["terminals"]
@@ -411,7 +365,12 @@ fn another_desktop_opens_settles_and_ends() {
         )
         .unwrap();
     };
-    let outcome = || workspace().agent_sessions[0].outcome.clone();
+    let outcome = || {
+        let w = workspace();
+        let current = w.current_agent("agent").unwrap();
+        assert_eq!(current.id, session);
+        current.outcome.clone()
+    };
     let completed = json!("Completed");
     let open = json!("Open");
 
