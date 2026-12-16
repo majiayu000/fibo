@@ -202,7 +202,7 @@ pub fn newer(a: &str, b: &str) -> bool {
     }
 }
 
-fn sha256(bytes: &[u8]) -> String {
+pub(crate) fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -661,6 +661,17 @@ impl Offer {
         }
         Ok(())
     }
+    /// The window also binds the copy shown before fetching. None means a first install.
+    pub fn prepare_for(
+        &self,
+        plugins: &Path,
+        shown: Option<&plugin::PluginTarget>,
+    ) -> Result<Prepared, String> {
+        let prepared = self.prepare(plugins)?;
+        plugin::PluginTarget::check(shown, prepared.previous.as_ref())?;
+        Ok(prepared)
+    }
+
     /// Fetches and checks it into a staging directory without touching what is installed.
     /// A package that says more than its listing, or whose files the loaders refuse, stops
     /// here: an update can never replace a working plugin with one that does not load.
@@ -679,6 +690,7 @@ impl Offer {
             stage: Some(stage.clone()),
             plugins: plugins.to_owned(),
             offer: self.clone(),
+            previous: None,
             confirmation: String::new(),
             enabled: false,
             disclosure: vec![],

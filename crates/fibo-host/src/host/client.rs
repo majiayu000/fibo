@@ -424,13 +424,25 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Ok)
         }
         Request::Plugins => plugins::installed(),
-        Request::ChangePlugin { id, change, force } => plugins::change(shared, &id, change, force),
+        Request::ChangePlugin {
+            target,
+            change,
+            force,
+        } => plugins::change(shared, &target, change, force),
         Request::InstallPlugin {
             id,
             version,
             package,
+            replacing,
             confirmation,
-        } => plugins::install(shared, &id, &version, &package, confirmation.as_deref()),
+        } => plugins::install(
+            shared,
+            &id,
+            &version,
+            &package,
+            replacing.as_ref(),
+            confirmation.as_deref(),
+        ),
         Request::ClientLeft { at } => {
             let mut host = lock(shared)?;
             let mut next = host.workspace.clone();

@@ -1,14 +1,19 @@
 //! What the plugin page's buttons do: installing after asking, removing, switching. Each runs
 //! off the UI thread, since a plugin's setup or teardown may take seconds.
 use super::*;
-use fibo_core::protocol::{PluginChange, Reply, Request};
+use fibo_core::protocol::{Reply, Request};
 
 impl SettingsView {
     /// Every way to install or update starts here: fetch it, read what it does, and ask
     /// when that runs commands (or an update adds to what runs). Nothing changes until then.
-    pub(super) fn install_offer(&mut self, offer: Offer, cx: &mut Context<Self>) {
+    pub(super) fn install_offer(
+        &mut self,
+        offer: Offer,
+        replacing: Option<PluginTarget>,
+        cx: &mut Context<Self>,
+    ) {
         // A window attached to another machine installs there.
-        if self.install_there(offer.clone(), None, cx) {
+        if self.install_there(offer.clone(), replacing.clone(), None, cx) {
             return;
         }
         let id = offer.entry.id.clone();
@@ -21,7 +26,7 @@ impl SettingsView {
             let prepared = cx
                 .background_spawn(async move {
                     let config = plugin::config().ok_or(t!("找不到配置目录").to_owned())?;
-                    offer.prepare(&plugin::dir(config))
+                    offer.prepare_for(&plugin::dir(config), replacing.as_ref())
                 })
                 .await;
             let _ = this.update(cx, |this, cx| match prepared {
@@ -92,10 +97,11 @@ impl SettingsView {
                             Some(machine::Confirm::Here(p)) => this.commit_install(p, cx),
                             Some(machine::Confirm::There {
                                 offer,
+                                replacing,
                                 confirmation,
                                 ..
                             }) => {
-                                this.install_there(offer, Some(confirmation), cx);
+                                this.install_there(offer, replacing, Some(confirmation), cx);
                             }
                             None => cx.notify(),
                         }
@@ -109,21 +115,26 @@ impl SettingsView {
     /// once before it goes, like an install is.
     pub(super) fn confirming_removal(
         &self,
-        id: &str,
+        target: &PluginTarget,
         name: &str,
         cx: &Context<Self>,
     ) -> Option<(String, gpui::Div)> {
-        if self.market.removing.as_deref() != Some(id) {
+        if self.market.removing.as_ref() != Some(target) {
             return None;
         }
-        let (id, name) = (id.to_owned(), name.to_owned());
+        let (id, name) = (target.id.clone(), name.to_owned());
+        let target = target.clone();
+        let cancel = target.clone();
         let controls = div()
             .flex()
             .items_center()
             .gap(px(T::S8))
             .child(
                 secondary(format!("plugin-remove-cancel-{id}"), t!("取消")).on_click(cx.listener(
-                    |this, _, _, cx| {
+                    move |this, _, _, cx| {
+                        if this.market.removing.as_ref() != Some(&cancel) {
+                            return;
+                        }
                         this.market.removing = None;
                         cx.notify();
                     },
@@ -133,8 +144,22 @@ impl SettingsView {
                 secondary(format!("plugin-remove-confirm-{id}"), t!("确认卸载")).on_click(
                     cx.listener(move |this, _, _, cx| {
                         if this.market.working.is_none() {
+                            if this.market.removing.as_ref() != Some(&target) {
+                                this.market.done = Some(Err(t!(
+                                    "插件已更换、移除或开关已变化，请重新读取后再操作"
+                                )
+                                .into()));
+                                cx.notify();
+                                return;
+                            }
                             this.market.removing = None;
-                            this.uninstall(id.clone(), name.clone(), false, cx);
+                            this.change_plugin(
+                                target.clone(),
+                                name.clone(),
+                                PluginChange::Uninstall,
+                                false,
+                                cx,
+                            );
                         }
                     }),
                 ),
@@ -145,63 +170,44 @@ impl SettingsView {
             controls,
         ))
     }
-    pub(super) fn uninstall(
-        &mut self,
-        id: String,
-        name: String,
-        force: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.change_plugin(id, name, PluginChange::Uninstall, force, cx);
-    }
-
-    pub(super) fn switch_plugin(
-        &mut self,
-        id: String,
-        on: bool,
-        force: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let name = match &self.plugin_owner {
-            Some(_) => self
-                .market
-                .there
-                .as_ref()
-                .and_then(|r| r.as_ref().ok())
-                .and_then(|list| list.iter().find(|p| p.id == id))
-                .map(|p| &p.name),
-            None => plugin::installed(&id).map(|p| &p.name),
-        }
-        .unwrap_or(&id)
-        .clone();
-        self.change_plugin(id, name, PluginChange::SetEnabled(on), force, cx);
-    }
-
     /// Setup and teardown run off the UI thread, on the machine that supplied this row.
-    fn change_plugin(
+    pub(super) fn change_plugin(
         &mut self,
-        id: String,
+        target: PluginTarget,
         name: String,
         change: PluginChange,
         force: bool,
         cx: &mut Context<Self>,
     ) {
+        if force
+            && self
+                .market
+                .stuck
+                .as_ref()
+                .is_none_or(|(shown, _, action)| shown != &target || *action != change)
+        {
+            self.market.done = Some(Err(
+                t!("插件已更换、移除或开关已变化，请重新读取后再操作").into()
+            ));
+            cx.notify();
+            return;
+        }
         let owner = self.plugin_owner.clone();
-        self.market.working = Some(id.clone());
+        self.market.working = Some(target.id.clone());
         self.market.stuck = None;
         self.market.done = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let which = id.clone();
+            let which = target.clone();
             let reply = cx
                 .background_spawn(async move {
                     match owner {
                         Some(owner) => owner.call(&Request::ChangePlugin {
-                            id: which,
+                            target: which,
                             change,
                             force,
                         }),
-                        None => Ok(Reply::PluginChanged(change.apply(&which, force))),
+                        None => change.apply(&which, force).map(Reply::PluginChanged),
                     }
                 })
                 .await;
@@ -222,7 +228,7 @@ impl SettingsView {
                     }
                 };
                 if result.is_err() && change != PluginChange::SetEnabled(true) {
-                    this.market.stuck = Some((id, name.clone(), change == PluginChange::Uninstall));
+                    this.market.stuck = Some((target, name.clone(), change));
                 }
                 match change {
                     PluginChange::Uninstall => {

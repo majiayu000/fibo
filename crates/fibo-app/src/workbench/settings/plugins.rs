@@ -5,7 +5,8 @@
 use super::*;
 use fibo_core::effect::Complete;
 use fibo_core::market::{self, Offer};
-use fibo_core::plugin::{self, Kind};
+use fibo_core::plugin::{self, Kind, PluginTarget};
+use fibo_core::protocol::PluginChange;
 
 mod actions;
 mod catalog;
@@ -45,11 +46,10 @@ pub(in crate::workbench) struct Market {
     working: Option<String>,
     /// What the last install, update or removal did.
     done: Option<Result<String, String>>,
-    /// A plugin that would not go because its teardown failed: (id, name, whether removing
-    /// or only turning off). You may overrule that; it may have left something behind.
-    stuck: Option<(String, String, bool)>,
+    /// The exact target and action whose teardown failed. Force can only retry this pair.
+    stuck: Option<(PluginTarget, String, PluginChange)>,
     /// 卸载 pressed once: the plugin waiting for 确认卸载.
-    removing: Option<String>,
+    removing: Option<PluginTarget>,
     /// 自己画一个, while open.
     face: Option<face_editor::FaceEditor>,
     /// Which of the page's two tabs is showing, and which kind 发现 is narrowed to.
@@ -356,14 +356,23 @@ impl SettingsView {
         if item.complete.is_some() || item.update {
             controls = controls.child(self.item_control(item, false, cx));
         }
-        if item.plugin.is_some() && item.complete.is_none() {
+        if let Some(target) = item.target.clone()
+            && item.complete.is_none()
+        {
             let on = item.enabled();
+            let name = item.name.clone();
             controls = controls.child(
                 self.switch(format!("plugin-switch-{}", item.id), on, cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         if this.market.working.is_none() {
-                            this.switch_plugin(id.clone(), !on, false, cx);
+                            this.change_plugin(
+                                target.clone(),
+                                name.clone(),
+                                PluginChange::SetEnabled(!on),
+                                false,
+                                cx,
+                            );
                         }
                     })),
             );
@@ -505,8 +514,8 @@ impl SettingsView {
             );
         }
         // The teardown failed and it is still running: leave the decision to whoever reads why.
-        if let Some((id, name, removing)) = self.market.stuck.clone() {
-            let verb = if removing {
+        if let Some((target, name, change)) = self.market.stuck.clone() {
+            let verb = if change == PluginChange::Uninstall {
                 t!("仍然卸载")
             } else {
                 t!("仍然停用")
@@ -516,16 +525,12 @@ impl SettingsView {
                     notices.is_empty(),
                     verb,
                     t!("它撤回失败了，继续的话，它改过的东西可能会留下来"),
-                    secondary(format!("plugin-force-{id}"), verb).on_click(cx.listener(
+                    secondary(format!("plugin-force-{}", target.id), verb).on_click(cx.listener(
                         move |this, _, _, cx| {
                             if this.market.working.is_some() {
                                 return;
                             }
-                            if removing {
-                                this.uninstall(id.clone(), name.clone(), true, cx);
-                            } else {
-                                this.switch_plugin(id.clone(), false, true, cx);
-                            }
+                            this.change_plugin(target.clone(), name.clone(), change, true, cx);
                         },
                     )),
                 )
@@ -583,12 +588,18 @@ impl SettingsView {
                     .dir
                     .file_name()
                     .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                let (dir_name, shown) = (name.clone(), name.clone());
+                let (target, shown) = (f.target.clone(), name.clone());
                 let remove = secondary(format!("plugin-remove-broken-{name}"), t!("移除"))
                     .when(busy, |b| b.opacity(0.5))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.market.working.is_none() {
-                            this.uninstall(dir_name.clone(), shown.clone(), false, cx);
+                            this.change_plugin(
+                                target.clone(),
+                                shown.clone(),
+                                PluginChange::Uninstall,
+                                false,
+                                cx,
+                            );
                         }
                     }));
                 self.row(

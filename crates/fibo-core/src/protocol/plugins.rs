@@ -1,6 +1,6 @@
 //! Plugins on the host's own machine, for a window attached from another one: what is
 //! installed there, and installing or changing one there.
-use crate::plugin::{self, Kind, Plugin};
+use crate::plugin::{Found, Kind};
 use serde::{Deserialize, Serialize};
 
 /// [`super::Request::InstallPlugin`]'s answer.
@@ -23,6 +23,7 @@ pub enum PluginInstall {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstalledPlugin {
     pub id: String,
+    pub revision: Option<String>,
     pub name: String,
     pub version: String,
     pub enabled: bool,
@@ -34,10 +35,19 @@ pub struct InstalledPlugin {
     pub network: Option<bool>,
 }
 
-impl From<&Plugin> for InstalledPlugin {
-    fn from(p: &Plugin) -> Self {
-        Self {
+impl InstalledPlugin {
+    pub fn target(&self) -> crate::plugin::PluginTarget {
+        crate::plugin::PluginTarget {
+            id: self.id.clone(),
+            revision: self.revision.clone(),
+        }
+    }
+
+    pub fn from_found(found: &Found) -> Option<Self> {
+        let p = found.result.as_ref().ok()?;
+        Some(Self {
             id: p.id.clone(),
+            revision: found.target.revision.clone(),
             name: p.name.clone(),
             version: p.version.clone().unwrap_or_default(),
             enabled: p.enabled,
@@ -45,24 +55,29 @@ impl From<&Plugin> for InstalledPlugin {
             provides: p.provides.clone(),
             touches: p.touches.clone(),
             network: p.network,
-        }
+        })
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum PluginChange {
-    SetEnabled(bool),
-    Uninstall,
-}
+pub use crate::plugin::PluginChange;
 
-impl PluginChange {
-    /// Run on the owning machine, under the same install lock as the CLI.
-    pub fn apply(self, id: &str, force: bool) -> Result<Option<String>, String> {
-        match self {
-            Self::SetEnabled(on) => plugin::set_enabled(id, on, force),
-            Self::Uninstall => plugin::uninstall(id, force),
-        }
-    }
+#[test]
+fn a_change_request_cannot_fall_back_to_id_alone() {
+    let old = serde_json::json!({"ChangePlugin":{"id":"x","change":"Uninstall","force":true}});
+    assert!(serde_json::from_value::<super::Request>(old).is_err());
+    let change = super::Request::ChangePlugin {
+        target: crate::plugin::PluginTarget {
+            id: "x".into(),
+            revision: Some("shown".into()),
+        },
+        change: PluginChange::Uninstall,
+        force: true,
+    };
+    let wire = serde_json::to_value(change).unwrap();
+    assert!(
+        wire["ChangePlugin"].get("id").is_none(),
+        "the old host requires this field"
+    );
 }
 
 #[test]
@@ -84,6 +99,7 @@ fn an_old_boolean_cannot_confirm_a_different_plugin_package() {
             version: "1".into(),
             package: "package".into(),
             confirmation,
+            replacing: None,
         })
         .unwrap();
         assert!(serde_json::from_value::<OldRequest>(new).is_err());

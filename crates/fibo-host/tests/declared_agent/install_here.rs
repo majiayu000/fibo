@@ -35,7 +35,14 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-fn install(id: &str, confirmation: Option<String>) -> Request {
+fn target(h: &Host, id: &str) -> Option<fibo_core::plugin::PluginTarget> {
+    match h.call(Request::Plugins).unwrap() {
+        Reply::Plugins(rows) => rows.into_iter().find(|p| p.id == id).map(|p| p.target()),
+        reply => panic!("{reply:?}"),
+    }
+}
+
+fn install(h: &Host, id: &str, confirmation: Option<String>) -> Request {
     use fibo_core::market::{self, Offer, Publisher, Source};
     let entry = market::index_of(&catalog())
         .unwrap()
@@ -51,6 +58,7 @@ fn install(id: &str, confirmation: Option<String>) -> Request {
     Request::InstallPlugin {
         id: id.into(),
         package: offer.fingerprint(),
+        replacing: target(h, id),
         version: offer.entry.version,
         confirmation,
     }
@@ -68,11 +76,12 @@ fn switching_and_removing_the_same_id_affect_only_the_owner() {
     let here = Host::start_bare();
     let there = Host::start_bare();
     for h in [&here, &there] {
-        h.call(install("theme-paper", None)).unwrap();
+        h.call(install(h, "theme-paper", None)).unwrap();
     }
+    let first = target(&there, "theme-paper").unwrap();
     let change = |change| {
         there.call(Request::ChangePlugin {
-            id: "theme-paper".into(),
+            target: target(&there, "theme-paper").unwrap_or_else(|| first.clone()),
             change,
             force: false,
         })
@@ -90,7 +99,7 @@ fn switching_and_removing_the_same_id_affect_only_the_owner() {
             change(PluginChange::SetEnabled(on)).unwrap(),
             Reply::PluginChanged(Ok(None))
         ));
-        let reinstalled = there.call(install("theme-paper", None)).unwrap();
+        let reinstalled = there.call(install(&there, "theme-paper", None)).unwrap();
         assert!(
             matches!(reinstalled, Reply::PluginInstall(PluginInstall::Done {
             enabled, reload_error: None,
@@ -116,7 +125,7 @@ fn an_attached_window_installs_on_the_machine_it_shows() {
     assert_eq!(installed(&h), vec![]);
 
     // One that runs commands is asked about, with what it will do there; nothing changes.
-    match h.call(install("claude-quota", None)).unwrap() {
+    match h.call(install(&h, "claude-quota", None)).unwrap() {
         Reply::PluginInstall(PluginInstall::Ask {
             lines,
             confirmation,
@@ -129,7 +138,7 @@ fn an_attached_window_installs_on_the_machine_it_shows() {
     assert!(!h.root.join("plugins/claude-quota").exists());
 
     // One that runs nothing goes in at once, into this host's own plugins, and is loaded.
-    let mut changed = install("theme-paper", None);
+    let mut changed = install(&h, "theme-paper", None);
     if let Request::InstallPlugin { package, .. } = &mut changed {
         *package = "a different package at the same version".to_owned();
     }
@@ -137,7 +146,7 @@ fn an_attached_window_installs_on_the_machine_it_shows() {
     assert!(why.contains("权限"), "{why}");
     assert_eq!(installed(&h), vec![]);
     assert!(matches!(
-        h.call(install("theme-paper", None)).unwrap(),
+        h.call(install(&h, "theme-paper", None)).unwrap(),
         Reply::PluginInstall(PluginInstall::Done {
             enabled: true,
             reload_error: None
@@ -153,7 +162,7 @@ fn an_attached_window_installs_on_the_machine_it_shows() {
 #[test]
 fn a_confirmation_does_not_allow_different_replacement_losses() {
     let h = Host::start_bare();
-    let attempt = |confirmation| h.call(install("theme-paper", confirmation));
+    let attempt = |confirmation| h.call(install(&h, "theme-paper", confirmation));
     attempt(None).unwrap();
     let plugin = h.root.join("plugins/theme-paper");
     std::fs::write(plugin.join("first.txt"), "first").unwrap();
@@ -206,4 +215,37 @@ fn cli_install_reports_the_disabled_switch_even_without_a_host() {
     assert!(text.contains("停用") && !text.contains("生效"), "{text}");
     assert!(plugins.join("theme-paper/plugin.json").is_file());
     fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn an_attached_change_keeps_the_version_from_its_row() {
+    let h = Host::start_bare();
+    h.call(install(&h, "theme-paper", None)).unwrap();
+    let shown = match h.call(Request::Plugins).unwrap() {
+        Reply::Plugins(mut rows) => rows.remove(0),
+        other => panic!("{other:?}"),
+    };
+    let change = |change, force| {
+        h.call(Request::ChangePlugin {
+            target: shown.target(),
+            change,
+            force,
+        })
+    };
+    let update = install(&h, "theme-paper", None);
+    let file = h.root.join("plugins/theme-paper/plugin.json");
+    let mut p: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    p["version"] = "2.0.0".into();
+    fs::write(&file, serde_json::to_vec(&p).unwrap()).unwrap();
+    assert!(h.call(update).is_err());
+    let off = change(PluginChange::SetEnabled(false), false);
+    let removed = change(PluginChange::Uninstall, true);
+    assert!(
+        off.is_err() && removed.is_err() && file.exists(),
+        "{off:?} {removed:?}"
+    );
+    assert!(!fibo_core::plugin::turned_off(
+        &h.root.join("plugins"),
+        "theme-paper"
+    ));
 }

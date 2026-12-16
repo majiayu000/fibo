@@ -16,23 +16,18 @@ fn plugins_dir() -> io::Result<PathBuf> {
 pub(super) fn installed() -> io::Result<Reply> {
     let list = plugin::discover_for_trial(&plugins_dir()?)?
         .into_iter()
-        .filter_map(|f| f.result.ok())
-        .map(|p| InstalledPlugin::from(&p))
+        .filter_map(|f| InstalledPlugin::from_found(&f))
         .collect();
     Ok(Reply::Plugins(list))
 }
 
 pub(super) fn change(
     shared: &Shared,
-    id: &str,
+    target: &plugin::PluginTarget,
     change: PluginChange,
     force: bool,
 ) -> io::Result<Reply> {
-    // The CLI can pre-disable a plugin by id. The window only manages installed rows.
-    if matches!(change, PluginChange::SetEnabled(_)) && plugin::installed(id).is_none() {
-        return Err(io::Error::other(t!("没有装叫 {id} 的插件", id)));
-    }
-    let result = change.apply(id, force);
+    let result = change.apply(target, force).map_err(io::Error::other)?;
     Ok(Reply::PluginChanged(with_reload(result, reload(shared))))
 }
 
@@ -59,6 +54,7 @@ pub(super) fn install(
     id: &str,
     version: &str,
     package: &str,
+    replacing: Option<&plugin::PluginTarget>,
     confirmation: Option<&str>,
 ) -> io::Result<Reply> {
     let offer = offer(id, version)?;
@@ -67,7 +63,9 @@ pub(super) fn install(
             "插件包、来源或权限与所选版本不一致，请重新读取目录再安装"
         )));
     }
-    let prepared = offer.prepare(&plugins_dir()?).map_err(io::Error::other)?;
+    let prepared = offer
+        .prepare_for(&plugins_dir()?, replacing)
+        .map_err(io::Error::other)?;
     match confirmation {
         Some(shown) if shown != prepared.confirmation() => {
             return Err(io::Error::other(t!(

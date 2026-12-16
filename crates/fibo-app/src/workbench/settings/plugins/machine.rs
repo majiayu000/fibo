@@ -9,6 +9,7 @@ pub(in crate::workbench) enum Confirm {
     Here(market::Prepared),
     There {
         offer: Offer,
+        replacing: Option<PluginTarget>,
         lines: Vec<String>,
         confirmation: String,
     },
@@ -227,6 +228,7 @@ impl SettingsView {
     pub(super) fn install_there(
         &mut self,
         offer: Offer,
+        replacing: Option<PluginTarget>,
         confirmation: Option<String>,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -246,6 +248,7 @@ impl SettingsView {
             id: id.clone(),
             version: version.clone(),
             package: offer.fingerprint(),
+            replacing: replacing.clone(),
             confirmation,
         };
         cx.spawn(async move |this, cx| {
@@ -262,6 +265,7 @@ impl SettingsView {
                         this.ask_install(
                             Confirm::There {
                                 offer,
+                                replacing,
                                 lines,
                                 confirmation,
                             },
@@ -292,6 +296,7 @@ mod tests {
     fn quota(enabled: bool) -> InstalledPlugin {
         InstalledPlugin {
             id: "claude-quota".into(),
+            revision: Some("shown".into()),
             name: "Claude 额度".into(),
             version: "0.4.0".into(),
             enabled,
@@ -400,6 +405,7 @@ mod tests {
         page.remote = None;
         let waiting = || Confirm::There {
             offer: offer.clone(),
+            replacing: None,
             lines: vec!["a new command".into()],
             confirmation: "current".into(),
         };

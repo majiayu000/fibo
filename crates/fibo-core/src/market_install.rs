@@ -9,6 +9,7 @@ pub struct Prepared {
     pub(super) stage: Option<PathBuf>,
     pub(super) plugins: PathBuf,
     pub(super) offer: Offer,
+    pub(super) previous: Option<plugin::PluginTarget>,
     pub(super) confirmation: String,
     pub(super) enabled: bool,
     /// What it will do once installed, read from the package.
@@ -27,7 +28,7 @@ impl Drop for Prepared {
         }
     }
 }
-fn digest(value: &impl Serialize) -> String {
+pub(crate) fn digest(value: &impl Serialize) -> String {
     sha256(&serde_json::to_vec(value).expect("plugin facts are strings, bytes and numbers"))
 }
 
@@ -80,7 +81,9 @@ impl Prepared {
         no_conflict(plugins, p)?;
         let old = plugin::discover(plugins)
             .into_iter()
-            .find_map(|f| f.result.ok().filter(|o| o.id == e.id));
+            .find(|f| f.result.as_ref().is_ok_and(|o| o.id == e.id));
+        self.previous = old.as_ref().map(|f| f.target.clone());
+        let old = old.and_then(|f| f.result.ok());
         self.added = old.as_ref().map(|o| added(o, p)).unwrap_or_default();
         self.replacing = old
             .as_ref()
@@ -106,16 +109,8 @@ impl Prepared {
             };
         self.confirmation = digest(&(
             offer.fingerprint(),
-            old.as_ref().map(|o| {
-                (
-                    o.dir.as_os_str().as_encoded_bytes(),
-                    &o.version,
-                    &o.provides,
-                    &o.touches,
-                    o.network,
-                    declared(o),
-                )
-            }),
+            &self.previous,
+            old.as_ref().map(declared),
             self.enabled,
             self.must_ask,
             &self.added,
