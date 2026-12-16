@@ -301,7 +301,7 @@ fn closing_the_panel_during_install_keeps_the_reload(cx: &mut gpui::TestAppConte
     let pending = offer.prepare(&plugins).unwrap();
     let notices = Rc::new(Cell::new(0));
     let settings =
-        cx.new(|cx| SettingsView::new(Settings::default(), false, None, Default::default(), cx));
+        cx.new(|cx| SettingsView::new(Settings::default(), None, Default::default(), cx));
     let seen = notices.clone();
     cx.update(|cx| {
         cx.subscribe(&settings, move |_, action: &SettingsAction, _| {
