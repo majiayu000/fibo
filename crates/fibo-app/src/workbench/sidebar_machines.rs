@@ -170,30 +170,28 @@ impl Workbench {
         format!("machine:{host}")
     }
 
-    pub(super) fn remote_row_with_key(&self, key: &str) -> Option<(usize, RemoteRow)> {
-        self.machines
+    /// A second connection to this machine shares the same terminal keys.
+    /// The saved route, not the order of machines.json, owns the return.
+    pub(super) fn remote_row_with_key(&self, host: &str, key: &str) -> Option<(usize, RemoteRow)> {
+        let index = self.machine_index(host)?;
+        let view = crate::sync::lock(&self.machines[index].view);
+        let card = view
+            .terminals
             .iter()
-            .enumerate()
-            .find_map(|(index, remote)| {
-                let view = crate::sync::lock(&remote.view);
-                let card = view
-                    .terminals
-                    .iter()
-                    .find(|c| listed_card(c) && remote_key(&view, &c.id) == key)?
-                    .clone();
-                let host_name = view
-                    .machine
-                    .as_ref()
-                    .map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
-                Some((
-                    index,
-                    RemoteRow {
-                        host_name,
-                        key: key.to_owned(),
-                        card,
-                    },
-                ))
-            })
+            .find(|c| listed_card(c) && remote_key(&view, &c.id) == key)?
+            .clone();
+        let host_name = view
+            .machine
+            .as_ref()
+            .map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
+        Some((
+            index,
+            RemoteRow {
+                host_name,
+                key: key.to_owned(),
+                card,
+            },
+        ))
     }
     /// The other machines' rows that go in 会话优先's own list.
     pub(super) fn listed_remote_rows<'a>(&'a self, cx: &'a gpui::App) -> Vec<MachineRow<'a>> {

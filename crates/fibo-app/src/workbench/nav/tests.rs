@@ -148,3 +148,163 @@ fn retiring_the_workbench_under_a_peek_preserves_the_peeks_route() {
     trail.retire_host("peek-owner");
     assert_eq!(trail.back(after), None);
 }
+
+#[cfg(feature = "visual-test")]
+mod routes {
+    use super::spot;
+    use crate::machines::{Link, Remote, Spec};
+    use crate::workbench::*;
+    use fibo_core::content::{Content, Turn};
+    use gpui::{TestAppContext, VisualContext, VisualTestContext};
+
+    // Exercise the route itself but never launch the app, subscribe to a real
+    // host, or attach a terminal. The remote entities aren't rendered here.
+    fn bench(cx: &mut VisualTestContext, name: &str, workspace: Workspace) -> Entity<Workbench> {
+        cx.new_window_entity(|window, cx| {
+            let (tx, _) = futures::channel::mpsc::unbounded();
+            let socket = std::env::temp_dir().join(format!("fibo-nav-{}-{name}.sock", id()));
+            let mut store = Store::new(socket, tx);
+            store.observe_instance(name);
+            assert!(store.accept_workspace(Some(name), 1, 0));
+            Workbench::initial(
+                crate::attach::Host::of(store.socket()),
+                store,
+                workspace,
+                Nav::default(),
+                Search::new(window, cx),
+                cx,
+            )
+        })
+    }
+
+    fn question() -> Workspace {
+        let mut w = crate::workbench::tests::fixture();
+        w.terminals.clear();
+        w.tabs.clear();
+        let s = &mut w.agent_sessions[0];
+        s.terminal = None;
+        s.id = "fork".into();
+        s.outcome = Outcome::Open;
+        w.background_jobs.push(BackgroundJob {
+            runtime: s.runtime,
+            cli_session_id: s.cli_session_id.clone(),
+            id: "job".into(),
+        });
+        w.content.insert(
+            s.id.clone(),
+            Content {
+                interactive: true,
+                turn: Turn::Waiting,
+                updated: now(),
+                ..Default::default()
+            }
+            .into(),
+        );
+        w
+    }
+
+    fn alias(host: &str) -> Remote {
+        let remote = Remote::new(Spec::new(host.into()));
+        {
+            let mut v = remote.view.lock().unwrap();
+            v.link = Link::Online;
+            v.snapshot = Some(("same-instance".into(), 1));
+            v.machine = Some(fibo_remote::protocol::Machine {
+                id: "same-machine".into(),
+                name: "same-name".into(),
+                agent_names: Default::default(),
+            });
+            v.terminals.push(
+                serde_json::from_value(serde_json::json!({
+                    "id":"shared", "space":"same", "tab":"tab", "cwd":"/",
+                    "phase":"idle", "agent":"codex", "session":"fork"
+                }))
+                .unwrap(),
+            );
+        }
+        remote
+    }
+
+    #[gpui::test]
+    fn jump_reveals_a_local_background_question_over_a_remote_workbench(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let local = bench(cx, "here", question());
+        let remote = bench(cx, "same-instance", Workspace::default());
+        remote.update(cx, |r, _| r.nav.focused = Some("shared".into()));
+        local.update_in(cx, |w, window, cx| {
+            w.machines.push(alias("far"));
+            w.hosts.views.push(("far".into(), remote));
+            w.draw_host("far".into(), cx);
+            assert_eq!(w.needs_you().len(), 1);
+            assert_eq!(status_of(&w.workspace, w.needs_you()[0]), Status::Waiting);
+            assert_eq!(
+                w.here_key(cx).as_deref(),
+                Some("remote:same-machine:shared")
+            );
+            w.next_waiting(window, cx);
+            assert_eq!(w.overview.here.as_deref(), Some("fork"));
+            assert!(
+                w.board_in_front(),
+                "the remote workbench still covers the question"
+            );
+            assert_eq!(w.here_key(cx).as_deref(), Some("fork"));
+            assert!(w.nav.pending_focus);
+            w.go_back(window, cx);
+            assert_eq!(w.hosts.showing.as_deref(), Some("far"));
+            assert_eq!(
+                w.here_key(cx).as_deref(),
+                Some("remote:same-machine:shared")
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn returning_to_a_peek_uses_its_exact_alias_even_if_peek_is_now_off(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let local = bench(cx, "here", Workspace::default());
+        let ssh = bench(cx, "same-instance", Workspace::default());
+        let relay = bench(cx, "same-instance", Workspace::default());
+        local.update_in(cx, |w, window, cx| {
+            w.machines = vec![alias("ssh"), alias("relay")];
+            w.hosts.views = vec![("ssh".into(), ssh.clone()), ("relay".into(), relay.clone())];
+            w.refresh_remote_waiting();
+            assert_eq!(w.hosts.remote_waiting.owner_for(1), 0);
+            let mut start = spot("local", "t");
+            start.peek = Some(("relay".into(), "remote:same-machine:shared".into()));
+            w.nav.trail.jump(start, None, "fork");
+            w.go_back(window, cx);
+            assert_eq!(w.hosts.showing.as_deref(), Some("relay"));
+            assert!(ssh.read(cx).hosts.go.is_none());
+            assert_eq!(relay.read(cx).hosts.go.as_deref(), Some("shared"));
+        });
+    }
+
+    #[gpui::test]
+    fn a_background_jump_reveals_the_question_and_keeps_the_board_return_alias(
+        cx: &mut TestAppContext,
+    ) {
+        let cx = cx.add_empty_window();
+        let local = bench(cx, "here", question());
+        let relay = bench(cx, "same-instance", Workspace::default());
+        local.update_in(cx, |w, window, cx| {
+            w.machines = vec![alias("ssh"), alias("relay")];
+            w.hosts.views.push(("relay".into(), relay));
+            w.hosts.behind_board = Some("relay".into());
+            w.go(Navigate::Queue, cx);
+            w.overview.cleanup.push("earlier".into());
+            w.overview.agent = Some(Agent::Claude);
+            w.overview.drawer = Some("earlier".into());
+            w.next_waiting(window, cx);
+            assert!(w.board_in_front());
+            assert_eq!(w.overview.here.as_deref(), Some("fork"));
+            assert_eq!(
+                w.board_sessions(now()).len(),
+                1,
+                "a filter hid the question"
+            );
+            assert!(w.overview.drawer.is_none());
+            w.leave_overview(cx);
+            assert_eq!(w.hosts.showing.as_deref(), Some("relay"));
+        });
+    }
+}

@@ -83,8 +83,8 @@ impl Workbench {
         };
         self.cancel_host_pick();
         self.close_peek(cx);
-        if let Some((_, key)) = &to.peek
-            && let Some((index, row)) = self.remote_row_with_key(key)
+        if let Some((host, key)) = &to.peek
+            && let Some((index, row)) = self.remote_row_with_key(host, key)
         {
             self.open_remote_peek(index, row.card, &row.host_name, window, cx);
             return;

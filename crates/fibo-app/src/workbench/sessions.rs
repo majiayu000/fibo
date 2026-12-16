@@ -188,7 +188,15 @@ impl Workbench {
         if live_terminal(&self.workspace, s).is_some() {
             self.open_session(s, window, cx);
         } else {
-            // The board's 你在这里 card, which the queue's page would cover (#614).
+            // A background question has no pane to bring its workbench forward.
+            // A review may already be covering a board with its own return route.
+            if self.hosts.behind_board.is_none() {
+                self.hosts.behind_board = self.hosts.showing.clone();
+            }
+            self.close_peek(cx);
+            self.leave_host(cx);
+            self.overview.agent = self.overview.agent.filter(|&a| a == s.runtime);
+            self.overview.drawer = None;
             self.go(Navigate::HereCard, cx);
             self.overview.here = Some(s.id.clone());
             cx.notify();
