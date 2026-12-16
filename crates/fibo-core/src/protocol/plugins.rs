@@ -8,9 +8,15 @@ use serde::{Deserialize, Serialize};
 pub enum PluginInstall {
     /// Not confirmed and it must be: what it will do on that machine, one line each, as
     /// `fibo plugins install` there prints them. Nothing changed.
-    Ask(Vec<String>),
-    /// Installed and loaded there.
-    Done,
+    Ask {
+        lines: Vec<String>,
+        confirmation: String,
+    },
+    /// The files were installed. The switch and reload are separate results.
+    Done {
+        enabled: bool,
+        reload_error: Option<String>,
+    },
 }
 
 /// Only public manifest fields. Paths, option values and run logs stay on the host.
@@ -56,5 +62,30 @@ impl PluginChange {
             Self::SetEnabled(on) => plugin::set_enabled(id, on, force),
             Self::Uninstall => plugin::uninstall(id, force),
         }
+    }
+}
+
+#[test]
+fn an_old_boolean_cannot_confirm_a_different_plugin_package() {
+    let old = serde_json::json!({"InstallPlugin":{"id":"x","version":"1","confirmed":true}});
+    assert!(serde_json::from_value::<super::Request>(old).is_err());
+
+    // The former host required this boolean. It must never see a new request as a yes.
+    #[derive(Deserialize)]
+    enum OldRequest {
+        InstallPlugin {
+            #[serde(rename = "confirmed")]
+            _confirmed: bool,
+        },
+    }
+    for confirmation in [None, Some("seen".to_owned())] {
+        let new = serde_json::to_value(super::Request::InstallPlugin {
+            id: "x".into(),
+            version: "1".into(),
+            package: "package".into(),
+            confirmation,
+        })
+        .unwrap();
+        assert!(serde_json::from_value::<OldRequest>(new).is_err());
     }
 }

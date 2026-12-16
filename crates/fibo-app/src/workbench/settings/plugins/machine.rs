@@ -7,13 +7,23 @@ use fibo_core::protocol::{InstalledPlugin, PluginInstall, Reply, Request};
 /// said what it will do there.
 pub(in crate::workbench) enum Confirm {
     Here(market::Prepared),
-    There { offer: Offer, lines: Vec<String> },
+    There {
+        offer: Offer,
+        lines: Vec<String>,
+        confirmation: String,
+    },
 }
 impl Confirm {
-    pub(super) fn id(&self) -> &str {
+    pub(super) fn offer(&self) -> &Offer {
         match self {
-            Confirm::Here(p) => &p.offer().entry.id,
-            Confirm::There { offer, .. } => &offer.entry.id,
+            Confirm::Here(p) => p.offer(),
+            Confirm::There { offer, .. } => offer,
+        }
+    }
+    pub(super) fn confirmation(&self) -> &str {
+        match self {
+            Confirm::Here(p) => p.confirmation(),
+            Confirm::There { confirmation, .. } => confirmation,
         }
     }
     /// What to say before 确认安装.
@@ -77,25 +87,84 @@ impl Owner {
     }
 }
 
-/// What a finished install on `host` says, or why it did not go.
-pub(super) fn installed_there(
+/// A completed file swap says nothing about whether a plugin is running.
+pub(super) fn installed(
     name: &str,
     version: &str,
-    host: &str,
-    result: Result<(), String>,
+    host: Option<&str>,
+    enabled: bool,
+    reload_error: Option<String>,
 ) -> Result<String, String> {
-    match result {
-        Ok(()) => Ok(t!(
-            "装好了「{name}」v{version}，装在 {host} 上，已经生效",
+    let location = match host {
+        Some(host) => t!(
+            "装好了「{name}」v{version}，装在 {host} 上",
             name,
             version,
             host
-        )),
-        Err(e) => Err(t!("没在 {host} 上装上「{name}」：{e}", host, name, e)),
+        ),
+        None => t!("装好了「{name}」v{version}", name, version),
+    };
+    let state = if enabled {
+        t!("插件已启用")
+    } else {
+        t!("插件仍处于停用状态")
+    };
+    let note = t!("{location}，{state}", location, state);
+    match reload_error {
+        Some(warning) => Err(t!("{note}。{warning}", note, warning)),
+        None if host.is_some() => Ok(t!("{note}。后台已重新读取插件", note)),
+        None => Ok(note),
+    }
+}
+
+impl Market {
+    /// A catalog fetch may finish while the question is visible or still being prepared.
+    pub(super) fn check_confirmation(&mut self) {
+        if let Some(waiting) = &self.confirm {
+            let offer = waiting.offer();
+            if !self
+                .offers()
+                .iter()
+                .any(|o| o.entry.id == offer.entry.id && o.fingerprint() == offer.fingerprint())
+            {
+                self.confirm = None;
+                self.done = Some(Err(t!(
+                    "插件包、来源或权限与所选版本不一致，请重新读取目录再安装"
+                )
+                .into()));
+            }
+        }
+    }
+    /// A delayed click must not consume a newer question, including one for the same id.
+    pub(super) fn take_confirmation(&mut self, shown: &str) -> Option<Confirm> {
+        if self.working.is_some()
+            || self
+                .confirm
+                .as_ref()
+                .is_none_or(|c| c.confirmation() != shown)
+        {
+            self.done = Some(Err(t!(
+                "插件版本、开关或确认内容已变化，请重新检查后再安装"
+            )
+            .into()));
+            return None;
+        }
+        self.check_confirmation();
+        self.confirm.take()
     }
 }
 
 impl SettingsView {
+    pub(super) fn ask_install(&mut self, pending: Confirm, cx: &mut Context<Self>) {
+        self.market.working = None;
+        self.market.confirm = Some(pending);
+        self.market.check_confirmation();
+        if let Some(waiting) = &self.market.confirm {
+            self.open_item(waiting.offer().entry.id.clone(), cx);
+        } else {
+            cx.notify();
+        }
+    }
     pub(super) fn machine_notice(&self) -> Option<gpui::Div> {
         scope_note(
             self.plugin_owner.as_ref().map(|o| o.name.as_str()),
@@ -149,7 +218,7 @@ impl SettingsView {
     pub(super) fn install_there(
         &mut self,
         offer: Offer,
-        confirmed: bool,
+        confirmation: Option<String>,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(owner) = self.plugin_owner.clone() else {
@@ -167,7 +236,8 @@ impl SettingsView {
         let request = Request::InstallPlugin {
             id: id.clone(),
             version: version.clone(),
-            confirmed,
+            package: offer.fingerprint(),
+            confirmation,
         };
         cx.spawn(async move |this, cx| {
             let host = owner.name.clone();
@@ -176,17 +246,28 @@ impl SettingsView {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let result = match reply {
-                    Ok(Reply::PluginInstall(PluginInstall::Ask(lines))) => {
-                        this.market.working = None;
-                        this.market.confirm = Some(Confirm::There { offer, lines });
-                        this.open_item(id, cx);
+                    Ok(Reply::PluginInstall(PluginInstall::Ask {
+                        lines,
+                        confirmation,
+                    })) => {
+                        this.ask_install(
+                            Confirm::There {
+                                offer,
+                                lines,
+                                confirmation,
+                            },
+                            cx,
+                        );
                         return;
                     }
-                    Ok(Reply::PluginInstall(PluginInstall::Done)) => Ok(()),
+                    Ok(Reply::PluginInstall(PluginInstall::Done {
+                        enabled,
+                        reload_error,
+                    })) => installed(&name, &version, Some(&host), enabled, reload_error),
                     Ok(other) => Err(format!("{other:?}")),
-                    Err(e) => Err(e),
+                    Err(e) => Err(t!("在 {host} 上安装「{name}」：{e}", host, name, e)),
                 };
-                this.market.done = Some(installed_there(&name, &version, &host, result));
+                this.market.done = Some(result);
                 this.plugins_changed(cx);
             });
         })
@@ -233,7 +314,7 @@ mod tests {
         let note = scope_note(Some("agentos"), Some(&Ok(vec![quota(true)]))).unwrap();
         assert!(note.contains("管理 agentos 上的插件"), "{note}");
         assert!(note.contains("安装、开关和卸载"), "{note}");
-        let ok = installed_there("Claude 额度", "0.4.0", "agentos", Ok(())).unwrap();
+        let ok = installed("Claude 额度", "0.4.0", Some("agentos"), true, None).unwrap();
         assert!(ok.contains("装在 agentos 上"), "{ok}");
     }
 
@@ -245,5 +326,81 @@ mod tests {
         let note = scope_note(Some("agentos"), Some(&Err(refusal))).unwrap();
         assert!(note.contains("先更新 agentos 上的 Fibo"), "{note}");
         assert!(!note.contains("unknown variant"), "{note}");
+    }
+
+    #[test]
+    fn installed_does_not_claim_it_is_already_running() {
+        for host in [None, Some("agentos")] {
+            let receipt = installed("Test", "1", host, false, None).unwrap();
+            assert!(
+                receipt.contains("停用") && !receipt.contains("生效"),
+                "{receipt}"
+            );
+            assert_eq!(receipt.contains("后台已重新读取"), host.is_some());
+        }
+        let partial = installed(
+            "Test",
+            "2",
+            Some("agentos"),
+            true,
+            Some("reload failed".into()),
+        )
+        .unwrap_err();
+        assert!(
+            partial.contains("装好了")
+                && partial.contains("启用")
+                && partial.contains("reload failed"),
+            "{partial}"
+        );
+    }
+
+    #[test]
+    fn only_the_reviewed_offer_can_consume_its_own_question() {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("fibo-pending-offer-{}", std::process::id()));
+        let catalog = root.join("catalog");
+        let plugin = catalog.join("sample");
+        fs::create_dir_all(&plugin).unwrap();
+        fs::write(
+            plugin.join("plugin.json"),
+            r#"{"api":1,"id":"sample","name":"Sample","version":"1.0.0","provides":["hooks"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            plugin.join("hooks.json"),
+            r#"{"api":1,"hooks":[{"id":"ok","on":["done"],"command":"true"}]}"#,
+        )
+        .unwrap();
+        let offer = Offer {
+            entry: market::index_of(&catalog).unwrap().plugins.remove(0),
+            source: market::Source::Bundled(catalog),
+            publisher: market::Publisher::Official,
+        };
+        let pending = offer.prepare(&root.join("plugins")).unwrap();
+        let mut page = Market {
+            bundled: vec![offer.clone()],
+            confirm: Some(Confirm::Here(pending)),
+            ..Default::default()
+        };
+        let mut newer = offer.clone();
+        newer.entry.version = "2.0.0".into();
+        page.remote = Some(Ok(vec![newer]));
+        page.check_confirmation();
+        assert!(page.confirm.is_none() && page.done.as_ref().unwrap().is_err());
+
+        page.remote = None;
+        let waiting = || Confirm::There {
+            offer: offer.clone(),
+            lines: vec!["a new command".into()],
+            confirmation: "current".into(),
+        };
+        page.confirm = Some(waiting());
+        assert!(page.take_confirmation("earlier").is_none());
+        assert!(page.take_confirmation("current").is_some());
+        page.confirm = Some(waiting());
+        page.bundled[0].entry.network = Some(true);
+        assert!(page.take_confirmation("current").is_none());
+        assert!(page.confirm.is_none());
+        fs::remove_dir_all(root).unwrap();
     }
 }

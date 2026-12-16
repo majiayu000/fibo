@@ -237,6 +237,7 @@ impl SettingsView {
             let _ = this.update(cx, |this, cx| {
                 this.market.fetching = false;
                 this.market.remote = Some(result);
+                this.market.check_confirmation();
                 cx.notify();
             });
         })

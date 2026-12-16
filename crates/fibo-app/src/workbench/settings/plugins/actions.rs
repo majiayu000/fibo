@@ -8,7 +8,7 @@ impl SettingsView {
     /// when that runs commands (or an update adds to what runs). Nothing changes until then.
     pub(super) fn install_offer(&mut self, offer: Offer, cx: &mut Context<Self>) {
         // A window attached to another machine installs there.
-        if self.install_there(offer.clone(), false, cx) {
+        if self.install_there(offer.clone(), None, cx) {
             return;
         }
         let id = offer.entry.id.clone();
@@ -18,7 +18,6 @@ impl SettingsView {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let name = offer.entry.name.clone();
-            let version = offer.entry.version.clone();
             let prepared = cx
                 .background_spawn(async move {
                     let config = plugin::config().ok_or(t!("找不到配置目录").to_owned())?;
@@ -26,14 +25,8 @@ impl SettingsView {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| match prepared {
-                Ok(p) if p.must_ask => {
-                    this.market.working = None;
-                    // The question is asked where its answer can be read in full.
-                    let id = p.offer().entry.id.clone();
-                    this.market.confirm = Some(machine::Confirm::Here(p));
-                    this.open_item(id, cx);
-                }
-                Ok(p) => this.commit_install(p, name, version, cx),
+                Ok(p) if p.must_ask => this.ask_install(machine::Confirm::Here(p), cx),
+                Ok(p) => this.commit_install(p, cx),
                 Err(e) => {
                     this.market.working = None;
                     this.market.done = Some(Err(t!("没装上「{name}」：{e}", name, e)));
@@ -44,15 +37,11 @@ impl SettingsView {
         .detach();
     }
     /// Swaps a checked package in, off the UI thread: its setup may take seconds.
-    pub(super) fn commit_install(
-        &mut self,
-        prepared: market::Prepared,
-        name: String,
-        version: String,
-        cx: &mut Context<Self>,
-    ) {
+    fn commit_install(&mut self, prepared: market::Prepared, cx: &mut Context<Self>) {
         self.market.confirm = None;
-        self.market.working = Some(prepared.offer().entry.id.clone());
+        let e = &prepared.offer().entry;
+        let (name, version, enabled) = (e.name.clone(), e.version.clone(), prepared.enabled());
+        self.market.working = Some(e.id.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move { prepared.commit() }).await;
@@ -60,8 +49,8 @@ impl SettingsView {
                 this.market.working = None;
                 this.market.done = Some(
                     result
-                        .map(|_| t!("装好了「{name}」v{version}，已经生效", name, version))
-                        .map_err(|e| t!("没装上「{name}」：{e}", name, e)),
+                        .map_err(|e| t!("安装「{name}」：{e}", name, e))
+                        .and_then(|_| machine::installed(&name, &version, None, enabled, None)),
                 );
                 this.plugins_changed(cx);
             });
@@ -76,21 +65,22 @@ impl SettingsView {
         cx: &Context<Self>,
     ) -> Option<(String, gpui::Div)> {
         let waiting = self.market.confirm.as_ref()?;
-        if waiting.id() != offer.entry.id {
+        let e = &waiting.offer().entry;
+        if e.id != offer.entry.id {
             return None;
         }
-        let e = &offer.entry;
         let note = waiting.note();
-        let (name, version) = (e.name.clone(), e.version.clone());
+        let shown = waiting.confirmation().to_owned();
+        let cancel = shown.clone();
         let controls = div()
             .flex()
             .items_center()
             .gap(px(T::S8))
             .child(
                 secondary(format!("plugin-cancel-{}", e.id), t!("取消")).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        // Dropping it discards the staged copy.
-                        this.market.confirm = None;
+                    move |this, _, _, cx| {
+                        // Dropping it discards only the staged copy this button belongs to.
+                        this.market.take_confirmation(&cancel);
                         cx.notify();
                     },
                 )),
@@ -98,16 +88,16 @@ impl SettingsView {
             .child(
                 secondary(format!("plugin-confirm-{}", e.id), t!("确认安装")).on_click(
                     cx.listener(move |this, _, _, cx| {
-                        if this.market.working.is_none() {
-                            match this.market.confirm.take() {
-                                Some(machine::Confirm::Here(p)) => {
-                                    this.commit_install(p, name.clone(), version.clone(), cx)
-                                }
-                                Some(machine::Confirm::There { offer, .. }) => {
-                                    this.install_there(offer, true, cx);
-                                }
-                                None => {}
+                        match this.market.take_confirmation(&shown) {
+                            Some(machine::Confirm::Here(p)) => this.commit_install(p, cx),
+                            Some(machine::Confirm::There {
+                                offer,
+                                confirmation,
+                                ..
+                            }) => {
+                                this.install_there(offer, Some(confirmation), cx);
                             }
+                            None => cx.notify(),
                         }
                     }),
                 ),
@@ -244,6 +234,9 @@ impl SettingsView {
                     }
                     PluginChange::SetEnabled(on) => match result {
                         Ok(None) => {}
+                        Ok(Some(w)) if on => {
+                            this.market.done = Some(Ok(t!("已启用。注意：{w}", w)))
+                        }
                         Ok(Some(w)) => this.market.done = Some(Ok(t!("停用了。注意：{w}", w))),
                         Err(e) if on => this.text_error = Some(t!("没能打开插件：{e}", e)),
                         Err(e) => {
