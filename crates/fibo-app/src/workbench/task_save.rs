@@ -103,11 +103,79 @@ impl Save {
     }
 }
 
+/// A board capture restores a rejected draft on the next open, and a lost
+/// reply reuses its original submission. Neither replaces a newer card.
+pub(super) struct BoardSave {
+    pub(super) save: Save,
+    pub(super) filter: Option<SpaceFilter>,
+    pub(super) changed_only: bool,
+    pub(super) refused: bool,
+}
+
 impl TaskUi {
+    pub(super) fn abandon_board_draft(&mut self) {
+        self.board_original = None;
+        if let Some(id) = self.board_reopened.take() {
+            self.board_saves.retain(|board| board.save.id != id);
+        }
+    }
+
+    pub(super) fn recover_board_draft(&mut self) {
+        if !self.board_draft.is_empty()
+            || self.board_reopened.is_some()
+            || self.board_original.is_some()
+        {
+            return;
+        }
+        let Some(at) = self
+            .board_saves
+            .iter()
+            .position(|b| b.refused || !b.save.waiting)
+        else {
+            return;
+        };
+        let board = &self.board_saves[at];
+        let Some(task) = board.save.task() else {
+            return;
+        };
+        self.board_draft.clone_from(&task.title);
+        self.board_draft_space = Some(task.space.clone());
+        if let Edit::EditTask { before, .. } = &board.save.edit {
+            self.board_original = Some((**before).clone());
+        }
+        if board.refused {
+            self.board_saves.remove(at);
+        } else {
+            self.board_reopened = Some(board.save.id.clone());
+        }
+    }
+
+    pub(super) fn retry_board_draft(&mut self, title: &str, space: &str) -> Option<RequestId> {
+        let id = self.board_reopened.as_ref()?;
+        let at = self.board_saves.iter().position(|b| &b.save.id == id)?;
+        let save = &self.board_saves[at].save;
+        if save.reuse(
+            save.task()
+                .is_some_and(|t| t.title == title && t.space == space),
+        ) {
+            return Some(id.clone());
+        }
+        // No attempt arrived, and the user submitted a different intent.
+        self.board_reopened = None;
+        self.board_saves.remove(at);
+        None
+    }
+
     fn pending(&mut self, id: &RequestId) -> Option<&mut Save> {
         self.quick_save
             .iter_mut()
             .chain(self.form.as_mut().and_then(|f| f.sending.as_mut()))
+            .chain(
+                self.board_saves
+                    .iter_mut()
+                    .filter(|b| !b.refused)
+                    .map(|b| &mut b.save),
+            )
             .find(|s| &s.id == id)
     }
 
@@ -181,6 +249,15 @@ impl Workbench {
             && self.diagnostics.is_none()
             && !self.search.is_open();
         let page = self.nav.page();
+        if let Some(at) = self.tasks.board_saves.iter().position(|b| &b.save.id == id) {
+            self.settle_board_save(
+                at,
+                confirmed,
+                visible && current && self.tasks.board_saves[at].save.page == page,
+                cx,
+            );
+            return;
+        }
         let save = if let Some(save) = Save::take(&mut self.tasks.quick_save, id) {
             if !confirmed {
                 return;
@@ -232,7 +309,7 @@ impl Workbench {
         }
     }
 
-    fn draft_updated(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn draft_updated(&mut self, cx: &mut Context<Self>) {
         self.show_toast(
             t!("原待办已保存，当前修改还在草稿中，请再次保存").into(),
             None,
@@ -376,6 +453,79 @@ mod tests {
             pending.created -= Duration::from_secs(REQUEST_KEPT_SECS);
             assert_eq!(pending.retry().is_err(), sent);
         }
+    }
+
+    fn capture(title: &str) -> BoardSave {
+        BoardSave {
+            save: save(title),
+            filter: None,
+            changed_only: false,
+            refused: false,
+        }
+    }
+
+    #[test]
+    fn a_board_failure_cannot_overwrite_a_newer_draft_or_capture_the_wrong_retry() {
+        let mut refused = capture("a");
+        let rejected_id = refused.save.id.clone();
+        refused.refused = true;
+        let unknown = capture("b");
+        let retry_id = unknown.save.id.clone();
+        let request = unknown.save.request();
+        let mut ui = TaskUi {
+            board_draft: "new".into(),
+            board_saves: vec![refused, unknown],
+            ..TaskUi::default()
+        };
+        assert_eq!(
+            ui.uncertain_save(&request, &mut lost(true)),
+            Some(retry_id.clone())
+        );
+        ui.recover_board_draft();
+        assert_eq!(ui.board_draft, "new");
+        assert!(ui.pending(&rejected_id).is_none());
+        ui.board_draft.clear();
+        ui.recover_board_draft();
+        assert_eq!(ui.board_draft, "a");
+        assert!(ui.board_reopened.is_none());
+        assert_eq!(ui.board_saves.len(), 1);
+
+        ui.board_draft.clear();
+        ui.recover_board_draft();
+        assert_eq!(ui.board_draft, "b");
+        assert_eq!(ui.board_draft_space.as_deref(), Some("original"));
+        assert_eq!(
+            ui.retry_board_draft("changed", "elsewhere"),
+            Some(retry_id.clone())
+        );
+        let retry = ui.pending(&retry_id).unwrap().retry().unwrap().unwrap();
+        assert!(
+            matches!(retry, Request::Edit{edit:Edit::AddTask(task),request:Some(id)}
+            if id==retry_id && task.title=="b" && task.space=="original")
+        );
+        ui.abandon_board_draft();
+        assert!(ui.pending(&retry_id).is_none());
+    }
+
+    #[test]
+    fn a_board_draft_only_replaces_an_unsent_save_after_an_actual_change() {
+        let capture = capture("a");
+        let request = capture.save.request();
+        let id = capture.save.id.clone();
+        let mut ui = TaskUi {
+            board_saves: vec![capture],
+            ..TaskUi::default()
+        };
+        ui.recover_board_draft();
+        assert!(
+            ui.board_draft.is_empty(),
+            "pending capture must let another one open"
+        );
+        ui.uncertain_save(&request, &mut lost(false));
+        ui.recover_board_draft();
+        assert_eq!(ui.retry_board_draft("a", "original"), Some(id.clone()));
+        assert_eq!(ui.retry_board_draft("b", "original"), None);
+        assert!(ui.pending(&id).is_none());
     }
 
     #[test]

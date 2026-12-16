@@ -22,6 +22,10 @@ pub(super) struct TaskUi {
     /// The space a closed card's words were for.
     pub(super) board_draft_space: Option<String>,
     pub(super) board_draft: String,
+    /// The board closes immediately to allow a second independent capture.
+    pub(super) board_saves: Vec<task_save::BoardSave>,
+    pub(super) board_reopened: Option<RequestId>,
+    pub(super) board_original: Option<Task>,
     /// The sidebar's todo list starts folded; sessions come first.
     pub(super) todos_open: bool,
     /// The folded part of the todo list (搁着 and closed) is shown.
