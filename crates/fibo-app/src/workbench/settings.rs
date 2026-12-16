@@ -405,6 +405,8 @@ pub(super) struct SettingsView {
     market: plugins::Market,
     /// Remains attached when a forward disappears while settings is open.
     plugin_owner: Option<plugins::Owner>,
+    /// A detached local install can finish after this settings entity is gone.
+    reload_after_close: Option<plugins::ReloadAfterClose>,
     /// 主题编辑器, open over 外观.
     editor: Option<theme_editor::Editor>,
 }
@@ -490,6 +492,7 @@ impl SettingsView {
             machines_error,
             market: plugins::Market::default(),
             plugin_owner: None,
+            reload_after_close: None,
             editor: None,
         }
     }

@@ -3,6 +3,20 @@
 use super::*;
 use fibo_core::protocol::{Reply, Request};
 
+/// Keep the owner notification alive independently of the panel's receipt.
+fn finish_change(
+    view: &gpui::WeakEntity<SettingsView>,
+    cx: &mut gpui::AsyncApp,
+    after_close: Option<ReloadAfterClose>,
+    display: impl FnOnce(&mut SettingsView, &mut Context<SettingsView>),
+) {
+    if view.update(cx, display).is_err()
+        && let Some(reload) = after_close
+    {
+        reload(cx);
+    }
+}
+
 impl SettingsView {
     /// Every way to install or update starts here: fetch it, read what it does, and ask
     /// when that runs commands (or an update adds to what runs). Nothing changes until then.
@@ -47,10 +61,11 @@ impl SettingsView {
         let e = &prepared.offer().entry;
         let (name, version, enabled) = (e.name.clone(), e.version.clone(), prepared.enabled());
         self.market.working = Some(e.id.clone());
+        let after_close = self.reload_after_close.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move { prepared.commit() }).await;
-            let _ = this.update(cx, |this, cx| {
+            finish_change(&this, cx, after_close, |this, cx| {
                 this.market.working = None;
                 this.market.done = Some(
                     result
@@ -193,6 +208,7 @@ impl SettingsView {
             return;
         }
         let owner = self.plugin_owner.clone();
+        let after_close = self.reload_after_close.clone().filter(|_| owner.is_none());
         self.market.working = Some(target.id.clone());
         self.market.stuck = None;
         self.market.done = None;
@@ -211,7 +227,8 @@ impl SettingsView {
                     }
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            let after_close = after_close.filter(|_| matches!(reply, Ok(Reply::PluginChanged(_))));
+            finish_change(&this, cx, after_close, |this, cx| {
                 if this.plugin_owner.is_none() {
                     this.market.working = None;
                 }
@@ -255,4 +272,55 @@ impl SettingsView {
         })
         .detach();
     }
+}
+
+#[cfg(all(test, feature = "visual-test"))]
+#[gpui::test]
+fn closing_the_panel_during_install_keeps_the_reload(cx: &mut gpui::TestAppContext) {
+    use std::{cell::Cell, fs, rc::Rc};
+    let root = std::env::temp_dir().join(format!("fibo-late-install-{}", std::process::id()));
+    let catalog = root.join("catalog");
+    let plugin = catalog.join("test");
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(
+        plugin.join("plugin.json"),
+        r#"{"api":1,"id":"test","name":"Test","provides":["effects"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        plugin.join("effects.json"),
+        r#"{"api":1,"complete":{"style":"sweep"}}"#,
+    )
+    .unwrap();
+    let offer = Offer {
+        entry: market::index_of(&catalog).unwrap().plugins.remove(0),
+        source: market::Source::Bundled(catalog),
+        publisher: market::Publisher::Official,
+    };
+    let plugins = root.join("plugins");
+    let pending = offer.prepare(&plugins).unwrap();
+    let notices = Rc::new(Cell::new(0));
+    let settings =
+        cx.new(|cx| SettingsView::new(Settings::default(), false, None, Default::default(), cx));
+    let seen = notices.clone();
+    cx.update(|cx| {
+        cx.subscribe(&settings, move |_, action: &SettingsAction, _| {
+            if matches!(action, SettingsAction::PluginsChanged) {
+                seen.set(seen.get() + 1);
+            }
+        })
+        .detach();
+    });
+    let after_close = notices.clone();
+    settings.update(cx, |view, cx| {
+        view.reload_after_close = Some(Rc::new(move |_| after_close.set(after_close.get() + 1)));
+        view.commit_install(pending, cx);
+    });
+    let weak = settings.downgrade();
+    drop(settings);
+    cx.run_until_parked();
+    assert!(weak.upgrade().is_none());
+    assert!(plugins.join("test/plugin.json").is_file());
+    fs::remove_dir_all(root).unwrap();
+    assert_eq!(notices.get(), 1);
 }

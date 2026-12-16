@@ -22,6 +22,8 @@ mod visual;
 use catalog::Item;
 use gallery::Tab;
 
+pub(super) type ReloadAfterClose = std::rc::Rc<dyn Fn(&mut gpui::AsyncApp)>;
+
 #[derive(Clone)]
 pub(super) struct Owner {
     pub(super) name: String,
