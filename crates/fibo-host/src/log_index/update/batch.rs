@@ -226,7 +226,9 @@ impl Index {
                 defer,
             } => {
                 let adapter = crate::agents::adapter(runtime);
-                let tx = self.db.savepoint().map_err(err)?;
+                // Both update paths already hold BEGIN IMMEDIATE for writes.
+                // Any error here rolls back the whole batch in Index::finish.
+                let tx = &self.db;
                 let now_written = !defer
                     || !in_db
                     || replaced
@@ -234,7 +236,7 @@ impl Index {
                     || refresh_initial_ask
                     || (c.identity.is_some() && !known);
                 if now_written {
-                    write_cursor(&tx, &key, runtime, &c)?;
+                    write_cursor(tx, &key, runtime, &c)?;
                 }
                 if !seeded || replaced {
                     tx.execute("DELETE FROM session_records WHERE path=?1", [&key])
@@ -256,11 +258,11 @@ impl Index {
                 let mut parent = None;
                 if adapter.links_children() {
                     if !parser.card.parent.is_empty() {
-                        crate::content::link_child(&tx, &key, &parser.card)?;
+                        crate::content::link_child(tx, &key, &parser.card)?;
                         parent = Some(parser.card.parent.clone());
                     } else if let Some((id, _)) = &c.identity {
                         let kids = crate::content::children(
-                            &tx,
+                            tx,
                             runtime,
                             id,
                             now,
@@ -269,16 +271,15 @@ impl Index {
                         parser.children(&kids, now, live(&key));
                     }
                 }
-                crate::content::save_records(&tx, &key, &parser)?;
+                crate::content::save_records(tx, &key, &parser)?;
                 if now_written {
-                    crate::content::save_state(&tx, &key, &parser)?;
+                    crate::content::save_state(tx, &key, &parser)?;
                 }
                 let touched = if let Some(parent) = parent {
-                    refresh_parent(&tx, held, runtime, &parent, &key, false)?
+                    refresh_parent(tx, held, runtime, &parent, &key, false)?
                 } else {
                     None
                 };
-                tx.commit().map_err(err)?;
                 held.writes.record(&key);
                 if replaced {
                     held.removed.push(key.clone());
