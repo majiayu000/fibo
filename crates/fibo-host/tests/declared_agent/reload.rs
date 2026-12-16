@@ -109,3 +109,78 @@ fn a_reload_keeps_new_log_roots_when_flushing_the_old_watch_fails() {
         indexed("new-root-after-reload")
     });
 }
+
+#[test]
+fn an_older_reload_cannot_publish_over_a_new_quota_source() {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt, sync::mpsc, thread};
+
+    let h = Host::start_bare();
+    let before = h.recognition().plugins_revision;
+    assert!(matches!(h.call(Request::Quotas).unwrap(), Reply::Quotas(q) if q.is_empty()));
+    let plugin = h.root.join("plugins/q");
+    fs::create_dir_all(&plugin).unwrap();
+    let manifest = plugin.join("plugin.json");
+    assert!(Command::new("mkfifo")
+        .arg(&manifest)
+        .status()
+        .unwrap()
+        .success());
+    let socket = h.root.join("workbench.sock");
+    let first = thread::spawn(move || rpc(&socket, &Request::ReloadPlugins));
+
+    // The old manifest is open in the first reader. Hold back EOF while the file
+    // at its path is replaced, just as an install can replace a plugin directory.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut old = loop {
+        match fs::File::options()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&manifest)
+        {
+            Ok(writer) => break writer,
+            Err(e) if e.raw_os_error() == Some(libc::ENXIO) && Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => panic!("first reload did not open the manifest: {e}"),
+        }
+    };
+    old.write_all(br#"{"api":1,"id":"q","name":"Q","provides":["agent"]}"#)
+        .unwrap();
+    fs::remove_file(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        r#"{"api":1,"id":"q","name":"Q","provides":["quota"]}"#,
+    )
+    .unwrap();
+    let reading = h.root.join("reading.json");
+    fs::write(&reading, r#"{"used":37}"#).unwrap();
+    let source = serde_json::json!({"api":1, "sources":[{
+        "agent":"claude", "file":reading, "windows":[{"minutes":300,"used":"/used"}]
+    }]});
+    fs::write(plugin.join("quota.json"), source.to_string()).unwrap();
+
+    let socket = h.root.join("workbench.sock");
+    let (done, finished) = mpsc::channel();
+    let second = thread::spawn(move || {
+        let result = rpc(&socket, &Request::ReloadPlugins);
+        let _ = done.send(());
+        result
+    });
+    // Without serialization the second reply arrives here and the first then
+    // overwrites its source. A serialized reader waits, but status must stay live.
+    let _ = finished.recv_timeout(Duration::from_millis(400));
+    let during = h.recognition().plugins_revision;
+    drop(old);
+    for request in [first, second] {
+        assert!(matches!(request.join().unwrap().unwrap(), Reply::Ok));
+    }
+    assert_eq!(h.recognition().plugins_revision, before + 2);
+    let Reply::Quotas(all) = h.call(Request::Quotas).unwrap() else {
+        panic!("not quotas")
+    };
+    assert!(
+        matches!(all.as_slice(), [(Agent::Claude, q)] if q.windows[0].used == 37),
+        "{all:?}"
+    );
+    assert_eq!(during, before);
+}

@@ -90,12 +90,16 @@ pub enum Request {
     InstallPlugin {
         id: String,
         version: String,
-        confirmed: bool,
+        /// Offer::fingerprint, required even when no question was needed.
+        package: String,
+        replacing: Option<crate::plugin::PluginTarget>,
+        /// The exact question returned by Ask, never a bare yes.
+        confirmation: Option<String>,
     },
     /// The plugins installed on this host's machine. Hosts before it answer with an error.
     Plugins,
     ChangePlugin {
-        id: String,
+        target: crate::plugin::PluginTarget,
         change: PluginChange,
         force: bool,
     },

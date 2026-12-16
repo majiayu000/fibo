@@ -71,7 +71,6 @@ struct WatchdogInner {
 /// On-demand epoch ticker for one `Engine`: sleeps indefinitely on a `Condvar` at 0 Hz
 /// when no guest call is running, ticks at `TICK` while calls are active, and exits on `Drop`.
 struct Watchdog {
-    engine: Engine,
     inner: Arc<WatchdogInner>,
     handle: Option<JoinHandle<()>>,
 }
@@ -96,7 +95,6 @@ impl Watchdog {
             cv: Condvar::new(),
         });
         let worker = Arc::clone(&inner);
-        let ticker_engine = engine.clone();
         let handle = std::thread::Builder::new()
             .name("fibo-wasm-watchdog".into())
             .spawn(move || {
@@ -117,14 +115,13 @@ impl Watchdog {
                         return;
                     }
                     if st.active > 0 {
-                        ticker_engine.increment_epoch();
+                        engine.increment_epoch();
                         st.ticks = st.ticks.saturating_add(1);
                     }
                 }
             })
             .context("failed to spawn wasm watchdog thread")?;
         Ok(Self {
-            engine,
             inner,
             handle: Some(handle),
         })
@@ -161,14 +158,14 @@ impl Drop for Watchdog {
         {
             let _ = handle.join();
         }
-        // Best-effort prune of dead weak entries so dropped engines leave nothing behind.
-        if let Ok(mut list) = registry().try_lock() {
-            list.retain(|w| w.strong_count() > 0);
-        }
+        registry()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(_, entry)| entry.strong_count() > 0);
     }
 }
 
-type WatchdogRegistry = Mutex<Vec<Weak<Watchdog>>>;
+type WatchdogRegistry = Mutex<Vec<(wasmtime::EngineWeak, Weak<Watchdog>)>>;
 
 fn registry() -> &'static WatchdogRegistry {
     static REGISTRY: OnceLock<WatchdogRegistry> = OnceLock::new();
@@ -177,16 +174,19 @@ fn registry() -> &'static WatchdogRegistry {
 
 fn watchdog_for(engine: &Engine) -> Result<Arc<Watchdog>> {
     let mut list = registry().lock().unwrap_or_else(|e| e.into_inner());
-    list.retain(|w| w.strong_count() > 0);
-    for weak in list.iter() {
-        if let Some(found) = weak.upgrade()
-            && Engine::same(&found.engine, engine)
+    // Compare engines first. Dropping an unrelated watchdog's last Arc here
+    // would re-enter the registry lock from Watchdog::drop.
+    for (key, entry) in list.iter() {
+        if key
+            .upgrade()
+            .is_some_and(|other| Engine::same(&other, engine))
+            && let Some(found) = entry.upgrade()
         {
             return Ok(found);
         }
     }
     let created = Arc::new(Watchdog::new(engine.clone())?);
-    list.push(Arc::downgrade(&created));
+    list.push((engine.weak(), Arc::downgrade(&created)));
     Ok(created)
 }
 
@@ -545,20 +545,42 @@ mod tests {
     }
 
     #[test]
+    fn dropping_the_last_owner_during_another_registry_access() {
+        let engine = engine().unwrap();
+        let ticker = watchdog_for(&engine).unwrap();
+        let weak = Arc::downgrade(&ticker);
+        let held = registry().lock().unwrap_or_else(|e| e.into_inner());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let release = std::thread::spawn(move || {
+            drop(ticker);
+            let _ = tx.send(());
+        });
+        // Allow release to overlap the lookup. Only the result after join matters.
+        let _ = rx.recv_timeout(Duration::from_millis(50));
+        drop(held);
+        release.join().unwrap();
+        let list = registry().lock().unwrap_or_else(|e| e.into_inner());
+        assert!(!list.iter().any(|(_, entry)| entry.ptr_eq(&weak)));
+    }
+
+    #[test]
     fn watchdog_registry_does_not_hold_strong_engine_references() {
-        let weak = {
+        let (weak, engine_ref) = {
             let eng = engine().unwrap();
             let p = plugin(&eng, &module_text(2, ""));
-            Arc::downgrade(&p.watchdog)
+            let peer = watchdog_for(&eng).unwrap();
+            assert!(Arc::ptr_eq(&peer, &p.watchdog));
+            (Arc::downgrade(&p.watchdog), eng.weak())
         };
         assert!(
             weak.upgrade().is_none(),
-            "watchdog and its engine must drop once no plugin holds them"
+            "the last plugin must release its watchdog"
         );
         let list = registry().lock().unwrap_or_else(|e| e.into_inner());
+        assert!(engine_ref.upgrade().is_none(), "the engine must drop too");
         assert!(
-            list.iter().all(|w| w.strong_count() > 0),
-            "dropped watchdog entries must not linger in REGISTRY"
+            !list.iter().any(|(_, entry)| entry.ptr_eq(&weak)),
+            "this watchdog must be unregistered once its last plugin has dropped"
         );
     }
 }

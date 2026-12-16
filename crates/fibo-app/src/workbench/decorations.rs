@@ -55,6 +55,20 @@ fn any_shown_pane(
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum PluginRefresh {
+    Local,
+    Attached,
+}
+
+fn plugin_refresh(store: &Store, revision: u64, attached: bool) -> Option<PluginRefresh> {
+    store.plugins_changed(revision).then_some(if attached {
+        PluginRefresh::Attached
+    } else {
+        PluginRefresh::Local
+    })
+}
+
 impl Workbench {
     /// Plugins were read again: decorations and WASM sidebars cache by position and file, and
     /// which Agents exist may have changed, so all of that starts afresh.
@@ -68,12 +82,18 @@ impl Workbench {
         }
         cx.refresh_windows();
     }
-    /// Plugins changed from a terminal or another window: the host said so, read them here.
+    /// Only this machine's host can invalidate the process-wide plugin directory.
     pub(super) fn follow_plugins(&mut self, revision: u64, cx: &mut Context<Self>) {
-        let before = self.store.recognition().plugins_revision;
-        if revision != before && before != 0 {
-            fibo_core::plugin::reload();
-            self.plugins_read_again(cx);
+        match plugin_refresh(&self.store, revision, self.host.attached()) {
+            Some(PluginRefresh::Local) => {
+                fibo_core::plugin::reload();
+                self.plugins_read_again(cx);
+            }
+            Some(PluginRefresh::Attached) => {
+                self.host.ask_quotas_again();
+                cx.notify();
+            }
+            None => (),
         }
     }
     fn decoration_pane_for(&self, terminal: &str, cx: &gpui::App) -> Option<DecoratedPane> {
@@ -224,6 +244,76 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn plugin_store(revision: u64) -> Store {
+        let (tx, _rx) = futures::channel::mpsc::unbounded();
+        let mut store = Store::new("/nonexistent/fibo.sock".into(), tx);
+        assert!(store.observe_instance("first"));
+        store.set_recognition(
+            RecognitionStatus {
+                plugins_revision: revision,
+                ..Default::default()
+            },
+            0,
+        );
+        store
+    }
+
+    #[test]
+    fn the_first_plugin_change_from_zero_refreshes_once() {
+        let mut store = plugin_store(0);
+        assert_eq!(plugin_refresh(&store, 0, false), None);
+        assert_eq!(plugin_refresh(&store, 1, false), Some(PluginRefresh::Local));
+        store.set_recognition(
+            RecognitionStatus {
+                plugins_revision: 1,
+                ..Default::default()
+            },
+            0,
+        );
+        assert!(store.observe_instance("first"));
+        assert_eq!(plugin_refresh(&store, 1, false), None);
+    }
+
+    #[test]
+    fn a_replacement_with_the_same_plugins_revision_still_refreshes_after_a_receipt() {
+        let mut store = plugin_store(1);
+        assert!(store.observe_receipt(Some("first"), Some("second")));
+        assert!(store.accept_workspace(Some("second"), 0, 0));
+        assert!(!store.observe_instance("first"));
+        assert!(store.observe_instance("second"));
+        assert_eq!(plugin_refresh(&store, 1, false), Some(PluginRefresh::Local));
+        assert_eq!(
+            plugin_refresh(&store, 1, true),
+            Some(PluginRefresh::Attached)
+        );
+        store.set_recognition(store.recognition().clone(), 0);
+        assert_eq!(plugin_refresh(&store, 1, true), None);
+    }
+
+    #[test]
+    fn a_host_before_plugin_revisions_refreshes_only_on_replacement() {
+        let mut store = plugin_store(0);
+        let mut old = serde_json::to_value(store.recognition()).unwrap();
+        old.as_object_mut().unwrap().remove("plugins_revision");
+        let status: RecognitionStatus = serde_json::from_value(old).unwrap();
+        assert!(store.observe_instance("older"));
+        assert_eq!(
+            plugin_refresh(&store, status.plugins_revision, false),
+            Some(PluginRefresh::Local)
+        );
+        store.set_recognition(status, 0);
+        assert_eq!(plugin_refresh(&store, 0, false), None);
+    }
+
+    #[test]
+    fn an_attached_plugin_change_never_reloads_local_files() {
+        let store = plugin_store(1);
+        assert_eq!(
+            plugin_refresh(&store, 2, true),
+            Some(PluginRefresh::Attached)
+        );
+    }
 
     #[test]
     fn a_visible_sibling_keeps_refreshing_the_shared_decoration() {
