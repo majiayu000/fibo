@@ -18,7 +18,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    # Mixed changes, nightly builds and dispatches go straight to packaging.
+    if: github.event_name == 'pull_request' && github.event.pull_request.changed_files == 1
+    uses: ./.github/workflows/installer-scope.yml
+
   package:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.baseline_only != 'true') }}
     strategy:
       fail-fast: false
       matrix:

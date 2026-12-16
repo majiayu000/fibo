@@ -1,0 +1,33 @@
+name: Installer scope
+
+on:
+  workflow_call:
+    outputs:
+      baseline_only:
+        description: True only for the exact ownership test baseline path.
+        value: ${{ jobs.select.outputs.baseline_only }}
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      baseline_only: ${{ steps.scope.outputs.baseline_only }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+      - name: Identify a guard-only change
+        id: scope
+        run: |
+          python3 -I - <<'PYTHON'
+          import os, pathlib, subprocess
+          # Compare against the PR merge's first parent. A rename must show both paths.
+          diff = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", "HEAD^", "HEAD"])
+          only = diff == b"crates/fibo-core/tests/guard-baseline.txt\0"
+          with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+              output.write(f"baseline_only={str(only).lower()}\n")
+          PYTHON

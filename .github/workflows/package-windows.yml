@@ -31,7 +31,14 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    # Mixed changes, nightly builds and dispatches go straight to packaging.
+    if: github.event_name == 'pull_request' && github.event.pull_request.changed_files == 1
+    uses: ./.github/workflows/installer-scope.yml
+
   package:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.baseline_only != 'true') }}
     name: Windows installer
     # Not windows-latest or windows-2025: both are the VS 2026 image, whose MSVC 14.52 (from
     # 20261116) has an STL that refuses anything older than Clang 22, and Zig 0.16 compiles
