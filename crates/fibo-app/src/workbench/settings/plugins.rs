@@ -454,7 +454,6 @@ impl SettingsView {
                 this.market.read_catalog(this.plugin_owner.is_none());
                 this.market.confirm = None;
                 this.market.removing = None;
-                this.market.done = None;
                 this.market.stuck = None;
                 this.market.face = None;
                 this.market.editing = None;
@@ -462,6 +461,7 @@ impl SettingsView {
                     this.market.there = None;
                     this.read_there(true, cx);
                 } else {
+                    this.market.done = None;
                     this.plugins_changed(cx);
                 }
             })),

@@ -55,9 +55,10 @@ fn too_old(error: &str) -> bool {
 pub(super) fn scope_note(
     attached: Option<&str>,
     there: Option<&Result<Vec<InstalledPlugin>, String>>,
+    receipt: Option<&Result<String, String>>,
 ) -> Option<String> {
     let host = attached?;
-    Some(match there {
+    let status = match there {
         None => t!("正在读取 {host} 上的插件…", host),
         Some(Ok(list)) if list.is_empty() => t!("{host} 上还没有装插件。", host),
         Some(Ok(_)) => t!(
@@ -66,7 +67,14 @@ pub(super) fn scope_note(
         ),
         Some(Err(e)) if too_old(e) => old_host(host),
         Some(Err(e)) => t!("读不到 {host} 上装了哪些插件：{e}。", host, e),
-    })
+    };
+    // The page returns before drawing the operation receipt when the list is unavailable.
+    if !matches!(there, Some(Ok(_)))
+        && let Some(Ok(note) | Err(note)) = receipt
+    {
+        return Some(format!("{note}\n{status}"));
+    }
+    Some(status)
 }
 
 fn old_host(host: &str) -> String {
@@ -169,6 +177,7 @@ impl SettingsView {
         scope_note(
             self.plugin_owner.as_ref().map(|o| o.name.as_str()),
             self.market.there.as_ref(),
+            self.market.done.as_ref(),
         )
         .map(|note| {
             div()
@@ -310,8 +319,8 @@ mod tests {
 
     #[test]
     fn an_attached_window_says_its_installs_go_to_that_machine() {
-        assert_eq!(scope_note(None, None), None);
-        let note = scope_note(Some("agentos"), Some(&Ok(vec![quota(true)]))).unwrap();
+        assert_eq!(scope_note(None, None, None), None);
+        let note = scope_note(Some("agentos"), Some(&Ok(vec![quota(true)])), None).unwrap();
         assert!(note.contains("管理 agentos 上的插件"), "{note}");
         assert!(note.contains("安装、开关和卸载"), "{note}");
         let ok = installed("Claude 额度", "0.4.0", Some("agentos"), true, None).unwrap();
@@ -323,7 +332,7 @@ mod tests {
     #[test]
     fn an_older_host_is_told_apart_in_words() {
         let refusal = "unsupported or invalid request: unknown variant `Plugins`".to_owned();
-        let note = scope_note(Some("agentos"), Some(&Err(refusal))).unwrap();
+        let note = scope_note(Some("agentos"), Some(&Err(refusal)), None).unwrap();
         assert!(note.contains("先更新 agentos 上的 Fibo"), "{note}");
         assert!(!note.contains("unknown variant"), "{note}");
     }
@@ -402,5 +411,24 @@ mod tests {
         assert!(page.take_confirmation("current").is_none());
         assert!(page.confirm.is_none());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_failed_inventory_refresh_keeps_the_install_receipt() {
+        let page = Market {
+            done: Some(installed(
+                "Sample",
+                "2",
+                Some("fixture"),
+                false,
+                Some("reload failed".into()),
+            )),
+            there: Some(Err("inventory failed".into())),
+            ..Default::default()
+        };
+        let note = scope_note(Some("fixture"), page.there.as_ref(), page.done.as_ref()).unwrap();
+        for fact in ["Sample", "停用", "reload failed", "inventory failed"] {
+            assert!(note.contains(fact), "{note}");
+        }
     }
 }
