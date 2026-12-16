@@ -491,7 +491,7 @@ pub(super) fn choose_icon(icon: AppIcon, cx: &mut gpui::App) {
     crate::desktop::set_dock_icon(icon.dock_png());
     let file = cx.global::<Chosen>().file.clone();
     if let Err(e) = icon.save(&file) {
-        eprintln!("记住图标选择失败: {e}");
+        log::warn!("记住图标选择失败: {e}");
     }
     cx.set_global(Chosen { icon, file });
 }

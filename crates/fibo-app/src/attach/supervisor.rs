@@ -104,7 +104,7 @@ pub(super) fn supervise(forward: &Forward, via: Via, initial: Option<About>) {
             return;
         }
         if let Err(e) = ready(forward, via) {
-            eprintln!("forward {} {}: {e}", forward.spec.host, via.word());
+            log::warn!("forward {} {}: {e}", forward.spec.host, via.word());
             if let Some(ways) = &forward.ways {
                 ways.failed(via, e.to_string());
             }
@@ -114,7 +114,7 @@ pub(super) fn supervise(forward: &Forward, via: Via, initial: Option<About>) {
         let argv = match forward_argv(forward, via) {
             Ok(argv) => argv,
             Err(e) => {
-                eprintln!("forward {}: {e}", forward.spec.host);
+                log::warn!("forward {}: {e}", forward.spec.host);
                 std::thread::sleep(BACKOFF_MAX);
                 continue;
             }
@@ -143,7 +143,7 @@ pub(super) fn supervise(forward: &Forward, via: Via, initial: Option<About>) {
             match command.spawn() {
                 Ok(child) => *slot = Some(child),
                 Err(e) => {
-                    eprintln!("forward {} {}: {e}", forward.spec.host, via.word());
+                    log::warn!("forward {} {}: {e}", forward.spec.host, via.word());
                     drop(slot);
                     std::thread::sleep(BACKOFF_MAX);
                     continue;
@@ -163,7 +163,7 @@ pub(super) fn supervise(forward: &Forward, via: Via, initial: Option<About>) {
                 if let Some(ways) = &forward.ways {
                     ways.failed(via, error.to_string());
                 }
-                eprintln!("forward {} {}: {error}", forward.spec.host, via.word());
+                log::warn!("forward {} {}: {error}", forward.spec.host, via.word());
                 std::thread::sleep(backoff);
                 backoff = (backoff * 2).min(BACKOFF_MAX);
                 continue;

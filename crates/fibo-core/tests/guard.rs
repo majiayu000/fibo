@@ -279,9 +279,10 @@ fn count(root: &Path) -> BTreeMap<String, usize> {
                 out.insert(format!("in-front\t{rel}"), n);
             }
         }
-        // The host logs through `log` (docs/decisions/2026-12-16-logging.md): a bare
-        // `eprintln!` there has no time or level, and only a command's own output keeps one.
-        if rel.starts_with("crates/fibo-host/src/") {
+        // The host and the window log through `log` (docs/decisions/2026-12-16-logging.md):
+        // a bare `eprintln!` there has no time or level. A command's own output and a
+        // visual-evidence run's PASS lines keep theirs.
+        if rel.starts_with("crates/fibo-host/src/") || rel.starts_with("crates/fibo-app/src/") {
             let n = body.matches("eprintln!").count();
             if n > 0 {
                 out.insert(format!("eprintln\t{rel}"), n);

@@ -258,6 +258,7 @@ mod complete_unbound;
 mod context_ring;
 mod decorations;
 mod diagnostics;
+mod diagnostics_export;
 mod dir_seen;
 mod divergence;
 mod filters;

@@ -48,7 +48,7 @@ impl Workbench {
         match crate::machines::load() {
             Ok(specs) => specs.into_iter().map(Remote::new).collect(),
             Err(e) => {
-                eprintln!("读取其他电脑配置失败：{e}");
+                log::warn!("读取其他电脑配置失败：{e}");
                 Vec::new()
             }
         }

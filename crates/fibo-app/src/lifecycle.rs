@@ -70,7 +70,7 @@ impl Instance {
                         }
                     }
                     Err(error) => {
-                        eprintln!("client wakeup listener: {error}");
+                        log::warn!("client wakeup listener: {error}");
                         break;
                     }
                 }
@@ -330,7 +330,7 @@ pub fn spawn_host(root: &Path, replacing: Option<&RunningHost>) -> io::Result<()
     // even if the window stopped waiting, and reap it when it eventually exits.
     std::thread::spawn(move || {
         if let Err(e) = child.wait() {
-            eprintln!("host wait: {e}");
+            log::warn!("host wait: {e}");
         }
     });
     result

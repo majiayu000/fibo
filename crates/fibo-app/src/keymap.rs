@@ -629,7 +629,7 @@ impl Keymap {
         };
         match std::fs::read_to_string(&path) {
             Ok(text) => Self::parse(&text).unwrap_or_else(|e| {
-                eprintln!("fibo: {}: {e}; using the default shortcuts", path.display());
+                log::warn!("{}: {e}; using the default shortcuts", path.display());
                 Self::default()
             }),
             Err(_) => Self::default(),
