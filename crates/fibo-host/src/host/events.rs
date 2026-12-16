@@ -334,7 +334,7 @@ impl Host {
         }
         for (connection, s) in &self.event_subscribers {
             if let Err(e) = s.offer(&notices) {
-                eprintln!("events subscriber {connection}: {e}");
+                log::warn!("events subscriber {connection}: {e}");
             }
         }
     }
@@ -403,7 +403,7 @@ pub(super) fn subscribe(
     let writer_guard = stream.try_clone()?;
     thread::spawn(move || {
         if let Err(e) = write_events(writer, first, &queue) {
-            eprintln!("events stream ended: {e}");
+            log::info!("events stream ended: {e}");
         }
         let _ = writer_guard.shutdown(std::net::Shutdown::Both);
     });

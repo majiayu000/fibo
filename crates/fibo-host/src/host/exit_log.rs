@@ -50,7 +50,7 @@ impl super::Host {
         let session = self.workspace.current_agent(terminal);
         exited(terminal, command, session, exit, &tail);
         if let Err(error) = super::launch_probe::finish_waiting(self, terminal) {
-            eprintln!("terminal {terminal}: save ended launch: {error}");
+            log::warn!("terminal {terminal}: save ended launch: {error}");
         }
     }
 }

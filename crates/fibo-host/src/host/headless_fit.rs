@@ -25,7 +25,7 @@ pub(super) fn changed(before: &Workspace, after: &Workspace) -> Vec<(Layout, Lay
 pub(super) fn fit_all(host: &Host, changed: &[(Layout, Layout)]) {
     for (old, new) in changed {
         if let Err(e) = fit(host, old, new) {
-            eprintln!("fit panes without a window: {e}");
+            log::warn!("fit panes without a window: {e}");
         }
     }
 }

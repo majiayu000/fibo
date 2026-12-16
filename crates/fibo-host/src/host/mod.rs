@@ -244,7 +244,7 @@ impl Host {
                 .open()
                 .and_then(|index| apply_official(&shared, &index, &due))
             {
-                eprintln!("fibo: official status unavailable: {e}");
+                log::warn!("official status unavailable: {e}");
             }
         });
         later
@@ -433,7 +433,7 @@ impl Host {
                 != Some(last)
             {
                 if let Err(e) = self.publish_status() {
-                    eprintln!("terminal {terminal}: last command: {e}");
+                    log::warn!("terminal {terminal}: last command: {e}");
                 }
             }
         }
@@ -718,7 +718,7 @@ impl Host {
                         Ok(Some(next)) => at = next,
                         Ok(None) => break,
                         Err(e) => {
-                            eprintln!("screen check after binding {id}: {e}");
+                            log::warn!("screen check after binding {id}: {e}");
                             break;
                         }
                     }

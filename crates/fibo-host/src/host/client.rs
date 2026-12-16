@@ -299,7 +299,7 @@ fn hand_over_paused(
     match read_frame(&mut stream) {
         Ok((ACK, taken)) if taken == HANDOFF_TAKEN => {
             let freeze_ms = frozen.elapsed().as_millis();
-            eprintln!("handed {count} terminals to a newer host; exiting (frozen_ms={freeze_ms})");
+            log::info!("handed {count} terminals to a newer host; exiting (frozen_ms={freeze_ms})");
             std::process::exit(0);
         }
         other => Err(io::Error::other(format!(

@@ -262,7 +262,7 @@ def handoff(root, bindir, out):
             time.sleep(.05)
         after = {t['id']: t['pid'] for t in reply['Workspace']['terminals']}
         assert after == before, (before, after)
-        samples = re.findall(r'^handed 24 terminals to a newer host; exiting \(frozen_ms=(\d+)\)$',
+        samples = re.findall(r'(?:^|: )handed 24 terminals to a newer host; exiting \(frozen_ms=(\d+)\)$',
                              (root / 'host.log').read_text(), re.M)
         assert len(samples) == 1, f'expected one measured handoff, found {samples}'
         print(f'handoff: {sessions} stored sessions, {len(before)} PTYs kept, frozen_ms={samples[0]}')

@@ -109,7 +109,7 @@ impl ShellWatch {
                         shells::Why::NotFound | shells::Why::NotFoundTooLong
                     )
                 {
-                    eprintln!("background shells: {session} {task}: {}", now.why.label());
+                    log::info!("background shells: {session} {task}: {}", now.why.label());
                 }
                 self.judged.insert(key, now);
             }
@@ -366,7 +366,7 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
         let Ok(lost) = lock(&shared).map(|mut host| {
             if host.shell_watch.just_settled() {
                 if let Err(e) = host.bump_overlay_revision() {
-                    eprintln!("background shells: {e}");
+                    log::warn!("background shells: {e}");
                 }
             }
             host.shells_lost()
@@ -376,7 +376,7 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
         let mut failed = false;
         for (session, log, ids) in lost {
             if let Err(e) = recover_shells(&shared, &session, &log, &ids) {
-                eprintln!("background shells: {}: {e}", log.display());
+                log::warn!("background shells: {}: {e}", log.display());
                 failed = true;
             }
         }
@@ -386,7 +386,7 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
             return;
         };
         if let Err(e) = look_for_commands(&shared, &looking, &mut claimed) {
-            eprintln!("background shells: {e}");
+            log::warn!("background shells: {e}");
             failed = true;
         }
         if failed {
@@ -427,11 +427,11 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
                 // Nothing to store; a new revision makes clients fetch the overlaid snapshot.
                 if changed {
                     if let Err(e) = host.bump_overlay_revision() {
-                        eprintln!("background shells: {e}");
+                        log::warn!("background shells: {e}");
                     }
                 }
             }
-            Err(e) => eprintln!("background shells: {e}"),
+            Err(e) => log::warn!("background shells: {e}"),
         }
         if !wait_for_next_look(&rx, Duration::from_secs(shells::EVERY)) {
             return;

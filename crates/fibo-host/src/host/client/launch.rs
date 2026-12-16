@@ -297,7 +297,7 @@ fn dispatch_with(
                         Err(error) if git_started => {
                             // The cleanup of a failed checkout is best effort. Keep
                             // the started receipt until the user checks for leftovers.
-                            eprintln!("worktree checkout did not finish: {error}");
+                            log::warn!("worktree checkout did not finish: {error}");
                             return Ok(Reply::RemoteOpenInterrupted);
                         }
                         Err(error) => {
@@ -419,7 +419,7 @@ fn dispatch_with(
                 } else {
                     if !placed {
                         if let Err(also) = failed(&mut host, &id, &e) {
-                            eprintln!("terminal {id}: could not record its failed start: {also}");
+                            log::warn!("terminal {id}: could not record its failed start: {also}");
                         }
                     }
                     Err(e)
@@ -499,7 +499,7 @@ fn retained_worktree(
     if let Some((store, request)) = receipt {
         if let Err(error) = store.retain_worktree(request, &reason) {
             // The existing started receipt still prevents a replay.
-            eprintln!("could not record the retained worktree: {error}");
+            log::warn!("could not record the retained worktree: {error}");
         }
     }
     Reply::RemoteOpenRetained { reason }

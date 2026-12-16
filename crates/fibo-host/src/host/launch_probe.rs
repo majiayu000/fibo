@@ -99,7 +99,7 @@ pub(super) fn look_for_started(shared: &Shared, terminal: &str) {
                 Ok(true) => (),
                 Ok(false) => return,
                 Err(e) => {
-                    eprintln!("terminal {terminal}: looking for the Agent it started: {e}");
+                    log::warn!("terminal {terminal}: looking for the Agent it started: {e}");
                     return;
                 }
             }
