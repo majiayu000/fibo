@@ -205,7 +205,7 @@ pub struct Parser {
     pub(crate) rules: u32,
 }
 /// Bumped when parsing rules change what a saved state means; such states are reseeded.
-pub const RULES: u32 = 23;
+pub const RULES: u32 = 24;
 /// What `claude agents --json` says about a live session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Official {
@@ -355,6 +355,7 @@ impl Parser {
             self.card.turn_started = at;
             self.card.turn_start_source = (!source.path.is_empty()).then(|| source.clone());
             self.card.turn_key = self.turn_id.clone();
+            self.card.turn_key_before_recovery.clear();
             self.card.completed_claim = false;
             self.card.waiting.clear();
             self.card.choices.clear();

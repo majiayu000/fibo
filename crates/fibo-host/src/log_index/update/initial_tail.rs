@@ -31,7 +31,14 @@ impl Index {
                 .asks
                 .last()
                 .is_none_or(|q| q.source.offset < source.offset);
-        if !need_turn && !need_ask {
+        // Some logs put the start before a large block of instructions and the
+        // user message after it. The tail can already have both question and end.
+        let mut need_start = parser.card.turn_start_source.is_none()
+            && (need_ask
+                || need_turn
+                || mid_turn
+                || !matches!(parser.card.turn, Turn::Unknown | Turn::Running));
+        if !need_turn && !need_ask && !need_start {
             return Ok(());
         }
 
@@ -86,17 +93,34 @@ impl Index {
                         .records
                         .extend(probe.records.into_iter().filter(|r| r.source == ask.source));
                     parser.card.asks.push(ask);
+                    parser.last_user = probe.last_user;
+                    parser.last_user_turn = probe.last_user_turn;
                 }
                 need_ask = false;
             }
+            // A tail can end a turn without containing its start. Recover the
+            // identity independently of the end, never over a newer start in the tail.
+            if let Some(start) = probe.card.turn_start_source.filter(|_| need_start) {
+                if parser
+                    .card
+                    .asks
+                    .last()
+                    .is_some_and(|q| q.source.offset >= start.offset)
+                {
+                    parser.last_user_turn.clone_from(&probe.turn_id);
+                }
+                parser.card.turn_start_source = Some(start);
+                parser.card.turn_started = probe.card.turn_started;
+                parser.card.turn_key = probe.card.turn_key;
+                parser.turn_id = probe.turn_id;
+                need_start = false;
+            }
             if need_turn && probe.card.turn != Turn::Unknown {
                 parser.card.turn = probe.card.turn;
-                parser.card.turn_started = probe.card.turn_started;
                 parser.card.waited = probe.card.waited;
-                parser.card.turn_key = probe.card.turn_key;
                 need_turn = false;
             }
-            if start == 0 || (!need_ask && !need_turn) {
+            if start == 0 || (!need_ask && !need_turn && !need_start) {
                 break;
             }
         }

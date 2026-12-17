@@ -436,10 +436,13 @@ impl Index {
                 "log rotated while opening; cursor not advanced",
             ));
         }
-        let mut parser = if fresh || !seeded {
-            crate::content::Parser::default()
+        let (mut parser, previous) = if fresh || !seeded {
+            (
+                crate::content::Parser::default(),
+                (!fresh).then_some(stored.card),
+            )
         } else {
-            stored
+            (stored, None)
         };
         parser.file_mtime = Some((key.clone(), Some(updated)));
         if let Some((_, cwd)) = &c.identity {
@@ -509,6 +512,10 @@ impl Index {
             tail_from = (recent && c.offset > 0).then_some(c.offset);
             // The prefix is original intent, never proof of the current turn.
             parser.card.turn = fibo_core::content::Turn::Unknown;
+            parser.card.turn_started = 0;
+            parser.card.turn_start_source = None;
+            parser.card.turn_key.clear();
+            parser.turn_id.clear();
             c.pending.clear();
             c.elide = Elide::default();
             c.discard = c.offset > 0;
@@ -583,6 +590,24 @@ impl Index {
                 offset,
             };
             self.recover_before_tail(runtime, &mut file, source, c.offset, &mut parser)?;
+            // Only the same question at the same place in the same file can
+            // tie a prefix or hook key to the recovered start. A later start
+            // without a question yet still belongs to a different turn.
+            let card = &mut parser.card;
+            if let (Some(previous), Some(ask), Some(start)) =
+                (previous, card.asks.last(), &card.turn_start_source)
+            {
+                if previous.asks.last() == Some(ask)
+                    && start.offset < card.from_offset
+                    && start.offset <= ask.source.offset
+                {
+                    card.turn_key_before_recovery = if previous.turn_key == card.turn_key {
+                        previous.turn_key_before_recovery
+                    } else {
+                        previous.turn_key
+                    };
+                }
+            }
         }
         if self.recent(updated) {
             if let Some(q) = c
