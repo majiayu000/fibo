@@ -75,6 +75,17 @@ pub enum Request {
     /// Plugins were installed, removed or switched: read them again. The host swaps its
     /// rules and hooks; agents stay as registered at its start.
     ReloadPlugins,
+    /// 设置 › 通用 › 详细日志 changed (`verbose_log`): the host logs debug records or stops.
+    /// A host before 12-17 answers that it does not know it, and reads the setting when it
+    /// next starts.
+    VerboseLog {
+        on: bool,
+    },
+    /// The last `bytes` of each of this machine's logs, secrets taken out, for 导出诊断包
+    /// (`Reply::Logs`). A host before 12-17 answers that it does not know it.
+    DiagnosticLogs {
+        bytes: u64,
+    },
     RecognitionStatus,
     /// Which registered Agent commands this host's login shell can find.
     AgentCommands,
@@ -90,12 +101,16 @@ pub enum Request {
     InstallPlugin {
         id: String,
         version: String,
-        confirmed: bool,
+        /// Offer::fingerprint, required even when no question was needed.
+        package: String,
+        replacing: Option<crate::plugin::PluginTarget>,
+        /// The exact question returned by Ask, never a bare yes.
+        confirmation: Option<String>,
     },
     /// The plugins installed on this host's machine. Hosts before it answer with an error.
     Plugins,
     ChangePlugin {
-        id: String,
+        target: crate::plugin::PluginTarget,
         change: PluginChange,
         force: bool,
     },

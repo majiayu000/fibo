@@ -170,7 +170,7 @@ pub(in crate::host) fn resume_closed_terminal(
     }
     if let Some(request) = request {
         if let Err(error) = host.store.forget_close_plan(request, &closing) {
-            eprintln!("discard inactive close timer: {error}");
+            log::warn!("discard inactive close timer: {error}");
         }
     }
     false
@@ -206,7 +206,7 @@ fn arm_close(host: &mut Host, closing: HandedClose, request: Option<&RequestId>,
             }
             if let Some(request) = state.request() {
                 if let Err(error) = host.store.forget_close_plan(request, &state.handed) {
-                    eprintln!("finish close timer: {error}");
+                    log::warn!("finish close timer: {error}");
                 }
             }
             state.cancel();
@@ -254,7 +254,7 @@ fn hang_up_groups(
 
 fn force_stop(group: i32) {
     if let Err(e) = process::kill_group(group) {
-        eprintln!("kill closed terminal's group {group}: {e}");
+        log::warn!("kill closed terminal's group {group}: {e}");
     }
 }
 

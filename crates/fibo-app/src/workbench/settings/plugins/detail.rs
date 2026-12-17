@@ -240,8 +240,9 @@ impl SettingsView {
                     .child(div().flex_shrink_0().child(label(state.to_owned())))
             }));
         let asked = item
-            .plugin
-            .and_then(|_| self.confirming_removal(&item.id, &item.name, cx))
+            .target
+            .as_ref()
+            .and_then(|target| self.confirming_removal(target, &item.name, cx))
             .or_else(|| item.offer.as_ref().and_then(|o| self.confirming(o, cx)));
         let mut manage = div().flex().flex_wrap().items_center().gap(px(T::S8));
         if let Some(complete) = item.complete {
@@ -256,9 +257,10 @@ impl SettingsView {
         if let (Some(pick), Some(complete)) = (&item.pick, item.complete) {
             manage = manage.children(self.face_edit_button(pick, &item.name, complete, cx));
         }
-        if item.plugin.is_some() {
+        if let Some(target) = &item.target {
             let on = item.enabled();
-            let id = item.id.clone();
+            let switch = target.clone();
+            let name = item.name.clone();
             manage = manage.child(
                 secondary(
                     format!("plugin-switch-{}", item.id),
@@ -267,7 +269,13 @@ impl SettingsView {
                 .map(|view| self.keyboard_button(view, cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if this.market.working.is_none() {
-                        this.switch_plugin(id.clone(), !on, false, cx);
+                        this.change_plugin(
+                            switch.clone(),
+                            name.clone(),
+                            PluginChange::SetEnabled(!on),
+                            false,
+                            cx,
+                        );
                     }
                 })),
             );
@@ -277,12 +285,12 @@ impl SettingsView {
                     .is_some_and(|d| plugin::config().is_some_and(|c| d == plugin::dir(c)))
             });
             if removable {
-                let id = item.id.clone();
+                let target = target.clone();
                 manage = manage.child(
                     secondary(format!("plugin-remove-{}", item.id), t!("卸载")).on_click(
                         cx.listener(move |this, _, _, cx| {
                             if this.market.working.is_none() {
-                                this.market.removing = Some(id.clone());
+                                this.market.removing = Some(target.clone());
                                 cx.notify();
                             }
                         }),

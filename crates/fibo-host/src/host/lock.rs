@@ -4,9 +4,13 @@ use std::sync::{Mutex, MutexGuard};
 
 /// A thread that panicked while holding the state does not take the host down with it
 /// (plan.md principle 4): the lock is cleared and the state served as the panic left it.
+#[track_caller]
 pub(super) fn lock<T: Any>(m: &Mutex<T>) -> io::Result<MutexGuard<'_, T>> {
-    Ok(m.lock().unwrap_or_else(|poisoned| {
-        eprintln!("state lock poisoned by a panicked thread; clearing it and serving on");
+    let (at, asked) = (std::panic::Location::caller(), std::time::Instant::now());
+    let held = m.lock();
+    super::slow::lock_wait(asked.elapsed(), at);
+    Ok(held.unwrap_or_else(|poisoned| {
+        log::error!("state lock poisoned by a panicked thread; clearing it and serving on");
         let mut guard = poisoned.into_inner();
         // The same helper serves terminal and queue locks. Only a panic under this
         // host's workspace lock is evidence about this host's workspace state.
@@ -16,7 +20,7 @@ pub(super) fn lock<T: Any>(m: &Mutex<T>) -> io::Result<MutexGuard<'_, T>> {
         {
             host.recognition.host_state_interrupted = true;
             if let Err(error) = host.publish_status() {
-                eprintln!("could not publish host state warning: {error}");
+                log::warn!("could not publish host state warning: {error}");
             }
         }
         m.clear_poison();

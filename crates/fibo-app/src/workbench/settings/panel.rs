@@ -231,6 +231,7 @@ impl Workbench {
         let values = self.workspace.settings.clone();
         let runtime = self.store.socket().parent().map(Path::to_path_buf);
         let remote = self.store.recognition().remote.clone();
+        let workbench = cx.weak_entity();
         let view = cx.new(|cx| {
             let mut view = SettingsView::new(values, runtime, remote, cx);
             view.plugin_owner = self.host.attached().then(|| plugins::Owner {
@@ -238,21 +239,30 @@ impl Workbench {
                 socket: self.store.socket().to_owned(),
                 instance: self.store.instance().unwrap_or_default().to_owned(),
             });
+            if view.plugin_owner.is_none() {
+                view.reload_after_close = Some(std::rc::Rc::new(move |cx| {
+                    let _ = workbench.update(cx, |this, cx| {
+                        fibo_core::plugin::reload();
+                        crate::ui::themes::reload(cx);
+                        this.settings_plugins_changed(cx);
+                    });
+                }));
+            }
             view
         });
         cx.subscribe(&view, |this, view, action, cx| match action {
             SettingsAction::Close => this.close_settings(cx),
             SettingsAction::HooksChanged => this.read_hooks(cx),
+            SettingsAction::ExportDiagnostics => this.export_diagnostics(cx),
+            SettingsAction::VerboseLog(on) => {
+                crate::app_log::tell_own_host(this.store.socket(), *on);
+            }
             SettingsAction::MachinesChanged => {
                 // The list as the file now has it; machines new to it are reached next frame.
                 this.reload_machines(cx);
                 cx.notify();
             }
-            SettingsAction::PluginsChanged => {
-                this.plugins_read_again(cx);
-                this.request(Request::ReloadPlugins, cx);
-                cx.notify();
-            }
+            SettingsAction::PluginsChanged => this.settings_plugins_changed(cx),
             SettingsAction::PreviewComplete(effect) => {
                 if this.preview_complete(*effect, cx) {
                     this.close_settings(cx);
@@ -290,6 +300,11 @@ impl Workbench {
         let focus = view.read(cx).focus.clone();
         window.focus(&focus, cx);
         self.settings = Some(view);
+        cx.notify();
+    }
+    fn settings_plugins_changed(&mut self, cx: &mut Context<Self>) {
+        self.plugins_read_again(cx);
+        self.request(Request::ReloadPlugins, cx);
         cx.notify();
     }
     pub(in crate::workbench) fn close_settings(&mut self, cx: &mut Context<Self>) {

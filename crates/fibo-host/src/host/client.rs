@@ -3,6 +3,7 @@
 use super::*;
 use fibo_platform::local;
 pub(super) mod agent_control;
+mod diagnostic_logs;
 mod edit;
 mod hook;
 mod last_dir;
@@ -164,7 +165,9 @@ pub(super) fn serve_client_with_role(
             send(&mut stream, CONTROL, &Reply::Error(reason.into()))?;
             continue;
         }
+        let (name, started) = (super::slow::name(&request), Instant::now());
         let result = super::brief::dispatch(&host, request);
+        super::slow::request(&name, started);
         let reply = result.unwrap_or_else(|e| Reply::Error(e.to_string()));
         send_reply(&mut stream, &reply, split_workspace)?;
     }
@@ -299,7 +302,7 @@ fn hand_over_paused(
     match read_frame(&mut stream) {
         Ok((ACK, taken)) if taken == HANDOFF_TAKEN => {
             let freeze_ms = frozen.elapsed().as_millis();
-            eprintln!("handed {count} terminals to a newer host; exiting (frozen_ms={freeze_ms})");
+            log::info!("handed {count} terminals to a newer host; exiting (frozen_ms={freeze_ms})");
             std::process::exit(0);
         }
         other => Err(io::Error::other(format!(
@@ -423,13 +426,35 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             plugins::reload(shared)?;
             Ok(Reply::Ok)
         }
+        Request::DiagnosticLogs { bytes } => {
+            diagnostic_logs::read(&supervisor(shared)?.socket(), bytes)
+        }
+        Request::VerboseLog { on } => {
+            // Before turning it off, so either way the switch is in the log.
+            log::info!("detailed logging {}", if on { "on" } else { "off" });
+            fibo_core::verbose_log::apply(on);
+            Ok(Reply::Ok)
+        }
         Request::Plugins => plugins::installed(),
-        Request::ChangePlugin { id, change, force } => plugins::change(shared, &id, change, force),
+        Request::ChangePlugin {
+            target,
+            change,
+            force,
+        } => plugins::change(shared, &target, change, force),
         Request::InstallPlugin {
             id,
             version,
-            confirmed,
-        } => plugins::install(shared, &id, &version, confirmed),
+            package,
+            replacing,
+            confirmation,
+        } => plugins::install(
+            shared,
+            &id,
+            &version,
+            &package,
+            replacing.as_ref(),
+            confirmation.as_deref(),
+        ),
         Request::ClientLeft { at } => {
             let mut host = lock(shared)?;
             let mut next = host.workspace.clone();

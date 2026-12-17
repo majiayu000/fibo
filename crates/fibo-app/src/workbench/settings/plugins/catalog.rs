@@ -24,6 +24,7 @@ pub(super) struct Item {
     pub(super) category: Category,
     /// Installed and loaded, on or off.
     pub(super) plugin: Option<Installed>,
+    pub(super) target: Option<PluginTarget>,
     /// What can be installed under this id: not installed yet, or a newer version.
     pub(super) offer: Option<Offer>,
     /// `offer` is newer than what is installed.
@@ -100,6 +101,7 @@ pub(super) fn items(offers: &[Offer], there: Option<&[InstalledPlugin]>) -> Vec<
     let style_of = |id: &str| id.strip_prefix("complete-").and_then(Style::parse);
     let mut out: Vec<Item> = Vec::new();
     let mut add = |p: InstalledPlugin, source: Installed| {
+        let target = p.target();
         let version = (!p.version.is_empty()).then_some(p.version);
         let preset = presets.iter().find(|x| x.id == p.id);
         let update = offers.iter().find(|o| {
@@ -121,6 +123,7 @@ pub(super) fn items(offers: &[Offer], there: Option<&[InstalledPlugin]>) -> Vec<
             touches: p.touches,
             network: p.network,
             plugin: Some(source),
+            target: Some(target),
             offer: update.cloned(),
             update: update.is_some(),
             complete: if there.is_none() {
@@ -138,11 +141,10 @@ pub(super) fn items(offers: &[Offer], there: Option<&[InstalledPlugin]>) -> Vec<
             add(p.clone(), Installed::There(p.enabled));
         }
     } else {
-        for p in plugin::report()
-            .iter()
-            .filter_map(|f| f.result.as_ref().ok())
-        {
-            add(p.into(), Installed::Here(p));
+        for f in plugin::report() {
+            if let (Ok(p), Some(row)) = (&f.result, InstalledPlugin::from_found(f)) {
+                add(row, Installed::Here(p));
+            }
         }
     }
     for o in offers {
@@ -163,6 +165,7 @@ pub(super) fn items(offers: &[Offer], there: Option<&[InstalledPlugin]>) -> Vec<
             network: e.network,
             category: Category::of(&e.provides),
             plugin: None,
+            target: None,
             offer: Some(o.clone()),
             update: false,
             complete: style_of(&e.id)
@@ -191,6 +194,7 @@ pub(super) fn items(offers: &[Offer], there: Option<&[InstalledPlugin]>) -> Vec<
             network: Some(false),
             category: Category::Effects,
             plugin: None,
+            target: None,
             offer: None,
             update: false,
             complete: Some(Complete::of(s)),

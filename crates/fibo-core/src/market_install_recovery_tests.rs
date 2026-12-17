@@ -196,3 +196,28 @@ fn host_killed_during_plugin_setup_restores_the_old_plugin_and_runs_recovery_scr
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_marketplace_update_checks_the_copy_shown_before_preparation() {
+    let plugins = tmp("early-change-plugins");
+    let catalog = tmp("early-change-catalog");
+    super::sweep_offer(&catalog, "1.0.0")
+        .install_into(&plugins)
+        .unwrap();
+    let shown = plugin::discover(&plugins).remove(0);
+    super::sweep_offer(&catalog, "3.0.0")
+        .install_into(&plugins)
+        .unwrap();
+    let next = super::sweep_offer(&catalog, "2.0.0");
+    let result = next
+        .prepare_for(&plugins, Some(&shown.target))
+        .and_then(Prepared::commit);
+    assert!(result.is_err(), "{shown:?} {result:?}");
+    assert!(next.prepare_for(&plugins, None).is_err());
+    let kept = plugin::check(&plugins.join("sweep")).unwrap();
+    assert_eq!(kept.version.as_deref(), Some("3.0.0"));
+    // An explicit CLI version selection can still downgrade intentionally.
+    next.install_into(&plugins).unwrap();
+    std::fs::remove_dir_all(catalog).unwrap();
+    std::fs::remove_dir_all(plugins).unwrap();
+}

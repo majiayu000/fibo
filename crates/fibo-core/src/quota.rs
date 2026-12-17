@@ -406,11 +406,15 @@ pub fn load(files: Vec<PathBuf>) -> (Vec<Source>, Vec<Loaded>) {
     (all, report)
 }
 
-static SOURCES: crate::plugin::Slot<(Vec<Source>, Vec<Loaded>)> = crate::plugin::Slot::new();
-/// Bumped on every reload, so the command loops of the sources replaced stop.
-static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-/// The last reading of each command source, by generation and index.
-static RAN: Mutex<Option<(u64, HashMap<usize, Quota>)>> = Mutex::new(None);
+struct Installed {
+    revision: u64,
+    sources: Vec<Source>,
+    report: Vec<Loaded>,
+}
+static SOURCES: crate::plugin::Slot<Installed> = crate::plugin::Slot::new();
+/// Command results are indexed by the positions in the current source list.
+/// Hold this lock across publication, never across plugin or file I/O.
+static RAN: Mutex<Option<HashMap<usize, Quota>>> = Mutex::new(None);
 /// File sources' last parsed document, by path and modification time. The document and not
 /// the reading: two sources may read one file through different pointers, and a reloaded
 /// source may change its pointers while the file stays as it was.
@@ -419,38 +423,64 @@ static READ: Mutex<Option<FileReadings>> = Mutex::new(None);
 
 /// Loads the installed plugins' sources once (after `plugin::install`).
 pub fn install() {
-    SOURCES.get_or_init(|| load(crate::plugin::files(crate::plugin::Kind::Quota)));
+    SOURCES.get_or_init(|| {
+        let (sources, report) = load(crate::plugin::files(crate::plugin::Kind::Quota));
+        Installed {
+            revision: 1,
+            sources,
+            report,
+        }
+    });
 }
 /// Loads them again after plugins changed (`plugin::reload`).
 pub(crate) fn reload() {
+    reload_from(|| load(crate::plugin::files(crate::plugin::Kind::Quota)));
+}
+
+fn reload_from(read: impl FnOnce() -> (Vec<Source>, Vec<Loaded>)) {
     if SOURCES.get().is_none() {
         return;
     }
-    GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    SOURCES.set(load(crate::plugin::files(crate::plugin::Kind::Quota)));
+    let (sources, report) = read();
+    let mut ran = RAN.lock().unwrap_or_else(|e| e.into_inner());
+    SOURCES.set(Installed {
+        revision: source_revision() + 1,
+        sources,
+        report,
+    });
+    *ran = None;
 }
+
+/// Identifies the declarations used by an in-flight quota read in this process.
+pub fn source_revision() -> u64 {
+    SOURCES.get().map_or(0, |s| s.revision)
+}
+
 pub fn report() -> &'static [Loaded] {
-    SOURCES.get().map_or(&[], |(_, r)| r.as_slice())
+    SOURCES.get().map_or(&[], |s| s.report.as_slice())
 }
 
 /// Every plugin's current reading. Files are read again when they changed; a command
 /// source starts its loop the first time and shows its last good reading.
 pub fn from_plugins() -> Vec<(Agent, Quota)> {
-    let Some((sources, _)) = SOURCES.get() else {
+    let mut ran = RAN.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(installed) = SOURCES.get() else {
         return vec![];
     };
-    let generation = GENERATION.load(std::sync::atomic::Ordering::SeqCst);
-    let mut out = Vec::new();
-    let mut ran = RAN.lock().unwrap_or_else(|e| e.into_inner());
-    if ran.as_ref().is_none_or(|(g, _)| *g != generation) {
-        *ran = Some((generation, HashMap::new()));
-        for (i, s) in sources.iter().enumerate() {
-            if s.command.is_some() {
-                start(i, s.clone(), generation);
+    let sources = &installed.sources;
+    let readings = ran
+        .get_or_insert_with(|| {
+            for (i, s) in sources.iter().enumerate() {
+                if s.command.is_some() {
+                    start(i, s.clone(), installed.revision);
+                }
             }
-        }
-    }
-    let ran = ran.as_ref().map(|(_, r)| r.clone()).unwrap_or_default();
+            HashMap::new()
+        })
+        .clone();
+    drop(ran);
+
+    let mut out = Vec::new();
     let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
     let read = read.get_or_insert_with(HashMap::new);
     for (i, s) in sources.iter().enumerate() {
@@ -473,7 +503,7 @@ pub fn from_plugins() -> Vec<(Agent, Quota)> {
                     .and_then(|(_, doc)| doc.as_ref())
                     .and_then(|doc| s.reading(doc, at))
             }
-            None => ran.get(&i).cloned(),
+            None => readings.get(&i).cloned(),
         };
         if let Some(q) = q {
             out.push((agent, q));
@@ -482,12 +512,23 @@ pub fn from_plugins() -> Vec<(Agent, Quota)> {
     out
 }
 
-fn start(i: usize, source: Source, generation: u64) {
+fn record_command(revision: u64, i: usize, reading: Option<Quota>) {
+    if let Some(readings) = RAN.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+        && source_revision() == revision
+    {
+        crate::quota_merge::settle(readings, i, reading);
+    }
+}
+
+fn start(i: usize, source: Source, revision: u64) {
     std::thread::spawn(move || {
-        let current = || GENERATION.load(std::sync::atomic::Ordering::SeqCst) == generation;
+        let current = || source_revision() == revision;
         while current() {
             let started = Instant::now();
             let ran = source.run();
+            if !current() {
+                break;
+            }
             crate::plugin_context::record(
                 &source.dir,
                 &format!("quota/{}", source.agent),
@@ -500,11 +541,7 @@ fn start(i: usize, source: Source, generation: u64) {
                     .duration_since(UNIX_EPOCH)
                     .map_or(0, |d| d.as_secs());
                 // A failed run never gets here: not knowing is not having none.
-                if let Some((g, readings)) = RAN.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
-                    && *g == generation
-                {
-                    crate::quota_merge::settle(readings, i, source.reading(&doc, now));
-                }
+                record_command(revision, i, source.reading(&doc, now));
             }
             let until = Instant::now() + Duration::from_secs(source.refresh_s);
             while current() && Instant::now() < until {
@@ -749,52 +786,7 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&root);
     }
-
-    /// One file, two sources, different pointers: each reads its own number, and a pointer
-    /// changed in the declaration takes effect though the file did not change.
-    #[test]
-    fn sources_sharing_a_file_each_read_their_own_pointer() {
-        let root = std::env::temp_dir().join(format!("kl-quota-shared-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let dir = root.join("plugins/q");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("plugin.json"),
-            r#"{"api":1,"id":"q","name":"q","provides":["quota"]}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("quota.json"),
-            r#"{"api":1,"sources":[
-              {"agent":"claude","file":"s.json","windows":[{"minutes":300,"used":"/claude"}]},
-              {"agent":"codex","file":"s.json","windows":[{"minutes":300,"used":"/codex"}]}]}"#,
-        )
-        .unwrap();
-        std::fs::create_dir_all(root.join("plugin-data/q")).unwrap();
-        std::fs::write(
-            root.join("plugin-data/q/s.json"),
-            r#"{"claude":11,"codex":77}"#,
-        )
-        .unwrap();
-        crate::plugin::install(&root);
-        install();
-        let used = || -> Vec<(String, u16)> {
-            from_plugins()
-                .into_iter()
-                .map(|(a, q)| (a.key().to_owned(), q.windows[0].used))
-                .collect()
-        };
-        assert_eq!(
-            used(),
-            [("Claude".to_owned(), 11), ("Codex".to_owned(), 77)]
-        );
-        std::fs::write(
-            dir.join("quota.json"),
-            r#"{"api":1,"sources":[{"agent":"claude","file":"s.json","windows":[{"minutes":300,"used":"/codex"}]}]}"#,
-        )
-        .unwrap();
-        crate::plugin::reload();
-        assert_eq!(used(), [("Claude".to_owned(), 77)]);
-        let _ = std::fs::remove_dir_all(&root);
-    }
 }
+
+#[cfg(test)]
+mod reload_tests;

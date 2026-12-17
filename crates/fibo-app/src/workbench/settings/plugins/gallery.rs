@@ -243,6 +243,7 @@ impl SettingsView {
         }
         let busy = self.market.working.is_some();
         if let Some(offer) = item.offer.clone() {
+            let replacing = item.target.clone();
             let text = if item.update {
                 t!("更新到 {version}", version = offer.entry.version)
             } else if item.complete.is_some() {
@@ -261,7 +262,7 @@ impl SettingsView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         if this.market.working.is_none() {
-                            this.install_offer(offer.clone(), cx);
+                            this.install_offer(offer.clone(), replacing.clone(), cx);
                         }
                     }));
             return (get.into_any_element(), true);
@@ -281,13 +282,22 @@ impl SettingsView {
             }));
             return (use_it.into_any_element(), true);
         }
-        if item.complete.is_some() && !item.enabled() {
-            let on = id.clone();
+        if item.complete.is_some()
+            && !item.enabled()
+            && let Some(target) = item.target.clone()
+        {
+            let name = item.name.clone();
             let enable = secondary(format!("complete-enable-{id}"), t!("打开并用这个")).on_click(
                 cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if this.market.working.is_none() {
-                        this.switch_plugin(on.clone(), true, false, cx);
+                        this.change_plugin(
+                            target.clone(),
+                            name.clone(),
+                            PluginChange::SetEnabled(true),
+                            false,
+                            cx,
+                        );
                     }
                 }),
             );

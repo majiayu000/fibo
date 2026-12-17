@@ -51,6 +51,8 @@ struct Forward {
     ssh_problem: Mutex<Option<String>>,
     /// Where it is forwarded to here: `<root>/workbench.sock`.
     local: PathBuf,
+    /// Another forward can reuse this socket after disconnection.
+    quotas: Mutex<quota::Asked>,
     /// Each way's `ssh -L` or `fibo remote dial`, by [`slot`].
     children: [Mutex<Option<Child>>; 2],
     stopped: AtomicBool,
@@ -69,6 +71,7 @@ impl Forward {
             preferred_relay: Mutex::new(None),
             ssh_problem: Mutex::new(None),
             local,
+            quotas: Mutex::default(),
             children: [Mutex::new(None), Mutex::new(None)],
             stopped: AtomicBool::new(false),
             ways: both.then(Default::default),

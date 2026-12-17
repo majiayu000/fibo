@@ -230,7 +230,7 @@ pub(super) fn send_message(
                 target.control.as_ref(),
                 started,
             ) {
-                eprintln!("terminal {id}: recording a sent image message: {error}");
+                log::warn!("terminal {id}: recording a sent image message: {error}");
             }
             return Ok(());
         }
@@ -611,7 +611,7 @@ fn record_session_input(shared: &Shared, id: &str, session: &str, entered: bool,
     });
     if let Err(error) = result {
         // A bookkeeping failure cannot undo bytes already written.
-        eprintln!("terminal {id}: recording sent chat input: {error}");
+        log::warn!("terminal {id}: recording sent chat input: {error}");
     }
 }
 

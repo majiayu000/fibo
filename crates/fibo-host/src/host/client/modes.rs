@@ -247,6 +247,7 @@ mod tests {
             recognition_subscribers: subscribers,
             event_subscribers: HashMap::new(),
             events: Default::default(),
+            status_log: Default::default(),
             exits: None,
             terminal_pids: HashMap::new(),
             agent_pids: HashMap::new(),

@@ -294,10 +294,11 @@ fn market_cmd(command: &str, mut args: impl Iterator<Item = String>) -> io::Resu
                     return Err(io::Error::other(t!("没有安装")));
                 }
             }
+            let enabled = prepared.enabled();
             let result = prepared.commit().map_err(io::Error::other);
             // Even a failed one may have changed what is installed.
             let told = tell_running();
-            let at = result?;
+            let at = result.inspect_err(|_| eprintln!("{told}"))?;
             println!(
                 "{}",
                 t!(
@@ -306,6 +307,14 @@ fn market_cmd(command: &str, mut args: impl Iterator<Item = String>) -> io::Resu
                     ver = offer.entry.version,
                     at = at.display()
                 )
+            );
+            println!(
+                "{}",
+                if enabled {
+                    t!("插件已启用")
+                } else {
+                    t!("插件仍处于停用状态")
+                }
             );
             println!("{told}");
             Ok(())
@@ -423,16 +432,24 @@ fn market_cmd(command: &str, mut args: impl Iterator<Item = String>) -> io::Resu
 
 /// Tells a running Fibo what changed, so nobody has to go and press 重新读取: the host
 /// reloads and passes it on to the app. What to tell the user about it.
-fn tell_running() -> &'static str {
+fn tell_running() -> String {
     let told = fibo_core::plugin_context::runtime().map(|r| {
         fibo_core::protocol::rpc(
             &r.join("workbench.sock"),
             &fibo_core::protocol::Request::ReloadPlugins,
         )
     });
+    reload_note(told)
+}
+
+fn reload_note(told: Option<io::Result<fibo_core::protocol::Reply>>) -> String {
     match told {
-        Some(Ok(_)) => t!("运行中的 Fibo 已经用上了"),
-        _ => t!("Fibo 没在运行，下次打开时生效"),
+        Some(Ok(fibo_core::protocol::Reply::Ok)) => t!("后台已重新读取插件").into(),
+        Some(Err(e)) if fibo_core::delivery::host_absent(&e) => {
+            t!("没有连接到后台，下次打开 Fibo 时会重新读取插件").into()
+        }
+        Some(Err(e)) => t!("未能确认后台重新读取插件，请点「重新读取」重试：{e}", e),
+        _ => t!("未能确认后台重新读取插件，请点「重新读取」重试").into(),
     }
 }
 

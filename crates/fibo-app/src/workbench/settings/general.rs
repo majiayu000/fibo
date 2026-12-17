@@ -111,6 +111,7 @@ impl SettingsView {
                 .into_any_element(),
             );
         }
+        let diagnostics = self.diagnostics_rows(cx);
         let hooks = self.hook_card(cx);
         self.cards(vec![
             (t!("启动"), start),
@@ -118,7 +119,67 @@ impl SettingsView {
             (t!("会话整理"), tidy),
             (t!("侧栏"), sidebar),
             ("GitHub", github),
+            (t!("诊断"), diagnostics),
         ])
+    }
+    /// 诊断: 详细日志, and where the window's and the host's logs are, to attach to a report.
+    fn diagnostics_rows(&mut self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let mut rows = Vec::new();
+        if self.shows(Page::General, t!("详细日志"), cx) {
+            let on = crate::ui::verbose_log::enabled(cx);
+            let toggle = self
+                .switch("verbose-log-toggle", on, cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.text_error = crate::ui::verbose_log::choose(!on, cx).err();
+                    if this.text_error.is_none() {
+                        cx.emit(SettingsAction::VerboseLog(!on));
+                    }
+                    cx.notify();
+                }));
+            rows.push(
+                self.row(
+                    true,
+                    t!("详细日志"),
+                    t!(
+                        "这台电脑的窗口和后台也记下调试信息。排查问题时打开，平时关着：日志会长得快"
+                    ),
+                    toggle,
+                )
+                .into_any_element(),
+            );
+        }
+        if self.shows(Page::General, t!("日志文件"), cx) {
+            let window_logs = fibo_platform::dirs::logs();
+            let host_log = self.runtime.as_ref().map(|r| r.join("host.log"));
+            let buttons = div()
+                .flex()
+                .gap(px(T::S8))
+                .when_some(window_logs, |d, dir| {
+                    d.child(
+                        secondary("show-app-log", t!("窗口日志"))
+                            .on_click(move |_, _, cx| cx.reveal_path(&dir)),
+                    )
+                })
+                .when_some(host_log, |d, path| {
+                    d.child(
+                        secondary("show-host-log", t!("后台日志"))
+                            .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                    )
+                })
+                .child(secondary("export-diagnostics", t!("导出诊断包")).on_click(
+                    cx.listener(|_, _, _, cx| cx.emit(SettingsAction::ExportDiagnostics)),
+                ));
+            rows.push(
+                self.row(
+                    rows.is_empty(),
+                    t!("日志文件"),
+                    t!("报告问题时把它们一起附上。导出诊断包会收齐这里和已打开的其他电脑的日志，密钥先去掉"),
+                    buttons,
+                )
+                .into_any_element(),
+            );
+        }
+        rows
     }
     fn default_agent_picker(&self, cx: &Context<Self>) -> gpui::Div {
         let selected = self.values.default_agent;

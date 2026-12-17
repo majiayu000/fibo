@@ -66,6 +66,9 @@ pub struct Store {
     /// The launch asked for while another action was in flight; it runs after `queued`.
     held_launch: Option<Launch>,
     recognition: RecognitionStatus,
+    /// A receipt can announce a replacement before its status arrives. The counters
+    /// are per host, so even a matching plugins revision must refresh once then.
+    plugins_pending: bool,
     /// When the status link to the host dropped, and why; `None` while it is up.
     cut_off_at: Option<(Instant, String)>,
     /// This outage's one automatic host start was made (`start_host_once`).
@@ -118,6 +121,7 @@ impl Store {
             queued: VecDeque::new(),
             held_launch: None,
             recognition: RecognitionStatus::default(),
+            plugins_pending: false,
             cut_off_at: None,
             host_started: false,
             host_start_failed: false,
@@ -151,6 +155,9 @@ impl Store {
     pub fn recognition(&self) -> &RecognitionStatus {
         &self.recognition
     }
+    pub fn plugins_changed(&self, revision: u64) -> bool {
+        self.plugins_pending || self.recognition.plugins_revision != revision
+    }
     /// A disconnected window still holds its last status. Do not present it as live.
     pub fn host_degraded(&self) -> bool {
         !self.link_down() && self.recognition.host_degraded()
@@ -174,6 +181,7 @@ impl Store {
         self.host_started = false;
         self.host_start_failed = false;
         self.recognition = status;
+        self.plugins_pending = false;
     }
     /// What the status subscription reported. The last status stays while the link is
     /// down; reconnecting brings a whole new one.
@@ -233,6 +241,7 @@ impl Store {
         }
         if let Some(previous) = self.instance().map(str::to_owned) {
             self.retired_instances.insert(previous);
+            self.plugins_pending = true;
         }
         self.feed = Feed::of(&self.socket, Some(instance));
         self.recognition.workspace_revision = 0;
@@ -558,13 +567,13 @@ fn stop_unplaced(socket: &Path, terminal: String) {
         _ => return,
     }
     if let Err(e) = rpc(socket, &Request::Stop { id: terminal }) {
-        eprintln!("停下没放进画面的终端失败: {e}");
+        log::warn!("停下没放进画面的终端失败: {e}");
     }
 }
 
 pub fn record_left(socket: &Path, at: u64) {
     if let Err(e) = rpc(socket, &Request::ClientLeft { at }) {
-        eprintln!("记录离开时间失败: {e}");
+        log::warn!("记录离开时间失败: {e}");
     }
 }
 /// Other pending actions deliberately coalesced by the window.

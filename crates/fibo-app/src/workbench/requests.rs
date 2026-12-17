@@ -224,7 +224,14 @@ impl Workbench {
         self.store.end_busy();
     }
     pub(super) fn request(&mut self, request: Request, cx: &mut Context<Self>) {
-        self.request_after(request, None, cx);
+        if matches!(request, Request::ReloadPlugins) {
+            // An install can outlive its panel. Even when idle, drain its
+            // automatic reload like a queued follow-up to keep the user's retry.
+            self.store.hold(request, None);
+            self.run_waiting(cx);
+        } else {
+            self.request_after(request, None, cx);
+        }
     }
 
     /// A retry keeps the earliest possible delivery time, even across
@@ -311,7 +318,12 @@ impl Workbench {
                     _ => None,
                 };
                 let resized = this.settle_resize(id.as_ref(), confirmed_revision);
-                if let Some(words) = &receipt.error {
+                if matches!(request, Request::ReloadPlugins)
+                    && this.shown_retry().is_some()
+                    && let Some(words) = &receipt.error
+                {
+                    this.show_toast(words.clone(), None, true, cx);
+                } else if let Some(words) = &receipt.error {
                     this.error = Some(words.clone());
                     let retry = if !receipt.can_retry(&request) {
                         None

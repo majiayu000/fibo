@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { keepNewest, pairLogged, picturesFor, sameWords, sendTarget, shownWords, wordsBeside, type SentPictures } from '../src/ui/sent';
 
 test('a message with pictures is found wherever the CLI put their tags', () => {
@@ -36,6 +37,17 @@ test('logging a picture does not flatten the text displayed and copied from the 
   expect(wordsBeside('[Image #1] [Image #2]')).toBe('');
   expect(shownWords('one [Image #1] two  words')).toBe('[1 张图片] one two  words');
   expect(shownWords(text)).toBe(text);
+});
+
+test('picture-only bubbles have no copy gesture, but captions and tap actions still work', () => {
+  const output = execFileSync(process.execPath, [new URL('./native/picture-copy.ts', import.meta.url).pathname], {
+    cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', timeout: 5000,
+  });
+  // Disabled, tap, copy: no copy gesture for a thumbnail without words.
+  expect(JSON.parse(output)).toEqual([
+    [true, false, false], [false, false, true], [false, false, true],
+    [false, true, false], [false, true, true], [true, false, false],
+  ]);
 });
 
 test('written while the computer is away, a message still knows its conversation', () => {
