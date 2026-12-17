@@ -6,6 +6,7 @@ fn child_dialog(text: &str) -> ChildDialog {
     }
 }
 mod async_question_tests;
+mod codex_failed_turn_tests;
 mod doing_tests;
 mod time_tests;
 mod turn_tests;

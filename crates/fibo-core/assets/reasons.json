@@ -1,6 +1,6 @@
 {
   "api": 1,
-  "version": "2026-11-02",
+  "version": "2026-12-17",
   "max_width": 24,
   "rules": [
     { "id": "subagent", "kind": "waiting", "match": "^子 Agent ?(?P<name>[^：]*)：(?P<rest>[\\s\\S]*)$", "say": "子 Agent {rest:phrase}", "note": "Codex 子 Agent 在等：说清是子 Agent，原因照常换成短语" },
@@ -24,7 +24,8 @@
     { "id": "official-dialog", "kind": "waiting", "match": "^有对话框打开", "say": "有对话框" },
     { "id": "generic-input", "kind": "waiting", "match": "^(?:Agent 等待你的输入|等待你的输入|等待你处理)", "say": "", "note": "只说在等，状态词已经说了，不加原因" },
 
-    { "id": "session-limit", "kind": "error", "match": "(?i)hit your session limit · resets (?P<at>\\d{1,2}(?::\\d{2})?\\s?[ap]m)", "say": "额度用完 · {at} 恢复" },
+    { "id": "session-limit", "kind": "error", "match": "(?i)hit your (?:session|\\d+-hour) limit · resets (?P<at>\\d{1,2}(?::\\d{2})?\\s?[ap]m)", "say": "额度用完 · {at} 恢复", "note": "Claude：session limit，后来改叫 5-hour limit" },
+    { "id": "codex-usage-limit", "kind": "error", "match": "(?i)hit your usage limit[\\s\\S]*?try again at (?P<day>[a-z]{3} \\d{1,2})(?:st|nd|rd|th)?,", "say": "额度用完 · {day} 恢复", "note": "Codex：try again at Dec 22nd, 2026 7:04 AM，只留日期，时间放不下" },
     { "id": "weekly-limit", "kind": "error", "match": "(?i)weekly limit|1-week quota|7-day usage limit|已用满 7 天", "say": "周额度用完" },
     { "id": "usage-limit", "kind": "error", "match": "(?i)usage limit|session limit|quota (?:has been|is) exhausted|quota will|credits are required|credit usage limit|usage-credits|your \\S+ \\d+ limit|使用上限|用量上限|额度已用尽|共享额度", "say": "额度用完" },
     { "id": "rate-limited", "kind": "error", "match": "(?i)\\(429\\)|throttling|rate limit", "say": "被限流" },
@@ -32,7 +33,7 @@
     { "id": "account-hold", "kind": "error", "match": "(?i)account is on hold|claude\\.ai/restricted", "say": "账号受限" },
     { "id": "no-access", "kind": "error", "match": "(?i)does not have access|not authorized|分组已删除|api error: 403\\b", "say": "没有权限" },
     { "id": "overloaded", "kind": "error", "match": "(?i)\\b529\\b|overloaded|访问量过大|过载", "say": "服务繁忙" },
-    { "id": "insufficient-funds", "kind": "error", "match": "(?i)\\b402\\b|insufficient (?:account )?funds|more credits", "say": "余额不足" },
+    { "id": "insufficient-funds", "kind": "error", "match": "(?i)\\b402\\b|insufficient (?:account )?funds|more credits|credit balance is too low", "say": "余额不足" },
     { "id": "server-error", "kind": "error", "match": "(?i)server-side issue|api error: 5\\d\\d", "say": "服务出错" },
     { "id": "model-unavailable", "kind": "error", "match": "(?i)issue with the selected model|model .* (?:does not exist|not found)|model is unavailable|modelcode：不存在", "say": "模型不可用" },
     { "id": "mid-response", "kind": "error", "match": "(?i)mid-response|mid-stream|stopped arriving|stream idle timeout|connection (?:closed|dropped)|econnreset", "say": "回复中断" },
