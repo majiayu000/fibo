@@ -23,7 +23,7 @@ pub fn notify(
     _token: Option<&str>,
 ) {
     if let Err(e) = fibo_platform::desktop::notify(title, body, sound) {
-        eprintln!("fibo: notification not shown: {e}");
+        log::warn!("notification not shown: {e}");
     }
 }
 pub fn play_sound() {}

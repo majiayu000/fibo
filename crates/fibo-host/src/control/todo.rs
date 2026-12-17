@@ -362,8 +362,13 @@ fn note_session(w: &Workspace, task: &str) -> Option<String> {
 
 fn note(a: Args) -> io::Result<()> {
     let w = workspace(&a.socket)?;
-    let text = a.text(1)?;
     let due = due_flag(&a)?;
+    // Only moving the day writes no note: a note is progress, and any note turns
+    // 未开始 into 有进展. A claim of done still needs its evidence.
+    let text = match (a.has_arg(1), &due) {
+        (false, Some(_)) if !a.has("done") => None,
+        _ => Some(a.text(1)?),
+    };
     let task = pick(&w, &a)?.id.clone();
     let session = note_session(&w, &task);
     // The day first: a host too old for it refuses before the note is written, so a
@@ -377,6 +382,9 @@ fn note(a: Args) -> io::Result<()> {
             },
         )?;
     }
+    let Some(text) = text else {
+        return Ok(());
+    };
     deliver_edit(
         &a,
         Edit::AddTaskNote {

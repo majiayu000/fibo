@@ -253,6 +253,10 @@ impl Workbench {
         cx.subscribe(&view, |this, view, action, cx| match action {
             SettingsAction::Close => this.close_settings(cx),
             SettingsAction::HooksChanged => this.read_hooks(cx),
+            SettingsAction::ExportDiagnostics => this.export_diagnostics(cx),
+            SettingsAction::VerboseLog(on) => {
+                crate::app_log::tell_own_host(this.store.socket(), *on);
+            }
             SettingsAction::MachinesChanged => {
                 // The list as the file now has it; machines new to it are reached next frame.
                 this.reload_machines(cx);

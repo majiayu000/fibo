@@ -29,6 +29,13 @@ pub fn config_home() -> Option<PathBuf> {
         .or_else(imp::default_config_home)
 }
 
+/// Where this account's Fibo keeps the window's log and crash reports: `~/Library/Logs/Fibo`
+/// on a Mac, `$XDG_STATE_HOME/fibo` (else `~/.local/state/fibo`) on Linux,
+/// `%LOCALAPPDATA%\Fibo\Logs` on Windows. The host's log stays in its runtime.
+pub fn logs() -> Option<PathBuf> {
+    imp::logs()
+}
+
 /// Whether a program was left here by the system starting it, not by anyone choosing a folder:
 /// `/` from Finder and Dock, the Windows folder or a bare drive from Task Scheduler and the like.
 pub fn is_system_start(dir: &Path) -> bool {

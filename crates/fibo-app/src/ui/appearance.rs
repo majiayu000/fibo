@@ -220,7 +220,7 @@ fn save_launch_colors(cx: &mut App) {
     }
     match colors.save(&state.runtime) {
         Ok(()) => cx.global_mut::<LaunchColorState>().saved = Some(colors),
-        Err(error) => eprintln!("fibo: saving terminal launch colors: {error}"),
+        Err(error) => log::warn!("saving terminal launch colors: {error}"),
     }
 }
 pub fn preview(file: Option<&ThemeFile>, cx: &mut App) {
