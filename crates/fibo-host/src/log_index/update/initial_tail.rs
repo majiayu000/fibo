@@ -127,3 +127,21 @@ impl Index {
         Ok(())
     }
 }
+
+/// What only a hook said survives a rebuild from the log: the shells a Stop listed are in
+/// no log record, so a rebuild would end a turn whose jobs still run until its next Stop.
+/// Only for the same turn, the same last question, as the log now reads it.
+pub(super) fn keep_hook_background(
+    previous: &fibo_core::content::Content,
+    card: &mut fibo_core::content::Content,
+) {
+    if card.background.is_none()
+        && previous.background.is_some()
+        && previous.turn == card.turn
+        && !card.asks.is_empty()
+        && previous.asks.last() == card.asks.last()
+    {
+        card.background = previous.background;
+        card.shells = previous.shells.clone();
+    }
+}

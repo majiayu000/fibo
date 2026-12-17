@@ -595,19 +595,22 @@ impl Index {
             // without a question yet still belongs to a different turn.
             let card = &mut parser.card;
             if let (Some(previous), Some(ask), Some(start)) =
-                (previous, card.asks.last(), &card.turn_start_source)
+                (&previous, card.asks.last(), &card.turn_start_source)
             {
                 if previous.asks.last() == Some(ask)
                     && start.offset < card.from_offset
                     && start.offset <= ask.source.offset
                 {
                     card.turn_key_before_recovery = if previous.turn_key == card.turn_key {
-                        previous.turn_key_before_recovery
+                        previous.turn_key_before_recovery.clone()
                     } else {
-                        previous.turn_key
+                        previous.turn_key.clone()
                     };
                 }
             }
+        }
+        if let Some(previous) = &previous {
+            initial_tail::keep_hook_background(previous, &mut parser.card);
         }
         if self.recent(updated) {
             if let Some(q) = c
