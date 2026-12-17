@@ -266,8 +266,8 @@ fn codex_start_and_prompt_on_opposite_sides_of_the_tail() {
 fn the_prefix_is_not_a_new_turn_when_the_start_is_out_of_reach() {
     let f = Fixture::new();
     let (path, _, _) = long_claude_reply(&f);
-    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
-    file.set_len(9 * 1024 * 1024).unwrap();
+    let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.seek(SeekFrom::Start(9 * 1024 * 1024)).unwrap();
     writeln!(file).unwrap();
     append(
         &path,
