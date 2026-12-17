@@ -367,3 +367,47 @@ fn a_first_read_keeps_a_turn_that_ended_before_the_tail_ended() {
     let card = index.card(path.to_str().unwrap()).unwrap().unwrap();
     assert_eq!(card.turn, fibo_core::content::Turn::Completed);
 }
+
+#[test]
+fn a_rebuild_keeps_the_shells_a_stop_listed_until_the_next_turn() {
+    use fibo_core::content::Turn;
+    let f = Fixture::new();
+    let (path, _, next) = long_claude_reply(&f);
+    let key = path.to_str().unwrap();
+    let mut index = f.index();
+    index.update(Agent::Claude, &path, false).unwrap();
+    assert_eq!(index.card(key).unwrap().unwrap().turn, Turn::Completed);
+    // Its Stop hook listed a shell still running; only the saved state knows. Then the
+    // rules changed, so the next start rebuilds the card from the log.
+    let background = serde_json::json!({"agents": 0, "shells": 1, "monitors": 0, "crons": 0});
+    let shells = serde_json::json!([{"id": "b1", "description": "等 8 个测试 Run"}]);
+    index
+        .db
+        .execute(
+            "UPDATE session_content SET
+             parser=json_set(parser,'$._rules',24,'$.card.background',json(?1),'$.card.shells',json(?2)),
+             projection=json_set(projection,'$.background',json(?1),'$.shells',json(?2))
+             WHERE path=?3",
+            rusqlite::params![background.to_string(), shells.to_string(), key],
+        )
+        .unwrap();
+    drop(index);
+
+    let mut index = f.index();
+    index.bootstrap().unwrap();
+    let card = index.card(key).unwrap().unwrap();
+    assert_eq!(card.turn, Turn::Completed);
+    assert_eq!(
+        card.background.map(|b| b.shells),
+        Some(1),
+        "the rebuild kept it"
+    );
+    assert_eq!(card.shells[0].id, "b1");
+
+    // A new question is a new turn: what the last Stop listed goes with the old one.
+    append(&path, serde_json::from_str(&next).unwrap());
+    index.update(Agent::Claude, &path, false).unwrap();
+    let card = index.card(key).unwrap().unwrap();
+    assert_eq!(card.background, None);
+    assert!(card.shells.is_empty());
+}
