@@ -52,9 +52,9 @@ Download from the [latest release](https://github.com/majiayu000/fibo/releases/l
 brew install --cask majiayu000/tap/fibo
 ```
 
-Open Fibo, run `claude` or `codex` in its terminal, and the session shows up in the sidebar. A release downloaded from GitHub updates itself; one installed with Homebrew updates with `brew upgrade --cask fibo` (see [How do I update?](#faq)).
+Open Fibo, run `claude` or `codex` in its terminal, and the session shows up in the sidebar. On macOS, update the GitHub release in Fibo, or run `brew upgrade --cask fibo` for a Homebrew install (see [How do I update?](#faq)).
 
-**Windows (preview):** run `Fibo-Setup-<version>.exe`; it installs for your user only, no admin needed. The installer is not code-signed yet, so SmartScreen warns about an unknown publisher: choose *More info*, then *Run anyway*. The Windows build does not update itself; run the newer installer to update, after ending the terminals in Fibo first: on Windows the host cannot yet hand its terminals to the new version. 0.1.4 was tried on a real Windows x64 machine.
+**Windows (preview):** run `Fibo-Setup-<version>.exe` from the official release page. It installs for the current user without administrator access. The preview installer is unsigned, so Windows may warn about the publisher. For updates, see the [FAQ](#faq). Version 0.1.4 was tested on a physical Windows x64 machine.
 
 **Linux (preview):** on Ubuntu 24.04, x64 or arm64, run `sudo apt install ./fibo_<version>_amd64.deb` (or `fibo_<version>_arm64.deb`). It does not update itself: it checks GitHub once a day like the Mac build and shows a newer version in the status bar with a link to the release page; install the newer package to update. It has been installed and run on CI runners and in a fresh container, not yet on a real desktop.
 
@@ -156,7 +156,11 @@ The app automatically checks for updates with one `GET` to the GitHub API at mos
 Settings › General › Check PR and CI status is off by default. When enabled, viewing a board card, opening its details or hovering over a sidebar session asks the session's computer to query GitHub with `gh`, at most once a minute per folder on each computer. If `gh` is missing, signed out or offline, Fibo shows no PR information. Other network activity depends on fetching the remote plugin catalog, adding a webhook or SSH machine, or installing a plugin.
 
 **How do I update?**
-A release build checks GitHub once a day and shows the new version in the status bar; click it, or use Settings › About › Check for updates. Fibo downloads the release zip, checks it against the release's `SHA256SUMS`, checks that it is signed by Fibo's Developer ID (team `C5UWZ934C2`) and passes Gatekeeper, swaps it in place of the running app and restarts; every terminal keeps running. Nothing is installed if a check fails. Installed with Homebrew: run `brew upgrade --cask fibo`. In a folder you cannot write to (an app owned by root): download it from the release page. A build from source never updates itself; `git pull` and rebuild.
+**macOS (direct download):** Fibo checks GitHub daily. Click the new version in the status bar, or check from Settings › About. Fibo verifies the ZIP against `SHA256SUMS`, checks Fibo’s Developer ID (team `C5UWZ934C2`) and Gatekeeper, and replaces and restarts the app. Running terminals are handed over. If the app folder is not writable, download the new version from the release page. For Homebrew, use `brew upgrade --cask fibo`.
+
+**Windows (installed preview):** click the offered update in Fibo. Finish your terminal work first: the installer closes running terminals and starts the new version. Fibo checks the installer against the release’s SHA-256 checksum; the installer is still unsigned. If you are on 0.1.3 or earlier or cannot update in Fibo, use the installer from the official release page.
+
+**Ubuntu preview:** install the newer `.deb` from the release page. If you build from source, pull the changes and rebuild.
 
 **Does Fibo change my agent settings?**
 Hooks go into an agent's settings file only when you install them: `fibo hooks install`, Settings › General, or starting an agent from the first-run welcome page with its hook box ticked (it is ticked by default, and the page names the file it changes). `fibo hooks uninstall` removes them. Without hooks, state comes from transcripts and the screen.
