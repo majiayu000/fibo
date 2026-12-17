@@ -158,8 +158,8 @@ fibo todo list [--all] [--json]            没做完的待办，到期的排最�
 fibo todo show [--task <待办>] [--json]      看一条：用户写的、验收标准、进展
 fibo todo add <标题|-> [--said <原话>] [--done-when <标准>] [--due <日期>] [--space <空间>] [--work] [--json]
                                            记一件事，默认只记下来自哪个会话；--done-when 写什么算做完；--due 哪天再看（2026-12-30 或 12-30）；--work 表示这个会话就在做它
-fibo todo note <文字|-> [--task <待办>] [--due <日期>|none] [--done]
-                                           写进展：做了什么、剩什么、要用户定什么；--due 改到期日，none 清掉；--done 表示已完成，文字写证据，等用户确认"),
+fibo todo note [<文字|->] [--task <待办>] [--due <日期>|none] [--done]
+                                           写进展：做了什么、剩什么、要用户定什么；--due 改到期日，none 清掉，只改日期时不写文字，不留进展；--done 表示已完成，文字写证据，等用户确认"),
     },
     Command {
         name: "remote",
@@ -671,6 +671,9 @@ impl Args {
                     .map_err(|_| io::Error::other(t!("--{name} 需要数字", name)))
             })
             .unwrap_or(Ok(default))
+    }
+    pub(crate) fn has_arg(&self, i: usize) -> bool {
+        self.positional.get(i).is_some()
     }
     fn arg(&self, i: usize, what: &str) -> io::Result<&str> {
         self.positional.get(i).map(String::as_str).ok_or_else(|| {
