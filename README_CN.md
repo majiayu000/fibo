@@ -42,7 +42,7 @@
 
 ---
 
-> 最新版 [v0.1.7](https://github.com/majiayu000/fibo/releases/latest) 支持 macOS 14 及以上的 Apple 芯片和 Intel Mac，已签名并通过 Apple 公证。Windows x64 和 Ubuntu 24.04（x64、arm64）为预览版。本次在 CI 上验证，Windows 旧版也做过实机测试。Windows 安装程序尚未签名。Fibo 原名 Mooring，更早叫 Keepline，之前放在 [majiayu000/keepline](https://github.com/majiayu000/keepline) 的 `next/` 目录里；那个仓库保留上一代（Bun 命令行、网页仪表盘、Tauri 菜单栏）。
+> 最新版 [v0.1.8](https://github.com/majiayu000/fibo/releases/latest) 支持 macOS 14 及以上的 Apple 芯片和 Intel Mac，已签名并通过 Apple 公证。Windows x64 和 Ubuntu 24.04（x64、arm64）为预览版。本次在 CI 上验证，Windows 旧版也做过实机测试。Windows 安装程序尚未签名。Fibo 原名 Mooring，更早叫 Keepline，之前放在 [majiayu000/keepline](https://github.com/majiayu000/keepline) 的 `next/` 目录里；那个仓库保留上一代（Bun 命令行、网页仪表盘、Tauri 菜单栏）。
 
 ## 安装
 
@@ -56,7 +56,7 @@ brew install --cask majiayu000/tap/fibo
 
 1. 打开 Fibo。如果欢迎页提示没找到命令，先看「安装说明」，装好后点「装好了，重新查找」。如果已经进入终端，跳过欢迎页的操作。
 2. 在欢迎页确认目录，或点「选择项目文件夹…」，再点「空终端」。在终端里运行 `claude` 或 `codex`。
-3. 保留第一个会话，按默认快捷键 **⌘T** 新建标签，再运行一次同一个命令或换另一个。到左栏查看两个会话。在 Fibo 之外启动的会话只出现在看板上。
+3. 保留第一个会话，按默认快捷键 **⌘T** 新建标签，再运行一次同一个命令或换另一个。在左栏分别点开两个会话，确认各自回到对应的任务。「未关联的终端」里的条目不算。
 
 从 GitHub 下载的发布版会自己更新，用 Homebrew 装的用 `brew upgrade --cask fibo` 更新（见[常见问题](#常见问题)里的「怎么更新」）。
 
@@ -167,7 +167,9 @@ App 只会自动检查更新，每天最多向 GitHub API 查询一次最新版�
 **Fibo 会改我的 Agent 配置吗？**
 hook 只在你安装时才写进 Agent 的配置文件：`fibo hooks install`、「设置 › 通用」，或在第一次打开的欢迎页里勾着「启动时一起装上」启动 Agent（默认勾着，页面上写明改哪个文件）。`fibo hooks uninstall` 会移除。不装 hook 时，状态从对话记录和画面读。
 
-hook 之外，打包版每次启动还会准备命令行：`/opt/homebrew/bin` 或 `/usr/local/bin` 可写时，在里面放一个 `fibo` 链接（以前装过 Mooring 的还会更新原有的 `mooring` 链接）；有 `~/.codex` 时，往 `~/.codex/skills/fibo` 写一个 skill，告诉 Codex 怎么用 `fibo todo`。`fibo setup` 看放了哪些；`fibo setup remove` 全部拿掉，以后启动也不再放（删 App 之前跑一次，就不会留下指向空处的链接），`fibo setup install` 放回来。从源码构建的不做这两件事。
+在 Mac 上，打包版的后台进程启动时还会尝试在 `/opt/homebrew/bin` 或 `/usr/local/bin` 放一个 `fibo` 链接，并更新已有的 `mooring` 链接。如果这个进程使用的 Codex 主目录存在，Fibo 会在 `$CODEX_HOME/skills/fibo`（默认是 `~/.codex/skills/fibo`）写一个介绍 `fibo todo` 的 skill，不会覆盖别人写的同名 skill。从源码构建的版本会跳过这些操作。
+
+`fibo setup` 会列出 Fibo 放的链接和 skill。它查的是**当前终端**里的 Codex 主目录，可能和后台进程用的不同。查看或移除 skill 时，两处要用同一个主目录。删 App 前运行 `fibo setup remove` 可以移除这些链接和 skill，并关闭自动设置；`fibo setup install` 可以重新开启。
 
 **怎么用手机连过来？**
 桌面端在本机完全独立运行，不需要账号或服务器。想在离开电脑时用手机看状态、审批或发话，现阶段请按[自建中继说明](docs/relay/self-host.md)部署 `fibo-relay`，在「设置 › 手机与远程」填入中继地址，再用仓库 [`mobile/`](mobile/) 下的 Expo 应用扫码配对；两端之间用 Noise 端到端加密，中继读不到内容。手机 App 目前要从源码编译，还没有公开的安装包，也没有默认的托管中继。

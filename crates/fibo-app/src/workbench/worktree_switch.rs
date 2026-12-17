@@ -11,8 +11,7 @@ impl Workbench {
         self.git_branch(dir, cx).is_some()
     }
 
-    /// The branch button beside ＋ and the corresponding palette command opt in
-    /// only for this launch. Neither changes the Agent picker's remembered switch.
+    /// Option-＋ creates directly, without changing the Agent picker's remembered switch.
     pub(super) fn open_worktree_tab(&mut self, cx: &mut Context<Self>) {
         // Option-＋ can arrive before branch discovery. The host doing the
         // creation decides whether the folder is a repository.
@@ -23,7 +22,7 @@ impl Workbench {
         }
         self.launch_in_slot(
             Launch {
-                worktree: true,
+                worktree: Some(Default::default()),
                 ..Launch::default()
             },
             cx,
@@ -34,7 +33,7 @@ impl Workbench {
         let title = t!("在新 worktree 里新建终端");
         let button = icon_button("new-worktree", "icons/worktree.svg", title)
             .tooltip(move |_, cx| cx.new(|_| TextTip(title.into())).into())
-            .on_click(cx.listener(|this, _, _, cx| this.open_worktree_tab(cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.show_worktree_form(window, cx)));
         #[cfg(feature = "visual-test")]
         let button = button.relative().child(
             gpui::canvas(
@@ -65,7 +64,7 @@ impl Workbench {
         }
         self.launch_in_slot(
             Launch {
-                worktree,
+                worktree: worktree.then(Default::default),
                 ..Launch::default()
             },
             cx,
@@ -109,7 +108,7 @@ impl Workbench {
             .tooltip(|_, cx| {
                 cx.new(|_| {
                     TextTip(
-                        t!("新分支 fibo/…，从当前 HEAD 开，放在仓库旁边的 <仓库名>-worktrees 里")
+                        t!("新分支 fibo/…，从当前 HEAD 开，放在仓库旁边的 <仓库名>.worktrees 里")
                             .into(),
                     )
                 })

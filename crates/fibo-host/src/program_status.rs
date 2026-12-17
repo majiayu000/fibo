@@ -41,6 +41,9 @@ pub const PROBE_REPLY: &[u8] =
 /// One record as the program reported it, its `app` inherited when it gave none.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Said {
+    /// Derived only for the displayed record. Handoff carries the records themselves.
+    #[serde(skip)]
+    pub child_pending: bool,
     pub state: String,
     pub kind: Option<String>,
     pub progress: Option<u8>,
@@ -50,8 +53,13 @@ pub struct Said {
 }
 
 impl Said {
+    fn pending(&self) -> bool {
+        fibo_core::program_state::pending(&self.state)
+    }
+
     pub fn report(self, since: u64) -> ProgramReport {
         ProgramReport {
+            child_pending: self.child_pending,
             since,
             state: self.state,
             kind: self.kind,
@@ -214,6 +222,7 @@ impl Scanner {
             .and_then(|p| p.parse().ok())
             .filter(|p| *p <= 100);
         let said = |state: &str, progress| Said {
+            child_pending: false,
             state: state.into(),
             kind: None,
             progress,
@@ -238,6 +247,17 @@ impl Scanner {
         }
     }
 
+    fn child_pending(&self) -> bool {
+        self.records
+            .iter()
+            .any(|(id, record)| !id.is_empty() && record.pending())
+    }
+
+    /// The reader may not have published its latest scan under the Host lock yet.
+    pub(crate) fn pending(&self) -> bool {
+        self.records.values().any(Said::pending)
+    }
+
     /// The record the host shows: the root, else the most urgent child, its `app` taken
     /// from the nearest ancestor that has one.
     fn shown(&self) -> Option<Said> {
@@ -254,6 +274,7 @@ impl Scanner {
                 .min_by_key(|(id, r)| (urgency(&r.state), id.matches('/').count()))
         })?;
         let mut said = said.clone();
+        said.child_pending = id.is_empty() && self.child_pending();
         let mut at = id.as_str();
         while said.app.is_empty() && !at.is_empty() {
             at = at.rsplit_once('/').map_or("", |(parent, _)| parent);
@@ -299,6 +320,7 @@ fn parse(body: &[u8]) -> Option<Report> {
         return None;
     }
     let said = Said {
+        child_pending: false,
         state: state.into(),
         kind: fields
             .get("kind")
@@ -370,6 +392,7 @@ mod tests {
     }
     fn said(state: &str) -> Said {
         Said {
+            child_pending: false,
             state: state.into(),
             kind: None,
             progress: None,
@@ -433,7 +456,7 @@ mod tests {
         assert_eq!(s.records.len(), MAX_RECORDS);
         assert_eq!(s.partial.len(), LONGEST);
         let frame = s.handoff(None).unwrap();
-        eprintln!(
+        log::info!(
             "program status handoff: {} records, {} bytes",
             s.records.len(),
             frame.len()
@@ -455,6 +478,7 @@ mod tests {
         assert_eq!(
             got.change,
             Some(Some(Said {
+                child_pending: false,
                 state: "blocked".into(),
                 kind: Some("permission".into()),
                 progress: Some(40),

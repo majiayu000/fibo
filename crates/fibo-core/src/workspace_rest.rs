@@ -20,6 +20,7 @@ macro_rules! rest_fields {
             pending_tasks,
             lost_agents,
             agent_launch,
+            agent_runs,
             agent_starts,
             background_jobs,
             quiet_spaces,

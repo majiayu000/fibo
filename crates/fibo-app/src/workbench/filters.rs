@@ -9,6 +9,21 @@ pub(super) struct SpaceFilter {
 }
 
 impl SpaceFilter {
+    pub(super) fn new(host: Option<&str>, id: &str) -> Self {
+        Self {
+            host: host.map(str::to_owned),
+            id: id.to_owned(),
+        }
+    }
+
+    /// Keys for the window's UI state must also be distinct across machines.
+    pub(super) fn key(&self) -> String {
+        match &self.host {
+            None => self.id.clone(),
+            Some(host) => format!("remote:{}:{host}:{}", host.len(), self.id),
+        }
+    }
+
     pub(super) fn local(id: String) -> Self {
         Self { host: None, id }
     }

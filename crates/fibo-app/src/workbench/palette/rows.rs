@@ -42,8 +42,7 @@ impl Workbench {
                 Hit::NewWorktree => (
                     glyph(not_ui!("＋")),
                     t!("在新 worktree 里新建终端").into(),
-                    t!("新分支 fibo/…，从当前 HEAD 开，放在仓库旁边的 <仓库名>-worktrees 里")
-                        .into(),
+                    t!("选择起始分支，命名新工作树").into(),
                     String::new(),
                     String::new(),
                 ),

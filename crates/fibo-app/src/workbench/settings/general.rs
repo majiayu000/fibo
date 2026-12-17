@@ -52,18 +52,20 @@ impl SettingsView {
                 } else {
                     t!("{value} 天", value)
                 };
+                let change = if away {
+                    Setting::AwayMinutes {
+                        seen: selected,
+                        value,
+                    }
+                } else {
+                    Setting::StaleDays {
+                        seen: selected,
+                        value,
+                    }
+                };
                 choices = choices.child(
-                    segment(format!("{away}-{value}"), text, value == selected).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.change(cx, |v| {
-                                if away {
-                                    v.away_minutes = value;
-                                } else {
-                                    v.stale_days = value;
-                                }
-                            })
-                        }),
-                    ),
+                    segment(format!("{away}-{value}"), text, value == selected)
+                        .on_click(cx.listener(move |this, _, _, cx| this.change(cx, change))),
                 );
             }
             tidy.push(
@@ -109,6 +111,7 @@ impl SettingsView {
                 .into_any_element(),
             );
         }
+        let diagnostics = self.diagnostics_rows(cx);
         let hooks = self.hook_card(cx);
         self.cards(vec![
             (t!("启动"), start),
@@ -116,23 +119,84 @@ impl SettingsView {
             (t!("会话整理"), tidy),
             (t!("侧栏"), sidebar),
             ("GitHub", github),
+            (t!("诊断"), diagnostics),
         ])
     }
+    /// 诊断: 详细日志, and where the window's and the host's logs are, to attach to a report.
+    fn diagnostics_rows(&mut self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let mut rows = Vec::new();
+        if self.shows(Page::General, t!("详细日志"), cx) {
+            let on = crate::ui::verbose_log::enabled(cx);
+            let toggle = self
+                .switch("verbose-log-toggle", on, cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.text_error = crate::ui::verbose_log::choose(!on, cx).err();
+                    if this.text_error.is_none() {
+                        cx.emit(SettingsAction::VerboseLog(!on));
+                    }
+                    cx.notify();
+                }));
+            rows.push(
+                self.row(
+                    true,
+                    t!("详细日志"),
+                    t!(
+                        "这台电脑的窗口和后台也记下调试信息。排查问题时打开，平时关着：日志会长得快"
+                    ),
+                    toggle,
+                )
+                .into_any_element(),
+            );
+        }
+        if self.shows(Page::General, t!("日志文件"), cx) {
+            let window_logs = fibo_platform::dirs::logs();
+            let host_log = self.runtime.as_ref().map(|r| r.join("host.log"));
+            let buttons = div()
+                .flex()
+                .gap(px(T::S8))
+                .when_some(window_logs, |d, dir| {
+                    d.child(
+                        secondary("show-app-log", t!("窗口日志"))
+                            .on_click(move |_, _, cx| cx.reveal_path(&dir)),
+                    )
+                })
+                .when_some(host_log, |d, path| {
+                    d.child(
+                        secondary("show-host-log", t!("后台日志"))
+                            .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                    )
+                })
+                .child(secondary("export-diagnostics", t!("导出诊断包")).on_click(
+                    cx.listener(|_, _, _, cx| cx.emit(SettingsAction::ExportDiagnostics)),
+                ));
+            rows.push(
+                self.row(
+                    rows.is_empty(),
+                    t!("日志文件"),
+                    t!("报告问题时把它们一起附上。导出诊断包会收齐这里和已打开的其他电脑的日志，密钥先去掉"),
+                    buttons,
+                )
+                .into_any_element(),
+            );
+        }
+        rows
+    }
     fn default_agent_picker(&self, cx: &Context<Self>) -> gpui::Div {
+        let selected = self.values.default_agent;
         div()
             .relative()
             .child(
-                secondary("default-agent", self.values.default_agent.name())
+                secondary("default-agent", selected.name())
                     .w(px(T::SETTINGS_AGENT_WIDTH))
                     .justify_between()
                     .child("▾")
-                    .on_click(cx.listener(|this, _, window, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.agent_menu = if this.agent_menu.is_some() {
                             None
                         } else {
-                            Some(this.values.default_agent)
+                            Some((selected, selected))
                         };
-                        if let Some(agent) = this.agent_menu
+                        if let Some((_, agent)) = this.agent_menu
                             && let Some(ix) = Agent::all().iter().position(|a| *a == agent)
                         {
                             this.agent_scroll.scroll_to_item(ix);
@@ -141,7 +205,7 @@ impl SettingsView {
                         cx.notify();
                     })),
             )
-            .when_some(self.agent_menu, |d, highlighted| {
+            .when_some(self.agent_menu, |d, (seen, highlighted)| {
                 d.child(
                     gpui::deferred(
                         gpui::anchored()
@@ -182,20 +246,17 @@ impl SettingsView {
                                         cx.notify();
                                     }))
                                     .children(Agent::all().into_iter().map(|agent| {
+                                        let change = Setting::DefaultAgent { seen, value: agent };
                                         button(format!("agent-{}", agent.name()), agent.name())
                                             .w_full()
                                             .justify_between()
                                             .when(agent == highlighted, |d| {
                                                 d.bg(T::color(T::button_hover()))
                                             })
-                                            .child(if agent == self.values.default_agent {
-                                                "✓"
-                                            } else {
-                                                ""
-                                            })
+                                            .child(if agent == selected { "✓" } else { "" })
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.agent_menu = None;
-                                                this.change(cx, |v| v.default_agent = agent);
+                                                this.change(cx, change);
                                                 cx.notify();
                                             }))
                                     })),
@@ -208,14 +269,20 @@ impl SettingsView {
 
     /// Keep menu keys inside settings; Esc dismisses only the open picker.
     pub(super) fn agent_menu_key(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(highlighted) = self.agent_menu else {
+        let Some((seen, highlighted)) = self.agent_menu else {
             return;
         };
         match key {
             "escape" => self.agent_menu = None,
             "enter" | "space" => {
                 self.agent_menu = None;
-                self.change(cx, |v| v.default_agent = highlighted);
+                self.change(
+                    cx,
+                    Setting::DefaultAgent {
+                        seen,
+                        value: highlighted,
+                    },
+                );
             }
             "up" | "down" => {
                 let agents = Agent::all();
@@ -225,7 +292,7 @@ impl SettingsView {
                 } else {
                     (i + agents.len() - 1) % agents.len()
                 };
-                self.agent_menu = Some(agents[next]);
+                self.agent_menu = Some((seen, agents[next]));
                 self.agent_scroll.scroll_to_item(next);
             }
             _ => {}

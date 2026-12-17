@@ -1,6 +1,13 @@
 //! The `Workspace` methods that change it; the ones that only read stay in `model.rs`.
 use super::*;
 
+fn remind_in_an_hour() -> Outcome {
+    Outcome::Deferred {
+        reason: t!("在手机上选了稍后提醒").into(),
+        until: crate::time::now() + 3600,
+    }
+}
+
 fn validate_outcome(outcome: &Outcome) -> Result<(), String> {
     if let Outcome::Deferred { reason, until } = outcome
         && (reason.trim().is_empty() || *until == 0)
@@ -8,6 +15,40 @@ fn validate_outcome(outcome: &Outcome) -> Result<(), String> {
         return Err(t!("稍后再看需要原因和时间").into());
     }
     Ok(())
+}
+
+impl Settings {
+    /// Applying the same choice twice is harmless. A third value belongs to
+    /// someone else's change and must be shown before it can be replaced.
+    pub fn changed(&self, change: Setting) -> Result<Self, String> {
+        fn choose<T: Eq>(current: T, seen: T, value: T) -> Result<T, String> {
+            if current != seen && current != value {
+                return Err(t!("这项设置刚被改过，请核对最新值后再选").into());
+            }
+            Ok(value)
+        }
+
+        let mut next = self.clone();
+        match change {
+            Setting::Notifications { seen, value } => {
+                next.notifications = choose(self.notifications, seen, value)?
+            }
+            Setting::Sound { seen, value } => next.sound = choose(self.sound, seen, value)?,
+            Setting::StaleDays { seen, value } => {
+                next.stale_days = choose(self.stale_days, seen, value)?
+            }
+            Setting::AwayMinutes { seen, value } => {
+                next.away_minutes = choose(self.away_minutes, seen, value)?
+            }
+            Setting::DefaultAgent { seen, value } => {
+                next.default_agent = choose(self.default_agent, seen, value)?
+            }
+        }
+        if !(1..=365).contains(&next.stale_days) || !(1..=1440).contains(&next.away_minutes) {
+            return Err(t!("天数须为 1–365，离开分钟数须为 1–1440").into());
+        }
+        Ok(next)
+    }
 }
 
 impl Workspace {
@@ -69,23 +110,31 @@ impl Workspace {
     }
     fn complete_review(
         &mut self,
+        facts: &Workspace,
         id: &str,
         seen: &SeenSession,
         version: &str,
-        terminal: Option<&str>,
+        run: Option<&AgentRun>,
+        input: Option<u64>,
     ) -> Result<(), String> {
-        let session = self.check_seen(id, seen)?;
-        if self.session_outcome_version(id).as_deref() != Some(version) {
+        let session = facts.check_seen(id, seen)?;
+        if facts.session_outcome_version(id).as_deref() != Some(version) {
             return Err(t!("这次看到的结局已变，请刷新后再操作").into());
         }
-        if crate::status::live_terminal(self, session).map(|t| t.id.as_str()) != terminal
-            || terminal.is_some_and(|t| self.current_agent(t).is_none_or(|s| s.id != id))
+        if run.is_some() && (input.is_none() || facts.review_input(id) != input) {
+            return Err(t!("终端有新输入或关闭条件已变化，已保留画面").into());
+        }
+        let terminal = run.map(|r| r.terminal.as_str());
+        if crate::status::live_terminal(facts, session).map(|t| t.id.as_str()) != terminal
+            || run.is_some_and(|r| {
+                r.session != id || facts.agent_run(&r.terminal).as_ref() != Some(r)
+            })
         {
             return Err(t!("这个会话的终端已变，请刷新后再验收").into());
         }
         let now = crate::content::now();
-        if !crate::status::can_complete_review(self, session, now) {
-            return Err(t!("这个会话现在不能验收，请刷新后再操作").into());
+        if let Some(reason) = crate::status::review_refusal(facts, session, now) {
+            return Err(reason);
         }
         if let Some(terminal) = terminal {
             self.edit_tabs(Edit::ClosePane {
@@ -194,21 +243,7 @@ impl Workspace {
             // Default only on the first proven association, not on moves/resumes.
             let first_binding = prior.is_none_or(|i| self.agent_sessions[i].terminal.is_none());
             if first_binding && observed.task.is_none() {
-                observed.task = self
-                    .pending_tasks
-                    .get(terminal_id)
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        self.terminal_tab(&terminal.id)
-                            .and_then(|t| t.default_task.clone())
-                    })
-                    // A todo you closed takes no new conversation, even from its own tab.
-                    .filter(|id| {
-                        !matches!(
-                            self.task_outcomes.get(id),
-                            Some(Outcome::Completed | Outcome::Abandoned)
-                        )
-                    });
+                observed.task = self.next_task_id(terminal_id).map(str::to_owned);
             }
             if observed.current {
                 let newly_current = prior.is_none_or(|i| {
@@ -305,16 +340,19 @@ impl Workspace {
         }
     }
     pub fn edit(&mut self, edit: Edit) -> Result<(), String> {
-        match edit {
-            Edit::Settings(settings) => {
-                if !(1..=365).contains(&settings.stale_days)
-                    || !(1..=1440).contains(&settings.away_minutes)
-                {
-                    return Err(t!("天数须为 1–365，离开分钟数须为 1–1440").into());
-                }
-                self.settings = settings;
-            }
+        self.edit_with_snapshot(edit, None)
+    }
 
+    /// Review and conditional closure need live evidence. This read-only snapshot may
+    /// omit archived sessions. Always apply edits to the full workspace.
+    pub fn edit_with_snapshot(
+        &mut self,
+        edit: Edit,
+        snapshot: Option<&Workspace>,
+    ) -> Result<(), String> {
+        match edit {
+            Edit::Settings(_) => return Err(t!("请更新 Fibo 后再改设置，现有设置已保留").into()),
+            Edit::SetSetting(change) => self.settings = self.settings.changed(change)?,
             Edit::UpdateTask(task) => self.replace_task(task)?,
             Edit::EditTask { before, after } => self.edit_task(&before, after)?,
             Edit::TaskEvidence {
@@ -324,6 +362,20 @@ impl Workspace {
                 attach,
             } => {
                 self.edit_task_evidence(&task, &criterion, evidence, attach)?;
+            }
+            Edit::SnoozeSession { id, seen } => {
+                return self.edit(Edit::SetOutcome {
+                    id,
+                    seen: Some(seen),
+                    outcome: remind_in_an_hour(),
+                });
+            }
+            Edit::SnoozeTask { id, seen } => {
+                return self.edit(Edit::SetTaskOutcome {
+                    id,
+                    seen: Some(seen),
+                    outcome: remind_in_an_hour(),
+                });
             }
             Edit::SetTaskOutcome { id, outcome, seen } => {
                 if !self.tasks.iter().any(|t| t.id == id) {
@@ -383,6 +435,21 @@ impl Workspace {
                 *existing = space;
             }
             Edit::AddTask(task) => self.push_task(task)?,
+            Edit::NoteTask {
+                space,
+                title,
+                description,
+            } => self.add_task_from(
+                Task {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    space,
+                    title,
+                    description,
+                    acceptance: vec![],
+                    agent: self.settings.default_agent,
+                },
+                None,
+            )?,
             Edit::AddTaskFrom { task, session } => self.add_task_from(task, session)?,
             Edit::AddTaskNote {
                 task,
@@ -390,6 +457,7 @@ impl Workspace {
                 text,
                 done,
             } => self.add_task_note(task, session, text, done)?,
+            Edit::SetTaskDue { task, due } => self.set_task_due(task, due)?,
             edit @ (Edit::CreateTab { .. }
             | Edit::RenameTab { .. }
             | Edit::MoveTab { .. }
@@ -476,12 +544,53 @@ impl Workspace {
                 }
                 self.change_outcome(&id, outcome, at, not_ui!("用户操作"))?;
             }
-            Edit::CompleteReview {
+            Edit::CompleteReview {} => return Err(t!("请更新 Fibo 后重新验收，已保留画面").into()),
+            Edit::AcceptReview {
                 id,
                 seen,
                 version,
-                terminal,
-            } => self.complete_review(&id, &seen, &version, terminal.as_deref())?,
+                run,
+                input,
+            } => self.complete_review(
+                snapshot.ok_or(t!("这个会话现在不能验收，请刷新后再操作"))?,
+                &id,
+                &seen,
+                &version,
+                run.as_ref(),
+                input,
+            )?,
+            Edit::CloseCompleted {
+                run,
+                input,
+                turn,
+                version,
+            } => {
+                let changed = t!("完成记录、运行的 Agent 或轮次已变化，已保留画面");
+                let facts = snapshot.ok_or(changed)?;
+                let s = facts.current_agent(&run.terminal).ok_or(changed)?;
+                if s.outcome != Outcome::Completed
+                    || facts.session_outcome_version(&s.id).as_ref() != Some(&version)
+                    || facts.current_turn(&s.id) != Some(turn.as_str())
+                    || facts.agent_run(&run.terminal).as_ref() != Some(&run)
+                    || crate::status::live_terminal(facts, s).is_none()
+                    || facts
+                        .content
+                        .get(&s.id)
+                        .and_then(|c| c.ended_turn())
+                        .is_none()
+                {
+                    return Err(changed.into());
+                }
+                if facts.review_input(&s.id) != Some(input) {
+                    return Err(t!("终端有新输入或关闭条件已变化，已保留画面").into());
+                }
+                if let Some(reason) = crate::status::close_refusal(facts, s) {
+                    return Err(reason);
+                }
+                self.edit_tabs(Edit::ClosePane {
+                    terminal: run.terminal,
+                })?;
+            }
             Edit::AssignTask { id, task } => {
                 if task
                     .as_ref()

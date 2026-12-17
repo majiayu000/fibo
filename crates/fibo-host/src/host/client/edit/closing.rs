@@ -28,6 +28,18 @@ pub(super) fn capture(host: &Host, ids: &[String]) -> io::Result<Option<PendingC
     }))
 }
 
+/// A conditional close names one terminal. terminal_groups captures the shell
+/// first and a distinct foreground group last, if one exists. Windows handles
+/// whole trees by the owning shell and has no Unix foreground group.
+pub(super) fn owns_foreground(close: &PendingClose, owner: (u32, u64)) -> bool {
+    let [plan] = close.plans.as_slice() else {
+        return false;
+    };
+    plan.groups
+        .last()
+        .is_some_and(|group| group.members.contains(&owner))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Delivery {
     First,
@@ -58,7 +70,9 @@ pub(super) fn finish(
     });
     release_ended(host);
     if let Some(request) = request {
-        host.store.close_progress(request, &closing)?;
+        host.store
+            .close_progress(request, &closing)
+            .map_err(|e| io::Error::other(t!("画面已关闭，终端停止进度未确认：{e}", e)))?;
         for plan in &closing.plans {
             if let Some(state) = host
                 .closed
@@ -99,20 +113,19 @@ fn stop_original(
     if let Some(position) = plan {
         let original = plans[position].clone();
         if delivery == Delivery::Replay {
-            let armed = host
-                .closed
-                .get(id)
-                .is_some_and(|state| state.armed() && state.handed == original);
-            if !armed && !resume_closed_terminal(host, original, None) {
-                plans.remove(position);
+            // targets still contains this terminal because dispatch failed or
+            // its acknowledgement did. The deadline alone is not a receipt.
+            if resume_closed_terminal(host, original, None) {
+                return Err(io::Error::other(t!("原终端仍在退出，请稍后重试")));
             }
+            plans.remove(position);
             return Ok(());
         }
         return dispatch_close(host, original, request);
     }
 
-    // Older unresolved receipts only held the owning shell. Reclaim it only
-    // if its original identity can still be checked by this host.
+    // Older records without a saved group cannot authorize a second HUP.
+    // A later foreground job may now share that same shell.
     let current_start = inspect::started_micros(target.pid);
     let reused = target
         .started
@@ -120,6 +133,9 @@ fn stop_original(
         .is_some_and(|(first, current)| first != current);
     let same_start = target.started.is_some() && target.started == current_start;
     let original_exists = same_start || (!reused && process::exists(target.pid as i32));
+    if delivery == Delivery::Replay && original_exists {
+        return Err(io::Error::other(t!("缺少原进程组记录，无法确认停止")));
+    }
     if let Some(terminal) = host.terminals.get(id).cloned() {
         let same_host =
             host.instance == instance && !reused && (target.started.is_none() || !original_exists);
@@ -140,4 +156,83 @@ fn stop_original(
         return Ok(());
     }
     Err(io::Error::other(t!("原终端未连接，无法确认停止")))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn replay_keeps_a_failed_stop_pending_until_the_original_job_leaves() {
+        use super::*;
+        use std::process::{Command, Stdio};
+
+        let (mut host, root) = crate::host::tests::fixture();
+        // Stay alive on an open pipe until wait closes it, on every platform.
+        let mut command = Command::new("git");
+        command
+            .args(["hash-object", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null());
+        process::no_console(&mut command);
+        let (mut child, group) = process::Group::spawn(&mut command).unwrap();
+        let pid = child.id();
+        let birth = inspect::started_micros(pid).unwrap();
+        let id = "original";
+        let request = RequestId::fresh();
+        let plan = HandedClose {
+            terminal: id.into(),
+            groups: vec![HandedStopGroup {
+                id: pid as i32,
+                members: vec![(pid, birth)],
+            }],
+            deadline_ms: u64::MAX,
+        };
+        let pending = PendingClose {
+            host_instance: host.instance.clone(),
+            targets: vec![StopTarget {
+                terminal: id.into(),
+                pid,
+                started: Some(birth),
+            }],
+            plans: vec![plan.clone()],
+        };
+        let write = NamedWrite::new(&request, "original close").unwrap();
+        // A failed HUP leaves both the target and its armed deadline.
+        host.commit_applying(
+            host.workspace.clone(),
+            Some(AppliedRequest {
+                write,
+                space: None,
+                closing: Some(&pending),
+                opening: None,
+                outcome_version: None,
+            }),
+        )
+        .unwrap();
+        let armed = Arc::new(Closing::new(plan));
+        host.closed.insert(id.into(), Arc::clone(&armed));
+        let other = NamedWrite::new(&request, "unrelated edit").unwrap();
+        assert!(super::super::replay(&mut host, Some(other))
+            .unwrap_err()
+            .to_string()
+            .contains("请求号"));
+        let replay = super::super::replay(&mut host, Some(write));
+        let kept = host.store.pending_close(&request).unwrap();
+        let live = child.try_wait().unwrap().is_none();
+        let status = child.wait().unwrap();
+        drop((child, group)); // Release the process handle before checking its disappearance.
+        assert!(status.success());
+        assert!(
+            replay.is_err(),
+            "the stop failed and the original group still exists"
+        );
+        assert!(live && Arc::ptr_eq(&armed, &host.closed[id]));
+        assert_eq!(kept.unwrap().targets.len(), 1);
+        assert!(super::super::replay(&mut host, Some(write))
+            .unwrap()
+            .is_some());
+        assert_eq!(host.store.settled(&request).unwrap(), Some(Ok(())));
+        assert!(host.store.pending_close(&request).unwrap().is_none());
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

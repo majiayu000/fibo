@@ -127,8 +127,11 @@ pub(super) fn refresh_agents(
 ) -> io::Result<()> {
     let (workspace, watched) = {
         let host = lock(shared)?;
-        let watched: std::collections::HashSet<String> =
-            host.agent_pids.values().cloned().collect();
+        let watched: std::collections::HashSet<String> = host
+            .agent_pids
+            .values()
+            .map(|p| p.session.clone())
+            .collect();
         (host.workspace.clone(), watched)
     };
     let mut processes = crate::recognition::processes(&workspace)?;
@@ -257,7 +260,7 @@ pub(super) fn watch_registries(shared: &Shared, roots: &[(Agent, std::path::Path
                     // A failed identification waits for the next registry change; only a
                     // broken watch restarts this thread's loop.
                     if let Err(error) = refresh.observe(refresh_registered(&shared)) {
-                        eprintln!("Agent registry refresh failed: {error}");
+                        log::warn!("Agent registry refresh failed: {error}");
                     }
                 }
             })();
@@ -265,7 +268,7 @@ pub(super) fn watch_registries(shared: &Shared, roots: &[(Agent, std::path::Path
             if started.elapsed() > SUBSCRIPTION_RETRY_MAX {
                 retry = SUBSCRIPTION_RETRY_MIN;
             }
-            eprintln!("Agent registry watch stopped, retrying in {retry:?}: {error}");
+            log::warn!("Agent registry watch stopped, retrying in {retry:?}: {error}");
             thread::sleep(retry);
             retry = (retry * 2).min(SUBSCRIPTION_RETRY_MAX);
         }
@@ -322,7 +325,27 @@ pub(super) fn check_screen_wait(
     shared: &Shared,
     id: &str,
 ) -> io::Result<Option<Instant>> {
-    // Capture the viewport, last input time and read timestamp once under the terminal lock.
+    // The same PTY may have been rebound while the screen rules ran.
+    let binding = |host: &Host| {
+        host.workspace.current_agent(id).map(|s| {
+            (
+                s.id.clone(),
+                host.workspace.current_turn(&s.id).map(str::to_owned),
+                host.run_token(id).map(str::to_owned),
+                s.runtime,
+            )
+        })
+    };
+    let host = lock(shared)?;
+    if !host
+        .terminals
+        .get(id)
+        .is_some_and(|t| Arc::ptr_eq(t, terminal))
+    {
+        return Ok(None);
+    }
+    let original = binding(&host);
+    drop(host);
     let (tail, input_at, read_at) = {
         let live = lock(terminal)?;
         if live.exited {
@@ -331,27 +354,37 @@ pub(super) fn check_screen_wait(
         let tail = live.vt.tail_text(usize::from(live.rows))?;
         (tail, live.input_at, Instant::now())
     };
-    // Before any conversation there may be a trust/update prompt, read on every quiet screen.
-    // Each CLI uses its own screen rules; one with no Agent yet uses the default ones.
-    let agent = {
-        let mut host = lock(shared)?;
-        host.read_first_asks(id, &tail)?;
-        let agent = host.workspace.current_agent(id).map(|s| s.runtime);
-        if agent.is_none() && !host.screen_waits.get(id).is_some_and(|e| e.waiting()) {
-            return Ok(None);
-        }
-        agent
-    };
+    let agent = original.as_ref().map(|(_, _, _, runtime)| *runtime);
     let rules = agent.map_or_else(
         crate::screen_rules::default_rules,
         crate::screen_rules::rules,
     );
-    let seen = crate::screen_rules::explain(rules, &tail);
+    let mut seen = crate::screen_rules::explain(rules, &tail);
     let settle = input_at.map(|at| at + INPUT_SETTLE);
-    if let Some(settle) = settle.filter(|at| seen.waiting() && *at > Instant::now()) {
+    if let Some(settle) =
+        settle.filter(|at| agent.is_some() && seen.waiting() && *at > Instant::now())
+    {
         return Ok(Some(settle));
     }
+    if seen.approval().is_some() || crate::screen_plan::is_plan(&seen) {
+        let context = lock(terminal)?.vt.tail_text(400)?;
+        approval::bind_context(&mut seen, &context)?;
+    }
     let mut host = lock(shared)?;
+    if !host
+        .terminals
+        .get(id)
+        .is_some_and(|t| Arc::ptr_eq(t, terminal))
+    {
+        return Ok(None);
+    }
+    if original != binding(&host) || host.waits.get(id).is_some_and(|w| w.changed > read_at) {
+        return Ok(Some(Instant::now() + SCREEN_QUIET));
+    }
+    host.read_first_asks(id, &tail)?;
+    if agent.is_none() && !host.screen_waits.get(id).is_some_and(|e| e.waiting()) {
+        return Ok(None);
+    }
     if answered_since(
         seen.waiting(),
         host.screen_answered.get(id).copied(),
@@ -402,7 +435,7 @@ impl Host {
     /// just took over checks each bound pane's screen before it has asked a bare `claude`
     /// which conversation it runs, and an idle one draws nothing to be checked again.
     pub(super) fn cli_pid(&self, s: &AgentSession) -> Option<u32> {
-        let named = self.agent_pids.iter().find(|(_, id)| **id == s.id);
+        let named = self.agent_pids.iter().find(|(_, p)| p.session == s.id);
         named.map(|(pid, _)| *pid).or_else(|| {
             let terminal = s.terminal.as_ref()?;
             let shell = self
@@ -592,7 +625,7 @@ pub(super) fn probe_after_submission(shared: &Shared, terminal: &str) -> io::Res
             Ok(())
         })();
         if let Err(e) = result {
-            eprintln!("Agent startup identification: {e}");
+            log::info!("Agent startup identification: {e}");
         }
     });
     Ok(())

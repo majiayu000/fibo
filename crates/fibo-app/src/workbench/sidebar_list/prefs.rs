@@ -19,20 +19,30 @@ pub(in crate::workbench) struct SidebarPrefs {
     pub view_menu: Option<gpui::Point<gpui::Pixels>>,
     /// 会话优先 narrowed to one space's sessions by clicking its chip; None lists every
     /// space. Not saved: a new launch starts on everything.
-    pub space_filter: Option<String>,
+    pub space_filter: Option<SpaceFilter>,
     /// The machine (its host in `machines.json`) the column shows alone. Not saved.
     pub machine_scope: Option<String>,
-    /// Host alias and space id for the remote space shown alone. Not saved.
-    pub machine_space: Option<(String, String)>,
     /// 先不管这台's menu: which machine and where it was opened. Not saved.
     pub machine_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
     pub(in crate::workbench) motion: super::super::sidebar_motion::SidebarMotion,
     pub(in crate::workbench) scroll: ListScroll,
 }
 impl SidebarPrefs {
-    pub fn machine_space_for(&self, host: &str) -> Option<&str> {
-        let (owner, space) = self.machine_space.as_ref()?;
-        (host == owner).then_some(space)
+    pub fn filtered_space(&self, host: Option<&str>) -> Option<&str> {
+        let target = self.space_filter.as_ref()?;
+        (target.host.as_deref() == host).then_some(target.id.as_str())
+    }
+
+    /// Clicking the same chip again clears the filter without reopening the tab.
+    pub fn toggle_filter(&mut self, target: SpaceFilter) -> bool {
+        self.space_filter = (self.space_filter.as_ref() != Some(&target)).then_some(target);
+        self.space_filter.is_some()
+    }
+
+    pub fn discard_unrelated_filter(&mut self, host: Option<&str>, space: Option<&str>) {
+        if self.filtered_space(host).is_none_or(|id| Some(id) != space) {
+            self.space_filter = None;
+        }
     }
 
     fn path() -> Option<PathBuf> {
@@ -62,7 +72,6 @@ impl SidebarPrefs {
             view_menu: None,
             space_filter: None,
             machine_scope: None,
-            machine_space: None,
             machine_menu: None,
             motion: Default::default(),
             scroll: Default::default(),
@@ -119,6 +128,28 @@ impl SidebarPrefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_id_on_another_machine_selects_instead_of_cancelling() {
+        let mut prefs = SidebarPrefs::default();
+        for host in [None, Some("far"), Some("studio"), None] {
+            let target = SpaceFilter::new(host, "shared");
+            assert!(prefs.toggle_filter(target.clone()));
+            for other in [None, Some("far"), Some("studio")] {
+                assert_eq!(
+                    prefs.filtered_space(other),
+                    (other == host).then_some("shared")
+                );
+            }
+            prefs.discard_unrelated_filter(host, Some("shared"));
+            assert_eq!(prefs.space_filter.as_ref(), Some(&target));
+        }
+        assert!(!prefs.toggle_filter(SpaceFilter::local("shared".into())));
+        assert!(prefs.space_filter.is_none());
+        prefs.toggle_filter(SpaceFilter::new(Some("far"), "shared"));
+        prefs.discard_unrelated_filter(None, Some("shared"));
+        assert!(prefs.space_filter.is_none());
+    }
 
     #[test]
     fn sidebar_windows_save_only_their_changed_field() -> std::io::Result<()> {

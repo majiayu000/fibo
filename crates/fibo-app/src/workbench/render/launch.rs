@@ -7,7 +7,7 @@ impl Workbench {
     /// every terminal over. A window started the wrong way can only be opened again: the
     /// host it starts would inherit the same.
     pub(super) fn launch_chip(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
-        if let Some((_, fixed)) = crate::lifecycle::misplaced_host() {
+        if let Some((host, fixed)) = crate::lifecycle::misplaced_host() {
             let text = match (self.restarting, fixed.first()) {
                 (true, _) => t!("正在重启后台…"),
                 (false, Some(LaunchIssue::RemoteSession)) => {
@@ -19,9 +19,9 @@ impl Workbench {
             return Some(
                 button("restart-misplaced-host", text)
                     .text_color(T::color(T::secondary()))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.restarting {
-                            this.request_close(Closing::Host, cx);
+                            this.request_close(Closing::Host(host.clone()), cx);
                         }
                     }))
                     .into_any_element(),

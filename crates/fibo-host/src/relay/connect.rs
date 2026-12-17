@@ -103,7 +103,7 @@ pub(super) async fn stay_connected(
         let (ended, was_up) =
             connect_with_cache(base, code, key.as_deref(), &name, socket, live, &mut routes).await;
         let (pause, again, state) = after(ended, was_up, &mut wait)?;
-        eprintln!("fibo remote: 和中继断开：{again:?}");
+        log::warn!("和中继断开：{again:?}");
         live.state(state, again);
         tokio::time::sleep(pause).await;
     }
@@ -228,7 +228,7 @@ async fn connect_with_cache(
             Err(_) => return (Ended::Lost(t!("中继没有回应注册").into()), false),
         }
     };
-    eprintln!("fibo remote: 已连上中继 {base:?}");
+    log::info!("已连上中继 {base:?}");
     live.state(RemoteState::Connected, String::new());
 
     // Split control and data lanes: control frames (Wopened, Wclose, Routes, handshake answers,
@@ -314,7 +314,7 @@ async fn connect_with_cache(
                     close(&ctrl_tx, &id, code, reason).await;
                     if let Some(Session::Open { device, .. }) = sessions.remove(&id) {
                         live.left(&id);
-                        eprintln!("fibo remote: 设备 {device:?} {}", why.label());
+                        log::info!("设备 {device:?} {}", why.label());
                         devices::log(
                             &log,
                             json!({ "event": "dropped", "device": device, "why": reason }),
@@ -382,7 +382,7 @@ async fn connect_with_cache(
                         // control: a computer turned down to less is refused, not served
                         // the phone protocol it never asked for.
                         Some((d, _)) if d.kind == Kind::Computer && d.role != Role::Full => {
-                            eprintln!("fibo remote: 电脑 {:?} 不是完全控制，已拒绝", d.name);
+                            log::warn!("电脑 {:?} 不是完全控制，已拒绝", d.name);
                             devices::log(
                                 &log,
                                 json!({ "event": "refused", "device": d.id, "why": "computer without full control" }),
@@ -411,7 +411,7 @@ async fn connect_with_cache(
                                         initial_credit = about.len() as u64;
                                         let _ = ctrl_tx.send(to_phone(proto, &id, &sealed));
                                     }
-                                    Err(e) => eprintln!("fibo remote: 电脑 {id:?}：{e:?}"),
+                                    Err(e) => log::warn!("电脑 {id:?}：{e:?}"),
                                 }
                             }
                             Some(Session::AwaitingProof {
@@ -424,7 +424,7 @@ async fn connect_with_cache(
                             })
                         }
                         None => {
-                            eprintln!("fibo remote: 设备 {device:?} 没有配对或密钥不对，已拒绝");
+                            log::warn!("设备 {device:?} 没有配对或密钥不对，已拒绝");
                             devices::log(&log, json!({ "event": "refused", "device": device }));
                             close(&ctrl_tx, &id, close::UNPAIRED, "not paired").await;
                             None
@@ -440,7 +440,7 @@ async fn connect_with_cache(
                     ..
                 }) => match recv.open(payload) {
                     Err(e) => {
-                        eprintln!("fibo remote: 手机 {id:?} 断开：{e:?}");
+                        log::info!("手机 {id:?} 断开：{e:?}");
                         close(&ctrl_tx, &id, close::BAD_MESSAGE, "bad message").await;
                         None
                     }
@@ -507,21 +507,17 @@ async fn connect_with_cache(
                         ) {
                             Ok(bridge) => bridge,
                             Err(e) => {
-                                eprintln!("fibo remote: 手机 {id:?} 无法启动会话：{e:?}");
+                                log::warn!("手机 {id:?} 无法启动会话：{e:?}");
                                 close(&ctrl_tx, &id, close::NORMAL, "session unavailable").await;
                                 continue;
                             }
                         };
                         if let Err(e) = bridge.deliver(opened) {
-                            eprintln!("fibo remote: 手机 {id:?} 断开：{e:?}");
+                            log::info!("手机 {id:?} 断开：{e:?}");
                             close(&ctrl_tx, &id, close::BAD_MESSAGE, "bad message").await;
                             continue;
                         }
-                        eprintln!(
-                            "fibo remote: 「{:?}」已连上（{}）",
-                            device.name,
-                            device.role.label()
-                        );
+                        log::debug!("「{:?}」已连上（{}）", device.name, device.role.label());
                         devices::log(
                             &log,
                             json!({ "event": "connected", "device": device.id, "name": device.name, "role": device.role, "kind": device.kind }),
@@ -548,7 +544,7 @@ async fn connect_with_cache(
                         since,
                     }),
                     Err(e) => {
-                        eprintln!("fibo remote: 手机 {id:?} 断开：{e:?}");
+                        log::info!("手机 {id:?} 断开：{e:?}");
                         live.left(&id);
                         close(&ctrl_tx, &id, close::BAD_MESSAGE, "bad message").await;
                         None
@@ -609,7 +605,7 @@ async fn connect_with_cache(
                 Ok(Frame::Wclose { id, .. }) => {
                     if let Some(Session::Open { device, .. }) = sessions.remove(&id) {
                         live.left(&id);
-                        eprintln!("fibo remote: 设备 {device:?} 已离开");
+                        log::debug!("设备 {device:?} 已离开");
                         devices::log(&log, json!({ "event": "left", "device": device }));
                     }
                 }

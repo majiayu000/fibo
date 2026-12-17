@@ -12,6 +12,7 @@ use crate::{
 };
 use fibo_core::{model::*, protocol::*};
 use gpui::{Context, Entity, Focusable, Window, div, prelude::*, px};
+use requests::ShownSession;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -29,10 +30,12 @@ pub struct Workbench {
     title_drag: bool,
     error: Option<String>,
     /// The request whose outcome is unknown, for 重试 to send again under its id.
-    unsure: Option<requests::Retry>,
-    /// A session a notification asked for before it was loaded, and the page the user was
-    /// on then: opened once it loads, unless the user has moved on.
-    pending_route: Option<(String, nav::SavedPage)>,
+    unsure: Option<(std::rc::Rc<str>, requests::Retry)>,
+    /// An embedded host can fail while hidden. It owns its own retry.
+    remote_note: Option<String>,
+    /// The notification route and the visible host, page and pane while it loads.
+    /// A newer choice takes precedence even if the local tab never changed.
+    pending_route: Option<(String, nav::Spot)>,
     /// The older host is being stopped; the app quits and reopens once it is gone.
     restarting: bool,
     /// 「重新连接」 is checking for the host and starting one if it is gone.
@@ -72,6 +75,10 @@ pub struct Workbench {
 #[derive(Clone)]
 struct PaneMenu {
     terminal: String,
+    task: Option<String>,
+    shown: Option<ShownSession>,
+    /// An unbound Agent also has no shown conversation. Only a shell gets Ctrl-C.
+    shell: bool,
     position: gpui::Point<gpui::Pixels>,
     page: MenuPage,
     /// The path right-clicked on, which puts its own entries at the top.
@@ -142,14 +149,14 @@ pub(super) fn start_command(
 pub(super) enum Closing {
     Tab(String),
     Pane(String),
-    /// Restarting an older host: every terminal ends with it.
-    Host,
+    /// A restart confirmation belongs to the host shown when it was requested.
+    Host(crate::lifecycle::RunningHost),
     /// Stopping the Agent in this terminal; the terminal and its shell stay.
-    Agent(String),
+    Agent(AgentRun),
     /// A pane 标记完成 could not tie to a conversation: closing is all that is left of it.
     Unmatched(String),
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum MenuPage {
     Main,
     Sessions,
@@ -169,7 +176,7 @@ struct Form {
     /// A save was pressed, so a missing title now shows as an error.
     tried: bool,
     /// Saved and waiting for the host's receipt: closes on it, stays open if refused.
-    sending: Option<RequestId>,
+    sending: Option<task_save::Save>,
     /// Typing in any field redraws the form's checks and preview.
     _watch: Vec<gpui::Subscription>,
 }
@@ -251,6 +258,7 @@ mod complete_unbound;
 mod context_ring;
 mod decorations;
 mod diagnostics;
+mod diagnostics_export;
 mod dir_seen;
 mod divergence;
 mod filters;
@@ -268,6 +276,7 @@ mod remote_folder;
 mod review_branches;
 mod review_output;
 mod review_queue;
+mod worktree_form;
 mod worktree_switch;
 #[cfg(feature = "visual-test")]
 pub use layout::ChangesProbe;
@@ -314,6 +323,7 @@ mod statusbar;
 mod statusbar_update;
 mod tabs;
 mod task_detail;
+mod task_save;
 mod tasks;
 mod workspace_sync;
 use tasks::TaskUi;
@@ -463,19 +473,54 @@ impl Workbench {
             }
         })
         .detach();
-        let mut this = Self {
+        let nav = Nav::new(space, tab, overview);
+        let mut this = Self::initial(host, store, workspace, nav, search, cx);
+        this.sidebar = sidebar_list::SidebarPrefs::load();
+        this.machines = Self::start_machines(&this.host);
+        if embedded {
+            this.hosts.embedded = true;
+            // The welcome is this machine's (its marker is read here), never another's.
+            this.first_run.on = false;
+            return this;
+        }
+        this.sync_panes(cx);
+        this.follow_machines_file(cx);
+        this.read_hooks(cx);
+        // Which Agent CLIs this machine has, once, in the background: the empty tab greys
+        // out the missing ones instead of starting a shell that says 「command not found」.
+        this.probe_agents(cx);
+        // A fresh install is greeted where the empty tab is, instead of with a bare shell.
+        if this.first_run.on {
+            this.start_first_run(cx);
+        } else if this.workspace.terminals.is_empty() && !this.nav.overview() {
+            this.launch(false, None, cx);
+        }
+        this
+    }
+
+    fn initial(
+        host: crate::attach::Host,
+        store: Store,
+        workspace: Workspace,
+        nav: Nav,
+        search: Search,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let since = workspace.last_left;
+        let overview = nav.overview();
+        Self {
             away: None,
             diagnostics: None,
             diagnostics_away: None,
             settings: None,
-            sidebar: sidebar_list::SidebarPrefs::load(),
+            sidebar: Default::default(),
             regions: render::session_keys::Regions::new(cx),
             peek: None,
-            host: host.clone(),
+            host,
             hosts: Default::default(),
             redraw: None,
             phones: Default::default(),
-            machines: Self::start_machines(&host),
+            machines: Vec::new(),
             statusbar: None,
             copied: None,
             copied_seq: 0,
@@ -489,10 +534,11 @@ impl Workbench {
             title_drag: false,
             error: None,
             unsure: None,
+            remote_note: None,
             pending_route: None,
             restarting: false,
             reconnecting: false,
-            nav: Nav::new(space, tab, overview),
+            nav,
             overview: OverviewState {
                 filter_space: None,
                 changed_only: false,
@@ -554,7 +600,6 @@ impl Workbench {
                 tab_menu: None,
                 hovered_tab: None,
                 session_menu: None,
-                remote_menu: None,
                 done_open: None,
                 subagents_toggled: HashMap::new(),
                 subagents_all: HashSet::new(),
@@ -564,12 +609,13 @@ impl Workbench {
                 choosing_dir: None,
                 folder_field: None,
                 space_quieting: false,
-                adding_machine_space: None,
+                name_after_add: None,
                 space_switch: false,
                 renaming_space: None,
                 icon_menu: None,
                 confirm_close: None,
                 interrupting: None,
+                worktree_form: None,
                 renaming_tab: None,
                 tab_scroll: gpui::ScrollHandle::new(),
                 revealed_tab: None,
@@ -579,6 +625,7 @@ impl Workbench {
                 reopened: HashSet::new(),
                 completing: HashMap::new(),
                 completing_seq: 0,
+                pending_marks: HashMap::new(),
                 spots: Default::default(),
             },
             attention: Attention {
@@ -590,26 +637,7 @@ impl Workbench {
             resuming: Resuming {
                 resumed: HashMap::new(),
             },
-        };
-        if embedded {
-            this.hosts.embedded = true;
-            // The welcome is this machine's (its marker is read here), never another's.
-            this.first_run.on = false;
-            return this;
         }
-        this.sync_panes(cx);
-        this.follow_machines_file(cx);
-        this.read_hooks(cx);
-        // Which Agent CLIs this machine has, once, in the background: the empty tab greys
-        // out the missing ones instead of starting a shell that says 「command not found」.
-        this.probe_agents(cx);
-        // A fresh install is greeted where the empty tab is, instead of with a bare shell.
-        if this.first_run.on {
-            this.start_first_run(cx);
-        } else if this.workspace.terminals.is_empty() && !this.nav.overview() {
-            this.launch(false, None, cx);
-        }
-        this
     }
     /// Takes a snapshot unless a newer one already arrived by another reply.
     #[cfg(feature = "visual-test")]
@@ -632,7 +660,9 @@ impl Workbench {
         }
     }
     fn replace_workspace(&mut self, mut w: Workspace, cx: &mut Context<Self>) {
-        self.follow_review_tabs(&w);
+        if self.overview.cleanup_review || self.store.closing_completed() {
+            self.follow_closed_tab(&w);
+        }
         if let Some(id) = self.overview.cleanup.get(self.overview.cleanup_index) {
             let old = self.workspace.agent_sessions.iter().find(|s| &s.id == id);
             let new = w.agent_sessions.iter().find(|s| &s.id == id);

@@ -2,113 +2,243 @@
 use super::*;
 
 impl Workbench {
-    /// Turns the space's name in the sidebar into a field: Enter or a click elsewhere
-    /// keeps it, Esc puts the old name back.
+    /// The inline editor lives in the window's sidebar, even if another
+    /// workbench is drawn to its right.
+    pub(crate) fn space_input_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        let root = self
+            .hosts
+            .embedded
+            .then(|| window.root::<Self>().flatten())
+            .flatten();
+        let window_owner = root.as_ref().map_or(self, |view| view.read(cx));
+        let focused = |f: &Entity<Field>| f.focus_handle(cx).is_focused(window);
+        window_owner
+            .layout
+            .renaming_space
+            .as_ref()
+            .is_some_and(|(_, f, _)| focused(f))
+            || window_owner
+                .layout
+                .folder_field
+                .as_ref()
+                .is_some_and(|picker| focused(&picker.field))
+            || self
+                .layout
+                .folder_field
+                .as_ref()
+                .is_some_and(|picker| focused(&picker.field))
+    }
+
+    pub(in crate::workbench) fn forget_sidebar_controls(
+        &mut self,
+        host: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let belongs = |t: &SpaceFilter| t.host.as_deref() == Some(host);
+        if self.session_menu_host() == Some(host) {
+            self.layout.session_menu = None;
+        }
+        if self
+            .layout
+            .folder_field
+            .as_ref()
+            .is_some_and(|f| belongs(&f.target))
+        {
+            self.layout.folder_field = None;
+            self.restore_shown_focus(cx);
+        }
+        if self.layout.name_after_add.as_ref().is_some_and(belongs) {
+            self.layout.name_after_add = None;
+        }
+        if self
+            .layout
+            .renaming_space
+            .as_ref()
+            .is_some_and(|(t, ..)| belongs(t))
+        {
+            self.layout.renaming_space = None;
+            self.restore_shown_focus(cx);
+        }
+        if self
+            .layout
+            .space_menu
+            .as_ref()
+            .is_some_and(|(t, _)| belongs(t))
+        {
+            self.layout.space_menu = None;
+        }
+    }
+
     pub(in crate::workbench) fn rename_space(
         &mut self,
-        id: &str,
+        target: SpaceFilter,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(space) = self.workspace.spaces.iter().find(|s| s.id == id).cloned() else {
+        self.layout.name_after_add = None;
+        self.save_space_name(cx);
+        let Some(space) = self
+            .sidebar_source(target.host.as_deref(), cx)
+            .and_then(|w| w.workspace.spaces.iter().find(|s| s.id == target.id))
+        else {
             return;
         };
-        self.start_space_rename(space, window, cx);
-    }
-    fn start_space_rename(&mut self, space: Space, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_space_name(cx);
+        let name = space.name.clone();
         let field = cx.new(|cx| {
-            Field::new(t!("空间名称"), &space.name, cx)
+            let mut f = Field::new(t!("空间名称"), &name, cx)
                 .inline()
-                .ends_on_click_out()
+                .ends_on_click_out();
+            f.select_all();
+            f
         });
-        field.update(cx, |f, _| f.select_all());
-        let events = cx.subscribe(&field, |this, _, event, cx| match event {
-            crate::ui::field::FieldEvent::Submit | crate::ui::field::FieldEvent::ClickOut => {
-                this.save_space_name(cx);
-                this.nav.pending_focus = true;
+        let events = cx.subscribe(&field, |this, _, event, cx| {
+            match event {
+                crate::ui::field::FieldEvent::Submit | crate::ui::field::FieldEvent::ClickOut => {
+                    this.save_space_name(cx)
+                }
+                crate::ui::field::FieldEvent::Cancel => this.layout.renaming_space = None,
             }
-            crate::ui::field::FieldEvent::Cancel => {
-                this.layout.renaming_space = None;
-                this.restore_shown_focus(cx);
-                cx.notify();
-            }
+            this.restore_shown_focus(cx);
+            cx.notify();
         });
         let blur = cx.on_blur(&field.focus_handle(cx), window, |this, _, cx| {
             this.save_space_name(cx)
         });
         window.focus(&field.focus_handle(cx), cx);
-        self.layout.renaming_space = Some((space, field, [events, blur]));
+        self.layout.renaming_space = Some((target, field, [events, blur]));
         cx.notify();
     }
-    fn save_space_name(&mut self, cx: &mut Context<Self>) {
-        let Some((mut space, field, _)) = self.layout.renaming_space.take() else {
+    pub(in crate::workbench) fn save_space_name(&mut self, cx: &mut Context<Self>) {
+        let Some((target, field, _)) = self.layout.renaming_space.take() else {
             return;
         };
         let name = field.read(cx).text.trim().to_owned();
-        // An empty or unchanged name leaves the space as it was.
-        if !name.is_empty() && name != space.name {
-            space.name = name;
-            self.edit(Edit::UpdateSpace(space), cx);
+        if !name.is_empty() {
+            self.on_sidebar_owner(target.host.as_deref(), cx, |owner, cx| {
+                // The directory may have changed while the name was being typed.
+                if let Some(space) = owner
+                    .workspace
+                    .spaces
+                    .iter()
+                    .find(|s| s.id == target.id && s.name != name)
+                {
+                    owner.edit(
+                        Edit::UpdateSpace(Space {
+                            name,
+                            ..space.clone()
+                        }),
+                        cx,
+                    );
+                }
+            });
         }
         cx.notify();
     }
-    /// Creating a space selects its empty tab, even when this workbench last showed
-    /// the board. Picking an existing space there is a filter instead.
-    pub(in crate::workbench) fn create_and_open_space(
+
+    /// The workspace reply draws the actual row. No timer or optimistic list
+    /// on the side. A late reply must not take focus back from a later choice.
+    pub(in crate::workbench) fn settle_space_editor(
         &mut self,
-        space: Space,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.close_peek(cx);
-        self.leave_host(cx);
-        self.nav.space = space.id.clone();
-        self.nav.tab = None;
-        self.sidebar.machine_space = None;
-        self.sidebar.space_filter = Some(space.id.clone());
-        self.set_machine_scope(None);
-        self.edit(Edit::AddSpace(space), cx);
-        self.go(Navigate::ChooseTab, cx);
+        let Some(target) = self.layout.name_after_add.take() else {
+            return;
+        };
+        let Some(owner) = self.sidebar_source(target.host.as_deref(), cx) else {
+            return;
+        };
+        if self.front_remote_route().and_then(|i| self.machine_host(i)) != target.host
+            || self.in_front(cx).is_some()
+            || self.sidebar.collapsed
+            || self.sidebar.space_filter.as_ref() != Some(&target)
+            || owner.nav.space != target.id
+            || owner.current_page() != nav::Page::Main(nav::Surface::Tab)
+            || owner.nav.tab.is_some()
+            || owner.search.is_open()
+            || owner.settings.is_some()
+            || owner.layout.worktree_form.is_some()
+            || self.layout.space_menu.is_some()
+        {
+            return;
+        }
+        if owner.workspace.spaces.iter().any(|s| s.id == target.id) {
+            self.rename_space(target, window, cx);
+        } else if owner.store.busy() {
+            self.layout.name_after_add = Some(target);
+        }
+    }
+    /// All plus buttons create first. Esc cancels only the inline rename.
+    pub(in crate::workbench) fn new_space_on(
+        &mut self,
+        host: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.layout.space_menu = None;
+        self.create_and_open_space(host, None, cx);
     }
 
-    /// Starts a space with no folder and shows it with its name in a field once the host
-    /// has it, so it can be named at once. Its terminals start in `$HOME` until 设置目录… in its menu picks one.
-    pub(in crate::workbench) fn new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.layout.space_menu = None;
-        let space = Space {
-            id: id(),
-            name: super::sidebar_spaces::new_space_name(&self.workspace.spaces),
-            cwd: String::new(),
-        };
-        self.create_and_open_space(space.clone(), cx);
-        // The field lives in the space's sidebar row, which is drawn once the host's
-        // reply carries the space; focused before that, it would blur and close at once.
-        cx.spawn_in(window, async move |this, cx| {
-            for _ in 0..40 {
-                let added = this.update_in(cx, |this, window, cx| {
-                    if this.nav.space != space.id
-                        || this.front_remote_route().is_some()
-                        || this.nav.overview()
-                        || this.nav.tab.is_some()
-                    {
-                        return true;
-                    }
-                    let found = this.workspace.spaces.iter().find(|s| s.id == space.id);
-                    if let Some(found) = found.cloned() {
-                        this.start_space_rename(found, window, cx);
-                        return true;
-                    }
-                    false
-                });
-                if !matches!(added, Ok(false)) {
-                    return;
+    fn create_and_open_space(
+        &mut self,
+        host: Option<String>,
+        directory: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let rename = directory.is_none();
+        let id = id();
+        let Some(()) = self.on_sidebar_owner(host.as_deref(), cx, |owner, cx| {
+            let (name, cwd) = match directory {
+                Some(dir) => {
+                    let cwd = dir.to_string_lossy().into_owned();
+                    let name = dir
+                        .file_name()
+                        .map_or_else(|| cwd.clone(), |n| n.to_string_lossy().into_owned());
+                    (name, cwd)
                 }
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(50))
-                    .await;
-            }
-        })
-        .detach();
+                None => (
+                    super::sidebar_spaces::new_space_name(&owner.workspace.spaces),
+                    String::new(),
+                ),
+            };
+            owner.edit(
+                Edit::AddSpace(Space {
+                    id: id.clone(),
+                    name,
+                    cwd,
+                }),
+                cx,
+            );
+            owner.open_space_tab(&id, cx);
+        }) else {
+            return;
+        };
+        let target = SpaceFilter { host, id };
+        self.close_peek(cx);
+        if let Some(host) = &target.host {
+            self.draw_host(host.clone(), cx);
+        } else {
+            self.set_machine_scope(None);
+        }
+        self.sidebar.space_filter = Some(target.clone());
+        self.layout.name_after_add = rename.then_some(target);
+        cx.notify();
+    }
+    /// Apply a chosen path to the current copy, so a rename during selection survives.
+    pub(in crate::workbench) fn set_space_dir(
+        &mut self,
+        id: &str,
+        cwd: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(space) = self.workspace.spaces.iter().find(|s| s.id == id) else {
+            return;
+        };
+        let pinned = Space {
+            cwd,
+            ..space.clone()
+        };
+        self.space_dir_chosen(id, &pinned.cwd);
+        self.edit(Edit::UpdateSpace(pinned), cx);
     }
     /// Asks macOS for a folder: for `target` it becomes that space's directory; with no
     /// target it starts a new space named after the folder and shows it, its empty tab
@@ -122,6 +252,10 @@ impl Workbench {
         self.layout.space_menu = None;
         // The Finder shows this machine's folders, not the attached one's.
         if self.host.attached() {
+            if let Some(id) = target {
+                self.choose_space_folder(SpaceFilter::local(id), window, cx);
+                return;
+            }
             self.error = Some(t!(
                 "{host} 上的目录不能在访达里选：在空间的目录列表里选，或在终端里 cd 过去",
                 host = self.host.name()
@@ -143,51 +277,68 @@ impl Workbench {
                 return;
             };
             let _ = this.update_in(cx, |this, _, cx| {
-                let cwd = dir.to_string_lossy().into_owned();
                 if let Some(target) = target {
-                    if let Some(space) = this.workspace.spaces.iter().find(|s| s.id == target) {
-                        let space = Space {
-                            cwd,
-                            ..space.clone()
-                        };
-                        this.space_dir_chosen(&space.id, &space.cwd);
-                        this.edit(Edit::UpdateSpace(space), cx);
-                    }
-                    return;
+                    this.set_space_dir(&target, dir.to_string_lossy().into_owned(), cx);
+                } else {
+                    this.create_and_open_space(None, Some(dir), cx);
                 }
-                let space = Space {
-                    id: id(),
-                    name: dir
-                        .file_name()
-                        .map_or_else(|| cwd.clone(), |n| n.to_string_lossy().into_owned()),
-                    cwd,
-                };
-                this.create_and_open_space(space, cx);
             });
         })
         .detach();
     }
-    /// From the space menu: the first press asks, the second removes the space and
-    /// closes its tabs; the host refuses while it still has unsettled todos.
-    pub(in crate::workbench) fn remove_space(&mut self, space: &str, cx: &mut Context<Self>) {
+    pub(in crate::workbench) fn can_remove_space(&self, id: &str) -> bool {
+        let w = &self.workspace;
+        w.spaces.len() > 1
+            && w.spaces.iter().any(|s| s.id == id)
+            && (w.space_quiet(id) || w.attended_spaces() > 1)
+    }
+
+    /// Confirmation belongs to the open menu. The host also guards pending todos.
+    pub(in crate::workbench) fn remove_space(
+        &mut self,
+        target: &SpaceFilter,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .layout
+            .space_menu
+            .as_ref()
+            .is_some_and(|(open, _)| open == target)
+            || !self
+                .sidebar_source(target.host.as_deref(), cx)
+                .is_some_and(|w| w.can_remove_space(&target.id))
+        {
+            return;
+        }
         if !self.layout.space_removing {
             self.layout.space_removing = true;
             cx.notify();
             return;
         }
-        self.layout.space_removing = false;
         self.layout.space_menu = None;
+        self.on_sidebar_owner(target.host.as_deref(), cx, |owner, cx| {
+            owner.remove_own_space(&target.id, cx)
+        });
+        self.forget_space_filter(target);
+        cx.notify();
+    }
+
+    pub(in crate::workbench) fn forget_space_filter(&mut self, target: &SpaceFilter) {
+        if self.sidebar.space_filter.as_ref() == Some(target) {
+            self.sidebar.space_filter = None;
+        }
+        if self.overview.filter_space.as_ref() == Some(target) {
+            self.overview.filter_space = None;
+        }
+    }
+
+    fn remove_own_space(&mut self, space: &str, cx: &mut Context<Self>) {
         if self.nav.space == space
             && let Some(other) = (self.workspace.spaces.iter())
                 .find(|s| s.id != space && !self.workspace.space_quiet(&s.id))
         {
-            self.nav.space = other.id.clone();
-            self.nav.tab = self
-                .workspace
-                .tabs
-                .iter()
-                .find(|t| t.space == other.id)
-                .map(|t| t.id.clone());
+            let id = other.id.clone();
+            self.select_space(&id);
             self.sync_panes(cx);
         }
         self.edit(Edit::RemoveSpace { id: space.into() }, cx);

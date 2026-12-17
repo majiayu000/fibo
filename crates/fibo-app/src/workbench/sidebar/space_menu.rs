@@ -2,20 +2,55 @@
 use super::*;
 
 impl Workbench {
-    /// A space's right-click menu.
+    pub(in crate::workbench) fn open_space_menu(
+        &mut self,
+        target: SpaceFilter,
+        position: gpui::Point<gpui::Pixels>,
+        switch: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.layout.space_menu = Some((target, position));
+        self.layout.space_switch = switch;
+        self.layout.space_removing = false;
+        self.layout.space_quieting = false;
+        cx.notify();
+    }
+
+    pub(in crate::workbench) fn space_menu_on<E: gpui::InteractiveElement + 'static>(
+        &self,
+        element: E,
+        target: SpaceFilter,
+        cx: &Context<Self>,
+    ) -> E {
+        element.on_mouse_down(
+            gpui::MouseButton::Right,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                this.open_space_menu(target.clone(), event.position, false, cx);
+                cx.stop_propagation();
+            }),
+        )
+    }
+
+    /// Read counts and enabled actions from the workbench that will receive edits.
     pub(in crate::workbench) fn space_menu_view(
         &self,
-        id: &str,
+        target: &SpaceFilter,
         position: gpui::Point<gpui::Pixels>,
         cx: &Context<Self>,
-    ) -> gpui::AnyElement {
-        let rename = id.to_owned();
-        let folder = id.to_owned();
-        let remove = id.to_owned();
-        let tabs = self.workspace.tabs.iter().filter(|t| t.space == id).count();
-        // Removing it would leave no space attended to, or none at all.
-        let last = self.workspace.spaces.len() <= 1
-            || (!self.workspace.space_quiet(id) && self.workspace.attended_spaces() <= 1);
+    ) -> Option<gpui::AnyElement> {
+        let owner = self.sidebar_source(target.host.as_deref(), cx)?;
+        let id = &target.id;
+        let space = owner.workspace.spaces.iter().find(|s| &s.id == id)?;
+        let rename = target.clone();
+        let folder = target.clone();
+        let remove = target.clone();
+        let tabs = owner
+            .workspace
+            .tabs
+            .iter()
+            .filter(|t| &t.space == id)
+            .count();
+        let last = !owner.can_remove_space(id);
         // From the dense presets' space line: every space to switch to, and a new one.
         let mut picks = vec![];
         if self.layout.space_switch {
@@ -73,22 +108,12 @@ impl Workbench {
                     .justify_start()
                     .border_0()
                     .text_color(T::color(T::link()))
-                    .on_click(cx.listener(|this, _, window, cx| this.new_space(window, cx)))
+                    .on_click(cx.listener(|this, _, _, cx| this.new_space_on(None, cx)))
                     .into_any_element(),
             );
         }
-        let name = self
-            .workspace
-            .spaces
-            .iter()
-            .find(|s| s.id == id)
-            .map(|s| s.name.clone())
-            .unwrap_or_default();
-        let has_dir = self
-            .workspace
-            .spaces
-            .iter()
-            .any(|s| s.id == id && !s.cwd.is_empty());
+        let name = &space.name;
+        let has_dir = !space.cwd.is_empty();
         let mut entries = picks;
         entries.extend([
             button(
@@ -104,7 +129,7 @@ impl Workbench {
             .border_0()
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.layout.space_menu = None;
-                this.rename_space(&rename, window, cx);
+                this.rename_space(rename.clone(), window, cx);
             }))
             .into_any_element(),
             button(
@@ -119,13 +144,13 @@ impl Workbench {
             .justify_start()
             .border_0()
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.choose_space_dir(Some(folder.clone()), window, cx);
+                this.choose_space_folder(folder.clone(), window, cx);
             }))
             .into_any_element(),
         ]);
-        entries.extend(self.space_pin_last_entry(id, cx));
+        entries.extend(self.space_pin_last_entry(owner, target, space, cx));
         entries.extend([
-            self.space_quiet_entry(id, cx),
+            self.space_quiet_entry(owner, target, cx),
             // Two presses: the first says what goes with it, the second removes it.
             button(
                 "space-menu-remove",
@@ -149,30 +174,32 @@ impl Workbench {
             }))
             .into_any_element(),
         ]);
-        entries.extend(self.space_theme_rows(id, cx));
-        self.popup(position, entries, cx, |this| this.layout.space_menu = None)
+        entries.extend(self.space_theme_rows(&owner.space_theme_key(id), cx));
+        Some(self.popup(position, entries, cx, |this| this.layout.space_menu = None))
     }
     /// For a space with no folder whose terminals were last somewhere: one press makes
     /// that its folder, so it no longer moves with wherever the last tab closed.
-    fn space_pin_last_entry(&self, id: &str, cx: &Context<Self>) -> Option<gpui::AnyElement> {
-        let space = self.workspace.spaces.iter().find(|s| s.id == id)?;
+    fn space_pin_last_entry(
+        &self,
+        owner: &Self,
+        target: &SpaceFilter,
+        space: &Space,
+        cx: &Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         if !space.cwd.is_empty() {
             return None;
         }
-        let last = self.workspace.space_start_dir(id).to_owned();
+        let last = owner.workspace.space_start_dir(&space.id).to_owned();
         if last.is_empty() {
             return None;
         }
-        let pinned = Space {
-            cwd: last.clone(),
-            ..space.clone()
-        };
+        let target = target.clone();
         Some(
             button(
                 "space-menu-pin-last",
                 t!(
                     "设为空间目录：{dir}",
-                    dir = home_relative(&self.host, &last)
+                    dir = home_relative(&owner.host, &last)
                 ),
             )
             .w_full()
@@ -180,7 +207,10 @@ impl Workbench {
             .border_0()
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.layout.space_menu = None;
-                this.edit(Edit::UpdateSpace(pinned.clone()), cx);
+                this.on_sidebar_owner(target.host.as_deref(), cx, |w, cx| {
+                    w.set_space_dir(&target.id, last.clone(), cx);
+                });
+                cx.notify();
             }))
             .into_any_element(),
         )

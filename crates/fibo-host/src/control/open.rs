@@ -1,7 +1,7 @@
 //! `fibo split` and `close`: opening a pane beside a terminal or in its side tab, and closing one.
 use super::*;
 use fibo_core::agent::Agent;
-use fibo_core::delivery::Settled;
+use fibo_core::delivery::{attempt, Settled};
 
 /// Side tabs are named after the terminal they serve: `side~<terminal>`, then `~2`, `~3`.
 const SIDE: &str = fibo_core::model::SIDE_TAB;
@@ -246,6 +246,7 @@ pub(super) fn open(
     };
     let worktree = if let Some(name) = worktree_name {
         let request = Request::NewWorktree {
+            base: None,
             from: cwd,
             name: name.to_owned(),
         };
@@ -271,7 +272,7 @@ pub(super) fn open(
         Placement::NewTab { .. } => (100, 30),
     };
     let colors = fibo_core::scheme::LaunchColors::for_socket(&a.socket, &source.space);
-    match rpc(
+    let launch = attempt(
         &a.socket,
         &Request::Launch {
             id: id.clone(),
@@ -284,7 +285,18 @@ pub(super) fn open(
             colors: Some(colors),
             start: None,
         },
-    )? {
+    );
+    if let Settled::Unknown { sent: true, error } = launch {
+        return Err(io::Error::new(
+            error.kind(),
+            t!(
+                "无法确认终端 {id} 是否已启动，请先用 fibo list 核对\n{error}",
+                id,
+                error
+            ),
+        ));
+    }
+    match launch.into_result()? {
         Reply::Workspace(_) => (),
         other => return Err(io::Error::other(format!("unexpected reply: {other:?}"))),
     }
@@ -324,44 +336,65 @@ pub(super) fn open(
             request: Some(RequestId::fresh()),
             edit,
         };
-        match deliver(
+        let (error, refused) = match deliver(
             &a.socket,
             &place,
             PATIENCE.saturating_sub(started.elapsed()),
         ) {
             Settled::Confirmed(Reply::Workspace(after)) => break Ok((after, beside)),
-            Settled::Refused(reason) if started.elapsed() < PATIENCE => {
-                // Another CLI can place a pane after our read. A refused edit has
-                // not moved this PTY, so try the new layout with the same PTY.
-                let Ok(after) = workspace(&a.socket) else {
-                    break Err(io::Error::other(reason));
-                };
-                let (next, why) = match choose(&after) {
-                    Ok(next) => next,
-                    Err(e) => break Err(e),
-                };
-                if next == placement {
-                    break Err(io::Error::other(reason));
-                }
-                placement = next;
-                overflow = why;
+            Settled::Unknown { sent: false, error } => break Err(error),
+            Settled::Refused(reason) => (io::Error::other(reason), true),
+            Settled::Unknown { sent: true, error } => (error, false),
+            Settled::Confirmed(other) => (
+                io::Error::other(format!("unexpected reply: {other:?}")),
+                false,
+            ),
+        };
+        // A new host can refuse a replay after the previous host placed the
+        // terminal. An unconfirmed request can also commit after this read.
+        let keep = |detail: String| {
+            io::Error::new(
+                error.kind(),
+                t!(
+                    "终端 {id} 已启动，未继续摆放或停止。请先用 fibo list 核对\n{detail}",
+                    id,
+                    detail
+                ),
+            )
+        };
+        let after = workspace(&a.socket)
+            .map_err(|e| keep(t!("{error}\n读取终端布局失败（{e}）", error, e)))?;
+        if after.terminal_tab(&id).is_some() {
+            if refused {
+                return Err(keep(error.to_string()));
             }
-            Settled::Unknown { sent: true, error } => match workspace(&a.socket) {
-                Ok(after) if after.terminal_tab(&id).is_some() => break Ok((after, beside)),
-                _ => break Err(error),
-            },
-            other => {
-                let error = match other.into_result() {
-                    Err(error) => error,
-                    Ok(reply) => io::Error::other(format!("unexpected reply: {reply:?}")),
-                };
-                break Err(error);
-            }
+            break Ok((after, beside));
         }
+        if !refused {
+            return Err(keep(error.to_string()));
+        }
+        // Another CLI can take the intended spot. Replan only once we know
+        // our own PTY still has no tab and this request was refused.
+        if started.elapsed() >= PATIENCE {
+            break Err(error);
+        }
+        let (next, why) = match choose(&after) {
+            Ok(next) => next,
+            Err(e) => break Err(e),
+        };
+        if next == placement {
+            break Err(error);
+        }
+        placement = next;
+        overflow = why;
     };
-    let (after, beside) = result.inspect_err(|_| {
-        // No tab owns the new terminal. Its caller cannot take care of it.
-        let _ = rpc(&a.socket, &Request::Stop { id: id.clone() });
+    let (after, beside) = result.map_err(|error| {
+        match rpc(&a.socket, &Request::Stop { id: id.clone() }).and_then(expect_ok) {
+            Ok(()) => error,
+            Err(e) => io::Error::new(error.kind(), t!(
+                "终端 {id} 已启动，请先用 fibo list 核对\n放入标签失败（{error}）\n无法确认已停止（{e}）", id, error, e
+            )),
+        }
     })?;
     let placed = after.terminal_tab(&id);
     Ok(Opened {

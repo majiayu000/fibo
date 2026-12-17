@@ -216,40 +216,53 @@ impl SettingsView {
 
 impl Workbench {
     pub(crate) fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.on_shown(cx, |shown, cx| shown.open_settings(window, cx));
+        self.shortcut(crate::keymap::Action::Settings, window, cx);
     }
-    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workbench) fn open_settings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(view) = &self.settings {
             window.focus(&view.read(cx).focus.clone(), cx);
             return;
         }
         self.search.hide();
         let values = self.workspace.settings.clone();
-        let busy = self.store.busy();
         let runtime = self.store.socket().parent().map(Path::to_path_buf);
         let remote = self.store.recognition().remote.clone();
+        let workbench = cx.weak_entity();
         let view = cx.new(|cx| {
-            let mut view = SettingsView::new(values, busy, runtime, remote, cx);
+            let mut view = SettingsView::new(values, runtime, remote, cx);
             view.plugin_owner = self.host.attached().then(|| plugins::Owner {
                 name: self.host.name(),
                 socket: self.store.socket().to_owned(),
                 instance: self.store.instance().unwrap_or_default().to_owned(),
             });
+            if view.plugin_owner.is_none() {
+                view.reload_after_close = Some(std::rc::Rc::new(move |cx| {
+                    let _ = workbench.update(cx, |this, cx| {
+                        fibo_core::plugin::reload();
+                        crate::ui::themes::reload(cx);
+                        this.settings_plugins_changed(cx);
+                    });
+                }));
+            }
             view
         });
         cx.subscribe(&view, |this, view, action, cx| match action {
             SettingsAction::Close => this.close_settings(cx),
             SettingsAction::HooksChanged => this.read_hooks(cx),
+            SettingsAction::ExportDiagnostics => this.export_diagnostics(cx),
+            SettingsAction::VerboseLog(on) => {
+                crate::app_log::tell_own_host(this.store.socket(), *on);
+            }
             SettingsAction::MachinesChanged => {
                 // The list as the file now has it; machines new to it are reached next frame.
                 this.reload_machines(cx);
                 cx.notify();
             }
-            SettingsAction::PluginsChanged => {
-                this.plugins_read_again(cx);
-                this.request(Request::ReloadPlugins, cx);
-                cx.notify();
-            }
+            SettingsAction::PluginsChanged => this.settings_plugins_changed(cx),
             SettingsAction::PreviewComplete(effect) => {
                 if this.preview_complete(*effect, cx) {
                     this.close_settings(cx);
@@ -261,10 +274,12 @@ impl Workbench {
                     cx.notify();
                 }
             }
-            SettingsAction::Change(values) => {
-                if !this.store.busy() {
-                    this.edit(Edit::Settings(values.clone()), cx);
-                }
+            SettingsAction::Change(change) => {
+                let id = this.edit_named(Edit::SetSetting(*change), cx);
+                view.update(cx, |v, cx| {
+                    v.start_setting(id, *change);
+                    cx.notify();
+                });
             }
             SettingsAction::Remote {
                 enabled,
@@ -287,6 +302,11 @@ impl Workbench {
         self.settings = Some(view);
         cx.notify();
     }
+    fn settings_plugins_changed(&mut self, cx: &mut Context<Self>) {
+        self.plugins_read_again(cx);
+        self.request(Request::ReloadPlugins, cx);
+        cx.notify();
+    }
     pub(in crate::workbench) fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.settings = None;
         self.restore_shown_focus(cx);
@@ -299,8 +319,8 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_settings(window, cx);
-        if let Some(view) = &self.settings {
+        self.show_settings(window, cx);
+        if let Some(view) = self.shown_workbench(cx).settings.clone() {
             view.update(cx, |v, cx| {
                 v.page = page;
                 cx.notify();
@@ -351,7 +371,10 @@ impl Workbench {
         cx: &gpui::App,
     ) -> (gpui::ScrollHandle, Option<Agent>) {
         let settings = self.settings.as_ref().unwrap().read(cx);
-        (settings.agent_scroll.clone(), settings.agent_menu)
+        (
+            settings.agent_scroll.clone(),
+            settings.agent_menu.map(|(_, agent)| agent),
+        )
     }
     pub(crate) fn visual_settings_plugins_loaded(&self, cx: &gpui::App) -> bool {
         self.settings
@@ -412,22 +435,81 @@ mod keyboard_tests {
     }
 
     #[gpui::test]
+    fn only_the_panels_pending_setting_can_settle_it(cx: &mut TestAppContext) {
+        let panel =
+            cx.new(|cx| SettingsView::new(Settings::default(), None, Default::default(), cx));
+        let id = RequestId::fresh();
+        let mut receipt = requests::Receipt {
+            id: Some(id.clone()),
+            error: None,
+            unknown: false,
+            sent_at: None,
+            applied: None,
+            notice: Some("saved, refresh failed".into()),
+        };
+        panel.update(cx, |v, _| {
+            // A launch or a previous panel's edit may already be in flight.
+            assert!(v.saving.is_none());
+            assert!(!v.finish_setting(&receipt));
+            let seen = v.values.sound;
+            v.start_setting(id.clone(), Setting::Sound { seen, value: !seen });
+            receipt.id = Some(RequestId::fresh());
+            assert!(!v.finish_setting(&receipt));
+            assert!(v.owns_setting(Some(&id)));
+            assert_eq!(v.values.sound, seen);
+            receipt.id = Some(id);
+            assert!(v.finish_setting(&receipt));
+            assert_eq!(v.values.sound, !seen);
+            assert_eq!(v.save_note, receipt.notice);
+            assert!(v.saving.is_none());
+            // A later unrelated receipt cannot erase the warning.
+            receipt.notice = None;
+            assert!(!v.finish_setting(&receipt));
+            assert!(v.save_note.is_some());
+        });
+    }
+
+    #[gpui::test]
+    fn default_agent_menu_keeps_its_opening_value_after_a_refresh(cx: &mut TestAppContext) {
+        let settings =
+            cx.new(|cx| SettingsView::new(Settings::default(), None, Default::default(), cx));
+        let choice = cx.new(|cx| {
+            cx.subscribe(&settings, |choice, _, event, _| {
+                if let SettingsAction::Change(change) = event {
+                    *choice = Some(*change);
+                }
+            })
+            .detach();
+            None
+        });
+        let seen = Agent::default();
+        let mut others = Agent::all().into_iter().filter(|agent| *agent != seen);
+        let value = others.next().unwrap();
+        settings.update(cx, |view, cx| {
+            view.agent_menu = Some((seen, value));
+            view.values.default_agent = others.next().unwrap();
+            view.agent_menu_key("enter", cx);
+        });
+        let change = choice.read_with(cx, |choice, _| choice.unwrap());
+        assert_eq!(change, Setting::DefaultAgent { seen, value });
+        assert!(settings.read_with(cx, |view, _| view.values.changed(change).is_err()));
+    }
+
+    #[gpui::test]
     fn settings_tab_wraps_and_space_activates_the_focused_switch(cx: &mut TestAppContext) {
         let events = Rc::new(RefCell::new(Vec::new()));
         let (fixture, cx) = cx.add_window_view(|window, cx| {
             let outside_focus = cx.focus_handle().tab_stop(true);
             let settings = cx.new(|cx| {
                 let mut settings =
-                    SettingsView::new(Settings::default(), false, None, Default::default(), cx);
+                    SettingsView::new(Settings::default(), None, Default::default(), cx);
                 settings.page = Page::Notifications;
                 settings
             });
             window.focus(&settings.read(cx).focus.clone(), cx);
             let emitted = events.clone();
             cx.subscribe(&settings, move |_, _, event, _| match event {
-                SettingsAction::Change(values) => {
-                    emitted.borrow_mut().push(Some(values.clone()));
-                }
+                SettingsAction::Change(change) => emitted.borrow_mut().push(Some(*change)),
                 SettingsAction::Close => emitted.borrow_mut().push(None),
                 _ => {}
             })
@@ -471,13 +553,13 @@ mod keyboard_tests {
         assert_eq!(
             events.borrow().as_slice(),
             [
-                Some(Settings {
-                    notifications: true,
-                    ..Settings::default()
+                Some(Setting::Notifications {
+                    seen: false,
+                    value: true
                 }),
-                Some(Settings {
-                    sound: true,
-                    ..Settings::default()
+                Some(Setting::Sound {
+                    seen: false,
+                    value: true
                 }),
             ]
         );

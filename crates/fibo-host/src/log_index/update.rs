@@ -24,14 +24,25 @@ impl Index {
     ) -> io::Result<()> {
         self.amend(runtime, cli_id, path, |parser, at, source| {
             parser.hook(event, facts, at, source);
-            Ok(())
+            Ok(true)
         })
+        .map(|_| ())
     }
     /// The user's input answered what the session waits on (`Content::answer`).
-    pub fn answered(&self, runtime: Agent, cli_id: &str, path: &str) -> io::Result<()> {
-        self.amend(runtime, cli_id, path, |parser, at, _| {
+    pub fn answered(
+        &self,
+        runtime: Agent,
+        cli_id: &str,
+        path: &str,
+        seen: &fibo_core::content::Content,
+        at: u64,
+    ) -> io::Result<bool> {
+        self.amend(runtime, cli_id, path, |parser, _, _| {
+            if !parser.card.same_unanswered_wait(seen) {
+                return Ok(false);
+            }
             parser.card.answer(at);
-            Ok(())
+            Ok(true)
         })
     }
     /// One poll of a waiting session. `status` is the CLI's answer, if it gave one; either
@@ -49,14 +60,13 @@ impl Index {
         }
         self.amend(runtime, cli_id, path, |parser, at, source| {
             if parser.waits_on_child() {
-                let started = parser.card.turn_started;
-                let kids = crate::content::children(&self.db, runtime, cli_id, at, started)?;
+                let kids = crate::content::children(&self.db, runtime, cli_id, at, parser)?;
                 parser.recheck_children(&kids, status, at, source.clone());
             }
             if let Some(status) = status {
                 parser.official(status, at, source);
             }
-            Ok(())
+            Ok(true)
         })?;
         Ok(true)
     }
@@ -77,8 +87,8 @@ impl Index {
             &mut crate::content::Parser,
             u64,
             fibo_core::content::Source,
-        ) -> io::Result<()>,
-    ) -> io::Result<()> {
+        ) -> io::Result<bool>,
+    ) -> io::Result<bool> {
         let mut held = self.write_held()?;
         let source = fibo_core::content::Source {
             path: path.into(),
@@ -96,9 +106,11 @@ impl Index {
                     .as_ref()
                     .is_none_or(|(id, _)| id != cli_id)
             {
-                return Ok(());
+                return Ok(false);
             }
-            apply(&mut e.parser, fibo_core::content::now(), source)?;
+            if !apply(&mut e.parser, fibo_core::content::now(), source)? {
+                return Ok(false);
+            }
             let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)
                 .map_err(err)?;
             let written = write_cursor(&tx, path, e.runtime, &e.cursor)
@@ -111,20 +123,22 @@ impl Index {
                 held.entries.remove(path);
             }
             held.writes.record(path);
-            return written;
+            return written.map(|_| true);
         }
         if indexed_inode(&self.db, runtime, cli_id, path)?.is_none() {
-            return Ok(());
+            return Ok(false);
         }
         let mut parser = crate::content::load(&self.db, path)?;
-        apply(&mut parser, fibo_core::content::now(), source)?;
+        if !apply(&mut parser, fibo_core::content::now(), source)? {
+            return Ok(false);
+        }
         let tx =
             Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate).map_err(err)?;
         crate::content::save(&tx, path, &parser)?;
         tx.commit().map_err(err)?;
         held.writes.record(path);
         drop(held);
-        Ok(())
+        Ok(true)
     }
     /// Read [offset, captured size) only; a bounded partial line survives restart.
     /// First import reads a 16 KiB identity header and at most 128 KiB of recent content.
@@ -412,7 +426,7 @@ impl Index {
             // One log this user cannot read (written by `sudo claude`, say) is skipped;
             // failing here would stop every other session from updating.
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-                eprintln!("跳过读不了的对话记录 {}：{e}", path.display());
+                log::warn!("跳过读不了的对话记录 {}：{e}", path.display());
                 return Ok(PreparedUpdate::Noop(None));
             }
             Err(e) => return Err(e),
@@ -696,7 +710,7 @@ pub(super) fn refresh_parent(
     };
     let mut record_write = false;
     let parser = if let Some(e) = held.entries.get_mut(&t.path) {
-        let kids = crate::content::children(db, runtime, parent, now, e.parser.card.turn_started)?;
+        let kids = crate::content::children(db, runtime, parent, now, &e.parser)?;
         if persist {
             let mut updated = e.parser.clone();
             updated.children(&kids, now, source);
@@ -711,7 +725,7 @@ pub(super) fn refresh_parent(
         }
     } else {
         let mut owner = crate::content::load(db, &t.path)?;
-        let kids = crate::content::children(db, runtime, parent, now, owner.card.turn_started)?;
+        let kids = crate::content::children(db, runtime, parent, now, &owner)?;
         owner.children(&kids, now, source);
         crate::content::save(db, &t.path, &owner)?;
         record_write = true;

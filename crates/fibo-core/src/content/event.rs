@@ -11,13 +11,15 @@ impl Content {
                 "provider-approval:{}:{}:{occurrence}",
                 self.turn_key, self.turn_started
             ),
-            (Event::Waiting, None) => format!(
-                "{}:{}:{}:{}",
-                event.name(),
-                self.turn_key,
-                self.turn_started,
-                self.waiting_episode
-            ),
+            (Event::Waiting, None) => self.waiting_event.clone().unwrap_or_else(|| {
+                format!(
+                    "{}:{}:{}:{}",
+                    event.name(),
+                    self.turn_key,
+                    self.turn_started,
+                    self.waiting_episode
+                )
+            }),
             (Event::Error, _) => format!(
                 "{}:{}:{}:{}",
                 event.name(),

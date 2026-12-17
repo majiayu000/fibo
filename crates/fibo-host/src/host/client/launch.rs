@@ -1,9 +1,19 @@
 //! Handles the launch request.
 use super::*;
+use crate::store::NamedWrite;
 
 // Git already serializes worktree creation. A phone checks the receipt again
 // while this lock is held, without queuing on an unfinished Git checkout.
 static PHONE_WORKTREE: Mutex<()> = Mutex::new(());
+
+/// Checkout releases the host lock while Git runs, before the launch gate
+/// can protect the resulting terminal. Never wait for this mutex under Host.
+pub(super) fn checking_out() -> bool {
+    matches!(
+        PHONE_WORKTREE.try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    )
+}
 
 enum Placement {
     Tab(fibo_core::model::Tab),
@@ -160,15 +170,18 @@ fn dispatch_with(
             } else {
                 None
             };
-            let applied =
-                open.as_ref()
-                    .map(|(request, fingerprint)| crate::store::AppliedRequest {
-                        id: request,
+            let applied = open
+                .as_ref()
+                .map(|(request, fingerprint)| -> io::Result<_> {
+                    Ok(crate::store::AppliedRequest {
+                        write: NamedWrite::new(request, ("open", worktree_open, fingerprint))?,
                         space: None,
                         outcome_version: None,
-                        opening: Some((fingerprint, &id)),
+                        opening: Some((fingerprint.as_str(), id.as_str(), worktree_open)),
                         closing: None,
-                    });
+                    })
+                })
+                .transpose()?;
             // A folder that is gone here (another machine's window asked for it, and only
             // this host can look) starts in its space's folder, else home, as the window
             // does for its own host.
@@ -270,7 +283,8 @@ fn dispatch_with(
                 // Validate placement before Git, then recheck the space immediately
                 // before it writes and again before reserving the PTY launch.
                 prepare(&host.workspace, &terminal)?;
-                host.store.started(request)?;
+                host.store
+                    .started(applied.as_ref().expect("a named checkout").write)?;
                 drop(host);
                 let mut git_started = false;
                 terminal.cwd =
@@ -283,11 +297,13 @@ fn dispatch_with(
                         Err(error) if git_started => {
                             // The cleanup of a failed checkout is best effort. Keep
                             // the started receipt until the user checks for leftovers.
-                            eprintln!("worktree checkout did not finish: {error}");
+                            log::warn!("worktree checkout did not finish: {error}");
                             return Ok(Reply::RemoteOpenInterrupted);
                         }
                         Err(error) => {
-                            lock(shared)?.store.refused(request, &error.to_string())?;
+                            lock(shared)?
+                                .store
+                                .finished(request, Some(&error.to_string()))?;
                             return Err(error);
                         }
                     };
@@ -403,7 +419,7 @@ fn dispatch_with(
                 } else {
                     if !placed {
                         if let Err(also) = failed(&mut host, &id, &e) {
-                            eprintln!("terminal {id}: could not record its failed start: {also}");
+                            log::warn!("terminal {id}: could not record its failed start: {also}");
                         }
                     }
                     Err(e)
@@ -483,7 +499,7 @@ fn retained_worktree(
     if let Some((store, request)) = receipt {
         if let Err(error) = store.retain_worktree(request, &reason) {
             // The existing started receipt still prevents a replay.
-            eprintln!("could not record the retained worktree: {error}");
+            log::warn!("could not record the retained worktree: {error}");
         }
     }
     Reply::RemoteOpenRetained { reason }
@@ -548,7 +564,19 @@ fn repeat_open(
     worktree: bool,
 ) -> io::Result<Option<Reply>> {
     let Some((original, terminal)) = host.store.open_receipt(request)? else {
-        if let Some(Err(error)) = host.store.settled(request)? {
+        let write = NamedWrite::new(request, ("open", worktree, fingerprint))?;
+        let first = match host.store.replay(write) {
+            // A previous host could leave a checkout without a verifiable
+            // fingerprint. Keep the phone's request pending for manual review.
+            Err(e) if worktree && e.kind() == io::ErrorKind::Unsupported => {
+                return Ok(Some(Reply::RemoteOpenInterrupted));
+            }
+            result => result?,
+        };
+        if let Some(first) = first {
+            let Err(error) = first else {
+                return Err(io::Error::other(t!("没有找到原来的启动结果，请核对终端")));
+            };
             if let Some(reason) = Store::retained_worktree_reason(&error) {
                 return if worktree {
                     Ok(Some(Reply::RemoteOpenRetained {

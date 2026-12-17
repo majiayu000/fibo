@@ -106,7 +106,7 @@ def session_worktrees(root):
     paths = {}
     for i, suffix in enumerate(['', '-2']):
         name = 'consolidate-local-sessions' + suffix
-        paths[i] = root / 'project-worktrees' / name
+        paths[i] = root / 'project.worktrees' / name
         git('worktree', 'add', '-q', '-b', 'fibo/' + name, str(paths[i]), 'HEAD')
     return paths
 

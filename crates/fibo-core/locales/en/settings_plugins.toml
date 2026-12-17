@@ -43,7 +43,11 @@
 
 [actions]
 "没装上「{name}」：{e}" = "Couldn't install “{name}”: {e}"
-"装好了「{name}」v{version}，已经生效" = "Installed “{name}” v{version}; it's active now"
+"装好了「{name}」v{version}" = "Installed “{name}” v{version}"
+"安装「{name}」：{e}" = "Installing “{name}”. {e}"
+"{location}，{state}" = "{location}. {state}"
+"{note}。后台已重新读取插件" = "{note}. The host reloaded the plugins."
+"已启用。注意：{w}" = "Enabled. Please note that {w}"
 "装上后它会：{lines}。确认吗？" = "Once installed it will: {lines}. Continue?"
 "{lines}。确认吗？" = "{lines}. Continue?"
 "；" = "; "
@@ -224,6 +228,6 @@
 "正在读取 {host} 上的插件…" = "Loading plugins on {host}…"
 "正在管理 {host} 上的插件。安装、开关和卸载都在这台电脑上生效。" = "Managing plugins on {host}. Installing, switching and uninstalling take effect on {host}."
 "读不到 {host} 上装了哪些插件：{e}。" = "Couldn't read which plugins {host} has: {e}. "
-"装好了「{name}」v{version}，装在 {host} 上，已经生效" = "Installed “{name}” v{version} on {host}; it's in use"
-"没在 {host} 上装上「{name}」：{e}" = "Couldn't install “{name}” on {host}: {e}"
+"装好了「{name}」v{version}，装在 {host} 上" = "Installed “{name}” v{version} on {host}"
+"在 {host} 上安装「{name}」：{e}" = "Installing “{name}” on {host}. {e}"
 "{host} 上的 Fibo 不支持这项插件操作，请先更新 {host} 上的 Fibo" = "This plugin action requires a newer version of Fibo on {host}. Update Fibo on {host} first."

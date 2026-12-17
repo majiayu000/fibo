@@ -6,6 +6,7 @@
 extern crate fibo_core;
 
 mod agent_hooks;
+mod app_log;
 mod app_menu;
 mod attach;
 mod connection;
@@ -37,12 +38,12 @@ use std::{
 
 fn ensure_host(root: &Path) -> io::Result<()> {
     if lifecycle::connected_host(&root.join("workbench.sock"))? {
-        let Some(stale) = lifecycle::stale_build() else {
+        let Some(stale) = lifecycle::stale_target() else {
             return Ok(());
         };
         // A host that can hand its terminals over is updated at once, terminals and all.
-        if stale.handoff {
-            lifecycle::spawn_host(root, true)?;
+        if stale.build.handoff {
+            lifecycle::spawn_host(root, Some(&stale))?;
             lifecycle::forget_stale_host();
             return Ok(());
         }
@@ -58,7 +59,7 @@ fn ensure_host(root: &Path) -> io::Result<()> {
         lifecycle::stop_host(root, &stale)?;
         lifecycle::forget_stale_host();
     }
-    lifecycle::spawn_host(root, false)
+    lifecycle::spawn_host(root, None)
 }
 
 pub(crate) use app_menu::{ChooseAppearance, ShowMenuPanel, ShowSettings, set_menus};
@@ -187,7 +188,7 @@ fn reopen_window(root: &Path, attached_host: Option<&str>, cx: &mut App) {
                     workbench::Workbench::new(root.join("workbench.sock"), workspace, window, cx)
                 })
             }) {
-                eprintln!("reopen: {e}");
+                log::warn!("reopen: {e}");
             }
             cx.activate(true);
         }
@@ -208,10 +209,14 @@ fn main() {
     }
     #[cfg(feature = "visual-test")]
     harness::mark_main();
+    // Before the logger reads MOORING_LOG: FIBO_LOG is its other name (run() does it again).
+    fibo_core::legacy::adopt_old_env();
+    // First, so `record_panics` wraps the log's panic hook and both get every panic.
+    app_log::start();
     record_panics();
     ui::language::apply();
     if let Err(error) = run() {
-        eprintln!("Fibo: {error}");
+        log::error!("{error}");
         std::process::exit(1);
     }
 }
@@ -248,10 +253,10 @@ fn stop_evidence_host() {
         .status();
 }
 /// macOS crash reports keep only the stack, so every panic's message and place is also
-/// appended to ~/Library/Logs/Fibo/crash.log. A failed visual-evidence check exits
+/// appended to crash.log in the log folder (`~/Library/Logs/Fibo` on a Mac). A failed visual-evidence check exits
 /// with 101 instead of aborting, so a scripted run raises no "quit unexpectedly" dialog.
 fn record_panics() {
-    let log = fibo_platform::dirs::home().map(|home| home.join("Library/Logs/Fibo/crash.log"));
+    let log = fibo_platform::dirs::logs().map(|dir| dir.join("crash.log"));
     let scripted = std::env::args().any(|arg| arg == "--visual-evidence");
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -444,7 +449,7 @@ fn run() -> io::Result<()> {
             file: icon_file.clone(),
         });
         if let Err(error) = register_symbols() {
-            eprintln!("bundled symbol font: {error}");
+            log::warn!("bundled symbol font: {error}");
             cx.quit();
             return;
         }
@@ -454,7 +459,7 @@ fn run() -> io::Result<()> {
             .text_system()
             .add_fonts(ui::theme::BUNDLED_MONO.map(Into::into).to_vec())
         {
-            eprintln!("bundled terminal font: {error}");
+            log::warn!("bundled terminal font: {error}");
         }
         let workspace = match initial {
             Ok(w) => w,
@@ -554,7 +559,7 @@ fn run() -> io::Result<()> {
         #[cfg(feature = "visual-test")]
         harness::start(result.as_ref().ok().copied(), evidence.clone(), cx);
         if let Err(e) = result {
-            eprintln!("open workbench: {e}");
+            log::error!("open workbench: {e}");
             cx.quit();
         }
         cx.activate(true);

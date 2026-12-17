@@ -14,22 +14,12 @@ use std::time::{Duration, Instant};
 
 const DISK_TTL: Duration = Duration::from_secs(2);
 
+#[derive(Default)]
 struct PluginQuotaCache {
+    source: u64,
     at: Option<Instant>,
     running: bool,
-    stale: bool,
     readings: Arc<[(Agent, Quota)]>,
-}
-
-impl Default for PluginQuotaCache {
-    fn default() -> Self {
-        Self {
-            at: None,
-            running: false,
-            stale: true,
-            readings: Arc::from([]),
-        }
-    }
 }
 
 static PLUGIN_QUOTAS: LazyLock<Mutex<PluginQuotaCache>> = LazyLock::new(Default::default);
@@ -41,11 +31,35 @@ pub(super) fn plugin_quota_generation() -> u64 {
 
 /// Immediately returns the last plugin quota readings without touching disk.
 pub(super) fn cached_plugin_quotas() -> Arc<[(Agent, Quota)]> {
-    let mut cache = PLUGIN_QUOTAS.lock().unwrap_or_else(|e| e.into_inner());
-    if cache.at.is_none_or(|t| t.elapsed() >= DISK_TTL) {
-        cache.stale = true;
+    crate::sync::lock(&PLUGIN_QUOTAS).readings.clone()
+}
+
+impl PluginQuotaCache {
+    fn begin(&mut self, source: u64) -> bool {
+        if self.source != source {
+            // A previous read may still be blocked in a file that is no longer a source.
+            *self = Self {
+                source,
+                ..Self::default()
+            };
+        }
+        if self.running || self.at.is_some_and(|t| t.elapsed() < DISK_TTL) {
+            return false;
+        }
+        self.running = true;
+        true
     }
-    cache.readings.clone()
+
+    fn publish(&mut self, source: u64, current: u64, fresh: Arc<[(Agent, Quota)]>) -> bool {
+        if source != self.source || source != current {
+            return false;
+        }
+        let changed = fresh != self.readings;
+        self.at = Some(Instant::now());
+        self.running = false;
+        self.readings = fresh;
+        changed
+    }
 }
 
 /// Refreshes plugin quota files off the UI thread when stale; notifies only on change.
@@ -53,26 +67,26 @@ pub(super) fn refresh_plugin_quotas(attached: bool, cx: &Context<Workbench>) {
     if attached {
         return;
     }
-    let old = {
-        let mut cache = PLUGIN_QUOTAS.lock().unwrap_or_else(|e| e.into_inner());
-        if cache.running || (!cache.stale && cache.at.is_some_and(|t| t.elapsed() < DISK_TTL)) {
-            return;
-        }
-        cache.running = true;
-        cache.stale = false;
-        cache.readings.clone()
-    };
+    let mut cache = crate::sync::lock(&PLUGIN_QUOTAS);
+    let source = fibo_core::quota::source_revision();
+    let previous = cache.source;
+    if !cache.begin(source) {
+        return;
+    }
+    if previous != source {
+        // Expire the merged per-second reading before we show the next frame.
+        PLUGIN_QUOTA_GEN.fetch_add(1, Ordering::Release);
+    }
+    drop(cache);
     cx.spawn(async move |this, cx| {
-        let fresh: Arc<[(Agent, Quota)]> = cx
+        let fresh = cx
             .background_spawn(async { fibo_core::quota::from_plugins().into() })
             .await;
-        let changed = *fresh != *old;
-        {
-            let mut cache = PLUGIN_QUOTAS.lock().unwrap_or_else(|e| e.into_inner());
-            cache.at = Some(Instant::now());
-            cache.running = false;
-            cache.readings = fresh;
-        }
+        let changed = crate::sync::lock(&PLUGIN_QUOTAS).publish(
+            source,
+            fibo_core::quota::source_revision(),
+            fresh,
+        );
         if changed {
             PLUGIN_QUOTA_GEN.fetch_add(1, Ordering::Release);
             let _ = this.update(cx, |_, cx| cx.notify());
@@ -194,4 +208,30 @@ pub(super) fn refresh_context_fills(w: &Workspace, attached: bool, cx: &Context<
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reloading_quota_sources_during_a_disk_read_discards_its_result() {
+        let mut cache = PluginQuotaCache::default();
+        let old = || Arc::from([(Agent::Claude, Quota::default())]);
+        let new = || Arc::from([(Agent::Codex, Quota::default())]);
+        assert!(cache.begin(1));
+        assert!(!cache.begin(1));
+        assert!(!cache.publish(1, 2, old()));
+        assert!(cache.readings.is_empty());
+
+        assert!(cache.begin(2));
+        assert!(cache.begin(3));
+        assert!(!cache.publish(2, 3, old()));
+        assert!(!cache.begin(3), "the new read must stay in flight");
+        assert!(cache.publish(3, 3, new()));
+        assert_eq!(cache.readings[0].0, Agent::Codex);
+        assert!(!cache.begin(3));
+        assert!(cache.begin(4));
+        assert!(cache.readings.is_empty());
+    }
 }

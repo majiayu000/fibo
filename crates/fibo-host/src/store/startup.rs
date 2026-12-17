@@ -47,6 +47,17 @@ impl Store {
             .map_err(db_error)?;
         let version = supported_version(&db)?;
         check_legacy_layout(root, &db)?;
+        // Before the first page is allocated, incremental vacuum needs no
+        // rewrite. Leave populated databases to the existing background pass.
+        if version == 0
+            && db
+                .pragma_query_value(None, "page_count", |row| row.get::<_, i64>(0))
+                .map_err(db_error)?
+                == 0
+        {
+            db.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;")
+                .map_err(db_error)?;
+        }
         // WAL + NORMAL (docs/plan.md, stage 3): a crashed process loses nothing; only power loss
         // or an OS crash can drop the last few commits. Layout, tasks and outcomes can take that,
         // and commits under the host lock no longer fsync every time.

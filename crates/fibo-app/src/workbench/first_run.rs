@@ -139,7 +139,7 @@ impl Workbench {
                 .map_or(Ok(()), std::fs::create_dir_all)
                 .and_then(|()| fibo_platform::fs::write_atomic(&path, b"done\n"));
             if let Err(e) = written {
-                eprintln!("first run marker {}: {e}", path.display());
+                log::warn!("first run marker {}: {e}", path.display());
             }
         }
         cx.notify();

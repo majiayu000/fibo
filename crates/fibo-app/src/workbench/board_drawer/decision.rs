@@ -63,6 +63,7 @@ impl PendingDrop {
         self,
         id: RequestId,
         from: Option<Column>,
+        sent_at: Option<std::time::SystemTime>,
         window: &mut Workbench,
         cx: &mut Context<Workbench>,
     ) -> bool {
@@ -78,7 +79,7 @@ impl PendingDrop {
             }) {
                 return false;
             }
-            owner.request(request, cx);
+            owner.request_after(request, sent_at, cx);
             true
         });
         if sent != Some(true) {
@@ -106,7 +107,7 @@ impl Workbench {
             text: Some(text),
             decision,
         }
-        .send(RequestId::fresh(), Some(from), self, cx)
+        .send(RequestId::fresh(), Some(from), None, self, cx)
     }
 
     pub(in crate::workbench) fn settle_drop(
@@ -119,8 +120,11 @@ impl Workbench {
             return;
         };
         if let Some(error) = &receipt.error {
-            if receipt.unknown {
-                self.unsure = Some(requests::Retry::Board(id.clone(), pending));
+            if receipt.retry_in_time() {
+                self.unsure = Some((
+                    error.as_str().into(),
+                    requests::Retry::Board(id.clone(), pending, receipt.sent_at),
+                ));
             }
             self.show_toast(error.clone(), None, true, cx);
             return;
@@ -162,17 +166,18 @@ impl Workbench {
             text: None,
             decision: undo.clone(),
         };
-        self.retry_drop(RequestId::fresh(), pending, cx);
+        self.retry_drop(RequestId::fresh(), pending, None, cx);
     }
 
     pub(in crate::workbench) fn retry_drop(
         &mut self,
         id: RequestId,
         pending: PendingDrop,
+        sent_at: Option<std::time::SystemTime>,
         cx: &mut Context<Self>,
     ) {
         self.overview.toast.take_if(|t| t.refused);
-        if !pending.send(id, None, self, cx) {
+        if !pending.send(id, None, sent_at, self, cx) {
             self.card_changed(cx);
         }
     }
@@ -259,6 +264,110 @@ mod tests {
         assert_eq!(expected.turn, "first");
         assert_eq!(expected.outcome, Outcome::Completed);
         assert_eq!(outcome, reminder);
+    }
+
+    #[cfg(all(feature = "visual-test", unix))]
+    #[gpui::test]
+    fn a_late_plugin_reload_preserves_the_remote_drop_retry(cx: &mut gpui::TestAppContext) {
+        use crate::machines::{Remote, Spec};
+        use gpui::VisualContext;
+        use std::os::unix::net::UnixListener;
+
+        let socket = std::env::temp_dir().join(format!("fibo-reload-{}.sock", std::process::id()));
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut replies = [Reply::Ok, Reply::Error("reload failed".into())].into_iter();
+            while replies.len() != 0 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _: Request = receive(&mut stream).unwrap();
+                let hello = Reply::Hello {
+                    major: MAJOR,
+                    instance: "local".into(),
+                    build: Default::default(),
+                };
+                send(&mut stream, CONTROL, &hello).unwrap();
+                match receive(&mut stream).unwrap() {
+                    Request::WatchRecognition => continue,
+                    Request::ReloadPlugins => {
+                        send(&mut stream, CONTROL, &replies.next().unwrap()).unwrap()
+                    }
+                    other => panic!("unexpected request {other:?}"),
+                }
+            }
+        });
+        let (_, cx) = cx.add_window_view(|_, _| gpui::EmptyView);
+        let bench = cx.new_window_entity(|window, cx| {
+            let (tx, _) = futures::channel::mpsc::unbounded();
+            Workbench::initial(
+                crate::attach::Host::of(&socket),
+                Store::new(socket.clone(), tx),
+                Workspace::default(),
+                Nav::default(),
+                Search::new(window, cx),
+                cx,
+            )
+        });
+        let id = RequestId::fresh();
+        let sent = std::time::SystemTime::now();
+        let retry = bench.update(cx, |w, cx| {
+            let (_, mut session) = drag_tests::card();
+            w.machines.push(Remote::new(Spec::new("remote".into())));
+            session.remote = Some(RemoteOwner::capture(&w.machines[0], "remote".into()));
+            let decision = Decision {
+                session,
+                outcome: Outcome::Completed,
+            };
+            w.hosts.outcomes.insert(
+                id.clone(),
+                PendingDrop {
+                    text: Some("drop".into()),
+                    decision,
+                },
+            );
+            w.remote_receipt(
+                &requests::Receipt {
+                    id: Some(id.clone()),
+                    error: Some("lost".into()),
+                    notice: None,
+                    unknown: true,
+                    sent_at: Some(sent),
+                    applied: None,
+                },
+                cx,
+            );
+            w.shown_retry().unwrap().clone()
+        });
+
+        // The installation can finish after the panel was closed, either
+        // while the local store is idle or behind another action.
+        for queued in [false, true] {
+            bench.update(cx, |w, cx| {
+                if queued {
+                    w.store.begin_busy(None);
+                }
+                w.request(Request::ReloadPlugins, cx);
+                if queued {
+                    w.end_busy();
+                    w.run_waiting(cx);
+                }
+                assert!(w.store.busy());
+            });
+            cx.run_until_parked();
+            bench.update(cx, |w, _| {
+                assert!(!w.store.busy());
+                assert_eq!(w.shown_error(), Some("lost"));
+                assert!(Rc::ptr_eq(w.shown_retry().unwrap(), &retry));
+                assert!(
+                    matches!(&w.unsure, Some((_, requests::Retry::Board(key, pending, Some(at))))
+                    if key == &id && *at == sent && pending.belongs_to(&w.machines[0]))
+                );
+                if queued {
+                    assert_eq!(w.overview.toast.as_ref().unwrap().text, "reload failed");
+                }
+            });
+        }
+        server.join().unwrap();
+        std::fs::remove_file(socket).unwrap();
     }
 
     #[test]

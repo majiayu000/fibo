@@ -104,13 +104,12 @@ impl Workbench {
         let recent = preset.group == Grouping::Recent;
         // Where other machines' rows list with these, their pinned ones join 置顶, after
         // this machine's: each machine's host keeps its own pins.
-        let mut there: Vec<_> = if recent {
-            (self.listed_remote_rows(cx).into_iter())
-                .filter(|r| r.pin.is_some())
-                .collect()
+        let remote = if recent {
+            self.listed_remote_rows(cx)
         } else {
             Vec::new()
         };
+        let mut there: Vec<_> = remote.iter().filter(|r| r.pin.is_some()).collect();
         there.sort_by_key(|r| (r.index, r.pin));
         if !top.is_empty() || !there.is_empty() {
             // By the time each row shows, newest first, not the order pinned.
@@ -208,101 +207,113 @@ impl Workbench {
                 }
             }
             Grouping::Recent => {
-                self.recent_rows(sessions, closed, current, &mut push, &mut out, cx);
+                self.recent_rows(None, sessions, &remote, Some(closed), current, &mut out, cx);
                 owns_closed = true;
             }
             Grouping::Wasm => {
                 owns_closed =
                     self.wasm_rows(preset, sessions, closed, current, &mut push, &mut out, cx);
             }
-            Grouping::Directory => {
-                // What needs you is listed once, on top, with its folder in its second
-                // line; the folders below only count it.
-                let pinned: Vec<_> = sessions
+            Grouping::Directory => self.directory_rows(
+                "",
+                sessions
                     .iter()
-                    .filter(|l| self.row_bucket(l) == Bucket::Attention)
-                    .collect();
-                if !pinned.is_empty() {
-                    out.push(
-                        self.heading(fibo_core::status::needs_you_word().into(), pinned.len(), cx)
-                            .into_any_element(),
-                    );
-                    for l in &pinned {
-                        let d = detail(l).map(|d| d.prefix(&folder_name(&l.0.cwd)));
-                        push(&mut out, **l, d, End::State);
-                    }
-                }
-                // Folders in the order their first session sorts: busy ones first.
-                let mut folders: Vec<(&str, Vec<Listed>)> = vec![];
-                for l in &sessions {
-                    match folders.iter_mut().find(|(cwd, _)| *cwd == l.0.cwd) {
-                        Some((_, rows)) => rows.push(*l),
-                        None => folders.push((l.0.cwd.as_str(), vec![*l])),
-                    }
-                }
-                // Open folders (something running) first, then those holding what needs
-                // you, then the quiet ones; otherwise as their first session sorts.
-                folders.sort_by_key(|(_, rows)| {
-                    let has = |b: Bucket| rows.iter().any(|l| self.row_bucket(l) == b);
-                    (!has(Bucket::Running), !has(Bucket::Attention))
-                });
-                if !folders.is_empty() {
-                    out.push(Self::group_title(t!("目录").into(), None, cx).into_any_element());
-                }
-                // A folder's rows sit in from its name.
-                let indent = |out: &mut Vec<gpui::AnyElement>, from: usize| {
-                    let rows: Vec<_> = out.drain(from..).collect();
-                    out.extend(
-                        rows.into_iter()
-                            .map(|r| div().pl(px(T::S14)).child(r).into_any_element()),
-                    );
-                };
-                for (cwd, rows) in folders {
-                    let needs = rows
-                        .iter()
-                        .filter(|l| self.row_bucket(l) == Bucket::Attention)
-                        .count();
-                    let running = rows.iter().any(|l| self.row_bucket(l) == Bucket::Running);
-                    let key = format!("dir:{cwd}");
-                    let open = self.sidebar.open(&key, running);
-                    out.push(self.folder_row(cwd, &key, rows.len(), needs, open, running, cx));
-                    if !open {
-                        continue;
-                    }
-                    let from = out.len();
-                    let mut folded: Vec<(Bucket, usize)> = vec![];
-                    for l in rows
-                        .iter()
-                        .filter(|l| self.row_bucket(l) != Bucket::Attention)
-                    {
-                        let b = self.row_bucket(l);
-                        if preset.folds(b) {
-                            match folded.iter_mut().find(|(f, _)| *f == b) {
-                                Some((_, n)) => *n += 1,
-                                None => folded.push((b, 1)),
-                            }
-                        } else {
-                            push(&mut out, *l, detail(l), End::State);
-                        }
-                    }
-                    folded.sort_by_key(|(b, _)| Bucket::ALL.iter().position(|a| a == b));
-                    if !folded.is_empty() {
-                        let more_key = format!("dir-more:{cwd}");
-                        let more_open = self.sidebar.open(&more_key, false);
-                        out.push(self.fold_row(more_key, &folded, more_open, t!("另有"), cx));
-                        if more_open {
-                            for l in rows.iter().filter(|l| {
-                                self.row_bucket(l) != Bucket::Attention
-                                    && preset.folds(self.row_bucket(l))
-                            }) {
-                                push(&mut out, *l, detail(l), End::State);
-                            }
-                        }
-                    }
-                    indent(&mut out, from);
-                }
-            }
+                    .map(|l| (*l, l.0.cwd.as_str(), self.row_bucket(l))),
+                |out, l, folder| {
+                    let d = detail(&l).map(|d| match folder {
+                        Some(name) => d.prefix(name),
+                        None => d,
+                    });
+                    push(out, l, d, End::State);
+                },
+                &mut out,
+                cx,
+            ),
         }
         (out, more, owns_closed)
+    }
+
+    /// Folders are local to their owner even when two machines use the same path.
+    /// Only drawing a row depends on whether its session lives here or there.
+    pub(in crate::workbench) fn directory_rows<'a, R: Copy>(
+        &self,
+        scope: &str,
+        sessions: impl Iterator<Item = (R, &'a str, Bucket)>,
+        mut push: impl FnMut(&mut Vec<gpui::AnyElement>, R, Option<&str>),
+        out: &mut Vec<gpui::AnyElement>,
+        cx: &Context<Self>,
+    ) {
+        let preset = self.sidebar.preset();
+        let mut pinned = Vec::new();
+        let mut folders: Vec<(&str, Vec<(R, Bucket)>)> = Vec::new();
+        for (row, cwd, bucket) in sessions {
+            if bucket == Bucket::Attention {
+                pinned.push((row, cwd));
+            }
+            match folders.iter_mut().find(|(path, _)| *path == cwd) {
+                Some((_, rows)) => rows.push((row, bucket)),
+                None => folders.push((cwd, vec![(row, bucket)])),
+            }
+        }
+        // Sessions needing attention are shown once on top. Their folders only count them.
+        if !pinned.is_empty() {
+            out.push(
+                self.heading(fibo_core::status::needs_you_word().into(), pinned.len(), cx)
+                    .into_any_element(),
+            );
+            for (row, cwd) in pinned {
+                push(out, row, Some(&folder_name(cwd)));
+            }
+        }
+        folders.sort_by_key(|(_, rows)| {
+            let has = |b: Bucket| rows.iter().any(|(_, bucket)| *bucket == b);
+            (!has(Bucket::Running), !has(Bucket::Attention))
+        });
+        if !folders.is_empty() {
+            out.push(Self::group_title(t!("目录").into(), None, cx).into_any_element());
+        }
+        for (cwd, rows) in folders {
+            let needs = rows.iter().filter(|(_, b)| *b == Bucket::Attention).count();
+            let running = rows.iter().any(|(_, b)| *b == Bucket::Running);
+            let key = format!("{scope}dir:{cwd}");
+            let open = self.sidebar.open(&key, running);
+            out.push(self.folder_row(cwd, &key, rows.len(), needs, open, running, cx));
+            if !open {
+                continue;
+            }
+            let from = out.len();
+            let mut folded: Vec<(Bucket, usize)> = Vec::new();
+            let rest = rows
+                .iter()
+                .copied()
+                .filter(|(_, b)| *b != Bucket::Attention);
+            for (row, b) in rest.clone() {
+                if preset.folds(b) {
+                    match folded.iter_mut().find(|(f, _)| *f == b) {
+                        Some((_, n)) => *n += 1,
+                        None => folded.push((b, 1)),
+                    }
+                } else {
+                    push(out, row, None);
+                }
+            }
+            folded.sort_by_key(|(b, _)| Bucket::ALL.iter().position(|a| a == b));
+            if !folded.is_empty() {
+                let more_key = format!("{scope}dir-more:{cwd}");
+                let more_open = self.sidebar.open(&more_key, false);
+                out.push(self.fold_row(more_key, &folded, more_open, t!("另有"), cx));
+                if more_open {
+                    for (row, _) in rest.filter(|(_, b)| preset.folds(*b)) {
+                        push(out, row, None);
+                    }
+                }
+            }
+            let children: Vec<_> = out.drain(from..).collect();
+            out.extend(
+                children
+                    .into_iter()
+                    .map(|r| div().pl(px(T::S14)).child(r).into_any_element()),
+            );
+        }
     }
 }

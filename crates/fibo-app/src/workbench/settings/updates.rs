@@ -73,6 +73,9 @@ impl SettingsView {
                 Some((t!("立即更新"), true)),
             ),
             Phase::Installing(r) => (t!("正在下载并校验 {version}…", version = r.version), None),
+            Phase::RestartPending { message, .. } => {
+                (message.clone(), Some((t!("重启 Fibo"), true)))
+            }
             Phase::Failed { message, page, .. } => (
                 message.clone(),
                 Some(if *page {

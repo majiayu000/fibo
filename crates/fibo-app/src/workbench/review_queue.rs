@@ -137,13 +137,17 @@ impl Workbench {
         );
     }
     /// The state that keeps this queued session from being marked here, if any.
-    pub(super) fn queue_blocked(&self, s: &AgentSession) -> Option<Status> {
-        let allowed = if self.overview.cleanup_review {
-            self.session_reviewable(s)
-        } else {
-            fibo_core::status::can_cleanup_session(&self.workspace, s, now())
-        };
-        (!allowed).then(|| status_of(&self.workspace, s))
+    pub(super) fn queue_blocked(&self, s: &AgentSession) -> Option<String> {
+        let at = now();
+        if self.overview.cleanup_review {
+            return fibo_core::status::review_refusal(&self.workspace, s, at);
+        }
+        (!fibo_core::status::can_cleanup_session(&self.workspace, s, at)).then(|| {
+            t!(
+                "它现在{label}，这里不能标记：打开看看或跳过",
+                label = status_of(&self.workspace, s).label()
+            )
+        })
     }
     /// Capture the turn and its terminal from the card. During review the host makes
     /// the decision and takes the pane out as one edit.
@@ -151,14 +155,16 @@ impl Workbench {
         let id = session.id.clone();
         let seen = self.workspace.seen_session(session);
         if self.overview.cleanup_review {
-            Edit::CompleteReview {
+            Edit::AcceptReview {
+                input: self.workspace.review_input(&id),
                 version: self
                     .workspace
                     .session_outcome_version(&id)
                     .unwrap_or_default(),
                 id,
                 seen,
-                terminal: live_terminal(&self.workspace, session).map(|t| t.id.clone()),
+                run: live_terminal(&self.workspace, session)
+                    .and_then(|t| self.workspace.agent_run(&t.id)),
             }
         } else {
             Edit::CleanupSession {
@@ -171,10 +177,7 @@ impl Workbench {
 
     /// When the accepted snapshot removes the selected tab, keep the close navigation:
     /// the next surviving tab on the right, or one on the left.
-    pub(super) fn follow_review_tabs(&mut self, next: &Workspace) {
-        if !self.overview.cleanup_review {
-            return;
-        }
+    pub(super) fn follow_closed_tab(&mut self, next: &Workspace) {
         let Some(current) = self.nav.tab.as_deref() else {
             return;
         };
@@ -280,7 +283,9 @@ impl Workbench {
             self.overview.review_rest.len(),
             current.map(|s| self.workspace.session_title(s)),
             here.map(|s| self.workspace.session_title(s)),
-            current.and_then(|s| self.queue_blocked(s)).map(Status::key),
+            current
+                .filter(|s| self.queue_blocked(s).is_some())
+                .map(|s| status_of(&self.workspace, s).key()),
             self.tasks.form.is_some(),
             self.review_changes_view().is_some(),
             needs.iter().any(|s| self.session_reviewable(s)),

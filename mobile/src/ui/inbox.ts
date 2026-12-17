@@ -79,7 +79,11 @@ export function arrange(machines: Machine[], pins: string[]): Arranged {
 /** A 稍后提醒 whose hour is up: you asked to be reminded, so it does not go quietly into a fold. */
 const reminder = ({ c }: Item) => statusKey(c) === 'review' && (c.reminder_due || c.outcome === 'deferred');
 
-/** What is yours to act on now, on a computer that can hear you. Finished work to check is not. */
+// A stopped turn can still need attention without asking for an answer. The host
+// decides which interruptions count, and statusKey keeps an approval ahead of one.
+const interrupted = ({ c }: Item) => c.needs_you && statusKey(c) === 'paused';
+
+/** What is yours to act on now. A pause stays quiet, like an ordinary review. */
 const acts = (i: Item) => i.m.status === 'online' && (rank(i.c) <= 2 || reminder(i));
 
 /** One entry of the space filter; `name` null is 全部. `count` is its inbox, `acts` what of that is yours to act on. */
@@ -100,7 +104,7 @@ export type Shelf = {
   /** Empty with fewer than two spaces. By name, so a chip never moves under a finger. */
   chips: Chip[];
   pinned: Item[];
-  /** Errors and reminders that came back. */
+  /** Errors, reminders that came back, and interruptions still needing attention. */
   ahead: Item[];
   /** 等你验收: it folds into one line, still in the inbox. */
   review: Item[];
@@ -143,10 +147,10 @@ export function shelve(a: Arranged, selected: string | null): Shelf {
     filter,
     chips,
     pinned: a.pinned.filter(here),
-    ahead: [...first, ...live.filter(reminder)],
+    ahead: [...first, ...live.filter(reminder), ...live.filter(interrupted)],
     review: live.filter((i) => rank(i.c) === 4 && !reminder(i)),
     running: live.filter((i) => rank(i.c) === 3),
-    behind: live.filter((i) => rank(i.c) > 4),
+    behind: live.filter((i) => rank(i.c) > 4 && !interrupted(i)),
     cached: rest.filter((i) => i.m.status !== 'online'),
     later: a.later.filter(here),
     done: a.done.filter(here),
@@ -243,8 +247,8 @@ export function pulse(s: Shelf): { text: string; urgent: boolean } {
     g.n += 1;
     groups.set(word, g);
   }
-  // In the list's order: what asks you, then 等你验收 above 在跑 (docs/decisions/2026-11-08-review-above-running.md).
-  const order = (r: number) => (r === 4 ? 3 : r === 3 ? 4 : r);
+  // Running (rank 3) comes after review, including reminders, and interrupted turns.
+  const order = (r: number) => (r === 3 ? 6 : r);
   const top = [...groups].sort((a, b) => order(a[1].rank) - order(b[1].rank) || b[1].n - a[1].n).slice(0, 2);
   if (!top.length) return { text: tr('都歇着'), urgent: false };
   return { text: top.map(([word, g]) => tr('{n} 个{word}', { n: g.n, word })).join(' · '), urgent: top[0][1].rank <= 2 };

@@ -42,7 +42,7 @@
 
 ---
 
-> The latest release [v0.1.7](https://github.com/majiayu000/fibo/releases/latest) is signed and notarized for Apple silicon and Intel Macs running macOS 14 or later. Windows x64 and Ubuntu 24.04 (x64 and arm64) are previews tested on CI runners for this release. Earlier Windows builds were also tested on a physical PC. The Windows installer is unsigned. Fibo was called Mooring, and before that Keepline, and lived in the `next/` directory of [majiayu000/keepline](https://github.com/majiayu000/keepline), which keeps the previous generation (Bun CLI, web dashboard, Tauri menu bar).
+> The latest release [v0.1.8](https://github.com/majiayu000/fibo/releases/latest) is signed and notarized for Apple silicon and Intel Macs running macOS 14 or later. Windows x64 and Ubuntu 24.04 (x64 and arm64) are previews tested on CI runners for this release. Earlier Windows builds were also tested on a physical PC. The Windows installer is unsigned. Fibo was called Mooring, and before that Keepline, and lived in the `next/` directory of [majiayu000/keepline](https://github.com/majiayu000/keepline), which keeps the previous generation (Bun CLI, web dashboard, Tauri menu bar).
 
 ## Install
 
@@ -56,7 +56,7 @@ brew install --cask majiayu000/tap/fibo
 
 1. Open Fibo. If the welcome page says your CLI is missing, use **Install guide** and then **Installed? Look again**. If you already have a shell, skip the welcome steps.
 2. On the welcome page, check the folder or click **Choose project folder…**, then click **Empty terminal**. In that shell, run `claude` or `codex`.
-3. Leave the first session open. Press **⌘T** (the default for a new tab) and run the same CLI or the other one there. Check both sessions in the sidebar. Sessions started outside Fibo only appear on the board.
+3. Leave the first session open. Press **⌘T** (the default for a new tab) and run the same CLI or the other one there. Open each session from the sidebar to check it takes you back to the right task. Don’t count rows under **Unlinked terminals**.
 
 A release downloaded from GitHub updates itself; one installed with Homebrew updates with `brew upgrade --cask fibo` (see [How do I update?](#faq)).
 
@@ -167,7 +167,9 @@ A release build checks GitHub once a day and shows the new version in the status
 **Does Fibo change my agent settings?**
 Hooks go into an agent's settings file only when you install them: `fibo hooks install`, Settings › General, or starting an agent from the first-run welcome page with its hook box ticked (it is ticked by default, and the page names the file it changes). `fibo hooks uninstall` removes them. Without hooks, state comes from transcripts and the screen.
 
-Apart from hooks, the packaged app sets up its command line each time it starts: it links `fibo` into `/opt/homebrew/bin` or `/usr/local/bin` when it can write there (an install from the Mooring days also keeps its `mooring` link up to date), and when `~/.codex` exists it writes a skill to `~/.codex/skills/fibo` that teaches Codex the `fibo todo` commands. `fibo setup` shows what is there; `fibo setup remove` takes it all away and keeps it away on later starts (run it before deleting the app so no link is left pointing at nothing); `fibo setup install` puts it back. A build from source does neither.
+On macOS, the packaged app’s host also tries to link `fibo` into `/opt/homebrew/bin` or `/usr/local/bin` on startup and keeps an existing `mooring` link up to date. If the host’s Codex home exists, it writes a skill for `fibo todo` to `$CODEX_HOME/skills/fibo` (default: `~/.codex/skills/fibo`). It leaves another author’s skill alone. Source builds skip this setup.
+
+`fibo setup` lists Fibo’s links and skills. It checks the Codex home in **your shell**, which can differ from the host’s. Use the same home when checking or removing the skill. Before deleting the app, run `fibo setup remove` to remove those links and skills and turn off automatic setup. `fibo setup install` turns it back on.
 
 **How do I connect from my phone?**
 Fibo on macOS works standalone locally without any server or account. To answer sessions away from your desk, deploy `fibo-relay` ([self-hosting guide](docs/relay/self-host.en.md)), enter your relay URL under Settings › Phone & remote, and pair the Expo app in [`mobile/`](mobile/) — traffic is end-to-end encrypted with Noise so the relay never sees plaintext. The phone app currently requires a source build and your own relay; there is no public mobile installer or default hosted relay.

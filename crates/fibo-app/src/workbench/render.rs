@@ -26,6 +26,8 @@ impl Render for Workbench {
         if self.sidebar.collapsed && self.regions.sidebar.contains_focused(window, cx) {
             self.restore_shown_focus(cx);
         }
+        // Resolve a late notification before choosing which workbench to draw.
+        self.settle_pending_route(window, cx);
         // Another machine's spaces picked: its own workbench beside this window's sidebar.
         if let Some(view) = self.hosted_view() {
             return self.hosted_frame(view, window, cx);
@@ -47,7 +49,9 @@ impl Render for Workbench {
             && self.nav.task_detail.is_none()
             && self.layout.panes.is_empty();
         // A navigation or pane sync can still request focus after the user started typing.
-        if self.nav.pending_focus && self.machine_name_focused(window, cx) {
+        if self.nav.pending_focus
+            && (self.layout.worktree_form.is_some() || self.space_input_focused(window, cx))
+        {
             self.nav.pending_focus = false;
         }
         if self.nav.pending_focus
@@ -164,14 +168,11 @@ impl Render for Workbench {
         }
         // The host runs older code than this app. One that can hand over is updated
         // in place; an older one must be restarted, which ends every terminal.
-        if crate::lifecycle::stale_host() {
+        if let Some(host) = crate::lifecycle::stale_target() {
             tail.push(
                 button(
                     "restart-host",
-                    match (
-                        self.restarting,
-                        crate::lifecycle::stale_build().is_some_and(|b| b.handoff),
-                    ) {
+                    match (self.restarting, host.build.handoff) {
                         (true, _) => t!("正在更新后台…"),
                         // Updated in place: every terminal keeps running.
                         (false, true) => t!("后台有更新 · 更新"),
@@ -179,17 +180,14 @@ impl Render for Workbench {
                     },
                 )
                 .text_color(T::color(T::secondary()))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.restarting {
-                        this.request_close(Closing::Host, cx);
+                        this.request_close(Closing::Host(host.clone()), cx);
                     }
                 }))
                 .into_any_element(),
             );
-        }
-        if !crate::lifecycle::stale_host()
-            && let Some(chip) = self.launch_chip(cx)
-        {
+        } else if let Some(chip) = self.launch_chip(cx) {
             tail.push(chip);
         }
         if self.anything_waits() {

@@ -245,7 +245,7 @@ impl Workbench {
                     let root = socket
                         .parent()
                         .ok_or_else(|| std::io::Error::other(t!("找不到运行目录")))?;
-                    crate::lifecycle::spawn_host(root, false)
+                    crate::lifecycle::spawn_host(root, None)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -494,11 +494,8 @@ impl Workbench {
         if let Some((id, position)) = &self.layout.tab_menu {
             root = root.child(self.tab_menu_view(id, *position, cx));
         }
-        if let Some((id, position)) = &self.layout.session_menu {
-            root = root.child(self.session_menu_view(id, *position, cx));
-        }
-        if let Some((host, terminal, position)) = &self.layout.remote_menu {
-            root = root.children(self.remote_menu_view(host, terminal, *position, cx));
+        if let Some((host, id, position)) = &self.layout.session_menu {
+            root = root.children(self.session_menu_view(host.as_deref(), id, *position, cx));
         }
         root = root.children(self.sidebar_menus(cx));
         if let Some(closing) = &self.layout.confirm_close {
@@ -512,6 +509,9 @@ impl Workbench {
         }
         if let Some(view) = &self.settings {
             root = root.child(self.settings_overlay(view.clone(), cx));
+        }
+        if let Some(form) = &self.layout.worktree_form {
+            root = root.child(self.worktree_dialog(form, cx));
         }
         self.root_handlers(root, cx)
     }

@@ -6,6 +6,7 @@ use super::*;
 pub(super) fn clear_terminal_runtime(host: &mut Host, id: &str) -> bool {
     host.terminal_tokens.remove(id);
     host.screen_waits.remove(id);
+    host.waits.remove(id);
     host.screen_answered.remove(id);
     host.http_asks.remove(id);
     host.title_busy.remove(id);

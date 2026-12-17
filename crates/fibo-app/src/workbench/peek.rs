@@ -30,18 +30,52 @@ pub(super) struct RemoteTitle {
     pub(super) terminal: String,
 }
 
+/// Capture what the buttons mean when drawn, including which machine owns them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PeekApproval {
+    machine: Option<String>,
+    terminal: String,
+    target: ControlTarget,
+    question: String,
+    instance: String,
+}
+
+impl PeekApproval {
+    fn request(&self, allow: bool) -> Request {
+        Request::AnswerInstance {
+            instance: self.instance.clone(),
+            answer: ApprovalAnswer {
+                id: self.terminal.clone(),
+                target: Some(self.target.clone()),
+                question: self.question.clone(),
+                allow,
+                ..Default::default()
+            },
+        }
+    }
+}
+
 impl RemoteTitle {
     pub(super) fn presentation(
         &self,
         card: Option<&fibo_remote::protocol::Card>,
-    ) -> (Option<Status>, String, Option<String>) {
+    ) -> (Option<Status>, String, Option<PeekApproval>) {
         match card {
             Some(card) => (
                 card.status.as_deref().and_then(Status::from_key),
                 super::machines::shown_title(card),
                 card.approval
-                    .clone()
-                    .filter(|approval| !approval.is_empty()),
+                    .as_ref()
+                    .filter(|q| !q.is_empty())
+                    .and_then(|question| {
+                        Some(PeekApproval {
+                            machine: Some(self.machine.clone()),
+                            terminal: card.id.clone(),
+                            target: fibo_core::remote_cards::control_target(card)?,
+                            question: question.clone(),
+                            instance: card.wait_instance.clone()?,
+                        })
+                    }),
             ),
             // The open pane can outlive its card. Keep the opening header in that case.
             None => (self.status, self.title.clone(), None),
@@ -50,26 +84,64 @@ impl RemoteTitle {
 }
 
 impl Workbench {
-    /// A sidebar row: a session running out of sight floats up for a look when peek is
-    /// turned on in settings; otherwise, or when it is already on screen or has nothing
-    /// live to look at, it opens as before.
-    pub(super) fn peek_or_open(
+    /// A row's click, or a click on a branch under it.
+    pub(super) fn click_row(
         &mut self,
+        host: Option<&str>,
         session: &AgentSession,
+        done_key: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let hidden = live_terminal(&self.workspace, session)
-            .map(|t| t.id.clone())
-            .filter(|t| !self.layout.panes.contains_key(t))
-            .filter(|_| crate::ui::peek::enabled(cx));
-        match hidden {
-            Some(terminal) => self.open_peek(session, terminal, window, cx),
-            None => {
-                self.close_peek(cx);
-                self.open_session(session, window, cx);
+        // Peeking depends on visibility, not on which machine owns the row.
+        // In particular, a local pane underneath a remote one isn't visible.
+        let view = match host {
+            None => None,
+            Some(host) => {
+                let Some(view) = self.machine_view_by_host(host) else {
+                    return;
+                };
+                Some(view)
+            }
+        };
+        let owner = view.as_ref().map_or(&*self, |v| v.read(cx));
+        if let Some(key) = done_key
+            && super::sidebar_flat::completed_card_needed(&owner.workspace, session)
+        {
+            self.toggle_done(key, cx);
+            return;
+        }
+        let terminal = owner.row_terminal(session).map(str::to_owned);
+        let hidden = !self.shows_host(host)
+            || terminal
+                .as_ref()
+                .is_some_and(|t| !owner.layout.panes.contains_key(t));
+        self.layout.done_open = None;
+        if done_key.is_none()
+            && let Some(terminal) = terminal
+        {
+            let peek = hidden && crate::ui::peek::enabled(cx);
+            if let Some(host) = host {
+                let Some(index) = self.machine_index(host) else {
+                    return;
+                };
+                // You can still look at a machine put aside without re-enabling its menus.
+                if peek || self.machine_quiet(index) {
+                    self.click_there(index, &terminal, false, window, cx);
+                    return;
+                }
+            } else if peek {
+                self.open_peek(session, terminal, window, cx);
+                return;
             }
         }
+        self.dispatch_session_action(
+            host,
+            &session.id,
+            &super::sidebar_list::SessionAction::Open,
+            window,
+            cx,
+        );
     }
     fn open_peek(
         &mut self,
@@ -149,22 +221,38 @@ impl Workbench {
                 .and_then(|id| self.current_agent(id))
                 .is_some_and(|s| s.id == session)
     }
-    /// The approval question the peeked session's screen shows, if any.
-    fn peek_approval(&self) -> Option<String> {
+    fn peek_approval(&self) -> Option<PeekApproval> {
         let peek = self.peek.as_ref()?;
         if let Some(r) = &peek.remote {
-            return self.remote_approval(r);
+            return self.remote_peek_header(r).2;
         }
-        self.workspace
-            .content
-            .get(&peek.session)
-            .map(|c| c.approval.clone())
-            .filter(|a| !a.is_empty())
+        let c = self.workspace.content.get(&peek.session)?;
+        if c.approval.is_empty() {
+            return None;
+        }
+        Some(PeekApproval {
+            machine: None,
+            terminal: peek.terminal.clone(),
+            target: ControlTarget {
+                session: peek.session.clone(),
+                turn: self
+                    .workspace
+                    .current_turn(&peek.session)
+                    .unwrap_or_default()
+                    .to_owned(),
+            },
+            question: c.approval.clone(),
+            instance: c.wait_instance.clone()?,
+        })
     }
-    fn answer_peek(&mut self, allow: bool, cx: &mut Context<Self>) {
-        let Some(question) = self.peek_approval() else {
+    fn answer_peek(&mut self, shown: &PeekApproval, allow: bool, cx: &mut Context<Self>) {
+        if self.peek_approval().as_ref() != Some(shown) {
+            if let Some(peek) = self.peek.as_mut() {
+                peek.note = Some(t!("画面上的审批已经换了一条，请重新看一眼").into());
+            }
+            cx.notify();
             return;
-        };
+        }
         let Some(peek) = self.peek.as_mut().filter(|p| !p.answering) else {
             return;
         };
@@ -173,16 +261,13 @@ impl Workbench {
         let terminal = peek.terminal.clone();
         let remote = peek.remote.clone();
         let machine = remote.as_ref().map(|r| r.machine.clone());
+        let request = shown.request(allow);
         let task = match &remote {
-            Some(r) => cx.background_spawn(self.answer_remote(r, question, allow, cx)),
-            None => cx.background_spawn(self.store.send(Request::AnswerApproval {
-                id: terminal.clone(),
-                question,
-                allow,
-            })),
+            Some(r) => cx.background_spawn(self.answer_remote(r, request, cx)),
+            None => cx.background_spawn(self.store.send(request)),
         };
-        match machine {
-            Some(host) => self.work_began_on_machine(&host, cx),
+        match &machine {
+            Some(host) => self.work_began_on_machine(host, cx),
             None => self.work_began_on_terminal(&terminal, cx),
         }
         cx.spawn(async move |this, cx| {
@@ -198,7 +283,10 @@ impl Workbench {
         .detach();
         cx.notify();
     }
-    fn remote_peek_header(&self, remote: &RemoteTitle) -> (Option<Status>, String, Option<String>) {
+    fn remote_peek_header(
+        &self,
+        remote: &RemoteTitle,
+    ) -> (Option<Status>, String, Option<PeekApproval>) {
         self.with_remote_peek_card(remote, |card| remote.presentation(Some(card)))
             .unwrap_or_else(|| remote.presentation(None))
     }
@@ -261,19 +349,24 @@ impl Workbench {
             .child(div().flex_1())
             // Only an approval the screen rules recognize gets the two answers; anything
             // else (a choice, an unrecognized prompt) is answered by typing or in its tab.
-            .when(approval.is_some(), |d| {
+            .when_some(approval, |d, approval| {
+                let yes = approval.clone();
                 let busy = peek.answering;
                 d.child(
                     button("peek-allow", t!("允许一次"))
                         .bg(T::color(T::raised()))
                         .text_color(T::color(T::link()))
                         .when(busy, |b| b.opacity(0.5))
-                        .on_click(cx.listener(|this, _, _, cx| this.answer_peek(true, cx))),
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.answer_peek(&yes, true, cx)),
+                        ),
                 )
                 .child(
                     button("peek-deny", t!("拒绝"))
                         .when(busy, |b| b.opacity(0.5))
-                        .on_click(cx.listener(|this, _, _, cx| this.answer_peek(false, cx))),
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.answer_peek(&approval, false, cx)
+                        })),
                 )
             })
             .when(ends, |d| match peek.confirm_end {
@@ -417,16 +510,22 @@ impl Workbench {
         else {
             return false;
         };
-        self.peek_or_open(&s, window, cx);
+        self.click_row(None, &s, None, window, cx);
         self.peek.is_some()
     }
     /// The peeked terminal, the approval it offers to answer, and the host's last refusal.
     pub fn visual_peek_state(&self) -> Option<(String, Option<String>, Option<String>)> {
         let p = self.peek.as_ref()?;
-        Some((p.terminal.clone(), self.peek_approval(), p.note.clone()))
+        Some((
+            p.terminal.clone(),
+            self.peek_approval().map(|a| a.question),
+            p.note.clone(),
+        ))
     }
     pub fn visual_peek_answer(&mut self, allow: bool, cx: &mut Context<Self>) {
-        self.answer_peek(allow, cx);
+        if let Some(shown) = self.peek_approval() {
+            self.answer_peek(&shown, allow, cx);
+        }
     }
     pub fn visual_peek_focused(&self, window: &Window, cx: &gpui::App) -> bool {
         self.peek

@@ -15,13 +15,11 @@ pub(in crate::workbench) struct MachineRow<'a> {
     pub(in crate::workbench) from: &'a Workbench,
     pub(in crate::workbench) l: Listed<'a>,
     /// The name you gave it in `machines.json`, for this column.
-    machine: String,
+    pub(in crate::workbench) host: String,
     pub(in crate::workbench) online: bool,
     why: Option<String>,
     /// Keys its peek, folds and subagents' fold, unique across machines.
     key: String,
-    /// Its running terminal there; None once it ended.
-    terminal: Option<String>,
     pub(in crate::workbench) bucket: Bucket,
     /// When it last moved; a running turn's start, so running rows hold still.
     pub(in crate::workbench) when: u64,
@@ -38,9 +36,9 @@ impl MachineRow<'_> {
     pub(in crate::workbench) fn key(&self) -> &str {
         &self.key
     }
-    /// What its clicks and menu act on there: its terminal, or the session once it ended.
+    #[cfg(feature = "visual-test")]
     pub(in crate::workbench) fn target(&self) -> &str {
-        self.terminal.as_deref().unwrap_or(&self.l.0.id)
+        self.from.row_terminal(self.l.0).unwrap_or(&self.l.0.id)
     }
     pub(in crate::workbench) fn quiet(&self) -> bool {
         self.quiet
@@ -52,6 +50,11 @@ impl MachineRow<'_> {
 }
 
 impl Workbench {
+    pub(in crate::workbench) fn row_terminal(&self, session: &AgentSession) -> Option<&str> {
+        live_terminal(&self.workspace, session)
+            .or_else(|| resume_terminal(&self.workspace, &self.resuming.resumed, session))
+            .map(|t| t.id.as_str())
+    }
     /// Machine `index`'s sessions this column lists: open ones and the newest ended ones,
     /// left out where this machine's list leaves them out (automation, 先不管).
     pub(in crate::workbench) fn session_rows_of<'a>(
@@ -65,23 +68,21 @@ impl Workbench {
         };
         let w: &'a Workbench = view.read(cx);
         // Before the lock: with a machine drawn here, what is in front is read under it.
-        let here = self
-            .in_front(cx)
-            .filter(|_| self.front_listed_route() == Some(index));
+        let here = self.in_front(cx);
+        let front_route = self.front_listed_route();
         let v = crate::sync::lock(&remote.view);
-        let machine = machine_label(&v.spec.host).to_owned();
         let online = v.link == Link::Online;
         let why = match &v.link {
             Link::Offline(why) => Some(why.clone()),
             _ => None,
         };
         let now = crate::model::time::now();
-        let row = |s: &'a AgentSession, terminal: Option<String>| {
+        let row = |s: &'a AgentSession, terminal: Option<&str>| {
             let (g, attention) =
                 crate::model::session_state::session_status(&w.workspace, &w.attention.unseen, s);
             let l = (s, g, attention);
             let bucket = w.row_bucket(&l);
-            let key = remote_key(&v, terminal.as_deref().unwrap_or(&s.id));
+            let key = remote_key(&v, terminal.unwrap_or(&s.id));
             let when = match bucket {
                 Bucket::Running => w.turn_started(s),
                 _ => None,
@@ -91,13 +92,17 @@ impl Workbench {
                 index,
                 from: w,
                 l,
-                machine: machine.clone(),
+                host: v.spec.host.clone(),
                 online,
                 why: why.clone(),
-                shown: here.as_deref() == Some(key.as_str()),
+                shown: super::super::machines::machine_row_shown(
+                    front_route,
+                    here.as_deref(),
+                    index,
+                    &key,
+                ),
                 key,
-                pin: (terminal.as_ref()).and_then(|t| v.pins.iter().flatten().position(|p| p == t)),
-                terminal,
+                pin: terminal.and_then(|t| v.pins.iter().flatten().position(|p| p == t)),
                 bucket,
                 when,
                 quiet: v.spec.quiet,
@@ -111,11 +116,7 @@ impl Workbench {
         ended.truncate(crate::workbench::sidebar_wasm::CLOSED_SHOWN);
         let open: Vec<_> = listed
             .filter(|s| w.session_open(s))
-            .map(|s| {
-                let terminal = live_terminal(&w.workspace, s)
-                    .or_else(|| resume_terminal(&w.workspace, &w.resuming.resumed, s));
-                row(s, terminal.map(|t| t.id.clone()))
-            })
+            .map(|s| row(s, w.row_terminal(s)))
             .collect();
         open.into_iter()
             .chain(ended.into_iter().map(|s| row(s, None)))
@@ -139,7 +140,7 @@ impl Workbench {
     /// Its machine's square, when this list holds more than one machine.
     pub(in crate::workbench) fn there_mark(&self, r: &MachineRow) -> Option<gpui::Div> {
         (!r.quiet && self.machine_layout() == Machines::Mixed && self.machine_scope().is_none())
-            .then(|| machine_mark(machine_letter(&r.machine), !r.online))
+            .then(|| machine_mark(machine_letter(machine_label(&r.host)), !r.online))
     }
     /// Its space's tag, gray on a machine put aside.
     pub(in crate::workbench) fn there_tag(
@@ -158,9 +159,13 @@ impl Workbench {
     pub(in crate::workbench) fn there_tip(&self, r: &MachineRow) -> Option<Vec<TipLine>> {
         let text = match (&r.why, r.online) {
             (_, true) => return None,
-            _ if r.quiet => t!("{machine} 现在没连上", machine = r.machine),
-            (Some(why), _) => t!("{machine} 没连上：{why}", machine = r.machine, why),
-            (None, false) => t!("正在连 {machine}", machine = r.machine),
+            _ if r.quiet => t!("{machine} 现在没连上", machine = machine_label(&r.host)),
+            (Some(why), _) => t!(
+                "{machine} 没连上：{why}",
+                machine = machine_label(&r.host),
+                why
+            ),
+            (None, false) => t!("正在连 {machine}", machine = machine_label(&r.host)),
         };
         Some(vec![TipLine::Title(text)])
     }
@@ -194,10 +199,10 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let target = (self.session_rows_of(index, cx).into_iter())
-            .find(|r| r.terminal.as_deref() == Some(terminal))
-            .map(|r| r.target().to_owned());
-        if let Some(target) = target {
-            self.click_there(index, &target, false, window, cx);
+            .find(|r| r.target() == terminal)
+            .map(|r| (r.host, r.l.0.clone()));
+        if let Some((host, session)) = target {
+            self.click_row(Some(&host), &session, None, window, cx);
         }
     }
     /// The sessions machine `index` lists in this column, by id.

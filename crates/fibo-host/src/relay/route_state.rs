@@ -208,7 +208,7 @@ impl RouteCache {
     pub(super) fn log_error(&mut self, err: &io::Error) {
         let msg = err.to_string();
         if self.last_error.as_deref() != Some(msg.as_str()) {
-            eprintln!("fibo remote: 读取配对或撤销路由失败，保留上次有效列表：{msg:?}");
+            log::warn!("读取配对或撤销路由失败，保留上次有效列表：{msg:?}");
             self.last_error = Some(msg);
         }
     }

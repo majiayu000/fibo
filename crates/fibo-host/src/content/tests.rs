@@ -1,4 +1,10 @@
 use super::*;
+fn child_dialog(text: &str) -> ChildDialog {
+    ChildDialog {
+        id: ("child".into(), 1),
+        text: text.into(),
+    }
+}
 mod async_question_tests;
 mod doing_tests;
 mod time_tests;

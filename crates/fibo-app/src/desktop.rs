@@ -2,7 +2,6 @@
 use crate::{connection::RecognitionConnection, ui::theme::Theme as T};
 use fibo_core::{
     content::{Content, now, short},
-    hook::Event,
     model::*,
     protocol::*,
     status::{self, Status as State},
@@ -77,22 +76,7 @@ fn event(value: *const c_char, convert: fn(String) -> NativeEvent) {
 /// Waiting and failed sessions call you; a finished turn (Review) gets a banner too, but
 /// no sound: it does not block anything.
 pub(crate) fn fact<'a>(w: &'a Workspace, s: &AgentSession) -> Option<(String, State, &'a Content)> {
-    let c = w.content.get(&s.id)?;
-    // Banners follow the one count of 要你处理: nothing the window would not list.
-    if !status::needs_you(w, s, now()) {
-        return None;
-    }
-    let group = status::of(w, s, now());
-    // One dialog is one event however many signals report it or refine its text; an error
-    // is keyed by its text; a finished turn by the turn (`Content::event_key`). The line
-    // under the title is not part of it: `body` works it out only for a banner that goes up.
-    let event = match group {
-        State::Waiting => Event::Waiting,
-        State::Error => Event::Error,
-        State::Review => Event::Done,
-        _ => return None,
-    };
-    Some((c.event_key(event), group, c))
+    w.desktop_event(s, now())
 }
 /// The line under a banner's title.
 fn body(c: &Content, group: State) -> String {
@@ -138,14 +122,14 @@ pub(crate) fn entered(
     after
         .agent_sessions
         .iter()
-        .filter(|s| s.managed() && (watching.is_none() || s.terminal.as_deref() != watching))
+        .filter(|s| watching.is_none() || s.terminal.as_deref() != watching)
         // Taking a space back is not news: what waited there comes back as counts, without
         // a burst of banners; its next new fact is a banner again.
         .filter(|s| !before.session_quiet(s))
         .filter_map(|s| {
             let (key, group, c) = fact(after, s)?;
             // The sound alone only speaks for what blocks the Agent.
-            if !notify && !group.blocked() {
+            if !group.desktop_enabled(&after.settings) {
                 return None;
             }
             let old = before_by_id

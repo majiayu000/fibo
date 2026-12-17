@@ -64,7 +64,11 @@ impl Feed {
     pub fn instance(&self) -> Option<&str> {
         self.0.instance.as_deref()
     }
-    pub(super) fn deliver(&self, request: Request, host: Understood) -> (Option<String>, Settled) {
+    pub(super) fn deliver(
+        &self,
+        request: Request,
+        host: Understood,
+    ) -> (Option<String>, Settled, Option<String>) {
         self.0
             .held
             .deliver(&self.0.socket, request, host, self.instance())

@@ -1,13 +1,48 @@
 //! What a sender asks of the workspace: one `Edit`, applied by `Workspace::edit`.
 use super::*;
 
+/// Projected per session. Only closing a reviewed pane depends on the input count.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunStamp {
+    pub token: String,
+    pub input: Option<u64>,
+}
+
+/// One Agent execution in a terminal. The token belongs to its observing host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentRun {
+    pub terminal: String,
+    pub session: String,
+    pub token: String,
+}
+
+/// A control submits the single field it displayed, even if the workspace was
+/// refreshed while a menu was open. Other fields belong to their own controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Setting {
+    Notifications { seen: bool, value: bool },
+    Sound { seen: bool, value: bool },
+    StaleDays { seen: u32, value: u32 },
+    AwayMinutes { seen: u32, value: u32 },
+    DefaultAgent { seen: Agent, value: Agent },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Edit {
+    /// Legacy full writes have no field identity. Only a replay can succeed.
     Settings(Settings),
+    SetSetting(Setting),
     AddSpace(Space),
     /// Rename a space or point it at another directory.
     UpdateSpace(Space),
     AddTask(Task),
+    /// A phone submits the user's words. Resolve the new ID and default Agent
+    /// on first application, never while reconstructing a retry.
+    NoteTask {
+        space: String,
+        title: String,
+        description: String,
+    },
     /// A todo noted in a conversation, remembered as where it came from.
     AddTaskFrom {
         task: Task,
@@ -34,6 +69,21 @@ pub enum Edit {
         /// The Agent says it is done; `text` is the evidence. Older senders leave it out.
         #[serde(default)]
         done: bool,
+    },
+    /// The day to look at a todo again, `YYYY-MM-DD`; None clears it. Never changes
+    /// what the user wrote. A host older than this refuses it as an unknown edit.
+    SetTaskDue {
+        task: String,
+        due: Option<String>,
+    },
+    /// A relative reminder stays relative on the wire, including on retries.
+    SnoozeTask {
+        id: String,
+        seen: Outcome,
+    },
+    SnoozeSession {
+        id: String,
+        seen: SeenSession,
     },
     SetTaskOutcome {
         id: String,
@@ -119,12 +169,22 @@ pub enum Edit {
         outcome: Outcome,
         seen: SeenSession,
     },
-    /// Finishes the seen review and closes its original live pane in one edit.
-    CompleteReview {
+    /// A request from an old client can replay its receipt, never acquire a target.
+    CompleteReview {},
+    /// A different wire name prevents an older host ignoring the binding.
+    AcceptReview {
         id: String,
         seen: SeenSession,
         version: String,
-        terminal: Option<String>,
+        run: Option<AgentRun>,
+        input: Option<u64>,
+    },
+    /// Close after a separately confirmed completion. Never repeats the decision.
+    CloseCompleted {
+        run: AgentRun,
+        input: u64,
+        turn: String,
+        version: String,
     },
     AssignTask {
         id: String,

@@ -6,10 +6,11 @@
 //! after five seconds, with a paste cut in the middle. Here one thread per terminal types, in
 //! the order asked, and whoever asked waits with no lock held.
 use std::io;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard};
 use std::time::Instant;
 
-use super::lock;
+use super::{lock, Request};
 use fibo_platform::terminal as term;
 
 type Done = mpsc::SyncSender<io::Result<()>>;
@@ -34,6 +35,7 @@ struct Queued {
 #[derive(Default)]
 struct Queue {
     state: Mutex<Queued>,
+    typed: Arc<AtomicU64>,
     idle: Condvar,
     message: Mutex<()>,
 }
@@ -113,6 +115,15 @@ impl Input {
                         None => Ok(bytes),
                     };
                     let result = bytes.and_then(|bytes| {
+                        // Count even a partial write. A rejected guard, terminal
+                        // reply, pointer report or change of focus is not typing.
+                        if done.is_some()
+                            && !pointer
+                            && !bytes.is_empty()
+                            && !matches!(bytes.as_slice(), b"\x1b[I" | b"\x1b[O")
+                        {
+                            queue.typed.fetch_add(1, Ordering::Relaxed);
+                        }
                         if pointer {
                             write_pointer(&mut writer, &bytes)
                         } else {
@@ -125,7 +136,7 @@ impl Input {
                         }
                         None => {
                             if let Err(e) = result {
-                                eprintln!("terminal {id}: reply: {e}");
+                                log::warn!("terminal {id}: reply: {e}");
                             }
                         }
                     }
@@ -223,6 +234,11 @@ impl Input {
         Ok(())
     }
 
+    /// A running Agent can project this without locking every PTY on each snapshot.
+    pub(super) fn input_counter(&self) -> Arc<AtomicU64> {
+        self.queue.typed.clone()
+    }
+
     pub(super) fn pause_if_idle(&self) -> io::Result<Option<InputPause>> {
         let mut state = lock(&self.queue.state)?;
         if state.pending != 0 || state.paused {
@@ -267,7 +283,7 @@ fn writable(state: &Queued) -> io::Result<()> {
     if state.paused {
         return Err(io::Error::new(
             io::ErrorKind::WouldBlock,
-            t!("后台正在交接，请稍后再发送"),
+            t!("终端正在交接或关闭，请稍后再发送"),
         ));
     }
     Ok(())
@@ -351,5 +367,52 @@ mod tests {
         drop(paused);
         input.reply(vec![3]);
         assert_eq!(rx.try_recv().unwrap().bytes, [3]);
+    }
+}
+
+/// Pointer / mouse tracking frames (`lossy: true`) are never keyboard answers and must
+/// not clear a pending screen wait or record a submission.
+pub(super) fn input_marks(request: &Request) -> (bool, bool) {
+    match request {
+        Request::Input {
+            bytes,
+            lossy: false,
+        } => (
+            !bytes.is_empty(),
+            bytes.contains(&b'\r') || bytes.contains(&b'\n'),
+        ),
+        _ => (false, false),
+    }
+}
+
+#[cfg(test)]
+mod input_mark_tests {
+    use super::*;
+
+    #[test]
+    fn lossy_pointer_input_never_marks_typed_or_submitted() {
+        let mouse_with_cr = Request::Input {
+            bytes: b"\x1b[<35;10;13M\r".to_vec(),
+            lossy: true,
+        };
+        assert_eq!(input_marks(&mouse_with_cr), (false, false));
+
+        let empty = Request::Input {
+            bytes: vec![],
+            lossy: false,
+        };
+        assert_eq!(input_marks(&empty), (false, false));
+
+        let key = Request::Input {
+            bytes: b"y".to_vec(),
+            lossy: false,
+        };
+        assert_eq!(input_marks(&key), (true, false));
+
+        let enter = Request::Input {
+            bytes: b"\r".to_vec(),
+            lossy: false,
+        };
+        assert_eq!(input_marks(&enter), (true, true));
     }
 }

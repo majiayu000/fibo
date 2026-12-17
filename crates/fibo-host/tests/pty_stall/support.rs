@@ -9,7 +9,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 pub(crate) fn env_num(name: &str, default: u64) -> u64 {
@@ -18,20 +18,35 @@ pub(crate) fn env_num(name: &str, default: u64) -> u64 {
         .and_then(|v| v.parse().ok())
         .unwrap_or(default)
 }
-pub(crate) fn wall_ns() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos() as u64
+/// Use the same clock in the producer and reader. Wall-clock corrections can
+/// otherwise turn a short gap between frames into an unsigned underflow.
+pub(crate) fn monotonic_ns() -> u64 {
+    let mut stamp = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: stamp is a writable timespec and the call does not retain it.
+    assert_eq!(
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut stamp) },
+        0
+    );
+    stamp.tv_sec as u64 * 1_000_000_000 + stamp.tv_nsec as u64
 }
 
 /// Agent-like output: a stamped line every millisecond (or flat out), and a title
 /// spinner the way Claude Code animates its tab title.
 pub(crate) const PRODUCER: &str = r#"
 import os, sys, time
+if len(sys.argv) > 3:
+    import socket
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as fixture:
+        fixture.sendto(os.environ[sys.argv[4]].encode(), sys.argv[3])
 title_ms, flood = int(sys.argv[1]), sys.argv[2] == 'flood'
 pad = ('working on the task, reading files and running tests ' * 2)[:90]
 spin = '✳✶✻✽'
+# Pad the timestamp to keep the frame length and stamp parser unchanged.
+def line():
+    return '@%019d %s\n' % (time.clock_gettime_ns(time.CLOCK_MONOTONIC), pad)
 next_title = time.monotonic(); k = 0
 while True:
     now = time.monotonic()
@@ -39,9 +54,9 @@ while True:
         os.write(1, ('\x1b]0;%s pty stall\x07' % spin[k % 4]).encode()); k += 1
         next_title = now + title_ms / 1000
     if flood:
-        os.write(1, ''.join('@%d %s\n' % (time.time_ns(), pad) for _ in range(40)).encode())
+        os.write(1, ''.join(line() for _ in range(40)).encode())
     else:
-        os.write(1, ('@%d %s\n' % (time.time_ns(), pad)).encode())
+        os.write(1, line().encode())
         time.sleep(0.001)
 "#;
 
@@ -90,6 +105,7 @@ pub(crate) fn host_env(home: &Path) -> Vec<(String, String)> {
 /// One synthetic conversation per terminal: even terminals Codex, odd ones Claude.
 pub(crate) struct Conversation {
     pub(crate) terminal: String,
+    pub(crate) hook_env: String,
     pub(crate) agent: Agent,
     pub(crate) cli_id: String,
     pub(crate) path: PathBuf,
@@ -158,6 +174,7 @@ pub(crate) fn spawn_hook(
         .envs(host_env(home))
         .env(RUNTIME_ENV, rt)
         .env(TERMINAL_ENV, &c.terminal)
+        .env(HOOK_TOKEN_ENV, &c.hook_env)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -172,9 +189,9 @@ pub(crate) fn spawn_hook(
 
 #[derive(Default)]
 pub(crate) struct Samples {
-    /// (arrival wall ns, arrival − stamp ns) per stamped line.
+    /// (arrival monotonic ns, arrival − stamp ns) per stamped line.
     pub(crate) latency: Vec<(u64, u64)>,
-    /// (arrival wall ns, ns since the previous OUTPUT frame) per frame.
+    /// (arrival monotonic ns, ns since the previous OUTPUT frame) per frame.
     pub(crate) gaps: Vec<(u64, u64)>,
     /// Frames that came as a resync after the watcher lagged.
     pub(crate) resyncs: Vec<u64>,
@@ -219,7 +236,7 @@ pub(crate) fn watch(
         };
         match kind {
             READY => ready = true,
-            SNAPSHOT if ready => stamps.local.resyncs.push(wall_ns()),
+            SNAPSHOT if ready => stamps.local.resyncs.push(monotonic_ns()),
             OUTPUT => stamps.feed(&bytes),
             _ => {}
         }
@@ -248,7 +265,7 @@ impl Stamps {
         }
     }
     pub(crate) fn feed(&mut self, bytes: &[u8]) {
-        let at = wall_ns();
+        let at = monotonic_ns();
         if self.last != 0 {
             self.local.gaps.push((at, at - self.last));
         }

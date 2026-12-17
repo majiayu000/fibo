@@ -105,10 +105,19 @@ fn trusting_claude_moves_the_cursor_first_and_never_presses_enter_on_no() {
     let h = Host::start();
     fake(&h, "c", &screen("claude"), &claude_moved(), 1, false);
     let mut r = Remote::open(&h, None, &[]);
-    wait_trust(&mut r, "c");
-    r.ok(
-        json!({ "op": "trust", "terminal": "c", "folder": FOLDER, "trust": true, "request": "t" }),
-    );
+    let card = wait_trust(&mut r, "c");
+    let instance = card["wait_instance"]
+        .as_str()
+        .expect("observed trust prompt");
+    let trust = |instance: &str, request: &str| {
+        json!({
+            "op": "trust", "terminal": "c", "folder": FOLDER,
+            "trust": {"accept":true,"instance":instance}, "request":request,
+        })
+    };
+    r.error(trust("another", "wrong"));
+    assert!(!h.screen("c").contains("CHOSE"));
+    r.ok(trust(instance, "t"));
     let s = h.screen("c");
     assert!(s.contains("CHOSE=yes") && !s.contains("CHOSE=no"), "{s}");
 }
@@ -173,16 +182,25 @@ fn the_card_stops_asking_once_the_prompt_is_gone() {
     let h = Host::start();
     let first = h.root.join("prompt");
     std::fs::write(&first, screen("codex")).unwrap();
+    let again = h.root.join("again");
+    let keys = h.root.join("captured");
     let script = format!(
-        "stty -icanon -echo; cat {}; dd bs=1 count=1 2>/dev/null >/dev/null; printf '\\033[2J\\033[Hanswered\\n'; sleep 60",
-        shell_quote(&first.to_string_lossy())
+        "stty -icanon -echo; cat {page}; dd bs=1 count=1 2>/dev/null >/dev/null; printf '\\033[2J\\033[Hanswered\\n'; \
+         while [ ! -e {again} ]; do sleep 0.05; done; cat {page}; dd bs=1 count=1 2>/dev/null > {keys}; printf '\\033[2J\\033[Hanswered twice\\n'",
+        page = shell_quote(&first.to_string_lossy()),
+        again = shell_quote(&again.to_string_lossy()),
+        keys = shell_quote(&keys.to_string_lossy()),
     );
     h.launch("x", Path::new("/tmp"), &script);
     let mut r = Remote::open(&h, None, &[]);
-    wait_trust(&mut r, "x");
-    r.ok(
-        json!({ "op": "trust", "terminal": "x", "folder": FOLDER, "trust": true, "request": "t" }),
-    );
+    let original = wait_trust(&mut r, "x");
+    let choose = |c: &Value, accept: bool, request: &str| {
+        json!({
+            "op": "trust", "terminal": "x", "folder": FOLDER, "request": request,
+            "trust": { "accept": accept, "instance": c["wait_instance"] },
+        })
+    };
+    r.ok(choose(&original, true, "t"));
     let until = Instant::now() + Duration::from_secs(10);
     while !card(&mut r, "x")["trust"].is_null() {
         assert!(Instant::now() < until, "still asking");
@@ -191,4 +209,11 @@ fn the_card_stops_asking_once_the_prompt_is_gone() {
     let c = card(&mut r, "x");
     assert_eq!(c["phase"], "shell");
     assert_eq!(c["needs_you"], false);
+    std::fs::write(again, "").unwrap();
+    let next = wait_trust(&mut r, "x");
+    assert_eq!(original["trust"], next["trust"]);
+    assert_ne!(original["wait_instance"], next["wait_instance"]);
+    r.error(choose(&original, true, "late"));
+    r.ok(choose(&next, false, "current"));
+    assert_eq!(std::fs::read(keys).unwrap(), [0x1b]);
 }

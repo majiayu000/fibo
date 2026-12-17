@@ -43,8 +43,8 @@ impl Workbench {
     }
     /// The 标记完成 button's click, and 「留着这个画面」 mid-run.
     pub fn visual_complete(&mut self, terminal: &str, cx: &mut Context<Self>) {
-        let session = self.pane_session(terminal).expect("no session").id.clone();
-        self.complete_pane(terminal.to_owned(), session, cx);
+        let session = self.shown_pane(terminal).expect("no session");
+        self.complete_pane(terminal.to_owned(), &session, cx);
     }
     /// The session card over the pane, as clicking its status opens it.
     pub fn visual_open_here(&mut self, terminal: &str, cx: &mut Context<Self>) {
@@ -59,8 +59,8 @@ impl Workbench {
         pin: Option<f32>,
         cx: &mut Context<Self>,
     ) {
-        let session = self.pane_session(terminal).expect("no session").id.clone();
-        self.complete_pane_with(terminal.to_owned(), session, effect, cx);
+        let session = self.shown_pane(terminal).expect("no session");
+        self.complete_pane_with(terminal.to_owned(), &session, effect, cx);
         self.pin_completing(terminal, pin);
     }
     /// Where a run is held for screenshots: `MOORING_COMPLETE_TS` as `from,to,step`. The
@@ -129,7 +129,7 @@ impl Workbench {
         self.go(Navigate::Fixture(false), cx);
         self.overview.here = None;
         self.workspace.agent_sessions.retain(|s| s.id != id);
-        self.navigate_to(id, window, cx);
+        self.open_notice(id, window, cx);
         let said = self.error.clone();
         if then_overview {
             self.show_overview(cx);
@@ -293,12 +293,12 @@ impl Workbench {
         at: gpui::Point<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.layout.session_menu = Some((id.to_owned(), at));
+        self.layout.session_menu = Some((None, self.shown_session(id).unwrap(), at));
         cx.notify();
     }
     /// Where the open session menu lists `title`.
     pub fn visual_session_menu_point(&self, title: &str) -> gpui::Point<gpui::Pixels> {
-        let (id, position) = self
+        let (_, id, position) = self
             .layout
             .session_menu
             .as_ref()
@@ -664,7 +664,9 @@ impl Workbench {
         self.overview.here.is_some()
     }
     pub fn visual_restart_host(&mut self, cx: &mut Context<Self>) {
-        self.close_now(Closing::Host, cx);
+        if let Some(host) = crate::lifecycle::restart_target() {
+            self.close_now(Closing::Host(host), cx);
+        }
     }
     /// The terminal in focus and the one floating over it, for evidence scripts.
     pub fn visual_nav(&self) -> (Option<String>, Option<String>) {
@@ -741,10 +743,12 @@ impl Workbench {
             .map_or(0, |t| self.workspace.tab_terminals(&t.id).len())
     }
     pub fn visual_open_space_menu(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.layout.space_menu =
-            Some((id.into(), gpui::point(px(T::S20), px(T::TOP + 4. * T::ROW))));
-        self.layout.space_removing = false;
-        cx.notify();
+        self.open_space_menu(
+            SpaceFilter::local(id.into()),
+            gpui::point(px(T::S20), px(T::TOP + 4. * T::ROW)),
+            false,
+            cx,
+        );
     }
     /// Names this space's tabs in strip order, for scripts that address them by name.
     pub fn visual_name_tabs(&mut self, names: &[&str], cx: &mut Context<Self>) {

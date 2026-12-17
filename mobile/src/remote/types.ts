@@ -56,6 +56,10 @@ export type Card = {
   session?: string | null;
   title?: string | null;
   approval?: string | null;
+  /** Execution of this conversation, replaced on each process start or rebind. */
+  run?: string;
+  /** Issued for a specific live prompt and CLI execution. */
+  wait_instance?: string;
   waiting?: string | null;
   wait_kind?: WaitKind | null;
   /** The desktop's state (`Status::key`) and its word; absent from hosts before 11-03. */

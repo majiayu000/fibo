@@ -10,11 +10,15 @@ impl Drop for Db {
     }
 }
 impl Db {
-    /// A WAL database like the host's, created without auto-vacuum as every one before this was.
-    fn new() -> Self {
+    fn empty() -> Self {
         let dir = std::env::temp_dir().join(format!("fibo-reclaim-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let db = Db { dir };
+        Self { dir }
+    }
+
+    /// A WAL database from before new workspaces enabled incremental vacuum.
+    fn new() -> Self {
+        let db = Self::empty();
         db.open()
             .execute_batch(
                 "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
@@ -51,6 +55,23 @@ impl Db {
             .unwrap()
             .len()
     }
+}
+
+#[test]
+fn the_first_maintenance_pass_never_rewrites_a_fresh_workspace() {
+    let fresh = Db::empty();
+    let (host, _) = super::super::Store::open(&fresh.dir).unwrap();
+    let db = fresh.open();
+    assert_eq!(reclaim(&db).unwrap(), Reclaimed::Nothing);
+    assert_eq!(pragma(&db, "auto_vacuum").unwrap(), INCREMENTAL);
+    drop(host);
+
+    // A populated pre-versioning database still waits for the background pass.
+    let old = Db::new();
+    let (_host, _) = super::super::Store::open(&old.dir).unwrap();
+    let db = old.open();
+    assert_eq!(pragma(&db, "auto_vacuum").unwrap(), 0);
+    assert_eq!(reclaim(&db).unwrap(), Reclaimed::Converted);
 }
 
 #[test]

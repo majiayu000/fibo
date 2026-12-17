@@ -1,5 +1,11 @@
 # English for fibo-core runtime, workspace model, content summaries, quota, and diagnostics.
 
+[receipts]
+"旧回执无法核对原请求，未重新执行，请先检查原结果" = "This older receipt cannot verify the original request. Nothing was repeated. Check the result first."
+"这个请求号已用于不同的操作，未重新执行，请核对原结果" = "This request ID was used for a different action. Nothing was repeated. Check the original result."
+"没有找到进行中的写入，结果未确认，请检查原操作" = "No pending write was found. Check the original action before trying again."
+"没有找到原来的启动结果，请核对终端" = "The original launch result is missing. Check the terminal."
+
 [agent]
 "被后面的 {path} 取代" = "Replaced by later {path}"
 "读不了：{e}#runtime" = "Couldn't read: {e}"
@@ -75,6 +81,7 @@
 "做 {ask}" = "working on {ask}"
 
 [context and delivery]
+"它在等你选择，请先处理菜单，再检查输入框" = "A choice is pending. Handle the menu first, then check the input field."
 "上下文 {pct}% · 已用 {used} / {max}" = "Context {pct}% · {used} / {max} used"
 "没发出去：后台没有响应（{error}）" = "Not sent: background service did not respond ({error})"
 "不确定是否成功：等回复时断开了（{error}）" = "Outcome unknown: disconnected while waiting for a reply ({error})"
@@ -145,10 +152,23 @@
 "这个会话的结局刚被改过，看一眼再定" = "This session's outcome just changed; take a look before deciding"
 "这次看到的结局已变，请刷新后再操作" = "This outcome changed since you saw it. Refresh before trying again."
 "这个会话的终端已变，请刷新后再验收" = "The session’s terminal changed. Refresh before reviewing."
+"画面已关闭，终端停止进度未确认：{e}" = "The pane is closed. Could not confirm terminal shutdown progress: {e}"
+"原终端仍在退出，请稍后重试" = "The original terminal is still exiting. Try again shortly."
+"缺少原进程组记录，无法确认停止" = "The original process group was not recorded. Fibo cannot verify shutdown."
+"终端的前台任务已变化，已保留画面，请刷新后再操作" = "The terminal has a different foreground job. The pane was kept open. Refresh and try again."
+"原来的 Agent 已变化，已保留画面，请刷新后再操作" = "The original Agent changed. The pane was kept open. Refresh and try again."
+"完成记录、运行的 Agent 或轮次已变化，已保留画面" = "The completion, Agent or turn changed. The pane was kept open."
+"尚未确认这次完成操作，已保留画面" = "This completion is still unconfirmed. The pane was kept open."
+"已标记完成，无法确认原来的终端和轮次，已保留画面" = "Marked complete. The original terminal or turn couldn't be verified, so the pane was kept open."
+"请更新 Fibo 后重新验收，已保留画面" = "The pane was kept open. Update Fibo before reviewing again."
+"还没确认这个 Agent 的进程，已保留画面，请刷新后再试" = "The Agent process hasn't been verified. The pane was kept open. Refresh and try again."
+"终端里还有提问或未结束的工作，已保留画面" = "A question or task is still active. The pane has been kept open."
 "这个会话现在不能验收，请刷新后再操作" = "The session cannot be reviewed right now. Refresh and try again."
 "这个会话现在不能清理，请刷新后再操作" = "The session cannot be cleaned up right now. Refresh and try again."
 "Agent 又开始了新的一轮，没有标记；看完这一轮再定" = "The Agent started a new turn, so it wasn't marked; check this turn first"
 "同一 CLI 会话仍关联在另一个终端；先确认原关联结束" = "This CLI session is still bound to another terminal; end the previous binding first"
+"这项设置刚被改过，请核对最新值后再选" = "This setting changed. Check the latest value and choose again."
+"请更新 Fibo 后再改设置，现有设置已保留" = "Update Fibo before changing settings. Your current settings have been kept."
 "天数须为 1–365，离开分钟数须为 1–1440" = "Stale days must be 1–365 and away minutes must be 1–1440"
 "这个待办的结局刚被改过，看一眼再定" = "This to-do's outcome just changed; take a look before deciding"
 "空间 ID 已存在" = "Space ID already exists"
@@ -200,3 +220,10 @@
 "新 worktree 的 Git 仓库必须在所选空间内" = "The Git repository for the new worktree must be inside the selected space"
 "电脑的 Fibo 后台太旧，更新后才能开新 worktree" = "Update Fibo on this computer to open a new worktree"
 "新 worktree 已建在 {cwd}，但终端没有启动：{why}" = "A worktree was created at {cwd}, but the terminal did not start: {why}"
+"到期日写成 2026-12-30 或 12-30，清掉写 none；收到的是「{input}」" = "Write the due day as 2026-12-30 or 12-30, or none to clear it; got \"{input}\""
+"已到期 {n} 天" = "overdue {n}d"
+"今天到期" = "due today"
+"明天到期" = "due tomorrow"
+"{day} 到期" = "due {day}"
+"到期日看不懂：{due}" = "unreadable due day: {due}"
+"到期日不是 YYYY-MM-DD：{day}" = "Due day is not YYYY-MM-DD: {day}"

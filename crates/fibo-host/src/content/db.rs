@@ -108,6 +108,8 @@ struct ParserState<'a> {
     executions: &'a BTreeMap<String, String>,
     completed_while_waiting: bool,
     child_wait_from: &'a Option<Turn>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    child_wait: &'a Option<(String, u32)>,
     async_question: bool,
     custom_name: bool,
     #[serde(rename = "_rules", serialize_with = "current_rules")]
@@ -127,6 +129,7 @@ impl<'a> From<&'a Parser> for ParserState<'a> {
             executions,
             completed_while_waiting,
             child_wait_from,
+            child_wait,
             async_question,
             custom_name,
             inherited: _,
@@ -145,6 +148,7 @@ impl<'a> From<&'a Parser> for ParserState<'a> {
             executions,
             completed_while_waiting: *completed_while_waiting,
             child_wait_from,
+            child_wait,
             async_question: *async_question,
             custom_name: *custom_name,
             rules,

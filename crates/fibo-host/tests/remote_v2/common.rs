@@ -308,7 +308,12 @@ impl Remote {
             .find(|c| c["id"] == request["terminal"])
             .expect("the fixture's terminal is on the list");
         request["session"] = card["session"].clone();
-        request["turn"] = card["turn"].as_str().unwrap_or_default().into();
+        if request["op"] == "stop" {
+            request["running_turn"] = card["turn"].clone();
+            request["run"] = card["run"].clone();
+        } else {
+            request["turn"] = card["turn"].as_str().unwrap_or_default().into();
+        }
         request
     }
     pub fn ok_control(&mut self, request: Value) -> Value {

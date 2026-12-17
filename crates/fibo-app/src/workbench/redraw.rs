@@ -483,6 +483,7 @@ impl Workbench {
     /// strip, so they draw the new place next frame.
     pub(super) fn before_render(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.redraw(cx);
+        self.settle_space_editor(window, cx);
         self.begin_turning_frame();
         // Drop board motion marks once the board is no longer the active view.
         let showing_board = self.nav.overview()
@@ -498,6 +499,9 @@ impl Workbench {
         async_cache::refresh_plugin_quotas(self.host.attached(), cx);
         async_cache::refresh_context_fills(&self.workspace, self.host.attached(), cx);
         super::dir_seen::flush_pending(cx);
+    }
+
+    pub(super) fn settle_pending_route(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pending_route.is_none() {
             return;
         }
@@ -598,7 +602,7 @@ impl Workbench {
         let space = |n: usize| self.workspace.spaces[n].id.clone();
         match step {
             "collapse" | "expand" => self.toggle_sidebar(cx),
-            "filter" | "unfilter" => self.toggle_space_filter(&space(1), cx),
+            "filter" | "unfilter" => self.click_space_chip(SpaceFilter::local(space(1)), cx),
             "pick-space" => self.pick_space(&space(2), cx),
             "focus" => {
                 let id = self.workspace.terminals[5].id.clone();

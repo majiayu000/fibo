@@ -48,11 +48,11 @@ pub fn install(runtime: &Path) {
     for name in names_to_link(&cli_entry::DIRS) {
         match cli_entry::link(&cli_entry::DIRS, &exe, name) {
             Ok(Some(_)) => {}
-            Ok(None) => eprintln!(
-                "fibo: {}",
+            Ok(None) => log::warn!(
+                "{}",
                 t!("没有放入口：目录不可写，或那里已有别的 {name}", name)
             ),
-            Err(e) => eprintln!("fibo: {}", t!("放 {name} 入口失败：{e}", name, e)),
+            Err(e) => log::warn!("{}", t!("放 {name} 入口失败：{e}", name, e)),
         }
     }
     let Some(home) = fibo_platform::dirs::home() else {
@@ -63,10 +63,7 @@ pub fn install(runtime: &Path) {
             continue;
         };
         if let Err(e) = write_skill(&skills) {
-            eprintln!(
-                "fibo: {}",
-                t!("写 {path} 失败：{e}", path = skills.display(), e)
-            );
+            log::warn!("{}", t!("写 {path} 失败：{e}", path = skills.display(), e));
         }
     }
 }

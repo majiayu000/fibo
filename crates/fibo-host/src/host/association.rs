@@ -312,7 +312,7 @@ impl Association {
             }
         }
         let bindings = crate::recognition::screen_bindings(&threads, &terminals);
-        super::screen_match::commit(shared, bindings, &panes, &cached)
+        super::screen_match::commit(shared, bindings, &workspace, &panes, &cached)
     }
 }
 /// Scoped index errors wait for a file event to try the scope again. If the index
@@ -586,7 +586,7 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                 refresh_agents(&shared, &index.cached()?)?;
                 if let Err(error) = rollout_recovery::restore(&shared, &mut index, &mut association)
                 {
-                    eprintln!("Live log recovery deferred: {error}");
+                    log::info!("Live log recovery deferred: {error}");
                 }
                 follow_associated(&shared, &mut index, &mut association, &watch)?;
                 loop {
@@ -766,7 +766,7 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                 retry = SUBSCRIPTION_RETRY_MIN;
             }
             if let Err(persist) = index.fail(&error) {
-                eprintln!("persist subscription failure: {persist}");
+                log::warn!("persist subscription failure: {persist}");
             }
             let _ = publish_recognition(
                 &shared,
@@ -775,7 +775,7 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                 &format!("识别中断：{error}；{} 秒后自动重试", retry.as_secs()),
                 &[],
             );
-            eprintln!("log subscription failed, retrying in {retry:?}: {error}");
+            log::warn!("log subscription failed, retrying in {retry:?}: {error}");
             thread::sleep(retry);
             retry = (retry * 2).min(SUBSCRIPTION_RETRY_MAX);
         }

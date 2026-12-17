@@ -8,6 +8,41 @@ pub(super) struct ReplyBranch {
     pub(super) draft: String,
 }
 
+/// A confirmed task start may finish after another editor or tab took over.
+struct TaskLaunch {
+    task: String,
+    title: String,
+    agent: Agent,
+    page: nav::SavedPage,
+    focused: Option<String>,
+}
+
+impl TaskLaunch {
+    fn capture(w: &Workbench, task: &Task, agent: Agent) -> Self {
+        Self {
+            task: task.id.clone(),
+            title: task.title.clone(),
+            agent,
+            page: w.nav.page(),
+            focused: w.nav.focused.clone(),
+        }
+    }
+
+    fn still_here(&self, w: &Workbench) -> bool {
+        self.page == w.nav.page()
+            && self.focused == w.nav.focused
+            && w.tasks.quick_task.is_none()
+            && w.tasks.form.is_none()
+            && w.tasks.board_quick.is_none()
+            && w.hosts.showing.is_none()
+            && !w.undrawn()
+            && w.peek.is_none()
+            && w.settings.is_none()
+            && w.diagnostics.is_none()
+            && !w.search.is_open()
+    }
+}
+
 impl Workbench {
     pub(super) fn launch(&mut self, split: bool, task: Option<String>, cx: &mut Context<Self>) {
         self.launch_in_slot(
@@ -176,6 +211,9 @@ impl Workbench {
         } else {
             None
         };
+        let origin = task
+            .zip(guarded_agent)
+            .map(|(task, agent)| TaskLaunch::capture(self, task, agent));
         let start = if resume.is_some() {
             None
         } else {
@@ -283,15 +321,16 @@ impl Workbench {
                     .or_else(|| inherited.map(|t| t.cwd.clone()))
                     .unwrap_or_else(|| space_dir.clone())
             });
-        // Its own worktree only for new work, named after the to-do or the Agent and time.
-        let worktree = (worktree && new_work && pending_cwd.is_none()).then(|| match task {
-            Some(t) => t.title.clone(),
-            None => format!(
-                "{} {}",
-                agent.map_or("shell", |a| a.executable()),
-                fibo_core::time::clock(now())
-            ),
-        });
+        // Its own worktree only for new work, use the task title when available.
+        let mut worktree = worktree.filter(|_| new_work && pending_cwd.is_none());
+        if let Some(start) = &mut worktree
+            && start.name.is_empty()
+        {
+            start.name = match task {
+                Some(t) => t.title.clone(),
+                None => fibo_core::new_worktree::random_name(),
+            };
+        }
         // The worktree action is offered for this space's repository. A shell in
         // another checkout (or one which has since run cd) must not redirect the
         // Git write. A vanished repository should fail, not fall back to home.
@@ -338,7 +377,7 @@ impl Workbench {
             guarded_agent.map(|_| tab_id.clone()),
         ));
         cx.spawn(async move |this, cx| {
-            let (instance, reply) = job.await;
+            let (instance, reply, sync_error) = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.end_busy();
                 match reply {
@@ -347,6 +386,7 @@ impl Workbench {
                             .store
                             .observe_receipt(sent.as_deref(), instance.as_deref()) =>
                     {
+                        let run = origin.as_ref().and_then(|_| w.agent_run(&terminal));
                         this.apply_host_workspace(instance.as_deref(), w, cx);
                         if branch.is_some() {
                             this.search.hide();
@@ -355,23 +395,18 @@ impl Workbench {
                         if let Some(session) = resuming {
                             this.resuming.resumed.insert(session, terminal.clone());
                         }
-                        if let Some(tab) = this.workspace.tabs.iter().find(|t| t.id == tab_id) {
-                            this.nav.space = tab.space.clone();
-                        }
-                        this.nav.tab = Some(tab_id);
-                        this.nav.zoomed = None;
-                        this.layout.menu = None;
-                        this.nav.focused = Some(terminal.clone());
-                        let route = if branch.is_some() {
-                            Navigate::Terminal
-                        } else {
-                            Navigate::LaunchReceipt
-                        };
-                        this.go(route, cx);
+                        let destination = this.reveal_launch(
+                            tab_id,
+                            &terminal,
+                            branch.is_some(),
+                            origin.as_ref(),
+                            run,
+                            cx,
+                        );
                         // Starting new work here is an explicit use of its new terminal.
                         if new_work
                             && this.host.attached()
-                            && let Some(pane) = this.layout.panes.get(&terminal)
+                            && let Some(pane) = &destination
                         {
                             pane.update(cx, |pane, cx| pane.take_input(Vec::new(), cx));
                         }
@@ -384,7 +419,7 @@ impl Workbench {
                             if this.workspace.terminals.iter().any(|t| {
                                 t.id == terminal && t.cwd == branch.cwd && t.space == branch.space
                             }) {
-                                if let Some(pane) = this.layout.panes.get(&terminal) {
+                                if let Some(pane) = &destination {
                                     pane.update(cx, |pane, cx| {
                                         pane.start_reply_draft(branch.agent, branch.draft, cx)
                                     });
@@ -393,9 +428,7 @@ impl Workbench {
                                 this.error = Some(t!("原会话目录已不可用，支线草稿未放入").into());
                                 cx.notify();
                             }
-                        } else if let (Some((command, text)), Some(pane)) =
-                            (&start, this.layout.panes.get(&terminal))
-                        {
+                        } else if let (Some((command, text)), Some(pane)) = (&start, &destination) {
                             pane.update(cx, |pane, cx| {
                                 pane.start_agent(command, text.clone(), guarded_agent, cx)
                             });
@@ -406,7 +439,14 @@ impl Workbench {
                     }
                     Ok(Reply::Workspace(_)) => this.sync(cx),
                     Ok(_) => {
-                        this.error = Some(t!("后台没有回话，Agent 可能没启动；再点一次试试").into())
+                        if let Some(e) = sync_error {
+                            this.error =
+                                Some(t!("终端已打开，工作区刷新失败，请核对启动结果（{e}）", e));
+                            this.sync(cx);
+                        } else {
+                            this.error =
+                                Some(t!("后台没有回话，Agent 可能没启动；再点一次试试").into())
+                        }
                     }
                     Err(e) => this.error = Some(t!("没能启动：{e}", e)),
                 }
@@ -415,4 +455,82 @@ impl Workbench {
         })
         .detach();
     }
+
+    fn reveal_launch(
+        &mut self,
+        tab_id: String,
+        terminal: &str,
+        branch: bool,
+        origin: Option<&TaskLaunch>,
+        run: Option<AgentRun>,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Pane>> {
+        if let Some(origin) = origin {
+            let w = &self.workspace;
+            // Until the first binding the host records the requested Agent on
+            // this fresh terminal. A tab default alone is not evidence of a run.
+            let same_agent = match (w.current_agent(terminal), run) {
+                (Some(s), Some(run)) => {
+                    s.runtime == origin.agent
+                        && w.session_run(s) == Some(run)
+                        && live_terminal(w, s).is_some()
+                }
+                (None, None) => w
+                    .agent_starts
+                    .get(terminal)
+                    .is_some_and(|s| s.agent == origin.agent && s.resume.is_none()),
+                _ => false,
+            };
+            let existing = self.layout.panes.get(terminal);
+            let same_target = same_agent
+                && existing.is_none_or(|p| p.read(cx).handoff_state().is_none())
+                && w.terminal_tab(terminal).is_some_and(|t| t.id == tab_id)
+                && w.terminal_task(terminal)
+                    .is_some_and(|t| t.id == origin.task);
+            if !same_target || !origin.still_here(self) {
+                // Never create a hidden writer. An existing pane can finish the
+                // original handoff without claiming the keyboard or changing tabs.
+                if same_target
+                    && !self.undrawn()
+                    && self.hosts.showing.is_none()
+                    && let Some(pane) = existing
+                {
+                    return Some(pane.clone());
+                }
+                let message = t!(
+                    "已为「{title}」打开终端，内容未放入。请核对原窗格后选择「放入待办」",
+                    title = &origin.title
+                );
+                if self.undrawn()
+                    || self.hosts.showing.is_some()
+                    || self.settings.is_some()
+                    || self.diagnostics.is_some()
+                {
+                    self.error = Some(message);
+                    self.unsure = None;
+                } else {
+                    self.show_toast(message, None, true, cx);
+                }
+                return None;
+            }
+        }
+        if let Some(tab) = self.workspace.tabs.iter().find(|t| t.id == tab_id) {
+            self.nav.space = tab.space.clone();
+        }
+        self.nav.tab = Some(tab_id);
+        self.nav.zoomed = None;
+        self.layout.menu = None;
+        self.nav.focused = Some(terminal.to_owned());
+        let route = if branch {
+            Navigate::Terminal
+        } else {
+            Navigate::LaunchReceipt
+        };
+        self.go(route, cx);
+        self.layout.panes.get(terminal).cloned()
+    }
 }
+
+#[cfg(all(test, feature = "visual-test"))]
+#[path = "launch_slot_tests.rs"]
+mod tests;

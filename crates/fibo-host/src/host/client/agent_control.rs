@@ -53,8 +53,10 @@ pub(super) fn run(
     action: AgentControl,
 ) -> io::Result<Reply> {
     match action {
-        AgentControl::Interrupt => interrupt(shared, &id, Some(&target)).map(|()| Reply::Ok),
-        AgentControl::AwaitInterrupt => stop::await_interrupt(shared, &id, Some(&target)),
+        AgentControl::Interrupt { run } => {
+            stop::interrupt(shared, &id, &target, run).map(|()| Reply::Ok)
+        }
+        AgentControl::AwaitInterrupt { run } => stop::await_interrupt(shared, &id, &target, run),
         AgentControl::SendNow => send_queued_turn(shared, &id, &target).map(|()| Reply::Ok),
         AgentControl::ModeOptions(kind) => {
             modes::run(shared, ModeRequest::Options { id, kind }, Some(&target))

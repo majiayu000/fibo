@@ -45,7 +45,10 @@ pub(in crate::workbench) fn layer_key(
 impl Workbench {
     /// Settings, diagnostics and ⌘P hold the focus and close themselves on Esc.
     pub(super) fn self_keyed_layer(&self) -> bool {
-        self.settings.is_some() || self.diagnostics.is_some() || self.search.is_open()
+        self.layout.worktree_form.is_some()
+            || self.settings.is_some()
+            || self.diagnostics.is_some()
+            || self.search.is_open()
     }
     pub(super) fn menu_open(&self) -> bool {
         self.layout.menu.is_some()
@@ -55,7 +58,6 @@ impl Workbench {
             || self.layout.icon_menu.is_some()
             || self.layout.tab_menu.is_some()
             || self.layout.session_menu.is_some()
-            || self.layout.remote_menu.is_some()
             || self.layout.space_menu.is_some()
             || self.sidebar.machine_menu.is_some()
     }
@@ -66,7 +68,6 @@ impl Workbench {
             || self.sidebar.machine_menu.take().is_some()
             || self.layout.space_menu.take().is_some()
             || self.layout.session_menu.take().is_some()
-            || self.layout.remote_menu.take().is_some()
             || self.layout.tab_menu.take().is_some()
             || self.layout.icon_menu.take().is_some()
             || self.statusbar.take().is_some()

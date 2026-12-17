@@ -1,12 +1,11 @@
 //! The three layouts around other machines' rows, as the preset says: machine chips over
 //! one mixed list, a rail that picks one machine, or a folding section per machine. The
 //! column keeps its width in all three, so nothing right of it moves.
-use super::sidebar_list::{recent_order, split_today};
-use super::sidebar_machines::{MachineRow, machine_label, machine_letter, quiet};
+use super::sidebar_machines::{machine_label, machine_letter, quiet};
 use super::*;
 use crate::machines::Link;
 use crate::ui::theme::Flat as F;
-use fibo_core::sidebar::{Bucket, Machines};
+use fibo_core::sidebar::{Grouping, Machines};
 
 const RAIL: f32 = 44.;
 const RAIL_BUTTON: f32 = 32.;
@@ -52,40 +51,34 @@ struct Heading {
     note: String,
     need: usize,
     open: bool,
-    /// The machine `＋` opens a terminal on.
-    add: Option<usize>,
+    /// Disconnected headings have no launch button.
+    add: bool,
     /// The other machine this heads, whose menu it opens.
-    machine: Option<usize>,
+    machine: Option<(usize, String)>,
 }
 
 impl Workbench {
     /// What the list opens with: the space chips, and what the layout adds to them.
     pub(super) fn column_top(&self, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
         match (self.machine_layout(), self.machine_scope()) {
-            (Machines::Rail, Some(index)) => {
-                let rows = self.listed_remote_rows(cx).len();
-                self.machine_spaces(index, false, rows, cx)
-            }
+            (Machines::Rail, Some(index)) => self.space_tiles(Some(index), cx),
             (Machines::Sections, _) => {
                 let open = self.sidebar.open("machine:local", true);
                 let mut out = vec![self.local_section_heading(open, cx)];
                 if self.sidebar.showing("machine:local", true) {
-                    out.extend(self.space_tiles(cx));
+                    out.extend(self.space_tiles(None, cx));
                 }
                 self.sidebar.reveal_block("machine:local", 0, 1, &mut out);
                 out
             }
             (Machines::Mixed, scope) => {
-                let mut out = match scope {
-                    Some(i) => self.machine_spaces(i, false, self.listed_remote_rows(cx).len(), cx),
-                    None => self.space_tiles(cx),
-                };
+                let mut out = self.space_tiles(scope, cx);
                 if (0..self.machines.len()).any(|i| !self.machine_quiet(i)) {
                     out.push(self.machine_chips(cx).into_any_element());
                 }
                 out
             }
-            _ => self.space_tiles(cx),
+            _ => self.space_tiles(None, cx),
         }
     }
     /// A chip per other machine under the space chips: a click lists only that machine,
@@ -170,90 +163,9 @@ impl Workbench {
             .font_family(T::UI_FONT)
             .children(chips)
     }
-    /// That machine's spaces, in the chips' look; they only name what is there.
-    pub(super) fn remote_space_chips(
-        &self,
-        index: usize,
-        add: bool,
-        cx: &Context<Self>,
-    ) -> gpui::Div {
-        let (host, spaces) = self.machines.get(index).map_or_else(
-            || (String::new(), Vec::new()),
-            |m| {
-                let view = crate::sync::lock(&m.view);
-                let needs = view.waiting_by_space();
-                let spaces = view
-                    .spaces
-                    .iter()
-                    .map(|space| {
-                        (
-                            space.clone(),
-                            needs.get(space.id.as_str()).copied().unwrap_or(0),
-                        )
-                    })
-                    .collect();
-                (view.spec.host.clone(), spaces)
-            },
-        );
-        let selected = self.sidebar.machine_space_for(&host);
-        let chips = spaces.into_iter().map(|(space, need)| {
-            // Lit while it is the list's filter, as this machine's chips are: clicked again it
-            // goes out, though that machine's main area stays on it.
-            let on = selected == Some(space.id.as_str());
-            let pick = space.id.clone();
-            div()
-                .id(gpui::SharedString::from(format!(
-                    "machine-space-{host}-{}",
-                    space.id
-                )))
-                .role(gpui::accesskit::Role::Button)
-                .aria_label(if on {
-                    t!("{name}，点一下看全部空间", name = space.name)
-                } else {
-                    t!("只看 {name}", name = space.name)
-                })
-                .h(px(F::CHIP))
-                .max_w_full()
-                .pl(px(T::S6))
-                .pr(px(T::S8))
-                .flex()
-                .items_center()
-                .gap(px(F::CHIP_GAP))
-                .rounded(px(F::CHIP / 2.))
-                .border(px(T::BORDER_WIDTH))
-                .border_color(T::color(if on {
-                    F::chip_on_line()
-                } else {
-                    F::chip_line()
-                }))
-                .when(on, |d| d.bg(T::color(F::chip_on())))
-                .cursor_pointer()
-                .hover(|s| s.border_color(T::color(F::chip_on_line())))
-                .child(self.space_dot(&space.id, F::CHIP_DOT))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(F::CHIP_TEXT))
-                        .line_height(px(F::LINE_SMALL))
-                        .text_color(T::color(if on { F::bright() } else { F::quiet() }))
-                        .child(space.name),
-                )
-                .when(need > 0, |d| d.child(need_badge(need)))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.pick_machine_space(index, &pick, window, cx)
-                }))
-        });
-        div()
-            .flex()
-            .flex_wrap()
-            .gap(px(F::CHIP_GAP))
-            .px(px(T::S12))
-            .pt(px(T::S10))
-            .pb(px(T::S2))
-            .font_family(T::UI_FONT)
-            .children(chips)
-            .when(add, |d| d.child(self.add_space_chip(index, cx)))
+    pub(super) fn open_heading_shell(&mut self, host: Option<&str>, cx: &mut Context<Self>) {
+        let id = self.sidebar.filtered_space(host).map(str::to_owned);
+        self.open_space_shell(host, id.as_deref(), cx);
     }
 
     fn section_heading(&self, h: Heading, cx: &Context<Self>) -> gpui::AnyElement {
@@ -316,10 +228,11 @@ impl Workbench {
                     .child(note),
             )
             .when(need > 0, |d| d.child(need_badge(need)))
-            .when_some(add, |d, index| {
+            .when(add, |d| {
+                let host = machine.as_ref().map(|(_, host)| host.clone());
                 d.child(
                     div()
-                        .id(gpui::SharedString::from(format!("machine-open-{index}")))
+                        .id(gpui::SharedString::from(format!("machine-open-{key}")))
                         .role(gpui::accesskit::Role::Button)
                         .aria_label(t!("在 {name} 上开一个新终端", name))
                         .size(px(T::S16 + T::S4))
@@ -330,10 +243,9 @@ impl Workbench {
                         .text_color(T::color(F::second()))
                         .hover(|s| s.bg(T::color(F::selected())))
                         .child("+")
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            let space = this.machine_space_of(index);
-                            this.open_remote_shell(index, space, window, cx);
+                            this.open_heading_shell(host.as_deref(), cx);
                         })),
                 )
             })
@@ -341,7 +253,7 @@ impl Workbench {
                 cx.listener(move |this, _, _, cx| this.toggle_sidebar_group(&toggle, open, cx)),
             );
         match machine {
-            Some(index) => self.machine_menu_on(heading, index, cx).into_any_element(),
+            Some((index, _)) => self.machine_menu_on(heading, index, cx).into_any_element(),
             None => heading.into_any_element(),
         }
     }
@@ -363,14 +275,13 @@ impl Workbench {
                 ),
                 need: self.local_needs(),
                 open,
-                add: None,
+                add: true,
                 machine: None,
             },
             cx,
         )
     }
-    /// One other machine's section: its heading, then its rows in 会话优先's order. Folded
-    /// by default while it is not connected.
+    /// The preset chooses the grouping. The machine only supplies rows and a fold key.
     fn machine_section(&self, index: usize, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
         let Some(host) = self.machine_host(index) else {
             return Vec::new();
@@ -403,8 +314,8 @@ impl Workbench {
                     note,
                     need: self.remote_needs(index),
                     open,
-                    add: (online && self.machine_manages(index)).then_some(index),
-                    machine: Some(index),
+                    add: self.sidebar_owner(index).is_some(),
+                    machine: Some((index, host.clone())),
                 },
                 cx,
             ),
@@ -417,54 +328,69 @@ impl Workbench {
         if let Some(space) = &only {
             rows.retain(|r| &r.space == space);
         }
-        out.extend(self.machine_spaces(index, true, rows.len(), cx));
-        // 置顶 first, as that machine's host keeps it; those rows leave their section.
-        let (mut pinned, rows): (Vec<&MachineRow>, Vec<&MachineRow>) =
-            rows.iter().partition(|r| r.pin.is_some());
-        pinned.sort_by_key(|r| r.pin);
-        let keyed: Vec<(&MachineRow, Bucket, Status, u64)> = rows
-            .into_iter()
-            .map(|r| (r, r.bucket, r.l.1, r.when))
-            .collect();
-        let order = recent_order(&keyed);
-        let history = order
-            .stopped
-            .into_iter()
-            .chain(order.quiet)
-            .map(|r| (r, r.when))
-            .collect();
-        let (today, older) = split_today(history, crate::model::time::now());
-        let mut fresh = order.fresh;
-        for (part, title, rows) in [
-            ("pinned", t!("置顶"), pinned),
-            ("need", fibo_core::status::needs_you_word(), order.need),
-            ("running", Status::Running.label(), order.running),
-            ("today", t!("最近 24 小时"), today),
-            ("older", t!("历史会话"), older),
-        ] {
-            // Just opened, nothing said yet: under 置顶, above 要你处理, under no heading.
-            if part == "need" {
-                let fresh = std::mem::take(&mut fresh);
-                if !fresh.is_empty() {
-                    out.push(Self::flat_gap());
-                }
-                out.extend(fresh.into_iter().map(|r| self.machine_row(r, None, cx)));
-            }
-            let part = format!("{key}:{part}");
-            if !rows.is_empty() {
-                out.push(self.flat_fold(&part, title, rows.len(), true, cx));
-                let showing = self.sidebar.showing(&part, true);
-                let (start, mut keep) = (out.len(), Vec::new());
-                for r in rows.into_iter().filter(|r| showing || r.shown) {
-                    if r.shown && !self.sidebar.open(&part, true) {
-                        keep.push(out.len());
-                    }
-                    out.push(self.machine_row(r, self.machine_detail(r), cx));
-                }
-                self.sidebar.reveal(&part, start, &keep, &mut out);
+        let unlinked = self.remote_unlinked(index, only.as_deref(), cx);
+        out.extend(self.space_tiles(Some(index), cx));
+        if rows.is_empty()
+            && unlinked.is_empty()
+            && let Some(id) = &only
+        {
+            out.push(
+                self.empty_space(SpaceFilter::new(Some(&host), id), cx)
+                    .into_any_element(),
+            );
+        }
+        let mut pinned: Vec<_> = rows.iter().filter(|r| r.pin.is_some()).collect();
+        if !pinned.is_empty() {
+            let part = format!("{key}:pinned");
+            pinned.sort_by_key(|r| r.pin);
+            out.push(self.flat_fold(&part, t!("置顶"), pinned.len(), true, cx));
+            let open = self.sidebar.open(&part, true);
+            for r in pinned.into_iter().filter(|r| open || r.shown) {
+                out.push(self.machine_row(r, self.machine_detail(r), cx));
             }
         }
-        out.extend(self.unlinked_rows(self.remote_unlinked(index, only.as_deref(), cx), true, cx));
+        let directory = self.sidebar.preset().group == Grouping::Directory;
+        if directory {
+            rows.retain(|r| r.pin.is_none());
+            rows.reverse();
+            rows.sort_by_key(|r| {
+                (
+                    super::sidebar::sidebar_rank(r.l.1, r.l.2),
+                    std::cmp::Reverse(r.when),
+                )
+            });
+            self.directory_rows(
+                &format!("{key}:"),
+                rows.iter().map(|r| (r, r.l.0.cwd.as_str(), r.bucket)),
+                |out, r, folder| {
+                    let detail = self.machine_detail(r).map(|d| match folder {
+                        Some(name) => d.prefix(name),
+                        None => d,
+                    });
+                    out.push(self.machine_row(r, detail, cx));
+                },
+                &mut out,
+                cx,
+            );
+        } else {
+            self.recent_rows(Some(&host), Vec::new(), &rows, None, None, &mut out, cx);
+        }
+        out.extend(self.unlinked_rows(unlinked, !directory, cx));
+        if self.machine_layout() == Machines::Below && only.is_none() && online {
+            let shells = super::machines::plain_shells(
+                &crate::sync::lock(&self.machines[index].view).terminals,
+            );
+            if shells > 0 {
+                out.push(
+                    crate::ui::widgets::label(t!("另有 {shells} 个普通终端", shells))
+                        .px(px(T::S8))
+                        .text_size(px(T::CHIP_SIZE))
+                        .text_color(T::color(T::muted()))
+                        .into_any_element(),
+                );
+            }
+        }
+        out.extend(self.quiet_space_lines(Some(&host), cx));
         self.sidebar.reveal_block(&key, 0, 1, &mut out);
         out
     }
@@ -479,12 +405,11 @@ impl Workbench {
         if !quiet::foot_holds_spaces(self.machine_layout())
             && self.sidebar.showing("machine:local", true)
         {
-            own = self.quiet_space_lines(cx);
+            own = self.quiet_space_lines(None, cx);
             self.sidebar.reveal_block("machine:local", 0, 0, &mut own);
         }
         let mut out = match self.machine_layout() {
-            Machines::Below => self.machine_rows(recent, cx),
-            Machines::Sections => (0..self.machines.len())
+            Machines::Below | Machines::Sections => (0..self.machines.len())
                 .filter(|i| {
                     self.listed_machine(*i)
                         || (self.machine_host(*i))

@@ -65,7 +65,7 @@ impl Workbench {
     }
     /// What the window shows as its last error, and whether a launch waits on a busy host.
     pub fn visual_attach_error(&self) -> String {
-        format!("error {:?}, busy {}", self.error, self.store.busy())
+        format!("error {:?}, busy {}", self.shown_error(), self.store.busy())
     }
     /// Spaces, tabs and the shown tab's panes as this window holds them.
     pub fn visual_attach_state(&self) -> (usize, usize, usize) {

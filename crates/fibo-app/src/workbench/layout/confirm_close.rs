@@ -11,12 +11,12 @@ impl Workbench {
     ) -> gpui::AnyElement {
         let agents = self.running_agents(closing);
         let working = agents.iter().any(|(_, p)| *p == Some(Phase::Working));
-        let host = matches!(closing, Closing::Host);
+        let host = matches!(closing, Closing::Host(_));
         let agent = matches!(closing, Closing::Agent(_));
         let unmatched = matches!(closing, Closing::Unmatched(_));
         // Whole questions: English cannot glue 停止并 in front of the action.
         let question = match (closing, working) {
-            (Closing::Host, _) => t!("重启后台，换上新版本？"),
+            (Closing::Host(_), _) => t!("重启后台，换上新版本？"),
             (Closing::Agent(_), _) => t!("停止这个 Agent？"),
             (Closing::Tab(_), false) => t!("关闭这个标签？"),
             (Closing::Tab(_), true) => t!("停止并关闭这个标签？"),

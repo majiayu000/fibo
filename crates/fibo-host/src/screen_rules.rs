@@ -192,7 +192,7 @@ pub fn bundled(agent: Agent) -> Arc<Rules> {
 fn of_adapter(agent: Agent) -> Rules {
     let text = crate::agents::adapter(agent).screen_rules();
     Rules::parse(text, Source::Bundled).unwrap_or_else(|e| {
-        eprintln!("fibo: {} 的画面规则不可用，改用默认规则：{e}", agent.key());
+        log::warn!("{} 的画面规则不可用，改用默认规则：{e}", agent.key());
         compile(crate::agents::DEFAULT_SCREEN_RULES)
     })
 }
@@ -216,7 +216,7 @@ fn active(agent: Agent, config: Option<&Path>) -> Rules {
     match config.and_then(|dir| load_override(agent, dir)) {
         Some(Ok(rules)) => rules,
         Some(Err(e)) => {
-            eprintln!("fibo: 画面规则覆盖文件不可用，改用内置规则：{e}");
+            log::warn!("画面规则覆盖文件不可用，改用内置规则：{e}");
             of_adapter(agent)
         }
         None => of_adapter(agent),
@@ -344,6 +344,9 @@ pub struct Explained {
     pub rules: Arc<Rules>,
     /// The rule that matched, or why each rule did not, in rule order.
     pub found: Result<Hit, Vec<Miss>>,
+    /// The host may bind a reply to the command, diff or plan above the menu.
+    pub(crate) context: Option<[u8; 32]>,
+    pub(crate) plan: Option<String>,
 }
 /// A menu's 「don't ask again」 option: the key that takes it and its words as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -353,7 +356,10 @@ pub struct AlwaysOption {
 }
 impl PartialEq for Explained {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.rules, &other.rules) && self.found == other.found
+        Arc::ptr_eq(&self.rules, &other.rules)
+            && self.found == other.found
+            && self.context == other.context
+            && self.plan == other.plan
     }
 }
 impl Eq for Explained {}
@@ -543,7 +549,12 @@ pub fn explain(rules: Arc<Rules>, tail: &str) -> Explained {
                     question: lines[ask].to_owned(),
                     evidence: lines[span].iter().map(|l| (*l).to_owned()).collect(),
                 });
-                return Explained { rules, found };
+                return Explained {
+                    rules,
+                    found,
+                    context: None,
+                    plan: None,
+                };
             }
             Err(miss) => misses.push(miss),
         }
@@ -551,6 +562,8 @@ pub fn explain(rules: Arc<Rules>, tail: &str) -> Explained {
     Explained {
         rules,
         found: Err(misses),
+        context: None,
+        plan: None,
     }
 }
 /// A numbered menu entry: whether a cursor marks it, its number, its text.

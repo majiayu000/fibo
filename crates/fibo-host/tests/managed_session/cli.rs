@@ -158,10 +158,43 @@ fn answering_an_approval_rereads_the_screen_and_never_types_into_what_replaced_i
     assert!(e.to_string().contains("已经没有这个审批"), "{e}");
     std::thread::sleep(Duration::from_millis(300));
     assert!(!screen(&h).contains("answer="), "{}", screen(&h));
-    assert!(matches!(
-        answer("Do you want to proceed?", true),
-        Ok(Reply::Ok)
-    ));
+    // The phone reads the same screen and answers the particular instance.
+    let w = h.workspace();
+    let session = w.current_agent("approve").unwrap();
+    let target = ControlTarget {
+        session: session.id.clone(),
+        turn: w.current_turn(&session.id).unwrap_or_default().into(),
+    };
+    let Reply::Approval(ask) = h
+        .call(Request::ReadApproval {
+            id: "approve".into(),
+            target: target.clone(),
+        })
+        .unwrap()
+    else {
+        panic!("approval missing");
+    };
+    assert_eq!(ask.instance, w.content[&session.id].wait_instance);
+    let answer_prompt = |instance| Request::AnswerInstance {
+        instance,
+        answer: ApprovalAnswer {
+            id: "approve".into(),
+            target: Some(target.clone()),
+            question: ask.question.clone(),
+            subject: Some(ask.subject.clone()),
+            detail: Some(ask.detail.clone()),
+            allow: true,
+            ..Default::default()
+        },
+    };
+    assert!(h.call(answer_prompt("previous".into())).is_err());
+    assert!(!screen(&h).contains("answer="));
+    let instance = ask.instance.clone().expect("verified approval instance");
+    let named = Request::Once {
+        request: RequestId::fresh(),
+        inner: Box::new(answer_prompt(instance.clone())),
+    };
+    assert!(matches!(h.call(named.clone()), Ok(Reply::Ok)));
     let until = Instant::now() + Duration::from_secs(10);
     while !screen(&h).contains("answer=[]") {
         assert!(
@@ -171,6 +204,9 @@ fn answering_an_approval_rereads_the_screen_and_never_types_into_what_replaced_i
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+    // A lost receipt returns success. A new request with the retired scope is refused.
+    assert!(matches!(h.call(named), Ok(Reply::Ok)));
+    assert!(h.call(answer_prompt(instance)).is_err());
     // A second press on the answered approval finds the next screen and types nothing.
     let e = answer("Do you want to proceed?", true).unwrap_err();
     assert!(e.to_string().contains("已经没有这个审批"), "{e}");
@@ -568,7 +604,7 @@ fn running_an_agent_in_a_worktree_keeps_two_named_launches_isolated() {
         let path = std::path::PathBuf::from(response["worktree"].as_str().unwrap());
         assert_eq!(
             path,
-            repo.parent().unwrap().join("repo-worktrees").join(name)
+            repo.parent().unwrap().join("repo.worktrees").join(name)
         );
         assert_eq!(
             git(&path, &["branch", "--show-current"]),

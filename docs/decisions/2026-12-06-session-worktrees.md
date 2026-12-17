@@ -12,6 +12,8 @@ decision-makers: [user]
 
 ## Decision
 
+12 月 15 日更新：新工作树采用 VS Code 式同级目录 `<仓库名>.worktrees/<名字>`，默认跟随项目所在磁盘，不在仓库内新增文件。原有 `<仓库名>-worktrees` 下的工作树保留原位。桌面分支按钮和命令面板先通过 `WorktreeOptions` 预览，`NewWorktree.base` 可指定本地分支。主机按完整引用解析起点，分支已删除时终止创建。快捷创建、CLI 和手机沿用 HEAD。
+
 - 选 A。host 新请求 `Request::NewWorktree { from, name }`：在 `from` 所在仓库跑 `git worktree add -b fibo/<名字> <路径> HEAD`，回复路径；之后照常 `Launch`，`cwd` 就是新路径。12 种 Agent 都能用，启动前就知道终端在哪个目录。
 - 用户 12-06 拍板的四点：
   1. 放仓库旁边：`<仓库父目录>/<仓库名>-worktrees/<名字>`；从已有的 linked worktree 里开，也放主仓库旁边。

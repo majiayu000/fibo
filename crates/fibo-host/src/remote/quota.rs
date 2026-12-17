@@ -7,8 +7,9 @@ use std::io;
 use std::path::Path;
 
 pub(super) fn quota(socket: &Path) -> io::Result<Value> {
+    // This request can be the first use of a changed plugin, before any list.
+    super::held::recognition(socket)?;
     let w = super::held::workspace(socket)?;
-    // Plugins were found at start (`agent::install`); their quota sources load once here.
     quota::install();
     let plugins = quota::from_plugins();
     let now = fibo_core::content::now();

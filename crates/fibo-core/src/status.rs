@@ -6,8 +6,10 @@
 //! a turn running in a Fibo terminal and one running in a log are both 在跑.
 //! Whether you have looked yet is attention, not a state: an unseen finished turn is
 //! still 等你验收.
-use crate::content::{Content, LeftBehind, Turn};
+use crate::content::{Content, Turn};
+mod review;
 use crate::model::{AgentSession, Outcome, ProcessState, Task, Terminal, Workspace};
+pub use review::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -34,6 +36,11 @@ pub enum Status {
 }
 
 impl Status {
+    /// A review may produce a banner. Only a blocking event can ring on its own.
+    pub fn desktop_enabled(self, settings: &crate::model::Settings) -> bool {
+        settings.notifications || (settings.sound && self.blocked())
+    }
+
     pub const ALL: [Self; 10] = [
         Self::Waiting,
         Self::Error,
@@ -433,24 +440,18 @@ pub fn of_terminal(
     }
 }
 
-/// What this session's finished turn left running in its live terminal: a note on its
-/// state, not a state. Closing that terminal may end it, so 逐个验收 keeps out of it.
-pub fn left_behind(w: &Workspace, s: &AgentSession) -> Option<String> {
-    left_behind_detail(w, s).map(LeftBehind::into_text)
-}
-
-pub fn left_behind_detail(w: &Workspace, s: &AgentSession) -> Option<LeftBehind> {
-    live_terminal(w, s)?;
-    w.content.get(&s.id)?.left_behind_detail()
-}
-
-/// A finished turn whose live terminal can be closed as part of review.
-pub fn can_complete_review(w: &Workspace, s: &AgentSession, now: u64) -> bool {
-    of(w, s, now) == Status::Review && left_behind_detail(w, s).is_none()
-}
-
 /// The session's state now. The only place that decides it.
 pub fn of(w: &Workspace, s: &AgentSession, now: u64) -> Status {
+    decide(w, s, now).0
+}
+
+/// Which rule `of` took, for the host's log (docs/decisions/2026-12-16-logging.md): the
+/// state and why come from one decision, so the log cannot name a rule `of` did not use.
+pub fn why(w: &Workspace, s: &AgentSession, now: u64) -> (Status, &'static str) {
+    decide(w, s, now)
+}
+
+fn decide(w: &Workspace, s: &AgentSession, now: u64) -> (Status, &'static str) {
     let content = w.content.get(&s.id);
     if live_terminal(w, s).is_some() || w.background_job(s).is_some() {
         live(w, s, (content).map(std::sync::Arc::as_ref), now)
@@ -460,46 +461,55 @@ pub fn of(w: &Workspace, s: &AgentSession, now: u64) -> Status {
 }
 
 /// What you decided overrides what the agent last did, once its turn is over.
-fn decided(w: &Workspace, s: &AgentSession, now: u64) -> Option<Status> {
+fn decided(w: &Workspace, s: &AgentSession, now: u64) -> Option<(Status, &'static str)> {
     // Closing a todo is your outcome for every session working on it.
     if task_closed(w, s) {
-        return Some(Status::Closed);
+        return Some((Status::Closed, "its todo is closed"));
     }
     match s.outcome {
-        Outcome::Completed | Outcome::Abandoned => Some(Status::Closed),
-        Outcome::Deferred { until, .. } if until > now => Some(Status::Deferred),
+        Outcome::Completed | Outcome::Abandoned => Some((Status::Closed, "outcome decided")),
+        Outcome::Deferred { until, .. } if until > now => Some((Status::Deferred, "put off")),
         _ => None,
     }
 }
 
 /// An agent in a Fibo terminal or a live background job: what it is doing right now wins.
-fn live(w: &Workspace, s: &AgentSession, c: Option<&Content>, now: u64) -> Status {
+fn live(w: &Workspace, s: &AgentSession, c: Option<&Content>, now: u64) -> (Status, &'static str) {
     let background = c.and_then(|c| c.background).unwrap_or_default();
     let turn = c.map_or(Turn::Unknown, |c| c.turn);
     match turn {
-        Turn::Waiting => return Status::Waiting,
-        Turn::Running => return Status::Running,
+        Turn::Waiting => return (Status::Waiting, "live: turn waits"),
+        Turn::Running => return (Status::Running, "live: turn runs"),
         // Its subagents, or a job it waits for, still work for it: the turn is not over.
-        Turn::Completed if background.keeps_working() => return Status::Running,
+        Turn::Completed if background.keeps_working() => {
+            return (Status::Running, "live: background work keeps the turn");
+        }
         _ => (),
     }
     if let Some(d) = decided(w, s, now) {
         return d;
     }
     if fresh(c) {
-        return Status::Fresh;
+        return (Status::Fresh, "live: no turn yet");
     }
     match turn {
-        Turn::Error => Status::Error,
+        Turn::Error => (Status::Error, "live: turn failed"),
         // Only what will wake it. A server wakes nothing, so that turn is simply over.
-        Turn::Completed if background.wakes() => Status::Background,
-        Turn::Interrupted => Status::Paused,
-        _ => Status::Review,
+        Turn::Completed if background.wakes() => {
+            (Status::Background, "live: background will wake it")
+        }
+        Turn::Interrupted => (Status::Paused, "live: turn interrupted"),
+        _ => (Status::Review, "live: turn over"),
     }
 }
 
 /// Every other session: what its log and its terminal's exit say.
-fn recorded(w: &Workspace, s: &AgentSession, c: Option<&Content>, now: u64) -> Status {
+fn recorded(
+    w: &Workspace,
+    s: &AgentSession,
+    c: Option<&Content>,
+    now: u64,
+) -> (Status, &'static str) {
     if let Some(d) = decided(w, s, now) {
         return d;
     }
@@ -524,13 +534,13 @@ fn recorded(w: &Workspace, s: &AgentSession, c: Option<&Content>, now: u64) -> S
         _ => last_turn.max(w.review_since(&s.id)),
     };
     if !running && now.saturating_sub(since) > u64::from(w.settings.stale_days) * 86400 {
-        return Status::Stale;
+        return (Status::Stale, "recorded: older than stale_days");
     }
     // A question in the log waits for you only while someone can answer it. A session
     // bound to a Fibo terminal reads its record here only once its agent has left
     // that terminal (or the terminal ended, or its row is gone): nobody is left to ask.
     if c.turn == Turn::Waiting && !left_its_terminal {
-        return Status::Waiting;
+        return (Status::Waiting, "recorded: log waits");
     }
     // An exit with no code is 停下了: the host hung it up (its pane closed, `fibo close`)
     // or saw the end only by pid. Rows from before 12-10 kept a close's code: still 出错了.
@@ -542,258 +552,19 @@ fn recorded(w: &Workspace, s: &AgentSession, c: Option<&Content>, now: u64) -> S
             matches!(t.state, ProcessState::Failed | ProcessState::Interrupted)
                 || t.exit_code.is_some_and(|c| c != 0)
         });
-    if c.turn == Turn::Error || failed {
-        Status::Error
+    if failed {
+        (Status::Error, "recorded: its terminal failed")
+    } else if c.turn == Turn::Error {
+        (Status::Error, "recorded: log says the turn failed")
     } else if c.turn == Turn::Completed {
-        Status::Review
+        (Status::Review, "recorded: log says the turn ended")
     } else if running {
-        Status::Running
+        (Status::Running, "recorded: log ran lately")
     } else {
-        Status::Paused
+        (Status::Paused, "recorded: nothing running")
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::content::Background;
-    use crate::model::Agent;
-
-    const NOW: u64 = 10 * 86400;
-
-    fn session(terminal: Option<&str>, current: bool) -> AgentSession {
-        AgentSession {
-            id: "s".into(),
-            runtime: Agent::Codex,
-            cli_session_id: "c".into(),
-            terminal: terminal.map(Into::into),
-            current,
-            task: None,
-            outcome: Outcome::Open,
-            updated: NOW,
-            cwd: "/tmp".into(),
-            transcript: "f".into(),
-            binding: None,
-            name: String::new(),
-        }
-    }
-    fn content(turn: Turn) -> Content {
-        Content {
-            updated: NOW,
-            turn_started: NOW,
-            turn,
-            asks: vec![crate::content::Quote::default()],
-            ..Default::default()
-        }
-    }
-    /// A workspace whose terminal `t` runs, or has exited with `exit`.
-    fn workspace(c: Option<Content>, exit: Option<i32>) -> Workspace {
-        let mut w = Workspace::default();
-        w.terminals.push(Terminal {
-            id: "t".into(),
-            space: String::new(),
-            argv: vec![],
-            cwd: "/tmp".into(),
-            pid: None,
-            state: if exit.is_some() {
-                ProcessState::Exited
-            } else {
-                ProcessState::Running
-            },
-            exit_code: exit,
-            error: None,
-        });
-        if let Some(c) = c {
-            w.content.insert("s".into(), std::sync::Arc::new(c));
-        }
-        w
-    }
-    fn live_status(c: Option<Content>) -> Status {
-        of(&workspace(c, None), &session(Some("t"), true), NOW)
-    }
-    fn recorded_status(c: Option<Content>) -> Status {
-        of(&workspace(c, Some(0)), &session(Some("t"), false), NOW)
-    }
-
-    #[test]
-    fn live_agent_reads_what_it_does_now() {
-        assert_eq!(live_status(Some(content(Turn::Waiting))), Status::Waiting);
-        assert_eq!(live_status(Some(content(Turn::Running))), Status::Running);
-        assert_eq!(live_status(None), Status::Fresh);
-        assert_eq!(live_status(Some(content(Turn::Error))), Status::Error);
-        assert_eq!(
-            live_status(Some(content(Turn::Interrupted))),
-            Status::Paused
-        );
-        assert_eq!(live_status(Some(content(Turn::Completed))), Status::Review);
-        let with = |b: Background| {
-            let mut c = content(Turn::Completed);
-            c.background = Some(b);
-            live_status(Some(c))
-        };
-        assert_eq!(
-            with(Background {
-                agents: 1,
-                ..Default::default()
-            }),
-            Status::Running
-        );
-        assert_eq!(
-            with(Background {
-                shells: 1,
-                ..Default::default()
-            }),
-            Status::Review,
-            "a server wakes nothing: the turn is over"
-        );
-        assert_eq!(
-            with(Background {
-                crons: 1,
-                ..Default::default()
-            }),
-            Status::Background
-        );
-        // Of three shells, one a job it waits for (a test run): the turn is not over.
-        // Only servers left (an http.server, a relay): it is, and nothing is being waited on.
-        assert_eq!(
-            with(Background {
-                shells: 3,
-                jobs: 1,
-                ..Default::default()
-            }),
-            Status::Running
-        );
-        assert_eq!(
-            with(Background {
-                shells: 3,
-                jobs: 0,
-                ..Default::default()
-            }),
-            Status::Review
-        );
-    }
-
-    #[test]
-    fn your_decision_overrides_an_ended_turn_but_not_a_running_one() {
-        let mut w = workspace(Some(content(Turn::Completed)), None);
-        let mut s = session(Some("t"), true);
-        s.outcome = Outcome::Completed;
-        assert_eq!(of(&w, &s, NOW), Status::Closed);
-        s.outcome = Outcome::Deferred {
-            reason: String::new(),
-            until: NOW + 1,
-        };
-        assert_eq!(of(&w, &s, NOW), Status::Deferred);
-        assert_eq!(of(&w, &s, NOW + 1), Status::Review);
-        w.content
-            .get_mut("s")
-            .map(std::sync::Arc::make_mut)
-            .unwrap()
-            .turn = Turn::Running;
-        s.outcome = Outcome::Completed;
-        assert_eq!(of(&w, &s, NOW), Status::Running);
-        s.outcome = Outcome::Abandoned;
-        for (turn, label) in [
-            (Turn::Running, Status::Running.label()),
-            (Turn::Waiting, Status::Waiting.label()),
-            (Turn::Completed, crate::t!("已放弃")),
-        ] {
-            std::sync::Arc::make_mut(w.content.get_mut("s").unwrap()).turn = turn;
-            assert_eq!(s.outcome.session_status_label(of(&w, &s, NOW)), label);
-        }
-    }
-
-    #[test]
-    fn recorded_session_reads_its_log() {
-        // An agent outside Fibo: its log is all there is.
-        assert_eq!(
-            of(
-                &workspace(Some(content(Turn::Waiting)), Some(0)),
-                &session(None, false),
-                NOW
-            ),
-            Status::Waiting
-        );
-        // Its Fibo terminal has ended: nobody is left to answer.
-        assert_eq!(
-            recorded_status(Some(content(Turn::Waiting))),
-            Status::Paused
-        );
-        assert_eq!(
-            recorded_status(Some(content(Turn::Completed))),
-            Status::Review
-        );
-        assert_eq!(
-            recorded_status(Some(content(Turn::Interrupted))),
-            Status::Paused
-        );
-        assert_eq!(recorded_status(Some(content(Turn::Error))), Status::Error);
-        // Exited non-zero: failed whatever the log said last.
-        let w = workspace(Some(content(Turn::Completed)), Some(1));
-        assert_eq!(of(&w, &session(Some("t"), false), NOW), Status::Error);
-        // A log still running within 15 minutes is running; past the stale days, stale.
-        let s = session(None, false);
-        let w = workspace(Some(content(Turn::Running)), None);
-        assert_eq!(of(&w, &s, NOW + 60), Status::Running);
-        assert_eq!(of(&w, &s, NOW + 4 * 86400), Status::Stale);
-    }
-
-    #[test]
-    fn every_status_has_its_own_key_word_and_glyph() {
-        for (i, a) in Status::ALL.iter().enumerate() {
-            for b in &Status::ALL[i + 1..] {
-                assert_ne!(a.key(), b.key());
-                assert_ne!(a.label(), b.label());
-                assert_ne!(a.glyph(), b.glyph());
-            }
-        }
-    }
-
-    /// orca#10633: the agent quit at a permission prompt and its Fibo terminal is
-    /// back at the shell, or the terminal itself is gone. Nobody is left to answer, so it
-    /// does not sit under 要你处理 until it goes stale.
-    #[test]
-    fn an_agent_gone_from_its_terminal_is_not_waiting() {
-        let w = workspace(Some(content(Turn::Waiting)), None);
-        assert_eq!(of(&w, &session(Some("t"), false), NOW), Status::Paused);
-        let w = workspace(Some(content(Turn::Waiting)), Some(129));
-        assert_eq!(of(&w, &session(Some("t"), false), NOW), Status::Error);
-        // Its terminal's row is gone: nobody is left to answer either.
-        let mut w = workspace(Some(content(Turn::Waiting)), None);
-        w.terminals.clear();
-        assert_eq!(of(&w, &session(Some("t"), true), NOW), Status::Paused);
-        // Still at the prompt in its terminal: waiting.
-        let w = workspace(Some(content(Turn::Waiting)), None);
-        assert_eq!(of(&w, &session(Some("t"), true), NOW), Status::Waiting);
-    }
-
-    #[test]
-    fn an_exited_agent_does_not_look_running_while_its_shell_stays_open() {
-        let w = workspace(Some(content(Turn::Running)), None);
-        assert_eq!(of(&w, &session(Some("t"), false), NOW), Status::Paused);
-        assert_eq!(of(&w, &session(Some("t"), true), NOW), Status::Running);
-        assert_eq!(of(&w, &session(None, false), NOW), Status::Running);
-        let exited = workspace(Some(content(Turn::Running)), Some(0));
-        assert_eq!(of(&exited, &session(Some("t"), true), NOW), Status::Paused);
-    }
-
-    /// Before any conversation, a CLI asking to trust its folder is 要你处理 on its own
-    /// (Windows walk 11-24: it read 空闲 and was not counted); not once its space is put
-    /// aside, nor when no tab shows it.
-    #[test]
-    fn a_trust_prompt_in_a_tab_needs_you_without_a_conversation() {
-        let mut w = workspace(None, None);
-        w.tabs.push(crate::model::Tab {
-            id: "tab".into(),
-            space: "sp".into(),
-            default_task: None,
-            title: String::new(),
-            layout: Some(crate::layout::Layout::Leaf("t".into())),
-        });
-        assert_eq!(of_terminal(&w, "t", true, None, NOW), Some(Status::Waiting));
-        assert!(first_ask_needs_you(&w, "t", NOW));
-        assert!(!first_ask_needs_you(&w, "elsewhere", NOW));
-        w.quiet_spaces.insert("sp".into());
-        assert!(!first_ask_needs_you(&w, "t", NOW));
-    }
-}
+#[path = "status_tests.rs"]
+mod tests;

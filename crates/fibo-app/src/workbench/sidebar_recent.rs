@@ -3,7 +3,7 @@
 //! host said what state they are in.
 use super::sidebar_list::{End, Listed, RecentOrder, RowDetail, recent_order, split_today};
 use super::sidebar_machines::MachineRow;
-use super::sidebar_wasm::{AddRow, Closed};
+use super::sidebar_wasm::Closed;
 use super::*;
 use fibo_core::sidebar::Bucket;
 
@@ -52,18 +52,32 @@ impl Workbench {
         self.sidebar.reveal(key, start, &keep, out);
     }
 
+    /// One grouping and detail rule for the combined list and every machine section.
+    /// A section only changes where its fold state is kept.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn recent_rows(
         &self,
+        host: Option<&str>,
         sessions: Vec<Listed>,
-        closed: &Closed,
+        remote: &[MachineRow],
+        closed: Option<&Closed>,
         current: Option<&str>,
-        push: &mut AddRow,
         out: &mut Vec<gpui::AnyElement>,
         cx: &Context<Self>,
     ) {
-        // Pinned ones are in 置顶, above (`session_list`).
-        let mut remote = self.listed_remote_rows(cx);
-        remote.retain(|r| r.pin.is_none());
+        let fold_key = |key: &str| match host {
+            Some(h) => format!(
+                "{}:{}",
+                Self::machine_section_key(h),
+                key.trim_start_matches("recent:")
+            ),
+            None => key.to_owned(),
+        };
+        // Recent is unbounded. Only the local rows need a scroll marker here.
+        let push = |out: &mut Vec<gpui::AnyElement>, l: Listed, d, e| {
+            self.note_row(out.len(), &l);
+            out.push(self.session_row(l, current, d, e, cx));
+        };
         let when = |l: &Listed| match self.row_bucket(l) {
             Bucket::Running => self
                 .turn_started(l.0)
@@ -76,6 +90,7 @@ impl Workbench {
             .chain(
                 remote
                     .iter()
+                    .filter(|r| r.pin.is_none())
                     .map(|r| (Item::There(r), r.bucket, r.l.1, r.when)),
             )
             .collect();
@@ -114,6 +129,8 @@ impl Workbench {
             if rows.is_empty() {
                 continue;
             }
+            let part = key;
+            let key = &fold_key(part);
             out.push(self.flat_fold(key, title, rows.len(), true, cx));
             let open = self.sidebar.open(key, true);
             let showing = self.sidebar.showing(key, true);
@@ -143,7 +160,7 @@ impl Workbench {
                     if l.1 == Status::Background {
                         return ask();
                     }
-                    recent_detail_in(&from.workspace, l.0, key, ask)
+                    recent_detail_in(&from.workspace, l.0, part, ask)
                 };
                 match item {
                     Item::Here(l) => push(out, l, detail(self, &l), End::State),
@@ -157,7 +174,11 @@ impl Workbench {
         let history: Vec<(Item, u64)> = stopped
             .into_iter()
             .chain(quiet)
-            .chain(closed.rows.iter().copied().map(Item::Here))
+            .chain(
+                closed
+                    .into_iter()
+                    .flat_map(|c| c.rows.iter().copied().map(Item::Here)),
+            )
             .map(|item| {
                 let at = match item {
                     Item::Here(l) => self.session_updated(l.0),
@@ -168,20 +189,27 @@ impl Workbench {
             .collect();
         let (today, older) = split_today(history, crate::model::time::now());
         if !today.is_empty() {
-            out.push(self.flat_fold("recent:today", t!("最近 24 小时"), today.len(), true, cx));
-            self.history_rows("recent:today", true, today, current, out, cx);
+            let today_key = fold_key("recent:today");
+            out.push(self.flat_fold(&today_key, t!("最近 24 小时"), today.len(), true, cx));
+            self.history_rows(&today_key, true, today, current, out, cx);
         }
         // Older ones a module was not handed are still counted, and open in 鸟瞰.
-        let unlisted = closed.total.saturating_sub(closed.rows.len());
+        let unlisted = closed.map_or(0, |c| c.total.saturating_sub(c.rows.len()));
         if !older.is_empty() || unlisted > 0 {
             // A heading beside 今天, not a line under it: as a quiet line it hung under a
             // folded 今天 as if it were one of its rows. Narrowed to one space the list is
             // short, so it opens by itself.
-            let default = self.space_filter().is_some();
-            let open = self.sidebar.open("recent:older", default);
+            let older_key = fold_key("recent:older");
+            let default = self.sidebar.filtered_space(host).is_some()
+                || (host.is_none()
+                    && self
+                        .machine_scope()
+                        .and_then(|i| self.machine_space_of(i))
+                        .is_some());
+            let open = self.sidebar.open(&older_key, default);
             let count = older.len() + unlisted;
-            out.push(self.flat_fold("recent:older", t!("历史会话"), count, default, cx));
-            self.history_rows("recent:older", default, older, current, out, cx);
+            out.push(self.flat_fold(&older_key, t!("历史会话"), count, default, cx));
+            self.history_rows(&older_key, default, older, current, out, cx);
             if open && unlisted > 0 {
                 out.push(self.flat_closed_more(unlisted, cx));
             }
@@ -214,8 +242,8 @@ mod tests {
     fn earlier_is_a_heading_beside_today() {
         let src = include_str!("sidebar_recent.rs");
         let body = &src[..src.find("#[cfg(test)]").unwrap()];
-        assert!(body.contains("self.flat_fold(\"recent:older\""));
-        assert!(body.contains("self.flat_fold(\"recent:today\""));
+        assert!(body.contains("self.flat_fold(&older_key"));
+        assert!(body.contains("self.flat_fold(&today_key"));
     }
 
     /// 在跑's rows said nothing of what the Agent was doing (#516). Here and on another

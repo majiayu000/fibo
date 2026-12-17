@@ -7,11 +7,16 @@ use fibo_core::{
     protocol::{HandedClose, RequestId, REQUEST_KEPT_SECS},
 };
 use rusqlite::{params, Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(super) const TABLE: &str = "CREATE TABLE IF NOT EXISTS requests (client TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, error TEXT, PRIMARY KEY(client,id));
     CREATE INDEX IF NOT EXISTS requests_at ON requests(at);
+    CREATE TABLE IF NOT EXISTS request_intents (
+        client TEXT NOT NULL, id TEXT NOT NULL, digest BLOB NOT NULL,
+        PRIMARY KEY(client,id), FOREIGN KEY(client,id) REFERENCES requests(client,id) ON DELETE CASCADE
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS addspace_requests (
         client TEXT NOT NULL, id TEXT NOT NULL, space_id TEXT NOT NULL,
         PRIMARY KEY(client,id), FOREIGN KEY(client,id) REFERENCES requests(client,id) ON DELETE CASCADE
@@ -46,11 +51,31 @@ pub(crate) struct PendingClose {
     pub plans: Vec<HandedClose>,
 }
 
-pub(crate) struct AppliedRequest<'a> {
+/// The operation tag and the caller's explicit inputs, before the host fills
+/// in any defaults. No input text or attachment paths go into the receipt.
+#[derive(Clone, Copy)]
+pub(crate) struct NamedWrite<'a> {
     pub id: &'a RequestId,
+    digest: [u8; 32],
+}
+
+impl<'a> NamedWrite<'a> {
+    pub fn new(id: &'a RequestId, intent: impl serde::Serialize) -> io::Result<Self> {
+        let mut hash = Sha256::new();
+        serde_json::to_writer(&mut hash, &intent)?;
+        Ok(Self {
+            id,
+            digest: hash.finalize().into(),
+        })
+    }
+}
+
+pub(crate) struct AppliedRequest<'a> {
+    pub write: NamedWrite<'a>,
     pub space: Option<&'a str>,
     pub outcome_version: Option<&'a str>,
-    pub opening: Option<(&'a str, &'a str)>,
+    /// Fingerprint, terminal, and whether checkout already reserved the receipt.
+    pub opening: Option<(&'a str, &'a str, bool)>,
     pub closing: Option<&'a PendingClose>,
 }
 
@@ -65,16 +90,47 @@ impl Store {
     /// The outcome recorded for `request`: applied (`Ok`) or refused with its error; one
     /// that started and never finished is reported as [`UNSURE`], never run again.
     pub fn settled(&self, request: &RequestId) -> io::Result<Option<Result<(), String>>> {
-        let error = self
+        self.read_receipt(request, None)
+    }
+
+    pub(crate) fn replay(&self, write: NamedWrite<'_>) -> io::Result<Option<Result<(), String>>> {
+        self.read_receipt(write.id, Some(&write.digest))
+    }
+
+    fn read_receipt(
+        &self,
+        request: &RequestId,
+        expected: Option<&[u8]>,
+    ) -> io::Result<Option<Result<(), String>>> {
+        let mut stmt = self
             .0
-            .query_row(
-                "SELECT error FROM requests WHERE client=?1 AND id=?2",
-                params![request.client, request.id],
-                |r| r.get::<_, Option<String>>(0),
+            .prepare_cached(
+                "SELECT error,digest FROM requests LEFT JOIN request_intents USING(client,id)
+             WHERE client=?1 AND id=?2",
             )
-            .optional()
             .map_err(db_error)?;
-        Ok(error.map(|e| match e {
+        let mut rows = stmt
+            .query(params![request.client, request.id])
+            .map_err(db_error)?;
+        let Some(row) = rows.next().map_err(db_error)? else {
+            return Ok(None);
+        };
+        if let Some(expected) = expected {
+            let digest: Option<Vec<u8>> = row.get(1).map_err(db_error)?;
+            let Some(original) = digest else {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    t!("旧回执无法核对原请求，未重新执行，请先检查原结果"),
+                ));
+            };
+            if original != expected {
+                return Err(io::Error::other(t!(
+                    "这个请求号已用于不同的操作，未重新执行，请核对原结果"
+                )));
+            }
+        }
+        let error: Option<String> = row.get(0).map_err(db_error)?;
+        Ok(Some(match error {
             None => Ok(()),
             Some(e) if e == STARTED => Err(UNSURE.to_owned()),
             Some(e) => Err(e),
@@ -170,7 +226,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn record_existing_space(&mut self, id: &RequestId, space: &str) -> io::Result<()> {
+    pub fn record_existing_space(&mut self, write: NamedWrite<'_>, space: &str) -> io::Result<()> {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -178,7 +234,7 @@ impl Store {
         record_applied(
             &tx,
             AppliedRequest {
-                id,
+                write,
                 space: Some(space),
                 outcome_version: None,
                 opening: None,
@@ -189,24 +245,27 @@ impl Store {
     }
 
     /// Marks a named act as begun, before it touches anything (typing into a terminal).
-    pub fn started(&mut self, request: &RequestId) -> io::Result<()> {
-        record(&self.0, request, Some(STARTED))
+    pub fn started(&mut self, write: NamedWrite<'_>) -> io::Result<()> {
+        self.record_result(write, STARTED)
     }
-    /// Records a request that changed nothing stored here (typing into a terminal).
-    pub fn applied(&mut self, request: &RequestId) -> io::Result<()> {
-        record(&self.0, request, None)
+
+    /// A start or a refusal has no workspace change to carry the transaction.
+    pub fn record_result(&mut self, write: NamedWrite<'_>, error: &str) -> io::Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        record(&tx, write, Some(error))?;
+        tx.commit().map_err(db_error)
     }
-    pub fn refused(&mut self, request: &RequestId, error: &str) -> io::Result<()> {
-        record(&self.0, request, Some(error))
+
+    pub fn finished(&mut self, request: &RequestId, error: Option<&str>) -> io::Result<()> {
+        finish(&self.0, request, error)
     }
     /// The launch failed, but Git already made a worktree. Keep the reason and its
     /// path in the original receipt so another bridge can still report it.
     pub(crate) fn retain_worktree(&mut self, request: &RequestId, reason: &str) -> io::Result<()> {
-        record(
-            &self.0,
-            request,
-            Some(&format!("{WORKTREE_RETAINED}{reason}")),
-        )
+        self.finished(request, Some(&format!("{WORKTREE_RETAINED}{reason}")))
     }
 
     pub(crate) fn retained_worktree_reason(error: &str) -> Option<&str> {
@@ -245,7 +304,7 @@ fn close_records(db: &Connection) -> io::Result<Vec<(RequestId, PendingClose)>> 
         let (request, payload) = row.map_err(db_error)?;
         match serde_json::from_str(&payload) {
             Ok(closing) => records.push((request, closing)),
-            Err(error) => eprintln!("read pending close: {error}"),
+            Err(error) => log::warn!("read pending close: {error}"),
         }
     }
     Ok(records)
@@ -299,13 +358,18 @@ pub(super) fn record_applied(db: &Connection, request: AppliedRequest<'_>) -> io
     let closing = request
         .closing
         .filter(|closing| !closing.targets.is_empty());
-    record(db, request.id, closing.map(|_| STARTED))?;
+    let id = request.write.id;
+    if matches!(request.opening, Some((_, _, true))) {
+        finish(db, id, None)?;
+    } else {
+        record(db, request.write, closing.map(|_| STARTED))?;
+    }
     if let Some(closing) = closing {
         db.execute(
             "INSERT INTO close_requests VALUES(?1,?2,?3)",
             params![
-                request.id.client,
-                request.id.id,
+                id.client,
+                id.id,
                 serde_json::to_string(closing).map_err(db_error)?
             ],
         )
@@ -314,21 +378,21 @@ pub(super) fn record_applied(db: &Connection, request: AppliedRequest<'_>) -> io
     if let Some(space) = request.space {
         db.execute(
             "INSERT INTO addspace_requests VALUES(?1,?2,?3)",
-            params![request.id.client, request.id.id, space],
+            params![id.client, id.id, space],
         )
         .map_err(db_error)?;
     }
     if let Some(version) = request.outcome_version {
         db.execute(
             "INSERT INTO outcome_requests VALUES(?1,?2,?3)",
-            params![request.id.client, request.id.id, version],
+            params![id.client, id.id, version],
         )
         .map_err(db_error)?;
     }
-    if let Some((fingerprint, terminal)) = request.opening {
+    if let Some((fingerprint, terminal, _)) = request.opening {
         db.execute(
             "INSERT INTO open_requests VALUES(?1,?2,?3,?4)",
-            params![request.id.client, request.id.id, fingerprint, terminal],
+            params![id.client, id.id, fingerprint, terminal],
         )
         .map_err(db_error)?;
     }
@@ -336,7 +400,8 @@ pub(super) fn record_applied(db: &Connection, request: AppliedRequest<'_>) -> io
 }
 
 /// Records an outcome and forgets those older than a day.
-pub(super) fn record(db: &Connection, request: &RequestId, error: Option<&str>) -> io::Result<()> {
+fn record(db: &Connection, write: NamedWrite<'_>, error: Option<&str>) -> io::Result<()> {
+    let request = write.id;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -345,10 +410,32 @@ pub(super) fn record(db: &Connection, request: &RequestId, error: Option<&str>) 
     db.execute("DELETE FROM requests WHERE at < ?1", [now - kept])
         .map_err(db_error)?;
     db.execute(
-        "INSERT OR REPLACE INTO requests VALUES(?1,?2,?3,?4)",
+        "INSERT INTO requests VALUES(?1,?2,?3,?4)",
         params![request.client, request.id, now, error],
     )
     .map_err(db_error)?;
+    db.execute(
+        "INSERT INTO request_intents VALUES(?1,?2,?3)",
+        params![request.client, request.id, write.digest],
+    )
+    .map_err(db_error)?;
+    Ok(())
+}
+
+/// Settlement must keep the original intent, timestamp and linked targets.
+/// REPLACE deletes those rows by cascade.
+fn finish(db: &Connection, request: &RequestId, error: Option<&str>) -> io::Result<()> {
+    let changed = db
+        .execute(
+            "UPDATE requests SET error=?3 WHERE client=?1 AND id=?2 AND error=?4",
+            params![request.client, request.id, error, STARTED],
+        )
+        .map_err(db_error)?;
+    if changed != 1 {
+        return Err(io::Error::other(t!(
+            "没有找到进行中的写入，结果未确认，请检查原操作"
+        )));
+    }
     Ok(())
 }
 
@@ -388,7 +475,7 @@ mod tests {
         record_applied(
             &store.0,
             AppliedRequest {
-                id: &request,
+                write: NamedWrite::new(&request, "closing").unwrap(),
                 space: None,
                 outcome_version: None,
                 opening: None,
@@ -480,7 +567,7 @@ mod tests {
         };
         let receipt = || {
             Some(AppliedRequest {
-                id: &id,
+                write: NamedWrite::new(&id, "close").unwrap(),
                 space: None,
                 outcome_version: None,
                 opening: None,
@@ -542,7 +629,7 @@ mod tests {
         let created = id("created");
         let receipt = || {
             Some(AppliedRequest {
-                id: &created,
+                write: NamedWrite::new(&created, "create").unwrap(),
                 space: Some(&space.id),
                 outcome_version: None,
                 opening: None,
@@ -553,10 +640,25 @@ mod tests {
         assert!(store.save_applying(&before, &next, receipt()).is_err());
         assert!(store.settled(&created).unwrap().is_none());
         assert!(store.addspace_target(&created).unwrap().is_none());
-        store.0.execute_batch("DROP TRIGGER refuse_space;").unwrap();
+        store
+            .0
+            .execute_batch(
+                "DROP TRIGGER refuse_space;
+            CREATE TEMP TRIGGER refuse_intent BEFORE INSERT ON request_intents
+            BEGIN SELECT RAISE(ABORT,'intent write failed'); END;",
+            )
+            .unwrap();
+        assert!(store.save_applying(&before, &next, receipt()).is_err());
+        assert!(store.settled(&created).unwrap().is_none());
+        assert!(store.addspace_target(&created).unwrap().is_none());
+        assert!(Store::open(&root).unwrap().1.spaces.is_empty());
+        store
+            .0
+            .execute_batch("DROP TRIGGER refuse_intent;")
+            .unwrap();
         store.save_applying(&before, &next, receipt()).unwrap();
         store
-            .record_existing_space(&id("matched"), &space.id)
+            .record_existing_space(NamedWrite::new(&id("matched"), "match").unwrap(), &space.id)
             .unwrap();
         drop(store);
 
@@ -570,9 +672,20 @@ mod tests {
             );
         }
         store.0.execute("UPDATE requests SET at=0", []).unwrap();
-        store.applied(&id("other")).unwrap();
+        store
+            .started(NamedWrite::new(&id("other"), "new").unwrap())
+            .unwrap();
         assert!(store.addspace_target(&id("created")).unwrap().is_none());
         assert!(store.addspace_target(&id("matched")).unwrap().is_none());
+        // Collection also frees the request name for a genuinely new intent.
+        let new = NamedWrite::new(&created, "new intent").unwrap();
+        assert!(store.replay(new).unwrap().is_none());
+        store.started(new).unwrap();
+        store.finished(&created, None).unwrap();
+        assert_eq!(store.replay(new).unwrap(), Some(Ok(())));
+        assert!(store
+            .replay(NamedWrite::new(&created, "create").unwrap())
+            .is_err());
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -586,7 +699,9 @@ mod tests {
             id: "retained".into(),
         };
         let (mut store, _) = Store::open(&root).unwrap();
-        store.started(&request).unwrap();
+        store
+            .started(NamedWrite::new(&request, "checkout").unwrap())
+            .unwrap();
         let reason = "kept /repo-worktrees/demo, but could not launch";
         store.retain_worktree(&request, reason).unwrap();
         drop(store);
@@ -613,20 +728,26 @@ mod tests {
             .execute("INSERT INTO requests VALUES('c','old',0,NULL)", [])
             .unwrap();
         assert_eq!(store.settled(&id("old")).unwrap(), Some(Ok(())));
-        store.refused(&id("new"), "不行").unwrap();
+        store
+            .record_result(NamedWrite::new(&id("new"), "edit").unwrap(), "不行")
+            .unwrap();
         assert_eq!(store.settled(&id("old")).unwrap(), None);
         assert_eq!(store.settled(&id("new")).unwrap(), Some(Err("不行".into())));
         assert_eq!(store.settled(&id("other")).unwrap(), None);
         // Begun and never finished: unsure, so a resend does not act again.
-        store.started(&id("typing")).unwrap();
+        store
+            .started(NamedWrite::new(&id("typing"), "text").unwrap())
+            .unwrap();
         assert_eq!(
             store.settled(&id("typing")).unwrap(),
             Some(Err(UNSURE.into()))
         );
-        store.applied(&id("typing")).unwrap();
+        store.finished(&id("typing"), None).unwrap();
         assert_eq!(store.settled(&id("typing")).unwrap(), Some(Ok(())));
         // Turned away before typing anything: no outcome, the resend acts.
-        store.started(&id("waiting")).unwrap();
+        store
+            .started(NamedWrite::new(&id("waiting"), "text").unwrap())
+            .unwrap();
         store.forgotten(&id("waiting")).unwrap();
         assert_eq!(store.settled(&id("waiting")).unwrap(), None);
         drop(store); // Windows 不删还开着的文件.

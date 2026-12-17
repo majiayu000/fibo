@@ -46,6 +46,7 @@
       "permission_full",
       "phase",
       "reminder_due",
+      "run",
       "running_since",
       "session",
       "space",
@@ -58,6 +59,7 @@
       "turn",
       "update",
       "updated",
+      "wait_instance",
       "wait_kind",
       "waiting",
       "workflows"
@@ -269,6 +271,7 @@
       "permission_full": false,
       "phase": "waiting",
       "reminder_due": true,
+      "run": "execution",
       "running_since": 1764999900,
       "session": "sess-1",
       "space": "sp-1",
@@ -320,6 +323,7 @@
         "question": "Update to 0.2.0?"
       },
       "updated": 1765000000,
+      "wait_instance": "wait-17",
       "wait_kind": "choices",
       "waiting": "Choose an option",
       "workflows": [
@@ -468,6 +472,7 @@
           "permission_full": false,
           "phase": "waiting",
           "reminder_due": true,
+          "run": "execution",
           "running_since": 1764999900,
           "session": "sess-1",
           "space": "sp-1",
@@ -519,6 +524,7 @@
             "question": "Update to 0.2.0?"
           },
           "updated": 1765000000,
+          "wait_instance": "wait-17",
           "wait_kind": "choices",
           "waiting": "Choose an option",
           "workflows": [

@@ -11,7 +11,7 @@ use std::io;
 #[cfg_attr(windows, path = "windows.rs")]
 mod imp;
 #[cfg(windows)]
-pub(crate) use imp::each_process;
+pub(crate) use imp::{each_process, handle_started_micros};
 
 /// The arguments a process was started with, split where it was given them, so a prompt
 /// is never parsed out of a command line.

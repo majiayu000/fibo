@@ -260,7 +260,7 @@ fn persist_exit(host: &mut Host, terminal: &LiveTerminal, id: &str) -> io::Resul
     host.released_logs.extend(released);
     if host.recognition.terminal_reports.remove(id).is_some() {
         if let Err(e) = host.publish_status() {
-            eprintln!("publish terminal {id} recognition: {e}");
+            log::warn!("publish terminal {id} recognition: {e}");
         }
     }
     if let Some(events) = &host.log_events {
@@ -278,7 +278,7 @@ fn persist_exit(host: &mut Host, terminal: &LiveTerminal, id: &str) -> io::Resul
     if state == ProcessState::Exited {
         if cleanup::clear_terminal_runtime(host, id) {
             if let Err(e) = host.publish_status() {
-                eprintln!("publish terminal {id} exit cleanup: {e}");
+                log::warn!("publish terminal {id} exit cleanup: {e}");
             }
         }
         release_ended(host);
@@ -318,7 +318,7 @@ pub(super) fn release_ended(host: &mut Host) {
     }
     if changed {
         if let Err(e) = host.publish_status() {
-            eprintln!("publish released terminal cleanup: {e}");
+            log::warn!("publish released terminal cleanup: {e}");
         }
     }
 }
@@ -344,15 +344,26 @@ pub(super) fn run_live(
     let shared_read = Arc::clone(shared);
     let terminal_read = Arc::clone(&terminal);
     let id_read = id.clone();
+    // An inherited screen may already show a prompt, before any conversation
+    // is bound. Read queued PTY bytes first and use the ordinary quiet checks
+    // for the initial observation and any further settling they request.
+    let initial_check = matches!(reaper, Reaper::Pid(_)).then(Instant::now);
     thread::spawn(move || {
-        if let Err(e) = pump(reader, &terminal_read, replies, &shared_read, &id_read) {
-            eprintln!("terminal {id_read}: {e}");
+        if let Err(e) = pump(
+            reader,
+            &terminal_read,
+            replies,
+            &shared_read,
+            &id_read,
+            initial_check,
+        ) {
+            log::warn!("terminal {id_read}: {e}");
         }
         if let Ok(mut live) = lock(&terminal_read) {
             live.drained = true;
         }
         if let Err(e) = record_exit(&shared_read, &terminal_read, &id_read) {
-            eprintln!("persist terminal {id_read}: {e}");
+            log::error!("persist terminal {id_read}: {e}");
         }
     });
     match reaper {
@@ -365,10 +376,10 @@ pub(super) fn run_live(
                         live.exit_code = code;
                     }
                     if let Err(e) = record_exit(&shared_wait, &terminal, &id) {
-                        eprintln!("persist exit {id}: {e}");
+                        log::error!("persist exit {id}: {e}");
                     }
                 }
-                Err(error) => eprintln!("wait terminal: {error}"),
+                Err(error) => log::warn!("wait terminal: {error}"),
             });
         }
         Reaper::Pid(pid) => {
@@ -389,7 +400,7 @@ pub(super) fn run_live(
                         live.exit_code = None;
                     }
                     if let Err(e) = record_exit(&shared_wait, &terminal, &id) {
-                        eprintln!("persist exit {id}: {e}");
+                        log::error!("persist exit {id}: {e}");
                     }
                 });
             }
@@ -403,10 +414,9 @@ pub(super) fn pump(
     replies: Arc<Mutex<Vec<u8>>>,
     shared: &Shared,
     id: &str,
+    mut quiet_at: Option<Instant>,
 ) -> io::Result<()> {
     let mut bytes = vec![0; 64 * 1024];
-    // One screen check per output burst once the screen has been still; no timer otherwise.
-    let mut quiet_at: Option<Instant> = None;
     // A running turn ticks its working line every second, so its screen is never quiet:
     // while output flows, the screen is also read for that line, at most this often.
     let mut busy_read: Option<Instant> = None;
@@ -423,7 +433,7 @@ pub(super) fn pump(
             term::Read::Quiet => {
                 drop(live);
                 quiet_at = check_screen_wait(terminal, shared, id).unwrap_or_else(|e| {
-                    eprintln!("terminal {id}: screen check: {e}");
+                    log::warn!("terminal {id}: screen check: {e}");
                     None
                 });
                 continue;
@@ -460,7 +470,7 @@ pub(super) fn pump(
             // Host before Live is the lock order; release this terminal first.
             drop(live);
             if let Err(e) = lock(shared).and_then(|mut host| host.program_said(id, said)) {
-                eprintln!("terminal {id}: program status: {e}");
+                log::warn!("terminal {id}: program status: {e}");
             }
             live = lock(terminal)?;
         }
@@ -470,7 +480,7 @@ pub(super) fn pump(
             drop(live);
             match lock(shared) {
                 Ok(mut host) => host.commands_finished(id, pwd, finished),
-                Err(e) => eprintln!("terminal {id}: command hooks: {e}"),
+                Err(e) => log::warn!("terminal {id}: command hooks: {e}"),
             }
             live = lock(terminal)?;
         }
@@ -503,12 +513,12 @@ pub(super) fn pump(
         drop(live);
         if let Some(title) = changed {
             if let Err(e) = lock(shared).and_then(|mut host| host.title_changed(id, &title)) {
-                eprintln!("terminal {id}: title: {e}");
+                log::warn!("terminal {id}: title: {e}");
             }
         }
         if let Some(dir) = moved {
             if let Err(e) = lock(shared).and_then(|mut host| host.shell_moved(id, dir)) {
-                eprintln!("terminal {id}: folder: {e}");
+                log::warn!("terminal {id}: folder: {e}");
             }
         }
         if let Some(tail) = tail {
@@ -521,7 +531,7 @@ pub(super) fn pump(
                 }
                 host.screen_busy(id, &tail)
             }) {
-                eprintln!("terminal {id}: working line: {e}");
+                log::warn!("terminal {id}: working line: {e}");
             }
         }
     }
@@ -621,7 +631,7 @@ pub(super) fn attach(
             Ok(())
         })();
         if let Err(e) = result {
-            eprintln!("terminal stream ended: {e}");
+            log::info!("terminal stream ended: {e}");
         }
         let _ = writer_guard.shutdown(std::net::Shutdown::Both);
     });
@@ -661,10 +671,11 @@ pub(super) fn attach(
         });
     }
     while let Some(batch) = inbox.take() {
-        let (mut typed_ok, mut submitted_ok) = (false, false);
+        let (mut typed_at, mut submitted_ok) = (None, false);
         let mut replies = Vec::with_capacity(batch.len());
         for request in batch {
-            let (typed, submitted) = input_marks(&request);
+            let (typed, submitted) = input::input_marks(&request);
+            let started = Instant::now();
             let result = (|| -> io::Result<()> {
                 let mut live = lock(&terminal)?;
                 if live.owner != Some(connection) || live.exited {
@@ -717,7 +728,9 @@ pub(super) fn attach(
                 }
                 Ok(())
             })();
-            typed_ok |= typed && result.is_ok();
+            if typed && result.is_ok() {
+                typed_at.get_or_insert(started);
+            }
             submitted_ok |= submitted && result.is_ok();
             replies.push(
                 result
@@ -728,9 +741,9 @@ pub(super) fn attach(
         // Once per batch, not per key: these take the host's lock. Before the acknowledgements:
         // whoever answered a prompt reads the workspace on the ack and must find it answered.
         let settled = (|| -> io::Result<()> {
-            if typed_ok {
+            if let Some(started) = typed_at {
                 // The user is answering here; the prompt is no longer waiting on them.
-                overlay::answer_screen_wait(&host, &terminal_id)?;
+                overlay::answer_screen_wait(&host, &terminal_id, started)?;
             }
             if submitted_ok {
                 record_submission(&host, &terminal_id)?;
@@ -753,43 +766,5 @@ pub(super) fn attach(
     Err(reason.unwrap_or_else(|| io::ErrorKind::UnexpectedEof.into()))
 }
 
-/// Pointer / mouse tracking frames (`lossy: true`) are never keyboard answers and must
-/// not clear a pending screen wait or record a submission.
-fn input_marks(request: &Request) -> (bool, bool) {
-    match request {
-        Request::Input {
-            bytes,
-            lossy: false,
-        } => (true, bytes.contains(&b'\r') || bytes.contains(&b'\n')),
-        _ => (false, false),
-    }
-}
-
 #[cfg(test)]
 mod shutdown_tests;
-
-#[cfg(test)]
-mod input_mark_tests {
-    use super::*;
-
-    #[test]
-    fn lossy_pointer_input_never_marks_typed_or_submitted() {
-        let mouse_with_cr = Request::Input {
-            bytes: b"\x1b[<35;10;13M\r".to_vec(),
-            lossy: true,
-        };
-        assert_eq!(input_marks(&mouse_with_cr), (false, false));
-
-        let key = Request::Input {
-            bytes: b"y".to_vec(),
-            lossy: false,
-        };
-        assert_eq!(input_marks(&key), (true, false));
-
-        let enter = Request::Input {
-            bytes: b"\r".to_vec(),
-            lossy: false,
-        };
-        assert_eq!(input_marks(&enter), (true, true));
-    }
-}

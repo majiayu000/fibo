@@ -95,7 +95,7 @@ fn pass(root: &Path) -> io::Result<()> {
     let done = reclaim(&db)?;
     if done != Reclaimed::Nothing {
         let after = std::fs::metadata(&file).map_or(0, |m| m.len());
-        eprintln!(
+        log::info!(
             "reclaim workbench.sqlite: {done:?} {} MB -> {} MB in {} ms",
             before >> 20,
             after >> 20,
@@ -113,7 +113,7 @@ pub(crate) fn start(root: &Path) {
         thread::sleep(FIRST);
         loop {
             if let Err(e) = pass(&root) {
-                eprintln!("reclaim workbench.sqlite: {e}");
+                log::warn!("reclaim workbench.sqlite: {e}");
             }
             thread::sleep(EVERY);
         }

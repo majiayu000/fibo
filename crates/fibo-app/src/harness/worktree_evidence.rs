@@ -37,6 +37,10 @@ pub(super) fn start(
     std::fs::write(repo.join("README"), "app\n").unwrap();
     git(&["add", "."]);
     git(&["commit", "-q", "-m", "first"]);
+    git(&["branch", "release/one"]);
+    std::fs::write(repo.join("main-only"), "main").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "second"]);
     git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     git(&[
         "symbolic-ref",
@@ -115,6 +119,41 @@ pub(super) fn start(
                     .unwrap();
                 }
             }
+            let mut preview = None;
+            if n > 0 {
+                for _ in 0..60 {
+                    wait(100).await;
+                    if handle
+                        .update(cx, |v, _, a| v.visual_worktree_ready(n == 1, a))
+                        .unwrap()
+                    {
+                        break;
+                    }
+                }
+                let click = |cx: &mut gpui::AsyncApp| {
+                    cx.update_window(handle.into(), |_, w, a| {
+                        let at = workbench::Workbench::visual_base_button().expect("branch choice");
+                        native_click(w, a, at, gpui::MouseButton::Left);
+                    })
+                    .unwrap();
+                };
+                if n == 1 {
+                    shot("worktree-name", cx);
+                    click(cx);
+                    wait(250).await;
+                    shot("worktree-bases", cx);
+                    click(cx);
+                    wait(250).await;
+                }
+                preview = handle
+                    .update(cx, |v, _, a| v.visual_worktree_name(a))
+                    .unwrap();
+                shot(&format!("worktree-ready-{n}"), cx);
+                cx.update_window(handle.into(), |_, w, a| {
+                    w.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), a);
+                })
+                .unwrap();
+            }
             let mut cwd = String::new();
             for _ in 0..60 {
                 wait(250).await;
@@ -128,9 +167,31 @@ pub(super) fn start(
                 }
             }
             shot(&format!("{}-terminal-{n}", n + 2), cx);
+            assert!(!cwd.is_empty(), "worktree {n} did not launch");
             let name = Path::new(&cwd).file_name().unwrap().to_str().unwrap();
-            let checkout = repo.with_file_name("app-worktrees").join(name);
+            let checkout = repo.with_file_name("app.worktrees").join(name);
             assert_eq!(Path::new(&cwd), checkout);
+            if n == 1 {
+                assert_eq!(name, "fix-login");
+            } else {
+                let mut words = name.split('-');
+                for word in words.by_ref().take(2) {
+                    assert!(word.bytes().all(|b| b.is_ascii_lowercase()), "{name}");
+                }
+                assert!(name.contains('-'));
+            }
+            if n > 0 {
+                let expected = preview.unwrap();
+                if made
+                    .iter()
+                    .any(|(_, dir)| Path::new(dir).ends_with(&expected))
+                {
+                    assert_eq!(name, format!("{expected}-2"));
+                } else {
+                    assert_eq!(name, expected);
+                }
+            }
+            assert_eq!(checkout.join("main-only").exists(), n != 1);
             let branch = std::process::Command::new("git")
                 .args(["-C", &cwd, "branch", "--show-current"])
                 .output()
@@ -149,6 +210,67 @@ pub(super) fn start(
                 made
             );
         }
+        // Both the keyboard and the menu action must leave the running shell intact.
+        for key in ["escape", "cmd-w", "close"] {
+            handle
+                .update(cx, |v, w, a| v.show_worktree_form(w, a))
+                .unwrap();
+            wait(300).await;
+            assert!(
+                handle
+                    .update(cx, |v, _, a| v.visual_worktree_name(a))
+                    .unwrap()
+                    .is_some()
+            );
+            if key == "escape" {
+                for shortcut in ["cmd-]", "cmd-1", "cmd-p"] {
+                    cx.update_window(handle.into(), |_, w, a| {
+                        w.dispatch_keystroke(gpui::Keystroke::parse(shortcut).unwrap(), a);
+                    })
+                    .unwrap();
+                    wait(150).await;
+                    assert!(
+                        handle
+                            .update(cx, |v, w, a| v.visual_worktree_focused(w, a))
+                            .unwrap(),
+                        "{shortcut} moved focus out of the worktree dialog"
+                    );
+                }
+            }
+            if key == "close" {
+                assert!(
+                    handle
+                        .update(cx, |v, w, a| v.visual_shortcut("close", w, a))
+                        .unwrap()
+                );
+            } else {
+                cx.update_window(handle.into(), |_, w, a| {
+                    w.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), a);
+                })
+                .unwrap();
+            }
+            wait(300).await;
+            assert!(
+                handle
+                    .update(cx, |v, _, a| v.visual_worktree_name(a))
+                    .unwrap()
+                    .is_none(),
+                "{key} left the worktree dialog open"
+            );
+            assert_eq!(
+                handle
+                    .update(cx, |v, _, _| v.visual_worktree_terminals())
+                    .unwrap(),
+                made,
+                "{key} closed a terminal"
+            );
+        }
+        assert_eq!(
+            std::fs::read_dir(repo.with_file_name("app.worktrees"))
+                .unwrap()
+                .count(),
+            3
+        );
         for (n, (_, cwd)) in made.iter().enumerate() {
             let body = std::fs::read_to_string(Path::new(cwd).join("README")).unwrap();
             assert_eq!(body, format!("session {n}\n"));
