@@ -152,7 +152,18 @@ pub(crate) fn codex_lines(tail: &str) -> Vec<String> {
     }
     if let Some((before, after)) = tail.rsplit_once("⇧← to answer") {
         let mut above = before.trim_end().lines().rev().map(str::trim);
-        if above.next() == Some("? 1 question")
+        // During the final seconds of a sleep, Codex adds e.g. " · 9s".
+        // The countdown changes neither the question nor the key that opens it.
+        let queued = above.next().is_some_and(|line| {
+            line == "? 1 question"
+                || line
+                    .strip_prefix("? 1 question · ")
+                    .and_then(|time| time.strip_suffix('s'))
+                    .is_some_and(|seconds| {
+                        !seconds.is_empty() && seconds.bytes().all(|b| b.is_ascii_digit())
+                    })
+        });
+        if queued
             && above.next() == Some("• Queued follow-up inputs")
             && after.trim_start().starts_with('›')
             && after.trim().lines().count() <= 10
