@@ -15,11 +15,12 @@ import { StateWord } from '@/ui/todoWord';
 
 export default function TodoScreen() {
   const { machine, id } = useLocalSearchParams<{ machine: string; id: string }>();
-  const m = useHub().machines.find((x) => x.id === machine);
-  return <TodoDetail key={JSON.stringify([machine, m?.link.device, id])} m={m} machine={machine} id={id} />;
+  const { machines } = useHub();
+  const m = machines.find((x) => x.id === machine);
+  return <TodoDetail key={JSON.stringify([machine, m?.link.device, id])} m={m} machine={machine} id={id} named={machines.length > 1} />;
 }
 
-function TodoDetail({ m, machine, id }: { m?: Machine; machine: string; id: string }) {
+function TodoDetail({ m, machine, id, named }: { m?: Machine; machine: string; id: string; named: boolean }) {
   const t = useTheme();
   const live = m?.todos?.find((x) => x.id === id);
   // Closed, it leaves the list: the screen keeps what it showed, to undo from.
@@ -98,6 +99,9 @@ function TodoDetail({ m, machine, id }: { m?: Machine; machine: string; id: stri
           <Text selectable style={{ fontSize: 19, lineHeight: 27, fontWeight: '600', color: t.text }}>
             {todo.title}
           </Text>
+          {named && !!m.name?.trim() && (
+            <Text style={{ fontSize: 13, color: t.dim }}>{m.name.trim()}</Text>
+          )}
           <Text style={{ fontSize: 13, color: t.dim }}>
             {[todoSpace(m, todo), agentName(todo), todo.created ? tr('记于 {when}', { when: ago(todo.created) }) : ''].filter(Boolean).join(' · ')}
           </Text>
