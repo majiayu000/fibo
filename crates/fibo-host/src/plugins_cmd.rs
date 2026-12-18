@@ -150,9 +150,12 @@ fn market_cmd(command: &str, mut args: impl Iterator<Item = String>) -> io::Resu
             let sig_path = dir.join("index.sig");
             let same = std::fs::read_to_string(&path).is_ok_and(|txt| txt == text);
             if check_only {
-                if !same {
-                    eprintln!("{}", t!("{path} 过期了", path = path.display()));
+                let fail = |message: String| -> ! {
+                    eprintln!("{message}");
                     std::process::exit(1);
+                };
+                if !same {
+                    fail(t!("{path} 过期了", path = path.display()));
                 }
                 match std::fs::read(&sig_path) {
                     Ok(sig) => match market::verify_index(text.as_bytes(), &sig) {
@@ -166,10 +169,7 @@ fn market_cmd(command: &str, mut args: impl Iterator<Item = String>) -> io::Resu
                                 )
                             )
                         }
-                        Err(why) => {
-                            eprintln!("{}", t!("{path}：{why}", path = sig_path.display(), why));
-                            std::process::exit(1);
-                        }
+                        Err(why) => fail(t!("{path}：{why}", path = sig_path.display(), why)),
                     },
                     Err(_) => {
                         println!("{}", t!("{path} 是最新的，没有签名", path = path.display()))
