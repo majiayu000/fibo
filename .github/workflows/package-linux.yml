@@ -3,7 +3,7 @@ name: Linux installer
 on:
   pull_request:
     branches: [main]
-    paths: ['crates/**', 'plugins/**', 'packaging/linux/**', 'Cargo.lock', 'rust-toolchain.toml', 'bootstrap.sh', 'patches/**', '.github/workflows/package-linux.yml']
+    paths: ['crates/**', 'plugins/**', 'packaging/linux/**', 'Cargo.lock', 'rust-toolchain.toml', 'bootstrap.sh', 'patches/**', '.github/workflows/package-linux.yml', '.github/workflows/installer-scope.yml']
   # Nightly on main as well (#507): pull requests start this only when their paths match,
   # so main's own state on this platform was otherwise never checked.
   schedule:
@@ -18,7 +18,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    # Mixed changes, nightly builds and dispatches go straight to packaging.
+    if: github.event_name == 'pull_request' && github.event.pull_request.changed_files == 1
+    uses: ./.github/workflows/installer-scope.yml
+
   package:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.baseline_only != 'true') }}
     strategy:
       fail-fast: false
       matrix:

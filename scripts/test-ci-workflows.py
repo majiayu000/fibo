@@ -159,7 +159,15 @@ esac
     def test_prose_filter_keeps_product_markdown_and_failed_diffs_in_checks(self):
         source = inline_python("ci.yml", "Skip native builds only for prose-only pull requests")
         # Substitute just the git transport: execute the unmodified selection/output logic.
+        baseline = "crates/fibo-core/tests/guard-baseline.txt"
+        self.assertIn('"--no-renames"', source)
         for event, paths, expected_native, expected_perf in [
+            ("pull_request", [baseline], "true", "false"),
+            ("pull_request", ["crates/fibo-core/tests/guard.rs"], "true", "true"),
+            ("pull_request", [baseline, "README.md"], "true", "true"),
+            ("pull_request", ["crates/fibo-host/src/plugins_cmd.rs", baseline], "true", "true"),
+            ("push", [baseline], "true", "true"),
+            ("workflow_dispatch", [baseline], "true", "true"),
             ("pull_request", ["docs/decisions/note.md", "README.md", "README_CN.md"], "false", "false"),
             ("pull_request", ["mobile/src/screens/Home.tsx"], "true", "false"),
             ("pull_request", ["mobile/src/screens/Home.tsx", "README_CN.md"], "true", "false"),
@@ -191,6 +199,39 @@ esac
         for name, expected_jobs in [("ci.yml", 5), ("sign-catalog.yml", 3)]:
             text = (ROOT / ".github/workflows" / name).read_text()
             self.assertEqual(text.count("timeout-minutes:"), expected_jobs, f"{name} must bound every job")
+
+    def test_installers_require_a_positive_single_baseline_diff_to_skip(self):
+        root = ROOT / ".github/workflows"
+        for name in ["package-linux.yml", "package-windows.yml"]:
+            workflow = (root / name).read_text()
+            triggers = workflow.split("\n  pull_request:\n", 1)[1].split("\n  schedule:", 1)[0]
+            self.assertIn(".github/workflows/installer-scope.yml", triggers)
+            self.assertIn("if: github.event_name == 'pull_request' && github.event.pull_request.changed_files == 1\n"
+                          "    uses: ./.github/workflows/installer-scope.yml", workflow)
+            self.assertIn("  package:\n    needs: changes\n"
+                          "    if: ${{ !cancelled() && (needs.changes.result != 'success' || "
+                          "needs.changes.outputs.baseline_only != 'true') }}", workflow)
+
+        source = inline_python("installer-scope.yml", "Identify a guard-only change")
+        self.assertIn('"--no-renames"', source)
+        baseline = b"crates/fibo-core/tests/guard-baseline.txt\0"
+        code = b"crates/fibo-core/tests/guard.rs\0"
+        for diff, expected in [
+            (baseline, "true"), (code, "false"), (b"", "false"),
+            (code + baseline, "false"), (baseline + code, "false"),
+            (baseline + b"README.md\0", "false"), (b"unknown\nname\0", "false"),
+        ]:
+            with self.subTest(diff=diff), tempfile.TemporaryDirectory() as temp:
+                output = Path(temp) / "out"
+                injected = f"import subprocess\nsubprocess.check_output = lambda _: {diff!r}\n" + source
+                result = self.run_python(injected, temp, GITHUB_OUTPUT=str(output))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output.read_text(), f"baseline_only={expected}\n")
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "out"
+            result = self.run_python(source, temp, GITHUB_OUTPUT=str(output))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(output.exists())
 
     def test_ci_gates_on_all_four_cargo_deny_checks(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()

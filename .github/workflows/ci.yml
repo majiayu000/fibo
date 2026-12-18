@@ -55,6 +55,9 @@ jobs:
               # so only prose-only PRs skip it; window-perf only tests the macOS desktop app.
               native = not paths or not all(map(prose, paths))
               window_perf = not paths or not all(prose(p) or p.startswith("mobile/") for p in paths)
+              # Only the ownership test reads this baseline. Keep it in Workbench.
+              if paths == ["crates/fibo-core/tests/guard-baseline.txt"]:
+                  window_perf = False
           with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
               output.write(f"native={str(native).lower()}\n")
               output.write(f"window_perf={str(window_perf).lower()}\n")
