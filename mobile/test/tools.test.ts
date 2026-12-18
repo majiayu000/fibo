@@ -140,6 +140,15 @@ describe('rows', () => {
     }
     expect(tool.every((r) => r.kind === 'line' && r.tone === 'add')).toBe(true);
   });
+  test('one wide character counts once even when it uses two UTF-16 units', () => {
+    const text = 'a𠮷中🙂';
+    expect(columns(textRows(text))).toBe(7);
+    expect(columns(textRows('𠮷'.repeat(20)))).toBe(40);
+    expect(columns(textRows('abcde\n𠮷🙂\n'))).toBe(5);
+    const row = loaded({ head: '𠮷', tail: '🙂a', total: 10, tail_at: 5 });
+    expect(columns(viewRows(row, 4, 'text'))).toBe(3);
+    expect(columns(viewRows(extend(row, 'x'), 5, 'text'))).toBe(6);
+  });
   test('CJK takes two columns, tabs four', () => {
     expect(columns([{ kind: 'line', text: '中文a' }])).toBe(5);
     const rows = viewRows(loaded({ total: 2, head: '\tx', tail: '', tail_at: 2 }), 2, 'text');

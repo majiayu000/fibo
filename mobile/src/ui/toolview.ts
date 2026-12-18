@@ -210,7 +210,12 @@ export function columns(rows: ViewRow[]): number {
   for (const r of rows) {
     if (r.kind !== 'line') continue;
     let n = 0;
-    for (let i = 0; i < r.text.length; i++) n += r.text.charCodeAt(i) > 0x2e7f ? 2 : 1;
+    for (let i = 0; i < r.text.length; i++) {
+      // A supplementary character occupies a pair of UTF-16 units, not two wide glyphs.
+      const point = r.text.codePointAt(i) ?? 0;
+      n += point > 0x2e7f ? 2 : 1;
+      if (point > 0xffff) i++;
+    }
     if (n > most) most = n;
   }
   return most;
