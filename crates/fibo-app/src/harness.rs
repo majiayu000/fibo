@@ -41,6 +41,7 @@ mod program_status_evidence;
 mod quiet_space_evidence;
 mod reason_evidence;
 mod reconnect_evidence;
+mod remote_search_evidence;
 #[path = "remote_typing_evidence.rs"]
 mod remote_typing_evidence;
 mod rename_click_out_evidence;
@@ -95,6 +96,7 @@ pub fn start(
         || remote_typing_evidence::start(handle, evidence.clone(), cx)
         || attach_evidence::start(handle, evidence.clone(), cx)
         || hosts_evidence::start(handle, evidence.clone(), cx)
+        || remote_search_evidence::start(handle, evidence.clone(), cx)
         || cpu_probe_evidence::start(handle, evidence.clone(), cx)
         || pane_drag_evidence::start(handle, evidence.clone(), cx)
         || tab_drag_evidence::start(handle, evidence.clone(), cx)

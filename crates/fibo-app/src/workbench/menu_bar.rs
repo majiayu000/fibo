@@ -78,7 +78,7 @@ fn later(
     let Some(target) = target else { return };
     cx.defer(move |cx| {
         if let Err(error) = target.update(cx, run) {
-            eprintln!("fibo: menu item: {error}");
+            log::warn!("menu item: {error}");
         }
     });
 }

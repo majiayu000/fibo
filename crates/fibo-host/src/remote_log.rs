@@ -12,6 +12,8 @@ pub fn start(report: bool, socket: &Path) {
         }) {
             eprintln!("fibo: host.log: {e}");
         }
+        // The host's own choice, read the same way: it does not tell a running worker.
+        fibo_core::verbose_log::apply(fibo_core::verbose_log::saved());
     } else {
         // Run by hand: what it connects to and who comes and goes is what one watches for.
         let _ = init(Sink::Stderr(log::LevelFilter::Info));

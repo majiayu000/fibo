@@ -248,7 +248,16 @@ impl Adapter for Codex {
                     if let Some(s) = p["last_agent_message"].as_str() {
                         codex_items::final_said(parser, s.into(), at, source);
                     }
-                    parser.phase(Turn::Completed, "", at, source);
+                    // Codex ends a failed turn here too, its error beside it (a usage
+                    // limit): read as completed, only the terminal's bare "error" was left.
+                    let e = &p["error"];
+                    let failed = text(e.get("message").unwrap_or(e));
+                    if failed.trim().is_empty() {
+                        parser.phase(Turn::Completed, "", at, source);
+                    } else {
+                        parser.card.error = short(&failed, 600);
+                        parser.phase(Turn::Error, "", at, source);
+                    }
                 }
                 "turn_aborted" => parser.phase(Turn::Interrupted, "", at, source),
                 "user_message" => parser.message(true, text(&p["message"]), at, source, false),

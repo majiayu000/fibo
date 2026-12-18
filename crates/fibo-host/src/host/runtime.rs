@@ -290,6 +290,7 @@ pub(super) fn serve_runtime(
     }) {
         eprintln!("fibo: host.log: {e}");
     }
+    fibo_core::verbose_log::apply(fibo_core::verbose_log::saved());
     if !std::sync::LazyLock::force(&BUILD).launch.is_empty() {
         // Every terminal inherits it: say so where whoever started it will look.
         log::warn!(
@@ -525,6 +526,7 @@ pub(super) fn serve_runtime(
     crate::store::reclaim::start(root);
     shell_watch::start(&host)?;
     background_jobs::start(&host, &index.roots);
+    super::history_reader::start(&host);
     start_subscription(Arc::clone(&host), index);
     {
         let weak = Arc::downgrade(&host);

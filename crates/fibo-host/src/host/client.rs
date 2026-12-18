@@ -3,6 +3,7 @@
 use super::*;
 use fibo_platform::local;
 pub(super) mod agent_control;
+mod diagnostic_logs;
 mod edit;
 mod hook;
 mod last_dir;
@@ -423,6 +424,15 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         }
         Request::ReloadPlugins => {
             plugins::reload(shared)?;
+            Ok(Reply::Ok)
+        }
+        Request::DiagnosticLogs { bytes } => {
+            diagnostic_logs::read(&supervisor(shared)?.socket(), bytes)
+        }
+        Request::VerboseLog { on } => {
+            // Before turning it off, so either way the switch is in the log.
+            log::info!("detailed logging {}", if on { "on" } else { "off" });
+            fibo_core::verbose_log::apply(on);
             Ok(Reply::Ok)
         }
         Request::Plugins => plugins::installed(),

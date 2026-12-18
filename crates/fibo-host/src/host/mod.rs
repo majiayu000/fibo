@@ -29,6 +29,7 @@ mod events;
 mod exit_log;
 mod found_shells;
 mod headless_fit;
+mod history_reader;
 mod http_ask;
 mod input;
 mod launch_gate;

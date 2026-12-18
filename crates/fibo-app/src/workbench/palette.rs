@@ -14,6 +14,7 @@ mod commands;
 mod message;
 mod parts;
 mod preview;
+mod remote;
 mod rows;
 mod search;
 use parts::section_heading;
@@ -29,6 +30,11 @@ pub(super) enum Hit {
         quote: Option<String>,
     },
     Message(MessageMatch),
+    /// A saved message on another machine in this window, by its host in machines.json.
+    RemoteMessage {
+        host: String,
+        hit: MessageMatch,
+    },
     Task(String),
     /// A plugin action, by its index in `fibo_core::action::all()`, run for the
     /// focused pane.
@@ -67,6 +73,7 @@ fn displayed_hit(sections: &[Section], index: usize, total: usize) -> (usize, Op
     (index, sections.iter().flat_map(|s| &s.hits).nth(index))
 }
 /// The current page and the bounds used to reach it. Older pages are fetched on demand.
+#[derive(Clone)]
 struct MessagePage {
     query: String,
     hits: Vec<MessageMatch>,
@@ -96,6 +103,7 @@ struct PaletteKey {
     message_searching: bool,
     message_failed: bool,
     message_page: Option<(String, usize, usize)>,
+    remote_pages: Vec<(String, usize)>,
     opened_message: bool,
     branch_parent: Option<String>,
 }
@@ -120,6 +128,9 @@ pub(super) struct Search {
     message_search: Option<gpui::Task<()>>,
     message_result: Option<MessagePage>,
     message_failed: bool,
+    /// Other machines' first pages for the query, each as its machine answered.
+    remote_messages: Vec<remote::RemotePage>,
+    remote_searches: Vec<gpui::Task<()>>,
     opened_message: Option<message::OpenedMessage>,
     branch_parent: Option<String>,
 }
@@ -179,6 +190,8 @@ impl Search {
             message_search: None,
             message_result: None,
             message_failed: false,
+            remote_messages: Vec::new(),
+            remote_searches: Vec::new(),
             opened_message: None,
             branch_parent: None,
         }
@@ -195,6 +208,9 @@ impl Search {
                 .message_result
                 .as_ref()
                 .map(|p| (p.query.clone(), p.hits.len(), p.trail.len())),
+            remote_pages: (self.remote_messages.iter())
+                .map(|p| (p.host.clone(), p.page.hits.len()))
+                .collect(),
             opened_message: self.opened_message.is_some(),
             branch_parent: self.branch_parent.clone(),
         }
@@ -219,6 +235,7 @@ impl Search {
     pub(super) fn hide(&mut self) {
         self.open = false;
         self.message_search = None;
+        self.remote_searches.clear();
         self.opened_message = None;
         self.branch_parent = None;
     }
@@ -428,9 +445,9 @@ impl Workbench {
             })
             .child(if query.is_empty() {
                 let sessions = self.searchable().len();
-                t!("只搜索本地已索引的内容 · {sessions} 个会话", sessions)
+                t!("只搜索已索引的内容 · {sessions} 个会话", sessions)
             } else {
-                t!("只搜索本地已索引的内容").into()
+                t!("只搜索已索引的内容").into()
             });
         let panel = div()
             .id("search-palette")

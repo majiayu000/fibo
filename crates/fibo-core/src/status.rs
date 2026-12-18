@@ -137,6 +137,13 @@ impl Status {
     pub fn moving(self) -> bool {
         matches!(self, Self::Running | Self::Background)
     }
+    /// A pane offers 标记完成 (its header button and its menu) whenever the Agent is not
+    /// mid-turn or asking you and it is not settled yet: done is yours to say. 出错了 counts:
+    /// a turn cut off by a usage limit is one you may call done (12-18), as are 新开的,
+    /// 很久没动 and 稍后再看.
+    pub fn offers_complete(self) -> bool {
+        !matches!(self, Self::Running | Self::Waiting | Self::Closed)
+    }
     /// The coarse phase scripts and the phone wait on: at work, asking you, or not
     /// moving (everything else, failed included).
     pub fn phase(self) -> Phase {
