@@ -70,7 +70,7 @@ pub(super) fn run(
             if let Err(e) = runtime()
                 .and_then(|rt| rt.block_on(carry(&link, expected_machine.as_deref(), stream)))
             {
-                eprintln!("fibo remote dial: {e}");
+                log::warn!("dial: {e}");
             }
         });
     }

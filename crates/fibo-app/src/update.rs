@@ -265,7 +265,7 @@ pub fn install(cx: &mut App) {
             .background_spawn(async move {
                 let cache = core::cache_dir()
                     .ok_or(core::Failure::Download(t!("找不到缓存目录").into()))?;
-                let report = |step| eprintln!("update {}: {step:?}", job_release.version);
+                let report = |step| log::info!("update {}: {step:?}", job_release.version);
                 if core::INSTALLER {
                     return core::download_installer(&job_release, &cache, &system(), &report)
                         .map(Some);
@@ -285,7 +285,7 @@ pub fn install(cx: &mut App) {
             Ok(installer) => relaunch(&bundle, release, installer, cx),
             Err(core::Failure::Homebrew) => set_phase(Phase::Homebrew(release), cx),
             Err(failure) => {
-                eprintln!("update {}: {}", release.version, failure.message());
+                log::warn!("update {}: {}", release.version, failure.message());
                 set_phase(
                     Phase::Failed {
                         page: failure.page_helps(),

@@ -136,7 +136,7 @@ impl Input {
                         }
                         None => {
                             if let Err(e) = result {
-                                eprintln!("terminal {id}: reply: {e}");
+                                log::warn!("terminal {id}: reply: {e}");
                             }
                         }
                     }

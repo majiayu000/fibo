@@ -66,7 +66,49 @@ fn a_due_todo_heads_the_list_and_is_told_at_session_start() {
     );
     assert!(!told.contains("上线一周后复看"), "not due yet: {told}");
 
-    // Moving the day writes why, and `none` clears it.
+    // Only moving the day writes no note, so a todo not started stays not started.
+    let (ok, _, err) = cli(
+        &h,
+        &["todo", "note", "--task", &later, "--due", "2998-12-31"],
+    );
+    assert!(ok, "{err}");
+    let w = h.workspace();
+    let later_id = &w
+        .tasks
+        .iter()
+        .find(|t| t.id.starts_with(&later))
+        .unwrap()
+        .id;
+    assert_eq!(w.task_due(later_id), Some("2998-12-31"));
+    assert!(w.task_logs[later_id].notes.is_empty(), "no note written");
+    let (_, shown, _) = cli(&h, &["todo", "show", "--task", &later, "--json"]);
+    assert!(shown.contains("\"state\": \"未开始\""), "{shown}");
+    let (ok, _, err) = cli(
+        &h,
+        &[
+            "todo",
+            "note",
+            "--task",
+            &later,
+            "--due",
+            "2998-12-30",
+            "--done",
+        ],
+    );
+    assert!(!ok, "done still needs evidence");
+    assert!(err.contains("文字"), "{err}");
+    assert_eq!(
+        h.workspace().task_due(later_id),
+        Some("2998-12-31"),
+        "refused before sending"
+    );
+    let (ok, _, err) = cli(&h, &["todo", "note", "--task", &later]);
+    assert!(
+        !ok && err.contains("文字"),
+        "no text and no day says nothing: {err}"
+    );
+
+    // Moving the day with text writes it as a note too, and `none` clears it.
     let (ok, _, err) = cli(
         &h,
         &[

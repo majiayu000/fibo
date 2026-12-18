@@ -2,15 +2,15 @@ use super::*;
 
 fn long_claude_reply(f: &Fixture) -> (PathBuf, u64, String) {
     let path = f.0.join("logs/long-claude-reply.jsonl");
-    let ask = |id: &str, text: &str| {
+    let ask = |id: &str, at: u64, text: &str| {
         serde_json::json!({
-            "type": "user", "uuid": id, "sessionId": "long-claude-reply",
+            "type": "user", "uuid": id, "timestamp": at, "sessionId": "long-claude-reply",
             "cwd": "/repo", "entrypoint": "cli", "userType": "external",
             "message": { "content": text },
         })
     };
-    let first = ask("first", "请看第一版方案");
-    let latest = ask("latest", "我是说 你开新的pr");
+    let first = ask("first", 100, "请看第一版方案");
+    let latest = ask("latest", 200, "我是说 你开新的pr");
     let reply = serde_json::json!({
         "type": "assistant",
         "message": { "model": "claude-opus-5-5", "content": [{ "type": "text", "text": "处理中" }] },
@@ -28,7 +28,7 @@ fn long_claude_reply(f: &Fixture) -> (PathBuf, u64, String) {
     (
         path,
         prefix.len() as u64,
-        ask("next", "再看下一版").to_string(),
+        ask("next", 201, "再看下一版").to_string(),
     )
 }
 
@@ -48,6 +48,10 @@ fn initial_claude_tail_pins_the_prompt_before_a_long_completed_reply() {
     let latest = card.asks.last().unwrap();
     assert_eq!(latest.text, "我是说 你开新的pr");
     assert_eq!(latest.source.offset, latest_offset);
+    // A different key reopens a session the user already marked complete.
+    assert_eq!(card.turn_key, "latest");
+    assert_eq!(card.turn_started, 200);
+    assert_eq!(card.turn_start_source.as_ref(), Some(&latest.source));
 
     fs::OpenOptions::new()
         .append(true)
@@ -58,6 +62,7 @@ fn initial_claude_tail_pins_the_prompt_before_a_long_completed_reply() {
     index.update(Agent::Claude, &path, false).unwrap();
     let card = index.card(path_str).unwrap().unwrap();
     assert_eq!(card.asks.last().unwrap().text, "再看下一版");
+    assert_eq!(card.turn_key, "next");
 }
 
 #[test]
@@ -92,6 +97,189 @@ fn upgrading_a_saved_index_recovers_the_prompt() {
     index.counts = IoCounts::default();
     index.bootstrap().unwrap();
     assert_eq!(index.counts.opens, 0, "recovery is applied once");
+}
+
+#[test]
+fn rebuilding_a_long_reply_keeps_the_decision_until_a_real_new_turn() {
+    use crate::store::Store;
+    use fibo_core::model::Outcome;
+
+    // v23 could record either the actual turn (live), a hook, or the first
+    // prompt (already reindexed). The last reply was accepted in all three.
+    for (seen, started) in [("latest", 200), ("200:123456", 200), ("first", 100)] {
+        let f = Fixture::new();
+        let (path, _, next) = long_claude_reply(&f);
+        let key = path.to_str().unwrap();
+        let (mut store, before) = Store::open(&f.0).unwrap();
+        let mut index = f.index();
+        let t = index.update(Agent::Claude, &path, false).unwrap().unwrap();
+        let mut w = before.clone();
+        let pos = w.append_unbound_agent(crate::recognition::observation(&t, None));
+        let id = w.agent_sessions[pos].id.clone();
+        index
+            .db
+            .execute(
+                "UPDATE session_content SET parser=json_set(parser,'$._rules',23),
+                 projection=json_set(projection,'$.turn_key',?1,'$.turn_started',?2)",
+                rusqlite::params![seen, started],
+            )
+            .unwrap();
+        let card = index.card(key).unwrap().unwrap();
+        assert_eq!(card.turn_key, seen);
+        w.content.insert(id.clone(), card.into());
+        w.change_outcome(&id, Outcome::Completed, 201, "accepted")
+            .unwrap();
+        store.save(&before, &w).unwrap();
+        drop((index, store));
+
+        let (store, mut w) = Store::open(&f.0).unwrap();
+        let mut index = f.index();
+        index.bootstrap().unwrap();
+        let card = index.card(key).unwrap().unwrap();
+        assert_eq!(card.turn_key, "latest");
+        assert_eq!(
+            card.turn_key_before_recovery,
+            if seen == "latest" { "" } else { seen }
+        );
+        store.reopen_for_turn(&mut w, pos, &card).unwrap();
+        assert_eq!(w.agent_sessions[pos].outcome, Outcome::Completed, "{seen}");
+        assert_eq!(w.outcome_history.len(), 1);
+
+        // A new prompt in the very second of acceptance still reopens it,
+        // even when the host was away for its whole reply.
+        append(&path, serde_json::from_str(&next).unwrap());
+        index.update(Agent::Claude, &path, false).unwrap();
+        let appended = index.card(key).unwrap().unwrap();
+        assert_eq!(appended.turn_key, "next");
+        assert!(appended.turn_key_before_recovery.is_empty());
+        let fresh = Fixture::new();
+        let mut index = fresh.index();
+        append(
+            &path,
+            serde_json::json!({"type":"api-request-blob", "data":"x".repeat(150*1024)}),
+        );
+        append(
+            &path,
+            serde_json::json!({"type":"system","subtype":"turn_duration"}),
+        );
+        index.update(Agent::Claude, &path, true).unwrap();
+        let card = index.card(key).unwrap().unwrap();
+        assert_eq!(card.turn_key, "next");
+        assert_eq!(card.turn_started, 201);
+        store.reopen_for_turn(&mut w, pos, &card).unwrap();
+        assert_eq!(w.agent_sessions[pos].outcome, Outcome::Open);
+        assert_eq!(w.outcome_history.len(), 2);
+    }
+}
+
+#[test]
+fn completing_a_stale_view_does_not_accept_a_later_long_reply() {
+    use crate::store::Store;
+    use fibo_core::model::Outcome;
+
+    let f = Fixture::new();
+    let (path, _, _) = long_claude_reply(&f);
+    let key = path.to_str().unwrap();
+    let (mut store, before) = Store::open(&f.0).unwrap();
+    let mut index = f.index();
+    // The window still shows the first turn when the index commits the second.
+    let body = fs::read(&path).unwrap();
+    let first = body.split_inclusive(|&b| b == b'\n').next().unwrap();
+    fs::write(&path, first).unwrap();
+    let t = index.update(Agent::Claude, &path, false).unwrap().unwrap();
+    let mut w = before.clone();
+    let pos = w.append_unbound_agent(crate::recognition::observation(&t, None));
+    let id = w.agent_sessions[pos].id.clone();
+    let first = index.card(key).unwrap().unwrap();
+    assert_eq!(first.turn_key, "first");
+    w.content.insert(id.clone(), first.into());
+    fs::write(&path, body).unwrap();
+    index
+        .db
+        .execute(
+            "UPDATE session_content SET parser=json_set(parser,'$._rules',23)",
+            [],
+        )
+        .unwrap();
+    index.bootstrap().unwrap();
+    let latest = index.card(key).unwrap().unwrap();
+    assert_eq!(latest.turn_key, "latest");
+    assert!(latest.turn_start_source.as_ref().unwrap().offset < latest.from_offset);
+    w.change_outcome(&id, Outcome::Completed, 201, "accepted")
+        .unwrap();
+    store.save(&before, &w).unwrap();
+    drop((index, store));
+
+    // Restart after the index write, before the workspace picked it up.
+    let (store, mut w) = Store::open(&f.0).unwrap();
+    let index = f.index();
+    let current = index.card(key).unwrap().unwrap();
+    w.content.insert(id, current.clone().into());
+    store.reopen_for_turn(&mut w, pos, &current).unwrap();
+    assert_eq!(w.agent_sessions[pos].outcome, Outcome::Open);
+    assert_eq!(w.outcome_history.len(), 2);
+}
+
+#[test]
+fn codex_start_and_prompt_on_opposite_sides_of_the_tail() {
+    use fibo_core::content::Turn;
+    let event = |payload| serde_json::json!({"type":"event_msg","timestamp":100,"payload":payload});
+    let start = |id: &str| event(serde_json::json!({"type":"task_started","turn_id":id}));
+    let ask = |text: &str| event(serde_json::json!({"type":"user_message","message":text}));
+    for start_in_tail in [true, false] {
+        let f = Fixture::new();
+        let path = f.0.join("logs/two-turns.jsonl");
+        fs::write(&path, line("two-turns")).unwrap();
+        append(&path, start("previous"));
+        append(&path, ask("previous question"));
+        if !start_in_tail {
+            append(&path, start("current"));
+        }
+        append(
+            &path,
+            serde_json::json!({"type":"padding","text":"x".repeat(150 * 1024)}),
+        );
+        if start_in_tail {
+            // The earlier question must not take over the new turn.
+            append(&path, start("current"));
+        } else {
+            append(&path, ask("current question"));
+            append(
+                &path,
+                event(serde_json::json!({"type":"task_complete","turn_id":"current"})),
+            );
+        }
+        let mut index = f.index();
+        index.update(Agent::Codex, &path, true).unwrap();
+        let card = index.card(path.to_str().unwrap()).unwrap().unwrap();
+        assert_eq!(card.turn_key, "current");
+        if start_in_tail {
+            assert_eq!(card.turn, Turn::Running);
+        } else {
+            assert_eq!(card.turn, Turn::Completed);
+            assert_eq!(card.asks.last().unwrap().text, "current question");
+        }
+    }
+}
+
+#[test]
+fn the_prefix_is_not_a_new_turn_when_the_start_is_out_of_reach() {
+    let f = Fixture::new();
+    let (path, _, _) = long_claude_reply(&f);
+    let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.seek(SeekFrom::Start(9 * 1024 * 1024)).unwrap();
+    writeln!(file).unwrap();
+    append(
+        &path,
+        serde_json::json!({"type":"system","subtype":"turn_duration"}),
+    );
+    let mut index = f.index();
+    index.update(Agent::Claude, &path, true).unwrap();
+    let card = index.card(path.to_str().unwrap()).unwrap().unwrap();
+    assert_eq!(card.turn, fibo_core::content::Turn::Completed);
+    assert!(!card.title.is_empty());
+    assert!(card.turn_key.is_empty());
+    assert!(card.turn_start_source.is_none());
 }
 
 /// A new Claude's first turn as v0.1.6 RC2 `st.new` saw it (`fibo run claude "echo walk"`
@@ -178,4 +366,48 @@ fn a_first_read_keeps_a_turn_that_ended_before_the_tail_ended() {
     index.update(Agent::Claude, &path, true).unwrap();
     let card = index.card(path.to_str().unwrap()).unwrap().unwrap();
     assert_eq!(card.turn, fibo_core::content::Turn::Completed);
+}
+
+#[test]
+fn a_rebuild_keeps_the_shells_a_stop_listed_until_the_next_turn() {
+    use fibo_core::content::Turn;
+    let f = Fixture::new();
+    let (path, _, next) = long_claude_reply(&f);
+    let key = path.to_str().unwrap();
+    let mut index = f.index();
+    index.update(Agent::Claude, &path, false).unwrap();
+    assert_eq!(index.card(key).unwrap().unwrap().turn, Turn::Completed);
+    // Its Stop hook listed a shell still running; only the saved state knows. Then the
+    // rules changed, so the next start rebuilds the card from the log.
+    let background = serde_json::json!({"agents": 0, "shells": 1, "monitors": 0, "crons": 0});
+    let shells = serde_json::json!([{"id": "b1", "description": "等 8 个测试 Run"}]);
+    index
+        .db
+        .execute(
+            "UPDATE session_content SET
+             parser=json_set(parser,'$._rules',24,'$.card.background',json(?1),'$.card.shells',json(?2)),
+             projection=json_set(projection,'$.background',json(?1),'$.shells',json(?2))
+             WHERE path=?3",
+            rusqlite::params![background.to_string(), shells.to_string(), key],
+        )
+        .unwrap();
+    drop(index);
+
+    let mut index = f.index();
+    index.bootstrap().unwrap();
+    let card = index.card(key).unwrap().unwrap();
+    assert_eq!(card.turn, Turn::Completed);
+    assert_eq!(
+        card.background.map(|b| b.shells),
+        Some(1),
+        "the rebuild kept it"
+    );
+    assert_eq!(card.shells[0].id, "b1");
+
+    // A new question is a new turn: what the last Stop listed goes with the old one.
+    append(&path, serde_json::from_str(&next).unwrap());
+    index.update(Agent::Claude, &path, false).unwrap();
+    let card = index.card(key).unwrap().unwrap();
+    assert_eq!(card.background, None);
+    assert!(card.shells.is_empty());
 }

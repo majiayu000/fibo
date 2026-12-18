@@ -162,7 +162,7 @@ impl Workbench {
                     let active = shown.space_theme_key(&shown.nav.space);
                     if let Err(error) = space_themes::set_for(&space, theme.as_deref(), &active, cx)
                     {
-                        eprintln!("fibo: {error}");
+                        log::warn!("{error}");
                     }
                     cx.notify();
                 }))

@@ -304,7 +304,7 @@ fn close_records(db: &Connection) -> io::Result<Vec<(RequestId, PendingClose)>> 
         let (request, payload) = row.map_err(db_error)?;
         match serde_json::from_str(&payload) {
             Ok(closing) => records.push((request, closing)),
-            Err(error) => eprintln!("read pending close: {error}"),
+            Err(error) => log::warn!("read pending close: {error}"),
         }
     }
     Ok(records)

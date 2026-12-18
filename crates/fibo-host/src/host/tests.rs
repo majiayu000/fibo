@@ -30,6 +30,7 @@ pub(super) fn test_host(
         recognition_subscribers: HashMap::new(),
         event_subscribers: HashMap::new(),
         events: Default::default(),
+        status_log: Default::default(),
         exits: None,
         terminal_pids: HashMap::new(),
         agent_pids: HashMap::new(),

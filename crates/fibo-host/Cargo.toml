@@ -25,6 +25,7 @@ hmac = "0.12"
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 fibo-core = { path = "../fibo-core" }
 fibo-platform = { path = "../fibo-platform" }
+log.workspace = true
 rusqlite = { version = "0.41", features = ["bundled", "functions"] }
 uuid.workspace = true
 # `fibo remote` carries terminal bytes inside JSON lines.

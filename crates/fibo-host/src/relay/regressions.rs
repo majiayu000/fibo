@@ -86,11 +86,19 @@ async fn handshake(ws: &mut Relay, id: &str, key: &Code) -> Channel {
 fn subprocess(test: &str) -> Option<std::process::Output> {
     let test = test.split_once("::").unwrap().1;
     if std::env::var("MOORING_RELAY_REGRESSION").as_deref() == Ok(test) {
+        // The worker's lines as its log writes them, each copied to this child's stderr.
+        let log =
+            std::env::temp_dir().join(format!("fibo-relay-regression-{}.log", std::process::id()));
+        let _ = fibo_platform::log_file::init(fibo_platform::log_file::Sink::File {
+            path: &log,
+            stderr: fibo_platform::log_file::Stderr::Join,
+        });
         return None;
     }
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture"])
         .env("MOORING_RELAY_REGRESSION", test)
+        .env(fibo_platform::log_file::LEVEL_ENV, "debug")
         .output()
         .unwrap();
     assert!(

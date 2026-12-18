@@ -233,8 +233,8 @@ fn spawn(h: &Hook, p: Payload) {
         .unwrap_or_else(|e| e.into_inner())
         .submit(&plugin, (h.clone(), p));
     if let Some((old, event)) = dropped {
-        eprintln!(
-            "fibo: hook {} ({}) dropped: {MAX_QUEUED} events already waiting",
+        log::warn!(
+            "hook {} ({}) dropped: {MAX_QUEUED} events already waiting",
             old.id,
             event.event.name()
         );
@@ -310,11 +310,11 @@ fn pump() {
                     );
                 }
                 if let Err(e) = result {
-                    eprintln!("fibo: hook {} ({}) failed: {e}", h.id, p.event.name());
+                    log::warn!("hook {} ({}) failed: {e}", h.id, p.event.name());
                 }
             });
         if let Err(e) = spawned {
-            eprintln!("fibo: hook {hook_id} thread spawn failed: {e}");
+            log::warn!("hook {hook_id} thread spawn failed: {e}");
             SCHEDULER
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())

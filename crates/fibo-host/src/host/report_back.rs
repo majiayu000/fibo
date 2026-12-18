@@ -154,9 +154,10 @@ impl ReportBack {
                 return !queue.reports.is_empty();
             }
             for report in &queue.reports {
-                eprintln!(
+                log::warn!(
                     "report from {} to {}: original parent conversation left its terminal",
-                    report.child, parent.session
+                    report.child,
+                    parent.session
                 );
             }
             false
@@ -177,9 +178,10 @@ impl ReportBack {
             if queue.reports.len() == QUEUE {
                 // Leave the report already handed to a writer in the queue until its receipt.
                 if let Some(dropped) = queue.reports.remove(usize::from(queue.sending)) {
-                    eprintln!(
+                    log::warn!(
                         "report from {} to {}: report queue is full",
-                        dropped.child, link.parent.session
+                        dropped.child,
+                        link.parent.session
                     );
                 }
             }
@@ -226,7 +228,7 @@ impl ReportBack {
             if super::client::not_typed_error(&e) {
                 return;
             }
-            eprintln!(
+            log::warn!(
                 "report from {} to {}: delivery not confirmed ({e}); inspect the child with fibo read {}",
                 delivery.report.child, delivery.to.session, delivery.report.child,
             );

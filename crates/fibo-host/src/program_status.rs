@@ -456,7 +456,7 @@ mod tests {
         assert_eq!(s.records.len(), MAX_RECORDS);
         assert_eq!(s.partial.len(), LONGEST);
         let frame = s.handoff(None).unwrap();
-        eprintln!(
+        log::info!(
             "program status handoff: {} records, {} bytes",
             s.records.len(),
             frame.len()

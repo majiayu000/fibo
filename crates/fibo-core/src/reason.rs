@@ -449,6 +449,21 @@ mod tests {
             ),
             "额度用完"
         );
+        assert_eq!(
+            say(
+                Kind::Error,
+                "You've hit your 5-hour limit · resets 9pm (Asia/Shanghai)"
+            ),
+            "额度用完 · 9pm 恢复"
+        );
+        assert_eq!(
+            say(
+                Kind::Error,
+                "You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 22nd, 2026 7:04 AM."
+            ),
+            "额度用完 · Dec 22 恢复"
+        );
+        assert_eq!(say(Kind::Error, "Credit balance is too low"), "余额不足");
         assert_eq!(say(Kind::Error, "终端退出码 2"), "退出码 2");
     }
     #[test]

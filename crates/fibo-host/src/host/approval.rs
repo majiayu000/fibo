@@ -9,7 +9,7 @@ pub(super) fn gone() -> io::Error {
 /// The CLI has accepted the answer. Publishing its display state is a separate write.
 pub(super) fn finish_display(host: &mut Host, id: &str, started: Instant) {
     if let Err(error) = host.answer_screen_wait(id, started) {
-        eprintln!("approval display: {error}");
+        log::warn!("approval display: {error}");
     }
 }
 

@@ -67,7 +67,7 @@ impl Watch {
         // WorkerHealth announces the second failure and subsequent recovery.
         if let Err(e) = health.observe(result) {
             if !self.retry {
-                eprintln!("background jobs: {e}");
+                log::warn!("background jobs: {e}");
             }
             self.retry = true;
         } else {

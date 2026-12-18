@@ -77,7 +77,7 @@ pub fn write_agents_md() {
         return;
     };
     if let Err(e) = write_note(&dir) {
-        eprintln!("AGENTS.md: {e}");
+        log::warn!("AGENTS.md: {e}");
     }
 }
 

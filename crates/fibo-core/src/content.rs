@@ -112,6 +112,10 @@ pub struct Content {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_start_source: Option<Source>,
     pub turn_key: String,
+    /// The same prompt's key before a log reread recovered its actual start.
+    /// Kept with the projection so a restart cannot separate the two identities.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub turn_key_before_recovery: String,
     pub updated: u64,
     pub completed_claim: bool,
     pub waiting: String,

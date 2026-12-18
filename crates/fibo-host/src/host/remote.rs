@@ -420,7 +420,7 @@ impl Supervisor {
                 .map_or_else(std::env::current_exe, Ok)
             {
                 Ok(exe) => exe,
-                Err(e) => return eprintln!("fibo: remote unavailable: {e}"),
+                Err(e) => return log::warn!("remote unavailable: {e}"),
             };
             let token = uuid::Uuid::new_v4().to_string();
             let mut command = Command::new(exe);
@@ -469,7 +469,7 @@ impl Supervisor {
                 let last = last.clone();
                 std::thread::spawn(move || {
                     for line in io::BufReader::new(err).lines().map_while(Result::ok) {
-                        eprintln!("{line}");
+                        log::warn!("{line}");
                         if let Ok(mut l) = last.lock() {
                             *l = line;
                         }

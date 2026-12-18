@@ -63,7 +63,7 @@ impl WorkerHealth {
         };
         if changed {
             if let Err(error) = host.publish_status() {
-                eprintln!("could not publish worker health: {error}");
+                log::warn!("could not publish worker health: {error}");
             }
         }
     }

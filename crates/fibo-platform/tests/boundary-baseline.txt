@@ -1,4 +1,3 @@
-apple	crates/fibo-app/src/main.rs	1
 cfg	crates/fibo-app/src/desktop.rs	2
 cfg	crates/fibo-host/src/remote.rs	1
 cfg	crates/fibo-relay/src/main.rs	2

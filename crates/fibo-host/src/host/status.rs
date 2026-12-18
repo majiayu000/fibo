@@ -260,7 +260,7 @@ pub(super) fn watch_registries(shared: &Shared, roots: &[(Agent, std::path::Path
                     // A failed identification waits for the next registry change; only a
                     // broken watch restarts this thread's loop.
                     if let Err(error) = refresh.observe(refresh_registered(&shared)) {
-                        eprintln!("Agent registry refresh failed: {error}");
+                        log::warn!("Agent registry refresh failed: {error}");
                     }
                 }
             })();
@@ -268,7 +268,7 @@ pub(super) fn watch_registries(shared: &Shared, roots: &[(Agent, std::path::Path
             if started.elapsed() > SUBSCRIPTION_RETRY_MAX {
                 retry = SUBSCRIPTION_RETRY_MIN;
             }
-            eprintln!("Agent registry watch stopped, retrying in {retry:?}: {error}");
+            log::warn!("Agent registry watch stopped, retrying in {retry:?}: {error}");
             thread::sleep(retry);
             retry = (retry * 2).min(SUBSCRIPTION_RETRY_MAX);
         }
@@ -625,7 +625,7 @@ pub(super) fn probe_after_submission(shared: &Shared, terminal: &str) -> io::Res
             Ok(())
         })();
         if let Err(e) = result {
-            eprintln!("Agent startup identification: {e}");
+            log::info!("Agent startup identification: {e}");
         }
     });
     Ok(())
