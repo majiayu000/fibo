@@ -5,7 +5,7 @@ import type { Todo } from '../remote/hub';
 import type { Theme } from './theme';
 import { todoTone } from './todos';
 
-export function StateWord({ todo, t, lastSeen = false }: { todo: Todo; t: Theme; lastSeen?: boolean }) {
+export function StateWord({ todo, t, lastSeen }: { todo: Todo; t: Theme; lastSeen: boolean }) {
   if (!todo.state_label && !lastSeen) return null;
   const state = todo.state_label ? hostWords(todo.state_label) : '';
   const word = lastSeen ? (state ? tr('上次：{state}', { state }) : tr('断开前')) : state;
