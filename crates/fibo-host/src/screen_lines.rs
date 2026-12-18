@@ -100,16 +100,24 @@ fn continues(above: &Row, row: &Row, room: usize) -> Option<&'static str> {
 
 /// The non-empty lines of `tail`, frames trimmed, with wrapped rows joined by a space.
 pub fn logical(tail: &str) -> Vec<String> {
-    let rows: Vec<Option<Row>> = tail.lines().map(row).collect();
-    let room = tail.lines().map(|l| width(l.trim_end())).max().unwrap_or(0);
+    let lines: Vec<_> = tail.lines().collect();
+    let question = crate::screen_ask::last_question(&lines);
+    let room = lines.iter().map(|l| width(l.trim_end())).max().unwrap_or(0);
     let mut out: Vec<String> = vec![];
-    let mut above: Option<&Row> = None;
-    for r in &rows {
-        let Some(r) = r else {
+    let mut above: Option<Row> = None;
+    for (i, line) in lines.into_iter().enumerate() {
+        let Some(r) = row(line) else {
             above = None;
             continue;
         };
-        match (above.and_then(|a| continues(a, r, room)), out.last_mut()) {
+        // Codex reserves a margin for the question that differs from the
+        // options' margin. Use the same bounded question as the approval card.
+        let gap = if question.is_some_and(|(first, last)| first < i && i <= last) {
+            Some(" ")
+        } else {
+            above.as_ref().and_then(|a| continues(a, &r, room))
+        };
+        match (gap, out.last_mut()) {
             (Some(gap), Some(line)) => {
                 line.push_str(gap);
                 line.push_str(r.text);
@@ -119,6 +127,40 @@ pub fn logical(tail: &str) -> Vec<String> {
         above = Some(r);
     }
     out
+}
+
+/// Codex 0.179 lays out the three shortcuts on one, two or three rows.
+/// Even a clipped question whose numbers we cannot verify still consumes Enter.
+pub(crate) fn codex_submit(tail: &str) -> bool {
+    tail.split_whitespace()
+        .rev()
+        .take(7)
+        .eq("enter submit ⌃] skip ⇧→ main prompt"
+            .split_whitespace()
+            .rev())
+}
+
+/// Keep the title together even when it begins with a number. The bullets
+/// printed in scrollback are never the menu. Only the focused prompt counts.
+pub(crate) fn codex_lines(tail: &str) -> Vec<String> {
+    if codex_submit(tail) {
+        if let Some((body, _)) = tail.rsplit_once("enter submit") {
+            let mut lines = logical(body);
+            lines.push("enter submit ⌃] skip ⇧→ main prompt".into());
+            return lines;
+        }
+    }
+    if let Some((before, after)) = tail.rsplit_once("⇧← to answer") {
+        let mut above = before.trim_end().lines().rev().map(str::trim);
+        if above.next() == Some("? 1 question")
+            && above.next() == Some("• Queued follow-up inputs")
+            && after.trim_start().starts_with('›')
+            && after.trim().lines().count() <= 10
+        {
+            return vec!["? 1 question ⇧← to answer".into()];
+        }
+    }
+    logical(tail)
 }
 
 /// What Enter would answer in a menu still open at the bottom.

@@ -608,6 +608,7 @@
     "form",
     "free_input",
     "choices",
+    "queued_question",
     "menu",
     "plan",
     "plan_manual"

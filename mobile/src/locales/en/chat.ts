@@ -199,6 +199,8 @@ export const chat: Record<string, Entry> = {
   '配对已变化，说明没有保存，请复制后再关闭': 'The pairing changed. Your note was not saved. Copy it before closing.',
   '审批已变化，未回答，请重新查看': 'The approval changed. No answer was sent. Review it again.',
   '问题已变化，未按键，请重新查看': 'The question changed. No key was pressed. Review it again.',
+  '展开问题': 'Open question',
+  '请先展开并回答问题，再发送消息': 'Open and answer the question before sending a message.',
   '手机无法确认这次按键，请在电脑上处理': 'This phone cannot verify the key press. Use the computer instead.',
   '无法确认原来的 Agent 和轮次，请刷新后再操作': 'Cannot verify the original agent and turn. Refresh before trying again.',
   '无法确认这条提示，请在电脑上处理': 'This prompt could not be verified. Use the computer instead.',

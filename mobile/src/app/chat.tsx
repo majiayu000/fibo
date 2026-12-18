@@ -387,8 +387,9 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   const approval = !!(online && card?.approval);
   const waiting = online && card?.phase === 'waiting' && !card.approval ? card.waiting : null;
   const waitKind = waiting ? card?.wait_kind ?? null : null;
-  const starting = online && card?.phase === 'shell' && !!card.agent && !card.trust && !card.update;
-  const view = waitView(waiting, waitKind) ?? (starting ? startingView() : null);
+  const preview = online && card ? startingView(card) : null;
+  const starting = !!preview;
+  const view = waitView(waiting, waitKind) ?? preview;
   // Repeating the text confirms the menu that showed the warning.
   const instance = card?.wait_instance;
   const waitScope = useMemo(

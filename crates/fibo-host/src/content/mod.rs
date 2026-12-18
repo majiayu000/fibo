@@ -23,7 +23,7 @@ mod rules;
 pub use children::{children, link_child, ChildDialog, Children, CHILD_SIGNAL};
 pub use db::{card, load, save, save_records, save_state, schema};
 use rules::*;
-pub(crate) use rules::{claims_done, preview_ports, re, user_text};
+pub(crate) use rules::{claims_done, claude_input, preview_ports, re, user_text};
 // A session_meta line may exceed the 16 KiB head budget because of base_instructions.
 // Decode only complete top-level metadata values in its prefix, never scan its body.
 pub fn header_value(runtime: Agent, bytes: &[u8]) -> Option<Value> {
@@ -205,7 +205,7 @@ pub struct Parser {
     pub(crate) rules: u32,
 }
 /// Bumped when parsing rules change what a saved state means; such states are reseeded.
-pub const RULES: u32 = 25;
+pub const RULES: u32 = 26;
 /// What `claude agents --json` says about a live session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Official {
@@ -420,7 +420,10 @@ impl Parser {
             self.async_question = false;
             self.card.waiting = plan_waiting(&args);
             self.card.choices.clear();
-        } else if self.card.turn == Turn::Waiting && self.async_question && !is_sleep_tool(name) {
+        } else if self.card.turn == Turn::Waiting
+            && self.async_question
+            && !keeps_async_question(name)
+        {
             self.card.turn = Turn::Running;
             self.async_question = false;
             self.card.waiting.clear();
@@ -589,7 +592,7 @@ impl Parser {
                 self.card.waiting = format!("{reason}（Claude 官方状态）");
                 self.phase(Turn::Waiting, "", at, &source);
             }
-            Official::Busy if self.card.turn == Turn::Waiting => {
+            Official::Busy if self.card.turn == Turn::Waiting && !self.async_question => {
                 self.card.turn = Turn::Running;
                 self.card.waiting.clear();
                 self.card.choices.clear();
@@ -770,7 +773,8 @@ pub(crate) use hook_question::{
     claude_plan_args, is_plan_file, question_choices, question_summary,
 };
 use hook_question::{
-    hook_question, is_async_question_tool, is_question_tool, is_sleep_tool, plan_waiting, PLAN_PATH,
+    hook_question, is_async_question_tool, is_question_tool, keeps_async_question, plan_waiting,
+    PLAN_PATH,
 };
 #[cfg(test)]
 mod tests;

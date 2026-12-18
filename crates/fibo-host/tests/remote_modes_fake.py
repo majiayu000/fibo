@@ -142,10 +142,10 @@ def enter():
             perm = 2
         menu = None
     elif what == "model" and which == "codex":
-        menu = ("Select Reasoning Level for " + rows[pointer][0], EFFORT, 1, "enter default · s session · esc back", "effort:" + rows[pointer][0])
-    elif what.startswith("effort"):
-        note("PICK-DEFAULT")
-        menu = None
+        hint = "enter session · esc back" if has("--enter-session") else "enter default · s session · esc back"
+        menu = ("Select Reasoning Level for " + rows[pointer][0], EFFORT, 1, hint, "effort:" + rows[pointer][0])
+    elif what.startswith("effort") and has("--enter-session"):
+        session_pick()
     else:
         note("PICK-DEFAULT")
         menu = None
@@ -194,7 +194,7 @@ def key(k):
     elif k == b"\x7f":
         box = box[:-1]
     elif menu:
-        if k == b"s":
+        if k == b"s" and not has("--enter-session"):
             session_pick()
     else:
         box += k.decode(errors="ignore").replace("\x1b[200~", "").replace("\x1b[201~", "")

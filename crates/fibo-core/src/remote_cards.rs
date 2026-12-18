@@ -184,6 +184,8 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
     }
 }
 
+pub const QUEUED_QUESTION: &str = tk!("Codex 提出了一个问题");
+
 /// Classifies the canonical untranslated `c.waiting` + `c.choices` so clients on any
 /// locale know how to handle the wait without regex-matching localized strings.
 fn wait_kind(c: &crate::content::Content) -> Option<rp::WaitKind> {
@@ -199,7 +201,9 @@ fn wait_kind(c: &crate::content::Content) -> Option<rp::WaitKind> {
         return Some(rp::WaitKind::Choices);
     }
     let w = c.waiting.as_str();
-    if w.starts_with(not_ui!("MCP 请求在浏览器中完成")) {
+    if w == QUEUED_QUESTION {
+        Some(rp::WaitKind::QueuedQuestion)
+    } else if w.starts_with(not_ui!("MCP 请求在浏览器中完成")) {
         Some(rp::WaitKind::Browser)
     } else if w.starts_with(not_ui!("MCP 表单等待填写")) {
         Some(rp::WaitKind::Form)

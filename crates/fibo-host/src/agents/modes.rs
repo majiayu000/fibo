@@ -3,7 +3,7 @@
 //!
 //! Claude Code: `/model` is a menu whose `s` picks for this session only; Shift+Tab cycles
 //! manual, accept edits, plan, (bypass, if the session was started allowing it), auto, and the
-//! footer says which. Codex: `/model`, then its effort, `s` for this session; `/permissions`
+//! footer says which. Codex: `/model`, then its effort and session key; `/permissions`
 //! is a menu, and Full Access asks once more.
 use fibo_core::model::Agent;
 

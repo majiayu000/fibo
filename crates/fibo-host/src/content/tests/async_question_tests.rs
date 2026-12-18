@@ -212,3 +212,39 @@ fn codex_async_question_event_and_all_exit_paths_leave_waiting_cleanly() {
     assert_eq!(p.card.turn, Turn::Running);
     assert!(p.card.waiting.is_empty() && p.card.choices.is_empty());
 }
+
+#[test]
+fn codex_queued_question_survives_code_mode_and_namespaced_sleep_until_answered() {
+    let mut p = Parser::default();
+    fn_call(
+        &mut p,
+        "q",
+        "request_user_input_async",
+        json!({
+            "questions": [{"title": "2) Which shape?", "options": ["Circle", "Star", "Triangle"]}]
+        }),
+    );
+    fn_out(&mut p, "q", json!("{\"accepted\":true}"), None);
+    for payload in [
+        json!({"type":"custom_tool_call", "name":"exec", "call_id":"helper","input":"text(ALL_TOOLS.length)"}),
+        json!({"type":"custom_tool_call_output","call_id":"helper","output":[{"type":"input_text","text":"ok"}]}),
+        json!({"type":"function_call","namespace":"clock","name":"sleep","call_id":"s","arguments":"{}"}),
+        json!({"type":"function_call_output","call_id":"s","output":"Slept","exit_code":0}),
+    ] {
+        add_codex(
+            &mut p,
+            json!({"type":"response_item","timestamp":"2026-12-19T01:00:00Z","payload":payload}),
+        );
+        assert_eq!(p.card.turn, Turn::Waiting, "{payload}");
+        assert_eq!(p.card.choices, ["Circle", "Star", "Triangle"]);
+        assert!(p.card.waiting.starts_with("2) Which shape?"));
+    }
+    add_codex(
+        &mut p,
+        json!({"type":"response_item","timestamp":"2026-12-19T01:00:01Z","payload":{
+            "type":"message","role":"user","content":[{"type":"input_text","text":"<send_user_message_question_reply>[{\"answer\":\"Star\",\"question\":\"2) Which shape?\"}]</send_user_message_question_reply>"}]
+        }}),
+    );
+    assert_eq!(p.card.turn, Turn::Running);
+    assert!(p.card.choices.is_empty());
+}
