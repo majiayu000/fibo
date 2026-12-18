@@ -19,6 +19,8 @@
 
 | 日期 | 现象 | 类型 | 为什么之前看不到 | 修复 | 现在由什么守着 |
 |---|---|---|---|---|---|
+| 12-19 | 25 列下 Codex 模型和档位菜单已打开，手机却报打不开 | 真 CLI | 模型、档位、权限标题换行，当前模型的标记另起一行。长目录把切换结果推到倒数第四行 | 按菜单原词拼接相邻的标题和当前标记，从输入框下方读取实际档位 | `codex_wraps_titles_current_and_the_footer_at_25_columns`、`remote_modes` |
+| 12-19 | 收起的追问短暂变回在跑，展开键消失 | 真 CLI | Codex 等待期间出现 `? 1 question · 9s`，之前采集的是没有秒数的同一个菜单 | 同时核对标题、题数、快捷键和输入框，只忽略变化的秒数，保留本题的按键标识 | `host/wait.rs` 对照有无秒数时的标识，`remote_message_safety` 在带秒数的画面上展开 |
 | 12-19 | Codex 0.179.0 展开三选一，手机仍显示在跑，点第二项无效 | 真 CLI | 提问后还有 `exec` 和分开记录的 `clock.sleep`。计时行不停刷新，读屏等不到静止，程序还报 working | 保留待答状态。运行时也检查收起和展开的菜单，按题干和选项核对原文，收起时只提供展开 | `async_question_tests`、`host/wait.rs` 的折行、缺题和缺号测试，真机 `card.question` |
 | 12-19 | Codex 把聊天消息当成三选一的答案，断网补发也会交卷 | 真 CLI | 新版页脚写着 `enter submit`，旧的菜单规则没认到 | 连续发送和补发都先停住。写入前再看一次画面，换题后拒绝旧按键，只发所选数字 | `remote_message_safety::codex_follow_up_opens_then_accepts_only_a_choice_for_the_current_question`、`mobile/test/waits.test.ts` |
 | 12-19 | 新目录首条命令停在审批，手机显示未关联对话 | 时序和进程寿命 | 用 `fibo split -- codex …` 直接带任务时，窄屏审批会在首次读屏前盖住整段任务，后台又没有拿到启动任务 | 将直接启动的 Codex 任务交给已有的唯一匹配逻辑。用折行问句识别审批。命令被折成行数时不提供允许键 | `managed_session/cli_launch_race.rs`、`approval-narrow-0179.txt`、`a_codex_approval_with_the_command_folded_cannot_send_yes` |

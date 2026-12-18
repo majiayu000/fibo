@@ -323,7 +323,7 @@ def show(s):
 for i in range(25):
     print(f'\rWorking ({i})', flush=True)
     time.sleep(.1)
-show('  ? 1 question\n    ⇧← to answer\n\n› Ask Codex to do anything')
+show('  ? 1 question · 9s\n    ⇧← to answer\n\n› Ask Codex to do anything')
 while not select.select([0], [], [], .1)[0]:
     os.write(1, b'\x1b[?25l')
 got = b''

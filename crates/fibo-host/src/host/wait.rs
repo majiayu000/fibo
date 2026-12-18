@@ -630,18 +630,22 @@ mod tests {
             .find(|c| c.id == id)
             .unwrap()
         };
-        let folded = show(
-            &mut host,
-            concat!(
-                "• Queued follow-up inputs\n  ? 1 question\n    ⇧← to answer\n\n",
-                "› Ask Codex to do anything\n\n  GPT-6"
-            ),
+        let queued = concat!(
+            "• Queued follow-up inputs\n  ? 1 question\n    ⇧← to answer\n\n",
+            "› Ask Codex to do anything\n\n  GPT-6"
         );
+        let folded = show(&mut host, queued);
         assert!(folded.wait_instance.is_some());
         assert_eq!(
             serde_json::to_value(folded.wait_kind).unwrap(),
             "queued_question"
         );
+        for countdown in [" · 9s", " · 8s", ""] {
+            let ticking = queued.replace("? 1 question", &format!("? 1 question{countdown}"));
+            let card = show(&mut host, &ticking);
+            assert_eq!(card.wait_instance, folded.wait_instance);
+            assert_eq!(serde_json::to_value(card.phase).unwrap(), "waiting");
+        }
         let open = concat!(
             "• Queued follow-up inputs\n\n  2. Which phone-walk\n     shape?\n\n",
             "  › 1. Circle\n    2. Star\n    3. Triangle\n    4. Other\n\n",

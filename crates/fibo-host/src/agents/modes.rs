@@ -62,7 +62,16 @@ fn row(line: &str) -> Option<Row> {
 /// The last menu titled `title` on the screen, if nothing has come up below it.
 pub fn menu(tail: &str, title: &str) -> Option<Menu> {
     let lines: Vec<&str> = tail.lines().collect();
-    let top = lines.iter().rposition(|l| l.contains(title))?;
+    // At 25 columns the last word of each Codex menu title wraps.
+    // Join only adjacent rows split at a word boundary in the expected title.
+    let top = lines.iter().enumerate().rposition(|(i, line)| {
+        line.contains(title)
+            || (i > 0
+                && title
+                    .strip_prefix(lines[i - 1].trim())
+                    .and_then(|rest| rest.strip_prefix(' '))
+                    .is_some_and(|end| line.trim_start().starts_with(end)))
+    })?;
     let mut rows: Vec<Row> = vec![];
     let mut more = false;
     // A narrow terminal wraps a row's detail onto the lines under it, indented to the
@@ -72,6 +81,11 @@ pub fn menu(tail: &str, title: &str) -> Option<Menu> {
         let t = l.trim();
         if t.is_empty() {
             wrapping = false;
+        } else if wrapping && l.starts_with("     ") && t == "(current)" {
+            if let Some(r) = rows.last_mut() {
+                r.current = true;
+                continue;
+            }
         } else if wrapping && row(l).is_none() && l.len() - l.trim_start().len() >= 6 {
             if let Some(r) = rows.last_mut() {
                 r.detail = if r.detail.is_empty() {
@@ -161,11 +175,17 @@ pub fn claude_mode(tail: &str) -> Option<&'static str> {
 /// What Codex's footer says the model is: `GPT-6-Sol medium · /path`, the words before the dot.
 pub fn codex_footer(tail: &str) -> Option<String> {
     let lines: Vec<&str> = tail.lines().filter(|l| !l.trim().is_empty()).collect();
-    let bottom = &lines[lines.len().saturating_sub(3)..];
-    bottom.iter().find_map(|l| {
-        let (words, rest) = l.trim().split_once(" · ")?;
-        rest.starts_with(['/', '~']).then(|| words.to_owned())
-    })
+    // A long folder pushes the model above the last three rows. Only use the
+    // status below the current composer, including a level wrapped on its own.
+    let at = lines.iter().rposition(|l| l.starts_with(['›', '»']))?;
+    let footer = lines[at + 1..]
+        .iter()
+        .take(3)
+        .map(|l| l.trim())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let (words, rest) = footer.split_once(" · ")?;
+    rest.starts_with(['/', '~']).then(|| words.to_owned())
 }
 
 /// What stands in the input box, `None` when the screen shows none: a menu or dialog over it,

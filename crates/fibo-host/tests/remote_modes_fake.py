@@ -59,6 +59,9 @@ def draw():
         add(" Esc to cancel · Tab to amend")
     elif menu:
         title, rows, pointer, hint, what = menu
+        if has("--enter-session"):
+            title = title.replace("and Effort", "and\r\n  Effort").replace("Reasoning Level", "Reasoning\r\n  Level")
+            hint = hint.replace("esc back", "esc\r\n  back")
         add("  " + title)
         add("  Your next response will be slower" if what.startswith("switch") else "")
         top = 0
@@ -69,7 +72,11 @@ def draw():
             shown = shown[top : top + window + 1]
         for i in shown:
             current = (what == "model" and rows[i][0] == model) or (what == "perm" and i == perm)
-            add(row(i, rows, pointer, current))
+            if has("--enter-session") and current:
+                add(row(i, rows, pointer, False))
+                add("     (current)")
+            else:
+                add(row(i, rows, pointer, current))
         if scrolls and shown[-1] + 1 < len(rows):
             add("↓")
         add()
@@ -85,6 +92,9 @@ def draw():
             add("› " + box if box else "› Ask Codex to do anything")
             add()
             add(f"  {model} {effort} · /tmp/cli")
+            if has("--enter-session"):
+                add("  /long-directory")
+                add("  /phone-walk")
             add("  ← for agents · ? for shortcuts")
     os.write(1, "".join(out).encode())
 
