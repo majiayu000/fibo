@@ -191,7 +191,7 @@ pub enum CursorPaint {
 // A wrapper type solely to reduce argument count would hide their call-site ownership.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_cached(
-    sc: &Screen,
+    sc: &mut Screen,
     f: &Font,
     bounds: Bounds<Pixels>,
     metrics: CellMetrics,
@@ -200,16 +200,50 @@ pub fn paint_cached(
     window: &mut Window,
     cx: &mut App,
 ) {
-    // One layer for the grid: its thousands of glyphs and cell backgrounds share a
-    // draw order instead of each being inserted into GPUI's per-primitive bounds tree.
-    // Inside the layer quads draw under sprites, as Ghostty's background/text passes do.
+    for texture in sc.retired_pictures.drain(..) {
+        let _ = window.drop_image(texture);
+    }
+    let (below_cells, below_text, above_text) = images::layers(&sc.pictures);
+    let ground = extras::paint_ground(sc, bounds, window);
+    if ground > 0. {
+        window.paint_quad(fill(bounds, hsla(sc.background).opacity(ground)));
+    }
+    images::paint(below_cells, bounds, metrics, window);
+    // GPUI batches sprites and quads within a layer. Only split the grid
+    // when a picture actually sits between cell backgrounds and glyphs.
+    if !below_text.is_empty() {
+        window.paint_layer(bounds, |window| {
+            for (y, row) in sc.rows.iter().enumerate() {
+                let oy = bounds.top() + metrics.height * y as f32;
+                if oy > bounds.bottom() {
+                    break;
+                }
+                for run in row {
+                    let ox = bounds.left() + metrics.width * run.col as f32;
+                    paint_background(run, point(ox, oy), metrics, window);
+                }
+            }
+        });
+        images::paint(below_text, bounds, metrics, window);
+    }
+    // Batch the grid so thousands of glyphs don't each enter GPUI's bounds tree.
+    // When there is no image between backgrounds and text, quads and glyphs
+    // can share this single pass: GPUI draws quads first within the layer.
     // Glyph strokes thicken by luminance as the rest of the UI's text does (Ghostty's
     // font-thicken = true): left as drawn, light thin strokes on the dark grid read
     // as blur on a lower-density display.
-    let ground = extras::paint_ground(sc, bounds, window);
     window.paint_layer(bounds, |window| {
         window.with_glyph_dilation(None, |window| {
-            paint_grid(sc, f, bounds, metrics, ground, cache, window, cx)
+            paint_grid(
+                sc,
+                f,
+                bounds,
+                metrics,
+                below_text.is_empty(),
+                cache,
+                window,
+                cx,
+            )
         })
     });
     // Cursor and later overlays stay outside the layer so they still draw over glyphs.
@@ -275,6 +309,24 @@ pub fn paint_cached(
             ),
         }
     }
+    images::paint(above_text, bounds, metrics, window);
+}
+
+fn paint_background(
+    run: &Run,
+    origin: gpui::Point<Pixels>,
+    metrics: CellMetrics,
+    window: &mut Window,
+) {
+    if let Some(bg) = run.bg {
+        window.paint_quad(fill(
+            Bounds::new(
+                origin,
+                size(metrics.width * run.cols as f32, metrics.height),
+            ),
+            hsla(bg),
+        ));
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -283,14 +335,11 @@ fn paint_grid(
     f: &Font,
     bounds: Bounds<Pixels>,
     metrics: CellMetrics,
-    ground: f32,
+    backgrounds: bool,
     cache: &mut LayoutCache,
     window: &mut Window,
     cx: &mut App,
 ) {
-    if ground > 0. {
-        window.paint_quad(fill(bounds, hsla(sc.background).opacity(ground)));
-    }
     let cw = metrics.width;
     let lh = metrics.height;
     cache.prepare(f, metrics, sc.rows.len());
@@ -302,11 +351,8 @@ fn paint_grid(
         let mut index = 0;
         for run in row {
             let ox = bounds.origin.x + cw * run.col as f32;
-            if let Some(bg) = run.bg {
-                window.paint_quad(fill(
-                    Bounds::new(point(ox, oy), size(cw * run.cols as f32, lh)),
-                    hsla(bg),
-                ));
+            if backgrounds {
+                paint_background(run, point(ox, oy), metrics, window);
             }
             if run.attrs.invisible {
                 continue;
