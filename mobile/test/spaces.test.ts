@@ -19,6 +19,22 @@ describe('which space holds a folder', () => {
     expect(spaceOf([app], '/tmp')).toBeUndefined();
   });
 
+  test('a Windows subfolder picks the closest space and stays selected when picking it again', () => {
+    const root = { id: 'root', name: 'Code', cwd: 'C:\\Code' };
+    const repo = { id: 'repo', name: 'Fibo', cwd: 'C:\\Code\\Fibo' };
+    const cwd = 'C:\\Code\\Fibo\\mobile';
+    const list = [work, root, repo];
+    expect(pickDir(list, work.id, cwd)).toBe(repo.id);
+    expect(landing(list, undefined, cwd)).toEqual({ space: repo, why: 'folder' });
+    expect(landingNote(landing(list, repo.id, cwd), cwd)).toBe('');
+    expect(pickSpace(repo, cwd)).toEqual({ space: repo.id, cwd, reset: false });
+    expect(holds('C:/Code/Fibo/', cwd)).toBe(true);
+    expect(holds('\\\\host\\share\\', '\\\\host\\share\\repo')).toBe(true);
+    expect(holds(repo.cwd, 'C:\\Code\\Fibo-other')).toBe(false);
+    expect(holds('/code/fibo\\archive', '/code/fibo/archive')).toBe(false);
+    expect(holds('/code/fibo\\archive', '/code/fibo\\archive/mobile')).toBe(true);
+  });
+
   test('the worktree switch recognizes Windows child folders without changing POSIX names', () => {
     expect(worktreeFolderInSpace('C:\\Code\\Fibo', 'c:/code/fibo/mobile')).toBe(true);
     expect(worktreeFolderInSpace('C:\\Code\\Fibo', 'C:\\Code\\Fibo-other')).toBe(false);

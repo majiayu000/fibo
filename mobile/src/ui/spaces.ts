@@ -7,6 +7,13 @@ export type Space = { id: string; name: string; cwd: string };
 
 /** `/a/b` holds `/a/b/c` but not `/a/bc`: by whole folder names, as the computer compares. */
 export function holds(folder: string, path: string): boolean {
+  // The host's directory picker returns native Windows separators. Compare only:
+  // keep the original cwd, case and namespace, and leave POSIX backslashes alone.
+  const windows = /^(?:[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i;
+  if (windows.test(folder) && windows.test(path)) {
+    folder = folder.replaceAll('\\', '/');
+    path = path.replaceAll('\\', '/');
+  }
   const f = folder.replace(/\/+$/, '');
   if (!f) return false;
   return path === f || path.startsWith(`${f}/`);
