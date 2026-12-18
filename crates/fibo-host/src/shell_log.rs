@@ -6,8 +6,10 @@ use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 
-/// The words Claude Code answers a started background task with, right before its id.
-const STARTED: [&str; 2] = ["with ID: ", "Monitor started (task "];
+/// The words Claude Code answers a started background task with, right before its id:
+/// asked for or moved by hand ("with ID: "), a Monitor, and a foreground command it moved
+/// itself after 600 s ("Command was moved to the background (ID: …) after running for 600s").
+const STARTED: [&str; 3] = ["with ID: ", "Monitor started (task ", "background (ID: "];
 
 /// `(task id, command)` for each of `ids` that this session started. A subagent's tasks are
 /// listed with the session's but logged only in its own file, so those files are read for
@@ -151,6 +153,41 @@ mod tests {
         assert_eq!(
             got,
             pairs(&[("aaa", "sleep 1; echo 'one'"), ("bbb", "cargo test")])
+        );
+    }
+
+    /// A foreground command Claude Code moved to the background itself, at its 600 s limit,
+    /// as 2.1.351 writes it: its output can come first, in the same answer.
+    #[test]
+    fn a_command_moved_to_the_background_at_the_time_limit_is_found() {
+        let dir = temp();
+        let log = dir.join("s.jsonl");
+        fs::write(
+            &log,
+            call(
+                "Bash",
+                "t1",
+                "until done; do sleep 30; done",
+                "Command was moved to the background (ID: bojf) after running for 600s, \
+                 the maximum for a foreground command. Output is being written to: /x",
+            ) + &call(
+                "Bash",
+                "t2",
+                "cleanup; wait for rollout",
+                "cleaned\nCommand was moved to the background (ID: bg6h) after running for 600s",
+            ),
+        )
+        .unwrap();
+        let mut got = Vec::new();
+        commands_in_session(&log, &ids(&["bojf", "bg6h"]), &mut got).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        got.sort();
+        assert_eq!(
+            got,
+            pairs(&[
+                ("bg6h", "cleanup; wait for rollout"),
+                ("bojf", "until done; do sleep 30; done"),
+            ])
         );
     }
 
