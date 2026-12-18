@@ -424,6 +424,14 @@ impl Workbench {
                 }
             }
             "Closed" => self.visual_close_two_sessions(),
+            // 按机器 with one of this Mac's spaces picked, then 本机 folded: the list under
+            // the folded heading stays empty, with no 「这个空间还没有会话」 note.
+            "MainSpaceFolded" => {
+                self.visual_remote_history(false, window, cx);
+                self.visual_choose_preset("machine-fold", cx);
+                self.sidebar.space_filter = Some(SpaceFilter::local("s0".into()));
+                self.visual_toggle_group("machine:local", cx);
+            }
             "RemoteHistory" | "RemoteSpaceGit" => {
                 self.visual_remote_history(name == "RemoteSpaceGit", window, cx);
                 if name == "RemoteSpaceGit" {

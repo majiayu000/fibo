@@ -605,7 +605,11 @@ fn a_removed_log_clears_the_published_card_but_keeps_the_session_and_outcome() {
     };
     write_log(&log, "old", "test prompt");
     let mut index = crate::log_index::Index::open(&root, vec![(Agent::Codex, logs)]).unwrap();
-    let checkpoint = index.initialize().unwrap();
+    // On macOS a saved checkpoint past the journal's current id is lowered to it at the
+    // re-initialize below, and a quiet machine may not reach `now + 4` by then. Start
+    // below `now` instead, as the warm-start test does.
+    let checkpoint = index.initialize().unwrap().saturating_sub(4);
+    index.reset_checkpoint(checkpoint).unwrap();
     let shared = shared_host(&root, &index);
     let mut association = Association::default();
     let batch = index.update_many([log.clone()], checkpoint + 1).unwrap();

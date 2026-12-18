@@ -284,7 +284,11 @@ impl Workbench {
         let empty = listed_count == 0 && unread.is_empty() && rows.is_empty();
         if empty
             && let Some(filter) = &self.sidebar.space_filter
-            && (filter.host.is_none() || self.machine_scope().is_some())
+            && empty_space_shown(
+                filter.host.is_none(),
+                local_hidden,
+                self.machine_scope().is_some(),
+            )
         {
             sidebar = sidebar.child(self.empty_space(filter.clone(), cx));
         } else if !local_hidden && empty {
@@ -550,5 +554,31 @@ impl Workbench {
                     .focus_visible(super::super::render::session_keys::focus_ring)
                     .on_click(cx.listener(|this, _, window, cx| this.show_settings(window, cx))),
             )
+    }
+}
+
+/// Whether this list owns the empty-space note for the picked space. A space on this
+/// machine needs this machine's rows on the list: with 本机 folded (or another machine
+/// shown alone) the list is empty because it is hidden, not because the space is.
+/// A space on another machine shows here only when that machine is shown alone.
+fn empty_space_shown(local_filter: bool, local_hidden: bool, machine_scoped: bool) -> bool {
+    if local_filter {
+        !local_hidden
+    } else {
+        machine_scoped
+    }
+}
+
+#[cfg(test)]
+mod empty_space_tests {
+    use super::empty_space_shown;
+
+    #[test]
+    fn folded_local_machine_hides_the_empty_space_note() {
+        assert!(empty_space_shown(true, false, false));
+        assert!(!empty_space_shown(true, true, false));
+        assert!(!empty_space_shown(true, true, true));
+        assert!(empty_space_shown(false, true, true));
+        assert!(!empty_space_shown(false, false, false));
     }
 }
