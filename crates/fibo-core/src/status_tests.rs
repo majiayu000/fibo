@@ -239,3 +239,25 @@ fn a_trust_prompt_in_a_tab_needs_you_without_a_conversation() {
     w.quiet_spaces.insert("sp".into());
     assert!(!first_ask_needs_you(&w, "t", NOW));
 }
+
+#[test]
+fn a_pane_offers_complete_unless_its_agent_works_asks_or_it_is_settled() {
+    // 12-18: a Codex turn stopped by its usage limit reads 出错了, and its pane had no
+    // 标记完成; done is yours to say whenever the Agent is not mid-turn or asking.
+    let offered: Vec<_> = Status::ALL
+        .into_iter()
+        .filter(|g| g.offers_complete())
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            Status::Error,
+            Status::Background,
+            Status::Review,
+            Status::Fresh,
+            Status::Paused,
+            Status::Stale,
+            Status::Deferred,
+        ]
+    );
+}
