@@ -12,6 +12,8 @@ export function readable(text: string): string {
 
 /** Nothing here can mean Markdown, so the parser has nothing to add: half of all replies. */
 const MARKUP = /[*_`~[\]<>|#&\\!@]|^\s*(?:\d+[.)]|-+|=+|\+)(?:\s|$)|https?:|www\./m;
+// An indented block can start a reply or follow a blank line, not interrupt a paragraph.
+const INDENTED_CODE = /(?:^|(?:^|\n)[ \t]*\n)(?: {4}| {0,3}\t)[ \t]*\S/;
 
 type Parser = { parse: (text: string) => Root };
 let parser: Parser | null = null;
@@ -38,7 +40,7 @@ function plain(text: string): Root {
 
 export function parseMarkdown(text: string): Root {
   const src = readable(text.replace(/\r\n/g, '\n'));
-  return MARKUP.test(src) ? remark().parse(src) : plain(src);
+  return MARKUP.test(src) || INDENTED_CODE.test(src) ? remark().parse(src) : plain(src);
 }
 
 const CACHE_MAX = 400;
