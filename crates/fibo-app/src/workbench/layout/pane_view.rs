@@ -102,13 +102,8 @@ impl Workbench {
             .filter(|l| !l.is_empty())
             .collect();
         // 标记完成 whenever the Agent is not mid-turn or asking: done is yours to say.
-        let review = session.filter(|s| {
-            s.outcome == Outcome::Open
-                && matches!(
-                    status,
-                    Some(Status::Review | Status::Background | Status::Paused)
-                )
-        });
+        let review = session
+            .filter(|s| s.outcome == Outcome::Open && status.is_some_and(Status::offers_complete));
         let completing = self.completing(id);
         let line = T::color(if focused { T::focus() } else { T::border() });
         // Who and where, never the conversation's title again: that is the tab's and the
