@@ -2,12 +2,12 @@
 // no nested text is selectable, no scroll view unless the content needs one, and widths come
 // from the text so nothing is measured twice. Why this and not a library: docs/phone-app/markdown.md.
 import * as Clipboard from 'expo-clipboard';
-import type { Code, List, Nodes, Parents, PhrasingContent, Root, RootContent, Table as TableNode } from 'mdast';
+import type { Code, List, Nodes, PhrasingContent, Root, RootContent, Table as TableNode } from 'mdast';
 import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { mono } from './mono';
 import { tapOf } from './md/filelink';
-import { openable, parsed } from './md/parse';
+import { definitions, openable, parsed } from './md/parse';
 import { columnWidths, monoWidth } from './md/table';
 import type { Theme } from './theme';
 import { tr } from '../i18n';
@@ -291,14 +291,6 @@ function block(n: RootContent, i: number, ctx: Ctx): ReactNode {
 
 function flow(nodes: RootContent[], ctx: Ctx): ReactNode[] {
   return nodes.map((n, i) => block(n, i, ctx));
-}
-
-function definitions(root: Parents, into = new Map<string, string>()) {
-  for (const c of root.children) {
-    if (c.type === 'definition') into.set(c.identifier, c.url);
-    else if ('children' in c && c.type !== 'paragraph' && c.type !== 'heading' && c.type !== 'table') definitions(c, into);
-  }
-  return into;
 }
 
 const NO_DEFS = new Map<string, string>();

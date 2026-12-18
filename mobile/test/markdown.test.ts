@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { openable, parseMarkdown, parsed, pathOf, readable } from '../src/ui/md/parse';
+import { definitions, openable, parseMarkdown, parsed, pathOf, readable } from '../src/ui/md/parse';
 import { columnWidths, monoWidth, textWidth } from '../src/ui/md/table';
 
 type N = { type: string; value?: string; url?: string; lang?: string; children?: N[] };
@@ -63,6 +63,15 @@ test('underlined headings work without other markup', () => {
 test('text with no markup skips the parser and keeps its paragraphs', () => {
   expect(kinds('第一段\n\n第二段')).toEqual(['paragraph', 'paragraph']);
   expect(parsed('同一句')).toBe(parsed('同一句'));
+});
+
+test('reference links keep the first definition in document order', () => {
+  const same = parseMarkdown('[see][plan]\n\n[PLAN]: docs/first.md\n[plan]: docs/second.md');
+  expect(definitions(same).get('plan')).toBe('docs/first.md');
+  const nested = parseMarkdown('> [plan]: one.md\n\n[plan]: two.md\n[other]: three.md\n\n[plan] [other]');
+  expect([...definitions(nested)]).toEqual([['plan', 'one.md'], ['other', 'three.md']]);
+  const empty = parseMarkdown('[a]\n\n[a]: <>\n[a]: later.md');
+  expect(definitions(empty).get('a')).toBe('');
 });
 
 test('only what a phone can open opens', () => {
