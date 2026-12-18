@@ -68,7 +68,7 @@ impl Render for Fixture {
                         entity.update(cx, |f, _| (std::mem::take(&mut f.screen), f.font.clone()));
                     let metrics = measure(&font, window);
                     screen::paint_cached(
-                        &sc,
+                        &mut sc,
                         &font,
                         bounds,
                         metrics,
@@ -76,12 +76,6 @@ impl Render for Fixture {
                         &mut screen::LayoutCache::default(),
                         window,
                         cx,
-                    );
-                    screen::paint_pictures(
-                        &mut sc,
-                        bounds,
-                        (metrics.width, metrics.height),
-                        window,
                     );
                     entity.update(cx, |f, _| f.screen = sc);
                 },
