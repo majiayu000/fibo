@@ -86,7 +86,21 @@ fn screen(
     Ok(Some((seen, ask)))
 }
 
+/// At 25×15 the CLI replaces the actual command with a line-count marker.
+/// The missing lines are not in scrollback and the reason is not the command.
+pub(super) fn folded(seen: &crate::screen_rules::Explained) -> bool {
+    seen.approval().is_some()
+        && seen.found.as_ref().is_ok_and(|hit| {
+            hit.evidence
+                .iter()
+                .any(|line| line.contains("[… ") && line.contains("] ⌃a view"))
+        })
+}
+
 fn key(answer: &ApprovalAnswer, seen: &crate::screen_rules::Explained) -> io::Result<Vec<u8>> {
+    if (answer.allow || answer.always) && folded(seen) {
+        return Err(io::Error::other(t!("命令已折叠，请在电脑上查看后处理")));
+    }
     if answer.always {
         return seen
             .always_key()
@@ -293,6 +307,27 @@ mod tests {
         let (reopened, _) = Store::open_existing_for_handoff(&root, &Default::default()).unwrap();
         assert_eq!(reopened.settled(&receipt).unwrap(), Some(Ok(())));
         drop((reopened, disk));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_codex_approval_with_the_command_folded_cannot_send_yes() {
+        let viewport = "Would you like to run\n  the following\n  command?\n\n  Environment: local\n\n  Reason: Allow this\n  one run of touch\n  [… 17 lines] ⌃a view\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask\n     again for commands\n  Press enter to confirm\n  or esc to cancel";
+        let seen =
+            crate::screen_rules::explain(crate::screen_rules::bundled(Agent::Codex), viewport);
+        assert!(seen.approval().is_some());
+        let answer = ApprovalAnswer {
+            allow: true,
+            ..Default::default()
+        };
+        assert!(key(&answer, &seen).is_err());
+        let (mut host, root) = crate::host::tests::fixture();
+        host.workspace = fibo_core::sample::every_state();
+        let id = "pty-running";
+        host.bind_process(std::process::id(), id, "running");
+        host.set_screen_wait(id, Some(seen)).unwrap();
+        assert!(host.wait_instance(id).is_none());
+        drop(host);
         fs::remove_dir_all(root).unwrap();
     }
 

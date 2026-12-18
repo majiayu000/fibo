@@ -522,7 +522,13 @@ pub(super) fn pump(
             }
         }
         if let Some(tail) = tail {
+            // Codex's spinner can keep a follow-up from ever getting a quiet frame.
+            // Use the existing once-a-second read, including when the prompt goes away.
+            let mut question = false;
             if let Err(e) = lock(shared).and_then(|mut host| {
+                question = host.screen_waits.get(id).is_some_and(wait::async_prompt)
+                    || tail.contains("⇧← to answer")
+                    || tail.contains("⇧→ main prompt");
                 if approval_read
                     .as_ref()
                     .is_none_or(thread::JoinHandle::is_finished)
@@ -532,6 +538,11 @@ pub(super) fn pump(
                 host.screen_busy(id, &tail)
             }) {
                 log::warn!("terminal {id}: working line: {e}");
+            }
+            if question {
+                if let Err(e) = check_screen_wait(terminal, shared, id) {
+                    log::warn!("terminal {id}: follow-up: {e}");
+                }
             }
         }
     }

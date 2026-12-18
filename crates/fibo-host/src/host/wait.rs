@@ -87,7 +87,12 @@ impl Host {
         let wait = self.waits.get(terminal)?;
         let screen = self.screen_waits.get(terminal).filter(|s| s.waiting())?;
         let s = self.workspace.current_agent(terminal)?;
-        if wait.session != s.id {
+        if wait.session != s.id || approval::folded(screen) {
+            return None;
+        }
+        if screen.rule().is_some_and(|r| r.id == "async_choice")
+            && numbered_choices(screen).is_empty()
+        {
             return None;
         }
         if crate::screen_plan::is_plan(screen)
@@ -134,6 +139,7 @@ impl Host {
             Some("blocked") => {
                 self.observe_wait(terminal, resuming && !self.waits.contains_key(terminal))
             }
+            Some("working") if self.screen_waits.get(terminal).is_some_and(async_prompt) => (),
             Some(_) => {
                 self.waits.remove(terminal);
             }
@@ -301,10 +307,40 @@ impl Host {
     }
 }
 
+/// A Codex follow-up coexists with a working turn, unlike an approval.
+pub(super) fn async_prompt(seen: &Explained) -> bool {
+    seen.rule()
+        .is_some_and(|r| matches!(r.id.as_str(), "async_choice" | "queued_question"))
+}
+
+/// The CLI renders "2) Which?" as "2. Which?". Keep the original wording
+/// only when both the question and the numbered answers agree with the screen.
+pub(super) fn choice_title<'a>(c: &'a Content, question: &'a str, labels: &[String]) -> &'a str {
+    if c.choices == labels && !labels.is_empty() {
+        if let Some(title) = c
+            .waiting
+            .strip_suffix(&format!("（{}）", labels.join(" / ")))
+        {
+            if let Some((n, rest)) = title.split_once(") ") {
+                if n.parse::<usize>().is_ok() && question == format!("{n}. {rest}") {
+                    return title;
+                }
+            }
+        }
+    }
+    question
+}
+
 /// The card serializes choices as 1..n. Unknown or missing numbers must
 /// not be silently renumbered, even if a log supplies plausible labels.
 pub(super) fn numbered_choices(seen: &Explained) -> Vec<String> {
-    if !seen.rule().is_some_and(|r| r.id == "choice") {
+    if !seen
+        .rule()
+        .is_some_and(|r| matches!(r.id.as_str(), "choice" | "async_choice"))
+    {
+        return Vec::new();
+    }
+    if seen.question() == Some("• Queued follow-up inputs") {
         return Vec::new();
     }
     let mut labels = Vec::new();
@@ -312,6 +348,7 @@ pub(super) fn numbered_choices(seen: &Explained) -> Vec<String> {
         for (_, n, text) in hit
             .evidence
             .iter()
+            .skip(1) // the title itself can look like option 2
             .filter_map(|l| crate::screen_rules::option(l))
         {
             if n as usize != labels.len() + 1 || text.is_empty() {
@@ -319,6 +356,10 @@ pub(super) fn numbered_choices(seen: &Explained) -> Vec<String> {
             }
             labels.push(text.to_owned());
         }
+    }
+    // "Other" opens a text field on the computer. A number would not answer.
+    if async_prompt(seen) && labels.last().is_some_and(|s| s == "Other") {
+        labels.pop();
     }
     if labels.len() < 2 {
         Vec::new()
@@ -331,6 +372,9 @@ fn menu_key(seen: &Explained, key: &str) -> bool {
     use fibo_core::content::PlanMenu;
     if !seen.waiting() || seen.blocks_chat_input() {
         return false;
+    }
+    if seen.rule().is_some_and(|r| r.id == "queued_question") {
+        return key == "shift-left";
     }
     if key == "esc" {
         return true;
@@ -545,5 +589,83 @@ mod tests {
             include_str!("../../tests/fixtures/screens/claude/approval-bash.txt"),
         );
         assert!(!menu_key(&approval, "enter"));
+    }
+
+    #[test]
+    fn codex_queued_question_is_actionable_while_the_program_keeps_working() {
+        use crate::program_status::Said;
+        use fibo_core::content::Turn;
+        let (mut host, root) = crate::host::tests::fixture();
+        host.workspace = fibo_core::sample::every_state();
+        let id = "pty-running";
+        host.bind_process(std::process::id(), id, "running");
+        let log = Arc::make_mut(host.workspace.content.get_mut("running").unwrap());
+        log.turn = Turn::Waiting;
+        log.waiting = "2) Which phone-walk shape?（Circle / Star / Triangle）".into();
+        log.choices = vec!["Circle".into(), "Star".into(), "Triangle".into()];
+        let show = |host: &mut Host, text: &str| {
+            let seen =
+                crate::screen_rules::explain(crate::screen_rules::bundled(Agent::Codex), text);
+            assert!(seen.waiting(), "{text}");
+            host.set_screen_wait(id, Some(seen)).unwrap();
+            host.program_said(
+                id,
+                Some(Said {
+                    child_pending: false,
+                    state: "working".into(),
+                    kind: None,
+                    progress: None,
+                    app: "codex".into(),
+                    title: String::new(),
+                    msg: String::new(),
+                }),
+            )
+            .unwrap();
+            fibo_core::remote_cards::cards(
+                &host.snapshot(),
+                &host.recognition,
+                fibo_core::content::now(),
+            )
+            .into_iter()
+            .find(|c| c.id == id)
+            .unwrap()
+        };
+        let folded = show(
+            &mut host,
+            concat!(
+                "• Queued follow-up inputs\n  ? 1 question\n    ⇧← to answer\n\n",
+                "› Ask Codex to do anything\n\n  GPT-6"
+            ),
+        );
+        assert!(folded.wait_instance.is_some());
+        assert_eq!(
+            serde_json::to_value(folded.wait_kind).unwrap(),
+            "queued_question"
+        );
+        let open = concat!(
+            "• Queued follow-up inputs\n\n  2. Which phone-walk\n     shape?\n\n",
+            "  › 1. Circle\n    2. Star\n    3. Triangle\n    4. Other\n\n",
+            "  enter submit\n  ⌃] skip\n  ⇧→ main prompt"
+        );
+        let card = show(&mut host, open);
+        assert_ne!(folded.wait_instance, card.wait_instance);
+        assert!(card.wait_instance.is_some());
+        assert_eq!(serde_json::to_value(card.phase).unwrap(), "waiting");
+        assert_eq!(
+            card.waiting.unwrap(),
+            "2) Which phone-walk shape?\n1. Circle\n2. Star\n3. Triangle"
+        );
+        let next = show(&mut host, &open.replace("Star", "Moon"));
+        assert_ne!(card.wait_instance, next.wait_instance);
+        assert!(next.waiting.unwrap().contains("2. Moon"));
+        for incomplete in [
+            open.replace("2. Which phone-walk\n     shape?", ""),
+            open.replace("    2. Star\n", ""),
+        ] {
+            let card = show(&mut host, &incomplete);
+            assert!(card.wait_instance.is_none(), "{incomplete}");
+        }
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
     }
 }
