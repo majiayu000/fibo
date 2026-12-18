@@ -12,12 +12,15 @@ export function holds(folder: string, path: string): boolean {
   return path === f || path.startsWith(`${f}/`);
 }
 
+/** Only a drive root or native UNC prefix identifies a Windows folder; POSIX names can contain backslashes. */
+export const isWindowsFolder = (folder: string) => /^(?:[a-z]:[\\/]|\\\\)/i.test(folder);
+export const windowsPathKey = (value: string) =>
+  value.replaceAll('\\', '/').replace(/^\/\/\?\/UNC\//i, '//').replace(/^\/\/\?\//, '').toLowerCase();
+
 /** Worktree eligibility also accepts native absolute Windows paths from the folder picker. */
 export function worktreeFolderInSpace(folder: string, path: string): boolean {
-  if (!/^(?:[a-z]:[\\/]|\\\\)/i.test(folder)) return holds(folder, path);
-  const normalize = (value: string) =>
-    value.replaceAll('\\', '/').replace(/^\/\/\?\/UNC\//i, '//').replace(/^\/\/\?\//, '').toLowerCase();
-  return holds(normalize(folder), normalize(path));
+  if (!isWindowsFolder(folder)) return holds(folder, path);
+  return holds(windowsPathKey(folder), windowsPathKey(path));
 }
 
 /** The space whose folder holds `cwd` most closely, as the computer picks one by itself. */
