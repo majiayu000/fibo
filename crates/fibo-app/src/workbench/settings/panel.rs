@@ -253,6 +253,7 @@ impl Workbench {
         cx.subscribe(&view, |this, view, action, cx| match action {
             SettingsAction::Close => this.close_settings(cx),
             SettingsAction::HooksChanged => this.read_hooks(cx),
+            SettingsAction::PairBack(host) => this.pair_back(host.clone(), view.clone(), cx),
             SettingsAction::ExportDiagnostics => this.export_diagnostics(cx),
             SettingsAction::VerboseLog(on) => {
                 crate::app_log::tell_own_host(this.store.socket(), *on);

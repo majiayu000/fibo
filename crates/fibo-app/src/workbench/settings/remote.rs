@@ -308,19 +308,30 @@ impl SettingsView {
                     );
                 },
             ));
+            let relay = crate::machines::relay_paired(&spec.host);
+            // Paired through the relay: one way until the user pairs the other (todo e86080e7).
+            let (one_way, pair_back) = match relay {
+                true => {
+                    let (words, button) = self.pair_back_parts(index, &spec.host, cx);
+                    (Some(words), button)
+                }
+                false => (None, None),
+            };
             let control = div()
                 .flex()
                 .items_center()
                 .gap(px(T::S8))
-                .when(crate::machines::relay_paired(&spec.host), |d| {
-                    d.child(self.route_picker(index, spec, cx))
-                })
+                .children(pair_back)
+                .when(relay, |d| d.child(self.route_picker(index, spec, cx)))
                 .child(remove);
             // Both ways and their round trips, where the way is chosen; the dot as beside
             // the name in the sidebar.
             let (tone, ways) = super::super::latency::both_ways(spec);
             let dot = tone.map_or_else(|| T::color(T::secondary()), Tone::dot);
-            let under = [status_dot(dot, ways), label(note)];
+            let under = [status_dot(dot, ways), label(note)]
+                .into_iter()
+                .chain(one_way.map(label))
+                .collect::<Vec<_>>();
             rows.push(
                 self.row_under(rows.is_empty(), &spec.host, under, control)
                     .into_any_element(),
@@ -377,7 +388,7 @@ impl SettingsView {
             self.row(
                 false,
                 t!("经中继配对的电脑"),
-                t!("在那台上运行 fibo remote pair --computer，再在这台上 join：只是这台能看那台。要那台也看这台，反过来再做一次。两台也能互相 ssh 时，把路线改成「自动」走更快的那条"),
+                t!("在那台上运行 fibo remote pair --computer，再在这台上 join：只是这台能看那台。要那台也看这台，在它那一行点「也配反方向」。join 时会顺便试 ssh，连得上就两条路自动选快的"),
                 div(),
             )
             .into_any_element(),

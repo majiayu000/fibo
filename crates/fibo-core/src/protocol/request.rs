@@ -561,6 +561,19 @@ pub enum Request {
         /// view, answer or full.
         role: String,
     },
+    /// Pairs another computer through the relay, with full control, as `fibo remote pair
+    /// --computer` does; replies `Text`, its link. Refused while this machine is off the relay.
+    RemotePairComputer {
+        name: String,
+    },
+    /// `fibo remote join` here: keeps `link` and adds the machine it names to machines.json;
+    /// replies `Text`, what was done. What another computer that controls this one sends
+    /// so this one looks back at it (「也配反方向」); an older host refuses it as unknown.
+    RemoteJoin {
+        link: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
     RemoteDevice {
         device: String,
         change: RemoteChange,

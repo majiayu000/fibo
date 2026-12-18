@@ -387,6 +387,10 @@ impl Supervisor {
         self.lock().config.relay.clone()
     }
 
+    pub(crate) fn enabled(&self) -> bool {
+        self.lock().config.enabled
+    }
+
     pub(crate) fn also(&self) -> Vec<RemoteRelay> {
         self.lock().config.also.clone()
     }

@@ -10,6 +10,7 @@ pub mod cli_setup;
 pub mod cli_setup_cmd;
 mod codex_status;
 mod command_marks;
+pub mod computer_join;
 pub mod devices;
 mod diagnostics;
 pub mod folders;

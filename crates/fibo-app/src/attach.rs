@@ -18,11 +18,14 @@ use std::time::{Duration, Instant};
 
 mod paths;
 mod quota;
+mod restart;
 mod routes;
 mod supervisor;
 #[cfg(test)]
 use paths::this_machine;
 pub use paths::{EmbeddedPath, root};
+use restart::prepare;
+pub use restart::restart;
 pub use routes::{Route, round_trip};
 use supervisor::supervise;
 
@@ -333,18 +336,7 @@ pub fn start(host: &str, root: &Path, attempt: &Attempt) -> io::Result<Host> {
         ensure_forward(&forward, attempt)?;
         return Ok(Host(Some(forward)));
     }
-    let spec = (crate::machines::load().unwrap_or_default().into_iter())
-        .find(|s| s.host == host)
-        .unwrap_or_else(|| Spec::new(host.to_owned()));
-    let both = spec.auto && crate::machines::relay_paired(host);
-    let forward = Arc::new(Forward::new(spec, local, both));
-    let relay = if both {
-        prepare_both(&forward, attempt)?
-    } else {
-        let via = forward.spec.via;
-        forward.learn(via, forward.ask(via)?)?;
-        None
-    };
+    let (forward, relay) = prepare(host, local, attempt)?;
     let kept = register(&forward, root, attempt, relay)?;
     if let Err(e) = ensure_forward(&kept, attempt) {
         let removed = if Arc::ptr_eq(&kept, &forward) {
@@ -453,6 +445,13 @@ fn register(
     if let Some(kept) = forwards.iter().find(|f| f.local == forward.local) {
         return Ok(kept.clone());
     }
+    launch(forward, root, relay)?;
+    forwards.push(forward.clone());
+    Ok(forward.clone())
+}
+
+/// Clears what was left at `root` and starts keeping `forward`'s ways up.
+fn launch(forward: &Arc<Forward>, root: &Path, relay: Option<About>) -> io::Result<()> {
     fibo_platform::fs::create_private_dir(root)?;
     routes::clear_socket_names(&forward.local, forward.ways.is_some())?;
     routes::clear_socket_names(&supervisor::ssh_pending(&forward.local), false)?;
@@ -476,8 +475,7 @@ fn register(
         let kept = forward.clone();
         std::thread::spawn(move || supervise(&kept, kept.spec.via, None));
     }
-    forwards.push(forward.clone());
-    Ok(forward.clone())
+    Ok(())
 }
 
 /// The ways to `host` as this window takes them now; None while it is not reached.
