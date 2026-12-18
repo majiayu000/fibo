@@ -52,7 +52,13 @@
 brew install --cask majiayu000/tap/fibo
 ```
 
-打开 Fibo，在它的终端里运行 `claude` 或 `codex`，会话就会出现在左栏。从 GitHub 下载的发布版会自己更新，用 Homebrew 装的用 `brew upgrade --cask fibo` 更新（见[常见问题](#常见问题)里的「怎么更新」）。
+**在 Mac 上同时开两个会话。** Fibo 内置的是接入支持，Agent 命令行工具要另装。
+
+1. 打开 Fibo。如果欢迎页提示没找到命令，先看「安装说明」，装好后点「装好了，重新查找」。如果已经进入终端，跳过欢迎页的操作。
+2. 在欢迎页确认目录，或点「选择项目文件夹…」，再点「空终端」。在终端里运行 `claude` 或 `codex`。
+3. 保留第一个会话，按默认快捷键 **⌘T** 新建标签，再运行一次同一个命令或换另一个。在左栏分别点开两个会话，确认各自回到对应的任务。「未关联的终端」里的条目不算。
+
+从 GitHub 下载的发布版会自己更新，用 Homebrew 装的用 `brew upgrade --cask fibo` 更新（见[常见问题](#常见问题)里的「怎么更新」）。
 
 **Windows（预览版）：** 运行 `Fibo-Setup-<版本>.exe`，只装给当前用户，不用管理员权限。安装程序还没有代码签名，SmartScreen 会提示「未知发布者」：点「更多信息」，再点「仍要运行」。Windows 版不会自己更新，要更新就运行新版安装程序；更新前先结束 Fibo 里的终端：Windows 上的后台还不能把终端交给新版本。0.1.4 在真 Windows x64 机器上试过。
 
@@ -161,7 +167,9 @@ App 只会自动检查更新，每天最多向 GitHub API 查询一次最新版�
 **Fibo 会改我的 Agent 配置吗？**
 hook 只在你安装时才写进 Agent 的配置文件：`fibo hooks install`、「设置 › 通用」，或在第一次打开的欢迎页里勾着「启动时一起装上」启动 Agent（默认勾着，页面上写明改哪个文件）。`fibo hooks uninstall` 会移除。不装 hook 时，状态从对话记录和画面读。
 
-hook 之外，打包版每次启动还会准备命令行：`/opt/homebrew/bin` 或 `/usr/local/bin` 可写时，在里面放一个 `fibo` 链接（以前装过 Mooring 的还会更新原有的 `mooring` 链接）；有 `~/.codex` 时，往 `~/.codex/skills/fibo` 写一个 skill，告诉 Codex 怎么用 `fibo todo`。`fibo setup` 看放了哪些；`fibo setup remove` 全部拿掉，以后启动也不再放（删 App 之前跑一次，就不会留下指向空处的链接），`fibo setup install` 放回来。从源码构建的不做这两件事。
+在 Mac 上，打包版的后台进程启动时还会尝试在 `/opt/homebrew/bin` 或 `/usr/local/bin` 放一个 `fibo` 链接，并更新已有的 `mooring` 链接。如果这个进程使用的 Codex 主目录存在，Fibo 会在 `$CODEX_HOME/skills/fibo`（默认是 `~/.codex/skills/fibo`）写一个介绍 `fibo todo` 的 skill，不会覆盖别人写的同名 skill。从源码构建的版本会跳过这些操作。
+
+`fibo setup` 会列出 Fibo 放的链接和 skill。它查的是**当前终端**里的 Codex 主目录，可能和后台进程用的不同。查看或移除 skill 时，两处要用同一个主目录。删 App 前运行 `fibo setup remove` 可以移除这些链接和 skill，并关闭自动设置；`fibo setup install` 可以重新开启。
 
 **怎么用手机连过来？**
 桌面端在本机完全独立运行，不需要账号或服务器。想在离开电脑时用手机看状态、审批或发话，现阶段请按[自建中继说明](docs/relay/self-host.md)部署 `fibo-relay`，在「设置 › 手机与远程」填入中继地址，再用仓库 [`mobile/`](mobile/) 下的 Expo 应用扫码配对；两端之间用 Noise 端到端加密，中继读不到内容。手机 App 目前要从源码编译，还没有公开的安装包，也没有默认的托管中继。
