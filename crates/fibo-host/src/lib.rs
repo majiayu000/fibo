@@ -3,6 +3,7 @@ extern crate fibo_core;
 
 mod agents;
 pub use agents::claude_quota;
+pub use agents::codex::codex_split_start;
 mod background_shells;
 mod cli_commands;
 mod cli_http;

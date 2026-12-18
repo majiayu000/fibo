@@ -306,6 +306,28 @@ class PhoneTarget(unittest.TestCase):
         self.assertEqual(self.calls[0], ("phone-a", ["shell", "rm", "-f", photo]))
         self.assertEqual(json.loads(self.results.read_text())["pushed"], [])
 
+    def test_setup_records_the_id_returned_by_fibo_run(self):
+        self.active_run(device_serial="phone-a")
+        folder = self.pages / "phone-walk-new"
+        folder.mkdir()
+        done = subprocess.CompletedProcess([], 0, '{"id":"test-run"}\n', "")
+        with patch.object(walk.tempfile, "mkdtemp", return_value=str(folder)), \
+                patch.object(walk.subprocess, "run", return_value=done), \
+                contextlib.redirect_stdout(io.StringIO()):
+            walk.setup()
+        self.assertEqual(walk.state()["tests"], [{"dir": str(folder), "terminal": "test-run"}])
+
+    def test_tap_recognizes_a_card_and_its_own_label_but_not_a_second_card(self):
+        self.active_run(device_serial="phone-a")
+        tile = ('<node text="" content-desc="照片" bounds="[648,2048][1201,2412]">'
+                '<node text="照片" content-desc="" bounds="[875,2288][973,2354]"/></node>')
+        self.ui_xml = f"<hierarchy>{tile}</hierarchy>"
+        walk.main(["tap", "照片"])
+        self.assertEqual(self.calls[-1][1], ["shell","input","tap","924","2230"])
+        self.ui_xml = f'<hierarchy>{tile}<node text="照片" content-desc="" bounds="[20,140][70,180]"/></hierarchy>'
+        with self.assertRaises(SystemExit):
+            walk.main(["tap", "照片"])
+
     def test_tap_never_sends_the_matched_remove_button(self):
         self.active_run(device_serial="phone-a")
         for label, query, options in (("移除", "除", ["--contains"]), ("Remove", "Remove", [])):

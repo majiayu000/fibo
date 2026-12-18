@@ -4,7 +4,7 @@
 // computer can do it (a browser page, a form), it says so. A wait the phone could not read
 // used to leave 「等你回答」 and Esc alone, and the conversation stuck (2026-11-08).
 import { type Choice, choices, questionText } from './parse';
-import type { WaitKind } from '../remote/hub';
+import type { Card, WaitKind } from '../remote/hub';
 import { tk, tr } from '../i18n';
 
 export type WaitView = {
@@ -18,6 +18,8 @@ export type WaitView = {
   computer: string;
   /** Claude's menu to start on a plan: only starts verified by the host. */
   plan?: boolean;
+  /** The prompt is folded. Esc would interrupt the ongoing task. */
+  queued?: boolean;
 };
 
 /**
@@ -44,6 +46,12 @@ const COMPUTER: [RegExp, string][] = [
 
 export function waitView(waiting: string | null | undefined, waitKind?: WaitKind | null): WaitView | null {
   if (!waiting) return null;
+  if (waitKind === 'queued_question') {
+    return {
+      text: waiting, options: [{ key: 'shift-left', label: tr('展开问题') }],
+      keys: false, computer: '', queued: true,
+    };
+  }
   if (waitKind === 'plan' || waitKind === 'plan_manual') {
     const items = waitKind === 'plan' ? PLAN : PLAN_MANUAL;
     const options = items.map(([key, label]) => ({ key, label: tr(label) }));
@@ -89,6 +97,7 @@ export function sendBlocked(
   waitKind?: WaitKind | null,
 ): string {
   if (!view || view.computer) return '';
+  if (view.queued) return tr('请先展开并回答问题，再发送消息');
   if (waitKind === 'free_input' || (!waitKind && waiting && FREE.test(waiting))) return '';
   if (again && !view.options.length) return '';
   return view.options.length
@@ -113,6 +122,11 @@ export function stillBlocks(
  * An Agent started but no conversation yet: it may be showing a menu of its own first (an
  * update offer, a login choice), which no log or hook reports. Only a preview is safe.
  */
-export const starting = (): WaitView => ({
-  text: tr('Agent 还没开始对话'), options: [], keys: false, computer: tr('可以先看终端，有问题请在电脑上处理'),
-});
+export function starting(card: Card): WaitView | null {
+  if (card.session || card.trust || card.update || card.approval) return null;
+  if (card.phase !== 'waiting' && !(card.phase === 'shell' && card.agent)) return null;
+  return {
+    text: card.phase === 'waiting' ? tr('尚未识别对话，暂时不能发送') : tr('Agent 还没开始对话'),
+    options: [], keys: false, computer: tr('可以先看终端，有问题请在电脑上处理'),
+  };
+}

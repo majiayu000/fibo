@@ -526,6 +526,7 @@ pub(super) fn serve_runtime(
     crate::store::reclaim::start(root);
     shell_watch::start(&host)?;
     background_jobs::start(&host, &index.roots);
+    super::history_reader::start(&host);
     start_subscription(Arc::clone(&host), index);
     {
         let weak = Arc::downgrade(&host);

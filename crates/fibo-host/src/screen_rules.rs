@@ -537,7 +537,11 @@ impl Explained {
 /// Reads the bottom of a quiet screen with `rules`, as whole lines: a narrow pane's wrapped
 /// question, options and footer are joined back first (`screen_lines`).
 pub fn explain(rules: Arc<Rules>, tail: &str) -> Explained {
-    let joined = crate::screen_lines::logical(tail);
+    let joined = if rules.id == "codex" {
+        crate::screen_lines::codex_lines(tail)
+    } else {
+        crate::screen_lines::logical(tail)
+    };
     let lines: Vec<&str> = joined.iter().map(String::as_str).collect();
     let lines = &lines[lines.len().saturating_sub(rules.bottom_lines)..];
     let mut misses = Vec::new();
@@ -634,6 +638,7 @@ fn check(rule: &Rule, lines: &[&str]) -> Result<(usize, std::ops::RangeInclusive
     }
     let ask = match rule.ask {
         Ask::Anchor => anchor,
+        Ask::AboveMenu if rule.id == "async_choice" => first.checked_sub(1).ok_or(Miss::NoAsk)?,
         Ask::AboveMenu => lines[..first]
             .iter()
             .rposition(|l| option(l).is_none())

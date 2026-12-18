@@ -248,7 +248,16 @@ impl Adapter for Codex {
                     if let Some(s) = p["last_agent_message"].as_str() {
                         codex_items::final_said(parser, s.into(), at, source);
                     }
-                    parser.phase(Turn::Completed, "", at, source);
+                    // Codex ends a failed turn here too, its error beside it (a usage
+                    // limit): read as completed, only the terminal's bare "error" was left.
+                    let e = &p["error"];
+                    let failed = text(e.get("message").unwrap_or(e));
+                    if failed.trim().is_empty() {
+                        parser.phase(Turn::Completed, "", at, source);
+                    } else {
+                        parser.card.error = short(&failed, 600);
+                        parser.phase(Turn::Error, "", at, source);
+                    }
                 }
                 "turn_aborted" => parser.phase(Turn::Interrupted, "", at, source),
                 "user_message" => parser.message(true, text(&p["message"]), at, source, false),
@@ -316,7 +325,10 @@ impl Adapter for Codex {
                     .as_str()
                     .or_else(|| item["id"].as_str())
                     .unwrap_or(""),
-                item["name"].as_str().unwrap_or(""),
+                match (item["namespace"].as_str(), item["name"].as_str()) {
+                    (Some("clock"), Some("sleep")) => "clock.sleep",
+                    (_, name) => name.unwrap_or(""),
+                },
                 input(item.get("arguments").unwrap_or(&item["input"])),
                 at,
                 source,
@@ -627,6 +639,42 @@ const CODEX_VALUE_FLAGS: &[&str] = &[
     "--remote-auth-token-env",
     "--local-provider",
 ];
+fn first_positional<'a>(args: &mut impl Iterator<Item = &'a String>) -> Option<&'a str> {
+    while let Some(arg) = args.next() {
+        if CODEX_VALUE_FLAGS.contains(&arg.as_str()) {
+            args.next()?;
+        } else if arg == "--" || !arg.starts_with('-') {
+            return Some(arg);
+        }
+    }
+    None
+}
+
+/// A direct `fibo split -- codex [opts] PROMPT` can lose the entire prompt
+/// to a small approval dialog before the first screen observation. Pass the
+/// original argv word to the existing one-to-one launch matcher. Never parse
+/// shell strings, subcommands with arguments or resume targets as prompts.
+pub fn codex_split_start(command: &[String]) -> Option<fibo_core::model::AgentStart> {
+    let (exe, rest) = command.split_first()?;
+    if !matches!(Path::new(exe).file_name()?.to_str()?, "codex" | "codex.exe") {
+        return None;
+    }
+    let mut args = rest.iter();
+    let word = first_positional(&mut args)?;
+    let prompt = if word == "--" {
+        args.next()?.as_str()
+    } else {
+        word
+    };
+    if args.next().is_some() || crate::recognition::screen_key(prompt).is_none() {
+        return None;
+    }
+    Some(fibo_core::model::AgentStart::new(
+        fibo_core::model::Agent::Codex,
+        Some(prompt.to_owned()),
+    ))
+}
+
 /// `codex [opts] resume <uuid>` names its thread exactly, with or without the shared daemon.
 /// `--last`, thread names, `fork` and prompts are not identity evidence.
 pub(crate) fn codex_args(args: &[String]) -> (Option<String>, bool) {
@@ -636,20 +684,7 @@ pub(crate) fn codex_args(args: &[String]) -> (Option<String>, bool) {
         .take_while(|a| *a != "--")
         .any(|a| a == "--no-daemon");
     let mut args = args.iter().skip(1);
-    while let Some(arg) = args.next() {
-        if arg == "--" {
-            break;
-        }
-        if CODEX_VALUE_FLAGS.contains(&arg.as_str()) {
-            args.next();
-            continue;
-        }
-        if arg.starts_with('-') {
-            continue;
-        }
-        if arg != "resume" {
-            break;
-        }
+    if first_positional(&mut args) == Some("resume") {
         let mut found = None;
         while let Some(arg) = args.next() {
             if arg == "--last" {

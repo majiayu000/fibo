@@ -18,9 +18,11 @@ pub(super) fn is_question_tool(name: &str) -> bool {
         || is_async_question_tool(name)
 }
 
-/// Codex's sleep extension (`clock.sleep`) used to wait after `request_user_input_async`.
-pub(super) fn is_sleep_tool(name: &str) -> bool {
-    name == "clock.sleep"
+/// Codex may run a code-mode helper and sleep while the follow-up is still
+/// queued. Neither call is an answer to the question.
+pub(super) fn keeps_async_question(name: &str) -> bool {
+    name == "exec"
+        || name == "clock.sleep"
         || name.ends_with(".clock.sleep")
         || name.ends_with(":clock.sleep")
         || name.ends_with("__clock.sleep")

@@ -148,6 +148,13 @@ impl Workbench {
                             .unwrap_or_default(),
                     )
                 }
+                Hit::RemoteMessage { host, hit } => (
+                    glyph("“"),
+                    excerpt(&hit.text, query, EXCERPT),
+                    self.remote_message_sub(host, hit, cx),
+                    String::new(),
+                    ago(hit.position.at.max(0) as u64, now()),
+                ),
                 Hit::Session { id, .. }
                 | Hit::Message(MessageMatch {
                     position: MessagePosition { session: id, .. },

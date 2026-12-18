@@ -23,7 +23,7 @@ const DRAIN: Duration = Duration::from_millis(200);
 const VAD: &str = "ggml-silero-v5.1.2.bin";
 /// Steers whisper to simplified Chinese with punctuation, and to the words said to an Agent.
 const ZH_PROMPT: &str =
-    "以下是普通话，用简体中文和标点。会提到 Claude、Codex、bun test、cargo、git、PR 这类编程词。";
+    "以下是普通话，用简体中文和标点。会提到 Claude、Codex、bun test、cargo、git、PR 这类编程词。请只回复结果。检查通知，跑一下测试。";
 
 fn model(socket: &Path) -> PathBuf {
     socket.with_file_name("models").join(MODEL)
