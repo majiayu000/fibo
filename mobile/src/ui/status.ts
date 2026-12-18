@@ -56,7 +56,12 @@ export function tilde(path: string): string {
 }
 
 /** The last directory of a path. */
-export const base = (path: string) => path.split('/').filter(Boolean).pop() ?? path;
+export function base(path: string): string {
+  // Keep backslashes in POSIX names literal, and preserve a Windows drive root.
+  if (/^(?:[a-z]:|\\\\\?\\[a-z]:)\\+$/i.test(path)) return path;
+  const parts = /^(?:[a-z]:[\\/]|\\\\)/i.test(path) ? path.split(/[\\/]/) : path.split('/');
+  return parts.filter(Boolean).pop() ?? path;
+}
 
 /** The space a conversation is listed under, by the name you see: one project on two computers is one space. */
 export const spaceName = (m: Machine, c: Card) => m.spaces[c.space] || base(c.cwd) || c.space;
