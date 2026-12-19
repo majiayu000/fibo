@@ -25,7 +25,7 @@ mod programs;
 mod prompt_modes;
 mod pty;
 pub mod recognition;
-pub mod redact;
+pub use fibo_core::redact;
 pub mod screen_ask;
 pub mod screen_lines;
 pub mod screen_plan;

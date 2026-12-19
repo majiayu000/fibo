@@ -3,7 +3,7 @@
 //! `log` interface, so its warnings land here too; before 12-17 no logger was installed and
 //! they went nowhere. Opened before anything else runs, so a panic's backtrace is in it.
 use fibo_platform::log_file::{Sink, Stderr, init};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Runs before anything else; `FIBO_LOG` is adopted as `MOORING_LOG` before it is read.
 pub fn start() {
@@ -25,17 +25,12 @@ pub fn start() {
 }
 
 /// 详细日志 is this machine's choice: told to this machine's host, whichever computer the
-/// window (or its settings) shows. `window` is the socket of the host the window works; an
-/// attached one's is a forward to another machine, so the default runtime is used instead.
-pub fn tell_own_host(window: &Path, on: bool) {
-    let own: Option<PathBuf> = match window.parent() {
-        Some(root) if !crate::attach::Host::of(root).attached() => Some(window.to_path_buf()),
-        _ => fibo_platform::dirs::home()
-            .map(|home| fibo_core::legacy::runtime_dir(&home).join("workbench.sock")),
-    };
-    let Some(own) = own else {
+/// window (or its settings) shows.
+pub fn tell_own_host(runtime: Option<PathBuf>, on: bool) {
+    let Some(root) = runtime else {
         return;
     };
+    let own = root.join("workbench.sock");
     let request = fibo_core::protocol::Request::VerboseLog { on };
     std::thread::spawn(move || {
         // A host that is not running reads the file when it starts.
