@@ -539,6 +539,8 @@ mod tests {
     fn codex_notes_and_the_free_text_row_are_not_answers() {
         let popup = "  Question 1/1 (1 unanswered)\n  Choose an option.\n\n  › 1. Alpha              First choice.\n    2. Beta               Second choice.\n    3. None of the above  Optionally, add details in notes (tab)\n\n  tab to add notes | enter to submit answer | esc to interrupt";
         let read = |s: &str| explain(crate::screen_rules::bundled(Agent::Codex), s);
+        let narrow = "  Question 1/1 (1 unanswered) · auto-resolves in\n  Which phone-walk color?\n\n  › 1. Alpha              first color\n    2. Beta               second color\n    3. None of the above  Optionally, add\n                          details in notes (tab)\n\n  tab to add notes | enter to submit answer\n  esc to interrupt\n";
+        assert_eq!(numbered_choices(&read(narrow)), ["Alpha", "Beta"]);
         let question = read(popup);
         assert_eq!(numbered_choices(&question), ["Alpha", "Beta"]);
         assert!(menu_key(&question, "2"));
@@ -556,7 +558,7 @@ mod tests {
     fn arrow_menus_are_navigated_without_digit_shortcuts() {
         use fibo_core::model::Agent;
         for (agent, tail) in [
-            (Agent::Cursor, "Question 1 of 1\n1. Where?\n› [ ] Alpha\n[ ] Beta\n↑/↓ option · ←/→ question · Space select · Enter next/submit · Esc to skip"),
+            (Agent::Cursor, "Question 1 of 1\n1. Where?\n› [ ] Alpha\n[ ] Beta\n↑/↓ option · ←/→ question · Space select · Enter n\next/submit · Esc to skip"),
             (Agent::Dsh, "Question\nWhere?\n› Alpha\nBeta\nOther…\n↑↓ move · enter select · \"Other…\" for free text · esc skip"),
             (Agent::Dsh, "Where?\n› 1. Alpha\n2. Beta\n↑/↓ • Tab custom • Enter • Esc interrupt\ndsh >"),
             (Agent::Pi, "────\nWhere?\n→ Alpha\nBeta\n↑↓ navigate  enter select  escape/ctrl+c cancel\n────\n~/work\n0.0%/0 (auto)       unknown"),

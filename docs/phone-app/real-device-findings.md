@@ -19,6 +19,7 @@
 
 | 日期 | 现象 | 类型 | 为什么之前看不到 | 修复 | 现在由什么守着 |
 |---|---|---|---|---|---|
+| 12-20 | 50 列下 Codex 单选有题目却只能回电脑处理 | 真机和真 CLI | Codex 0.179.0 把取消快捷键挪到下一行，去掉分隔符。倒计时出现后标题行占满，容易和题干连起来。Cursor 的本地菜单回放也出现按键提示在单词中间折行 | 按顺序核对全部快捷键，分开倒计时与题目。Cursor 导航只认逐字完整的页脚 | `codex_notes_and_the_free_text_row_are_not_answers` 复用现场抓到的终端输出，`arrow_menus_are_navigated_without_digit_shortcuts` |
 | 12-20 | Pi 选择框已经显示，Fibo 仍判断为空闲 | 真 CLI 的行为 | 手写的样例把按键提示当成最后一行。Pi 1.10.0 的原生选择框把目录和用量画在下面，取消键也显示为 escape/ctrl+c | 按实际提示、边框和用量行识别正在显示的选择框 | `arrow_menus_are_navigated_without_digit_shortcuts`，离线原生选择框下移、回车返回 Beta，提交后不再提供按钮 |
 | 12-19 | Gemini 和 Kimi 都有会话记录，手机却收不到正在等人的菜单 | 真 CLI 的行为 | 检查启动命令和回放终端画面时已经指定了 Agent。让独立后台自己识别，Gemini 0.74.1 用 Node 执行 bin 链接，Kimi 2.10.1 把进程名改成了 kimi-code | 识别实际入口和运行时名称，仍要核实当前会话 | `installed_node_and_bun_entrypoints_keep_their_agent_identity`，真实 CLI 单选和命令审批复测 |
 | 12-19 | Kimi 的问题按 2 后停在复核页，尚未提交 | 真 CLI 的行为 | 单题也要第二次确认，单看选项页容易误判 | 问题页、复核页都只提示，命令审批仍能单独确认 | `the_phone_offers_only_single_key_answers_for_each_active_menu` |
