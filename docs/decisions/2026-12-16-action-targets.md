@@ -88,3 +88,7 @@ MOORING_LANG=zh cargo test -p fibo-app --features visual-test -- pane_menu::test
 同一轮在回复后还可能报错。窗口把用户看到的报错时间随 `CloseCompleted` 交给 Host。只有报错时间仍相同、完成回执和原目标仍匹配、也没有新输入、提问或后台工作时，才关闭该窗格。没看到报错的旧请求不能关闭出错的窗格。验收队列仍只接受「等你验收」，已保留的窗格不会在更新后补关。
 
 用 `cargo test -p fibo-core marking_a_failed_turn` 检查分屏，另用 `MOORING_FIXTURE_IMAGE_PROMPT=1 MOORING_FIXTURE_CODEX_LIMIT=1 python3 scripts/visual-check.py shots <修复提交> <输出目录> --pages Main,CompleteError` 对比完成动画结束后的画面。
+
+2026-12-20 用正在运行的 Claude Code 重验时发现，程序通过 OSC 7501 上报的 `error` 也会进入关闭前的检查。用户可以确认已经显示的主程序错误。执行关闭时，终端最新读到的主程序报告必须仍和后台发布的那条一致。未发布的新错误、子任务错误、等待输入或尚未结束的工作都保留窗格。旧后台仍会保留这种出错窗格。
+
+用 `cargo test -p fibo-host --test managed_session marking_an_idle_program_error` 检查从终端上报到关窗的完整路径。上面的对照命令改用 `MOORING_FIXTURE_CODEX_LIMIT=report`，可以同时覆盖日志和终端上报。

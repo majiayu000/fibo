@@ -32,7 +32,9 @@ impl Host {
                 let live = lock(terminal)?;
                 let tail = live.vt.tail_text(usize::from(live.rows))?;
                 let busy = live.exited
-                    || live.reports.pending()
+                    || live
+                        .reports
+                        .pending(self.recognition.terminal_reports.get(id))
                     || (!self.title_busy.contains_key(id)
                         && crate::agents::adapter(runtime).title_busy(&live.title) == Some(true));
                 (tail, busy)

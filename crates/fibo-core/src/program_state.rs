@@ -38,7 +38,9 @@ pub fn of_program(state: &str) -> Status {
 pub fn apply(c: &mut Content, r: &ProgramReport) {
     let turn = turn(&r.state);
     c.live_pending |= r.child_pending
-        || pending(&r.state)
+        // The visible failure itself is checked by CloseCompleted. Keep every
+        // independent reason to retain this pane, including an unfinished log.
+        || matches!(turn, Turn::Running | Turn::Waiting)
         || crate::status::pending_work(c)
         // A program's done report cannot dismiss a failure it hides from the user.
         || (c.turn == Turn::Error && turn == Turn::Completed)
