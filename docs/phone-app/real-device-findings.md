@@ -19,6 +19,7 @@
 
 | 日期 | 现象 | 类型 | 为什么之前看不到 | 修复 | 现在由什么守着 |
 |---|---|---|---|---|---|
+| 12-19 | 手机加号显示逐个确认，打开权限却勾着只读 | 真 CLI | 同一会话的 `turn_context` 是 `on-request` 加 `read-only`。摘要只看了审批策略，忽略了只读沙箱 | 这组条件按真菜单显示只读。旧日志重读，仍可逐次请求单个命令，不更改权限 | `remote_v2_gaps::model_and_permission_come_from_each_clis_log`，真机 `chat.sheet` 对照摘要和已选行 |
 | 12-19 | 25 列下 Codex 模型和档位菜单已打开，手机却报打不开 | 真 CLI | 模型、档位、权限标题换行，当前模型的标记另起一行。长目录把切换结果推到倒数第四行 | 按菜单原词拼接相邻的标题和当前标记，从输入框下方读取实际档位 | `codex_wraps_titles_current_and_the_footer_at_25_columns`、`remote_modes` |
 | 12-19 | 收起的追问短暂变回在跑，展开键消失 | 真 CLI | Codex 等待期间出现 `? 1 question · 9s`，之前采集的是没有秒数的同一个菜单 | 同时核对标题、题数、快捷键和输入框，只忽略变化的秒数，保留本题的按键标识 | `host/wait.rs` 对照有无秒数时的标识，`remote_message_safety` 在带秒数的画面上展开 |
 | 12-19 | Codex 0.179.0 展开三选一，手机仍显示在跑，点第二项无效 | 真 CLI | 提问后还有 `exec` 和分开记录的 `clock.sleep`。计时行不停刷新，读屏等不到静止，程序还报 working | 保留待答状态。运行时也检查收起和展开的菜单，按题干和选项核对原文，收起时只提供展开 | `async_question_tests`、`host/wait.rs` 的折行、缺题和缺号测试，真机 `card.question` |
