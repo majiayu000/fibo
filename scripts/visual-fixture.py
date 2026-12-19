@@ -23,7 +23,8 @@ MOORING_FIXTURE_QUOTA_PIN at prepare pins the given Agent key for StatusQuota.
 MOORING_FIXTURE_CONTEXT=1 at prepare states how full each session's context window is.
 MOORING_FIXTURE_IMAGE_PROMPT=1 shows a shared-daemon Codex pane whose first message
 contains a large pasted image. The terminal must bind from the prompt alone.
-With MOORING_FIXTURE_CODEX_LIMIT=1 its turn then stops on the usage limit (出错了), and
+With MOORING_FIXTURE_CODEX_LIMIT=1 its turn then stops on the usage limit (出错了).
+With MOORING_FIXTURE_CODEX_LIMIT=report the program also reports the error over OSC 7501.
 MOORING_WHY_EVIDENCE=1 at capture opens that pane's menu (1-menu.png) and its explanation.
 MOORING_LANG=en (or zh) at capture renders the window in that language; Settings-<Page> pages
 (Settings-General, Settings-Look, …) open the settings window.
@@ -351,6 +352,8 @@ if sys.argv[1] == 'prepare':
         (root / 'codex').symlink_to('/bin/sh')
         prompt = '看一下 [Image #1] 这个窗格为什么没有完成按钮？'
         script = f'printf "› %s\\n\\n• 正在检查窗格状态。\\n" {shlex.quote(prompt)}; read -r line'
+        if os.environ.get('MOORING_FIXTURE_CODEX_LIMIT') == 'report':
+            script = r"printf '\033]7501;state=error\007'; " + script
         launch = {'id': 'p0', 'space': 's0', 'argv': [str(root / 'codex'), '-c', script],
                   'cwd': str(project), 'cols': 100, 'rows': 30}
         assert 'Error' not in rpc(root, {'Launch': launch})
