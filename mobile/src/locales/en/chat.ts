@@ -111,6 +111,7 @@ export const chat: Record<string, Entry> = {
   复制: 'Copy',
   已复制: 'Copied',
   复制代码: 'Copy code',
+  '复制失败，重试': 'Copy failed. Try again',
   代码: 'Code',
   '已复制路径 {path}': 'Path copied: {path}',
   复制电脑路径: 'Copy computer path',
