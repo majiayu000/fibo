@@ -150,7 +150,6 @@ impl SettingsView {
         }
         if self.shows(Page::General, t!("日志文件"), cx) {
             let window_logs = fibo_platform::dirs::logs();
-            let host_log = self.runtime.as_ref().map(|r| r.join("host.log"));
             let buttons = div()
                 .flex()
                 .gap(px(T::S8))
@@ -160,7 +159,7 @@ impl SettingsView {
                             .on_click(move |_, _, cx| cx.reveal_path(&dir)),
                     )
                 })
-                .when_some(host_log, |d, path| {
+                .when_some(self.host_log.clone(), |d, path| {
                     d.child(
                         secondary("show-host-log", t!("后台日志"))
                             .on_click(move |_, _, cx| cx.reveal_path(&path)),

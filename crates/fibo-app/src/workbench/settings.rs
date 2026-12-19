@@ -393,6 +393,8 @@ pub(super) struct SettingsView {
     pub(super) query: Entity<Field>,
     /// The workspace's runtime directory, shown on 关于.
     runtime: Option<PathBuf>,
+    /// Local like the window log, even in a standalone attached window.
+    host_log: Option<PathBuf>,
     /// The action waiting for its new chord.
     pub(super) recording: Option<Action>,
     /// The default when the menu opened, then the current highlight.
@@ -492,6 +494,7 @@ impl SettingsView {
             installed_font_names: std::cell::OnceCell::new(),
             query,
             runtime,
+            host_log: None,
             recording: None,
             agent_menu: None,
             agent_scroll: gpui::ScrollHandle::new(),
