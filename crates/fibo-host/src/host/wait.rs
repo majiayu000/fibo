@@ -559,13 +559,15 @@ mod tests {
             (Agent::Cursor, "Question 1 of 1\n1. Where?\n› [ ] Alpha\n[ ] Beta\n↑/↓ option · ←/→ question · Space select · Enter next/submit · Esc to skip"),
             (Agent::Dsh, "Question\nWhere?\n› Alpha\nBeta\nOther…\n↑↓ move · enter select · \"Other…\" for free text · esc skip"),
             (Agent::Dsh, "Where?\n› 1. Alpha\n2. Beta\n↑/↓ • Tab custom • Enter • Esc interrupt\ndsh >"),
-            (Agent::Pi, "Where?\n→ Alpha\nBeta\n↑↓ navigate  enter select  esc cancel\n────"),
+            (Agent::Pi, "────\nWhere?\n→ Alpha\nBeta\n↑↓ navigate  enter select  escape/ctrl+c cancel\n────\n~/work\n0.0%/0 (auto)       unknown"),
+            (Agent::Pi, "────\nWhere?\nAlpha\n→ Beta\n↑↓ navigate  enter select  escape/ctrl+c cancel\n────\n~/work (main)\n↑204  1.8%/128k       example"),
         ] {
             let seen = explain(crate::screen_rules::bundled(agent), tail);
             assert_eq!(seen.question(), Some("Where?"));
             assert!(numbered_choices(&seen).is_empty());
             assert!(menu_key(&seen, "down") && menu_key(&seen, "enter"));
             assert!(!menu_key(&seen, "1"));
+            assert!(!explain(crate::screen_rules::bundled(agent), &format!("{tail}\nDone")).waiting());
         }
     }
 

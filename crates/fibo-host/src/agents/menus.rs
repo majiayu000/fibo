@@ -406,17 +406,29 @@ fn hermes(lines: &[&str]) -> Option<Prompt> {
 }
 
 fn pi(lines: &[&str]) -> Option<Prompt> {
-    let footer = bottom(lines)?;
-    if footer.split_whitespace().collect::<Vec<_>>()
-        != ["↑↓", "navigate", "enter", "select", "esc", "cancel"]
+    // Pi draws its working directory and context usage below the selector.
+    // A matching hint further back in the transcript is not a live selector.
+    let [panel @ .., footer, border, _cwd, usage] = lines else {
+        return None;
+    };
+    if !edge(border)
+        || !(usage.contains("%/") || usage.contains("?/"))
+        || !footer.split_whitespace().eq([
+            "↑↓",
+            "navigate",
+            "enter",
+            "select",
+            "escape/ctrl+c",
+            "cancel",
+        ])
     {
         return None;
     }
-    let cursor = lines.iter().rposition(|s| s.starts_with("→ "))?;
-    let title = lines[..cursor]
-        .iter()
-        .rev()
-        .find(|s| s.ends_with(['?', '？']))?;
+    let top = panel.iter().rposition(|s| edge(s))?;
+    let (title, options) = panel[top + 1..].split_first()?;
+    if !title.ends_with(['?', '？']) || !options.iter().any(|s| s.starts_with("→ ")) {
+        return None;
+    }
     Some((title.to_string(), Action::Navigate))
 }
 
