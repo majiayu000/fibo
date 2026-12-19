@@ -184,6 +184,9 @@ pub enum Edit {
         run: AgentRun,
         input: u64,
         turn: String,
+        /// Only a failure already shown when the user marked the pane may close it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        failed_at: Option<u64>,
         version: String,
     },
     AssignTask {

@@ -408,6 +408,7 @@ fn mark(h: &Host) -> Edit {
         input: w.review_input(&s.id).unwrap(),
         run: w.agent_run("first").unwrap(),
         turn: seen.turn,
+        failed_at: w.content.get(&s.id).and_then(|c| c.failed_at()),
         version,
     }
 }

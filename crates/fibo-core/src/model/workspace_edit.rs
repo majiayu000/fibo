@@ -563,21 +563,20 @@ impl Workspace {
                 run,
                 input,
                 turn,
+                failed_at,
                 version,
             } => {
                 let changed = t!("完成记录、运行的 Agent 或轮次已变化，已保留画面");
                 let facts = snapshot.ok_or(changed)?;
                 let s = facts.current_agent(&run.terminal).ok_or(changed)?;
+                let c = facts.content.get(&s.id).ok_or(changed)?;
                 if s.outcome != Outcome::Completed
                     || facts.session_outcome_version(&s.id).as_ref() != Some(&version)
                     || facts.current_turn(&s.id) != Some(turn.as_str())
                     || facts.agent_run(&run.terminal).as_ref() != Some(&run)
                     || crate::status::live_terminal(facts, s).is_none()
-                    || facts
-                        .content
-                        .get(&s.id)
-                        .and_then(|c| c.ended_turn())
-                        .is_none()
+                    || c.failed_at() != failed_at
+                    || (failed_at.is_none() && c.ended_turn().is_none())
                 {
                     return Err(changed.into());
                 }
