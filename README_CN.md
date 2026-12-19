@@ -52,9 +52,9 @@
 brew install --cask majiayu000/tap/fibo
 ```
 
-打开 Fibo，在它的终端里运行 `claude` 或 `codex`，会话就会出现在左栏。从 GitHub 下载的发布版会自己更新，用 Homebrew 装的用 `brew upgrade --cask fibo` 更新（见[常见问题](#常见问题)里的「怎么更新」）。
+打开 Fibo，在它的终端里运行 `claude` 或 `codex`，会话就会出现在左栏。macOS 从 GitHub 下载的版本可在 Fibo 里更新；用 Homebrew 装的请运行 `brew upgrade --cask fibo`（见[常见问题](#常见问题)里的「怎么更新」）。
 
-**Windows（预览版）：** 运行 `Fibo-Setup-<版本>.exe`，只装给当前用户，不用管理员权限。安装程序还没有代码签名，SmartScreen 会提示「未知发布者」：点「更多信息」，再点「仍要运行」。Windows 版不会自己更新，要更新就运行新版安装程序；更新前先结束 Fibo 里的终端：Windows 上的后台还不能把终端交给新版本。0.1.4 在真 Windows x64 机器上试过。
+**Windows（预览版）：** 从官方发布页下载并运行 `Fibo-Setup-<版本>.exe`。只为当前用户安装，不需要管理员权限。预览版安装包尚未签名，Windows 可能提示发布者未知。更新方法见[常见问题](#常见问题)。0.1.4 在 Windows x64 实机上测试过。
 
 **Linux（预览版）：** Ubuntu 24.04，x64 或 arm64：`sudo apt install ./fibo_<版本>_amd64.deb`（或 `fibo_<版本>_arm64.deb`）。不会自己更新：和 Mac 版一样每天向 GitHub 查一次，有新版本时状态栏显示并给出发布页链接；要更新就装新版的包。目前在 CI 和全新容器里装过、跑过，还没在真桌面上试。
 
@@ -156,7 +156,11 @@ App 只会自动检查更新，每天最多向 GitHub API 查询一次最新版�
 「设置 › 通用 › 查 PR 和 CI 状态」默认关闭。打开后，查看看板卡片、打开卡片详情或悬停在侧栏会话上时，Fibo 会用会话所在电脑的 `gh` 查询 GitHub，每台电脑的每个目录每分钟最多查一次。未安装 `gh`、未登录或断网时不显示 PR 信息。其余联网由你触发，包括获取远程插件目录、添加的 webhook 和 SSH 电脑，以及安装的插件。
 
 **怎么更新？**
-发布版每天向 GitHub 查一次，有新版本时状态栏会显示，点它或在「设置 › 关于 › 检查更新」里更新。Fibo 下载发布的 zip，按发布里的 `SHA256SUMS` 校验，确认是 Fibo 的 Developer ID（团队 `C5UWZ934C2`）签名并通过 Gatekeeper，再把它换到正在运行的 App 的位置并重启；终端都继续运行。任何一项校验不通过都不会安装。用 Homebrew 装的请运行 `brew upgrade --cask fibo`；App 所在的文件夹没有写权限（比如 App 属于 root）时请从发布页下载。从源码运行的版本不自动更新，`git pull` 后重新构建。
+**macOS（直接下载版）：** Fibo 每天向 GitHub 检查一次。有新版时可以点状态栏，也可以在「设置 › 关于」里检查。Fibo 按 `SHA256SUMS` 校验 ZIP，再核对 Fibo 的 Developer ID（团队 `C5UWZ934C2`）和 Gatekeeper，随后替换并重启应用，正在运行的终端会交给新版本。如果应用目录不可写，请从发布页下载。Homebrew 安装请用 `brew upgrade --cask fibo`。
+
+**Windows（安装版预览）：** Fibo 提示有新版时，点击即可开始更新。请先结束终端里的工作：安装程序会关闭正在运行的终端，再启动新版本。Fibo 会对照发布页的 SHA-256 校验和，安装包本身仍未签名。0.1.3 及更早版本，或无法在应用内更新时，请从官方发布页下载安装包。
+
+**Ubuntu 预览版：** 从发布页下载并手动安装新版 `.deb`。从源码构建的版本请拉取更新后重新构建。
 
 **Fibo 会改我的 Agent 配置吗？**
 hook 只在你安装时才写进 Agent 的配置文件：`fibo hooks install`、「设置 › 通用」，或在第一次打开的欢迎页里勾着「启动时一起装上」启动 Agent（默认勾着，页面上写明改哪个文件）。`fibo hooks uninstall` 会移除。不装 hook 时，状态从对话记录和画面读。
