@@ -35,6 +35,8 @@ for added, phases in [(0, ['select', 'readback']), (8, ['scroll', 'scroll-readba
         for phase in phases:
             scene = out / phase
             scene.mkdir(parents=True, exist_ok=True)
+            # SIGTERM leaves the previous host's socket behind. Wait for the new one.
+            (root / 'rt/workbench.sock').unlink(missing_ok=True)
             with (scene / 'host.log').open('w') as host_log:
                 host = subprocess.Popen([str(binaries / 'fibo'), 'serve', '--runtime', str(root / 'rt')],
                                         env=env, cwd=root, stdout=host_log, stderr=subprocess.STDOUT)
