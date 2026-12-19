@@ -85,7 +85,11 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   const t = useTheme();
   const online = m?.status === 'online';
   const tools = speaksV2(m);
-  const unsentItems = useOutbox();
+  const queued = useOutbox();
+  // Android can swallow the next tap if the pressed row unmounts before the finger lifts.
+  // Keep just this chat's rows on screen. The outbox itself drops the message immediately.
+  const [heldOutbox, setHeldOutbox] = useState<Unsent[] | null>(null);
+  const unsentItems = heldOutbox ?? queued;
 
   const [cached] = useState(() => {
     if (cardSession === null) return null;
@@ -596,10 +600,10 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           <Theirs m={l.m} agent={agent} onTools={toTools} onFile={toFile} />
         )
       ) : (
-        <UnsentLine item={l.item} device={device} />
+        <UnsentLine item={l.item} device={device} onHoldChange={(held) => setHeldOutbox(held ? outbox : null)} />
       );
     },
-    [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal, session, device, running, awaitingReply, displayedTurn],
+    [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal, session, device, running, awaitingReply, displayedTurn, outbox],
   );
 
   return (
