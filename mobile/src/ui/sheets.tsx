@@ -4,7 +4,7 @@ import { type ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, TextInput, View } from 'react-native';
 import { remote } from '../remote/hub';
 import { CodeView, LINE } from './codeview';
-import { copyWithNote } from './copy';
+import { createCopyNotice } from './copy';
 import { KeyboardSafe, useBottomOverKeyboard } from './keyboard';
 import { Btn, Notice, Wide, noOutline } from './kit';
 import { opensAtEnd, screenText, textRows } from './toolview';
@@ -111,11 +111,10 @@ export function TerminalSheet({ visible, machine, terminal, onClose }: { visible
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [note, setNote] = useState('');
-  const closed = useRef(false);
+  const [copyNotice] = useState(() => createCopyNotice(setNote));
   const { width } = useWindowDimensions();
   const rows = useMemo(() => textRows(text), [text]);
   useEffect(() => {
-    closed.current = !visible;
     if (!visible) return;
     let live = true;
     setLoaded(false);
@@ -123,9 +122,7 @@ export function TerminalSheet({ visible, machine, terminal, onClose }: { visible
     const r = remote(machine);
     if (!r) {
       setError(tr('电脑没连上'));
-      return () => {
-        closed.current = true;
-      };
+      return copyNotice.cancel;
     }
     setError('');
     r.request<{ text?: string }>('read', { terminal, lines: 40 })
@@ -139,14 +136,14 @@ export function TerminalSheet({ visible, machine, terminal, onClose }: { visible
       });
     return () => {
       live = false;
-      closed.current = true;
+      copyNotice.cancel();
     };
-  }, [visible, machine, terminal]);
+  }, [visible, machine, terminal, copyNotice]);
   return (
     <Frame visible={visible} onClose={onClose}>
       <View style={s.head}>
         <Text style={[s.title, { color: t.text }]}>{tr('终端最后几行')}</Text>
-        <Btn label={tr('复制')} onPress={() => copyWithNote(text, tr('已复制'), setNote, () => closed.current)} disabled={!text || !!error} />
+        <Btn label={tr('复制')} onPress={() => copyNotice.copy(text, tr('已复制'))} disabled={!text || !!error} />
       </View>
       {!!note && <Notice text={note} style={{ paddingVertical: 2 }} />}
       {text && !error ? (

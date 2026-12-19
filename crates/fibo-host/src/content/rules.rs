@@ -181,6 +181,34 @@ fn strip_wrapper_tags(clean: &mut String) {
     }
 }
 
+/// Claude Code logs local shell input and its two output streams as user messages.
+/// An example quoted in a normal prompt, or a partial record, stays literal.
+pub(crate) fn claude_input(row: &Value) -> String {
+    let raw = text(&row["message"]["content"]);
+    if row["rowSource"] != "local" {
+        return raw;
+    }
+    if let Some(cmd) = raw
+        .strip_prefix("<bash-input>")
+        .and_then(|s| s.strip_suffix("</bash-input>"))
+    {
+        return format!("! {cmd}");
+    }
+    let Some((out, err)) = raw
+        .strip_prefix("<bash-stdout>")
+        .and_then(|s| s.strip_suffix("</bash-stderr>"))
+        .and_then(|s| s.split_once("</bash-stdout><bash-stderr>"))
+    else {
+        return raw;
+    };
+    let separator = if out.is_empty() || err.is_empty() || out.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    format!("{out}{separator}{err}")
+}
+
 // Strip bounded, explicit wrappers; do not infer the author of arbitrary unmarked prose.
 pub(crate) fn user_text(s: &str) -> String {
     let mut clean = s.to_owned();

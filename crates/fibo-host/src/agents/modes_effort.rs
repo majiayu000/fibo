@@ -4,7 +4,7 @@
 //! move it, `s` sets it for this session only and it says `Set effort level to high (this
 //! session only)`. Its footer's `● high · /effort` comes and goes, so what is on is read off the
 //! slider. Codex: the second step of `/model` for the model in use, `(current)` on the one on,
-//! with Max and Ultra one menu further under `More reasoning…`; `s` for this session, and its
+//! with Max and Ultra one menu further under `More reasoning…`; the session key is on the menu. Its
 //! footer then says `GPT-6.1-Sol xhigh`.
 use super::{read, Changed, Steps, NOT_FOUND};
 use crate::agents::modes::Menu;
@@ -262,6 +262,22 @@ impl Steps<'_> {
         })
     }
 
+    /// Enter used to change the default. Only send the key labeled for this session.
+    pub(super) fn choose_codex_level(&self, menu: &Menu, depth: usize) -> io::Result<()> {
+        let key = menu.keys.split('·').find_map(|hint| match hint.trim() {
+            "enter session" => Some("enter"),
+            "s session" => Some("s"),
+            _ => None,
+        });
+        let Some(key) = key else {
+            self.close(depth)?;
+            return Err(io::Error::other(t!(
+                "菜单没有只改这次会话的选项，没有换，请在终端里换"
+            )));
+        };
+        self.keys(&[key])
+    }
+
     pub(super) fn set_codex_effort(&self, choice: &str) -> io::Result<Changed> {
         let levels = self.codex_levels_open()?;
         let row = |m: &Menu| {
@@ -290,13 +306,7 @@ impl Steps<'_> {
         let menu = self.point(title, &menu, &label).inspect_err(|_| {
             let _ = self.close(deep - 1);
         })?;
-        if !read::offers_session(&menu.keys) {
-            self.close(deep)?;
-            return Err(io::Error::other(t!(
-                "菜单没有只改这次会话的选项，没有换，请在终端里换"
-            )));
-        }
-        self.keys(&["s"])?;
+        self.choose_codex_level(&menu, deep)?;
         let word = codex_word(choice);
         let took = self.wait(Duration::from_secs(3), |t| {
             codex_footer_level(t).filter(|w| *w == word)

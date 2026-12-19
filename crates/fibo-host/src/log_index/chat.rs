@@ -9,6 +9,7 @@ use serde_json::Value;
 use std::io;
 
 mod backfill;
+mod history;
 #[cfg(test)]
 mod queued_tests;
 

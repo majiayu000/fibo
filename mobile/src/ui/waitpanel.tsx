@@ -52,9 +52,9 @@ export function WaitPanel({
             <Btn label={tr('回车')} disabled={!settled.ready} onPress={() => press('enter')} />
           </>
         )}
-        {canKey && <Btn label="Esc" disabled={!settled.ready} onPress={() => press('esc')} />}
+        {canKey && !view.queued && <Btn label="Esc" disabled={!settled.ready} onPress={() => press('esc')} />}
       </View>
-      {canKey && !!view.options.length && (
+      {canKey && !view.queued && !!view.options.length && (
         <Text style={{ color: t.dim, fontSize: 12, lineHeight: 17 }}>
           {view.plan ? tr('要修改计划，请在电脑上输入') : tr('要填写其他答案，请在电脑上输入')}
         </Text>

@@ -585,3 +585,78 @@ fn send_now_rejects_old_targets_and_types_the_queue_key_for_the_current_turn() {
     r.ok(current);
     h.wait_screen("queue", "PRESSED=1b5b31333b3575");
 }
+
+#[test]
+fn claude_local_shell_messages_preserve_the_command_and_both_streams() {
+    let h = Host::start();
+    let line = |id: &str, source: &str, text: &str| {
+        json!({
+            "type": "user", "uuid": id, "cwd": "/tmp", "entrypoint": "cli",
+            "userType": "external", "rowSource": source, "message": { "content": text }
+        })
+    };
+    let rows = [
+        line("1", "local", "<bash-input>echo hi</bash-input>"),
+        line(
+            "2",
+            "local",
+            "<bash-stdout>hi\n</bash-stdout><bash-stderr>oops</bash-stderr>",
+        ),
+        line(
+            "3",
+            "local",
+            "<bash-stdout>next</bash-stdout><bash-stderr></bash-stderr>",
+        ),
+        line(
+            "4",
+            "local",
+            "<bash-stdout></bash-stdout><bash-stderr>err</bash-stderr>",
+        ),
+        line("5", "other", "<bash-input>literal</bash-input>"),
+        line("6", "local", "explain <bash-input>x</bash-input>"),
+        line("7", "local", "<bash-stdout>partial"),
+    ];
+    h.claude("local", Path::new("/tmp"), &rows, "sleep 60");
+    let mut r = Remote::open(&h, None, &[]);
+    wait_phase(&mut r, "local", "working");
+    let page = r.ok(json!({ "op": "chat", "terminal": "local" }));
+    let text: Vec<_> = page["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        text,
+        [
+            "! echo hi",
+            "hi\noops",
+            "next",
+            "err",
+            "<bash-input>literal</bash-input>",
+            "explain <bash-input>x</bash-input>",
+            "<bash-stdout>partial"
+        ]
+    );
+}
+
+#[test]
+fn claude_local_queue_uses_the_working_phase_shown_on_the_phone() {
+    let h = Host::start();
+    let rows = [
+        json!({"type":"user", "uuid":"old", "cwd":"/tmp", "entrypoint":"cli", "userType":"external", "message":{"content":"last request"}}),
+        json!({"type":"assistant", "uuid":"failed", "isApiErrorMessage":true, "message":{"content":"error"}}),
+    ];
+    let reader = "import os; data = b''\nwhile len(data) < 7: data += os.read(0, 7 - len(data))\nprint('PRESSED=' + data.hex(), flush=True)\nos.read(0, 1)";
+    let shell = format!(
+        "stty -icanon -echo; echo 'esc to interrupt'; echo 'Queued · ctrl+enter to send now'; python3 -c {}",
+        shell_quote(reader)
+    );
+    h.claude("local", Path::new("/tmp"), &rows, &shell);
+    h.wait_screen("local", "Queued");
+    let mut r = Remote::open(&h, None, &[]);
+    wait_phase(&mut r, "local", "working");
+    let current = r.scoped(json!({ "op": "sendnow", "terminal": "local" }));
+    r.ok(current);
+    h.wait_screen("local", "PRESSED=1b5b31333b3575");
+}

@@ -177,9 +177,21 @@ impl Host {
             // Numbered buttons and their labels must describe the same observation.
             // A transcript from an earlier dialog may still be waiting for input.
             if let Some(question) = seen.question() {
-                if seen.rule().is_some_and(|r| r.id == "choice") {
-                    c.waiting = question.to_owned();
-                    c.choices = wait::numbered_choices(seen);
+                if seen.rule().is_some_and(|r| r.id == "queued_question") {
+                    c.waiting = fibo_core::remote_cards::QUEUED_QUESTION.into();
+                    c.choices.clear();
+                } else if seen
+                    .rule()
+                    .is_some_and(|r| matches!(r.id.as_str(), "choice" | "async_choice"))
+                {
+                    let labels = wait::numbered_choices(seen);
+                    let original = self
+                        .workspace
+                        .content
+                        .get(&s.id)
+                        .map_or(question, |log| wait::choice_title(log, question, &labels));
+                    c.waiting = original.to_owned();
+                    c.choices = labels;
                 } else if crate::screen_plan::is_plan(seen) {
                     c.waiting = seen.plan.as_deref().unwrap_or(question).to_owned();
                     c.choices.clear();
@@ -199,6 +211,16 @@ impl Host {
             let Some(c) = w.content.get_mut(&s.id).map(std::sync::Arc::make_mut) else {
                 continue;
             };
+            // Codex still reports "working" while a follow-up awaits an answer.
+            // Only its live prompt can keep that question above a working report.
+            if r.state == "working"
+                && s.terminal
+                    .as_ref()
+                    .and_then(|t| self.screen_waits.get(t))
+                    .is_some_and(wait::async_prompt)
+            {
+                continue;
+            }
             fibo_core::program_state::apply(c, r);
         }
         // A job left in the background keeps a stopped turn working; a server does not.

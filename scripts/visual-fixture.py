@@ -23,6 +23,8 @@ MOORING_FIXTURE_QUOTA_PIN at prepare pins the given Agent key for StatusQuota.
 MOORING_FIXTURE_CONTEXT=1 at prepare states how full each session's context window is.
 MOORING_FIXTURE_IMAGE_PROMPT=1 shows a shared-daemon Codex pane whose first message
 contains a large pasted image. The terminal must bind from the prompt alone.
+With MOORING_FIXTURE_CODEX_LIMIT=1 its turn then stops on the usage limit (出错了), and
+MOORING_WHY_EVIDENCE=1 at capture opens that pane's menu (1-menu.png) and its explanation.
 MOORING_LANG=en (or zh) at capture renders the window in that language; Settings-<Page> pages
 (Settings-General, Settings-Look, …) open the settings window.
 MOORING_FIXTURE_MACHINES=1 at prepare lists two other computers that never connect, for
@@ -369,6 +371,12 @@ if sys.argv[1] == 'prepare':
                     {'type': 'input_text', 'text': '</image>'}, {'type': 'input_text', 'text': prompt}]}),
                 ('response_item', {'type': 'message', 'role': 'assistant', 'content': [
                     {'type': 'output_text', 'text': '正在检查窗格状态。'}]})]
+        if os.environ.get('MOORING_FIXTURE_CODEX_LIMIT'):
+            # New Codex ends a failed turn with task_complete and the reason beside it.
+            limit = ('You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase '
+                     'more credits or try again at Dec 22nd, 2026 7:04 AM.')
+            rows.append(('event_msg', {'type': 'task_complete', 'turn_id': 't1', 'last_agent_message': None,
+                                       'error': {'message': limit, 'codex_error_info': 'usage_limit_exceeded'}}))
         data = ''.join(json.dumps({'timestamp': now, 'type': t, 'payload': p}) + '\n' for t, p in rows)
         (root / 'turn').write_text(data)
         (root / 'turn').rename(logs / 'visual-image.jsonl')
@@ -516,6 +524,7 @@ else:
         # The Search page types this instead of its default query (反馈).
         if os.environ.get('MOORING_SEARCH_QUERY'): env['MOORING_SEARCH_QUERY'] = os.environ['MOORING_SEARCH_QUERY']
         if os.environ.get('MOORING_SETTINGS_QUERY'): env['MOORING_SETTINGS_QUERY'] = os.environ['MOORING_SETTINGS_QUERY']
+        if os.environ.get('MOORING_WHY_EVIDENCE'): env['MOORING_WHY_EVIDENCE'] = '1'
         result = subprocess.run([str(BIN / 'fibo-app'), '--runtime', str(root / 'runtime'), '--visual-evidence', str(directory)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
         if (root / 'fake-gh/gh.calls').is_file():
             (directory / 'gh.calls').write_bytes((root / 'fake-gh/gh.calls').read_bytes())

@@ -1,6 +1,6 @@
 //! Claude Code: `~/.claude/projects` transcripts, every record naming its session.
 use super::{home_dir, temporary, Adapter, Hint, OfficialAnswer, Pending, UsageState};
-use crate::content::{claims_done, text, user_text, Parser};
+use crate::content::{claims_done, claude_input, text, user_text, Parser};
 use fibo_core::content::{short, Source, Turn};
 use fibo_core::model::AgentSession;
 use fibo_core::protocol::{TerminalNote, CLAUDE_TRANSCRIPT_OFF};
@@ -243,7 +243,7 @@ impl Adapter for Claude {
         }
         let said = match m["type"].as_str() {
             Some("queue-operation") => text(&m["content"]),
-            Some("user") => text(&m["message"]["content"]),
+            Some("user") => claude_input(m),
             _ => return,
         };
         parser.machine_prompt(&said);
@@ -316,7 +316,7 @@ impl Adapter for Claude {
         // The summary a compaction writes is shaped like a prompt but asks nothing:
         // a conversation compacted after its last reply has still finished.
         if ty == "user" && v["isMeta"] != true && v["isCompactSummary"] != true {
-            let said = text(blocks);
+            let said = claude_input(v);
             // Esc: Claude Code records this line and, most times, nothing else until the
             // next prompt; no Stop hook fires. The turn ended there.
             if said
