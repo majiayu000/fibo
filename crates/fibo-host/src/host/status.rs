@@ -366,7 +366,7 @@ pub(super) fn check_screen_wait(
     {
         return Ok(Some(settle));
     }
-    if seen.approval().is_some() || crate::screen_plan::is_plan(&seen) {
+    if seen.approval().is_some() || crate::screen_plan::requires_context(&seen) {
         let context = lock(terminal)?.vt.tail_text(400)?;
         approval::bind_context(&mut seen, &context)?;
     }
@@ -401,8 +401,9 @@ pub(super) fn check_screen_wait(
         let before = host.screen_waits.get(id).and_then(|e| e.question());
         wait_log::waiting(before, id, host.workspace.current_agent(id), seen, &tail);
     }
+    let approval = seen.as_ref().is_some_and(|s| s.blocks_chat_input());
     host.set_screen_wait(id, seen)?;
-    host.http_ask_read(shared, id, !veto)?;
+    host.http_ask_read(shared, id, approval)?;
     if !veto {
         return Ok(None);
     }

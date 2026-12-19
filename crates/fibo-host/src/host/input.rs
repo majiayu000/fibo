@@ -36,6 +36,8 @@ struct Queued {
 struct Queue {
     state: Mutex<Queued>,
     typed: Arc<AtomicU64>,
+    #[cfg(test)]
+    written: std::sync::OnceLock<mpsc::Sender<Vec<u8>>>,
     idle: Condvar,
     message: Mutex<()>,
 }
@@ -83,6 +85,14 @@ impl Drop for InputPause {
 }
 
 impl Input {
+    /// Observe successful PTY writes before a shell can interpret control keys.
+    #[cfg(test)]
+    pub(super) fn observe_writes(&self) -> mpsc::Receiver<Vec<u8>> {
+        let (tx, rx) = mpsc::channel();
+        self.queue.written.set(tx).unwrap();
+        rx
+    }
+
     fn channel() -> (Self, mpsc::Receiver<Write>) {
         let (sender, receiver) = mpsc::channel();
         let input = Self {
@@ -127,7 +137,12 @@ impl Input {
                         if pointer {
                             write_pointer(&mut writer, &bytes)
                         } else {
-                            writer.write(&bytes)
+                            writer.write(&bytes)?;
+                            #[cfg(test)]
+                            if let Some(tx) = queue.written.get() {
+                                let _ = tx.send(bytes);
+                            }
+                            Ok(())
                         }
                     });
                     match done {

@@ -179,10 +179,16 @@ impl Host {
             // Numbered buttons and their labels must describe the same observation.
             // A transcript from an earlier dialog may still be waiting for input.
             if let Some(question) = seen.question() {
-                if seen.rule().is_some_and(|r| r.id == "queued_question") {
+                if seen.display_only() || seen.blocks_chat_input() && !c.choices.is_empty() {
+                    c.waiting = question.to_owned();
+                    c.choices.clear();
+                } else if seen.rule().is_some_and(|r| r.id == "queued_question") {
                     c.waiting = fibo_core::remote_cards::QUEUED_QUESTION.into();
                     c.choices.clear();
-                } else if seen
+                } else if matches!(
+                    seen.action(),
+                    Some(crate::agents::menus::Action::Choices(_))
+                ) || seen
                     .rule()
                     .is_some_and(|r| matches!(r.id.as_str(), "choice" | "async_choice"))
                 {

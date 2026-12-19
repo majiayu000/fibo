@@ -32,6 +32,14 @@ pub(crate) fn described_approval(
         .approval()
         .ok_or_else(|| io::Error::other(t!("画面上现在没有审批")))?
         .to_owned();
+    if let Some(crate::agents::menus::Action::Approval { subject, .. }) = seen.action() {
+        return Ok(Ask {
+            kind: question.clone(),
+            question,
+            subject: subject.clone(),
+            ..Default::default()
+        });
+    }
     let a = approval_ask(tail).unwrap_or_default();
     Ok(Ask {
         instance: None,

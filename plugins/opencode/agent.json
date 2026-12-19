@@ -168,7 +168,7 @@
   },
   "screen_rules": {
     "id": "opencode",
-    "version": "2026.12.10.1",
+    "version": "2026.12.19.1",
     "bottom_lines": 30,
     "rules": [
       {
@@ -195,6 +195,49 @@
             "△ Permission required"
           ]
         }
+      },
+      {
+        "id": "choice",
+        "name": "选择题",
+        "state": "waiting",
+        "note": "OpenCode 2.5.1 的单题表单。数字直接提交，颜色标出当前项。多选、分页、输入和复核页没有这组按键。",
+        "anchor": {
+          "contains": [
+            "↑↓ select",
+            "enter submit",
+            "esc dismiss"
+          ]
+        },
+        "anchor_within": 1,
+        "menu": {
+          "side": "above"
+        },
+        "ask": "above_menu",
+        "not": [
+          {
+            "contains": [
+              "⇆ tab",
+              "enter submit"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "form",
+        "name": "选择题",
+        "state": "waiting",
+        "note": "多题、复核或局部表单只提示，在终端处理。",
+        "anchor": {
+          "contains": [
+            "enter ",
+            "esc dismiss"
+          ]
+        },
+        "anchor_within": 1,
+        "menu": {
+          "side": "none"
+        },
+        "ask": "above_anchor"
       }
     ]
   },
