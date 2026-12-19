@@ -84,6 +84,11 @@ impl Workbench {
             "StatusQuota" => self.statusbar = Some(super::statusbar::StatusPop::Quota),
             // Main is the window as it opens (docs/ui-v3/v3-4.png); 看进度's card has its own.
             "Main" | "MainSpace" | "UnboundAgent" | "EmptyTab" => {}
+            // MOORING_FIXTURE_IMAGE_PROMPT=1 MOORING_FIXTURE_CODEX_LIMIT=1
+            "CompleteError" => {
+                assert!(matches!(self.pane_status("p0"), Some((Status::Error, _))));
+                self.visual_complete("p0", cx);
+            }
             // 标记完成 on it, in its menu; asked for real, the fixture's screen names no
             // conversation, so the host's answer opens the close-only confirmation.
             "UnboundAgentMenu" => {
