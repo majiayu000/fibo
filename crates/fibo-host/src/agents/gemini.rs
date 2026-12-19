@@ -28,8 +28,11 @@ impl Adapter for Gemini {
     }
     fn runs(&self, executable: &str, script: Option<&str>) -> bool {
         executable == "gemini"
-            || script
-                .is_some_and(|s| s.contains("/@google/gemini-cli/") && s.ends_with("/index.js"))
+            || script.is_some_and(|s| {
+                super::npm_bin(executable, s, "gemini")
+                    || s.ends_with("/@google/gemini-cli/bundle/gemini.js")
+                    || (s.contains("/@google/gemini-cli/") && s.ends_with("/index.js"))
+            })
     }
     fn process_session(&self, _pid: u32, args: &[String]) -> (Option<String>, bool) {
         let id = super::session_arg(

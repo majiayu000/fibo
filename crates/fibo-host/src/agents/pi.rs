@@ -35,13 +35,16 @@ impl Adapter for Pi {
         }
     }
     fn runs(&self, executable: &str, script: Option<&str>) -> bool {
-        executable == if self.0 { "omp" } else { "pi" }
+        let command = if self.0 { "omp" } else { "pi" };
+        executable == command
             || script.is_some_and(|s| {
-                if self.0 {
-                    s.ends_with("/@oh-my-pi/pi-coding-agent/src/cli.ts")
-                } else {
-                    s.ends_with("/@earendil-works/pi-coding-agent/dist/bundle/cli.js")
-                }
+                super::npm_bin(executable, s, command)
+                    || if self.0 {
+                        s.ends_with("/@oh-my-pi/pi-coding-agent/dist/cli.js")
+                            || s.ends_with("/@oh-my-pi/pi-coding-agent/src/cli.ts")
+                    } else {
+                        s.ends_with("/@earendil-works/pi-coding-agent/dist/bundle/cli.js")
+                    }
             })
     }
     fn process_session(&self, _: u32, args: &[String]) -> (Option<String>, bool) {

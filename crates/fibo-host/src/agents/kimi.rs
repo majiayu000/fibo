@@ -35,8 +35,13 @@ impl Adapter for Kimi {
             .unwrap_or_else(|| home.join(".kimi-code"))
             .join("sessions")
     }
-    fn runs(&self, executable: &str, _script: Option<&str>) -> bool {
-        executable == "kimi"
+    fn runs(&self, executable: &str, script: Option<&str>) -> bool {
+        // Kimi 2 sets process.title to "kimi-code" after launching as "kimi".
+        matches!(executable, "kimi" | "kimi-code")
+            || script.is_some_and(|s| {
+                super::npm_bin(executable, s, "kimi")
+                    || s.ends_with("/@moonshot-ai/kimi-code/dist/main.mjs")
+            })
     }
     fn process_session(&self, _pid: u32, args: &[String]) -> (Option<String>, bool) {
         let id = super::session_arg(
