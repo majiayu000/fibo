@@ -531,22 +531,17 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_phone_menu_press_delivers_only_the_verified_key_to_the_pty() {
+        let argv = fibo_platform::shell::stay(&fibo_platform::shell::interactive());
         for (agent, text, key, expected) in [
             (Agent::Grok, "Where?\n1 (○) Alpha\n2 (○) Beta\nTab:next answer  Esc:back", "2", "2"),
             (Agent::Cursor, "Question 1 of 1\n1. Where?\n› [ ] Alpha\n[ ] Beta\n↑/↓ option · ←/→ question · Space select · Enter next/submit · Esc to skip", "down", "\x1b[B"),
             (Agent::Cursor, "$ echo test\nRun this command?\n→ Run (once) (y)\nSkip & tell the agent what to do instead (esc or n)", "reject", "\x03"),
             (Agent::Grok, "┃\n┃  Print the example\n┃  echo test\n┃\n┃  1 (●) Yes, proceed\n┃  2 (○) No, reject (type to add feedback)\n1/2:select  Tab:next option  Ctrl+C:cancel", "allow", "1"),
         ] {
-            let script = format!("stty raw -echo && : >ready && dd bs=1 count={} of=key 2>/dev/null; read -r end", expected.len());
-            let (mut host, mut child, root) = terminal(&["/bin/sh".into(), "-c".into(), script], agent, text);
-            let until = Instant::now() + Duration::from_secs(15);
-            while !root.join("ready").exists() {
-                assert!(Instant::now() < until);
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            let (mut host, mut child, root) = terminal(&argv, agent, text);
+            let written = host.terminals["t"].lock().unwrap().input.observe_writes();
             let mut seen = crate::screen_rules::explain(crate::screen_rules::rules(agent), text);
             let ask = if seen.approval().is_some() { bind_context(&mut seen, text).unwrap() } else { None };
             host.set_screen_wait("t", Some(seen)).unwrap();
@@ -567,12 +562,7 @@ mod tests {
                 press(instance.clone()).unwrap();
                 assert!(press(instance).is_err());
             }
-            let file = root.join("key");
-            while !fs::metadata(&file).is_ok_and(|m| m.len() >= expected.len() as u64) {
-                assert!(Instant::now() < until);
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            assert_eq!(fs::read(file).unwrap(), expected.as_bytes(), "{agent:?}");
+            assert_eq!(written.try_iter().collect::<Vec<_>>(), [expected.as_bytes()], "{agent:?}");
             let _ = child.kill();
             let _ = child.wait();
             drop(shared);
