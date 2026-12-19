@@ -115,6 +115,9 @@ fn model_and_permission_come_from_each_clis_log() {
         (p.card.model.as_str(), p.card.permission.as_str()),
         ("gpt-6.1-sol", "全部放行")
     );
+    codex(&mut p, "on-request", "read-only");
+    assert_eq!(p.card.permission, "只读");
+    assert_eq!(p.card.permission_full, Some(false));
     codex(&mut p, "on-request", "workspace-write");
     assert_eq!(p.card.permission, "逐个确认", "a later turn's policy wins");
     assert_eq!(p.card.unknown_records, 0);
