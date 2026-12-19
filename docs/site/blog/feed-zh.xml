@@ -4,8 +4,16 @@
   <link href="https://fibo.page/blog/zh.html"/>
   <link rel="self" href="https://fibo.page/blog/feed-zh.xml"/>
   <id>https://fibo.page/blog/zh.html</id>
-  <updated>2026-11-28T00:00:00+08:00</updated>
+  <updated>2026-12-20T00:00:00+08:00</updated>
   <author><name>Fibo</name><uri>https://fibo.page/</uri></author>
+  <entry>
+    <title>手机锁屏以后，谁在替 App 收消息？</title>
+    <link href="https://fibo.page/blog/android-push/zh.html"/>
+    <id>https://fibo.page/blog/android-push/zh.html</id>
+    <published>2026-12-20T00:00:00+08:00</published>
+    <updated>2026-12-20T00:00:00+08:00</updated>
+    <summary>一台 vivo 允许了通知，Fibo 却迟迟登记不上。从飞书、快递的做法到开源应用的常驻连接，看看手机不连 Google，怎样收到锁屏提醒。附真机记录、推送路径图和可拨动的夜间时钟。</summary>
+  </entry>
   <entry>
     <title>Fibo 的终端为什么不用 Tauri + xterm.js：一轮测评后换成 GPUI + libghostty-vt 原生绘制</title>
     <link href="https://fibo.page/blog/why-gpui/zh.html"/>
