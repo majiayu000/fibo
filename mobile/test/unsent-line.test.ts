@@ -16,6 +16,8 @@ test('chat offers a failed send retry only for the current pairing', () => {
     waiting: { ...row, action: false, hint: 'Sends after reconnecting (hold to delete)', note: 'Sends after reconnecting (hold to delete)' },
     changedBeforeError: stopped,
     unknownBeforeError: stopped,
+    // Delete before reconnect can send the text, but don't unmount the active touch target.
+    gesture: ['held', 'dequeued', 'released'],
     actions: [
       ['retry', 'same'], ['delete', 'same'], ['delete', 'changed'], ['delete', 'changed'], ['delete', 'unknown'],
       ['delete', 'unpaired'], ['delete', 'waiting'], ['delete', 'changed-before-error'], ['delete', 'unknown-before-error'],
