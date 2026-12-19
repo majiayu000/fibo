@@ -143,6 +143,36 @@ pub(crate) fn codex_submit(tail: &str) -> bool {
 /// Keep the title together even when it begins with a number. The bullets
 /// printed in scrollback are never the menu. Only the focused prompt counts.
 pub(crate) fn codex_lines(tail: &str) -> Vec<String> {
+    // A narrow request_user_input panel moves entire shortcuts onto the
+    // next row, dropping the separator. Require all three in order.
+    if let Some((body, hints)) = tail.rsplit_once("tab to add notes") {
+        if hints
+            .split_whitespace()
+            .filter(|s| *s != "|")
+            .eq("enter to submit answer esc to interrupt".split_whitespace())
+        {
+            // The timer is clipped at the edge. Treating that as wrapping
+            // would join the question to the counter and lose its title.
+            let body = body
+                .lines()
+                .map(|line| match line.split_once(" · auto-resolves in") {
+                    Some((title, _))
+                        if matches!(
+                            title.trim(),
+                            "Question 1/1 (1 unanswered)" | "Question 1/1"
+                        ) =>
+                    {
+                        title
+                    }
+                    _ => line,
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let mut lines = logical(&body);
+            lines.push("tab to add notes | enter to submit answer | esc to interrupt".into());
+            return lines;
+        }
+    }
     if codex_submit(tail) {
         if let Some((body, _)) = tail.rsplit_once("enter submit") {
             let mut lines = logical(body);

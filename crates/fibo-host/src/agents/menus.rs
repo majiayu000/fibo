@@ -233,8 +233,19 @@ fn grok(lines: &[&str]) -> Option<Prompt> {
 
 fn cursor(lines: &[&str]) -> Option<Prompt> {
     let footer = bottom(lines)?;
-    if footer == "↑/↓ option · ←/→ question · Space select · Enter next/submit · Esc to skip"
-    {
+    // A hard wrap can even split “next/submit”. Match every character
+    // of the shortcut line, starting from the very bottom.
+    let mut keys = "↑/↓ option · ←/→ question · Space select · Enter next/submit · Esc to skip";
+    for &line in lines.iter().rev() {
+        let Some(prefix) = keys.strip_suffix(line) else {
+            break;
+        };
+        keys = prefix.trim_end();
+        if keys.is_empty() {
+            break;
+        }
+    }
+    if keys.is_empty() {
         let first = lines.iter().rposition(|s| *s == "Question 1 of 1")?;
         let title = lines.get(first + 1)?.strip_prefix("1. ")?;
         let items = &lines[first + 2..];
