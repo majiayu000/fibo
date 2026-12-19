@@ -533,7 +533,13 @@ mod tests {
 
     #[test]
     fn a_phone_menu_press_delivers_only_the_verified_key_to_the_pty() {
-        let argv = fibo_platform::shell::stay(&fibo_platform::shell::interactive());
+        // A login shell can still be initializing when the test sends Ctrl+C.
+        // Wait for a plain reader with no startup files or job control.
+        let argv = [
+            fibo_platform::shell::sh().to_string_lossy().into_owned(),
+            "-c".into(),
+            "trap '' INT; : > ready; read -r end".into(),
+        ];
         for (agent, text, key, expected) in [
             (Agent::Grok, "Where?\n1 (○) Alpha\n2 (○) Beta\nTab:next answer  Esc:back", "2", "2"),
             (Agent::Cursor, "Question 1 of 1\n1. Where?\n› [ ] Alpha\n[ ] Beta\n↑/↓ option · ←/→ question · Space select · Enter next/submit · Esc to skip", "down", "\x1b[B"),
@@ -541,6 +547,11 @@ mod tests {
             (Agent::Grok, "┃\n┃  Print the example\n┃  echo test\n┃\n┃  1 (●) Yes, proceed\n┃  2 (○) No, reject (type to add feedback)\n1/2:select  Tab:next option  Ctrl+C:cancel", "allow", "1"),
         ] {
             let (mut host, mut child, root) = terminal(&argv, agent, text);
+            let until = Instant::now() + Duration::from_secs(15);
+            while !root.join("ready").exists() {
+                assert!(Instant::now() < until, "input reader did not start");
+                std::thread::sleep(Duration::from_millis(10));
+            }
             let written = host.terminals["t"].lock().unwrap().input.observe_writes();
             let mut seen = crate::screen_rules::explain(crate::screen_rules::rules(agent), text);
             let ask = if seen.approval().is_some() { bind_context(&mut seen, text).unwrap() } else { None };
@@ -564,8 +575,8 @@ mod tests {
             }
             assert_eq!(written.try_iter().collect::<Vec<_>>(), [expected.as_bytes()], "{agent:?}");
             let _ = child.kill();
-            let _ = child.wait();
             drop(shared);
+            let _ = child.wait();
             fs::remove_dir_all(root).unwrap();
         }
     }
