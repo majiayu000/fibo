@@ -149,11 +149,20 @@ impl Adapter for Kimi {
             }
             "interaction.request" => {
                 p.child_wait_from = None;
-                p.card.waiting = r["request"]["action"]
-                    .as_str()
-                    .unwrap_or("需要在 Kimi 终端回答")
-                    .into();
-                p.card.choices.clear();
+                let request = &r["request"];
+                if request["questions"]
+                    .as_array()
+                    .is_some_and(|q| !q.is_empty())
+                {
+                    p.card.waiting = crate::content::question_summary(request);
+                    p.card.choices = crate::content::question_choices(request);
+                } else {
+                    p.card.waiting = request["action"]
+                        .as_str()
+                        .unwrap_or("需要在 Kimi 终端回答")
+                        .into();
+                    p.card.choices.clear();
+                }
                 p.phase(Turn::Waiting, "", at, source);
             }
             "interaction.resolved" => {

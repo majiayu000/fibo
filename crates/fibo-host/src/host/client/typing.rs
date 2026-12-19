@@ -368,6 +368,7 @@ fn message_allowed(host: &Host, live: &live::Live, id: &str) -> io::Result<()> {
     // "Yes". A plain request for text has no numbered menu.
     if !approval
         && (crate::screen_lines::codex_submit(&tail)
+            || seen.display_only()
             || seen.rule().is_some_and(|rule| {
                 rule.id == "queued_question" || rule.menu.side != crate::screen_rules::Side::None
             }))

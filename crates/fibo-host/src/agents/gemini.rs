@@ -149,10 +149,17 @@ impl Adapter for Gemini {
                         calls.iter().find(|c| c["status"] == "awaiting_approval")
                     {
                         p.child_wait_from = None;
-                        p.card.waiting = call["description"]
-                            .as_str()
-                            .unwrap_or("需要在 Gemini 终端审批")
-                            .into();
+                        let args = &call["args"];
+                        if call["name"] == "ask_user" && args["questions"].is_array() {
+                            p.card.waiting = crate::content::question_summary(args);
+                            p.card.choices = crate::content::question_choices(args);
+                        } else {
+                            p.card.waiting = call["description"]
+                                .as_str()
+                                .or_else(|| args["command"].as_str())
+                                .unwrap_or("需要在 Gemini 终端审批")
+                                .into();
+                        }
                         Turn::Waiting
                     } else if calls
                         .iter()

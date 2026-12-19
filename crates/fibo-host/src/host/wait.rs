@@ -87,7 +87,10 @@ impl Host {
         let wait = self.waits.get(terminal)?;
         let screen = self.screen_waits.get(terminal).filter(|s| s.waiting())?;
         let s = self.workspace.current_agent(terminal)?;
-        if wait.session != s.id || approval::folded(screen) {
+        if wait.session != s.id || approval::folded(screen) || screen.display_only() {
+            return None;
+        }
+        if crate::screen_plan::requires_context(screen) && screen.context.is_none() {
             return None;
         }
         if screen.rule().is_some_and(|r| r.id == "async_choice")
@@ -334,6 +337,12 @@ pub(super) fn choice_title<'a>(c: &'a Content, question: &'a str, labels: &[Stri
 /// The card serializes choices as 1..n. Unknown or missing numbers must
 /// not be silently renumbered, even if a log supplies plausible labels.
 pub(super) fn numbered_choices(seen: &Explained) -> Vec<String> {
+    if let Some(action) = seen.action() {
+        return match action {
+            crate::agents::menus::Action::Choices(labels) => labels.clone(),
+            _ => Vec::new(),
+        };
+    }
     if !seen
         .rule()
         .is_some_and(|r| matches!(r.id.as_str(), "choice" | "async_choice"))
@@ -358,7 +367,14 @@ pub(super) fn numbered_choices(seen: &Explained) -> Vec<String> {
         }
     }
     // "Other" opens a text field on the computer. A number would not answer.
-    if async_prompt(seen) && labels.last().is_some_and(|s| s == "Other") {
+    if (async_prompt(seen) && labels.last().is_some_and(|s| s == "Other"))
+        || (seen.rules.id == "claude"
+            && labels
+                .last()
+                .is_some_and(|s| matches!(s.as_str(), "Type something." | "Type something else")))
+        || (seen.rules.id == "opencode"
+            && labels.last().is_some_and(|s| s == "Type your own answer"))
+    {
         labels.pop();
     }
     if labels.len() < 2 {
@@ -370,7 +386,7 @@ pub(super) fn numbered_choices(seen: &Explained) -> Vec<String> {
 
 fn menu_key(seen: &Explained, key: &str) -> bool {
     use fibo_core::content::PlanMenu;
-    if !seen.waiting() || seen.blocks_chat_input() {
+    if !seen.waiting() || seen.blocks_chat_input() || seen.display_only() {
         return false;
     }
     if seen.rule().is_some_and(|r| r.id == "queued_question") {
@@ -430,7 +446,7 @@ pub(super) fn press(
         let tail = live.vt.tail_text(usize::from(live.rows))?;
         let mut seen =
             crate::screen_rules::explain(crate::screen_rules::rules(session.runtime), &tail);
-        if crate::screen_plan::is_plan(&seen) {
+        if crate::screen_plan::requires_context(&seen) {
             approval::bind_context(&mut seen, &live.vt.tail_text(400)?)?;
         }
         host.check_screen_action(id, &instance, &seen, &live)?;
@@ -457,6 +473,102 @@ pub(super) fn press(
 mod tests {
     use super::*;
     use crate::screen_rules::{default_rules, explain};
+
+    #[test]
+    fn the_phone_offers_only_single_key_answers_for_each_active_menu() {
+        use fibo_core::model::Agent;
+        for (agent, tail) in [
+            (Agent::Grok, "Where?\n1 (○) Alpha\n2 (○) Beta\nz (○) Type your answer here\nTab:next answer  Esc:back"),
+            (Agent::Kimi, "Where?\n→ [1] Alpha\n[2] Beta\n[3] Other\n↑↓ select  1-3 / ↵ choose  esc cancel"),
+            (Agent::Gemini, "Where?\n●  1.  Alpha\n      One place\n   2.  Beta\n   3.  Enter a custom value\nEnter to select · ↑/↓ to navigate · Esc to cancel"),
+            (Agent::Hermes, "▸ Where?\n▸ 1. Alpha\n2. Beta\n3. Other (type your answer)\n0/1 answered · ↑/↓ select · Enter confirm and continue · Tab/Shift+Tab switch question · Esc/Ctrl+C cancel"),
+        ] {
+            let read = |s: &str| explain(crate::screen_rules::bundled(agent), s);
+            let seen = read(tail);
+            assert_eq!(seen.question(), Some("Where?"), "{agent:?}");
+            assert_eq!(numbered_choices(&seen), ["Alpha", "Beta"], "{agent:?}");
+            assert!(menu_key(&seen, "2"));
+            assert!(!menu_key(&seen, "3"));
+            assert_ne!(read(&tail.replace("Beta", "Gamma")), seen);
+            assert!(!read(&format!("{tail}\nanswer received")).waiting());
+        }
+        // Kimi 2.10.1 goes to a review page even for one question.
+        for page in [
+            "? Where?\n→ [1] Alpha\n[2] Beta\n[3] Other\n↑↓ select  1-3 / ↵ choose  ←/→/tab switch  esc cancel",
+            "Ready to submit your answers?\n→ [1] Submit\n[2] Cancel\n↑↓ select  1/2 choose  ↵ confirm  ←/→/tab switch  esc cancel",
+        ] {
+            let seen = explain(crate::screen_rules::bundled(Agent::Kimi), page);
+            assert!(seen.display_only());
+            assert!(!menu_key(&seen, "1"));
+            assert!(!menu_key(&seen, "enter"));
+        }
+        let oc = serde_json::from_str::<serde_json::Value>(include_str!(
+            "../../../../plugins/opencode/agent.json"
+        ))
+        .unwrap();
+        let rules = Arc::new(
+            crate::screen_rules::Rules::parse(
+                &oc["screen_rules"].to_string(),
+                crate::screen_rules::Source::Bundled,
+            )
+            .unwrap(),
+        );
+        let single = "Where?\n1. Alpha\n2. Beta\n3. Type your own answer\n↑↓ select  enter submit  esc dismiss";
+        let seen = explain(rules.clone(), single);
+        assert_eq!(numbered_choices(&seen), ["Alpha", "Beta"]);
+        assert!(!menu_key(&seen, "3"));
+        let multi = explain(rules, &single.replace("submit", "toggle"));
+        assert!(multi.display_only());
+        assert!(!menu_key(&multi, "enter"));
+        assert!(!menu_key(&multi, "1"));
+        // A running host can still have the permission-only 0.2.4 plugin loaded.
+        let mut old = oc["screen_rules"].clone();
+        old["rules"].as_array_mut().unwrap().truncate(1);
+        let old = Arc::new(
+            crate::screen_rules::Rules::parse(
+                &old.to_string(),
+                crate::screen_rules::Source::Bundled,
+            )
+            .unwrap(),
+        );
+        assert!(!explain(old.clone(), single).waiting());
+        assert!(explain(old, "$ echo ok\nAllow once   Allow always   Reject").blocks_chat_input());
+    }
+
+    #[test]
+    fn codex_notes_and_the_free_text_row_are_not_answers() {
+        let popup = "  Question 1/1 (1 unanswered)\n  Choose an option.\n\n  › 1. Alpha              First choice.\n    2. Beta               Second choice.\n    3. None of the above  Optionally, add details in notes (tab)\n\n  tab to add notes | enter to submit answer | esc to interrupt";
+        let read = |s: &str| explain(crate::screen_rules::bundled(Agent::Codex), s);
+        let question = read(popup);
+        assert_eq!(numbered_choices(&question), ["Alpha", "Beta"]);
+        assert!(menu_key(&question, "2"));
+        assert!(!menu_key(&question, "3"));
+        assert!(read(&popup.replace("1/1", "1/2")).display_only());
+        let notes = popup.replace(
+            "tab to add notes | enter to submit answer | esc to interrupt",
+            "› Add notes\n  tab or esc to clear notes | enter to submit answer",
+        );
+        assert!(read(&notes).display_only());
+        assert!(!menu_key(&read(&notes), "enter"));
+    }
+
+    #[test]
+    fn arrow_menus_are_navigated_without_digit_shortcuts() {
+        use fibo_core::model::Agent;
+        for (agent, tail) in [
+            (Agent::Cursor, "Question 1 of 1\n1. Where?\n› [ ] Alpha\n[ ] Beta\n↑/↓ option · ←/→ question · Space select · Enter next/submit · Esc to skip"),
+            (Agent::Dsh, "Question\nWhere?\n› Alpha\nBeta\nOther…\n↑↓ move · enter select · \"Other…\" for free text · esc skip"),
+            (Agent::Dsh, "Where?\n› 1. Alpha\n2. Beta\n↑/↓ • Tab custom • Enter • Esc interrupt\ndsh >"),
+            (Agent::Pi, "Where?\n→ Alpha\nBeta\n↑↓ navigate  enter select  esc cancel\n────"),
+        ] {
+            let seen = explain(crate::screen_rules::bundled(agent), tail);
+            assert_eq!(seen.question(), Some("Where?"));
+            assert!(numbered_choices(&seen).is_empty());
+            assert!(menu_key(&seen, "down") && menu_key(&seen, "enter"));
+            assert!(!menu_key(&seen, "1"));
+        }
+    }
+
     #[test]
     fn a_phone_can_only_act_on_numbers_from_the_observed_screen() {
         let (mut host, root) = crate::host::tests::fixture();
@@ -489,6 +601,14 @@ mod tests {
             text.contains("1. staging") && text.contains("2. production"),
             "{text}"
         );
+        assert!(!text.contains("Type something"));
+        assert!(!menu_key(
+            &explain(
+                default_rules(),
+                &original.replace("Type something.", "Type something else")
+            ),
+            "3"
+        ));
         let changed = observe(&mut host, &original.replace("staging", "preview"));
         assert_ne!(card.wait_instance, changed.wait_instance);
         assert!(changed.waiting.unwrap().contains("1. preview"));

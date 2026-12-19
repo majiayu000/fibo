@@ -107,6 +107,9 @@ fn key(answer: &ApprovalAnswer, seen: &crate::screen_rules::Explained) -> io::Re
             .map(String::into_bytes)
             .ok_or_else(|| io::Error::other(t!("这个审批没有「不再询问」这一项")));
     }
+    if let Some(crate::agents::menus::Action::Approval { allow, deny, .. }) = seen.action() {
+        return Ok(vec![if answer.allow { *allow } else { *deny }]);
+    }
     if answer.allow && !seen.cursor_on_first() {
         return Err(io::Error::other(t!("光标不在第一个选项上，请打开画面回答")));
     }
@@ -190,6 +193,11 @@ pub(super) fn answer_instance(
             }
             host.check_screen_action(&answer.id, token, &seen, &live)?;
         }
+        // The old unscoped request carries only the title. Different commands
+        // can share that title, so it cannot address a native menu.
+        if seen.action().is_some() && instance.is_none() {
+            return Err(gone());
+        }
         verify(&answer, &ask)?;
         let bytes = key(&answer, &seen)?;
         let started = Instant::now();
@@ -218,6 +226,62 @@ pub(super) fn answer_instance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_approvals_use_the_displayed_one_time_and_reject_keys() {
+        use fibo_core::model::Agent;
+        let screens: &[(Agent, &str, u8, u8)] = &[
+            (Agent::Dsh, "Approval requested\nTool: bash (tool-1)\necho example\nAllow once\n› Reject\n↑↓ select · enter confirm · y allow · n/esc reject", b'y', b'n'),
+            (Agent::Grok, "Allow command?\n$ echo example\n1 (○) Yes, proceed\n2 (●) No, reject (type to add feedback)\n1/2:select  Tab:next option  Ctrl+C:cancel", b'1', b'2'),
+            (Agent::Grok, "┃\n┃  Print the example\n┃  echo example\n┃  ← → narrow scope · e edit pattern\n┃\n┃  1 (●) Yes, proceed\n┃  2 (○) Always allow echo\n┃  3 (○) No, reject (type to add feedback)\n1/3:select  Tab:next option  Ctrl+C:cancel", b'1', b'3'),
+            (Agent::Cursor, "$  echo example in /tmp\nRun this command?\nRun (once) (y)\n→ Add Shell(echo) to allowlist? (tab)\nSkip & tell the agent what to do instead (esc or n)", b'y', b'\x03'),
+            (Agent::Gemini, "╭──────────────────────╮\n│ echo example         │\n╰──────────────────────╯\nAllow execution of [Shell]?\n● 1. Allow once\n2. Allow for this session\n3. No, suggest changes (esc)", b'1', 27),
+            (Agent::Kimi, "▶ Run this command?\n$ echo example\n1. Approve once\n▶ 2. Approve for this session\n3. Reject\n4. Reject with feedback\n↑/↓ select · 1/2/3/4 choose · ↵ confirm", b'1', b'3'),
+            (Agent::Hermes, "⚠ approval required · shell\necho example\n1. Allow once\n2. Allow this session\n▸ 3. Always allow\n4. Deny\n5. No, and tell Hermes what to do instead\n↑/↓ select · Enter confirm · 1-5 quick pick · Esc/Ctrl+C deny", b'1', 27),
+        ];
+        for &(agent, tail, allow, deny) in screens {
+            let read = |tail: &str| {
+                crate::screen_rules::explain(crate::screen_rules::bundled(agent), tail)
+            };
+            let seen = read(tail);
+            let ask = crate::screen_ask::described_approval(&seen, tail)
+                .unwrap_or_else(|_| panic!("{agent:?}"));
+            assert!(ask.subject.contains("echo example"), "{agent:?}: {ask:?}");
+            assert!(ask.always.is_none());
+            assert!(seen.blocks_chat_input());
+            let mut answer = ApprovalAnswer {
+                allow: true,
+                ..Default::default()
+            };
+            assert_eq!(key(&answer, &seen).unwrap(), [allow]);
+            answer.always = true;
+            assert!(key(&answer, &seen).is_err());
+            answer = ApprovalAnswer::default();
+            assert_eq!(key(&answer, &seen).unwrap(), [deny]);
+            assert_eq!(read(&format!("Earlier output\n{tail}")), seen);
+            assert_ne!(read(&tail.replace("echo example", "echo changed")), seen);
+            assert!(!read(&format!("{tail}\nDone")).waiting(), "{agent:?}");
+            assert!(read(&tail.replace("echo example", "echo …"))
+                .approval()
+                .is_none());
+            if agent == Agent::Grok {
+                assert!(
+                    read(&tail.replace("Tab:next option", "Tab/Space:permission"))
+                        .approval()
+                        .is_none()
+                );
+                if let Some(cropped) = tail.strip_prefix("┃\n") {
+                    assert!(read(cropped).approval().is_none());
+                    assert_eq!(ask.subject, "echo example");
+                }
+            }
+            if agent == Agent::Cursor {
+                assert!(read(&format!("Approval 1 of 2\n{tail}"))
+                    .approval()
+                    .is_none());
+            }
+        }
+    }
 
     #[test]
     fn a_scoped_answer_uses_the_owner_and_turn_of_its_terminal() {
@@ -355,33 +419,21 @@ mod tests {
         assert!(verify(&expected, &ask).is_err());
     }
 
-    /// `Request::ReadApproval` must evaluate the session's own CLI rules instead of
-    /// hardcoding Claude's default rules. Claude treats a menu containing
-    /// "Tell Claude what to change" as a `plan` rule (not `approval`), whereas Codex
-    /// has no such rule and reads the same prompt as `approval`.
-    #[test]
-    fn read_approval_uses_the_sessions_own_screen_rules() {
+    fn terminal(
+        argv: &[String],
+        agent: Agent,
+        text: &str,
+    ) -> (Host, term::Child, std::path::PathBuf) {
         let (mut host, root) = crate::host::tests::fixture();
-        let shell = fibo_platform::shell::interactive();
-        let (mut child, master) = crate::pty::spawn(
-            &fibo_platform::shell::stay(&shell),
-            &root,
-            80,
-            24,
-            "t",
-            "15;0",
-        )
-        .unwrap();
+        let (child, master) = crate::pty::spawn(argv, &root, 120, 24, "t", "15;0").unwrap();
         let input = Input::start(&master, "t").unwrap();
-        let mut vt = Vt::new(80, 24).unwrap();
-        vt.feed(
-            b"Would you like to proceed?\r\n\xe2\x9d\xaf 1. Yes\r\n  2. Tell Claude what to change\r\n",
-        );
+        let mut vt = Vt::new(120, 24).unwrap();
+        vt.feed(text.replace('\n', "\r\n").as_bytes());
         let live = Live {
             vt,
             master,
             input,
-            cols: 80,
+            cols: 120,
             rows: 24,
             pid: child.id(),
             owner: None,
@@ -401,9 +453,145 @@ mod tests {
         };
         host.terminals
             .insert("t".into(), Arc::new(Mutex::new(live)));
-        let mut codex = crate::host::tests::session("s1", 1, Some("t"), true);
-        codex.runtime = Agent::Codex;
-        host.workspace.agent_sessions = vec![codex.into()];
+        let mut session = crate::host::tests::session("s1", 1, Some("t"), true);
+        session.runtime = agent;
+        host.workspace.agent_sessions = vec![session.into()];
+        host.bind_process(child.id(), "t", "s1");
+        (host, child, root)
+    }
+
+    #[test]
+    fn codex_implementation_keeps_the_three_original_actions_and_their_plan() {
+        let popup = "  Implement this plan?\n\n› 1. Yes, implement this plan          Switch to Default and start coding\n  2. Yes, clear context and implement  Fresh thread with this plan\n  3. No, stay in Plan mode             Continue planning with the model\n\n  enter select · esc back";
+        let rules = crate::screen_rules::bundled(Agent::Codex);
+        let read = |tail: &str| crate::screen_rules::explain(rules.clone(), tail);
+        let mut first = read(popup);
+        assert!(crate::screen_plan::requires_context(&first));
+        assert_eq!(
+            crate::screen_plan::auto_or_manual(&first),
+            fibo_core::content::PlanMenu::None
+        );
+        assert_eq!(
+            wait::numbered_choices(&first),
+            [
+                "Yes, implement this plan",
+                "Yes, clear context and implement",
+                "No, stay in Plan mode"
+            ]
+        );
+        let mut next = first.clone();
+        bind_context(&mut first, &format!("Plan A\n{popup}")).unwrap();
+        bind_context(&mut next, &format!("Plan B\n{popup}")).unwrap();
+        assert_ne!(first, next);
+        assert!(read(&popup.replace("2. Yes", "– Yes")).display_only());
+        assert!(
+            read(&popup.replace("Fresh thread with this plan", "No approved plan available"))
+                .display_only()
+        );
+        assert!(!read(&format!("{popup}\nDone")).waiting());
+    }
+
+    #[test]
+    fn a_native_menu_change_retires_the_previous_phone_buttons() {
+        use fibo_core::model::Agent;
+        let (mut host, root) = crate::host::tests::fixture();
+        host.workspace = fibo_core::sample::every_state();
+        let id = "pty-running";
+        host.workspace
+            .agent_sessions
+            .iter_mut()
+            .find(|s| s.id == "running")
+            .unwrap()
+            .runtime = Agent::Grok;
+        host.bind_process(std::process::id(), id, "running");
+        let rules = crate::screen_rules::bundled(Agent::Grok);
+        let mut observe = |tail: &str| {
+            let seen = crate::screen_rules::explain(rules.clone(), tail);
+            assert!(seen.waiting());
+            host.set_screen_wait(id, Some(seen)).unwrap();
+            fibo_core::remote_cards::cards(
+                &host.snapshot(),
+                &host.recognition,
+                fibo_core::content::now(),
+            )
+            .into_iter()
+            .find(|c| c.id == id)
+            .unwrap()
+        };
+        let single = "Where?\n1 (○) Alpha\n2 (○) Beta\nTab:next answer  Esc:back";
+        let first = observe(single);
+        let next = observe(&single.replace("Beta", "Gamma"));
+        assert!(first.wait_instance.is_some() && next.wait_instance.is_some());
+        assert_ne!(first.wait_instance, next.wait_instance);
+        assert!(next.waiting.unwrap().contains("2. Gamma"));
+        let multi = observe(&single.replace("(○)", "[ ]"));
+        assert!(multi.wait_instance.is_none());
+        assert!(!multi.waiting.unwrap().contains("Beta"));
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_phone_menu_press_delivers_only_the_verified_key_to_the_pty() {
+        for (agent, text, key, expected) in [
+            (Agent::Grok, "Where?\n1 (○) Alpha\n2 (○) Beta\nTab:next answer  Esc:back", "2", "2"),
+            (Agent::Cursor, "Question 1 of 1\n1. Where?\n› [ ] Alpha\n[ ] Beta\n↑/↓ option · ←/→ question · Space select · Enter next/submit · Esc to skip", "down", "\x1b[B"),
+            (Agent::Cursor, "$ echo test\nRun this command?\n→ Run (once) (y)\nSkip & tell the agent what to do instead (esc or n)", "reject", "\x03"),
+            (Agent::Grok, "┃\n┃  Print the example\n┃  echo test\n┃\n┃  1 (●) Yes, proceed\n┃  2 (○) No, reject (type to add feedback)\n1/2:select  Tab:next option  Ctrl+C:cancel", "allow", "1"),
+        ] {
+            let script = format!("stty raw -echo && : >ready && dd bs=1 count={} of=key 2>/dev/null; read -r end", expected.len());
+            let (mut host, mut child, root) = terminal(&["/bin/sh".into(), "-c".into(), script], agent, text);
+            let until = Instant::now() + Duration::from_secs(15);
+            while !root.join("ready").exists() {
+                assert!(Instant::now() < until);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let mut seen = crate::screen_rules::explain(crate::screen_rules::rules(agent), text);
+            let ask = if seen.approval().is_some() { bind_context(&mut seen, text).unwrap() } else { None };
+            host.set_screen_wait("t", Some(seen)).unwrap();
+            let target = host.approval_target("t").unwrap();
+            let instance = host.wait_instance("t").unwrap();
+            let shared = Arc::new(Mutex::new(host));
+            if let Some(ask) = ask {
+                let mut answer = ApprovalAnswer {
+                    id: "t".into(), question: ask.question, allow: key == "allow", ..Default::default()
+                };
+                assert!(answer_instance(&shared, answer.clone(), None).is_err());
+                answer.target = Some(target);
+                answer.subject = Some(ask.subject);
+                answer_instance(&shared, answer, Some(instance)).unwrap();
+            } else {
+                let press = |token| wait::press(&shared, "t".into(), target.clone(), token, key.into());
+                assert!(press("previous".into()).is_err());
+                press(instance.clone()).unwrap();
+                assert!(press(instance).is_err());
+            }
+            let file = root.join("key");
+            while !fs::metadata(&file).is_ok_and(|m| m.len() >= expected.len() as u64) {
+                assert!(Instant::now() < until);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(fs::read(file).unwrap(), expected.as_bytes(), "{agent:?}");
+            let _ = child.kill();
+            let _ = child.wait();
+            drop(shared);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    /// `Request::ReadApproval` must evaluate the session's own CLI rules instead of
+    /// hardcoding Claude's default rules. Claude treats a menu containing
+    /// "Tell Claude what to change" as a `plan` rule (not `approval`), whereas Codex
+    /// has no such rule and reads the same prompt as `approval`.
+    #[test]
+    fn read_approval_uses_the_sessions_own_screen_rules() {
+        let shell = fibo_platform::shell::interactive();
+        let (host, mut child, root) = terminal(
+            &fibo_platform::shell::stay(&shell),
+            Agent::Codex,
+            "Would you like to proceed?\n❯ 1. Yes\n  2. Tell Claude what to change\n",
+        );
         let target = ControlTarget {
             session: "s1".into(),
             turn: String::new(),

@@ -193,7 +193,7 @@ pub(in crate::host) fn allow_notification(shared: &Shared, token: &str) -> io::R
     };
     // If the original request disappeared after the read, this exact ID is gone too.
     let started = Instant::now();
-    cli_http::reply(api, &at, &expected.id, true, false)?;
+    cli_http::reply(api, &at, &expected, true, false)?;
     lock(shared)?.finish_http(&terminal, instance, started);
     Ok(())
 }

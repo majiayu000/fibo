@@ -8,6 +8,39 @@
 use crate::screen_rules::{option, Explained};
 use fibo_core::content::PlanMenu;
 
+/// Both CLIs use the same menu for every plan. Include the surrounding
+/// transcript in the comparison even when the numbering does not change.
+pub(crate) fn requires_context(seen: &Explained) -> bool {
+    is_plan(seen) || seen.rule().is_some_and(|r| r.id == "implement_plan")
+}
+
+/// Codex 0.179 presents the names and descriptions in separate columns.
+/// A disabled item can change shortcut numbering, so require the complete set.
+pub(crate) fn codex_action(question: &str, lines: &[&str]) -> crate::agents::menus::Action {
+    use crate::agents::menus::Action;
+    let names = [
+        "Yes, implement this plan",
+        "Yes, clear context and implement",
+        "No, stay in Plan mode",
+    ];
+    let mut options = lines.iter().filter_map(|s| option(s));
+    if question == "Implement this plan?"
+        && names.iter().enumerate().all(|(index, name)| {
+            options.next().is_some_and(|(_, n, label)| {
+                n as usize == index + 1 && label.split("  ").next() == Some(*name)
+            })
+        })
+        && options.next().is_none()
+        && !lines
+            .iter()
+            .any(|line| line.contains("unavailable") || line.contains("No approved plan"))
+    {
+        Action::Choices(names.into_iter().map(String::from).collect())
+    } else {
+        Action::ViewOnly
+    }
+}
+
 pub(crate) fn is_plan(seen: &Explained) -> bool {
     seen.rule()
         .is_some_and(|r| matches!(r.id.as_str(), "plan" | "plan-keep-planning"))

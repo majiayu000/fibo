@@ -67,7 +67,10 @@ impl Adapter for Dsh {
             }
             Some("tool/call") => p.tool(
                 d["callId"].as_str().unwrap_or(""),
-                d["name"].as_str().unwrap_or(""),
+                match d["name"].as_str().unwrap_or("") {
+                    "ask_user_question" => "AskUserQuestion",
+                    name => name,
+                },
                 input(&d["arguments"]),
                 at,
                 src,
