@@ -292,11 +292,12 @@ impl Workbench {
                     .expect("matched animation");
                 if !preview {
                     match (run.applied, target) {
-                        (Some(version), Some((run, turn, input))) => this.edit(
+                        (Some(version), Some((run, turn, input, failed_at))) => this.edit(
                             Edit::CloseCompleted {
                                 run,
                                 turn,
                                 input,
+                                failed_at,
                                 version,
                             },
                             cx,

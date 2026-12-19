@@ -80,6 +80,17 @@ fn idle_keeps_a_background_in_flight() {
 }
 
 #[test]
+fn only_a_visible_failure_can_be_acknowledged() {
+    let mut c = content(Turn::Error);
+    apply(&mut c, &report("idle"));
+    assert_eq!(c.turn, Turn::Error);
+    assert!(!c.live_pending);
+    apply(&mut c, &report("done"));
+    assert_eq!(c.turn, Turn::Completed);
+    assert!(c.live_pending);
+}
+
+#[test]
 fn idle_before_any_turn_stays_fresh() {
     assert_eq!(bound(Content::default(), "idle"), Status::Fresh);
 }

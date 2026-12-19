@@ -82,3 +82,9 @@ MOORING_LANG=zh cargo test -p fibo-app --features visual-test -- pane_menu::test
 设置只提交控件显示的原值和用户选中的新值。Host 在最新设置上修改这一个字段。别的字段照常保存，原字段已是新值也可确认，出现第三个值则提示冲突。整份覆盖会丢失另一窗口改的字段，全局版本又会挡住互不相干的写入。旧窗口的整份设置请求由新 Host 拒绝，旧 Host 无法识别新请求，原有设置无需转换。
 
 用 `cargo test -p fibo-app --features visual-test --bin fibo-app -- task_save retry_tests store_link_tests launch_slot launch_wait` 和 `cargo test -p fibo-host --lib settings_` 检查。
+
+## 2026-12-19 补充 · 出错后在窗格里标记完成
+
+同一轮在回复后还可能报错。窗口把用户看到的报错时间随 `CloseCompleted` 交给 Host。只有报错时间仍相同、完成回执和原目标仍匹配、也没有新输入、提问或后台工作时，才关闭该窗格。没看到报错的旧请求不能关闭出错的窗格。验收队列仍只接受「等你验收」，已保留的窗格不会在更新后补关。
+
+用 `cargo test -p fibo-core marking_a_failed_turn` 检查分屏，另用 `MOORING_FIXTURE_IMAGE_PROMPT=1 MOORING_FIXTURE_CODEX_LIMIT=1 python3 scripts/visual-check.py shots <修复提交> <输出目录> --pages Main,CompleteError` 对比完成动画结束后的画面。

@@ -36,11 +36,13 @@ pub fn of_program(state: &str) -> Status {
 /// working between turns, unprompted; a real turn is in its log within moments.
 /// Even a report that does not start a visible turn can veto automatic closure.
 pub fn apply(c: &mut Content, r: &ProgramReport) {
+    let turn = turn(&r.state);
     c.live_pending |= r.child_pending
         || pending(&r.state)
         || crate::status::pending_work(c)
+        // A program's done report cannot dismiss a failure it hides from the user.
+        || (c.turn == Turn::Error && turn == Turn::Completed)
         || c.left_behind_detail().is_some();
-    let turn = turn(&r.state);
     let idle = turn == Turn::Interrupted;
     let in_turn = matches!(c.turn, Turn::Running | Turn::Waiting);
     if (idle || turn == Turn::Running) && !in_turn {

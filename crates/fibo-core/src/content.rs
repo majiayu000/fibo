@@ -339,6 +339,11 @@ impl Content {
             .then_some((self.signal_at, self.turn_key.as_str()))
     }
 
+    /// A failure can arrive after a reply, without starting another turn.
+    pub fn failed_at(&self) -> Option<u64> {
+        (self.turn == Turn::Error).then_some(self.signal_at)
+    }
+
     /// The files the current turn touched, oldest first.
     pub fn turn_files(&self) -> impl DoubleEndedIterator<Item = &Touch> {
         self.files.iter().filter(|t| t.at >= self.turn_started)
