@@ -153,6 +153,12 @@ fn sweep_at(t: f32) -> f32 {
     eio(sl(t, 0.05, 0.4)) * 1.3 - 0.15
 }
 
+/// Only a button already showing history may settle it without the original live run.
+fn same_history(w: &Workspace, shown: &ShownSession, pane: Option<&AgentSession>) -> bool {
+    shown.terminal.is_none()
+        && pane.is_some_and(|s| s.id == shown.id && live_terminal(w, s).is_none())
+}
+
 impl Workbench {
     /// Settles a session from its card. 标记完成 from the card on the session's own pane
     /// folds the card and plays the animation picked in settings there, like the pane's
@@ -180,14 +186,17 @@ impl Workbench {
             None => self.record_decision(session, outcome, None, cx),
         }
     }
-    /// Marks the pane's session completed and closes the pane once the animation ends,
-    /// unless the user keeps it or the host turned the mark down.
+    /// After the Agent exits, the turn bar can still show its last conversation over a
+    /// shell. Record that decision like its card, leaving the shell out of the animation.
     pub(super) fn complete_pane(
         &mut self,
         terminal: String,
         session: &ShownSession,
         cx: &mut Context<Self>,
     ) -> bool {
+        if same_history(&self.workspace, session, self.pane_session(&terminal)) {
+            return self.record_decision(session, Outcome::Completed, None, cx);
+        }
         self.complete_pane_with(terminal, session, fibo_core::effect::complete(), cx)
     }
     pub(super) fn complete_pane_with(
@@ -707,6 +716,25 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pane_can_settle_only_the_history_it_still_shows() {
+        let mut w = super::super::tests::fixture();
+        w.terminals[1].state = ProcessState::Running;
+        w.agent_sessions[0].outcome = Outcome::Open;
+        let s = &w.agent_sessions[0];
+        let shown = ShownSession::capture(&w, s);
+        assert!(same_history(&w, &shown, Some(s)));
+        assert!(!same_history(&w, &shown, None));
+        let mut next = s.clone();
+        next.id = "another".into();
+        assert!(!same_history(&w, &shown, Some(&next)));
+        let mut resumed = s.clone();
+        resumed.current = true;
+        assert!(!same_history(&w, &shown, Some(&resumed)));
+        let live = ShownSession::capture(&w, &resumed);
+        assert!(!same_history(&w, &live, Some(s)));
+    }
 
     #[test]
     fn slices_and_easing_stay_in_range() {
