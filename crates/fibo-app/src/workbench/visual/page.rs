@@ -89,6 +89,14 @@ impl Workbench {
                 assert!(matches!(self.pane_status("p0"), Some((Status::Error, _))));
                 self.visual_complete("p0", cx);
             }
+            // The turn bar still shows the last conversation after Codex returned to zsh.
+            "CompleteHistory" => {
+                assert!(self.current_agent("p1").is_none());
+                assert!(matches!(self.pane_status("p1"), Some((Status::Review, _))));
+                let session = self.pane_session("p1").unwrap();
+                let shown = ShownSession::capture(&self.workspace, session);
+                self.complete_pane("p1".into(), &shown, cx);
+            }
             // 标记完成 on it, in its menu; asked for real, the fixture's screen names no
             // conversation, so the host's answer opens the close-only confirmation.
             "UnboundAgentMenu" => {
