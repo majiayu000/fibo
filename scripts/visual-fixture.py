@@ -13,6 +13,7 @@ credentials or user data. Needs a debug build with visual tests:
 Pages are the harness's names, e.g. MOORING_PAGE_LIST=Dense-first-standard-light,Main.
 MOORING_VISUAL_BIN picks the build directory (default target/debug).
 MOORING_PAGE_LIST=KeyboardWalk at prepare and capture adds a local plugin and a Tab byte probe.
+CompleteHistory leaves the finished Codex conversation in p1 above a running zsh.
 MOORING_FIXTURE_BOARD=1 at prepare fills the board's worst cases: a live running turn, three
 done sessions, and a long branch on every project.
 MOORING_FIXTURE_QUOTA_SPARE=1 at prepare has the week's usage window renew in five hours, for
@@ -397,12 +398,14 @@ if sys.argv[1] == 'prepare':
         edit(root, {'AddTaskNote': {'task': 'task2', 'session': None, 'text': 'PR #12 已合并，CI 全绿。', 'done': True}})
         edit(root, {'SetTaskOutcome': {'id': 'task1', 'outcome': 'Completed'}})
     (root / 'codex').symlink_to('/bin/sh')
+    history = 'CompleteHistory' in os.environ.get('MOORING_PAGE_LIST', '')
     for n in range(3):
         lines = ['› ' + titles[n], '', '• 已读取项目上下文', '• 修改标签命名', '', '此处为隔离视觉测试输出，未调用模型。']
         script = 'exec 3<' + shlex.quote(str(logs / f'visual-{n}.jsonl')) + '; printf "%s\\n" ' + ' '.join(shlex.quote(s) for s in lines) + '; while IFS= read -r line; do printf "%s\\n" "$line"; done'
         if keyboard_walk and n == 0:
             script = 'stty raw -echo; dd bs=1 count=1 of="$HOME/fixture-tab"; stty sane; ' + script
-        r = rpc(root, {'Launch': {'id': f'p{n}', 'space': 's0', 'argv': [str(root / 'codex'), '-c', script], 'cwd': str(root / 'projects/工作空间'), 'cols': 90, 'rows': 35}}); assert 'Error' not in r, r
+        argv = ['/bin/zsh', '-f'] if history and n == 1 else [str(root / 'codex'), '-c', script]
+        r = rpc(root, {'Launch': {'id': f'p{n}', 'space': 's0', 'argv': argv, 'cwd': str(root / 'projects/工作空间'), 'cols': 90, 'rows': 35}}); assert 'Error' not in r, r
     if child_sources:
         visual_child_fixture.launch(root, child_sources, rpc)
     start = ['/bin/zsh', '-f']
@@ -451,7 +454,10 @@ if sys.argv[1] == 'prepare':
         assert time.monotonic() < deadline, 'index timeout'; time.sleep(.1)
     for n in range(3):
         t = next(t for t in w['terminals'] if t['id'] == f'p{n}')
-        r = rpc(root, {'Hook': {'runtime': 'Codex', 'pid': t['pid'], 'cli_session_id': f'visual-{n}', 'transcript': str(logs / f'visual-{n}.jsonl'), 'ended': False, 'event': None}}); assert 'Error' not in r, r
+        hook = {'runtime': 'Codex', 'pid': t['pid'], 'cli_session_id': f'visual-{n}', 'transcript': str(logs / f'visual-{n}.jsonl'), 'ended': False, 'event': None}
+        if history and n == 1:
+            hook.update(terminal=t['id'], ended=True)
+        r = rpc(root, {'Hook': hook}); assert 'Error' not in r, r
         session = next(s for s in rpc(root, 'Workspace')['Workspace']['agent_sessions'] if s['cli_session_id'] == f'visual-{n}')
         edit(root, {'AssignTask': {'id': session['id'], 'task': 'task0'}})
         if n == 0:
