@@ -19,7 +19,7 @@
 
 | 日期 | 现象 | 类型 | 为什么之前看不到 | 修复 | 现在由什么守着 |
 |---|---|---|---|---|---|
-| 12-20 | vivo 锁屏收到 OpenCode 审批，通知中未见「允许一次」 | 真机和真 CLI | OpenCode 1.19.5 已认证，只申请读取临时仓库的 notes.txt。手机 0.1.9（8）收到提示，系统通知记录和可见通知栏均未见操作按钮；原请求仍在等待 | 原因待查。回到 Fibo 对话点允许，CLI 只完成一次读取，内容正确 | 走查 `push.allow` 未通过。需从通知打开文件确认页，取消后仍待批，重新确认只读一次 |
+| 12-20 | vivo 锁屏收到 OpenCode 审批，通知中未见「允许一次」 | 真机和真 CLI | 0.1.9（8）收到已认证的 OpenCode 1.19.5 单文件读取审批，展开通知也没有按钮。Android 16 模拟器复现时，FCM 在后台直接展示通知，Expo 没有机会添加类别操作 | Android 将带 `fiboApproval` 和消息正文的推送交给 Expo 展示，沿用原来的前台确认。其他通知照旧 | `push.allow` 待 vivo 复验。Android 16 模拟器锁屏实测，按钮从 0 个变为 1 个，取消后仍待批，新请求确认只读一次，复点无效 |
 | 12-20 | 50 列下 Codex 单选有题目却只能回电脑处理 | 真机和真 CLI | Codex 0.179.0 把取消快捷键挪到下一行，去掉分隔符。倒计时出现后标题行占满，容易和题干连起来。Cursor 的本地菜单回放也出现按键提示在单词中间折行 | 按顺序核对全部快捷键，分开倒计时与题目。Cursor 导航只认逐字完整的页脚 | `codex_notes_and_the_free_text_row_are_not_answers` 复用现场抓到的终端输出，`arrow_menus_are_navigated_without_digit_shortcuts` |
 | 12-20 | Pi 选择框已经显示，Fibo 仍判断为空闲 | 真 CLI 的行为 | 手写的样例把按键提示当成最后一行。Pi 1.10.0 的原生选择框把目录和用量画在下面，取消键也显示为 escape/ctrl+c | 按实际提示、边框和用量行识别正在显示的选择框 | `arrow_menus_are_navigated_without_digit_shortcuts`，离线原生选择框下移、回车返回 Beta，提交后不再提供按钮 |
 | 12-19 | Gemini 和 Kimi 都有会话记录，手机却收不到正在等人的菜单 | 真 CLI 的行为 | 检查启动命令和回放终端画面时已经指定了 Agent。让独立后台自己识别，Gemini 0.74.1 用 Node 执行 bin 链接，Kimi 2.10.1 把进程名改成了 kimi-code | 识别实际入口和运行时名称，仍要核实当前会话 | `installed_node_and_bun_entrypoints_keep_their_agent_identity`，真实 CLI 单选和命令审批复测 |
