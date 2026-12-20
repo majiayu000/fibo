@@ -206,30 +206,19 @@ impl Host {
                 }
             }
         }
-        // What the program itself reports outranks every guess above and the log: it is
-        // the program's own word, not a reading of its output.
+        // The program's own report takes precedence unless its turn and
+        // the prompt on screen are about different things.
         for s in w.agent_sessions.iter().filter(|s| s.current) {
-            let Some(r) = s
-                .terminal
-                .as_ref()
-                .and_then(|t| self.recognition.terminal_reports.get(t))
-            else {
+            let Some(id) = &s.terminal else { continue };
+            let Some(r) = self.recognition.terminal_reports.get(id) else {
                 continue;
             };
-            let Some(c) = w.content.get_mut(&s.id).map(std::sync::Arc::make_mut) else {
-                continue;
-            };
-            // Codex still reports "working" while a follow-up awaits an answer.
-            // Only its live prompt can keep that question above a working report.
-            if r.state == "working"
-                && s.terminal
-                    .as_ref()
-                    .and_then(|t| self.screen_waits.get(t))
-                    .is_some_and(wait::async_prompt)
-            {
+            if self.report_keeps_prompt(id, &r.state) {
                 continue;
             }
-            fibo_core::program_state::apply(c, r);
+            if let Some(c) = w.content.get_mut(&s.id) {
+                fibo_core::program_state::apply(Arc::make_mut(c), r);
+            }
         }
         // A job left in the background keeps a stopped turn working; a server does not.
         // After the program's report: Codex says `done` when its turn ends, which says
@@ -237,6 +226,19 @@ impl Host {
         self.overlay_shells(w);
         self.keep_ended_turns(w);
     }
+
+    /// Codex reports the model turn: a follow-up can interrupt work, and
+    /// finishing the plan still leaves its implementation menu to answer.
+    pub(super) fn report_keeps_prompt(&self, id: &str, state: &str) -> bool {
+        self.screen_waits.get(id).is_some_and(|seen| match state {
+            "working" => wait::async_prompt(seen),
+            "done" => {
+                seen.rules.id == "codex" && seen.rule().is_some_and(|r| r.id == "implement_plan")
+            }
+            _ => false,
+        })
+    }
+
     /// The workspace with only the sessions clients see (in a terminal, or recent) and
     /// their content. Sessions are filtered before they are copied: the store keeps every
     /// session it ever bound, and a long-used install had 5068 of them for 1540 sent, all
