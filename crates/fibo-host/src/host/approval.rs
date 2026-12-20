@@ -460,9 +460,17 @@ mod tests {
         (host, child, root)
     }
 
+    const CODEX_PLAN_MENU: &str = concat!(
+        "  Implement this plan?\n\n",
+        "› 1. Yes, implement this plan          Switch to Default and start coding\n",
+        "  2. Yes, clear context and implement  Fresh thread with this plan\n",
+        "  3. No, stay in Plan mode             Continue planning with the model\n\n",
+        "  enter select · esc back",
+    );
+
     #[test]
     fn codex_implementation_keeps_the_three_original_actions_and_their_plan() {
-        let popup = "  Implement this plan?\n\n› 1. Yes, implement this plan          Switch to Default and start coding\n  2. Yes, clear context and implement  Fresh thread with this plan\n  3. No, stay in Plan mode             Continue planning with the model\n\n  enter select · esc back";
+        let popup = CODEX_PLAN_MENU;
         let rules = crate::screen_rules::bundled(Agent::Codex);
         let read = |tail: &str| crate::screen_rules::explain(rules.clone(), tail);
         let mut first = read(popup);
@@ -489,6 +497,88 @@ mod tests {
                 .display_only()
         );
         assert!(!read(&format!("{popup}\nDone")).waiting());
+    }
+
+    #[test]
+    fn codex_plan_survives_done_until_the_menu_closes() {
+        use crate::program_status::Said;
+        use fibo_remote::protocol::{Phase, WaitKind};
+
+        let (mut host, root) = crate::host::tests::fixture();
+        host.workspace = fibo_core::sample::every_state();
+        let id = "pty-review";
+        host.workspace
+            .agent_sessions
+            .iter_mut()
+            .find(|s| s.id == "review")
+            .unwrap()
+            .runtime = Agent::Codex;
+        host.bind_process(std::process::id(), id, "review");
+        let menu = CODEX_PLAN_MENU.replace(
+            "Fresh thread with this plan",
+            "Start a fresh thread (current context: 28%\n                                       used)",
+        );
+        let tail =
+            format!("• Proposed Plan\n  1. Combine Red and Fox.\n  2. Reply only Red Fox.\n{menu}");
+        let mut seen =
+            crate::screen_rules::explain(crate::screen_rules::bundled(Agent::Codex), &tail);
+        bind_context(&mut seen, &tail).unwrap();
+        let done = Said {
+            state: "done".into(),
+            app: "codex".into(),
+            kind: None,
+            child_pending: false,
+            title: String::new(),
+            msg: String::new(),
+            progress: None,
+        };
+        let card = |host: &Host| {
+            fibo_core::remote_cards::cards(
+                &host.snapshot(),
+                &host.recognition,
+                fibo_core::content::now(),
+            )
+            .into_iter()
+            .find(|c| c.id == id)
+            .unwrap()
+        };
+        host.set_screen_wait(id, Some(seen.clone())).unwrap();
+        let before = card(&host);
+        assert!(before.wait_instance.is_some());
+        host.program_said(id, Some(done.clone())).unwrap();
+        let after = card(&host);
+        assert_eq!(after.phase, Phase::Waiting);
+        assert_eq!(after.wait_instance, before.wait_instance);
+        assert_eq!(after.wait_kind, Some(WaitKind::Choices));
+        assert_eq!(
+            after.waiting.as_deref(),
+            Some(concat!(
+                "Implement this plan?\n1. Yes, implement this plan\n",
+                "2. Yes, clear context and implement\n3. No, stay in Plan mode"
+            ))
+        );
+
+        host.set_screen_wait(id, None).unwrap();
+        assert_eq!(card(&host).phase, Phase::Idle);
+        assert!(card(&host).wait_instance.is_none());
+        // The next menu can also arrive after the report.
+        host.set_screen_wait(id, Some(seen)).unwrap();
+        let again = card(&host);
+        assert_eq!(again.phase, Phase::Waiting);
+        assert!(again.wait_instance.is_some());
+        assert_ne!(again.wait_instance, before.wait_instance);
+        host.program_said(
+            id,
+            Some(Said {
+                state: "error".into(),
+                ..done
+            }),
+        )
+        .unwrap();
+        assert_eq!(card(&host).status.as_deref(), Some("error"));
+        assert!(card(&host).wait_instance.is_none());
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

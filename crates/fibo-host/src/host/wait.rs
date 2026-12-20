@@ -142,7 +142,7 @@ impl Host {
             Some("blocked") => {
                 self.observe_wait(terminal, resuming && !self.waits.contains_key(terminal))
             }
-            Some("working") if self.screen_waits.get(terminal).is_some_and(async_prompt) => (),
+            Some(state) if self.report_keeps_prompt(terminal, state) => (),
             Some(_) => {
                 self.waits.remove(terminal);
             }
