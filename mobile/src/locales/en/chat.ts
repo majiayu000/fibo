@@ -82,6 +82,7 @@ export const chat: Record<string, Entry> = {
   '第 {n} 张图片': 'Image {n}',
   '去掉第 {n} 张图片': 'Remove image {n}',
   '取回保留的草稿（{n}）': 'Open a saved draft ({n})',
+  '电脑没连上，答案会留在输入框。重连后请核对题目再提交。': 'Disconnected. Your answer stays in the box. Check the question before submitting after reconnecting.',
   '电脑没连上，写的话会在重连后发送': 'Computer not connected. What you write sends after reconnecting',
   '回复，或者让它接着做…': 'Reply, or tell it to keep going…',
   '给 Agent 发消息': 'Message the Agent',
