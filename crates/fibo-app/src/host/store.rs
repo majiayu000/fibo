@@ -462,17 +462,9 @@ impl Store {
                         base,
                     },
                 ) {
-                    Ok(Reply::Text(path)) => {
-                        // The host may have added a suffix to avoid a collision.
-                        if let Edit::CreateTab { tab } = &mut place
-                            && tab.title.is_empty()
-                            && task.is_none()
-                            && let Some(name) = path.rsplit(['/', '\\']).next()
-                        {
-                            tab.title = name.to_owned();
-                        }
-                        *cwd = path;
-                    }
+                    // A tab title becomes the first conversation's manual name.
+                    // The worktree only chooses its directory.
+                    Ok(Reply::Text(path)) => *cwd = path,
                     Ok(other) => {
                         let why = format!("unexpected reply: {other:?}");
                         return (None, Err(io::Error::other(why)), None);
