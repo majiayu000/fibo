@@ -30,9 +30,9 @@ impl Workbench {
         let from = self.workspace.space_start_dir(&self.nav.space).to_owned();
         let fallback = fibo_core::new_worktree::random_name();
         let field = cx.new(|cx| {
-            Field::new(t!("工作树名称"), "", cx)
+            Field::new(t!("工作树名称（选填）"), "", cx)
                 .compact()
-                .placeholder(&fallback)
+                .placeholder(&t!("留空将自动命名为 {name}", name = &fallback))
         });
         let events = cx.subscribe(&field, |this, _, event, cx| match event {
             FieldEvent::Submit => this.create_worktree(cx),
@@ -158,7 +158,7 @@ impl Workbench {
                     .flex()
                     .flex_col()
                     .gap(px(T::S6))
-                    .child(label(t!("工作树名称")))
+                    .child(label(t!("工作树名称（选填）")))
                     .child(form.field.clone()),
             )
             .child(
