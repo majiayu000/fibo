@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="232" viewBox="0 0 240 116" role="img" aria-labelledby="title desc">
+  <title id="title">Claude asks Codex for a review</title>
+  <desc id="desc">A winged envelope carries the task to Codex. With automatic reports configured, the review travels back to the idle parent session.</desc>
+  <style>
+    .task { transform: translate(43px,-10px) }
+    .report { transform: translate(-43px,9px) }
+    .thinking { opacity: 0 }
+    @media (prefers-reduced-motion: no-preference) {
+      .task { animation: send 8.5s linear infinite }
+      .report { animation: deliver 8.5s linear infinite }
+      .wing { animation: flap .44s steps(2) infinite alternate }
+      .thinking { animation: thinking 8.5s infinite }
+      .dots { animation: dots 1s steps(2) infinite alternate }
+      .claude { animation: happy 8.5s infinite }
+      .codex { animation: nod 8.5s infinite }
+      .shine { animation: shine 8.5s infinite }
+    }
+    @keyframes send {
+      0%,10%,40%,100% { transform: translate(0,0); opacity: 0 }
+      14% { transform: translate(0,0); opacity: 1 }
+      25% { transform: translate(43px,-10px); opacity: 1 }
+      36% { transform: translate(86px,0); opacity: 1 }
+      39% { transform: translate(86px,0); opacity: 0 }
+    }
+    @keyframes deliver {
+      0%,55%,86%,100% { transform: translate(0,0); opacity: 0 }
+      59% { transform: translate(0,0); opacity: 1 }
+      70% { transform: translate(-43px,9px); opacity: 1 }
+      81% { transform: translate(-86px,0); opacity: 1 }
+      85% { transform: translate(-86px,0); opacity: 0 }
+    }
+    @keyframes flap { from { transform: translateY(-1px) } to { transform: translateY(2px) } }
+    @keyframes thinking { 0%,37%,57%,100% { opacity: 0 } 40%,54% { opacity: 1 } }
+    @keyframes dots { from { opacity: .2 } to { opacity: 1 } }
+    @keyframes happy { 0%,81%,92%,100% { transform: none } 86% { transform: translateY(-6px) } }
+    @keyframes nod { 0%,36%,45%,100% { transform: none } 40% { transform: translateY(3px) } }
+    @keyframes shine { 0%,81%,99%,100% { opacity: 0 } 85%,96% { opacity: 1 } }
+  </style>
+  <defs>
+    <linearGradient id="night" x2="0" y2="1">
+      <stop stop-color="#151731"/><stop offset="1" stop-color="#353871"/>
+    </linearGradient>
+    <g id="rabbit">
+      <path fill="currentColor" d="M-16 9V-5h2v-4h3v-14h2v-2h5v2h2v12h4v-12h2v-2h5v2h2v14h3v4h2V9h-3v5h-26V9Z"/>
+      <path fill="#f78887" d="M-8-20h3v9h-3zm13 0h3v9H5zM-13 2h5v2h-5zM8 2h5v2H8Z"/>
+      <path fill="#201932" d="M-2 2h4v2h-4Z"/>
+      <path fill="#272544" d="M-20 12h40v4h-40Z"/>
+      <path fill="#9e9adc" d="M-23 11h46v2h-46Z"/>
+      <path fill="#484d80" d="M-14 11h28v4h-28Z"/>
+    </g>
+    <path id="wing" fill="#fff4d6" d="M-7 3h-4V1h-3v-3h-2v-4h4v2h5ZM7 3h4V1h3v-3h2v-4h-4v2H7Z"/>
+    <path id="tick" fill="#79f4bd" d="M-9-1l3-3 5 5 8-9 3 3L-1 7Z"/>
+  </defs>
+  <rect width="240" height="116" rx="6" fill="url(#night)"/>
+  <path fill="#9c93d1" d="M11 16h2v2h-2zm49 4h2v2h-2zm26-8h1v1h-1zm58 5h2v2h-2zm28-8h1v1h-1zm55 4h2v2h-2zM10 70h1v1h-1zm73 3h2v2h-2zm66 7h1v1h-1zm78-22h1v1h-1Z"/>
+  <path fill="none" stroke="#8d83b2" stroke-width="1.4" stroke-dasharray="3 3" d="M69 37Q120 13 171 37M171 55Q120 76 69 55"/>
+  <path fill="none" stroke-width="2" d="M164 29l7 8-11 1" stroke="#ffbf71"/>
+  <path fill="none" stroke-width="2" d="M76 63l-7-8 11-1" stroke="#79f4bd"/>
+  <g transform="translate(40 45)">
+    <g class="claude">
+      <use href="#rabbit" color="#ffb07a"/>
+      <path fill="#1e2038" d="M-13-5H-1v8h-12Zm14 0h12v8H1ZM-1-3h2v2h-2Z"/>
+      <path fill="#99cfff" d="M-11-4h6v2h-6Zm15 0h6v2H4Z"/>
+    </g>
+  </g>
+  <g transform="translate(200 45)">
+    <g class="codex">
+      <use href="#rabbit" color="#88caff"/>
+      <path fill="#201932" d="M-8-3h3v5h-3Zm13 0h3v5H5Z"/>
+      <path fill="#262447" d="M-14-8h28v-4h-3v-2h-21v3h-4Z"/>
+      <path fill="#5988ea" d="M-18-10h32v-3h-4v-3H-9v3h-9Z"/>
+    </g>
+  </g>
+  <g transform="translate(77 37)">
+    <g class="task">
+      <use href="#wing" class="wing"/>
+      <rect x="-9" y="-7" width="18" height="14" rx="1" fill="#ffd278" stroke="#522943"/>
+      <path d="M-9-6l9 7 9-7" fill="none" stroke="#c06546" stroke-width="1.8"/>
+    </g>
+  </g>
+  <g transform="translate(163 55)">
+    <g class="report">
+      <use href="#wing" class="wing"/>
+      <rect x="-9" y="-8" width="18" height="16" rx="2" fill="#184347" stroke="#7feec5"/>
+      <use href="#tick" transform="scale(.7)"/>
+    </g>
+  </g>
+  <g class="thinking">
+    <rect x="102" y="38" width="36" height="16" rx="4" fill="#0e152e"/>
+    <path fill="#a7caff" d="M109 44h4v4h-4Z"/>
+    <path class="dots" fill="#a7caff" d="M118 44h4v4h-4zm9 0h4v4h-4Z"/>
+  </g>
+  <path class="shine" fill="#ffe07b" d="M10 29h3v4h4v3h-4v4h-3v-4H6v-3h4ZM63 15h2v3h3v2h-3v3h-2v-3h-3v-2h3Z"/>
+  <g font-family="Menlo, Consolas, monospace" font-size="11" font-weight="bold">
+    <text x="40" y="76" text-anchor="middle" fill="#ffbc87">Claude</text>
+    <text x="200" y="76" text-anchor="middle" fill="#a2d7ff">Codex</text>
+    <rect x="13" y="85" width="214" height="22" rx="3" fill="#101429"/>
+    <text x="120" y="100" text-anchor="middle" fill="#f4f2ff" font-size="12"><tspan fill="#ffcd6f">$</tspan> fibo run codex <tspan fill="#95f1ce">"review"</tspan></text>
+  </g>
+</svg>

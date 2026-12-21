@@ -1,0 +1,191 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="260" viewBox="0 0 480 130" role="img" aria-labelledby="title desc">
+  <title id="title">Take a coffee break. Answer from your paired phone.</title>
+  <desc id="desc">An alert arrives at the café. Opening the session shows a request to read login.ts. After a separate confirmation, the answer travels back and the agent continues.</desc>
+  <style>
+    .alert, .tap, .sent, .back, .packet, .idle, .answered { opacity: 0 }
+    @media (prefers-reduced-motion: no-preference) {
+      .ask { animation: ask 12s infinite }
+      .packet { animation: travel 12s ease-in-out infinite }
+      .idle { animation: idle 12s infinite }
+      .alert { animation: notify 12s infinite }
+      .open { animation: open 12s infinite }
+      .tap { animation: tap 12s infinite }
+      .sent { animation: confirm 12s infinite }
+      .answered { animation: answered 12s infinite }
+      .back { animation: back 12s ease-in-out infinite }
+      .steam { animation: steam 2.6s steps(6) infinite }
+      .typing { animation: type 12s infinite }
+      .glint { animation: glint 2s steps(2) infinite alternate }
+      .boat { animation: sail 12s linear infinite }
+    }
+    @keyframes ask {
+      0%,8%,85%,100% { opacity: 0; transform: translateY(6px) }
+      12%,82% { opacity: 1; transform: translateY(0) }
+    }
+    @keyframes travel {
+      0%,14%,31%,100% { opacity: 0; transform: translateX(0) }
+      16% { opacity: 1; transform: translateX(0) }
+      28% { opacity: 1; transform: translateX(142px) }
+      30% { opacity: 0; transform: translateX(142px) }
+    }
+    @keyframes idle { 0%,43%,99%,100% { opacity: 1 } 45%,96% { opacity: 0 } }
+    @keyframes notify {
+      0%,28%,45%,100% { opacity: 0; transform: translateY(-6px) }
+      31%,43% { opacity: 1; transform: translateY(0) }
+    }
+    @keyframes open { 0%,43%,65%,100% { opacity: 0 } 46%,63% { opacity: 1 } }
+    @keyframes tap {
+      0%,37%,44%,100% { opacity: 0; transform: translate(371px,52px) }
+      40% { opacity: 1; transform: translate(371px,52px) }
+      57%,65% { opacity: 0; transform: translate(354px,85px) }
+      61% { opacity: 1; transform: translate(354px,85px) }
+    }
+    @keyframes confirm { 0%,64%,98%,100% { opacity: 0 } 67%,95% { opacity: 1 } }
+    @keyframes answered { 0%,82%,99%,100% { opacity: 0 } 86%,94% { opacity: 1 } }
+    @keyframes back {
+      0%,66%,86%,100% { opacity: 0; transform: translateX(0) }
+      69% { opacity: 1; transform: translateX(0) }
+      82% { opacity: 1; transform: translateX(-142px) }
+      84% { opacity: 0; transform: translateX(-142px) }
+    }
+    @keyframes steam { 0%,100% { opacity: 0 } 45% { opacity: .9 } to { transform: translateY(-12px) } }
+    @keyframes type {
+      0%,8%,85%,94%,100% { transform: translateY(0) }
+      4%,88%,97% { transform: translateY(-3px) }
+    }
+    @keyframes glint { from { opacity: .35 } to { opacity: .9 } }
+    @keyframes sail { from { transform: translateX(0) } to { transform: translateX(205px) } }
+  </style>
+  <defs>
+    <linearGradient id="dusk" x2="0" y2="1">
+      <stop stop-color="#302c67"/><stop offset=".4" stop-color="#a565a1"/>
+      <stop offset=".73" stop-color="#ff9d75"/><stop offset="1" stop-color="#ffd98c"/>
+    </linearGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#8b649b"/><stop offset="1" stop-color="#333c72"/>
+    </linearGradient>
+    <linearGradient id="room" x2=".9" y2=".1">
+      <stop stop-color="#1b2042"/><stop offset="1" stop-color="#454277"/>
+    </linearGradient>
+    <linearGradient id="coffee" x2="0" y2="1">
+      <stop stop-color="#633359"/><stop offset="1" stop-color="#ea865d"/>
+    </linearGradient>
+    <path id="tick" d="M-8-1l3-3 4 4 7-8 3 3-10 11Z" fill="#10243a"/>
+    <path id="question" d="M-6-9H6v3h2v6H4v3h-6v-4H2v-2h2v-3h-8v3h-4v-4h2ZM-2 5h5v4h-5Z" fill="#29213a"/>
+    <path id="spark" d="M-3 0h3v-3h1v3h3v1H1v3H0V1h-3Z"/>
+    <g id="awning">
+      <path fill="#f4775e" d="M0 0h18v19h-3v3H3v-3H0Z"/>
+      <path fill="#ffd399" d="M18 0h18v19h-3v3H21v-3h-3Z"/>
+      <path fill="#733452" opacity=".35" d="M0 15h36v4H0Z"/>
+    </g>
+    <clipPath id="frame"><rect width="480" height="130" rx="6"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <!-- A ferry crosses the bay between the desk and the café. -->
+    <path fill="url(#dusk)" d="M0 0h480v100H0Z"/>
+    <path fill="#ffde8f" d="M210 45h19v2h6v3h5v5h3v6h2v16h-2v6h-3v4h-41v-4h-3v-6h-2V61h2v-6h3v-5h5v-3h6Z"/>
+    <path fill="#ffa479" d="M192 67h54v2h-54zm-2 5h60v3h-60zm5 7h50v5h-50Z"/>
+    <path fill="#ffab93" d="M160 48h18v-3h14v3h8v2h-40zm96-2h16v-3h21v3h12v2h-49zm-86 7h16v1h-16zm91 1h20v1h-20Z"/>
+    <g fill="#fff6cf">
+      <path d="M155 25h1v1h-1zm22-16h1v1h-1zm15 16h1v1h-1zm25-18h2v2h-2zm13 16h1v1h-1zm22-11h1v1h-1zm25-4h2v2h-2zm-9 18h1v1h-1z"/>
+      <g class="glint"><use href="#spark" x="167" y="15"/><use href="#spark" x="247" y="18"/></g>
+    </g>
+    <path fill="#604677" d="M125 49h33v15h10v-7h9v15h9v-5h10v13h12v-4h8v8h33v-9h8v-9h9v-7h4v-5h2v5h5v16h6V60h9v-7h19v45H125Z"/>
+    <path fill="#302d5b" d="M133 66h27v11h9v-6h6v12h11v-5h6v5h12v3h48v-6h15v-6h11V62h9v7h18v25H133Z"/>
+    <path fill="none" stroke="#3f335b" stroke-width="1.6" d="M148 74q28 0 37-19 32 37 71 0 10 19 40 19M148 78h148"/>
+    <path fill="#3f335b" d="M183 53h4v39h-4zm71 0h4v39h-4zm-58 12h1v13h-1zm10 5h1v8h-1zm29 0h1v8h-1zm10-5h1v13h-1Z"/>
+    <path fill="#ffdf8c" d="M183 52h4v2h-4zm71 0h4v2h-4zm-76 24h2v1h-2zm13 0h2v1h-2zm13 0h2v1h-2zm13 0h2v1h-2zm13 0h2v1h-2zm13 0h2v1h-2zm13 0h2v1h-2zm13 0h2v1h-2Z"/>
+    <path fill="url(#water)" d="M130 87h190v43H130Z"/>
+    <path fill="#ffb379" d="M203 87h36v2h-36zm-6 4h19v1h-19zm25 0h13v1h-13zm-15 4h22v2h-22zm9 6h19v1h-19zm-11 5h14v2h-14zm12 7h16v1h-16z"/>
+    <path fill="#bf88a9" d="M149 90h25v1h-25zm25 17h24v2h-24zm79-13h20v1h-20zm-6 13h30v2h-30zm-66 10h18v1h-18zm39 5h14v1h-14z"/>
+    <g class="boat">
+      <path fill="#f8baa0" d="M119 100v-4h4v-4h5v4h5v4Z"/>
+      <path fill="#25284f" d="M115 99h23l-4 4h-15zm9-6h3v3h-3Z"/>
+      <path stroke="#f3b8a9" d="M106 104h28m-39 2h12"/>
+    </g>
+    <path fill="url(#room)" d="M0 0h142v130H0Z"/>
+    <path fill="url(#coffee)" d="M298 0h182v130H298Z"/>
+    <path fill="#353155" d="M138 0h7v130h-7zm155 0h7v130h-7Z"/>
+    <path fill="#ffb075" d="M143 0h2v130h-2zm150 0h2v130h-2Z"/>
+    <path fill="#17172d" d="M0 100h145v30H0zm293 0h187v30H293Z"/>
+    <path fill="#726099" d="M0 100h145v4H0Z"/>
+    <path fill="#ffb16d" d="M293 100h187v4H293Z"/>
+    <g transform="translate(300 0)"><use href="#awning"/><use href="#awning" x="36"/><use href="#awning" x="72"/><use href="#awning" x="108"/><use href="#awning" x="144"/></g>
+    <!-- At home the agent pauses for an answer. -->
+    <path fill="#282443" d="M0 22h42v5H0Z"/>
+    <path fill="#8463a2" d="M5 9h5v13H5zm13-2h4v15h-4Z"/>
+    <path fill="#fc9c77" d="M11 5h6v17h-6zm13 7 5-2 4 10-5 2Z"/>
+    <g transform="translate(66 81) scale(1.35)">
+      <path fill="#fff1cb" d="M-15 4v-19h2v-4h3v-14h2v-2h4v2h2v11h4v-11h2v-2h4v2h2v14h3v4h2V4Z"/>
+      <path fill="#fd8587" d="M-8-22v-9h3v9Zm13 0v-9h3v9ZM-12-9h5v2h-5Zm19 0h5v2H7Z"/>
+      <path fill="#18142f" d="M-8-14h3v4h-3Zm13 0h3v4H5Zm-7 4h4v2h-4Z"/>
+      <path fill="none" stroke="#191831" stroke-width="3" d="M-16-12v-7h3v-3h4v-2H9v2h4v3h3v7"/>
+      <path fill="#ffad35" d="M-19-15h6v10h-6Zm32 0h6v10h-6Z"/>
+      <path fill="#ffe991" d="M-19-15h2v7h-2Zm34 0h2v7h-2Z"/>
+      <path class="typing" fill="#fff1cb" d="M-20 6v-7h2v-2h4V6Zm34 0v-9h4v2h2v7Z"/>
+      <path fill="#161a33" d="M-17-4h34v17h-34Z"/>
+      <path fill="#4d537d" d="M-16-3h32v15h-32Z"/>
+      <path fill="#949bcb" d="M-16-3h32v1h-32zm-3 14h38v2h-38Z"/>
+      <path fill="#ffd679" d="M-5 1h2v2h2v2h-2v2h-2V5h2V3h-2Zm6 5h6v1H1Z"/>
+    </g>
+    <path fill="#378b7d" d="M13 93V81H8v-4H5v-8h6v5h3V63h5v15h4v-6h6v9h-5v4h-5v8Z"/>
+    <path fill="#82d49e" d="M14 63h5v7h-5zm-9 6h5v5H5zm18 3h6v5h-6Z"/>
+    <path fill="#ff9779" d="M8 88h17v4h-2v8H10v-8H8Z"/>
+    <path fill="#ffd180" d="M8 88h17v2H8Z"/>
+    <g class="ask">
+      <path fill="#ffda67" d="M92 16h30v3h3v24h-3v3h-20l-8 8v-8h-3v-3h-3V19h4Z"/>
+      <use href="#question" x="106" y="31"/>
+    </g>
+    <g class="answered">
+      <circle cx="106" cy="31" r="13" fill="#8cf1bc"/>
+      <use href="#tick" x="106" y="31"/>
+    </g>
+    <path stroke="#ffe8af" stroke-width="1.5" stroke-dasharray="3 4" d="M132 33h177"/>
+    <g transform="translate(150 33)">
+      <g class="packet">
+        <rect x="-10" y="-8" width="20" height="16" rx="2" fill="#ffda67" stroke="#673d60"/>
+        <path d="M-10-7 0 1l10-8" fill="none" stroke="#c36a50" stroke-width="2"/>
+      </g>
+    </g>
+    <g transform="translate(292 33)">
+      <g class="back"><circle r="12" fill="#8cf1bc"/><use href="#tick"/></g>
+    </g>
+    <!-- The notification opens the app. Only the next tap sends a decision. -->
+    <rect x="310" y="8" width="87" height="114" rx="10" fill="#0e1126" stroke="#968eb6" stroke-width="2"/>
+    <rect x="315" y="14" width="77" height="100" rx="6" fill="#202641"/>
+    <rect x="342" y="14" width="24" height="5" rx="2.5" fill="#0e1126"/>
+    <rect x="340" y="116" width="27" height="2" rx="1" fill="#888daa"/>
+    <g font-family="Menlo, Consolas, monospace" font-weight="bold" text-anchor="middle">
+      <g class="idle">
+        <path fill="#414279" d="M315 83l17-20 13 12 15-21 32 28v27q0 5-6 5h-65q-6 0-6-5Z"/>
+        <path fill="#a25f8a" d="M315 92l24-14 15 12 12-9 26 21v7q0 5-6 5h-65q-6 0-6-5Z"/>
+        <use href="#spark" x="350" y="37" fill="#ffd788"/>
+      </g>
+      <g class="alert">
+        <rect x="318" y="32" width="71" height="28" rx="4" fill="#fff1d0"/>
+        <path fill="#e8963f" d="M324 50v-3h2v-7h3v-2h4v2h3v7h2v3Zm5 2h4v2h-4Z"/>
+        <text x="362" y="51" font-size="13" fill="#252340">Fibo</text>
+      </g>
+      <g class="open">
+        <text x="354" y="38" font-size="12" fill="#ffda79">Read?</text>
+        <text x="354" y="57" font-size="12" fill="#f2eeff">login.ts</text>
+        <rect x="320" y="73" width="67" height="22" rx="3" fill="#87e6b7"/>
+        <text x="354" y="87.5" font-size="10" fill="#14253b">Allow once</text>
+      </g>
+      <g class="tap" stroke="#fff" fill="#ebb788" fill-opacity=".45" stroke-width="1.5">
+        <circle r="10"/><circle r="5"/>
+      </g>
+      <g class="sent">
+        <circle cx="353" cy="63" r="20" fill="#8cf1bc"/>
+        <use href="#tick" transform="translate(353 64) scale(1.5)"/>
+      </g>
+    </g>
+    <g transform="translate(432 97)">
+      <path class="steam" fill="#ffddb0" d="M-8-29v-6h3v-6h-3v-6h3v6h3v6h-3v6Zm12 0v-8h3v-6H4v-6h3v6h3v6H7v8Z"/>
+      <path fill="#ffedce" fill-rule="evenodd" d="M-19-27h38v3h9v3h3v11h-3v3H17v3h-4v4h-26v-4h-4v-4h-2Zm38 7v9h7v-9Z"/>
+      <path fill="#b96754" d="M-16-25h32v4h-32Z"/>
+      <path fill="#f47e64" d="M-6-15h5v2h2v-2h5v6H4v2H2v2h-4v-2h-2v-2h-2Z"/>
+      <path fill="#ffeed4" d="M-26 0h52v2h-52Z"/>
+    </g>
+  </g>
+</svg>
