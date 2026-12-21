@@ -9,6 +9,8 @@
 //! A single word filling its row was cut, not wrapped, and is joined back without a space.
 use fibo_core::reason::width;
 
+pub(crate) mod follow_up;
+
 /// Box sides and rules, trimmed off both ends like the frame around a prompt.
 pub const FRAME: &[char] = &[
     '│', '┃', '║', '╭', '╮', '╰', '╯', '┌', '┐', '└', '┘', '─', '━', '═',
@@ -132,12 +134,7 @@ pub fn logical(tail: &str) -> Vec<String> {
 /// Codex 0.179 lays out the three shortcuts on one, two or three rows.
 /// Even a clipped question whose numbers we cannot verify still consumes Enter.
 pub(crate) fn codex_submit(tail: &str) -> bool {
-    tail.split_whitespace()
-        .rev()
-        .take(7)
-        .eq("enter submit ⌃] skip ⇧→ main prompt"
-            .split_whitespace()
-            .rev())
+    follow_up::footer(tail).is_some()
 }
 
 /// Keep the title together even when it begins with a number. The bullets
@@ -173,32 +170,25 @@ pub(crate) fn codex_lines(tail: &str) -> Vec<String> {
             return lines;
         }
     }
-    if codex_submit(tail) {
-        if let Some((body, _)) = tail.rsplit_once("enter submit") {
-            let mut lines = logical(body);
-            lines.push("enter submit ⌃] skip ⇧→ main prompt".into());
-            return lines;
-        }
+    if let Some((body, hints)) = follow_up::footer(tail) {
+        let mut lines = logical(body);
+        lines.push(hints);
+        return lines;
     }
     if let Some((before, after)) = tail.rsplit_once("⇧← to answer") {
         let mut above = before.trim_end().lines().rev().map(str::trim);
         // During the final seconds of a sleep, Codex adds e.g. " · 9s".
         // The countdown changes neither the question nor the key that opens it.
-        let queued = above.next().is_some_and(|line| {
-            line == "? 1 question"
-                || line
-                    .strip_prefix("? 1 question · ")
-                    .and_then(|time| time.strip_suffix('s'))
-                    .is_some_and(|seconds| {
-                        !seconds.is_empty() && seconds.bytes().all(|b| b.is_ascii_digit())
-                    })
-        });
-        if queued
-            && above.next() == Some("• Queued follow-up inputs")
-            && after.trim_start().starts_with('›')
-            && after.trim().lines().count() <= 10
-        {
-            return vec!["? 1 question ⇧← to answer".into()];
+        let count = above.next().and_then(follow_up::count);
+        if let Some(n) = count.filter(|_| {
+            above.next() == Some(follow_up::HEADER)
+                && after.trim_start().starts_with('›')
+                && after.trim().lines().count() <= 10
+        }) {
+            return vec![format!(
+                "? {n} question{} ⇧← to answer",
+                if n == 1 { "" } else { "s" }
+            )];
         }
     }
     logical(tail)

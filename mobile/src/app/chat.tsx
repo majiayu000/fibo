@@ -424,6 +424,12 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       return false;
     }
     if (previous?.scope === waitScope) previous.text = null;
+    if (view?.question && card) {
+      if (pictures.length) throw new Error(tr('答题只支持文字，请先移除图片或返回主输入框'));
+      await pressWaitKey(machine, device, card, { answer: text });
+      showActionNotice('');
+      return true;
+    }
     const to = draftSession;
     if (!to || !device) {
       showActionNotice(tr('尚未识别对话，暂时不能发送'));
@@ -747,12 +753,14 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           offline={!online}
           suggestion={suggestion}
           onSend={send}
-          canAttach={supports(m, 'image')}
+          question={view?.question ? instance : undefined}
+          placeholder={view?.question ? tr('填写这道题的答案…') : view?.queued ? tr('给当前任务补充消息…') : undefined}
+          canAttach={!view?.question && supports(m, 'image')}
           voiceOwner={() => {
             const current = getMachine(machine);
             if (!device || current?.link.device !== device) return null;
             const liveCard = current.cards.find((c) => c.id === terminal);
-            return conversation(liveCard, current) === cardSession ? noticeScope : null;
+            return conversation(liveCard, current) === cardSession ? waitScope : null;
           }}
           onTranscribe={online && supports(m, 'transcribe') ? (audio) => transcribe(machine, audio, lang(), device) : undefined}
           canSteer={supports(m, 'steer') && steerable(card?.controls)}

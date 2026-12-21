@@ -609,6 +609,7 @@
     "free_input",
     "choices",
     "queued_question",
+    "question",
     "menu",
     "plan",
     "plan_manual"

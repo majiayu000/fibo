@@ -38,7 +38,13 @@ export function WaitPanel({
       </ScrollView>
       {!!view.computer && <Text style={{ color: t.dim, fontSize: 13, lineHeight: 19 }}>{view.computer}</Text>}
       {!canKey && !view.computer && <Text style={{ color: t.dim, fontSize: 13 }}>{tr('手机无法确认这次按键，请在电脑上处理')}</Text>}
-      {canKey && !view.options.length && !view.computer && (
+      {canKey && (view.queued || view.question) && (
+        <Text style={{ color: t.dim, fontSize: 13, lineHeight: 18 }}>
+          {view.queued ? tr('展开后回答问题，也可以直接在下方补充消息。')
+            : view.options.length ? tr('点选一项，或在下方填写其他答案。') : tr('在下方输入答案，发送后提交给 Codex。')}
+        </Text>
+      )}
+      {canKey && view.keys && (
         <Text style={{ color: t.dim, fontSize: 12, lineHeight: 17 }}>{tr('先点「看终端」看清楚，再用 ↑ ↓ 移到要的那项、按回车')}</Text>
       )}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -52,9 +58,10 @@ export function WaitPanel({
             <Btn label={tr('回车')} disabled={!settled.ready} onPress={() => press('enter')} />
           </>
         )}
-        {canKey && !view.queued && <Btn label="Esc" disabled={!settled.ready} onPress={() => press('esc')} />}
+        {canKey && view.question && <Btn label={tr('返回上一步')} disabled={!settled.ready} onPress={() => press('shift-right')} />}
+        {canKey && !view.queued && !view.question && <Btn label="Esc" disabled={!settled.ready} onPress={() => press('esc')} />}
       </View>
-      {canKey && !view.queued && !!view.options.length && (
+      {canKey && !view.queued && !view.question && !!view.options.length && (
         <Text style={{ color: t.dim, fontSize: 12, lineHeight: 17 }}>
           {view.plan ? tr('要修改计划，请在电脑上输入') : tr('要填写其他答案，请在电脑上输入')}
         </Text>

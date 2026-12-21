@@ -160,6 +160,7 @@ impl Host {
             // The first banner can precede the asynchronous provider lookup.
             c.permission_prompt = seen.blocks_chat_input() && c.approval.is_empty();
             c.plan_menu = crate::screen_plan::auto_or_manual(seen);
+            c.question_open = seen.open_question();
             if let Some(t) = &s.terminal {
                 self.overlay_http_ask(t, c);
                 c.wait_instance = self.wait_instance(t);

@@ -393,3 +393,115 @@ with open('received','wb',buffering=0) as out:
     writer.error(key(&current, "2"));
     assert_eq!(fs::read(h.root.join("received")).unwrap(), b"2");
 }
+
+#[test]
+fn codex_answers_stay_on_the_current_question_and_never_submit_a_replacement_menu() {
+    let h = Host::start();
+    let script = h.root.join("questions.py");
+    fs::write(&script, r#"import os, time, tty
+tty.setraw(0)
+out = open("got","wb",buffering=0)
+def take(n):
+    buf = b''
+    while len(buf) < n:
+        buf += os.read(0,n-len(buf))
+    out.write(buf)
+    return buf
+def show(body):
+    print('\x1b[2J\x1b[H\x1b[?2004h• Queued follow-up inputs\r\n' + body.replace('\n','\r\n'),flush=True)
+def paste(text):
+    want = b'\x1b[200~' + text.encode() + b'\x1b[201~'
+    assert take(len(want)) == want
+def submit():
+    assert take(1)==b'\r'
+time.sleep(1)
+folded = '  ? 2 questions\n    ⇧← to answer\n\n› Ask Codex to do anything'
+show(folded)
+paste('keep working')
+submit()
+show(folded)
+assert take(6)==b'\x1b[1;2D'
+footer = '\n\n  enter submit   ⌃] skip   ⇧→ main prompt'
+show('\n  1 of 2\n  Which one?\n\n  › 1. Red\n    2. Blue\n    3. Other' + footer + '\n  ⇧← next question')
+paste('both')
+time.sleep(.2)
+show('\n  1 of 2\n  Which one?\n\n    1. Red\n    2. Blue\n  › 3. both' + footer + '\n  ⇧← next question')
+submit()
+show('\n  How?\n\n  Type your answer' + footer)
+paste('并排比较')
+show('\n  How?\n\n  并排比较' + footer)
+submit()
+show('\n  Again?\n\n  Type your answer' + footer)
+paste('never approve')
+print('\x1b[2J\x1b[HWould you like to run this command?\r\n› 1. Yes, proceed\r\n  2. No',flush=True)
+while True: out.write(os.read(0,4096))
+"#).unwrap();
+    let start = json!({"type":"event_msg","timestamp":"2026-12-18T17:00:00Z","payload":{"type":"task_started","turn_id":"quiz"}});
+    h.codex(
+        "q",
+        &h.root,
+        &[start],
+        &format!("python3 {}", shell_quote(&script.to_string_lossy())),
+    );
+    let mut phone = Remote::open(&h, None, &[]);
+    let mut writer = Remote::open(&h, Some("full"), &[]);
+    let mut wait = |kind: &str, title: &str| {
+        let start = std::time::Instant::now();
+        loop {
+            let c = phone.ok(json!({"op":"list"}))["terminals"][0].clone();
+            if c["wait_kind"] == kind
+                && c["wait_instance"].is_string()
+                && c["waiting"].as_str().is_some_and(|s| s.contains(title))
+            {
+                return c;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "missing {kind} {title}: {c}"
+            );
+            std::thread::sleep(Duration::from_millis(80));
+        }
+    };
+    let sequence = std::cell::Cell::new(0);
+    let action = |c: &serde_json::Value, field: &str, value: &str| {
+        sequence.set(sequence.get() + 1);
+        json!({"op":"keys","terminal":"q","request":format!("key-{}", sequence.get()),"keys":{
+            (field):value,"session":c["session"],"turn":c["turn"],"instance":c["wait_instance"]
+        }})
+    };
+    let chat = |text: &str| json!({"op":"send","terminal":"q","text":text,"enter":true});
+    let folded = wait("queued_question", "");
+    writer.error(action(&folded, "answer", "wrong target"));
+    writer.ok(chat("keep working"));
+    let folded = wait("queued_question", "");
+    writer.ok(action(&folded, "key", "shift-left"));
+    let first = wait("question", "Which one?");
+    assert!(first["waiting"]
+        .as_str()
+        .unwrap()
+        .ends_with("1. Red\n2. Blue"));
+    writer.error(chat("not an answer"));
+    for key in ["3", "enter", "esc"] {
+        writer.error(action(&first, "key", key));
+    }
+    for text in ["", "  ", "\u{1b}[201~", "ok\rno"] {
+        writer.error(action(&first, "answer", text));
+    }
+    let mut answer = action(&first, "answer", "both");
+    Remote::open(&h, Some("view"), &[]).error(answer.clone());
+    writer.ok(answer.clone());
+    let second = wait("question", "How?");
+    // A retry after a lost reply can confirm the receipt. It cannot answer the next question.
+    writer.ok(answer.clone());
+    answer["keys"]["answer"] = json!("different");
+    writer.error(answer);
+    writer.error(action(&first, "answer", "both"));
+    writer.error(action(&second, "key", "1"));
+    writer.error(chat("not an answer"));
+    writer.ok(action(&second, "answer", "并排比较"));
+    let last = wait("question", "Again?");
+    writer.error(action(&last, "answer", "never approve"));
+    h.wait_screen("q", "Yes, proceed");
+    assert_eq!(fs::read_to_string(h.root.join("got")).unwrap(),
+        "\x1b[200~keep working\x1b[201~\r\x1b[1;2D\x1b[200~both\x1b[201~\r\x1b[200~并排比较\x1b[201~\r\x1b[200~never approve\x1b[201~");
+}

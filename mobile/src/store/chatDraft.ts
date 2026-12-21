@@ -3,7 +3,7 @@
 import { useLayoutEffect, useSyncExternalStore } from 'react';
 import type { Picture } from '@/ui/pictures';
 
-type DraftBody = { text: string; pictures: Picture[] };
+type DraftBody = { text: string; pictures: Picture[]; replyTo?: string };
 export type ChatDraft = DraftBody & { saved?: DraftBody[] };
 export type ChatDraftTarget = { machine: string; device: string | undefined; terminal: string; session: string | null };
 type Edit = (draft: ChatDraft) => ChatDraft;
@@ -85,7 +85,7 @@ function evict(keepKey?: string) {
         const dropped = rest.shift()!;
         total -= bodyPictureBytes(dropped);
       }
-      all.set(keepKey, rest.length ? { ...current, saved: rest } : { text: current.text, pictures: current.pictures });
+      all.set(keepKey, rest.length ? { ...current, saved: rest } : { text: current.text, pictures: current.pictures, replyTo: current.replyTo });
     }
   }
 }
@@ -158,7 +158,7 @@ export function restoreDraft(current: ChatDraft, attempt: DraftBody): ChatDraft 
 
 /** Leave the box open for the next draft while the previous one is on its way. */
 export async function sendDraft(update: UpdateChatDraft, attempt: DraftBody, send: () => Promise<boolean>) {
-  update((current) => ({ ...current, ...EMPTY_DRAFT }));
+  update((current) => ({ ...current, ...EMPTY_DRAFT, replyTo: undefined }));
   let sent = false;
   try {
     sent = await send();
@@ -173,6 +173,6 @@ export async function sendDraft(update: UpdateChatDraft, attempt: DraftBody, sen
 export function takeSavedDraft(draft: ChatDraft): ChatDraft {
   const [next, ...rest] = draft.saved ?? [];
   if (!next) return draft;
-  if (hasContent(draft)) rest.push({ text: draft.text, pictures: draft.pictures });
+  if (hasContent(draft)) rest.push({ text: draft.text, pictures: draft.pictures, replyTo: draft.replyTo });
   return rest.length ? { ...next, saved: rest.slice(-MAX_SAVED_DRAFTS) } : next;
 }

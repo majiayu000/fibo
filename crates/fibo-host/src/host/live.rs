@@ -528,7 +528,8 @@ pub(super) fn pump(
             if let Err(e) = lock(shared).and_then(|mut host| {
                 question = host.screen_waits.get(id).is_some_and(wait::async_prompt)
                     || tail.contains("⇧← to answer")
-                    || tail.contains("⇧→ main prompt");
+                    || tail.contains("⇧→ main prompt")
+                    || tail.contains("⇧→ prev question");
                 if approval_read
                     .as_ref()
                     .is_none_or(thread::JoinHandle::is_finished)
