@@ -567,13 +567,15 @@ impl Workspace {
         let Some(c) = self.content.get(&s.id) else {
             return s.updated;
         };
-        if c.turn == crate::content::Turn::Completed
-            && !c.background.is_some_and(|b| b.keeps_working() || b.wakes())
+        use crate::content::Turn;
+        if matches!(c.turn, Turn::Error | Turn::Interrupted)
+            || c.turn == Turn::Completed
+                && !c.background.is_some_and(|b| b.keeps_working() || b.wakes())
         {
-            if c.signal_at > 0 {
+            if c.signal_at > 0 && c.signal_at >= c.turn_started {
                 return c.signal_at;
             }
-            if c.updated > 0 {
+            if c.updated > 0 && c.updated >= c.turn_started {
                 return c.updated;
             }
         }

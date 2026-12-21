@@ -17,6 +17,8 @@ mod children;
 mod citation;
 pub(crate) use citation::spoken;
 mod db;
+mod end;
+use end::LOG_SIGNAL;
 pub mod prompt_unread;
 mod result;
 mod rules;
@@ -478,7 +480,8 @@ impl Parser {
             }
             _ => String::new(),
         };
-        self.settle(before, "日志", self.card.updated, detail);
+        self.repeated_end(before, from, LOG_SIGNAL);
+        self.settle(before, LOG_SIGNAL, self.card.updated, detail);
     }
     fn add_line(&mut self, runtime: Agent, line: &[u8], source: Source) -> Option<Value> {
         let Ok(v) = serde_json::from_slice::<Value>(line) else {
@@ -493,7 +496,9 @@ impl Parser {
     pub fn hook(&mut self, event: &str, facts: &HookFacts, at: u64, source: Source) {
         let before = self.card.turn;
         self.card.workflow_stop(event, facts, at);
+        let from = self.records.len();
         self.hook_event(event, facts, at, &source);
+        self.repeated_end(before, from, "Hook");
         let detail = match &facts.notification {
             _ if self.card.turn == before => String::new(),
             Some(n) if event == "Notification" => format!("事件：{event}（{n}）"),

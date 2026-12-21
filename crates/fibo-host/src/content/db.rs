@@ -41,7 +41,9 @@ pub fn load(db: &Connection, path: &str) -> io::Result<Parser> {
                     obj.insert("card".into(), merged);
                 }
             }
-            serde_json::from_value(parsed).map_err(db_err)
+            let mut parser: Parser = serde_json::from_value(parsed).map_err(db_err)?;
+            end::restore(db, path, &mut parser.card)?;
+            Ok(parser)
         }
         None => Ok(Parser::default()),
     }
@@ -68,9 +70,14 @@ pub fn card(
         .optional()
         .map_err(db_err)?;
     value
-        .map(|s| serde_json::from_str(&s).map_err(db_err))
+        .map(|s| {
+            let mut card = serde_json::from_str(&s).map_err(db_err)?;
+            end::restore(db, path, &mut card)?;
+            Ok(card)
+        })
         .transpose()
 }
+
 /// With `MOORING_STATUS_TRACE=<file>`, appends one line per turn change for regression
 /// checks against a transcript. Paths and states only; no prompt or reply text.
 pub(super) fn trace(path: &str, parser: &Parser) {

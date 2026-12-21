@@ -69,3 +69,24 @@ fn open_work_and_a_new_turn_keep_their_own_activity() {
     card.updated = 80;
     assert_eq!(updated(&card), 80);
 }
+
+#[test]
+fn an_error_or_interruption_keeps_its_time_after_late_tool_output() {
+    let mut w = workspace();
+    let mut s = observation("s");
+    s.updated = 100;
+    for turn in [Turn::Error, Turn::Interrupted] {
+        w.content.insert(
+            s.id.clone(),
+            Content {
+                turn,
+                turn_started: 10,
+                signal_at: 20,
+                updated: 80,
+                ..Default::default()
+            }
+            .into(),
+        );
+        assert_eq!(w.session_updated(&s), 20);
+    }
+}
