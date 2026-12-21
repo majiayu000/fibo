@@ -29,6 +29,28 @@ pub(super) fn history_title() -> &'static str {
     t!("稍后再看与已结束")
 }
 
+/// Output changes the subtitle, never the position of a running turn. A turn
+/// without a known start stays below timed turns until its start is known.
+fn board_time(w: &Workspace, s: &AgentSession, column: Column) -> u64 {
+    if column == Column::Running {
+        w.content
+            .get(&s.id)
+            .and_then(|c| c.running_since())
+            .unwrap_or(0)
+    } else {
+        w.session_updated(s)
+    }
+}
+
+/// Break equal start times by stable card ID, even if the workspace changes order.
+fn order_indexed(column: Column, keyed: &mut [(bool, u64, String, Option<usize>)]) {
+    match column {
+        Column::Needs => keyed.sort_by_key(|(asks, at, ..)| (!*asks, *at)),
+        Column::Running => keyed.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.2.cmp(&b.2))),
+        _ => keyed.sort_by_key(|(_, at, ..)| std::cmp::Reverse(*at)),
+    }
+}
+
 /// Each column keeps GPUI's measured item heights and its own scroll anchor.
 pub(super) struct ColumnList {
     pub(super) state: gpui::ListState,
@@ -339,7 +361,12 @@ impl Workbench {
                 )
             });
         } else {
-            list.sort_by_key(|s| std::cmp::Reverse(self.session_updated(s)));
+            list.sort_by_key(|s| {
+                (
+                    std::cmp::Reverse(board_time(&self.workspace, s, c)),
+                    (c == Column::Running).then_some(&s.id),
+                )
+            });
         }
     }
     pub(super) fn board_view(

@@ -133,3 +133,60 @@ fn a_running_card_says_what_its_turn_is_at() {
         src.contains("card_quote_in(&self.workspace, session, column, asks_you.is_some(), &title)")
     );
 }
+
+#[test]
+fn mixed_columns_keep_one_order() {
+    let mut keyed = vec![
+        (false, 30, "local-new".into(), None),
+        (true, 50, "remote-asks".into(), None),
+        (false, 10, "remote-old".into(), None),
+    ];
+    order_indexed(Column::Needs, &mut keyed);
+    let ids: Vec<_> = keyed.iter().map(|k| k.2.as_str()).collect();
+    assert_eq!(ids, ["remote-asks", "remote-old", "local-new"]);
+    order_indexed(Column::Review, &mut keyed);
+    let ids: Vec<_> = keyed.iter().map(|k| k.2.as_str()).collect();
+    assert_eq!(ids, ["remote-asks", "local-new", "remote-old"]);
+}
+
+#[test]
+fn running_board_shows_progress_only_from_this_turn() {
+    use super::card::running_quote;
+    let mut c = crate::workbench::sessions::running_turn("worktree_form.rs");
+    c.last_reply = "**已核对输入框**\n正在复测".into();
+    c.progress_at = Some(115);
+    let line = |c: &fibo_core::content::Content| running_quote(Some(c), "解释发生了什么");
+    assert_eq!(line(&c), "正在改 worktree_form.rs");
+    c.evidence[0].kind = "error".into();
+    assert_eq!(line(&c), "已核对输入框 正在复测");
+    c.progress_at = Some(99);
+    assert_eq!(line(&c), "等待进度更新");
+    c.progress_at = None;
+    assert_eq!(line(&c), "等待进度更新");
+    assert_eq!(running_quote(None, "title"), "等待进度更新");
+}
+
+#[test]
+fn running_board_keeps_turn_order_as_output_arrives() {
+    let mut w = crate::workbench::tests::fixture();
+    let s = w.agent_sessions[0].clone();
+    let mut c = crate::workbench::sessions::running_turn("file.rs");
+    for updated in [120, 900] {
+        c.updated = updated;
+        w.content
+            .insert(s.id.clone(), std::sync::Arc::new(c.clone()));
+        let at = board_time(&w, &s, Column::Running);
+        assert_eq!(at, 100);
+        let mut cards = vec![
+            (false, at, "local".to_owned(), Some(1)),
+            (false, 200, "remote".to_owned(), None),
+            (false, 100, "another".to_owned(), Some(0)),
+        ];
+        order_indexed(Column::Running, &mut cards);
+        assert_eq!(
+            cards.iter().map(|k| k.2.as_str()).collect::<Vec<_>>(),
+            ["remote", "another", "local"]
+        );
+        assert_eq!(cards[2].3, Some(1));
+    }
+}

@@ -15,6 +15,7 @@
 "稍后再看与已结束" = "Snoozed and ended"
 
 [board.card]
+"等待进度更新" = "Waiting for a progress update"
 "外部" = "External"
 "{needs} 个{needs_you_word}" = "{needs} {needs_you_word}"
 "{len} 个会话在做" = "{len} {len|session|sessions} working"
