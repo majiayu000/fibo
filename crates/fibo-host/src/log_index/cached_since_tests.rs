@@ -153,3 +153,32 @@ fn cached_since_bench() {
         }
     }
 }
+
+/// The directory watcher first saw the file, then the user came back after it
+/// fell out of the recent window. Reading on watch registration must update the
+/// clean entry still held in memory, just as the next native event would.
+#[test]
+fn reading_a_newly_watched_log_refreshes_a_clean_cached_cursor() {
+    let f = Fixture::new();
+    let mut i = f.index();
+    i.initialize().unwrap();
+    i.bootstrap().unwrap();
+    let path = f.0.join("logs/idle.jsonl");
+    let now = fibo_core::content::now();
+    let mut file = fs::File::create(&path).unwrap();
+    write!(file, "{}", line("idle")).unwrap();
+    file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(now - 3600))
+        .unwrap();
+    i.update_many([path.clone()], 1).unwrap();
+    assert!(i.cached_since(now - 600).unwrap().is_empty());
+    writeln!(file, "{}", serde_json::json!({"timestamp":now,"type":"event_msg","payload":{"type":"user_message","message":"继续"}})).unwrap();
+    let observed = i.update(Agent::Codex, &path, true).unwrap().unwrap();
+    assert!(observed.updated >= now - 600);
+    let recent = i.cached_since(now - 600).unwrap();
+    assert_eq!(recent.len(), 1, "the new prompt is available for matching");
+    assert_eq!(recent[0].updated, observed.updated);
+    assert_eq!(
+        i.latest_user(&observed.path).unwrap(),
+        Some(("继续".into(), now))
+    );
+}

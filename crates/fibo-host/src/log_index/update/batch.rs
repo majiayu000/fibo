@@ -196,7 +196,7 @@ impl Index {
                     path: key.clone(),
                     updated: cursor.updated,
                 });
-                if in_db && seeded && (ahead.is_some() || defer) {
+                if in_db && seeded && (defer || held.entries.contains_key(&key)) {
                     held.entries.insert(
                         key,
                         Entry {
@@ -298,7 +298,9 @@ impl Index {
                     cwd,
                     updated: c.updated,
                 });
-                if defer || ahead.is_some() {
+                // A direct read (e.g. on watch registration) can advance a
+                // clean cached entry too. Readers prefer that entry over SQLite.
+                if defer || held.entries.contains_key(&key) {
                     parser.records.clear();
                     parser.transitions.clear();
                     parser.rules = crate::content::RULES;

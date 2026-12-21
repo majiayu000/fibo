@@ -321,3 +321,99 @@ fn an_older_conversations_words_on_the_screen_are_not_what_the_pane_runs() {
     assert_eq!(associate(&h, "d"), None);
     assert!(h.workspace().current_agent("d").is_none());
 }
+
+/// The second shell starts Codex between the first pane's Enter and the daemon
+/// logging its prompt. That shell Enter used to make *both* prompts ambiguous.
+#[test]
+fn a_shell_enter_starting_codex_does_not_compete_with_another_panes_prompt() {
+    let h = Host::start();
+    h.setup();
+    let [first, second] = ids();
+    let gate = h.root.join("first-ready");
+    let task = "检查日报中出现异常的项目并说明原因";
+    daemon_codex(&h, "first", "proj", &[step(task, &first, Some(&gate))], "");
+    let ready = h.root.join("second-ready");
+    let cli = shell_quote(&h.root.join("codex").to_string_lossy());
+    let ask = "确认这项新功能支持哪些输出尺寸";
+    let script = format!(
+        r#"echo ready > {}; while read -r line; do echo "› $line"; done"#,
+        shell_quote(&ready.to_string_lossy())
+    );
+    h.call(h.launch(
+        "second",
+        &format!("read cmd; {cli} -c {}; :", shell_quote(&script)),
+    ))
+    .unwrap();
+    type_in(&h, "second", "codex\r");
+    let at = fibo_core::content::now();
+    wait_file(&ready);
+    h.call(Request::RefreshAgents).unwrap();
+    assert!(recognition(&h).terminal_hints.contains_key("second"));
+    // Keep the first log's prompt in the launch Enter's second, even on a slow machine.
+    let seed = format!(
+        "{}\n{}\n",
+        serde_json::json!({"timestamp":at-3,"type":"event_msg","payload":{"type":"task_started","turn_id":"first"}}),
+        serde_json::json!({"timestamp":at,"type":"event_msg","payload":{"type":"user_message","message":task}})
+    );
+    fs::write(h.root.join("first-seed-0"), seed).unwrap();
+    fs::write(&gate, "").unwrap();
+    wait_for(&h, "only the first pane submitted a prompt", |w| {
+        current_is(w, "first", &first) && w.current_agent("second").is_none()
+    });
+    type_in(&h, "second", &format!("{ask}\r"));
+    let second_at = fibo_core::content::now();
+    fs::write(
+        h.root.join(format!("logs/codex/{second}.jsonl")),
+        format!(
+            "{}\n{}\n",
+            serde_json::json!({"type":"session_meta","payload":{"id":second,"cwd":"/tmp"}}),
+            serde_json::json!({"timestamp":second_at,"type":"event_msg","payload":{"type":"user_message","message":ask}})
+        ),
+    )
+    .unwrap();
+    wait_for(&h, "each Codex owns its distinct prompt", |w| {
+        current_is(w, "first", &first) && current_is(w, "second", &second)
+    });
+}
+
+/// A daemon can keep an idle conversation's file open for hours. The next prompt
+/// must be seen before that file closes, even when it is too short to match by text.
+#[test]
+fn an_idle_unbound_codex_sees_the_next_prompt_while_the_writer_stays_open() {
+    use std::io::Write;
+    let h = Host::start();
+    h.setup();
+    let [id] = ids();
+    daemon_codex(&h, "p", "proj", &[], "");
+    wait_unbound(&h, "p");
+    let old = fibo_core::content::now() - 3600;
+    let path = h.root.join(format!("logs/codex/{id}.jsonl"));
+    let staging = h.root.join("old");
+    let mut writer = fs::File::create(&staging).unwrap();
+    writeln!(
+        writer,
+        "{}",
+        serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":"/tmp"}})
+    )
+    .unwrap();
+    writeln!(writer, "{}", serde_json::json!({"timestamp":old,"type":"event_msg","payload":{"type":"user_message","message":"ok"}})).unwrap();
+    writer
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(old))
+        .unwrap();
+    fs::rename(&staging, &path).unwrap();
+    wait_for(&h, "the idle log is indexed", |w| {
+        w.agent_sessions.iter().any(|s| s.cli_session_id == id)
+    });
+    assert!(h.workspace().current_agent("p").is_none());
+    // Let the directory event settle before the only write to the idle file.
+    h.wait_past_submit_window();
+    type_in(&h, "p", "继续\r");
+    let at = fibo_core::content::now();
+    // The running daemon can append after the half-second CLI startup probe.
+    std::thread::sleep(Duration::from_secs(1));
+    writeln!(writer, "{}", serde_json::json!({"timestamp":at,"type":"event_msg","payload":{"type":"user_message","message":"继续"}})).unwrap();
+    wait_for(&h, "the short follow-up binds before close", |w| {
+        current_is(w, "p", &id)
+    });
+    drop(writer);
+}
