@@ -20,6 +20,8 @@ export type WaitView = {
   plan?: boolean;
   /** The prompt is folded. Esc would interrupt the ongoing task. */
   queued?: boolean;
+  /** The composer answers the displayed question and must never queue its text as chat. */
+  question?: boolean;
 };
 
 /**
@@ -51,6 +53,10 @@ export function waitView(waiting: string | null | undefined, waitKind?: WaitKind
       text: waiting, options: [{ key: 'shift-left', label: tr('展开问题') }],
       keys: false, computer: '', queued: true,
     };
+  }
+  if (waitKind === 'question') {
+    const [text, ...rows] = waiting.split('\n');
+    return { text, options: choices(rows.join('\n'), 1), keys: false, computer: '', question: true };
   }
   if (waitKind === 'plan' || waitKind === 'plan_manual') {
     const items = waitKind === 'plan' ? PLAN : PLAN_MANUAL;
@@ -97,7 +103,7 @@ export function sendBlocked(
   waitKind?: WaitKind | null,
 ): string {
   if (!view || view.computer) return '';
-  if (view.queued) return tr('请先展开并回答问题，再发送消息');
+  if (view.queued || view.question) return '';
   if (waitKind === 'free_input' || (!waitKind && waiting && FREE.test(waiting))) return '';
   if (again && !view.options.length) return '';
   return view.options.length
@@ -115,7 +121,9 @@ export function stillBlocks(
   waiting: string | null | undefined,
   waitKind?: WaitKind | null,
 ): boolean {
-  return approval || !!sendBlocked(view, waiting, false, waitKind);
+  // Only a deliberate tap can send alongside a follow-up. Never turn an
+  // offline message into an answer or flush the outbox over a question.
+  return approval || !!view?.queued || !!view?.question || !!sendBlocked(view, waiting, false, waitKind);
 }
 
 /**

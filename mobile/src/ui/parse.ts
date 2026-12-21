@@ -94,14 +94,14 @@ export const dangerous = (cmd: string) => DANGER.some((r) => r.test(cmd));
 export type Choice = { key: string; label: string };
 
 /** Numbered options a question shows ("❯ 1. Yes"), for one-tap answers. */
-export function choices(text: string | null | undefined): Choice[] {
+export function choices(text: string | null | undefined, minimum = 2): Choice[] {
   if (!text) return [];
   const out: Choice[] = [];
   for (const raw of text.split('\n')) {
     const m = unbox(raw).match(/^\s*[❯>›]?\s*(\d)[.)]\s+(.+?)\s*$/);
     if (m && !out.some((c) => c.key === m[1])) out.push({ key: m[1], label: m[2] });
   }
-  return out.length >= 2 ? out : [];
+  return out.length >= minimum ? out : [];
 }
 
 /** The question without its numbered options. */

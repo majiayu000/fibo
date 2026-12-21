@@ -361,13 +361,17 @@ class PhoneTarget(unittest.TestCase):
 
     def test_tap_still_requires_test_marker_for_normal_guarded_buttons(self):
         self.active_run(device_serial="phone-a")
-        self.ui_label = "发送"
-        with self.assertRaises(SystemExit):
-            walk.main(["tap", "发送"])
-        self.assertFalse(any(args[:3] == ["shell", "input", "tap"] for _, args in self.calls))
-        self.screen_marker = walk.MARKER
-        walk.main(["tap", "发送"])
-        self.assertEqual(self.calls[-1], ("phone-a", ["shell", "input", "tap", "10", "10"]))
+        for label in ("发送", "提交答案", "Submit answer", "返回上一步", "Go back one step"):
+            with self.subTest(label=label):
+                self.calls.clear()
+                self.ui_label = label
+                self.screen_marker = ""
+                with self.assertRaises(SystemExit):
+                    walk.main(["tap", label])
+                self.assertEqual(self.taps(), [])
+                self.screen_marker = walk.MARKER
+                walk.main(["tap", label])
+                self.assertEqual(self.taps(), [["10", "10"]])
 
     def walk_sessions(self):
         self.active_run(device_serial="phone-a", started="2026-12-08 21:00:00", tests=[

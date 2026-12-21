@@ -633,13 +633,15 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             target,
             instance,
             key,
-        } => {
-            super::wait::press(shared, id, target, instance, key)?;
-            Ok(Reply::Ok)
-        }
+        } => super::wait::press(shared, id, target, instance, key).map(|()| Reply::Ok),
+        Request::AnswerQuestion {
+            id,
+            target,
+            instance,
+            answer,
+        } => super::wait::reply(shared, id, target, instance, answer).map(|()| Reply::Ok),
         Request::AnswerPrompt(answer) => {
-            super::approval::answer(shared, answer)?;
-            Ok(Reply::Ok)
+            super::approval::answer(shared, answer).map(|()| Reply::Ok)
         }
         Request::AnswerFirst {
             id,

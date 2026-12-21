@@ -141,6 +141,9 @@ pub struct Content {
     /// recreated from a display key after takeover.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_instance: Option<String>,
+    /// The live Codex follow-up accepts a reply addressed to this wait.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub question_open: bool,
     /// How long this turn waited on the user (`clock_from`). Absent in cards written
     /// before 2026-11-18, whose clock counts from the turn's start as before.
     #[serde(default)]

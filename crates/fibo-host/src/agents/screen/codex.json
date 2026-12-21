@@ -1,6 +1,6 @@
 {
   "id": "codex",
-  "version": "2026.12.19.2",
+  "version": "2026.12.21.1",
   "bottom_lines": 16,
   "rules": [
     {
@@ -46,8 +46,8 @@
       "id": "queued_question",
       "name": "待展开的问题",
       "state": "waiting",
-      "note": "Codex 仍在运行，输入框上方有一题等着用 Shift+Left 展开。",
-      "anchor": { "contains": ["? 1 question", "⇧← to answer"] },
+      "note": "Codex 仍在运行，输入框上方有待答问题，可以用 Shift+Left 展开。",
+      "anchor": { "starts_with": ["? "], "contains": [" question", "⇧← to answer"] },
       "anchor_within": 1,
       "menu": { "side": "none" },
       "ask": "anchor"
@@ -56,8 +56,8 @@
       "id": "async_choice",
       "name": "已展开的问题",
       "state": "waiting",
-      "note": "Codex 的待答题已经展开，编号选项带光标，提交、跳过和回到输入框三个快捷键都在底部。",
-      "anchor": { "contains": ["enter submit", "⌃] skip", "⇧→ main prompt"] },
+      "note": "Codex 已展开选择题或文字题。主机核对当前题、输入焦点和底部快捷键。",
+      "anchor": { "contains": ["enter submit", "⌃] skip", "⇧→"] },
       "anchor_within": 1,
       "menu": { "side": "above", "cursor": true },
       "ask": "above_menu"

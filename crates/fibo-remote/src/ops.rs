@@ -121,9 +121,16 @@ pub enum FirstChoice {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum KeyInput {
     Manual(Vec<String>),
+    /// A text answer has no key. A bridge supporting keys alone must reject it.
+    Answer {
+        session: String,
+        turn: String,
+        instance: String,
+        answer: String,
+    },
     Menu {
         session: String,
         turn: String,

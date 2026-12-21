@@ -197,6 +197,9 @@ fn wait_kind(c: &crate::content::Content) -> Option<rp::WaitKind> {
         crate::content::PlanMenu::ManualOnly => return Some(rp::WaitKind::PlanManual),
         crate::content::PlanMenu::None => (),
     }
+    if c.question_open {
+        return Some(rp::WaitKind::Question);
+    }
     if !c.choices.is_empty() {
         return Some(rp::WaitKind::Choices);
     }

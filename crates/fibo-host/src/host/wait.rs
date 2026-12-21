@@ -3,6 +3,8 @@
 use super::*;
 use crate::screen_rules::Explained;
 use fibo_core::hook::Event;
+mod reply;
+pub(super) use reply::reply;
 
 pub(super) struct Wait {
     pub session: String,
@@ -18,7 +20,7 @@ pub(super) struct Wait {
     /// outlive its screen, but must not advance its successor's reminder.
     pub provider: Option<uuid::Uuid>,
     /// First input hides the screen prompt. An arrow may redraw that same prompt.
-    hidden: Option<String>,
+    pub(super) hidden: Option<String>,
 }
 
 impl Wait {
@@ -91,11 +93,6 @@ impl Host {
             return None;
         }
         if crate::screen_plan::requires_context(screen) && screen.context.is_none() {
-            return None;
-        }
-        if screen.rule().is_some_and(|r| r.id == "async_choice")
-            && numbered_choices(screen).is_empty()
-        {
             return None;
         }
         if crate::screen_plan::is_plan(screen)
@@ -343,13 +340,7 @@ pub(super) fn numbered_choices(seen: &Explained) -> Vec<String> {
             _ => Vec::new(),
         };
     }
-    if !seen
-        .rule()
-        .is_some_and(|r| matches!(r.id.as_str(), "choice" | "async_choice"))
-    {
-        return Vec::new();
-    }
-    if seen.question() == Some("• Queued follow-up inputs") {
+    if !seen.rule().is_some_and(|r| r.id == "choice") {
         return Vec::new();
     }
     let mut labels = Vec::new();
@@ -366,12 +357,10 @@ pub(super) fn numbered_choices(seen: &Explained) -> Vec<String> {
             labels.push(text.to_owned());
         }
     }
-    // "Other" opens a text field on the computer. A number would not answer.
-    if (async_prompt(seen) && labels.last().is_some_and(|s| s == "Other"))
-        || (seen.rules.id == "claude"
-            && labels
-                .last()
-                .is_some_and(|s| matches!(s.as_str(), "Type something." | "Type something else")))
+    if (seen.rules.id == "claude"
+        && labels
+            .last()
+            .is_some_and(|s| matches!(s.as_str(), "Type something." | "Type something else")))
         || (seen.rules.id == "opencode"
             && labels.last().is_some_and(|s| s == "Type your own answer"))
     {
@@ -392,6 +381,9 @@ fn menu_key(seen: &Explained, key: &str) -> bool {
     if seen.rule().is_some_and(|r| r.id == "queued_question") {
         return key == "shift-left";
     }
+    if seen.open_question() {
+        return key == "shift-right" || numbered_key(seen, key);
+    }
     if key == "esc" {
         return true;
     }
@@ -405,6 +397,10 @@ fn menu_key(seen: &Explained, key: &str) -> bool {
     if matches!(key, "up" | "down" | "enter") {
         return true;
     }
+    numbered_key(seen, key)
+}
+
+fn numbered_key(seen: &Explained, key: &str) -> bool {
     key.len() == 1
         && key
             .parse::<usize>()

@@ -142,6 +142,17 @@ fn keys(id: String, request: &Value) -> io::Result<Request> {
         .map_err(|_| io::Error::other(t!("keys 需要字符串数组")))?
     {
         KeyInput::Manual(keys) => Request::SendKeys { id, keys },
+        KeyInput::Answer {
+            session,
+            turn,
+            instance,
+            answer,
+        } => Request::AnswerQuestion {
+            id,
+            target: ControlTarget { session, turn },
+            instance,
+            answer,
+        },
         KeyInput::Menu {
             session,
             turn,
@@ -327,10 +338,16 @@ mod api_tests {
 
     #[test]
     fn a_wait_key_cannot_downgrade_to_a_manual_key() {
-        let request = json!({"keys":{"session":"s","turn":"","key":"2","instance":"one"}});
+        let mut request = json!({"keys":{"session":"s","turn":"","key":"2","instance":"one"}});
         assert!(!request["keys"].is_array());
         assert!(
             matches!(keys("t".into(),&request),Ok(Request::WaitKey{instance,target,key,..}) if instance=="one" && key=="2" && target.session=="s")
+        );
+        request["keys"]["answer"] = json!("literal 2");
+        assert!(keys("t".into(), &request).is_err());
+        request["keys"].as_object_mut().unwrap().remove("key");
+        assert!(
+            matches!(keys("t".into(), &request), Ok(Request::AnswerQuestion{answer, ..}) if answer=="literal 2")
         );
         assert!(keys(
             "t".into(),

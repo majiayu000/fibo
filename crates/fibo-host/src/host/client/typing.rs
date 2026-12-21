@@ -369,9 +369,9 @@ fn message_allowed(host: &Host, live: &live::Live, id: &str) -> io::Result<()> {
     if !approval
         && (crate::screen_lines::codex_submit(&tail)
             || seen.display_only()
-            || seen.rule().is_some_and(|rule| {
-                rule.id == "queued_question" || rule.menu.side != crate::screen_rules::Side::None
-            }))
+            // A folded follow-up leaves the main composer focused. Once opened,
+            // only its scoped answer may paste there, including text-only questions.
+            || seen.rule().is_some_and(|rule| rule.menu.side != crate::screen_rules::Side::None))
     {
         return Err(io::Error::other(t!(
             "它在等你选择，请先处理菜单，再检查输入框"
@@ -411,6 +411,7 @@ pub(in crate::host) fn key_bytes(key: &str, application_cursor: bool) -> io::Res
         "tab" => b"\t".to_vec(),
         "shift-tab" => b"\x1b[Z".to_vec(),
         "shift-left" => b"\x1b[1;2D".to_vec(),
+        "shift-right" => b"\x1b[1;2C".to_vec(),
         "backspace" => b"\x7f".to_vec(),
         "space" => b" ".to_vec(),
         "up" => arrow('A'),

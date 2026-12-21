@@ -659,3 +659,5 @@
 "{error}\n读取终端布局失败（{e}）" = "{error}\nCould not read the terminal layout ({e})"
 "终端 {id} 已启动，未继续摆放或停止。请先用 fibo list 核对\n{detail}" = "Terminal {id} started. Fibo left it running without retrying placement. Check fibo list before trying again.\n{detail}"
 "终端 {id} 已启动，请先用 fibo list 核对\n放入标签失败（{error}）\n无法确认已停止（{e}）" = "Terminal {id} started. Check fibo list before trying again.\nTab placement failed ({error})\nCould not confirm the terminal stopped ({e})"
+"请填写非空答案，不要包含终端控制字符" = "Enter a nonempty answer without terminal control characters."
+"文字已粘贴，无法确认仍在原题，未按回车，请检查终端" = "Text pasted. The question could not be verified, so Enter was withheld. Check the terminal."

@@ -179,13 +179,29 @@ test('a first prompt the host cannot identify only offers a computer handoff', (
   expect(starting({ ...base, phase: 'shell', agent: 'codex' })?.computer).toContain('电脑');
 });
 
-test('a queued Codex question can only be opened and blocks repeat sends and outbox replay', () => {
+test('a folded Codex question keeps the main prompt open for an explicit message', () => {
   const title = 'Codex 提出了一个问题';
   const view = waitView(title, 'queued_question')!;
   expect(view.options).toEqual([{ key: 'shift-left', label: '展开问题' }]);
   expect(view.keys).toBe(false);
   expect(view.queued).toBe(true);
-  expect(sendBlocked(view, title, false, 'queued_question')).toBeTruthy();
-  expect(sendBlocked(view, title, true, 'queued_question')).toBeTruthy();
+  expect(sendBlocked(view, title, false, 'queued_question')).toBe('');
+  expect(sendBlocked(view, title, true, 'queued_question')).toBe('');
   expect(stillBlocks(false, view, title, 'queued_question')).toBe(true);
+});
+
+test('an expanded Codex question offers the reported choices and a scoped text reply, never Esc', () => {
+  for (const [waiting, labels] of [
+    ['How should we compare?', []],
+    ['2. Which one?\n1. A', ['A']],
+    ['2. Which one?\n1. A\n2. B', ['A', 'B']],
+  ] as const) {
+    const view = waitView(waiting, 'question')!;
+    expect(view.question).toBe(true);
+    expect(view.text).toBe(waiting.split('\n')[0]);
+    expect(view.options.map(o => o.label)).toEqual([...labels]);
+    expect(view.keys).toBe(false);
+    expect(sendBlocked(view, waiting, false, 'question')).toBe('');
+    expect(stillBlocks(false, view, waiting, 'question')).toBe(true);
+  }
 });

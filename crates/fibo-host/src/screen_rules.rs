@@ -384,6 +384,10 @@ impl Explained {
     pub(crate) fn action(&self) -> Option<&Action> {
         self.found.as_ref().ok()?.action.as_ref()
     }
+    pub(crate) fn open_question(&self) -> bool {
+        self.rule().is_some_and(|r| r.id == "async_choice")
+            && matches!(self.action(), Some(Action::Choices(_)))
+    }
     pub(crate) fn display_only(&self) -> bool {
         self.rule().is_some_and(|r| r.id == "form") || self.action() == Some(&Action::ViewOnly)
     }
@@ -570,6 +574,22 @@ pub fn explain(rules: Arc<Rules>, tail: &str) -> Explained {
             plan: None,
         };
     }
+    if rules.id == "codex" && rules.source == Source::Bundled {
+        if let Some(question) = crate::screen_lines::follow_up::Question::read(tail) {
+            if let Some(rule) = rules
+                .rules
+                .iter()
+                .position(|rule| rule.id == "async_choice")
+            {
+                return Explained {
+                    rules,
+                    found: Ok(question.hit(rule)),
+                    context: None,
+                    plan: None,
+                };
+            }
+        }
+    }
     let joined = if rules.id == "codex" {
         crate::screen_lines::codex_lines(tail)
     } else {
@@ -589,6 +609,8 @@ pub fn explain(rules: Arc<Rules>, tail: &str) -> Explained {
                             &lines[span.clone()],
                         )),
                         "input_choice" => Some(menus::codex_question(lines, ask)),
+                        // Without the full live panel the last row may be a draft, not an option.
+                        "async_choice" => Some(Action::ViewOnly),
                         _ => None,
                     },
                     question: lines[ask].to_owned(),

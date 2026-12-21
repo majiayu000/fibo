@@ -364,7 +364,18 @@ pub(super) fn check_screen_wait(
     if let Some(settle) =
         settle.filter(|at| agent.is_some() && seen.waiting() && *at > Instant::now())
     {
-        return Ok(Some(settle));
+        // A different live Codex follow-up after navigation cannot be the
+        // previous frame. Don't hide the next question for three seconds.
+        let next_question = wait::async_prompt(&seen)
+            && !seen.display_only()
+            && lock(shared)?
+                .waits
+                .get(id)
+                .and_then(|w| w.hidden.as_deref())
+                .is_some_and(|old| Some(old) != seen.question());
+        if !next_question {
+            return Ok(Some(settle));
+        }
     }
     if seen.approval().is_some() || crate::screen_plan::requires_context(&seen) {
         let context = lock(terminal)?.vt.tail_text(400)?;
