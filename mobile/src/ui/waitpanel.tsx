@@ -29,13 +29,15 @@ export function WaitPanel({
   const [whole, setWhole] = useState(false);
   useEffect(() => setWhole(false), [view.text]);
   return (
-    <View style={{ paddingHorizontal: 18, paddingBottom: 10, gap: 8 }}>
+    <ScrollView
+      style={{ flexGrow: 0, flexShrink: 1, minHeight: 0 }}
+      contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 10, gap: 8 }}
+      keyboardShouldPersistTaps="handled"
+    >
       {view.plan && <Text style={{ color: t.wait, fontSize: 14, fontWeight: '500' }}>{tr('它要按这个计划开始')}</Text>}
-      <ScrollView style={{ maxHeight: whole ? 300 : undefined }} scrollEnabled={whole} nestedScrollEnabled>
-        <Text numberOfLines={whole ? undefined : 6} style={{ color: t.wait, fontSize: 13, lineHeight: 19 }}>
-          {view.text}
-        </Text>
-      </ScrollView>
+      <Text numberOfLines={whole ? undefined : 6} style={{ color: t.wait, fontSize: 13, lineHeight: 19 }}>
+        {view.text}
+      </Text>
       {!!view.computer && <Text style={{ color: t.dim, fontSize: 13, lineHeight: 19 }}>{view.computer}</Text>}
       {!canKey && !view.computer && <Text style={{ color: t.dim, fontSize: 13 }}>{tr('手机无法确认这次按键，请在电脑上处理')}</Text>}
       {canKey && (view.queued || view.question) && (
@@ -66,6 +68,6 @@ export function WaitPanel({
           {view.plan ? tr('要修改计划，请在电脑上输入') : tr('要填写其他答案，请在电脑上输入')}
         </Text>
       )}
-    </View>
+    </ScrollView>
   );
 }
