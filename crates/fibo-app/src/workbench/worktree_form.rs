@@ -3,7 +3,38 @@ use super::*;
 use crate::host::store::WorktreeStart;
 use crate::ui::field::FieldEvent;
 
+/// Shared by the windows on this computer, including windows showing a remote host.
+pub(super) struct AutoName(pub(super) bool);
+impl gpui::Global for AutoName {}
+impl Default for AutoName {
+    fn default() -> Self {
+        Self(
+            Self::path()
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .is_some_and(|s| s.trim() == "on"),
+        )
+    }
+}
+
+impl AutoName {
+    fn path() -> Option<PathBuf> {
+        crate::ui::status_colors::config_dir().map(|dir| dir.join("worktree-auto-name"))
+    }
+
+    fn save(on: bool, cx: &mut gpui::App) -> Result<(), String> {
+        let path = Self::path().ok_or(t!("找不到配置目录"))?;
+        path.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| fibo_platform::fs::write_atomic(&path, if on { b"on" } else { b"off" }))
+            .map_err(|e| t!("无法保存 {path}：{e}", path = path.display(), e))?;
+        cx.set_global(Self(on));
+        cx.refresh_windows();
+        Ok(())
+    }
+}
+
 pub(super) struct Form {
+    auto_name: bool,
     from: String,
     field: Entity<Field>,
     _events: [gpui::Subscription; 2],
@@ -26,6 +57,19 @@ impl Form {
 }
 
 impl Workbench {
+    pub(crate) fn new_worktree(
+        &mut self,
+        shift: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if cx.global::<AutoName>().0 && !shift {
+            self.open_worktree_tab(cx);
+        } else {
+            self.show_worktree_form(window, cx);
+        }
+    }
+
     pub(crate) fn show_worktree_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let from = self.workspace.space_start_dir(&self.nav.space).to_owned();
         let fallback = fibo_core::new_worktree::random_name();
@@ -42,6 +86,7 @@ impl Workbench {
         self.nav.pending_focus = false;
         window.focus(&field.focus_handle(cx), cx);
         self.layout.worktree_form = Some(Form {
+            auto_name: cx.global::<AutoName>().0,
             from: from.clone(),
             field: field.clone(),
             _events: [events, changed],
@@ -101,6 +146,7 @@ impl Workbench {
             self.dismiss_worktree(cx);
             return;
         }
+        let auto_name = form.auto_name;
         let start = WorktreeStart {
             name: form.name(cx),
             base: form.base.clone(),
@@ -113,6 +159,12 @@ impl Workbench {
             },
             cx,
         );
+        if auto_name != cx.global::<AutoName>().0
+            && let Err(e) = AutoName::save(auto_name, cx)
+        {
+            self.error = Some(e);
+            cx.notify();
+        }
     }
 
     pub(super) fn worktree_dialog(&self, form: &Form, cx: &Context<Self>) -> gpui::Div {
@@ -123,6 +175,27 @@ impl Workbench {
         let head = format!("HEAD · {current}");
         let selected = form.base.as_ref().unwrap_or(&head);
         let ready = !form.folder.is_empty() && !self.store.busy();
+        let auto = super::hooks::tick_box(
+            "wt-auto-name",
+            form.auto_name,
+            t!("下次自动命名，直接从当前 HEAD 创建").into(),
+        )
+        .on_click(cx.listener(|this, _, window, cx| {
+            if let Some(form) = &mut this.layout.worktree_form {
+                form.auto_name = !form.auto_name;
+                window.focus(&form.field.focus_handle(cx), cx);
+                cx.notify();
+            }
+        }));
+        #[cfg(feature = "visual-test")]
+        let auto = auto.relative().child(
+            gpui::canvas(
+                |_, _, _| (),
+                |bounds, _, _, _| AUTO_BOX.set(Some(bounds.center())),
+            )
+            .absolute()
+            .size_full(),
+        );
         let mut panel = div()
             .id("worktree-dialog")
             .w(px(T::TAB_TIP_WIDTH))
@@ -235,6 +308,15 @@ impl Workbench {
             .child(
                 div()
                     .flex()
+                    .flex_col()
+                    .child(auto)
+                    .when(form.auto_name, |d| {
+                        d.child(label(t!("按住 Shift 点击工作树按钮，可改名或关闭自动命名")))
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
                     .justify_end()
                     .gap(px(T::S8))
                     .child(
@@ -286,10 +368,14 @@ fn base_button(
 
 #[cfg(feature = "visual-test")]
 thread_local! {
+    static AUTO_BOX: std::cell::Cell<Option<gpui::Point<gpui::Pixels>>> = const { std::cell::Cell::new(None) };
     static BASE_BUTTON: std::cell::Cell<Option<gpui::Point<gpui::Pixels>>> = const { std::cell::Cell::new(None) };
 }
 #[cfg(feature = "visual-test")]
 impl Workbench {
+    pub fn visual_auto_box() -> Option<gpui::Point<gpui::Pixels>> {
+        AUTO_BOX.take()
+    }
     pub fn visual_base_button() -> Option<gpui::Point<gpui::Pixels>> {
         BASE_BUTTON.take()
     }
