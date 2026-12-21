@@ -42,7 +42,7 @@ export function WaitPanel({
       {!canKey && !view.computer && <Text style={{ color: t.dim, fontSize: 13 }}>{tr('手机无法确认这次按键，请在电脑上处理')}</Text>}
       {canKey && (view.queued || view.question) && (
         <Text style={{ color: t.dim, fontSize: 13, lineHeight: 18 }}>
-          {view.queued ? tr('展开后回答问题，也可以直接在下方补充消息。')
+          {view.queued ? tr('回答请点「展开问题」。直接发消息可能会结束这次提问。')
             : view.options.length ? tr('点选一项，或在下方填写其他答案。') : tr('在下方输入答案，发送后提交给 Codex。')}
         </Text>
       )}

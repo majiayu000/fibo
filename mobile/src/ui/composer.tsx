@@ -22,7 +22,7 @@ import { useTheme } from './theme';
 import { tr } from '../i18n';
 import { remembered } from '../store/kv';
 import type { AgentControls } from '../remote/hub';
-import { type ChatDraft, type ChatDraftTarget, type UpdateChatDraft, EMPTY_DRAFT, keepChatDraft, sendDraft, takeSavedDraft, useChatDraft } from '../store/chatDraft';
+import { type ChatDraft, type ChatDraftTarget, type UpdateChatDraft, EMPTY_DRAFT, editDraftText, keepChatDraft, sendDraft, takeSavedDraft, useChatDraft } from '../store/chatDraft';
 
 /** Talking or typing, the same in every box: the one picked last. */
 const mode = remembered('composer.mode', { talk: false });
@@ -113,7 +113,8 @@ export function Composer({
       onKeep?.(next);
     }
   };
-  const setDraft = (text: string) => update((current) => ({ ...current, text, replyTo: question }));
+  const setDraft = (text: string) => update((current) => editDraftText(current, text, question, offline));
+  const offlineAnswer = offline && !!(question || replyTo);
   const setPictures = (edit: (pictures: Picture[]) => Picture[]) =>
     update((current) => ({ ...current, pictures: edit(current.pictures) }));
   const [choosing, setChoosing] = useState(false);
@@ -183,7 +184,8 @@ export function Composer({
     nothing: () => onError?.(tr('没听清，按住再说一次')),
   });
   const talkPicked = useSyncExternalStore(mode.subscribe, () => mode.get().talk);
-  const talking = dictation.can && talkPicked;
+  const canTalk = dictation.can && !offlineAnswer;
+  const talking = canTalk && talkPicked;
   function switchTo(talk: boolean) {
     mode.set({ talk });
     clearTimeout(focusTimer.current);
@@ -202,6 +204,7 @@ export function Composer({
       setPicking(false);
     }
   }
+  const disabled = stop ? justSent : empty || picking || offlineAnswer;
   // The + opens pictures and this conversation's settings: shown when either is there.
   const sheetable = !!canAttach || pictures.length > 0 || !!permission || !!onPermission || !!onResume;
   return (
@@ -304,7 +307,7 @@ export function Composer({
           </Pressable>
         )}
         <View style={{ flex: 1 }} />
-        {dictation.can && (
+        {canTalk && (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={talking ? tr('打字') : tr('说话')}
@@ -323,11 +326,11 @@ export function Composer({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={stop ? tr('停下') : question ? tr('提交答案') : tr('发送')}
-          disabled={stop ? justSent : empty || picking}
+          disabled={disabled}
           onPress={() => (stop ? stopNow() : go(draft, pictures))}
           style={({ pressed }) => [
             s.send,
-            { backgroundColor: t.act, opacity: (stop ? justSent : empty || picking) ? 0.35 : pressed ? 0.7 : 1 },
+            { backgroundColor: t.act, opacity: disabled ? 0.35 : pressed ? 0.7 : 1 },
           ]}
         >
           <Icon name={stop ? 'stop' : 'up'} size={stop ? 14 : 16} width={2.4} color={t.onAct} />

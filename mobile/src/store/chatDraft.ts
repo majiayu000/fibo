@@ -149,6 +149,12 @@ export function useChatDraft(target?: ChatDraftTarget) {
   return useSyncExternalStore(subscribe, read, read);
 }
 
+export function editDraftText(current: ChatDraft, text: string, question: string | undefined, offline: boolean): ChatDraft {
+  // Only editing a live question can retarget a saved answer.
+  const replyTo = offline ? current.replyTo ?? question : question;
+  return { ...current, text, replyTo: text ? replyTo : undefined };
+}
+
 /** A recovered message or an approval note must not replace an unsent edit. */
 export function restoreDraft(current: ChatDraft, attempt: DraftBody): ChatDraft {
   return hasContent(current)

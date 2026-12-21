@@ -396,6 +396,8 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   const view = waitView(waiting, waitKind) ?? preview;
   // Repeating the text confirms the menu that showed the warning.
   const instance = card?.wait_instance;
+  // A disconnect hides the controls, but the last question is still the draft's target.
+  const answering = view?.question || (!online && card?.wait_kind === 'question');
   const waitScope = useMemo(
     () => ({ chat: noticeScope, cardSession, turn: displayedTurn, instance, approval, waiting, waitKind, starting }),
     [noticeScope, cardSession, displayedTurn, instance, approval, waiting, waitKind, starting],
@@ -424,7 +426,8 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       return false;
     }
     if (previous?.scope === waitScope) previous.text = null;
-    if (view?.question && card) {
+    if (answering && card) {
+      if (!online) return false;
       if (pictures.length) throw new Error(tr('答题只支持文字，请先移除图片或返回主输入框'));
       await pressWaitKey(machine, device, card, { answer: text });
       showActionNotice('');
@@ -612,6 +615,14 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal, session, device, running, awaitingReply, displayedTurn, outbox],
   );
 
+  const offlineNotice = online ? '' : answering
+    ? tr('电脑没连上，答案会留在输入框。重连后请核对题目再提交。')
+    : m?.status === 'connecting'
+      ? tr('正在连接…')
+      : fromCache
+        ? tr('{why}；下面是上次连上时看到的，现在写的话会在重连后发送', { why: m?.error ?? tr('电脑没连上') })
+        : tr('{why}；现在写的话会在重连后发送', { why: m?.error ?? tr('电脑没连上') });
+
   return (
     <KeyboardSafe style={{ backgroundColor: t.bg }}>
       <Nav
@@ -650,17 +661,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           <Text style={{ fontSize: 13, color: t.dim }}>{elsewhere.go}</Text>
         </Pressable>
       )}
-      {!online && (
-        <Notice
-          text={
-            m?.status === 'connecting'
-              ? tr('正在连接…')
-              : fromCache
-                ? tr('{why}；下面是上次连上时看到的，现在写的话会在重连后发送', { why: m?.error ?? tr('电脑没连上') })
-                : tr('{why}；现在写的话会在重连后发送', { why: m?.error ?? tr('电脑没连上') })
-          }
-        />
-      )}
+      {!!offlineNotice && <Notice text={offlineNotice} />}
       {loading && online && !messages.length ? (
         <ActivityIndicator style={{ marginTop: 40 }} />
       ) : (
@@ -755,9 +756,9 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           offline={!online}
           suggestion={suggestion}
           onSend={send}
-          question={view?.question ? instance : undefined}
-          placeholder={view?.question ? tr('填写这道题的答案…') : view?.queued ? tr('给当前任务补充消息…') : undefined}
-          canAttach={!view?.question && supports(m, 'image')}
+          question={answering ? instance : undefined}
+          placeholder={answering ? tr('填写这道题的答案…') : view?.queued ? tr('给当前任务补充消息…') : undefined}
+          canAttach={!answering && supports(m, 'image')}
           voiceOwner={() => {
             const current = getMachine(machine);
             if (!device || current?.link.device !== device) return null;
