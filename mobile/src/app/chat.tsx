@@ -666,6 +666,8 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       ) : (
         <FlatList
           inverted
+          // Let the history take the remaining space, even after a long reply.
+          style={{ flex: 1, minHeight: 0 }}
           data={rows}
           keyExtractor={(l) => (l.kind === 'live' ? 'live' : l.kind === 'msg' ? `m${l.m.seq}` : l.kind === 'pending' ? `p${l.p.id}` : `u${l.item.id}`)}
           renderItem={renderItem}
