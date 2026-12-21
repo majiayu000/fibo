@@ -202,7 +202,7 @@ export const chat: Record<string, Entry> = {
   '问题已变化，未按键，请重新查看': 'The question changed. No key was pressed. Review it again.',
   '展开问题': 'Open question',
   '返回上一步': 'Go back one step',
-  '展开后回答问题，也可以直接在下方补充消息。': 'Open the question to answer it, or send a follow-up below.',
+  '回答请点「展开问题」。直接发消息可能会结束这次提问。': 'Tap “Open question” to answer. Sending a message here may close the question.',
   '点选一项，或在下方填写其他答案。': 'Pick an option or type a different answer below.',
   '在下方输入答案，发送后提交给 Codex。': 'Type your answer below and send it to Codex.',
   '答题只支持文字，请先移除图片或返回主输入框': 'Answers are text only. Remove the images or return to the main prompt.',
