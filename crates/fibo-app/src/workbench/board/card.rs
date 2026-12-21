@@ -357,7 +357,7 @@ impl Workbench {
                     ),
             )
             .child(title_with_pr(title.clone(), standalone))
-            .when_some(quote, |d, q| d.child(card_quote(q)))
+            .when_some(quote, |d, q| d.child(session_quote(column, q)))
             .child(
                 div()
                     .flex()

@@ -758,6 +758,20 @@ fn card_quote(text: impl Into<gpui::SharedString>) -> gpui::Div {
         .text_ellipsis()
         .child(text.into())
 }
+/// A long update stays one line tall. Read the rest without opening the session.
+fn session_quote(column: Column, text: String) -> gpui::AnyElement {
+    if column != Column::Running || text == t!("等待进度更新") {
+        return card_quote(text).into_any_element();
+    }
+    let detail = fibo_core::content::short(&text, 240);
+    card_quote(text)
+        .id("running-progress")
+        .tooltip(diagnostics::tip_lines(vec![diagnostics::TipLine::Text(
+            detail,
+        )]))
+        .into_any_element()
+}
+
 /// One turn of the running column's arc, and one pass of a working card's comet.
 pub(super) const SWEEP: Duration = Duration::from_millis(2400);
 /// One pulse of 要你处理's halo.

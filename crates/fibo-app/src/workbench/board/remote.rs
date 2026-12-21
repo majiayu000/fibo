@@ -505,7 +505,7 @@ impl Workbench {
                     }),
             )
             .child(super::card::title_with_pr(title, pr))
-            .when_some(quote, |d, q| d.child(card_quote(q)))
+            .when_some(quote, |d, q| d.child(session_quote(r.column, q)))
             .child(div().flex().items_center().gap(px(T::S6)).children(state))
     }
     /// An ended card opens its transcript on its machine's board, just as a local
