@@ -366,6 +366,78 @@ fn a_first_read_keeps_a_turn_that_ended_before_the_tail_ended() {
     index.update(Agent::Claude, &path, true).unwrap();
     let card = index.card(path.to_str().unwrap()).unwrap().unwrap();
     assert_eq!(card.turn, fibo_core::content::Turn::Completed);
+    let end = crate::content::seconds(&ended["timestamp"]);
+    assert_eq!(card.signal_at, end);
+    assert_eq!(card.updated, end);
+}
+
+#[test]
+fn a_later_stop_without_an_intervening_prompt_is_the_recorded_end() {
+    let mut parser = crate::content::Parser::default();
+    for at in [1_798_000_000, 1_798_003_600] {
+        let stop = serde_json::json!({
+            "type": "system", "subtype": "turn_duration", "sessionId": "first", "timestamp": at
+        });
+        parser.add(
+            Agent::Claude,
+            stop.to_string().as_bytes(),
+            Default::default(),
+        );
+        assert_eq!(parser.card.signal_at, at);
+    }
+    parser.hook(
+        "Stop",
+        &Default::default(),
+        1_798_003_700,
+        Default::default(),
+    );
+    assert_eq!(parser.card.signal_at, 1_798_003_700);
+    assert_eq!(parser.card.signal, "Hook");
+}
+
+#[test]
+fn a_saved_end_uses_the_last_matching_turn_in_the_current_file() {
+    let f = Fixture::new();
+    let path = first_claude_turn(&f, &[]);
+    let key = path.to_str().unwrap();
+    let mut index = f.index();
+    let end = 1_798_000_000u64;
+    append(
+        &path,
+        serde_json::json!({
+            "type":"system", "subtype":"turn_duration", "sessionId":"first", "timestamp":end
+        }),
+    );
+    index.update(Agent::Claude, &path, false).unwrap();
+    // A previous build restored the state but left the prefix's time in the card.
+    // The start and the stale signal can even be equal.
+    index
+        .db
+        .execute(
+            "UPDATE session_content SET projection=json_set(projection,
+            '$.signal_at',json_extract(projection,'$.turn_started'),
+            '$.updated',json_extract(projection,'$.turn_started')) WHERE path=?1",
+            [key],
+        )
+        .unwrap();
+    index.db.execute(
+        "INSERT INTO session_records VALUES(?1,9999999999,100,0,1999999999,'turn','Completed','',NULL)",
+        [key],
+    ).unwrap();
+    drop(index);
+    let index = f.index();
+    let card = index.card(key).unwrap().unwrap();
+    assert_eq!(card.signal_at, end);
+    assert_eq!(
+        crate::content::load(&index.db, key).unwrap().card.signal_at,
+        end
+    );
+    // A more recent request makes the previous end ineligible.
+    index.db.execute(
+        "UPDATE session_content SET projection=json_set(projection,'$.turn_started',?2) WHERE path=?1",
+        params![key, (end + 1) as i64],
+    ).unwrap();
+    assert_ne!(index.card(key).unwrap().unwrap().signal_at, end);
 }
 
 #[test]
