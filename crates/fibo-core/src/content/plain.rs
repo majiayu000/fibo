@@ -60,6 +60,18 @@ pub fn plain_line(text: &str) -> String {
         .join(" ")
 }
 
+impl super::Content {
+    /// The stored last reply can outlive its turn (or predate a recovered start).
+    pub fn turn_progress(&self) -> Option<String> {
+        let at = self.progress_at?;
+        if self.turn != super::Turn::Running || self.turn_started == 0 || at < self.turn_started {
+            return None;
+        }
+        let line = plain_line(&self.last_reply);
+        (!line.is_empty()).then_some(line)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -321,6 +321,7 @@ impl Parser {
                 self.card.title = short(&s.replace('\n', " "), 70);
             }
             self.record("user", s.clone(), "", None, at, source);
+            self.card.progress_at = None;
             self.card.asks.push(Quote {
                 text: short(&s, 1200),
                 at,
@@ -338,6 +339,7 @@ impl Parser {
         } else {
             self.record("assistant", s.clone(), "", None, at, source);
             self.card.last_reply = short(&s, 1400);
+            self.card.progress_at = (!final_answer).then_some(at);
             self.remember_reply_ports(&s);
             if final_answer {
                 self.card.completed_claim = claims_done(&s);
@@ -352,6 +354,7 @@ impl Parser {
             } else {
                 id.into()
             };
+            self.card.progress_at = None;
             self.card.turn_started = at;
             self.card.turn_start_source = (!source.path.is_empty()).then(|| source.clone());
             self.card.turn_key = self.turn_id.clone();

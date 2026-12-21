@@ -102,6 +102,9 @@ pub struct Content {
     pub asks: Vec<Quote>,
     pub evidence: Vec<Evidence>,
     pub last_reply: String,
+    /// Set only when last_reply is a progress message in this turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress_at: Option<u64>,
     /// Local HTTP(S) ports from a reply too long for the card. Keep only numbers,
     /// so a host takeover can still check the listener without enlarging the excerpt.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

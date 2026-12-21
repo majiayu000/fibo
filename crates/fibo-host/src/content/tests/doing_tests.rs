@@ -48,3 +48,19 @@ fn a_long_command_names_itself_while_it_runs_not_the_one_before() {
     assert_eq!(p.card.running_command, None);
     assert_eq!(p.card.doing().as_deref(), Some("运行 ping -c 60 127.0.0.1"));
 }
+
+#[test]
+fn running_board_progress_expires_even_on_a_same_second_restart() {
+    let mut p = Parser::default();
+    let source = Source::default();
+    p.phase(Turn::Running, "first", 1, &source);
+    p.message(false, "checking".into(), 2, &source, false);
+    assert_eq!(p.card.turn_progress().as_deref(), Some("checking"));
+    p.phase(Turn::Running, "next", 2, &source);
+    assert_eq!(p.card.turn_progress(), None);
+    p.message(false, "testing".into(), 3, &source, false);
+    p.message(true, "new request".into(), 3, &source, false);
+    assert_eq!(p.card.turn_progress(), None);
+    p.message(false, "done".into(), 4, &source, true);
+    assert_eq!(p.card.turn_progress(), None);
+}
