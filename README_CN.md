@@ -1,40 +1,49 @@
+<h1 align="center"><img src="assets/fibo-1024.png" alt="" width="40" align="absmiddle" /> Fibo</h1>
+
 <div align="center">
 
-<img src="assets/fibo-1024.png" alt="Fibo" width="120" />
+### 8 个 Agent 同时跑，只有 1 个在等你。
 
-# Fibo
+Fibo 是原生 macOS 工作台，能在独立终端里运行 Claude Code、Codex 等 [12 种 Agent](#03--什么-agent-都能接)。
 
-### Coding Agent 一个接一个冒出来，Fibo 让每一个都在跑、看得见、丢不了。
+[![Release](https://img.shields.io/github/v/release/majiayu000/fibo?style=flat-square&label=release)](https://github.com/majiayu000/fibo/releases/latest) [![CI](https://img.shields.io/github/actions/workflow/status/majiayu000/fibo/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/majiayu000/fibo/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
 
-**给 Coding Agent 用的原生 macOS 工作台。每个会话都是一个真终端；Fibo 告诉你哪个在等你，关掉窗口它们照样跑，崩了也能接着聊。**
+[安装](#安装) · [界面](#能做什么) · [官网](https://fibo.page) · [博客](https://fibo.page/blog/zh.html) · [问答](#常见问题) · [English](README.md)
 
-[![Release](https://img.shields.io/github/v/release/majiayu000/fibo?style=flat-square&label=release)](https://github.com/majiayu000/fibo/releases/latest)
-[![CI](https://img.shields.io/github/actions/workflow/status/majiayu000/fibo/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/majiayu000/fibo/actions/workflows/ci.yml)
-[![Last commit](https://img.shields.io/github/last-commit/majiayu000/fibo?style=flat-square)](https://github.com/majiayu000/fibo/commits/main)
-[![Commit activity](https://img.shields.io/github/commit-activity/m/majiayu000/fibo?style=flat-square)](https://github.com/majiayu000/fibo/pulse)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
+<img src="docs/readme/eight.svg" alt="天台上从 1 只兔子变成 2、3、5、8 只。戴耳机的那只举手了，它有个问题要问你。" width="960" />
 
-[![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20·%20Apple%20silicon%20%26%20Intel-black?style=flat-square&logo=apple)](https://github.com/majiayu000/fibo/releases/latest) [![Windows preview](https://img.shields.io/badge/Windows-x64%20preview-black?style=flat-square)](https://github.com/majiayu000/fibo/releases/latest) [![Linux preview](https://img.shields.io/badge/Linux-Ubuntu%2024.04%20preview-black?style=flat-square)](https://github.com/majiayu000/fibo/releases/latest)
-[![Homebrew](https://img.shields.io/badge/brew-majiayu000%2Ftap%2Ffibo-orange?style=flat-square&logo=homebrew)](https://github.com/majiayu000/homebrew-tap)
-[![Rust](https://img.shields.io/badge/Rust-1.99-B7410E?style=flat-square&logo=rust&logoColor=white)](rust-toolchain.toml)
-[![GPUI](https://img.shields.io/badge/UI-GPUI-084CCF?style=flat-square&logo=zedindustries&logoColor=white)](https://github.com/zed-industries/zed/tree/main/crates/gpui)
-[![libghostty](https://img.shields.io/badge/terminal-libghostty-3551F3?style=flat-square&logo=ghostty&logoColor=white)](https://github.com/ghostty-org/ghostty)
-[![Website](https://img.shields.io/badge/website-fibo.page-111111?style=flat-square)](https://fibo.page)
+</div>
 
-[![12 agents built in](https://img.shields.io/badge/agents-12%20built%20in-555?style=flat-square)](#03--什么-agent-都能接)
-[![Claude Code](https://img.shields.io/badge/-Claude%20Code-D97757?style=flat-square&logo=claude&logoColor=white)](#03--什么-agent-都能接)
-[![Codex](https://img.shields.io/badge/-Codex-412991?style=flat-square)](#03--什么-agent-都能接)
-[![Gemini CLI](https://img.shields.io/badge/-Gemini%20CLI-8E75B2?style=flat-square&logo=googlegemini&logoColor=white)](#03--什么-agent-都能接)
-[![Cursor Agent](https://img.shields.io/badge/-Cursor%20Agent-000000?style=flat-square&logo=cursor&logoColor=white)](#03--什么-agent-都能接)
-[![Grok Build](https://img.shields.io/badge/-Grok%20Build-000000?style=flat-square&logo=x&logoColor=white)](#03--什么-agent-都能接)
-[![DeepSeek](https://img.shields.io/badge/-DeepSeek-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](#03--什么-agent-都能接)
-[![Kimi Code](https://img.shields.io/badge/-Kimi%20Code-1A1A1A?style=flat-square)](#03--什么-agent-都能接)
-[![Qoder CLI](https://img.shields.io/badge/-Qoder%20CLI-2E7D32?style=flat-square)](#03--什么-agent-都能接)
-[![and more](https://img.shields.io/badge/-%2B%20Hermes%2C%20Droid%2C%20Pi%2C%20OpenCode-777?style=flat-square)](#03--什么-agent-都能接)
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/readme/jump.svg" alt="四个终端里有一个亮起问号，按下 ⌘J 后跳到提问的会话。" width="100%" /><br />
+      <b>谁在等我？</b> 按 <kbd>⌘J</kbd> 跳到下一个等你的会话。
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/readme/background.svg" alt="关掉窗口，兔子还在敲键盘。再打开时，测试已经通过。" width="100%" /><br />
+      <b>关掉窗口。</b> 终端还在，测试在后台接着跑。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/readme/resume.svg" alt="电脑重启后，点击接着聊。之前讨论的 login.ts 和新回复出现在同一段对话里。" width="100%" /><br />
+      <b>重启后点「接着聊」。</b> 回到讨论 <code>login.ts</code> 的那段对话。
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/readme/delegate.svg" alt="Claude 把审查任务交给 Codex，Codex 完成后把结果送回。" width="100%" /><br />
+      <b>Claude 派活，Codex 审代码。</b> 可配置自动汇报。
+    </td>
+  </tr>
+</table>
 
-[官网](https://fibo.page) | [博客](https://fibo.page/blog/zh.html) | [安装](#安装) | [能做什么](#能做什么) | [常见问题](#常见问题) | [English](README.md)
+<div align="center">
 
-<img src="docs/site/assets/shot-main.webp" alt="Fibo 三个窗格：Codex 等你回答、Claude Code 在跑、Codex 等你验收；侧栏列出要你处理 3 个、在跑 2 个" width="900" />
+<img src="docs/readme/phone.svg" alt="去喝咖啡时，手机收到提醒。打开会话核对读取 login.ts 的请求，确认后电脑上的 Agent 继续工作。" width="960" />
+
+**咖啡还没喝完，Agent 又开工了。** 在[配对的手机](mobile/)上打开提醒，核对文件，再点「允许一次」。
+
+<sub>手机端需自行构建并自建中继，接收提醒还需配置推送。图中是 OpenCode 的单文件读取请求。</sub>
 
 <sub>如果 Fibo 让你少漏了一个 Agent，给这个仓库点个 ⭐，能让更多人找到它。</sub>
 
@@ -45,6 +54,8 @@
 > 最新版 [v0.1.10](https://github.com/majiayu000/fibo/releases/latest) 支持 macOS 14 及以上的 Apple 芯片和 Intel Mac，已签名并通过 Apple 公证。Windows x64 和 Ubuntu 24.04（x64、arm64）为预览版。本次在 CI 上验证，Windows 旧版也做过实机测试。Windows 安装程序尚未签名。Fibo 原名 Mooring，更早叫 Keepline，之前放在 [majiayu000/keepline](https://github.com/majiayu000/keepline) 的 `next/` 目录里；那个仓库保留上一代（Bun 命令行、网页仪表盘、Tauri 菜单栏）。
 
 ## 安装
+
+[![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20·%20Apple%20silicon%20%26%20Intel-black?style=flat-square&logo=apple)](https://github.com/majiayu000/fibo/releases/latest) [![Windows preview](https://img.shields.io/badge/Windows-x64%20preview-black?style=flat-square)](https://github.com/majiayu000/fibo/releases/latest) [![Linux preview](https://img.shields.io/badge/Linux-Ubuntu%2024.04%20preview-black?style=flat-square)](https://github.com/majiayu000/fibo/releases/latest) [![Homebrew](https://img.shields.io/badge/brew-majiayu000%2Ftap%2Ffibo-orange?style=flat-square&logo=homebrew)](https://github.com/majiayu000/homebrew-tap)
 
 从[最新发布](https://github.com/majiayu000/fibo/releases/latest)下载：Apple 芯片用 `Fibo-<版本>-arm64.dmg`，Intel 的 Mac 用 `Fibo-<版本>-x86_64.dmg`，把 Fibo 拖进「应用程序」；或者用 Homebrew，它会自己选对的那个：
 
@@ -60,6 +71,8 @@ brew install --cask majiayu000/tap/fibo
 
 ### 从源码构建
 
+[![Rust](https://img.shields.io/badge/Rust-1.99-B7410E?style=flat-square&logo=rust&logoColor=white)](rust-toolchain.toml) [![GPUI](https://img.shields.io/badge/UI-GPUI-084CCF?style=flat-square&logo=zedindustries&logoColor=white)](https://github.com/zed-industries/zed/tree/main/crates/gpui) [![libghostty](https://img.shields.io/badge/terminal-libghostty-3551F3?style=flat-square&logo=ghostty&logoColor=white)](https://github.com/ghostty-org/ghostty)
+
 需要 macOS、Xcode、[Zig](https://ziglang.org/download/) 0.16.x 和 [rustup](https://rustup.rs)（Rust 版本固定在 `rust-toolchain.toml`）。
 
 ```sh
@@ -72,6 +85,8 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./run.sh
 第一次构建还会下载 Ghostty 源码，要等一会儿。在 Fibo 的终端里运行 `claude` 或 `codex`，会话就会出现在左栏。
 
 ## 能做什么
+
+<img src="docs/site/assets/shot-main.webp" alt="Fibo 三个窗格：Codex 等你回答、Claude Code 在跑、Codex 等你验收；侧栏列出要你处理 3 个、在跑 2 个" width="900" />
 
 ### 01 · 一眼看出哪个 Agent 在等你
 
