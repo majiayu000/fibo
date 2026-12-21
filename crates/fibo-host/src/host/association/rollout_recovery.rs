@@ -1,6 +1,65 @@
-//! Recover logs a shared writer kept open while the host was away.
+//! Recover logs a shared writer kept open while the host was away or a pane was idle.
 use super::*;
 use fibo_platform::{file_watch::normalized, inspect};
+
+/// After a submit in an unbound pane, spend spare watch slots on its folder's
+/// idle conversations. The next append must still pass normal screen matching.
+/// Use the workspace, not a scan of the log database or filesystem.
+pub(super) fn follow_idle(
+    host: &Host,
+    window: u64,
+    cwds: &HashMap<u32, String>,
+    remaining: usize,
+    associated: &mut Vec<std::path::PathBuf>,
+) {
+    let w = &host.workspace;
+    let mut folders = HashMap::<_, HashSet<String>>::new();
+    for (pid, (id, runtime)) in &host.unbound_pids {
+        let Some(cwd) = cwds.get(pid) else { continue };
+        if !crate::agents::adapter(*runtime).outside_pty()
+            || host
+                .submits
+                .get(id)
+                .and_then(|s| s.back())
+                .is_none_or(|at| *at < window)
+        {
+            continue;
+        }
+        // Include the shell's spelling too (e.g. /tmp and /private/tmp).
+        let dirs = folders.entry(*runtime).or_default();
+        dirs.insert(cwd.clone());
+        if let Some(t) = w.terminals.iter().find(|t| &t.id == id) {
+            dirs.insert(w.terminal_cwd(t));
+        }
+    }
+    if folders.is_empty() {
+        return;
+    }
+    let mut idle: Vec<_> = w
+        .agent_sessions
+        .iter()
+        .filter(|s| {
+            s.terminal.is_none()
+                && !s.transcript.is_empty()
+                && folders
+                    .get(&s.runtime)
+                    .is_some_and(|dirs| dirs.contains(&s.cwd))
+                && w.content
+                    .get(&s.id)
+                    .is_none_or(|card| card.parent.is_empty())
+        })
+        .map(|s| (w.session_updated(s), &s.transcript))
+        .filter(|(updated, _)| *updated < window)
+        .collect();
+    if idle.len() > remaining {
+        idle.select_nth_unstable_by_key(remaining, |(updated, _)| std::cmp::Reverse(*updated));
+        idle.truncate(remaining);
+    }
+    associated.extend(
+        idle.into_iter()
+            .map(|(_, path)| std::path::PathBuf::from(path)),
+    );
+}
 
 pub(super) fn restore(
     shared: &Shared,
@@ -85,6 +144,43 @@ fn read_logs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_watches_use_only_spare_slots_in_the_submitting_panes_folder() {
+        use crate::host::tests::{fixture, session};
+        let (mut host, root) = fixture();
+        let cwds = HashMap::from([(1, "/tmp".into()), (2, "/other".into())]);
+        for (pid, id) in [(1, "first"), (2, "second")] {
+            host.unbound_pids.insert(pid, (id.into(), Agent::Codex));
+        }
+        host.submits.insert("first".into(), [110].into());
+        host.submits.insert("second".into(), [80].into());
+        for (id, at) in [
+            ("old", 40),
+            ("latest", 70),
+            ("other", 80),
+            ("ran", 90),
+            ("recent", 105),
+        ] {
+            let mut s = session(id, at, (id == "ran").then_some("gone"), false);
+            if id == "other" {
+                s.cwd = "/other".into();
+            }
+            s.transcript = id.into();
+            host.workspace.agent_sessions.push(s.into());
+        }
+        let mut watching = vec![std::path::PathBuf::from("recent")];
+        follow_idle(&host, 100, &cwds, 1, &mut watching);
+        assert_eq!(
+            watching,
+            [
+                std::path::Path::new("recent"),
+                std::path::Path::new("latest")
+            ]
+        );
+        drop(host);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn recovery_finds_a_missed_rollout_and_reads_its_image_prompt() {

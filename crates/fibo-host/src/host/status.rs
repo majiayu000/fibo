@@ -588,7 +588,19 @@ pub(super) fn apply_official(
 pub(super) fn record_submission(shared: &Shared, terminal: &str) -> io::Result<()> {
     {
         let mut host = lock(shared)?;
-        note_submission(&mut host, terminal);
+        // Enter at a shell prompt can start a CLI. It cannot also be a prompt to
+        // that CLI, even if another pane in this folder just submitted a turn.
+        let pending = host.recognition.terminal_agents.get(terminal).copied();
+        if pending.is_some() || host.workspace.current_agent(terminal).is_some() {
+            note_submission(&mut host, terminal);
+        }
+        // A shared writer may still hold this unbound pane's idle log open.
+        // Wake the watch to register it even without a directory event.
+        if pending.is_some_and(|agent| crate::agents::adapter(agent).outside_pty()) {
+            if let Some(events) = &host.log_events {
+                events.file(std::path::PathBuf::new());
+            }
+        }
     }
     probe_after_submission(shared, terminal)
 }
