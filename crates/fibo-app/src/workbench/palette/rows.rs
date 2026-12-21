@@ -42,7 +42,12 @@ impl Workbench {
                 Hit::NewWorktree => (
                     glyph(not_ui!("＋")),
                     t!("在新 worktree 里新建终端").into(),
-                    t!("选择起始分支，命名新工作树").into(),
+                    if cx.global::<worktree_form::AutoName>().0 {
+                        t!("自动命名并创建工作树，按 Shift + Enter 可修改")
+                    } else {
+                        t!("选择起始分支，命名新工作树")
+                    }
+                    .into(),
                     String::new(),
                     String::new(),
                 ),

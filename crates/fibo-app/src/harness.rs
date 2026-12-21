@@ -250,12 +250,22 @@ fn native_click(
     position: gpui::Point<gpui::Pixels>,
     button: gpui::MouseButton,
 ) {
+    native_click_with_modifiers(window, app, position, button, Default::default());
+}
+
+fn native_click_with_modifiers(
+    window: &mut gpui::Window,
+    app: &mut App,
+    position: gpui::Point<gpui::Pixels>,
+    button: gpui::MouseButton,
+    modifiers: gpui::Modifiers,
+) {
     use gpui::InputEvent;
     window.dispatch_event(
         gpui::MouseDownEvent {
             button,
             position,
-            modifiers: Default::default(),
+            modifiers,
             click_count: 1,
             first_mouse: false,
         }
@@ -266,7 +276,7 @@ fn native_click(
         gpui::MouseUpEvent {
             button,
             position,
-            modifiers: Default::default(),
+            modifiers,
             click_count: 1,
         }
         .to_platform_input(),

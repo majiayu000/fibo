@@ -95,24 +95,87 @@ pub(super) fn start(
         wait(300).await;
         shot("1-switch-on", cx);
         let mut made = Vec::<(String, String)>::new();
-        for n in 0..3 {
+        let pref = fibo_core::agent::config_dir()
+            .unwrap()
+            .join("worktree-auto-name");
+        let tick = |cx: &mut gpui::AsyncApp| {
+            cx.update_window(handle.into(), |_, w, a| {
+                let at = workbench::Workbench::visual_auto_box().expect("auto-name box");
+                native_click(w, a, at, gpui::MouseButton::Left);
+            })
+            .unwrap();
+        };
+        // 0 empty tab, 1 custom base, 2 opt in, 3 and 4 direct, 5 Shift-click to opt out.
+        for n in 0..6 {
             match n {
                 0 => handle
                     .update(cx, |v, _, cx| v.visual_start_from_empty_tab(cx))
                     .unwrap(),
-                1 => cx
+                1 | 3 | 5 => cx
                     .update_window(handle.into(), |_, w, a| {
                         let at = workbench::Workbench::visual_take_worktree_button()
                             .expect("branch button on the strip next to ＋");
-                        native_click(w, a, at, gpui::MouseButton::Left);
+                        native_click_with_modifiers(
+                            w,
+                            a,
+                            at,
+                            gpui::MouseButton::Left,
+                            gpui::Modifiers {
+                                shift: n == 5,
+                                ..Default::default()
+                            },
+                        );
                     })
                     .unwrap(),
                 _ => {
+                    if n == 4 {
+                        // Shift-Enter reopens the picker. Unticking and cancelling must
+                        // leave the next ordinary palette action on the direct path.
+                        handle
+                            .update(cx, |v, w, a| v.visual_first_run_palette("worktree", w, a))
+                            .unwrap();
+                        wait(400).await;
+                        cx.update_window(handle.into(), |_, w, a| {
+                            use gpui::InputEvent;
+                            w.dispatch_event(
+                                gpui::ModifiersChangedEvent {
+                                    modifiers: gpui::Modifiers {
+                                        shift: true,
+                                        ..Default::default()
+                                    },
+                                    capslock: Default::default(),
+                                }
+                                .to_platform_input(),
+                                a,
+                            );
+                            w.dispatch_keystroke(gpui::Keystroke::parse("shift-enter").unwrap(), a);
+                        })
+                        .unwrap();
+                        wait(400).await;
+                        shot("auto-shift-enter", cx);
+                        assert!(
+                            handle
+                                .update(cx, |v, w, a| v.visual_worktree_focused(w, a))
+                                .unwrap()
+                        );
+                        tick(cx);
+                        cx.update_window(handle.into(), |_, w, a| native_escape(w, a))
+                            .unwrap();
+                        wait(250).await;
+                        assert_eq!(std::fs::read_to_string(&pref).unwrap(), "on");
+                    }
                     handle
                         .update(cx, |v, w, a| v.visual_first_run_palette("worktree", w, a))
                         .unwrap();
                     wait(400).await;
-                    shot("palette-worktree", cx);
+                    shot(
+                        if n == 2 {
+                            "palette-worktree"
+                        } else {
+                            "palette-auto"
+                        },
+                        cx,
+                    );
                     cx.update_window(handle.into(), |_, w, a| {
                         w.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), a);
                     })
@@ -120,7 +183,7 @@ pub(super) fn start(
                 }
             }
             let mut preview = None;
-            if n > 0 {
+            if matches!(n, 1 | 2 | 5) {
                 for _ in 0..60 {
                     wait(100).await;
                     if handle
@@ -144,6 +207,11 @@ pub(super) fn start(
                     shot("worktree-bases", cx);
                     click(cx);
                     wait(250).await;
+                }
+                if n == 2 || n == 5 {
+                    shot(if n == 2 { "auto-off" } else { "auto-reopen" }, cx);
+                    tick(cx);
+                    wait(150).await;
                 }
                 preview = handle
                     .update(cx, |v, _, a| v.visual_worktree_name(a))
@@ -180,8 +248,13 @@ pub(super) fn start(
                 }
                 assert!(name.contains('-'));
             }
-            if n > 0 {
-                let expected = preview.unwrap();
+            if n >= 2 {
+                assert_eq!(
+                    std::fs::read_to_string(&pref).unwrap(),
+                    if n == 5 { "off" } else { "on" }
+                );
+            }
+            if let Some(expected) = preview {
                 if made
                     .iter()
                     .any(|(_, dir)| Path::new(dir).ends_with(&expected))
@@ -213,7 +286,7 @@ pub(super) fn start(
         // Both the keyboard and the menu action must leave the running shell intact.
         for key in ["escape", "cmd-w", "close"] {
             handle
-                .update(cx, |v, w, a| v.show_worktree_form(w, a))
+                .update(cx, |v, w, a| v.new_worktree(false, w, a))
                 .unwrap();
             wait(300).await;
             assert!(
@@ -269,7 +342,7 @@ pub(super) fn start(
             std::fs::read_dir(repo.with_file_name("app.worktrees"))
                 .unwrap()
                 .count(),
-            3
+            made.len()
         );
         for (n, (_, cwd)) in made.iter().enumerate() {
             let body = std::fs::read_to_string(Path::new(cwd).join("README")).unwrap();
