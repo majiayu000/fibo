@@ -774,3 +774,5 @@ fn a_windows_shell_s_tab_is_named_like_a_unix_one() {
         assert_eq!(w.tab_title(&tab, &titles, None), name, "{path}");
     }
 }
+
+mod review_age_tests;
