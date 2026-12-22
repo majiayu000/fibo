@@ -65,8 +65,24 @@ impl Workbench {
         self.launch_in_slot_with_branch(Launch::default(), Some(branch), cx);
     }
 
-    pub(super) fn launch_in_slot(&mut self, launch: Launch, cx: &mut Context<Self>) {
+    pub(super) fn launch_in_slot(&mut self, mut launch: Launch, cx: &mut Context<Self>) {
+        let agent = self.tasks.chosen_agent.take().or(launch.agent.take());
+        let run = self.layout.pending_command.take().or(launch.run.take());
+        let beside = self.layout.split_target.take().or(launch.beside.take());
+        if self.store.busy() {
+            // The picks wait with the launch they were made for, not in the window.
+            (launch.agent, launch.run, launch.beside) = (agent, run, beside);
+            self.store.admit_launch(&launch);
+            return;
+        }
+        self.tasks.chosen_agent = agent;
+        self.layout.pending_command = run;
+        self.layout.split_target = beside;
         self.launch_in_slot_with_branch(launch, None, cx);
+        // One that showed a terminal already open took none: they must not reach the next.
+        self.tasks.chosen_agent = None;
+        self.layout.pending_command = None;
+        self.layout.split_target = None;
     }
 
     fn launch_in_slot_with_branch(
@@ -85,6 +101,7 @@ impl Workbench {
             another,
             worktree,
             resume,
+            ..
         } = launch;
         // A queued ordinary start may resume after a peer's workspace already arrived.
         // Reuse its terminal before deciding to split a tab or start another one.

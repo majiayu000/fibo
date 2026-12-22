@@ -310,3 +310,52 @@ fn moving_between_panes_does_not_change_an_ordinary_save(cx: &mut gpui::TestAppC
         assert_eq!(this.nav.focused.as_deref(), Some("t2"));
     });
 }
+
+/// While another action runs, the launch asked for last replaces the one that waits, with
+/// everything picked for it: a CLI, a command or a pane to split does not outlive its start.
+#[gpui::test]
+fn a_plain_terminal_asked_for_last_replaces_what_was_picked_before_it(
+    cx: &mut gpui::TestAppContext,
+) {
+    with_launch(cx, |this, _, _, cx| {
+        this.tasks.chosen_agent = Some(Agent::Codex);
+        this.launch(false, None, cx);
+        assert!(this.tasks.chosen_agent.is_none());
+        assert!(this.store.agent_waits());
+        this.layout.pending_command = Some(("make".into(), "/tmp".into()));
+        this.layout.split_target = Some(("t0".into(), Axis::Down));
+        this.launch(true, None, cx);
+        assert!(!this.store.agent_waits());
+        this.launch(false, None, cx);
+        this.end_busy();
+        assert_eq!(this.store.next_launch(), Some(Launch::default()));
+        assert!(this.tasks.chosen_agent.is_none());
+        assert!(this.layout.pending_command.is_none());
+        assert!(this.layout.split_target.is_none());
+
+        // And the other way round: the CLI picked last is the one that starts.
+        this.store.begin_busy(None);
+        this.launch(false, None, cx);
+        this.tasks.chosen_agent = Some(Agent::Claude);
+        this.launch(false, None, cx);
+        this.end_busy();
+        let held = this.store.next_launch().expect("the launch that waited");
+        assert_eq!(held.agent, Some(Agent::Claude));
+        assert_eq!((held.run, held.beside), (None, None));
+    });
+}
+
+/// A task whose terminal is already open is only shown; the CLI picked for it must not
+/// start in the next plain terminal.
+#[gpui::test]
+fn showing_a_tasks_open_terminal_drops_the_cli_picked_for_it(cx: &mut gpui::TestAppContext) {
+    with_launch(cx, |this, _, _, cx| {
+        this.end_busy();
+        this.apply_host_workspace(None, workspace_with_a(this), cx);
+        this.tasks.chosen_agent = Some(Agent::Codex);
+        this.launch(false, Some("a".into()), cx);
+        assert!(!this.store.busy(), "nothing was started");
+        assert_eq!(this.nav.focused.as_deref(), Some("pty-a"));
+        assert!(this.tasks.chosen_agent.is_none());
+    });
+}
