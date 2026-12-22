@@ -56,6 +56,17 @@ impl Limits {
     }
 }
 
+/// Where a CLI is. On Windows npm installs `codex.cmd`, which a bare name does not find, and
+/// beside it a `codex` for sh that Windows cannot run: so that one comes last.
+pub(super) fn program(name: &str, dirs: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
+    dirs.into_iter().find_map(|dir| {
+        ["exe", "cmd", ""]
+            .iter()
+            .map(|ext| dir.join(name).with_extension(ext))
+            .find(|file| file.is_file())
+    })
+}
+
 struct Server(Child);
 impl Drop for Server {
     /// Its input closing ends it; one that stays is stopped.
@@ -77,10 +88,13 @@ impl Drop for Server {
 /// that is may belong to another account. It leaves without answering once its input closes,
 /// so that stays open until the answer is here.
 fn codex(home: Option<&Path>, now: u64) -> io::Result<Reading> {
-    let mut command = Command::new("codex");
+    let path = plugin_command::path();
+    let program = program("codex", std::env::split_paths(path))
+        .ok_or_else(|| io::Error::other("no codex command on PATH"))?;
+    let mut command = Command::new(program);
     command
         .arg("app-server")
-        .env("PATH", plugin_command::path())
+        .env("PATH", path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -249,25 +263,60 @@ mod tests {
         assert!(claude_reading(&json!({"at": 5}), 1).is_none());
     }
 
-    #[cfg(unix)]
+    #[test]
+    fn a_cli_is_found_by_the_name_windows_can_run() {
+        let root = std::env::temp_dir().join(format!("kl-cli-{}", uuid::Uuid::new_v4()));
+        let (none, npm) = (root.join("none"), root.join("npm"));
+        std::fs::create_dir_all(&none).unwrap();
+        std::fs::create_dir_all(&npm).unwrap();
+        let find = || program("codex", [none.clone(), npm.clone()]);
+        assert_eq!(find(), None);
+        std::fs::write(npm.join("codex"), "").unwrap();
+        assert_eq!(find(), Some(npm.join("codex")));
+        std::fs::write(npm.join("codex.cmd"), "").unwrap();
+        assert_eq!(find(), Some(npm.join("codex.cmd")));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Not a test of its own: this binary run again as the Codex `FIBO_TEST_CODEX` describes.
+    #[test]
+    fn plays_codex() {
+        let Some(answer) = std::env::var_os("FIBO_TEST_CODEX") else {
+            return;
+        };
+        let mut asked = std::io::stdin().lines();
+        for _ in 0..3 {
+            asked.next().unwrap().unwrap();
+        }
+        // The test harness left its own line unfinished.
+        println!("\n{}", answer.to_str().unwrap());
+        if answer != "leaves" {
+            // Until its input closes.
+            asked.for_each(drop);
+        }
+        std::process::exit(0);
+    }
+
     #[test]
     fn a_codex_that_leaves_or_hangs_is_not_known() {
-        let run = |script: &str| {
-            let mut c = Command::new("/bin/sh");
-            c.args(["-c", script])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped());
-            ask_codex(c, Duration::from_millis(1500), 1)
+        let run = |answer: &str, wait| {
+            let mut c = Command::new(std::env::current_exe().unwrap());
+            c.args([
+                "--exact",
+                "agents::limits::tests::plays_codex",
+                "--nocapture",
+            ])
+            .env("FIBO_TEST_CODEX", answer)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+            ask_codex(c, Duration::from_millis(wait), 1).map_err(|e| e.to_string())
         };
         // Answers after a notification, and only while its input is still open.
-        let ok = run(r#"read a; read b; read c; echo '{"method":"x"}'
-            echo '{"id":2,"result":{"ordinaryUsageAllowed":true}}'; read d"#);
-        assert_eq!(ok.unwrap().allowed, Some(true));
-        assert!(run("read a; read b; read c; exit 0").is_err());
-        assert!(run(r#"read a; read b; read c; echo '{"id":2,"error":{"code":-1}}'"#).is_err());
-        assert!(
-            run("read a; read b; read c; read d").is_err(),
-            "no answer in time"
-        );
+        let yes = "{\"method\":\"x\"}\n{\"id\":2,\"result\":{\"ordinaryUsageAllowed\":true}}";
+        assert_eq!(run(yes, 30_000).unwrap().allowed, Some(true));
+        let why = |answer, wait| run(answer, wait).unwrap_err();
+        assert!(why("leaves", 30_000).contains("left without"));
+        assert!(why("{\"id\":2,\"error\":{\"code\":-1}}", 30_000).contains("-1"));
+        assert!(why("says nothing of use", 1_500).contains("in time"));
     }
 }

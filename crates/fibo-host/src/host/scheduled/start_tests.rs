@@ -3,7 +3,7 @@ use super::tests::*;
 use super::*;
 use fibo_core::model::{Edit, Outcome, Task};
 
-/// A todo due tomorrow and ticked for Codex in `/tmp`, its moment, and the store's folder.
+/// A todo due tomorrow and ticked for Codex in `folder()`, its moment, and the store's folder.
 fn ticked() -> (Shared, PathBuf, u64) {
     let (shared, root) = stopped(&[]);
     let due = {
@@ -24,7 +24,7 @@ fn ticked() -> (Shared, PathBuf, u64) {
             },
             Edit::StartTaskWhenDue {
                 task: "todo".into(),
-                start: Some(with("/tmp")),
+                start: Some(with(&folder())),
             },
         ] {
             next.edit(edit).unwrap();
@@ -34,6 +34,10 @@ fn ticked() -> (Shared, PathBuf, u64) {
         due
     };
     (shared, root, due)
+}
+/// A real folder on every system: `/tmp` is not one on Windows.
+fn folder() -> String {
+    std::env::temp_dir().display().to_string()
 }
 fn with(cwd: &str) -> TaskStart {
     TaskStart {
@@ -64,14 +68,14 @@ fn it_starts_once_when_its_moment_comes() {
     assert!(world.sent().is_empty());
     world.now.set(due + 1);
     pass(&shared, &world).unwrap();
-    assert_eq!(world.sent(), ["todo Codex /tmp"]);
+    assert_eq!(world.sent(), [format!("todo Codex {}", folder())]);
     assert!(matches!(step(&shared, "todo"), Step::Done { .. }));
     pass(&shared, &world).unwrap();
     let shared = restart(shared, &root, &[]);
     world.now.set(due + 60);
     pass(&shared, &world).unwrap();
     assert_eq!(world.sent().len(), 1);
-    fs::remove_dir_all(root).unwrap();
+    gone(shared, root);
 }
 
 #[test]
@@ -105,7 +109,7 @@ fn a_moment_missed_while_off_or_asleep_is_asked_about_and_never_made_up_for() {
         world.now.set(fibo_core::time::now());
         pass(&shared, &world).unwrap();
         assert_eq!(world.sent().len(), 1);
-        fs::remove_dir_all(root).unwrap();
+        gone(shared, root);
     }
 }
 
@@ -132,7 +136,7 @@ fn a_crash_while_starting_never_starts_a_second_one() {
             true => assert!(matches!(step(&shared, "todo"), Step::Done { .. })),
             false => assert_eq!(dropped(&shared, "todo"), Some(Dropped::Unsure)),
         }
-        fs::remove_dir_all(root).unwrap();
+        gone(shared, root);
     }
 }
 
@@ -149,7 +153,7 @@ fn what_changed_before_the_moment_is_obeyed() {
             .workspace
             .scheduled_for("todo")
             .cloned();
-        fs::remove_dir_all(root).unwrap();
+        gone(shared, root);
         (sent, entry)
     };
     let due_on = |shared: &Shared, due: Option<String>| {
@@ -214,14 +218,14 @@ fn a_start_that_failed_says_so_and_is_not_repeated() {
     world.now.set(due + 90);
     pass(&shared, &world).unwrap();
     assert_eq!(world.sent().len(), 1);
-    fs::remove_dir_all(root).unwrap();
+    gone(shared, root);
 }
 
 #[test]
 fn the_agent_picked_is_handed_the_todo_in_the_folder_picked() {
     let (shared, root, _) = ticked();
     let w = lock(&shared).unwrap().workspace.clone();
-    let request = start::request(&w, "todo", &with("/tmp"), "due-1".into()).unwrap();
+    let request = start::request(&w, "todo", &with(&folder()), "due-1".into()).unwrap();
     let Request::LaunchTab {
         launch,
         tab,
@@ -237,10 +241,10 @@ fn the_agent_picked_is_handed_the_todo_in_the_folder_picked() {
         panic!()
     };
     assert_eq!(task_to_start.as_deref(), Some("todo"));
-    assert_eq!((tab.space.as_str(), cwd.as_str()), ("s", "/tmp"));
+    assert_eq!((tab.space.as_str(), cwd.as_str()), ("s", folder().as_str()));
     assert!(argv.iter().any(|a| a.contains("清理旧日志")), "{argv:?}");
     // The todo names Claude; the user ticked Codex. And nothing is added to its command.
     assert_eq!(start.unwrap().agent, Agent::Codex);
     assert!(!argv.iter().any(|a| a.contains("--no-daemon")));
-    fs::remove_dir_all(root).unwrap();
+    gone(shared, root);
 }

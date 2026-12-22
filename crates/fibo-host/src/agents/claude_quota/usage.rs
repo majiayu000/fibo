@@ -174,12 +174,7 @@ fn find_claude() -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
     dirs.extend(installed);
-    dirs.iter().find_map(|dir| {
-        ["claude", "claude.exe", "claude.cmd"]
-            .iter()
-            .map(|name| dir.join(name))
-            .find(|file| file.is_file())
-    })
+    super::super::limits::program("claude", dirs)
 }
 
 fn ask(data: &Path, now: i64) -> Result<Value, String> {
