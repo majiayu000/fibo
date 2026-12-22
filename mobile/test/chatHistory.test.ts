@@ -67,6 +67,14 @@ test('offline chat belongs to the pairing that saved it', () => {
   });
 });
 
+test('each opening of the terminal sheet starts with a fresh snapshot', () => {
+  const route = readFileSync(new URL('../src/app/chat.tsx', import.meta.url), 'utf8');
+  expect(route.includes('onPress: openTerminal')).toBe(true);
+  expect(route.includes('onTerminal={openTerminal}')).toBe(true);
+  expect(route.includes('s.visible ? s : { visible: true, id: s.id + 1 }')).toBe(true);
+  expect(route).toMatch(/<TerminalSheet\s+key=\{term\.id\}\s+visible=\{term\.visible\}/);
+});
+
 test('the chat route remounts its read state when the selected machine is paired again', () => {
   const route = readFileSync(new URL('../src/app/chat.tsx', import.meta.url), 'utf8');
   expect(route.includes('const device = m?.link.device;')).toBe(true);
