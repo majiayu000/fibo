@@ -144,11 +144,39 @@ impl Index {
 
 /// The log's metadata while a regular file is at `path`, `None` once nothing or something
 /// else is. The last component is never followed through a symlink.
+/// Whether `error` says this user may not look at `path`, which is then passed over and
+/// logged: a folder `sudo claude` made, say, must not stop every other session from being
+/// read. It is not proof that what was indexed under it is gone.
+pub(super) fn unreadable(path: &Path, error: &io::Error) -> bool {
+    let denied = denied(error);
+    if denied {
+        log::warn!("没有权限读，已跳过 {}：{error}", path.display());
+    }
+    denied
+}
+
+fn denied(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::PermissionDenied
+}
+
+/// Whether listing `dir` is refused right now.
+pub(super) fn closed(dir: &Path) -> bool {
+    fs::read_dir(dir).is_err_and(|e| denied(&e))
+}
+
 pub(super) fn regular_file(path: &Path) -> io::Result<Option<fs::Metadata>> {
     match fs::symlink_metadata(path) {
         Ok(meta) => Ok(meta.is_file().then_some(meta)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
+    }
+}
+
+/// Whether the log is known not to be there. One that may not be looked at is not.
+pub(super) fn confirmed_gone(path: &Path) -> io::Result<bool> {
+    match regular_file(path) {
+        Err(e) if denied(&e) => Ok(false),
+        meta => Ok(meta?.is_none()),
     }
 }
 

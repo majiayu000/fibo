@@ -1,8 +1,10 @@
 use super::*;
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kl-plugin-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    // A parent of its own: a plugin's records live beside the plugins directory.
+    let root = std::env::temp_dir().join(format!("kl-plugin-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let d = root.join("at");
     std::fs::create_dir_all(&d).unwrap();
     d
 }

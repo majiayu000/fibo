@@ -4,6 +4,7 @@ mod gist;
 mod left_behind;
 mod plain;
 mod plan_menu;
+mod question;
 mod waited;
 use crate::model::AgentSession;
 #[cfg(test)]
@@ -109,6 +110,8 @@ pub struct Content {
     /// so a host takeover can still check the listener without enlarging the excerpt.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub long_reply_ports: Vec<u16>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub long_reply_question: String,
     pub turn: Turn,
     pub turn_started: u64,
     /// The log record that began this turn, when the parser saw it.

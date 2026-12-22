@@ -469,6 +469,7 @@ mod tests {
                 pending: 1,
                 passed: 0,
             },
+            failing: Vec::new(),
         };
         for column in [
             Column::Needs,

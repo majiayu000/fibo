@@ -56,6 +56,22 @@ pub(super) fn start(
         }).unwrap();
         wait(800).await;
         shoot("remote-board.png", cx);
+        // 让它修 on that machine's card: offered once its own `gh` has answered, sent to its host.
+        if std::env::var("MOORING_FIXTURE_PR").as_deref() == Ok("1") {
+            for (step, name) in ["remote-ci-fix.png", "remote-ci-fix-preview.png", "remote-ci-fix-sent.png"].iter().enumerate() {
+                let mut there = false;
+                for _ in 0..200 {
+                    there = handle.update(cx, |v, _, cx| v.visual_remote_ci_fix(step, cx)).unwrap();
+                    if there {
+                        break;
+                    }
+                    wait(100).await;
+                }
+                assert!(there, "{name}: never got there");
+                wait(500).await;
+                shoot(name, cx);
+            }
+        }
         let selected = handle.update(cx, |v, window, cx| v.visual_step_board(window, cx)).unwrap();
         assert_eq!(selected.as_deref(), Some("remote:0:far"), "keyboard skipped far");
         let since = fibo_core::content::now();

@@ -3,7 +3,7 @@
 import { useLayoutEffect, useSyncExternalStore } from 'react';
 import type { Picture } from '@/ui/pictures';
 
-type DraftBody = { text: string; pictures: Picture[]; replyTo?: string };
+export type DraftBody = { text: string; pictures: Picture[]; replyTo?: string };
 export type ChatDraft = DraftBody & { saved?: DraftBody[] };
 export type ChatDraftTarget = { machine: string; device: string | undefined; terminal: string; session: string | null };
 type Edit = (draft: ChatDraft) => ChatDraft;

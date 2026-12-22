@@ -1,6 +1,9 @@
 //! Text, named keys and raw input typed into a terminal from outside its pane.
 use super::*;
 
+pub(super) mod say;
+pub(in crate::host) use say::{prompt_shown, send_scheduled};
+
 /// A paste from outside the app, plus Enter as its own write: an Agent that sees the
 /// Enter inside the paste would take it as a newline in the prompt, not a submit.
 pub(in crate::host) fn send_text(
@@ -30,22 +33,6 @@ pub(in crate::host) fn send_report(
     send_message(shared, id, text, Some(b"\r"), MessageTarget::Report(target))
 }
 
-/// Text the user ticked to be sent once a condition holds, minutes or days later.
-pub(in crate::host) fn send_scheduled(
-    shared: &Shared,
-    id: &str,
-    text: &str,
-    target: &ControlTarget,
-) -> io::Result<()> {
-    send_message(
-        shared,
-        id,
-        text,
-        Some(b"\r"),
-        MessageTarget::Scheduled(target),
-    )
-}
-
 pub(in crate::host) fn send_turn(
     shared: &Shared,
     id: &str,
@@ -53,7 +40,7 @@ pub(in crate::host) fn send_turn(
     steer: bool,
     session: Option<&str>,
 ) -> io::Result<()> {
-    let key = turn_submit(shared, id, text, steer)?;
+    let key = turn_submit(shared, id, text, steer).map_err(not_typed)?;
     send_message(shared, id, text, Some(key), MessageTarget::Session(session))
 }
 
@@ -142,9 +129,6 @@ pub(super) enum MessageTarget<'a> {
     Session(Option<&'a str>),
     Control(&'a ControlTarget),
     Report(&'a ControlTarget),
-    /// Text the user ticked to be sent later (`host/scheduled`): a report's checks, and
-    /// nothing of theirs in the input box, which the Enter would send along.
-    Scheduled(&'a ControlTarget),
     Pictures(&'a pictures::Target),
 }
 
@@ -156,56 +140,24 @@ pub(super) fn send_message(
     scope: MessageTarget<'_>,
 ) -> io::Result<()> {
     let started = Instant::now();
-    if text.contains('\x1b') {
-        return Err(io::Error::other(t!("文本包含终端控制字符")));
-    }
-    if text.len() > 64 * 1024 {
-        return Err(io::Error::other(t!("单次输入超过 64 KiB")));
-    }
-    let terminal = lock(shared)?
-        .terminals
-        .get(id)
-        .cloned()
-        .ok_or_else(|| io::Error::other("terminal not found"))?;
-    let input = lock(&terminal)?.input.clone();
-    let _message = input.begin_message()?;
-    let host = lock(shared)?;
-    match scope {
-        MessageTarget::Session(session) => check_session(&host.workspace, id, session)?,
-        MessageTarget::Control(target) => {
-            agent_control::session(&host.workspace, id, target)?;
+    let checked = || -> io::Result<_> {
+        if text.contains('\x1b') {
+            return Err(io::Error::other(t!("文本包含终端控制字符")));
         }
-        MessageTarget::Report(target) | MessageTarget::Scheduled(target) => {
-            agent_control::session(&host.workspace, id, target).map_err(not_typed)?;
+        if text.len() > 64 * 1024 {
+            return Err(io::Error::other(t!("单次输入超过 64 KiB")));
         }
-        MessageTarget::Pictures(target) => target.check(&host, id)?,
-    }
-    let typing = {
-        let mut live = lock(&terminal)?;
-        if live.exited {
-            return Err(io::Error::other("terminal has exited"));
-        }
-        message_allowed(&host, &live, id).map_err(not_typed)?;
-        if !text.is_empty() {
-            let bracketed = live
-                .vt
-                .terminal()
-                .mode(fibo_core::terminal::libghostty_vt::terminal::Mode::BRACKETED_PASTE)
-                .unwrap_or(false);
-            let bytes = if bracketed {
-                format!("\x1b[200~{text}\x1b[201~")
-            } else if text.contains(['\n', '\r']) {
-                return Err(io::Error::other(t!("程序未启用安全粘贴，不能发送多行文本")));
-            } else {
-                text.to_owned()
-            };
-            live.input_at = Some(Instant::now());
-            Some(bytes)
-        } else {
-            None
-        }
+        let terminal = lock(shared)?
+            .terminals
+            .get(id)
+            .cloned()
+            .ok_or_else(|| io::Error::other("terminal not found"))?;
+        let input = lock(&terminal)?.input.clone();
+        Ok((terminal, input))
     };
-    drop(host);
+    let (terminal, input) = checked().map_err(not_typed)?;
+    let _message = input.begin_message().map_err(not_typed)?;
+    let typing = message_to_type(&*lock(shared)?, &terminal, id, text, scope).map_err(not_typed)?;
     // Release host and terminal locks: a busy program reads once its output is taken.
     let write_session = |session: Option<&str>, bytes, pasting| {
         let session = session.map(str::to_owned);
@@ -217,13 +169,6 @@ pub(super) fn send_message(
         match scope {
             MessageTarget::Report(target) => {
                 write_report(shared, &terminal, id, target, bytes, true)?
-            }
-            MessageTarget::Scheduled(target) => {
-                let target = target.clone();
-                write_message_checked(shared, &terminal, id, bytes, true, move |host, id| {
-                    report_allowed(host, id, &target)?;
-                    super::scheduled::box_empty(host, id)
-                })?
             }
             MessageTarget::Pictures(target) => target.write(shared, id, bytes, true)?,
             MessageTarget::Control(target) => {
@@ -244,7 +189,6 @@ pub(super) fn send_message(
             }
             MessageTarget::Session(Some(_))
             | MessageTarget::Report(_)
-            | MessageTarget::Scheduled(_)
             | MessageTarget::Pictures(_) => {}
         }
     }
@@ -254,7 +198,7 @@ pub(super) fn send_message(
     // Long enough for an Agent's paste handling to finish before Enter arrives.
     thread::sleep(Duration::from_millis(150));
     let session = match scope {
-        MessageTarget::Report(target) | MessageTarget::Scheduled(target) => {
+        MessageTarget::Report(target) => {
             return write_report(shared, &terminal, id, target, submit, false);
         }
         MessageTarget::Pictures(target) => {
@@ -283,6 +227,46 @@ pub(super) fn send_message(
     } else {
         typed(shared, id, entered, started)
     }
+}
+
+/// The bytes `text` becomes in this terminal now, or why it may not be typed there. Nothing
+/// has been written yet, so every refusal here leaves the message's request id usable.
+fn message_to_type(
+    host: &Host,
+    terminal: &LiveTerminal,
+    id: &str,
+    text: &str,
+    scope: MessageTarget<'_>,
+) -> io::Result<Option<String>> {
+    match scope {
+        MessageTarget::Session(session) => check_session(&host.workspace, id, session)?,
+        MessageTarget::Control(target) | MessageTarget::Report(target) => {
+            agent_control::session(&host.workspace, id, target)?;
+        }
+        MessageTarget::Pictures(target) => target.check(host, id)?,
+    }
+    let mut live = lock(terminal)?;
+    if live.exited {
+        return Err(io::Error::other("terminal has exited"));
+    }
+    message_allowed(host, &live, id)?;
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let bracketed = live
+        .vt
+        .terminal()
+        .mode(fibo_core::terminal::libghostty_vt::terminal::Mode::BRACKETED_PASTE)
+        .unwrap_or(false);
+    let bytes = if bracketed {
+        format!("\x1b[200~{text}\x1b[201~")
+    } else if text.contains(['\n', '\r']) {
+        return Err(io::Error::other(t!("程序未启用安全粘贴，不能发送多行文本")));
+    } else {
+        text.to_owned()
+    };
+    live.input_at = Some(Instant::now());
+    Ok(Some(bytes))
 }
 
 fn report_allowed(host: &Host, id: &str, target: &ControlTarget) -> io::Result<()> {
@@ -363,11 +347,6 @@ impl std::fmt::Display for NotTyped {
     }
 }
 impl std::error::Error for NotTyped {}
-
-/// Whether the screen of `id` shows something of its Agent's waiting for an answer.
-pub(in crate::host) fn prompt_shown(host: &Host, live: &live::Live, id: &str) -> bool {
-    message_allowed(host, live, id).is_err()
-}
 
 /// Inspect the current screen under the same locks used to write the message.
 /// The second call catches an approval appearing while the paste is being handled.

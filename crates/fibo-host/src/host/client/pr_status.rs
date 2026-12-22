@@ -120,6 +120,7 @@ echo '{"number":91,"url":"https://github.com/example/repo/pull/91","state":"OPEN
                 url: "https://github.com/example/repo/pull/91".into(),
                 state: PrState::Open,
                 checks: Checks::default(),
+                failing: Vec::new(),
             });
             assert_eq!(gh_pr_view(&dir, lookup), pr, "{case}");
             expected.push_str(&format!("{}\n1\n1\npr\nview\n--json\nnumber,url,state,isDraft,reviewDecision,statusCheckRollup\n", dir.display()));

@@ -44,6 +44,15 @@ pub enum AgentControl {
         choice: String,
         allow_full: bool,
     },
+    /// A whole message for this turn: Enter when it is idle, the Agent's queue key while it
+    /// works. Hosts before it refuse it rather than send it to whatever turn is there.
+    Say {
+        text: String,
+        /// The terminal's input count on a card that waits for review: goes in only while
+        /// that turn still waits and nothing else was typed there. None also queues.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        idle_input: Option<u64>,
+    },
 }
 
 /// The prompt and scope a remote client saw before answering it.

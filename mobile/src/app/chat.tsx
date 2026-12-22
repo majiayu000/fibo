@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ActivityIndicator, FlatList, Keyboard, Pressable, Text, View } from 'react-native';
 import { approve, canAnswer, deny, oops, pressWaitKey } from '@/actions';
 import { type ControlTarget, approvalScope, stopTurn, writeAgentControl } from '@/remote/agentControl';
-import { catchUp } from '@/remote/gap';
+import { Hole } from '@/remote/gap';
 import { type HistoryPage, mergeChat as merge, readChatPage } from '@/remote/chatHistory';
 import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, transcribe, useHub, write } from '@/remote/hub';
 import { UNSURE } from '@/remote/named';
@@ -224,6 +224,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   // card names another conversation (a new one started in the same terminal).
   const shown = useRef<string | null>(null);
   const mounted = useRef(false);
+  const hole = useRef(new Hole());
   useLayoutEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -267,17 +268,15 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         setMessages((have) => (same ? merge(have, page.messages, page.reset) : page.messages));
         setError('');
         // Back after a while: what came between the last one seen and this page.
-        const gap = await catchUp<Message>(
+        const gap = await hole.current.fill<Message>(`${page.session} ${page.generation}`,
           async (after, limit) => {
             if (!stillCurrent()) return [];
             const p = await r.request<HistoryPage<Message>>('chat', { session: page.session, after, limit, ...extra });
             return p.generation === page.generation ? p.messages : [];
           },
-          had,
-          page.messages[0]?.seq,
-          page.more,
+          had, page.messages[0]?.seq, page.more, stillCurrent,
         );
-        if (gap.length && stillCurrent()) setMessages((have) => merge(have, gap));
+        if (gap.length) setMessages((have) => merge(have, gap));
       })
       .catch((e) => stillCurrent() && setError(e.message))
       .finally(() => live && setLoading(false));

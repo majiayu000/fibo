@@ -2,6 +2,7 @@ eprintln	crates/fibo-app/src/app_log.rs	1
 eprintln	crates/fibo-app/src/remote_sidebar_selection.rs	5
 eprintln	crates/fibo-app/src/terminal/pane_visual.rs	1
 eprintln	crates/fibo-app/src/terminal/screen_native.rs	3
+eprintln	crates/fibo-app/src/workbench/review_reply/visual.rs	3
 eprintln	crates/fibo-host/src/codex_status.rs	1
 eprintln	crates/fibo-host/src/control/open.rs	1
 eprintln	crates/fibo-host/src/control/run_agent.rs	2

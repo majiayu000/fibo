@@ -1,6 +1,7 @@
 // The new task being written: which computer, directory and Agent, and what to ask. Kept
 // in memory while you go off to pick a directory and come back.
 import { useSyncExternalStore } from 'react';
+import { type DraftBody, MAX_SAVED_DRAFTS } from './chatDraft';
 
 export type Draft = {
   machine?: string;
@@ -14,6 +15,8 @@ export type Draft = {
   prompt: string;
   /** The conversation to pick back up instead of starting one. */
   resume?: { id: string; title: string; updated: number };
+  /** What was asked for in tasks that failed after their page or its choices had changed. */
+  failed?: DraftBody[];
 };
 
 let draft: Draft = { agent: 'claude', prompt: '' };
@@ -25,6 +28,11 @@ export function setDraft(patch: Partial<Draft>) {
 }
 
 export const getDraft = () => draft;
+
+/** Kept beside the box and offered there: never written over what is in it now. */
+export function keepFailed(task: DraftBody) {
+  if (task.text || task.pictures.length) setDraft({ failed: [...(draft.failed ?? []), task].slice(-MAX_SAVED_DRAFTS) });
+}
 
 export const resetDraft = () => setDraft({ cwd: undefined, about: undefined, space: undefined, prompt: '', resume: undefined });
 
