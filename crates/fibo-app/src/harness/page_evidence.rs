@@ -261,7 +261,7 @@ pub(super) fn start(
                 }
                 // A covered window draws nothing by itself: start the slide-in now, so the
                 // shot after the wait has the drawer in place.
-                if name == "BoardDrawer" {
+                if matches!(name, "BoardDrawer" | "BoardPassOn") {
                     cx.update_window(handle.into(), |_, window, app| {
                         window.refresh();
                         window.draw(app).clear(app);

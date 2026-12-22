@@ -11,11 +11,15 @@
 //!   that write them.
 //!
 //! The thread sleeps while nothing waits.
+mod start;
 #[cfg(test)]
-mod tests;
+mod start_tests;
+#[cfg(test)]
+pub(super) mod tests;
 
 use super::*;
 use crate::agents::{adapter, composer, limits::Reading, Composer};
+use fibo_core::model::{TaskStart, ON_TIME};
 use fibo_core::quota_limit::{self, Room};
 use std::path::PathBuf;
 use std::sync::mpsc::RecvTimeoutError;
@@ -69,6 +73,14 @@ trait World {
     /// Why the terminal cannot take a message now; None when it can.
     fn hold(&self, host: &Host, terminal: &str) -> Option<Hold>;
     fn send(&self, shared: &Shared, terminal: &str, target: &ControlTarget) -> io::Result<()>;
+    /// Starts a todo in `terminal`. An error means nothing was left running.
+    fn start(
+        &self,
+        shared: &Shared,
+        task: &str,
+        with: &TaskStart,
+        terminal: String,
+    ) -> io::Result<()>;
 }
 
 struct Real;
@@ -87,6 +99,15 @@ impl World for Real {
     }
     fn send(&self, shared: &Shared, terminal: &str, target: &ControlTarget) -> io::Result<()> {
         send_scheduled(shared, terminal, t!("继续"), target)
+    }
+    fn start(
+        &self,
+        shared: &Shared,
+        task: &str,
+        with: &TaskStart,
+        terminal: String,
+    ) -> io::Result<()> {
+        start::start(shared, task, with, terminal)
     }
 }
 
@@ -140,11 +161,14 @@ struct Ready {
 /// One look at everything that waits. Returns when to look again; None: nothing waits.
 fn pass(shared: &Shared, world: &impl World) -> io::Result<Option<u64>> {
     let now = world.now();
-    let ready = {
+    let (ready, starts) = {
         let mut host = lock(shared)?;
         host.settle_unsaved()?;
         look(&mut host, world, now)?
     };
+    for (id, entry) in &starts {
+        begin(shared, world, id, entry)?;
+    }
     let mut accounts: Vec<&Account> = vec![];
     for r in &ready {
         if !accounts.contains(&&r.account) {
@@ -158,6 +182,8 @@ fn pass(shared: &Shared, world: &impl World) -> io::Result<Option<u64>> {
     let host = lock(shared)?;
     let next = (host.workspace.scheduled.iter().flatten())
         .filter_map(|(_, e)| match e.step {
+            // Waits for the user, whose answer is a commit.
+            _ if e.missed() => None,
             Step::Waiting { again, .. } => Some(e.due.max(again)),
             _ => None,
         })
@@ -172,14 +198,20 @@ fn pass(shared: &Shared, world: &impl World) -> io::Result<Option<u64>> {
 }
 
 /// Under the host lock: drops what must not be sent, notes what holds the rest back, and
-/// returns what is due with only the limit left to ask about.
-fn look(host: &mut Host, world: &impl World, now: u64) -> io::Result<Vec<Ready>> {
+/// returns what is due with only the limit left to ask about, and the todos to start.
+#[allow(clippy::type_complexity)]
+fn look(
+    host: &mut Host,
+    world: &impl World,
+    now: u64,
+) -> io::Result<(Vec<Ready>, Vec<(String, Scheduled)>)> {
     let waits = |e: &Scheduled| e.waiting();
     if !(host.workspace.scheduled.iter().flatten()).any(|(_, e)| waits(e)) {
-        return Ok(vec![]);
+        return Ok((vec![], vec![]));
     }
     let mut next = host.workspace.clone();
     next.prune_schedule(now);
+    let mut starts = vec![];
     let mut ready = vec![];
     let mut shown = None;
     for (id, entry) in next.scheduled.iter_mut().flatten() {
@@ -193,7 +225,23 @@ fn look(host: &mut Host, world: &impl World, now: u64) -> io::Result<Vec<Ready>>
         }
         let Work::Continue {
             session, terminal, ..
-        } = &entry.work;
+        } = &entry.work
+        else {
+            if entry.due > now || held == Some(Hold::Missed) {
+                continue;
+            }
+            // Off or asleep when the moment came: whether it still makes sense is the user's.
+            if now > entry.due + ON_TIME {
+                entry.step = Step::Waiting {
+                    hold: Some(Hold::Missed),
+                    again: 0,
+                    tried: None,
+                };
+            } else {
+                starts.push((id.clone(), entry.clone()));
+            }
+            continue;
+        };
         let due = entry.due <= now;
         let first = was_tried.or(due.then_some(now));
         if first.is_some_and(|t| now.saturating_sub(t) >= GIVE_UP) {
@@ -235,7 +283,48 @@ fn look(host: &mut Host, world: &impl World, now: u64) -> io::Result<Vec<Ready>>
     ready.sort_by(|a, b| {
         (a.entry.due, a.entry.armed, &a.id).cmp(&(b.entry.due, b.entry.armed, &b.id))
     });
-    Ok(ready)
+    Ok((ready, starts))
+}
+
+/// Starts one todo, its outcome written down before and after as for a send.
+fn begin(shared: &Shared, world: &impl World, id: &str, entry: &Scheduled) -> io::Result<()> {
+    let (Work::Start { task, with }, Some(terminal)) = (&entry.work, entry.start_terminal()) else {
+        return Ok(());
+    };
+    let now = world.now();
+    let mut host = lock(shared)?;
+    let same = (host.workspace.scheduled.as_ref())
+        .and_then(|all| all.get(id))
+        .is_some_and(|e| e == entry);
+    if !same {
+        return Ok(());
+    }
+    // A launch falls back to another folder when its own is gone. Not here.
+    if !Path::new(&with.cwd).is_dir() {
+        let why = Dropped::NoFolder;
+        return host.set_steps([(id.to_owned(), Step::Dropped { at: now, why })].into_iter());
+    }
+    host.set_steps([(id.to_owned(), Step::Acting { at: now })].into_iter())?;
+    host.scheduler.sending = true;
+    drop(host);
+    let started = world.start(shared, task, with, terminal);
+    let at = world.now();
+    let step = match started {
+        Ok(()) => Step::Done { at },
+        Err(e) => {
+            log::warn!("starting due todo {task}: {e}");
+            let why = Dropped::Failed;
+            Step::Dropped { at, why }
+        }
+    };
+    settle(shared, id, step)
+}
+
+fn settle(shared: &Shared, id: &str, step: Step) -> io::Result<()> {
+    let mut host = lock(shared)?;
+    host.scheduler.sending = false;
+    host.scheduler.unsaved.insert(id.to_owned(), step);
+    host.settle_unsaved()
 }
 
 /// Asks the account, then sends to the first of its conversations the answer lets go on.
@@ -296,7 +385,10 @@ fn one_account(
         .is_some_and(|e| *e == first.entry);
     let Work::Continue {
         session, terminal, ..
-    } = &first.entry.work;
+    } = &first.entry.work
+    else {
+        return Ok(());
+    };
     if !same
         || host.workspace.scheduled_refusal(&first.entry).is_some()
         || world.hold(&host, terminal).is_some()
@@ -331,10 +423,7 @@ fn one_account(
             }
         }
     };
-    let mut host = lock(shared)?;
-    host.scheduler.sending = false;
-    host.scheduler.unsaved.insert(first.id.clone(), step);
-    host.settle_unsaved()
+    settle(shared, &first.id, step)
 }
 
 /// `entry` waiting on, held back by `hold` until `again`. None once it no longer waits.
@@ -389,7 +478,7 @@ impl Host {
                 | Step::Dropped {
                     at,
                     why: Dropped::Unsure,
-                } => Some((at, e.session())),
+                } => Some((at, e.session()?)),
                 _ => None,
             })
             .filter(|(_, session)| {

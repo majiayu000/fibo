@@ -165,6 +165,7 @@ impl Workbench {
                 (self.workspace.task_logs.get(&task.id)).and_then(|l| l.notes.last()),
                 |d, note| d.child(card_quote(note.text.clone())),
             )
+            .children(self.due_start_line(&task.id, cx))
             .child(
                 div()
                     .flex()
@@ -359,6 +360,7 @@ impl Workbench {
             .child(title_with_pr(title.clone(), standalone))
             .when_some(quote, |d, q| d.child(session_quote(column, q)))
             .children(self.continue_row(&session.id, true, cx))
+            .children(self.pass_on_row(&session.id, true, cx))
             .child(
                 div()
                     .flex()

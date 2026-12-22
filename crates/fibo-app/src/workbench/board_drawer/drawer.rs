@@ -209,6 +209,7 @@ impl Workbench {
                     ),
             )
             .children(self.continue_row(&s.id, false, cx))
+            .children(self.pass_on_row(&s.id, false, cx))
             .children(pr.as_ref().and_then(|pr| self.ci_fix_section(s, pr, cx)))
             .child(actions);
         if !asks.is_empty() {

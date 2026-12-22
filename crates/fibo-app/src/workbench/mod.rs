@@ -294,6 +294,7 @@ mod pressure;
 use overview::OverviewState;
 mod ci_fix;
 mod palette;
+mod pass_on;
 mod pr_status;
 use palette::Search;
 mod hosts;

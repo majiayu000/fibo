@@ -6,7 +6,7 @@ pub(super) mod agent_control;
 mod edit;
 mod hook;
 mod last_dir;
-mod launch;
+pub(super) mod launch;
 mod modes;
 mod new_worktree;
 pub(super) mod once;
@@ -491,6 +491,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         | Request::LaunchTab { .. }
         | Request::RemoteOpen { .. }
         | Request::RemoteOpenWorktree { .. }
+        | Request::PassOn(_)
         | Request::LaunchTaskSplit { .. }) => launch::dispatch(shared, request),
         request @ (Request::Chat { .. }
         | Request::ToolCalls { .. }

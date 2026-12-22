@@ -235,6 +235,16 @@ pub enum Edit {
         turn: String,
         on: bool,
     },
+    /// Ticks 到期自动开工 for a todo, with the Agent and folder to start it in; None unticks
+    /// it. Sent only to a host that lists `Workspace::scheduled`.
+    StartTaskWhenDue {
+        task: String,
+        start: Option<TaskStart>,
+    },
+    /// The user's yes to a start that was missed while nothing could run.
+    StartMissedTask {
+        task: String,
+    },
     /// Link an existing session to a review item, or remove that exact link.
     ReviewBranch {
         parent: String,

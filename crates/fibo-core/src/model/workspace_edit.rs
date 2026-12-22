@@ -526,6 +526,10 @@ impl Workspace {
             Edit::ContinueAfterQuota { session, turn, on } => {
                 self.continue_after_quota(session, &turn, on, crate::time::now())?
             }
+            Edit::StartTaskWhenDue { task, start } => {
+                self.start_when_due(task, start, crate::time::now())?
+            }
+            Edit::StartMissedTask { task } => self.start_missed_task(&task, crate::time::now())?,
             Edit::ReviewBranch {
                 parent,
                 child,

@@ -24,6 +24,8 @@ impl Workbench {
                 | "RemoteSpaceGit"
                 | "Closed"
                 | "BoardDrawer"
+                | "BoardDueMissed"
+                | "BoardPassOn"
                 | "CiFixBlocked"
                 | "CiFixDrawer"
                 | "CiFixPreview"
@@ -297,6 +299,15 @@ impl Workbench {
                     cx,
                 );
                 self.nav.task_detail = Some("task2".into());
+            }
+            // 交给另一个 Agent: what it would be told, in the drawer.
+            "BoardPassOn" => self.visual_pass_on(cx),
+            // 到期自动开工: to pick, ticked, and missed (in the detail and on the card).
+            "TodoDue" | "TodoDueOn" | "TodoDueMissed" | "BoardDueMissed" => {
+                self.visual_due_start(name);
+                if name != "BoardDueMissed" {
+                    self.nav.task_detail = Some("task2".into());
+                }
             }
             "TodoStart" => {
                 let text = self

@@ -24,6 +24,7 @@ pub mod model;
 pub mod modes;
 pub mod new_worktree;
 pub mod outbox;
+pub mod pass_on;
 pub mod plugin;
 pub mod plugin_category;
 pub mod plugin_command;
