@@ -32,6 +32,7 @@ import { cardTitle } from '@/ui/format';
 import { asksElsewhere, asksElsewhereLine } from '@/ui/inbox';
 import { Btn, Nav, Notice, Pill, mono } from '@/ui/kit';
 import { type Message, Theirs } from '@/ui/message';
+import { useOpening } from '@/ui/opening';
 import { PendingLine, pendingText } from '@/ui/pendingLine';
 import { partialWords, readBackWords } from '@/ui/parse';
 import { WaitPanel } from '@/ui/waitpanel';
@@ -164,8 +165,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   // What asks you in another conversation: said here, or it waits until you go back home.
   const elsewhere = useMemo(() => asksElsewhereLine(asksElsewhere(machines, machine, terminal)), [machines, machine, terminal]);
   // Keep the closing animation, but never reuse a prior snapshot on the next open.
-  const [term, setTerm] = useState({ visible: false, id: 0 });
-  const openTerminal = () => setTerm((s) => (s.visible ? s : { visible: true, id: s.id + 1 }));
+  const term = useOpening();
   const [queuedOpen, setQueuedOpen] = useState<ControlTarget | null>(null);
   const displayedQueue = queuedControlTarget(queuedOpen, displayedSession, displayedTurn, focused && canSendNow);
   const activeQueue = useRef<ControlTarget | null>(null);
@@ -625,7 +625,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           <Pill
             items={[
               { icon: 'diff', label: tr('改动'), onPress: toDiff },
-              { icon: 'terminal', label: tr('终端最后几行'), onPress: openTerminal },
+              { icon: 'terminal', label: tr('终端最后几行'), onPress: term.open },
             ]}
           />
         }
@@ -720,7 +720,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         <WaitPanel
           key={JSON.stringify([machine, device, terminal, ...approvalScope(card)])}
           view={view} canKey={supports(m, 'keys') && !starting && !!card?.session && !!instance}
-          onKey={press} onTerminal={openTerminal}
+          onKey={press} onTerminal={term.open}
         />
       )}
       {!!error && <Notice tone="danger" text={error} />}
@@ -767,13 +767,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           onClose={closeQueue}
         />
       )}
-      <TerminalSheet
-        key={term.id}
-        visible={term.visible}
-        machine={machine}
-        terminal={terminal}
-        onClose={() => setTerm((s) => (s.id === term.id ? { ...s, visible: false } : s))}
-      />
+      <TerminalSheet key={term.id} visible={term.visible} machine={machine} terminal={terminal} onClose={term.close} />
       {displayedMode && <ModeSheet
           machine={machine}
           terminal={terminal}
