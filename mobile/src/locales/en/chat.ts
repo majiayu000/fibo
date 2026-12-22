@@ -242,4 +242,11 @@ export const chat: Record<string, Entry> = {
   '另一个会话{word}：{title}': 'Another session · {word} · {title}',
   回首页: 'Go home',
   去看: 'Open',
+  '再发一次？': 'Send it again?',
+  '再发一次': 'Send again',
+  '电脑没有确认上一次的结果，这句话可能已经发出去了。请先看一眼对话，再发可能会重复。': "The computer never confirmed the last attempt, so this message may already be there. Check the conversation first; sending again could repeat it.",
+  '隔了一天以上，不确定之前发出去没有。请先看一眼原对话再决定要不要重发': "It's been over a day, so it's unclear whether this was sent. Check the original conversation before resending",
+  '上一条还在发送，刚说的话已放进输入框': 'Still sending the last message. What you just said is in the box',
+  '创建前离开了这一页': 'You left this page before it was created',
+  '刚才的新任务没有确认创建成功：{why}。写的内容可以在新任务页取回': "The new task wasn't confirmed as created: {why}. You can get back what you wrote on the new task page",
 };
