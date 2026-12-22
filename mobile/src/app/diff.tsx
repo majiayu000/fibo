@@ -11,7 +11,7 @@ import { shallowEqual, useHubSelector } from '@/remote/selectors';
 import { type ReviewFile, useReviewed } from '@/store/reviewed';
 import { Icon } from '@/ui/icons';
 import { Btn, Nav, Notice, TITLE_WEIGHT, mono, useBottom } from '@/ui/kit';
-import { type Check, checkLine, diffLines, diffWords } from '@/ui/parse';
+import { type Check, checkLine, diffLines, diffWords, patchNotice } from '@/ui/parse';
 import { SayDialog } from '@/ui/sheets';
 import { tilde } from '@/ui/status';
 import { type Theme, useTheme } from '@/ui/theme';
@@ -41,6 +41,7 @@ const FileCard = memo(function FileCard({
   // Names only: nothing to open.
   const expanded = open && !names;
   const lines = useMemo(() => (expanded ? diffLines(f.patch) : []), [expanded, f.patch]);
+  const notice = expanded ? patchNotice(f, lines) : '';
   return (
     <View style={[s.sheet, { backgroundColor: t.card, borderColor: t.line }]}>
       <Pressable disabled={names} onPress={() => onOpen(f.path)} style={[s.fh, expanded && { borderBottomWidth: 1, borderColor: t.sep }]}>
@@ -80,8 +81,7 @@ const FileCard = memo(function FileCard({
                 </View>
               ),
             )}
-            {f.truncated && <Text style={[s.dl, { color: t.dim, paddingLeft: 12 }]}>{tr('…太长，只显示了前面一部分')}</Text>}
-            {!f.patch && <Text style={[s.dl, { color: t.dim, paddingLeft: 12 }]}>{tr('没有可显示的文本改动')}</Text>}
+            {!!notice && <Text style={[s.dl, { color: t.dim, paddingLeft: 12 }]}>{notice}</Text>}
           </View>
         </ScrollView>
       )}
@@ -233,7 +233,7 @@ function DiffDetail({ machine, terminal, cwd, target }: DiffRoute & { target: Di
             contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 16, gap: 10 }}
             ListHeaderComponent={words.note !== '' ? <Text style={{ fontSize: 12, color: t.dim, paddingHorizontal: 4 }}>{words.note}</Text> : undefined}
             ListEmptyComponent={<Notice text={words.empty} />}
-            ListFooterComponent={diff.truncated ? <Notice text={tr('改动太多，只列出了一部分')} /> : undefined}
+            ListFooterComponent={diff.truncated ? <Notice text={tr('改动未完整显示，请到电脑上查看')} /> : undefined}
           />
           {files.length > 0 && (
             <View style={[s.sheet, s.sum, { backgroundColor: t.card, borderColor: t.line, marginBottom: bottom + 8 }]}>

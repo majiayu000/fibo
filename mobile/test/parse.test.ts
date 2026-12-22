@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { Close, closeOutcome } from '../src/remote/close';
-import { quotaStale, quotaWindowView, askFrom, tightWindows, asksTwice, partialWords, readBackWords, trustWords, updateWords, checkLine, choices, diffWords, compact, dangerous, diffLines, modelName, questionText, pathChips, quotaView, relayPlace, resetText, runningFor, span, trail, windowName } from '../src/ui/parse';
+import { quotaStale, quotaWindowView, askFrom, tightWindows, asksTwice, partialWords, readBackWords, trustWords, updateWords, checkLine, choices, diffWords, compact, dangerous, diffLines, patchNotice, modelName, questionText, pathChips, quotaView, relayPlace, resetText, runningFor, span, trail, windowName } from '../src/ui/parse';
 
 /** The screens the machine's parser is held to, and what it reads off each. */
 const fixture = (cli: string): Record<string, { ask?: { subject: string; kind: string } }> =>
@@ -114,6 +114,19 @@ test('a patch numbers deletions by the old file, the rest by the new', () => {
     { kind: 'add', no: 11, text: 'new' },
     { kind: 'ctx', no: 12, text: 'tail' },
   ]);
+});
+
+test('a capped patch does not promise changed lines the phone did not receive', () => {
+  const notice = (patch: string, truncated?: boolean) => patchNotice({ patch, truncated }, diffLines(patch));
+  const header = '@@ -1,2 +1,2 @@\n';
+  expect(notice('', true)).toBe('受大小限制，未显示改动行');
+  expect(notice(header, true)).toBe('受大小限制，未显示改动行');
+  expect(notice(header + ' same\n', true)).toBe('受大小限制，未显示改动行');
+  expect(notice(header + ' same\n-old\n', true)).toBe('…太长，只显示了前面一部分');
+  expect(notice('@@ -0,0 +1,3 @@\n+new\n', true)).toBe('…太长，只显示了前面一部分');
+  expect(notice('', false)).toBe('没有可显示的文本改动');
+  expect(notice('')).toBe('没有可显示的文本改动');
+  expect(notice(header + ' same\n-old\n+new\n', false)).toBe('');
 });
 
 describe('quota words', () => {
