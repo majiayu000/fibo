@@ -234,10 +234,12 @@ fn run_cli(
     fs::create_dir(&root).unwrap();
     let listener = UnixListener::bind(root.join("workbench.sock")).unwrap();
     listener.set_nonblocking(true).unwrap();
+    let separator = args.iter().position(|&a| a == "--").unwrap_or(args.len());
     let mut child = Command::new(env!("CARGO_BIN_EXE_fibo"))
-        .args(args)
+        .args(&args[..separator])
         .arg("--runtime")
         .arg(&root)
+        .args(&args[separator..])
         .env("MOORING_TERMINAL", "pty-running")
         .env("FIBO_TERMINAL", "pty-running")
         .env_remove("CLAUDE_CODE_SESSION_KIND")
@@ -321,6 +323,47 @@ fn todo_add_uses_its_receipt_for_the_short_id() {
 }
 
 const SPLIT: &[&str] = &["split", "pty-running", "--tab", "--cwd", "/tmp"];
+
+#[test]
+fn split_preserves_a_direct_codex_task_even_when_its_prompt_scrolls_off_screen() {
+    let prompt = "phone-walk 438 run touch in the test folder once";
+    for (command, want) in [
+        (
+            vec![
+                "/opt/bin/codex",
+                "-a",
+                "on-request",
+                "-s",
+                "read-only",
+                prompt,
+            ],
+            Some(prompt),
+        ),
+        (vec!["codex", "--", prompt], Some(prompt)),
+        (vec!["codex", "resume", "thread-id"], None),
+        (vec!["codex", "-c", "key=private-value"], None),
+        (vec!["echo", "codex", prompt], None),
+        (vec!["codex -a on-request -- echo"], None),
+    ] {
+        let mut args = SPLIT.to_vec();
+        args.push("--");
+        args.extend(command);
+        let mut sent = None;
+        let result = run_cli(&args, |request| match request {
+            Request::Workspace => Some(Reply::Workspace(fibo_core::sample::every_state())),
+            Request::Launch { start, .. } => {
+                sent = Some(start.map(|s| (s.agent, s.prompt)));
+                None
+            }
+            other => panic!("unexpected request: {other:?}"),
+        });
+        assert_eq!(
+            sent.unwrap_or_else(|| panic!("no launch {args:?}: {result:?}")),
+            want.map(|p| (fibo_core::model::Agent::Codex, Some(p.to_owned()))),
+            "{args:?}"
+        );
+    }
+}
 
 #[test]
 fn lost_launch_reports_the_terminal_to_check() {

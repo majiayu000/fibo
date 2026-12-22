@@ -351,6 +351,8 @@ fn wait_kind_serializes_as_stable_snake_case() {
         (WaitKind::Form, "form"),
         (WaitKind::FreeInput, "free_input"),
         (WaitKind::Choices, "choices"),
+        (WaitKind::QueuedQuestion, "queued_question"),
+        (WaitKind::Question, "question"),
         (WaitKind::Menu, "menu"),
         (WaitKind::Plan, "plan"),
         (WaitKind::PlanManual, "plan_manual"),

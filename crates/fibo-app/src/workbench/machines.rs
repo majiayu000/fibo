@@ -114,7 +114,7 @@ impl Workbench {
                             crate::attach::restart(&host, &root).map_err(|e| (host, e))
                         });
                         if let Err((host, e)) = restart.await {
-                            eprintln!("reaching {host} the new way failed: {e}");
+                            log::warn!("reaching {host} the new way: {e}");
                         }
                     }
                     continue;

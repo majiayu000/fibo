@@ -336,6 +336,8 @@ pub enum Request {
         turn: String,
         source: crate::content::Source,
     },
+    /// 交给另一个 Agent 接着做: what it would be told, and starting it.
+    PassOn(crate::pass_on::PassOn),
     /// The files this session's current turn changed, read from its log when asked.
     TurnChanges {
         session: String,
@@ -479,6 +481,12 @@ pub enum Request {
         instance: String,
         answer: ApprovalAnswer,
     },
+    AnswerQuestion {
+        id: String,
+        target: ControlTarget,
+        instance: String,
+        answer: String,
+    },
     WaitKey {
         id: String,
         target: ControlTarget,
@@ -507,7 +515,7 @@ pub enum Request {
     },
     Modes(crate::modes::ModeRequest),
     /// Typing, keys or an approval answer (`SendText`, `SendKeys`, `SendInput`,
-    /// `AnswerApproval`, `AnswerAlways`, `AnswerInstance`, `AnswerFirst`, `WaitKey`, `ControlAgent`) run
+    /// `AnswerApproval`, `AnswerAlways`, `AnswerInstance`, `AnswerFirst`, `WaitKey`, `AnswerQuestion`, `ControlAgent`) run
     /// at most once under `request`: a resend after a lost reply gets the first outcome
     /// back (a phone or another computer that reconnected). Edits name themselves.
     Once {

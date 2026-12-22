@@ -254,7 +254,16 @@ impl Scanner {
     }
 
     /// The reader may not have published its latest scan under the Host lock yet.
-    pub(crate) fn pending(&self) -> bool {
+    pub(crate) fn pending(&self, published: Option<&ProgramReport>) -> bool {
+        // Only the exact published root failure can be acknowledged. An error
+        // in a child or a newer scan still needs the user's attention.
+        if let Some(error) = published.filter(|r| r.state == "error") {
+            return self.child_pending()
+                || self
+                    .records
+                    .get("")
+                    .is_none_or(|root| root.clone().report(error.since) != *error);
+        }
         self.records.values().any(Said::pending)
     }
 
@@ -400,6 +409,32 @@ mod tests {
             title: String::new(),
             msg: String::new(),
         }
+    }
+
+    #[test]
+    fn only_the_published_root_error_can_be_acknowledged() {
+        let mut s = Scanner::default();
+        s.scan(b"\x1b]7501;state=error:app=claude\x07");
+        let error = s.shown().unwrap().report(7);
+        assert!(s.pending(None));
+        assert!(s.pending(Some(&said("done").report(5))));
+        assert!(!s.pending(Some(&error)));
+
+        let frame = s.handoff(Some(&error)).unwrap();
+        let (mut s, published) = Scanner::from_handoff(&frame).unwrap();
+        assert!(!s.pending(published.as_ref()));
+        s.scan(b"\x1b]7501;state=error:app=claude:msg=bmV3\x07");
+        assert!(s.pending(published.as_ref()));
+        let next = s.shown().unwrap().report(7);
+        assert!(!s.pending(Some(&next)));
+        for state in ["error", "blocked", "working"] {
+            s.scan(format!("\x1b]7501;state={state}:id=child\x07").as_bytes());
+            assert!(s.pending(Some(&next)));
+        }
+        s.scan(b"\x1b]7501;state=clear\x07");
+        assert!(s.pending(Some(&next)));
+        s.scan(b"\x1b]7501;state=error:id=child\x07");
+        assert!(s.pending(Some(&s.shown().unwrap().report(7))));
     }
 
     #[test]

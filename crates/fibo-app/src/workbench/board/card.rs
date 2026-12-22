@@ -165,6 +165,7 @@ impl Workbench {
                 (self.workspace.task_logs.get(&task.id)).and_then(|l| l.notes.last()),
                 |d, note| d.child(card_quote(note.text.clone())),
             )
+            .children(self.due_start_line(&task.id, cx))
             .child(
                 div()
                     .flex()
@@ -357,7 +358,9 @@ impl Workbench {
                     ),
             )
             .child(title_with_pr(title.clone(), standalone))
-            .when_some(quote, |d, q| d.child(card_quote(q)))
+            .when_some(quote, |d, q| d.child(session_quote(column, q)))
+            .children(self.continue_row(&session.id, true, cx))
+            .children(self.pass_on_row(&session.id, true, cx))
             .child(
                 div()
                     .flex()
@@ -421,9 +424,19 @@ impl Workbench {
     }
 }
 
-/// A session card's line under its title: what it asks, unless that only repeats the
-/// title (an interrupted turn says nothing); in 在跑, what the turn is at, as its sidebar
-/// row says it (#516); elsewhere nothing.
+/// Keep the action when one is known. Only quote progress from this turn.
+pub(super) fn running_quote(content: Option<&fibo_core::content::Content>, title: &str) -> String {
+    content
+        .and_then(|c| {
+            c.doing_recorded()
+                .map(|d| t!("正在{d}", d))
+                .or_else(|| c.turn_progress())
+        })
+        .filter(|line| line != title.trim())
+        .unwrap_or_else(|| t!("等待进度更新").into())
+}
+
+/// A question in Needs, a progress line in Running, no subtitle elsewhere.
 pub(super) fn card_quote_in(
     w: &Workspace,
     session: &AgentSession,
@@ -434,7 +447,10 @@ pub(super) fn card_quote_in(
     match (asks_you, column) {
         (true, _) => Some(super::super::sessions::session_line_in(w, session))
             .filter(|q| !q.trim().is_empty() && q.trim() != title.trim()),
-        (false, Column::Running) => super::super::sessions::running_line_in(w, session),
+        (false, Column::Running) => Some(running_quote(
+            w.content.get(&session.id).map(|c| c.as_ref()),
+            title,
+        )),
         (false, _) => None,
     }
 }
@@ -455,6 +471,7 @@ mod tests {
                 pending: 1,
                 passed: 0,
             },
+            failing: Vec::new(),
         };
         for column in [
             Column::Needs,

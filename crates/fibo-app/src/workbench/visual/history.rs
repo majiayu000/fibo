@@ -112,6 +112,7 @@ impl Workbench {
             card.interactive = true;
             card.hidden_reason.clear();
             card.updated = session.updated;
+            card.signal_at = session.updated;
             card.turn = fibo_core::content::Turn::Completed;
             card.last_reply = "First summary from the fixture".into();
             w.terminals.push(Terminal {

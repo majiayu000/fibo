@@ -45,18 +45,21 @@ mock.module('expo-secure-store', () => ({
   setItemAsync: async () => undefined,
   deleteItemAsync: async () => undefined,
 }));
-mock.module('../../src/actions', () => ({ oops: () => undefined }));
+mock.module('../../src/actions', () => ({ confirm: async () => false, oops: () => undefined }));
 
 const machine = { id: 'host-1', status: 'online', link: { device: 'dev-1' }, cards: [] as Partial<Card>[], ops: ['send'] };
-const calls: { terminal: string; text: string; hasSession: boolean; resolve: () => void; reject: (e: Error) => void }[] = [];
+const calls: { terminal: string; text: string; hasSession: boolean; request: unknown; how: unknown; resolve: () => void; reject: (e: Error) => void }[] = [];
 mock.module('../../src/remote/hub', () => ({
   useHub: () => ({ loaded: true, machines: [machine] }),
+  supports: (m: typeof machine, op: string) => m.ops.includes(op),
   write(_machine: string, _op: string, fields: Record<string, unknown>) {
     return new Promise<void>((resolve, reject) => {
       calls.push({
         terminal: String(fields.terminal),
         text: String(fields.text),
         hasSession: 'session' in fields,
+        request: fields.request,
+        how: fields.how,
         resolve,
         reject,
       });
@@ -67,6 +70,7 @@ mock.module('../../src/remote/hub', () => ({
 try {
   const outbox = await import('../../src/store/outbox');
   const { Pump } = await import('../../src/remote/pump');
+  const { Refused } = await import('../../src/remote/client');
   const renderPump = async () => {
     refIndex = 0;
     Pump();
@@ -132,6 +136,70 @@ try {
   calls[5].resolve();
   await Bun.sleep(10);
   assert.deepEqual(outbox.unsent(), []);
+
+  // While the Agent works a queued message waits for the turn, on a CLI known to queue; its
+  // resend goes the same way after the turn, since the computer checks the id's request.
+  const refused = async (why: string) => {
+    calls.at(-1)!.reject(new Refused(why));
+    await Bun.sleep(10);
+  };
+  const controls = { steer: true } as Card['controls'];
+  machine.ops = ['send', 'steer'];
+  machine.cards = [{ id: 't1', phase: 'working', controls }, { id: 't2', phase: 'working' }];
+  const working = await outbox.enqueue({ ...item, text: 'after this turn' });
+  await outbox.enqueue({ ...item, terminal: 't2', text: 'no known queue key' });
+  await renderPump();
+  assert.deepEqual(calls.slice(6).map(c => [c.request === working.id, c.how]), [[true, 'queue'], [false, undefined]]);
+  calls[7].resolve();
+  calls[6].reject(new Error('connection lost'));
+  await Bun.sleep(10);
+  machine.cards = [{ id: 't1', phase: 'idle', controls }];
+  await outbox.retry(working.id);
+  await renderPump();
+  assert.deepEqual([calls[8].request, calls[8].how], [working.id, 'queue']);
+
+  // The same refusal twice may be the kept answer to a used-up id. The next try gets a new one,
+  // but a lost connection never does: there the old id is what prevents a duplicate.
+  await refused('first answer');
+  assert.ok(!outbox.unsent()[0].spent);
+  await outbox.retry(working.id);
+  await renderPump();
+  assert.equal(calls[9].request, working.id);
+  await refused('first answer');
+  assert.equal(outbox.unsent()[0].spent, true);
+  await outbox.retry(working.id);
+  await renderPump();
+  assert.notEqual(calls[10].request, working.id);
+  assert.equal(calls[10].text, 'after this turn');
+  for (const n of [11, 12]) {
+    calls[n - 1].reject(new Error('unsure'));
+    await Bun.sleep(10);
+    assert.ok(!outbox.unsent()[0].spent);
+    await outbox.retry(outbox.unsent()[0].id);
+    await renderPump();
+    assert.equal(calls[n].request, calls[10].request);
+  }
+  calls[12].reject(new Error('unsure'));
+  await Bun.sleep(10);
+
+  // The computer forgets an id after a day: past that a resend could run twice, so it asks.
+  const realNow = Date.now;
+  const day = 24 * 60 * 60 * 1000;
+  Date.now = () => realNow() + day;
+  await outbox.retry(outbox.unsent()[0].id);
+  await renderPump();
+  assert.equal(calls.length, 13, 'not sent by itself');
+  assert.equal(outbox.unsent()[0].spent, true);
+  await outbox.drop(outbox.unsent()[0].id);
+
+  // Never tried, however long it waited: nothing to duplicate.
+  const old = await outbox.enqueue({ ...item, text: 'waited two days' });
+  Date.now = () => realNow() + 3 * day;
+  await renderPump();
+  assert.equal(calls[13].request, old.id);
+  calls[13].resolve();
+  await Bun.sleep(10);
+  Date.now = realNow;
 
   console.log(JSON.stringify({ ok: true }));
 } finally {

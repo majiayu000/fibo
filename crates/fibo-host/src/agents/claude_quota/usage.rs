@@ -68,6 +68,18 @@ pub(super) fn run(data: &Path) -> io::Result<()> {
     show(&files)
 }
 
+/// One read, whatever the setting says and whenever the last was: the host asks this right
+/// before it sends what the user ticked to go on once the limit renews (`host/scheduled`).
+/// Nothing is kept, so the plugin's own readings and their pace stay as they are.
+pub(super) fn now() -> io::Result<()> {
+    let runtime =
+        fibo_core::plugin_context::runtime().ok_or_else(|| io::Error::other("找不到运行目录"))?;
+    let dir = runtime.join("claude-usage");
+    fibo_platform::fs::create_private_dir(&dir)?;
+    let doc = ask(&dir, fibo_core::time::now() as i64).map_err(io::Error::other)?;
+    print(&doc.to_string())
+}
+
 /// A failure stays out loud until a read works: exiting non-zero is what keeps the app's last
 /// reading on screen and puts the reason in the plugin's log.
 fn show(files: &Files) -> io::Result<()> {
@@ -162,12 +174,7 @@ fn find_claude() -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
     dirs.extend(installed);
-    dirs.iter().find_map(|dir| {
-        ["claude", "claude.exe", "claude.cmd"]
-            .iter()
-            .map(|name| dir.join(name))
-            .find(|file| file.is_file())
-    })
+    super::super::limits::program("claude", dirs)
 }
 
 fn ask(data: &Path, now: i64) -> Result<Value, String> {

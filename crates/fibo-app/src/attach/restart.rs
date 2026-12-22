@@ -27,11 +27,22 @@ pub(super) fn prepare(
 pub fn restart(host: &str, root: &Path) -> io::Result<()> {
     let attempt = Attempt::default();
     let (forward, relay) = prepare(host, root.join("workbench.sock"), &attempt)?;
+    same_machine(Host::of(root).machine(), &forward)?;
     if let Some(old) = take_place(&forward) {
         stop_forward(&old);
     }
     launch(&forward, root, relay)?;
     ensure_forward(&forward, &attempt)
+}
+
+/// The window shows one machine's work, and what it asked for may still be sent again on the
+/// same socket: a name that now leads to another machine keeps the old way, and so does one
+/// whose machine gives no id to compare.
+fn same_machine(shown: Option<(String, String)>, forward: &Forward) -> io::Result<()> {
+    let shown = shown.map(|(id, _)| id).unwrap_or_default();
+    let now = (forward.info().as_ref()).is_some_and(|i| !shown.is_empty() && i.machine.0 == shown);
+    now.then_some(())
+        .ok_or_else(|| io::Error::other("not known to be the machine this window shows"))
 }
 
 /// Puts `forward` where the one at its socket is, in one step, and returns that one stopped.
@@ -48,6 +59,26 @@ fn take_place(forward: &Arc<Forward>) -> Option<Arc<Forward>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name joined again can lead to another machine: this window must not go there.
+    #[test]
+    fn only_the_same_machine_takes_the_windows_socket() {
+        let to = |id: &str| {
+            let forward = Forward::new(Spec::new("mac2".into()), "/tmp/w.sock".into(), false);
+            let answer = (id.to_owned(), "mac2".to_owned());
+            (forward.learn(
+                Via::Ssh,
+                (String::new(), String::new(), String::new(), answer, None),
+            ))
+            .unwrap();
+            forward
+        };
+        let shown = |id: &str| Some((id.to_owned(), "mac2".to_owned()));
+        assert!(same_machine(shown("a"), &to("a")).is_ok());
+        assert!(same_machine(shown("a"), &to("b")).is_err());
+        assert!(same_machine(shown(""), &to("")).is_err());
+        assert!(same_machine(None, &to("a")).is_err());
+    }
 
     /// The new way takes the old one's place at once: the window's socket is never left
     /// unattached (where it would start a host of its own), and the old forward's

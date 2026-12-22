@@ -54,3 +54,61 @@ fn flags_are_carried_past_the_script_an_interpreter_runs() {
         ["--dangerously-skip-permissions"]
     );
 }
+
+#[test]
+fn installed_node_and_bun_entrypoints_keep_their_agent_identity() {
+    // A Unix shebang keeps the bin link in argv. npm on Windows passes
+    // the package's script instead. Kimi changes its process title on boot.
+    for (command, interpreter, module, agent) in [
+        (
+            "gemini",
+            "node",
+            "@google/gemini-cli/bundle/gemini.js",
+            Agent::Gemini,
+        ),
+        (
+            "kimi",
+            "node",
+            "@moonshot-ai/kimi-code/dist/main.mjs",
+            Agent::Kimi,
+        ),
+        ("dsh", "node", "@deepseek-ai/dsh/lib/bin.js", Agent::Dsh),
+        (
+            "pi",
+            "node",
+            "@earendil-works/pi-coding-agent/dist/bundle/cli.js",
+            Agent::Pi,
+        ),
+        (
+            "omp",
+            "bun",
+            "@oh-my-pi/pi-coding-agent/dist/cli.js",
+            Agent::Omp,
+        ),
+    ] {
+        for script in [
+            format!("/opt/bin/{command}"),
+            format!("/repo/node_modules/.bin/{command}"),
+            format!("C:/npm/node_modules/{module}"),
+        ] {
+            assert_eq!(
+                from_argv(&argv(&[interpreter, &script])),
+                Some(agent),
+                "{script}"
+            );
+        }
+        assert_eq!(
+            from_argv(&argv(&[interpreter, &format!("/work/{command}")])),
+            None
+        );
+        assert_eq!(
+            from_argv(&argv(&["python3", &format!("/opt/bin/{command}")])),
+            None
+        );
+    }
+    assert_eq!(from_argv(&argv(&["kimi-code"])), Some(Agent::Kimi));
+    assert_eq!(
+        from_argv(&argv(&["node", "/work/main.mjs", "/opt/bin/kimi"])),
+        None
+    );
+}

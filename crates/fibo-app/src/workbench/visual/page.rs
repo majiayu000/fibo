@@ -24,6 +24,12 @@ impl Workbench {
                 | "RemoteSpaceGit"
                 | "Closed"
                 | "BoardDrawer"
+                | "BoardDueMissed"
+                | "BoardPassOn"
+                | "CiFixBlocked"
+                | "CiFixDrawer"
+                | "CiFixPreview"
+                | "CiFixSend"
                 | "BoardAccept"
                 | "BoardRefuse"
                 | "BoardDrag"
@@ -31,6 +37,7 @@ impl Workbench {
         );
         self.go(Navigate::Fixture(overview), cx);
         self.overview.drawer = None;
+        self.overview.ci.leave();
         self.overview.toast = None;
         self.overview.closed_only = name == "Closed";
         // 鸟瞰's list page, as 「稍后再看与已结束」 opens it.
@@ -84,6 +91,19 @@ impl Workbench {
             "StatusQuota" => self.statusbar = Some(super::statusbar::StatusPop::Quota),
             // Main is the window as it opens (docs/ui-v3/v3-4.png); 看进度's card has its own.
             "Main" | "MainSpace" | "UnboundAgent" | "EmptyTab" => {}
+            // MOORING_FIXTURE_IMAGE_PROMPT=1 MOORING_FIXTURE_CODEX_LIMIT=1
+            "CompleteError" => {
+                assert!(matches!(self.pane_status("p0"), Some((Status::Error, _))));
+                self.visual_complete("p0", cx);
+            }
+            // The turn bar still shows the last conversation after Codex returned to zsh.
+            "CompleteHistory" => {
+                assert!(self.current_agent("p1").is_none());
+                assert!(matches!(self.pane_status("p1"), Some((Status::Review, _))));
+                let session = self.pane_session("p1").unwrap();
+                let shown = ShownSession::capture(&self.workspace, session);
+                self.complete_pane("p1".into(), &shown, cx);
+            }
             // 标记完成 on it, in its menu; asked for real, the fixture's screen names no
             // conversation, so the host's answer opens the close-only confirmation.
             "UnboundAgentMenu" => {
@@ -121,6 +141,11 @@ impl Workbench {
                     .first()
                     .map(|s| s.id.clone());
             }
+            // The drawer of the session whose pull request has failed checks, and its preview.
+            "CiFixBlocked" => self.visual_ci_fix(super::ci_fix::Shot::Blocked, cx),
+            "CiFixDrawer" => self.visual_ci_fix(super::ci_fix::Shot::Offered, cx),
+            "CiFixPreview" => self.visual_ci_fix(super::ci_fix::Shot::Preview, cx),
+            "CiFixSend" => self.visual_ci_fix(super::ci_fix::Shot::Sent, cx),
             "BoardAccept" | "BoardRefuse" => {
                 use super::board::Column;
                 let from = if name == "BoardAccept" {
@@ -275,6 +300,15 @@ impl Workbench {
                 );
                 self.nav.task_detail = Some("task2".into());
             }
+            // 交给另一个 Agent: what it would be told, in the drawer.
+            "BoardPassOn" => self.visual_pass_on(cx),
+            // 到期自动开工: to pick, ticked, and missed (in the detail and on the card).
+            "TodoDue" | "TodoDueOn" | "TodoDueMissed" | "BoardDueMissed" => {
+                self.visual_due_start(name);
+                if name != "BoardDueMissed" {
+                    self.nav.task_detail = Some("task2".into());
+                }
+            }
             "TodoStart" => {
                 let text = self
                     .workspace
@@ -315,6 +349,11 @@ impl Workbench {
                     assert!(!self.overview.cleanup.contains(&s.id));
                     self.click_row(None, &s, None, window, cx);
                 }
+            }
+            // 逐个验收 on the finished turns waiting for a word.
+            "Review" => {
+                self.start_review(now(), cx);
+                assert!(!self.overview.cleanup.is_empty());
             }
             "QuickTask" => {
                 self.show_quick_task(window, cx);

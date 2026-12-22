@@ -186,7 +186,7 @@ pub(in crate::host) fn handle(
         }
     }
     let started = Instant::now();
-    cli_http::reply(api, &offer.endpoint, &pending.id, true, false)
+    cli_http::reply(api, &offer.endpoint, &pending, true, false)
         .map_err(|_| io::Error::other("phone approval result unavailable"))?;
     lock(shared)?.finish_http(&offer.scope.terminal, offer.scope.instance, started);
     Ok(Reply::Ok)

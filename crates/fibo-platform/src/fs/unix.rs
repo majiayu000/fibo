@@ -116,6 +116,19 @@ pub fn secure_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub fn open_private(path: &Path) -> Option<std::fs::File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    // SAFETY: geteuid has no preconditions.
+    (meta.is_file() && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0)
+        .then_some(file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,11 +141,16 @@ mod tests {
         let file = root.join("settings.before.json");
         std::fs::write(&file, "old").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(open_private(&file).is_none());
         write_private(&file, b"new").unwrap();
+        assert!(open_private(&file).is_some());
         let mode = std::fs::metadata(&file).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         assert_eq!(std::fs::read(&file).unwrap(), b"new");
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        let link = root.join("redirect");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(open_private(&link).is_none());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

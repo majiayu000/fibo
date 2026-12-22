@@ -18,6 +18,7 @@ pub(super) fn builtin() -> Vec<AgentSpec> {
         interrupt: None,
         answers: None,
         input_hint: vec![],
+        asks_limits: false,
     };
     let marked = |spec: AgentSpec, markers: &[&str], pins_own| AgentSpec {
         prompt: PromptLine {
@@ -31,7 +32,10 @@ pub(super) fn builtin() -> Vec<AgentSpec> {
         // Codex keeps the turn's ask on its first row while the answer runs on, and marks
         // it `»` instead of `›` while its level is Ultra.
         marked(
-            spec("Codex", "Codex", "codex", "codex", "codex resume {id}"),
+            AgentSpec {
+                asks_limits: true,
+                ..spec("Codex", "Codex", "codex", "codex", "codex resume {id}")
+            },
             &["›", "»"],
             true,
         ),
@@ -39,6 +43,7 @@ pub(super) fn builtin() -> Vec<AgentSpec> {
             AgentSpec {
                 // Its daemon runs `--bg` and `/fork` sessions outside any terminal.
                 attach: Some("claude attach {id}".into()),
+                asks_limits: true,
                 ..spec(
                     "Claude",
                     "Claude Code",

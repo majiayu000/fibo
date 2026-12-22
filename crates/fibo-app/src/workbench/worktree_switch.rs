@@ -31,9 +31,16 @@ impl Workbench {
 
     pub(super) fn worktree_tab_button(&self, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
         let title = t!("在新 worktree 里新建终端");
+        let tip = if cx.global::<worktree_form::AutoName>().0 {
+            t!("自动命名并创建工作树，按住 Shift 点击可修改")
+        } else {
+            title
+        };
         let button = icon_button("new-worktree", "icons/worktree.svg", title)
-            .tooltip(move |_, cx| cx.new(|_| TextTip(title.into())).into())
-            .on_click(cx.listener(|this, _, window, cx| this.show_worktree_form(window, cx)));
+            .tooltip(move |_, cx| cx.new(|_| TextTip(tip.into())).into())
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+                this.new_worktree(event.modifiers().shift, window, cx)
+            }));
         #[cfg(feature = "visual-test")]
         let button = button.relative().child(
             gpui::canvas(

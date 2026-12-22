@@ -27,6 +27,7 @@ macro_rules! rest_fields {
             space_last_cwd,
             pinned_terminals,
             seen_turns,
+            scheduled,
             review_branches,
             spaces,
             tasks,

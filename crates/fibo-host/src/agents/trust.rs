@@ -14,10 +14,12 @@ fn plain(line: &str) -> &str {
 fn option<'a>(lines: &[&'a str], text: &str) -> Option<&'a str> {
     lines.iter().copied().find(|l| plain(l) == text)
 }
-/// The line under `label`.
-fn after(lines: &[&str], label: &str) -> Option<String> {
-    let at = lines.iter().position(|l| *l == label)?;
-    lines.get(at + 1).map(|l| (*l).to_owned())
+/// A long folder can wrap before the first line of the question.
+fn folder(lines: &[&str], label: &str, question: &str) -> Option<String> {
+    let start = lines.iter().rposition(|l| *l == label)? + 1;
+    let rest = &lines[start..];
+    let end = rest.iter().position(|l| l.starts_with(question))?;
+    (end > 0).then(|| rest[..end].concat())
 }
 /// The words from the line opening with `first` up to its menu or a line opening with `stop`.
 fn words(lines: &[&str], first: &str, stop: &[&str]) -> Option<String> {
@@ -29,7 +31,10 @@ fn words(lines: &[&str], first: &str, stop: &[&str]) -> Option<String> {
 }
 
 pub(super) fn claude(lines: &[&str]) -> Option<TrustScreen> {
-    if *lines.last()? != "Enter to confirm · Esc to cancel" {
+    if !lines
+        .last()?
+        .eq_ignore_ascii_case("Enter to confirm · Esc to cancel")
+    {
         return None;
     }
     option(lines, "No, exit")?;
@@ -51,7 +56,7 @@ pub(super) fn claude(lines: &[&str]) -> Option<TrustScreen> {
     Some(TrustScreen {
         agent: Agent::Claude,
         question,
-        folder: after(lines, "Accessing workspace:")?,
+        folder: folder(lines, "Accessing workspace:", "Quick safety check:")?,
         on_yes: cursor(yes),
         toward_yes: "down",
     })
@@ -69,6 +74,8 @@ pub(super) fn codex(lines: &[&str]) -> Option<TrustScreen> {
         .iter()
         .rposition(|l| l.starts_with("enter continue"))?;
     let footer = lines[at..].join(" ");
+    // Codex 0.179 shows a separate quit shortcut after Esc's action.
+    let footer = footer.strip_suffix(" · ⌃c quit").unwrap_or(&footer);
     if lines.len() - at > 2 || !CODEX_ESC.iter().any(|esc| footer.ends_with(esc)) {
         return None;
     }
@@ -76,7 +83,7 @@ pub(super) fn codex(lines: &[&str]) -> Option<TrustScreen> {
     Some(TrustScreen {
         agent: Agent::Codex,
         question: words(lines, "Trust this folder?", &[])?,
-        folder: after(lines, "Folder access")?,
+        folder: folder(lines, "Folder access", "Trust this folder?")?,
         on_yes: cursor(yes),
         toward_yes: "up",
     })

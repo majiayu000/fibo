@@ -4,8 +4,16 @@
   <link href="https://fibo.page/blog/"/>
   <link rel="self" href="https://fibo.page/blog/feed.xml"/>
   <id>https://fibo.page/blog/</id>
-  <updated>2026-11-28T00:00:00+08:00</updated>
+  <updated>2026-12-20T00:00:00+08:00</updated>
   <author><name>Fibo</name><uri>https://fibo.page/</uri></author>
+  <entry>
+    <title>Who delivers Android notifications when your phone is locked?</title>
+    <link href="https://fibo.page/blog/android-push/"/>
+    <id>https://fibo.page/blog/android-push/</id>
+    <published>2026-12-20T00:00:00+08:00</published>
+    <updated>2026-12-20T00:00:00+08:00</updated>
+    <summary>Why did a vivo phone need Google after I’d allowed notifications? Follow two Fibo alerts through Expo and FCM, then explore how apps in China reach locked phones.</summary>
+  </entry>
   <entry>
     <title>Why Fibo dropped Tauri + xterm.js and draws its terminals natively with GPUI + libghostty-vt</title>
     <link href="https://fibo.page/blog/why-gpui/"/>

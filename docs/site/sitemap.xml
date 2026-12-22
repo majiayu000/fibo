@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://fibo.page/</loc></url>
+  <url><loc>https://fibo.page/zh/</loc></url>
   <url><loc>https://fibo.page/blog/many-machines/</loc></url>
   <url><loc>https://fibo.page/blog/many-machines/zh.html</loc></url>
   <url><loc>https://fibo.page/blog/</loc></url>
   <url><loc>https://fibo.page/blog/zh.html</loc></url>
+  <url><loc>https://fibo.page/blog/android-push/</loc></url>
+  <url><loc>https://fibo.page/blog/android-push/zh.html</loc></url>
   <url><loc>https://fibo.page/blog/remote-paste/</loc></url>
   <url><loc>https://fibo.page/blog/remote-paste/zh.html</loc></url>
   <url><loc>https://fibo.page/blog/why-gpui/</loc></url>

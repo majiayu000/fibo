@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Close the window, update the app, keep every terminal: Fibo’s background host and terminal handover · Fibo Blog</title>
-<meta name="description" content="Terminals live in a long-running host, fibo serve, and the window is only a client. On an update the old host passes each PTY file descriptor and a screen snapshot to the new host over SCM_RIGHTS, and any failure before the new host answers &quot;taken&quot; leaves the old one serving. With a handover sequence diagram, a measured EMSGSIZE edge on macOS, and ten problems a long-running host ran into.">
+<title>How Fibo updates without closing a single terminal · Fibo Blog</title>
+<meta name="description" content="Fibo’s terminals live in a background host, not the window. On an update, the old host hands every PTY to the new one, and keeps serving if any step fails.">
 <link rel="canonical" href="https://fibo.page/blog/handover/">
 <link rel="alternate" hreflang="en" href="https://fibo.page/blog/handover/">
 <link rel="alternate" hreflang="zh-CN" href="https://fibo.page/blog/handover/zh.html">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Fibo">
 <meta property="og:title" content="Close the window, update the app, keep every terminal: Fibo’s background host and terminal handover">
-<meta property="og:description" content="Terminals live in a long-running host, fibo serve, and the window is only a client. On an update the old host passes each PTY file descriptor and a screen snapshot to the new host over SCM_RIGHTS, and any failure before the new host answers &quot;taken&quot; leaves the old one serving. With a handover sequence diagram, a measured EMSGSIZE edge on macOS, and ten problems a long-running host ran into.">
+<meta property="og:description" content="Fibo’s terminals live in a background host, not the window. On an update, the old host hands every PTY to the new one, and keeps serving if any step fails.">
 <meta property="og:url" content="https://fibo.page/blog/handover/">
 <meta property="og:image" content="https://fibo.page/blog/handover/images/00-cover-en.webp">
 <meta name="twitter:card" content="summary_large_image">
@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="alternate" type="application/atom+xml" title="Fibo Blog" href="../feed.xml">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Close the window, update the app, keep every terminal: Fibo’s background host and terminal handover", "description": "Terminals live in a long-running host, fibo serve, and the window is only a client. On an update the old host passes each PTY file descriptor and a screen snapshot to the new host over SCM_RIGHTS, and any failure before the new host answers \"taken\" leaves the old one serving. With a handover sequence diagram, a measured EMSGSIZE edge on macOS, and ten problems a long-running host ran into.", "image": "https://fibo.page/blog/handover/images/00-cover-en.webp", "datePublished": "2026-11-28", "dateModified": "2026-11-28", "inLanguage": "en", "mainEntityOfPage": "https://fibo.page/blog/handover/", "author": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/"}, "publisher": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/", "logo": {"@type": "ImageObject", "url": "https://fibo.page/brand/apple-touch-icon.png"}}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Close the window, update the app, keep every terminal: Fibo’s background host and terminal handover", "description": "Fibo’s terminals live in a background host, not the window. On an update, the old host hands every PTY to the new one, and keeps serving if any step fails.", "image": "https://fibo.page/blog/handover/images/00-cover-en.webp", "datePublished": "2026-11-28", "dateModified": "2026-11-28", "inLanguage": "en", "mainEntityOfPage": "https://fibo.page/blog/handover/", "author": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/"}, "publisher": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/", "logo": {"@type": "ImageObject", "url": "https://fibo.page/brand/apple-touch-icon.png"}}}</script>
 <link rel="stylesheet" href="../post.css">
 
 <script>(()=>{const r=document.documentElement,k='fibo-landing-theme';try{r.dataset.theme=localStorage.getItem(k)==='dark'?'dark':'light';localStorage.setItem('fibo-landing-lang','en')}catch(e){}

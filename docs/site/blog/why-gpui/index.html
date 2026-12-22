@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Why Fibo dropped Tauri + xterm.js and draws its terminals natively with GPUI + libghostty-vt · Fibo Blog</title>
-<meta name="description" content="Fibo runs 40 coding-agent sessions in one window. The plan was Tauri + React + xterm.js; measured under the same load, the WebView used about 3.5x the memory of a native Ghostty, and alacritty_terminal needed 1.29 GiB for 40 sessions. Fibo now keeps terminal state in libghostty-vt (405 MiB, 66.5 MiB once idle sessions are compressed) and draws with GPUI on the GPU. The price: an idle GPUI window used 8x Ghostty's CPU until a GPUI patch we maintain brought it to 0.07%. With a four-way comparison and how we measured.">
+<title>Why we left Tauri + xterm.js for GPUI + libghostty · Fibo Blog</title>
+<meta name="description" content="Under the same load, a WebView used about 3.5x the memory of native Ghostty. How four terminal stacks compared for 40 agent sessions, and what GPUI cost us.">
 <link rel="canonical" href="https://fibo.page/blog/why-gpui/">
 <link rel="alternate" hreflang="en" href="https://fibo.page/blog/why-gpui/">
 <link rel="alternate" hreflang="zh-CN" href="https://fibo.page/blog/why-gpui/zh.html">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Fibo">
 <meta property="og:title" content="Why Fibo dropped Tauri + xterm.js and draws its terminals natively with GPUI + libghostty-vt">
-<meta property="og:description" content="Fibo runs 40 coding-agent sessions in one window. The plan was Tauri + React + xterm.js; measured under the same load, the WebView used about 3.5x the memory of a native Ghostty, and alacritty_terminal needed 1.29 GiB for 40 sessions. Fibo now keeps terminal state in libghostty-vt (405 MiB, 66.5 MiB once idle sessions are compressed) and draws with GPUI on the GPU. The price: an idle GPUI window used 8x Ghostty's CPU until a GPUI patch we maintain brought it to 0.07%. With a four-way comparison and how we measured.">
+<meta property="og:description" content="Under the same load, a WebView used about 3.5x the memory of native Ghostty. How four terminal stacks compared for 40 agent sessions, and what GPUI cost us.">
 <meta property="og:url" content="https://fibo.page/blog/why-gpui/">
 <meta property="og:image" content="https://fibo.page/blog/why-gpui/images/00-cover-en.webp">
 <meta name="twitter:card" content="summary_large_image">
@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="alternate" type="application/atom+xml" title="Fibo Blog" href="../feed.xml">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Why Fibo dropped Tauri + xterm.js and draws its terminals natively with GPUI + libghostty-vt", "description": "Fibo runs 40 coding-agent sessions in one window. The plan was Tauri + React + xterm.js; measured under the same load, the WebView used about 3.5x the memory of a native Ghostty, and alacritty_terminal needed 1.29 GiB for 40 sessions. Fibo now keeps terminal state in libghostty-vt (405 MiB, 66.5 MiB once idle sessions are compressed) and draws with GPUI on the GPU. The price: an idle GPUI window used 8x Ghostty's CPU until a GPUI patch we maintain brought it to 0.07%. With a four-way comparison and how we measured.", "image": "https://fibo.page/blog/why-gpui/images/00-cover-en.webp", "datePublished": "2026-11-28", "dateModified": "2026-11-28", "inLanguage": "en", "mainEntityOfPage": "https://fibo.page/blog/why-gpui/", "author": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/"}, "publisher": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/", "logo": {"@type": "ImageObject", "url": "https://fibo.page/brand/apple-touch-icon.png"}}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Why Fibo dropped Tauri + xterm.js and draws its terminals natively with GPUI + libghostty-vt", "description": "Under the same load, a WebView used about 3.5x the memory of native Ghostty. How four terminal stacks compared for 40 agent sessions, and what GPUI cost us.", "image": "https://fibo.page/blog/why-gpui/images/00-cover-en.webp", "datePublished": "2026-11-28", "dateModified": "2026-11-28", "inLanguage": "en", "mainEntityOfPage": "https://fibo.page/blog/why-gpui/", "author": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/"}, "publisher": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/", "logo": {"@type": "ImageObject", "url": "https://fibo.page/brand/apple-touch-icon.png"}}}</script>
 <link rel="stylesheet" href="../post.css">
 
 <script>(()=>{const r=document.documentElement,k='fibo-landing-theme';try{r.dataset.theme=localStorage.getItem(k)==='dark'?'dark':'light';localStorage.setItem('fibo-landing-lang','en')}catch(e){}
@@ -455,7 +455,7 @@ footprint -f bytes -p &lt;pid&gt;</code></pre>
   <li><b>A framework you can patch is one you keep patching</b>: an 89-line patch took idle CPU from 0.8% to 0.07%; a month later there are 6 patches and 1362 lines, and GPUI is still pinned at v1.24.3. Chinese input was a hard gate with Swift kept as the fallback, and the first build passed it the same day.</li>
 </ul>
 
-<nav class="pn" aria-label="More posts"><a class="pn-card" href="../waiting-for-you/"><span class="eyebrow">Previous post</span><b>How Fibo knows an agent is waiting for you, without changing the agent</b></a></nav>
+<nav class="pn" aria-label="More posts"><a class="pn-card" href="../waiting-for-you/"><span class="eyebrow">Previous post</span><b>How Fibo knows an agent is waiting for you, without changing the agent</b></a><a class="pn-card" href="../android-push/"><span class="eyebrow">Next post</span><b>Who delivers Android notifications when your phone is locked?</b></a></nav>
 <footer class="end">
   <p>Fibo is open source (MIT). The GPUI patches are in the repository's <code>patches/</code>, fetched and applied by <code>bootstrap.sh</code>; all the code is on <a href="https://github.com/majiayu000/fibo">GitHub</a>.</p>
   <p><a href="../">← All posts</a> · <a href="../../">Back to fibo.page</a></p>

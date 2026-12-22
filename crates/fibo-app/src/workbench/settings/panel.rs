@@ -234,6 +234,11 @@ impl Workbench {
         let workbench = cx.weak_entity();
         let view = cx.new(|cx| {
             let mut view = SettingsView::new(values, runtime, remote, cx);
+            view.host_log = self
+                .host
+                .local_runtime(self.store.socket())
+                .map(|dir| dir.join("host.log"))
+                .filter(|path| path.is_file());
             view.plugin_owner = self.host.attached().then(|| plugins::Owner {
                 name: self.host.name(),
                 socket: self.store.socket().to_owned(),
@@ -256,7 +261,7 @@ impl Workbench {
             SettingsAction::PairBack(host) => this.pair_back(host.clone(), view.clone(), cx),
             SettingsAction::ExportDiagnostics => this.export_diagnostics(cx),
             SettingsAction::VerboseLog(on) => {
-                crate::app_log::tell_own_host(this.store.socket(), *on);
+                crate::app_log::tell_own_host(this.host.local_runtime(this.store.socket()), *on);
             }
             SettingsAction::MachinesChanged => {
                 // The list as the file now has it; machines new to it are reached next frame.

@@ -57,6 +57,10 @@ pub struct Workspace {
     /// window on any machine (`model/seen_turns.rs`).
     #[serde(default)]
     pub seen_turns: std::collections::BTreeMap<String, String>,
+    /// What the host does later on its own because the user ticked it (`model/scheduled.rs`).
+    /// None: a host that does none of it, whose windows do not offer it.
+    #[serde(default, deserialize_with = "scheduled::read_schedule")]
+    pub scheduled: Option<Schedule>,
     /// A manually linked branch session ID and its parent session ID.
     #[serde(default)]
     pub review_branches: std::collections::BTreeMap<String, String>,
@@ -560,13 +564,26 @@ impl Workspace {
         });
         (!others).then_some(tab)
     }
-    /// When the conversation last moved: the newer of what its log index recorded and
-    /// what its content (log, hook or screen) last saw. Every "N 分钟前", every sort by
-    /// recency and every 今天 / 更早 split reads this.
+    /// Age labels and recency ordering use the same clock. After a turn finishes,
+    /// transcript maintenance can advance the file time (even permanently in a
+    /// saved session) without the agent doing any more work.
     pub fn session_updated(&self, s: &AgentSession) -> u64 {
-        self.content
-            .get(&s.id)
-            .map_or(s.updated, |c| c.updated.max(s.updated))
+        let Some(c) = self.content.get(&s.id) else {
+            return s.updated;
+        };
+        use crate::content::Turn;
+        if matches!(c.turn, Turn::Error | Turn::Interrupted)
+            || c.turn == Turn::Completed
+                && !c.background.is_some_and(|b| b.keeps_working() || b.wakes())
+        {
+            if c.signal_at > 0 && c.signal_at >= c.turn_started {
+                return c.signal_at;
+            }
+            if c.updated > 0 && c.updated >= c.turn_started {
+                return c.updated;
+            }
+        }
+        c.updated.max(s.updated)
     }
     /// The folder a terminal works in as every surface names it: its conversation's
     /// when one is current there (an Agent started after a `cd` reports its own),
@@ -653,6 +670,10 @@ pub use outcome_versions::OutcomeVersions;
 mod edit;
 pub use edit::{AgentRun, Edit, RunStamp, SeenSession, Setting};
 mod pins;
+mod scheduled;
+pub use scheduled::{Dropped, Hold, Schedule, Scheduled, Step, Work};
+mod scheduled_start;
+pub use scheduled_start::{ON_TIME, START_HOUR, TaskStart};
 mod shared_row;
 pub use shared_row::SharedRow;
 mod seen_turns;

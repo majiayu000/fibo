@@ -1,4 +1,4 @@
-use super::store::Store;
+use super::store::{Store, WorktreeStart};
 use fibo_core::layout::Layout;
 use fibo_core::model::{Edit, Tab, Workspace};
 use fibo_core::protocol::{CONTROL, MAJOR, Reply, Request, receive, send};
@@ -58,6 +58,10 @@ fn serve(name: &str, refuse: &'static [&'static str], shown: bool) -> (PathBuf, 
                 {
                     Reply::Error("unsupported request".into())
                 }
+                // The host chose a suffix because the requested name was taken.
+                Request::NewWorktree { name, .. } => {
+                    Reply::Text(format!("/app.worktrees/{name}-2"))
+                }
                 Request::Launch { .. } => Reply::Workspace(Workspace::default()),
                 Request::LaunchTab { .. } | Request::LaunchTaskSplit { .. } => {
                     Reply::Workspace(placed(true))
@@ -111,7 +115,7 @@ fn launch(socket: PathBuf, task: Option<&str>, only_start: bool) -> std::io::Res
             ..tab()
         },
     };
-    launch_placed(socket, task, only_start.then_some("tab"), place)
+    launch_placed(socket, task, only_start.then_some("tab"), place, None)
 }
 
 fn launch_placed(
@@ -119,6 +123,7 @@ fn launch_placed(
     task: Option<&str>,
     start_in: Option<&str>,
     place: Edit,
+    worktree: Option<WorktreeStart>,
 ) -> std::io::Result<Reply> {
     let (tx, _rx) = futures::channel::mpsc::unbounded();
     let store = Store::new(socket, tx);
@@ -135,7 +140,7 @@ fn launch_placed(
     };
     futures::executor::block_on(store.launch(
         None,
-        None,
+        worktree,
         None,
         request,
         place,
@@ -144,6 +149,40 @@ fn launch_placed(
     ))
     .1
 }
+
+#[test]
+fn a_worktree_sets_the_directory_without_pinning_a_conversation_name() {
+    let (socket, fake) = serve("worktree-title", &[], false);
+    let place = Edit::CreateTab {
+        tab: Tab {
+            title: String::new(),
+            ..tab()
+        },
+    };
+    let worktree = WorktreeStart {
+        name: "amber-cat".into(),
+        base: None,
+    };
+    launch_placed(socket, None, None, place, Some(worktree)).unwrap();
+    let requests = fake.asked.lock().unwrap();
+    let [
+        Request::NewWorktree { .. },
+        Request::Launch { cwd, .. },
+        Request::Edit {
+            edit: Edit::CreateTab { tab },
+            ..
+        },
+    ] = requests.as_slice()
+    else {
+        panic!("unexpected worktree launch: {requests:?}");
+    };
+    assert_eq!(cwd, "/app.worktrees/amber-cat-2");
+    assert_eq!(
+        tab.title, "",
+        "the first agent adopts a tab title as a user rename"
+    );
+}
+
 /// What the host was asked, by kind, in order.
 fn asked(fake: &Fake) -> Vec<&'static str> {
     let kinds = fake.asked.lock().unwrap();
@@ -268,7 +307,7 @@ fn a_refused_task_split_never_falls_back_to_starting_an_unplaced_shell() {
         share: 5000,
         forced: true,
     };
-    assert!(launch_placed(socket, Some("todo"), Some("existing"), split).is_err());
+    assert!(launch_placed(socket, Some("todo"), Some("existing"), split, None).is_err());
     assert_eq!(asked(&fake), ["launch-task-split"]);
     let asks = fake.asked.lock().unwrap();
     assert!(matches!(

@@ -272,3 +272,18 @@ fn dsh_kimi_gemini_and_declared_clear_choices_keep_monotonic_updated_and_record_
     assert!(p.card.waiting.is_empty());
     assert_eq!(p.card.error, "network down");
 }
+
+/// The window offers 「额度恢复后接着做」 by the declaration, the host asks through the hook.
+#[test]
+fn an_agent_offered_for_its_limits_is_one_the_host_can_ask() {
+    for agent in Agent::all() {
+        assert_eq!(
+            agent.spec().unwrap().asks_limits,
+            adapter(agent).limits().is_some(),
+            "{agent:?}"
+        );
+    }
+    let limits = adapter(Agent::Codex).limits().unwrap();
+    let home = limits.home(Path::new("/else/where/sessions/2026/12/22/rollout-a.jsonl"));
+    assert_eq!(home.as_deref(), Some(Path::new("/else/where")));
+}

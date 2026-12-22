@@ -15,6 +15,7 @@ uuid.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 regex.workspace = true
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 unicode-segmentation = "1"
 fibo-platform = { path = "../fibo-platform" }

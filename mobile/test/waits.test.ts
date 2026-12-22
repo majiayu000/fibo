@@ -4,7 +4,7 @@
 // phone could not read left 「等你回答」 and Esc, and the conversation stuck).
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { sendBlocked, stillBlocks, waitView, longWait } from '../src/ui/waits';
+import { sendBlocked, stillBlocks, waitView, longWait, starting } from '../src/ui/waits';
 
 test('a numbered question offers only the choices that were actually reported', () => {
   const asked = waitView('【Color】Pick one color?\n1. red\n2. green\n3. blue');
@@ -166,4 +166,42 @@ test('a bypass-mode plan offers only the manual start', () => {
   expect(legacy.plan).toBeFalsy();
   expect(legacy.options).toEqual([]);
   expect(legacy.keys).toBe(true);
+});
+
+test('a first prompt the host cannot identify only offers a computer handoff', () => {
+  const base = { id: 'q', space: 's', cwd: '/test', tab: '' };
+  const prompt = starting({ ...base, phase: 'waiting' });
+  expect(prompt?.keys).toBe(false);
+  expect(prompt?.computer).toContain('电脑');
+  expect(prompt?.options).toEqual([]);
+  expect(starting({ ...base, phase: 'waiting', session: 'current' })).toBeNull();
+  expect(starting({ ...base, phase: 'shell' })).toBeNull();
+  expect(starting({ ...base, phase: 'shell', agent: 'codex' })?.computer).toContain('电脑');
+});
+
+test('a folded Codex question keeps the main prompt open for an explicit message', () => {
+  const title = 'Codex 提出了一个问题';
+  const view = waitView(title, 'queued_question')!;
+  expect(view.options).toEqual([{ key: 'shift-left', label: '展开问题' }]);
+  expect(view.keys).toBe(false);
+  expect(view.queued).toBe(true);
+  expect(sendBlocked(view, title, false, 'queued_question')).toBe('');
+  expect(sendBlocked(view, title, true, 'queued_question')).toBe('');
+  expect(stillBlocks(false, view, title, 'queued_question')).toBe(true);
+});
+
+test('an expanded Codex question offers the reported choices and a scoped text reply, never Esc', () => {
+  for (const [waiting, labels] of [
+    ['How should we compare?', []],
+    ['2. Which one?\n1. A', ['A']],
+    ['2. Which one?\n1. A\n2. B', ['A', 'B']],
+  ] as const) {
+    const view = waitView(waiting, 'question')!;
+    expect(view.question).toBe(true);
+    expect(view.text).toBe(waiting.split('\n')[0]);
+    expect(view.options.map(o => o.label)).toEqual([...labels]);
+    expect(view.keys).toBe(false);
+    expect(sendBlocked(view, waiting, false, 'question')).toBe('');
+    expect(stillBlocks(false, view, waiting, 'question')).toBe(true);
+  }
 });

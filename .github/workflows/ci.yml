@@ -36,6 +36,8 @@ jobs:
         run: python3 -I scripts/test-ci-workflows.py
       - name: Phone walk script regressions
         run: python3 -I scripts/test_phone_walk.py
+      - name: Website build
+        run: python3 -I scripts/test_build_site.py
       - name: Skip native builds only for prose-only pull requests
         id: scope
         env:
@@ -332,6 +334,22 @@ jobs:
           for _ in $(seq 20); do curl -fs 127.0.0.1:8787/healthz && break; sleep 1; done
           curl -fs 127.0.0.1:8787/healthz | grep -q '"ok":true'
           docker exec relay fibo-relay --check
+
+      # The one command in docs/relay/self-host.md, with Caddy's own certificate for localhost.
+      - name: up.sh brings up a relay behind HTTPS, and keeps its key when run again
+        run: |
+          docker rm -f relay
+          sh packaging/relay/up.sh localhost
+          key="$(sed -n 's/^RELAY_REGISTRATION_KEY=//p' packaging/relay/relay.env)"
+          test "${#key}" = 48
+          # The WebSocket upgrade gets through the proxy; curl then waits, so it is cut off.
+          curl -skN --http1.1 --max-time 3 -i -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+            -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+            https://localhost/agent > upgrade.txt || true
+          head -1 upgrade.txt | grep -q ' 101 '
+          sh packaging/relay/up.sh
+          grep -qx "RELAY_REGISTRATION_KEY=$key" packaging/relay/relay.env
+          docker compose --env-file packaging/relay/relay.env -f packaging/relay/compose.yaml down -v
 
       - name: Take the binary out of the image
         run: |

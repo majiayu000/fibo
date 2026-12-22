@@ -8,6 +8,9 @@ use std::process::{Command, Stdio};
 
 pub const AVAILABLE: bool = true;
 const TOOL: &str = "/usr/bin/security";
+/// `security -i` takes a longer line as two commands: the first stores a cut value, and the
+/// second is echoed back as an unknown command with the rest of the secret in it.
+const LINE_MAX: usize = 4096;
 
 fn to_hex(value: &str) -> String {
     value.bytes().map(|b| format!("{b:02x}")).collect()
@@ -33,8 +36,15 @@ pub fn store(
     key: &str,
     value: &str,
 ) -> Result<(), StoreError> {
-    remove(chain, service, key);
     let line = store_line(chain, service, key, value);
+    // Checked first: what is refused must leave the stored value as it was.
+    if line.len() > LINE_MAX {
+        let around = line.len() - 2 * value.len();
+        return Err(StoreError::TooLong {
+            max: LINE_MAX.saturating_sub(around) / 2,
+        });
+    }
+    remove(chain, service, key);
     let mut child = Command::new(TOOL)
         .arg("-i")
         .stdin(Stdio::piped())
@@ -162,6 +172,38 @@ mod tests {
         }
         assert_eq!(from_hex("abc"), None);
         assert_eq!(from_hex("zz"), None);
+    }
+
+    /// A real `security` reads the line, for an item that is not there: nothing is stored.
+    #[test]
+    fn a_line_up_to_the_limit_is_one_command_and_a_longer_secret_is_refused_first() {
+        let asked = |len: usize| {
+            let start = "find-generic-password -s fibo-test-no-such-item -a ";
+            let line = format!("{start}{}\n", "6".repeat(len - start.len() - 1));
+            let mut child = Command::new(TOOL)
+                .arg("-i")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            stdin.write_all(line.as_bytes()).unwrap();
+            drop(stdin);
+            let out = child.wait_with_output().unwrap();
+            String::from_utf8_lossy(&out.stderr).contains("unknown command")
+        };
+        assert!(!asked(LINE_MAX), "the limit itself is one command");
+        assert!(asked(LINE_MAX + 1), "past it the rest is another command");
+
+        // A keychain that does not exist: a store that got past the check could not succeed.
+        let nowhere = Path::new("/nonexistent/fibo-test.keychain");
+        let store = |len: usize| store(Some(nowhere), "fibo.test", "token", &"k".repeat(len));
+        let Err(StoreError::TooLong { max }) = store(3000) else {
+            panic!("a value that does not fit in one line must be refused");
+        };
+        assert!(matches!(store(max + 1), Err(StoreError::TooLong { .. })));
+        assert!(!matches!(store(max), Err(StoreError::TooLong { .. })));
     }
 
     #[test]

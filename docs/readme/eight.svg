@@ -1,0 +1,242 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 130" width="960" height="260" role="img" aria-labelledby="title desc">
+  <title id="title">Eight agents. Only one needs you.</title>
+  <desc id="desc">One, two, three, five, eight rabbits open terminals above the city. The one in headphones raises a paw to ask a question.</desc>
+  <style>
+    /* With motion off the whole crew is already here, including the question. */
+    .tally { transform: translateX(92px) }
+    @media (prefers-reduced-motion: no-preference) {
+      .two   { animation: two 9s infinite }
+      .three { animation: three 9s infinite }
+      .five  { animation: five 9s infinite }
+      .eight { animation: eight 9s infinite }
+      .ask   { animation: ask 9s infinite }
+      .hand  { animation: wave 9s infinite }
+      .star  { animation: twinkle 2.4s steps(2) infinite alternate }
+      .steam { animation: steam 2s steps(4) infinite }
+      .arc   { animation: trace 9s ease-in-out infinite }
+      .type  { animation: type .72s steps(2) infinite }
+      .late  { animation-delay: -.42s }
+      .blink { animation: blink 4s steps(1) infinite; transform-origin: 0 -12px }
+      .look  { animation-delay: -2.6s }
+      .two .blink { animation-duration: 3.2s }
+      .five .blink { animation-duration: 5s }
+      .eight .blink { animation-duration: 3.6s }
+      .tally { animation: count 9s steps(1) infinite }
+    }
+    @keyframes steam { 0%,100% { opacity: 0 } 50% { opacity: .95 } to { transform: translateY(-6px) } }
+    @keyframes two {
+      0%,11%,99%,100% { transform: translateY(60px) }
+      16% { transform: translateY(-4px) }
+      19%,95% { transform: translateY(0) }
+    }
+    @keyframes three {
+      0%,21%,98%,100% { transform: translateY(60px) }
+      26% { transform: translateY(-4px) }
+      29%,94% { transform: translateY(0) }
+    }
+    @keyframes five {
+      0%,31%,97%,100% { transform: translateY(60px) }
+      36% { transform: translateY(-4px) }
+      39%,93% { transform: translateY(0) }
+    }
+    @keyframes eight {
+      0%,41%,96%,100% { transform: translateY(60px) }
+      46% { transform: translateY(-4px) }
+      49%,92% { transform: translateY(0) }
+    }
+    @keyframes count {
+      0%,98% { transform: translateX(0) }
+      14%,97% { transform: translateX(23px) }
+      24%,96% { transform: translateX(46px) }
+      34%,95% { transform: translateX(69px) }
+      44% { transform: translateX(92px) }
+    }
+    @keyframes ask {
+      0%,55%,91%,100% { opacity: 0; transform: translateY(8px) }
+      59% { opacity: 1; transform: translateY(-2px) }
+      62%,88% { opacity: 1; transform: translateY(0) }
+    }
+    @keyframes wave {
+      0%,52%,92%,100% { transform: translate(-14px,22px) }
+      57%,69%,81% { transform: translate(0,-3px) }
+      63%,75%,87% { transform: translate(0,0) }
+    }
+    @keyframes trace {
+      0%,6% { stroke-dashoffset: 420; opacity: 0 }
+      13%,51% { opacity: .85 }
+      43% { stroke-dashoffset: 0 }
+      58%,100% { stroke-dashoffset: 0; opacity: 0 }
+    }
+    @keyframes type { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-2px) } }
+    @keyframes blink { 0%,97% { transform: scaleY(1) } 94% { transform: scaleY(.25) } }
+    @keyframes twinkle { from { opacity: .35 } to { opacity: 1 } }
+  </style>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#10162f"/>
+      <stop offset=".35" stop-color="#393877"/>
+      <stop offset=".68" stop-color="#9a60a0"/>
+      <stop offset=".9" stop-color="#fa8e77"/>
+      <stop offset="1" stop-color="#ffcd83"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#ffb660" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#ff9980" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="screen" x2="0" y2="1">
+      <stop stop-color="#424971"/><stop offset="1" stop-color="#202642"/>
+    </linearGradient>
+    <path id="spark" d="M-3 0H0V-3H1V0H4V1H1V4H0V1H-3Z"/>
+    <path id="cloud" d="M0 0h8v-2h11v-3h6v-2h16v2h6v3h14v2h10v1H0Zm13 4h24v1H13Zm29-1h10v1H42Z"/>
+    <g id="block">
+      <path fill="#332e60" d="M0 37V21h9V10h7V5h2V1h1v4h2v5h6v14h9V16h12v9h5V11h5V9h15v17h4V6h2V2h1v4h4v31Z"/>
+      <path fill="#ffbc91" d="M11 14h2v2h-2zm4 0h2v2h-2zm8 4h2v2h-2zm-12 4h2v2h-2zm28-4h2v2h-2zm17-4h3v1h-3zm6 0h3v1h-3zm5 4h3v1h-3zm-11 0h3v1h-3zm6 4h3v1h-3z"/>
+      <path fill="#9268ae" d="M0 21h9v1H0zm9-11h18v1H9zm27 6h12v1H36zm17-5h5V9h15v1H59v2h-6zM77 6h7v1h-7z"/>
+    </g>
+    <g id="number" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M-2-2h2v6m-3 0h6M20-3h6v3h-6v4h6M43-3h6v7h-6m0-4h6M72-3h-6v3h6v4h-6M89-3h6v7h-6zm0 3h6"/>
+    </g>
+    <clipPath id="counter"><rect class="tally" x="-8" y="-8" width="16" height="17" rx="2"/></clipPath>
+    <clipPath id="desk"><path d="M0 0h480v118H0Z"/></clipPath>
+    <!-- Each rabbit is drawn around the same seat, so the ears and hats can vary. -->
+    <g id="ears">
+      <path fill="currentColor" d="M-11-16v-17h2v-2h4v2h2v17Zm14 0v-17h2v-2h4v2h2v17Z"/>
+      <path fill="#fd8587" d="M-9-20v-11h3v11Zm15 0v-11h3v11Z"/>
+    </g>
+    <g id="lop">
+      <path fill="currentColor" d="M-9-16v-8h-3v-3h-6v2h-3v10h5v-6h3v5ZM4-16v-14h2v-2h5v2h2v14Z"/>
+      <path fill="#fd8587" d="M-19-16v-7h4v2h-2v5ZM7-20v-8h3v8Z"/>
+    </g>
+    <g id="face">
+      <path fill="currentColor" d="M-15-5v-10h2v-4h3v-3h20v3h3v4h2v10h-2v3h-4v7H-9v-7h-4v-3Z"/>
+      <path fill="#fd8587" d="M-12-9h5v2h-5Zm19 0h5v2H7Z"/>
+      <path fill="#46253c" d="M-2-10h4v2H1v1h-2v-1h-1Z"/>
+    </g>
+    <path id="eyes" fill="#18142f" d="M-8-14h3v4h-3Zm13 0h3v4H5Z"/>
+    <g id="cans">
+      <path fill="none" stroke="#191831" stroke-width="3" d="M-16-12v-7h3v-3h4v-2H9v2h4v3h3v7"/>
+      <path fill="#ffad35" d="M-19-15h6v10h-6Zm32 0h6v10h-6Z"/>
+      <path fill="#ffe991" d="M-19-15h2v7h-2Zm34 0h2v7h-2Z"/>
+    </g>
+    <path id="paws" fill="currentColor" d="M-18 5v-5h2v-2h5V5Zm29 0v-7h5v2h2v5Z"/>
+    <g id="laptop">
+      <path fill="#12152c" d="M-16-2h32v16h-32Z"/>
+      <path fill="url(#screen)" d="M-15-1h30v13h-30Z"/>
+      <path fill="#838abd" d="M-15-1h30v1h-30Zm-3 13h36v2h-36Z"/>
+      <path fill="currentColor" d="M-5 3h2v1h2v3h-2v1h-2V6h2V5h-2Zm6 4h5v1H1Z"/>
+    </g>
+  </defs>
+  <rect width="480" height="130" rx="6" fill="#10142a"/>
+  <g clip-path="url(#desk)">
+    <path d="M0 6Q0 0 6 0H474Q480 0 480 6V106H0Z" fill="url(#sky)"/>
+    <circle cx="397" cy="39" r="54" fill="url(#halo)"/>
+    <path fill="#ffdf8a" d="M390 20h14v2h5v3h4v4h2v5h2v10h-2v5h-2v4h-4v3h-5v2h-14v-2h-5v-3h-4v-4h-2v-5h-2V34h2v-5h2v-4h4v-3h5Z"/>
+    <path fill="#ffba6c" d="M381 41h32v2h-32zm-3 5h38v3h-38zm6 5h25v2h-25z"/>
+    <g fill="#fff4cd">
+      <path d="M9 32h1v1H9zM29 7h1v1h-1zM56 41h1v1h-1zM75 36h1v1h-1zM94 8h1v1h-1zM114 49h1v1h-1zM145 23h1v1h-1zM159 38h1v1h-1zM173 16h1v1h-1zM196 48h1v1h-1zM211 25h1v1h-1zM240 8h1v1h-1zM277 18h1v1h-1zM296 46h1v1h-1zM322 29h1v1h-1zM338 7h1v1h-1zM361 32h1v1h-1zM409 8h1v1h-1zM427 42h1v1h-1zM450 32h1v1h-1zM468 52h1v1h-1z"/>
+      <g class="star"><use href="#spark" x="37" y="46"/><use href="#spark" x="189" y="9"/><use href="#spark" x="309" y="20"/><use href="#spark" x="445" y="14"/></g>
+      <use href="#spark" x="132" y="12"/><use href="#spark" x="340" y="45"/>
+    </g>
+    <g fill="#ffb1ad" opacity=".54">
+      <use href="#cloud" x="-10" y="61"/><use href="#cloud" x="87" y="54"/><use href="#cloud" x="284" y="69"/>
+      <use href="#cloud" x="343" y="55"/><use href="#cloud" x="421" y="43"/>
+    </g>
+    <path class="arc" d="M136 66C155 25 199 11 233 11a44 44 0 0 1 44 44 27 27 0 0 1-54 0 17 17 0 0 1 34 0 10 10 0 0 1-20 0 6 6 0 0 1 12 0" fill="none" stroke="#ffdc81" stroke-width="1" stroke-dasharray="420" opacity=".12"/>
+    <g transform="translate(23 20)">
+      <rect x="-11" y="-10" width="114" height="21" rx="3" fill="#141631" opacity=".84"/>
+      <use href="#number" color="#acaad4"/>
+      <g clip-path="url(#counter)">
+        <rect x="-8" y="-8" width="108" height="17" fill="#ffdc83"/>
+        <use href="#number" color="#171735"/>
+      </g>
+    </g>
+    <path fill="#754f8d" d="M0 74h11V59h14v15h26v3h18V58h5v-6h4v6h6v19h26V65h9v8h39v-7h21v13h24V69h13v9h33V67h28v6h8v-9h11v12h39V58h14v13h10v-4h42V57h17v12h15V55h10v18h37v40H0Z"/>
+    <use href="#block" y="68"/><use href="#block" x="84" y="73"/><use href="#block" x="168" y="60"/>
+    <use href="#block" x="252" y="74"/><use href="#block" x="336" y="64"/><use href="#block" x="420" y="69"/>
+    <path fill="#181c3c" d="M0 95h20v-6h18v11h31v-3h12v7h36v-9h28v5h40v-9h17v11h42v-5h21v6h48V92h16v8h25v-4h46v-6h27v10h40V90h13v30H0Z"/>
+    <path fill="#55406b" d="M0 110h480v8H0Z"/>
+    <path fill="#ac6787" d="M0 110h480v1H0Z"/>
+
+    <!-- The desk stays put while the other agents pop up. -->
+    <g transform="translate(12 116)">
+      <path fill="#29616a" d="M0 0v-11h-5v-4h-2v-5h5v3h2v-8h3v8h2v-3h4v6H6v4H3V0Z"/>
+      <path fill="#60c8a2" d="M-6-19h3v3h-3zm6-6h3v7H0zm6 5h3v4H6Z"/>
+      <path fill="#d9695d" d="M-5-8H8v3H7V0H-4v-5h-1Z"/>
+      <path fill="#ffb06c" d="M-5-8H8v2H-5Z"/>
+    </g>
+    <g transform="translate(465 116)">
+      <path class="steam" fill="#ffd9ba" d="M0-10v-3h2v-3H0v-3h2v3h2v3H2v3Z"/>
+      <path fill="#ffb65b" d="M-4-8H5v1h4v5H5v2h-9ZM5-5v2h2v-2Z" fill-rule="evenodd"/>
+      <path fill="#fff1bc" d="M-4-8H5v1h-9Z"/>
+    </g>
+    <g transform="translate(44 104)" color="#ecb4ff">
+      <g class="eight">
+        <use href="#lop"/><use href="#face"/><use href="#eyes" class="blink"/>
+        <use href="#paws" class="type late"/><use href="#laptop"/>
+      </g>
+    </g>
+    <g transform="translate(100 104)" color="#ffb07a">
+      <g class="five">
+        <use href="#ears"/><use href="#face"/><use href="#eyes" class="blink look"/>
+        <path fill="#232343" d="M-12-16h11v7h-11zm13 0h11v7H1Zm-2 2h2v2h-2Z"/>
+        <path fill="#81bbec" d="M-10-15h5v1h-5Zm13 0h5v1H3Z"/>
+        <use href="#paws" class="type"/><use href="#laptop"/>
+      </g>
+    </g>
+    <g transform="translate(156 104)" color="#8ef0cf">
+      <g class="three">
+        <use href="#ears"/><use href="#face"/><use href="#eyes" class="blink"/>
+        <path fill="#ff8363" d="M-14-21h5v-2H4v3h6v2H-14Zm-3 0h3v4h-3Z"/>
+        <use href="#paws" class="type late"/><use href="#laptop"/>
+      </g>
+    </g>
+    <g transform="translate(212 104)" color="#fff1cb">
+      <use href="#ears"/><use href="#face"/><use href="#eyes" class="blink look"/><use href="#cans"/>
+      <use href="#paws" class="type"/>
+      <g class="hand">
+        <path fill="#1a1936" d="M16 6V-7h3v-10h2v-2h6v2h2v11h-3v8h-5v4Z"/>
+        <path fill="#fff1cb" d="M17 5V-6h3v-10h2v-2h4v2h2v9h-3v8h-5v4Z"/>
+        <path fill="#ff9785" d="M22-13h4v4h-4Z"/>
+      </g>
+      <use href="#laptop" color="#ffda68"/>
+    </g>
+    <g transform="translate(268 104)" color="#87c8ff">
+      <g class="two">
+        <use href="#lop" transform="scale(-1 1)"/><use href="#face"/><use href="#eyes" class="blink"/>
+        <use href="#paws" class="type late"/><use href="#laptop"/>
+      </g>
+    </g>
+    <g transform="translate(324 104)" color="#ffabcf">
+      <g class="five">
+        <use href="#ears"/><use href="#face"/><use href="#eyes" class="blink look"/>
+        <path fill="#eb4464" d="M4-27h4v2h4v-2h4v8h-4v-2H8v2H4Z"/>
+        <path fill="#ffe487" d="M9-25h3v3H9Z"/>
+        <use href="#paws" class="type"/><use href="#laptop"/>
+      </g>
+    </g>
+    <g transform="translate(380 104)" color="#c3bbff">
+      <g class="eight">
+        <use href="#ears"/><use href="#face"/><use href="#eyes" class="blink"/>
+        <path fill="#6760b0" d="M-15-19h2v-4h3v-3h5v-2H6v2h5v4h3v3Z"/>
+        <path fill="#9187ea" d="M-16-20h32v4h-32Z"/><path fill="#ffcb70" d="M7-20h4v4H7Z"/>
+        <use href="#paws" class="type late"/><use href="#laptop"/>
+      </g>
+    </g>
+    <g transform="translate(436 104)" color="#ffe286">
+      <g class="eight">
+        <use href="#lop"/><use href="#face"/><use href="#eyes" class="blink look"/>
+        <use href="#paws" class="type"/><use href="#laptop"/>
+      </g>
+    </g>
+    <g class="ask">
+      <path fill="#231e42" d="M215 27h29v3h4v26h-4v4h-16l-9 9v-9h-6v-3h-3V30h5Z"/>
+      <path fill="#ffda67" d="M215 29h28v3h3v23h-3v3h-16l-6 6v-6h-6v-3h-3V32h3Z"/>
+      <path fill="#211b38" d="M223 35h12v3h2v6h-4v3h-6v-4h4v-2h2v-3h-8v3h-4v-4h2Zm4 14h5v4h-5Z"/>
+      <path fill="#ffe891" d="M197 46h8v3h-8Zm4-13h4v3h3v3h-4v-3h-3Zm52-1h4v-3h3v4h-3v3h-4Zm0 12h8v3h-8Z"/>
+    </g>
+  </g>
+  <path fill="#323054" d="M0 118h480v3H0Z"/>
+  <path fill="#816494" d="M0 118h480v1H0Z"/>
+  <path stroke="#282c4c" stroke-width="2" d="M26 125h36m20 0h36m20 0h36m20 0h36m20 0h36m20 0h36m20 0h36m20 0h36"/>
+  <path stroke="#ffce67" stroke-width="2" d="M194 125h36" class="ask"/>
+</svg>

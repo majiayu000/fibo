@@ -74,6 +74,14 @@ pub fn days_until(due: &str, now: u64) -> Option<i64> {
     let (y, m, d) = ymd(due)?;
     Some(day_number(y, m, d) - today(now).0)
 }
+/// The moment `hour` o'clock comes on a stored due day, on this machine's clock.
+pub(super) fn moment(due: &str, hour: i64) -> Option<u64> {
+    let (y, m, d) = ymd(due)?;
+    let wall = day_number(y, m, d) * 86_400 + hour * 3600;
+    // The offset in force then, not now: the clocks may change before that day.
+    let guess = wall - local(u64::try_from(wall).ok()?).utc_offset;
+    u64::try_from(wall - local(u64::try_from(guess).ok()?).utc_offset).ok()
+}
 /// How a due day reads next to a todo: `已到期 3 天`, `今天到期`, `明天到期`, `12-30 到期`.
 pub fn due_label(due: &str, now: u64) -> String {
     match days_until(due, now) {
@@ -111,7 +119,8 @@ impl Workspace {
             }),
             None => None,
         };
-        self.task_logs.entry(task).or_default().due = due;
+        self.task_logs.entry(task.clone()).or_default().due = due;
+        self.reschedule_start(&task, crate::time::now());
         Ok(())
     }
 }

@@ -21,8 +21,6 @@ mod quota;
 mod restart;
 mod routes;
 mod supervisor;
-#[cfg(test)]
-use paths::this_machine;
 pub use paths::{EmbeddedPath, root};
 use restart::prepare;
 pub use restart::restart;

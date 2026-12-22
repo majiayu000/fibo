@@ -41,7 +41,7 @@ impl RemoteCard {
     }
 
     /// Session ID for the owner's host, folder only for its own cache.
-    fn pr_source(&self, snapshot: Option<&str>, owner: Option<&str>) -> Option<(&str, &str)> {
+    fn session_source(&self, snapshot: Option<&str>, owner: Option<&str>) -> Option<(&str, &str)> {
         if !self.online || snapshot? != owner? {
             return None;
         }
@@ -191,7 +191,7 @@ pub(in crate::workbench) fn board_history(
                 agent: s.runtime,
                 status: fibo_core::status::of(w, s, now),
                 column,
-                at: w.session_updated(s),
+                at: board_time(w, s, column),
                 needs_you: w.needs_you(s, now),
                 seen: w.seen_session(s),
                 version: w.session_outcome_version(&s.id),
@@ -205,25 +205,6 @@ pub(in crate::workbench) fn board_history(
 /// conversation, or a host too old to say, stays off the board.
 pub(in crate::workbench) fn remote_column(card: &Card) -> Option<Column> {
     Column::from_key(card.column.as_deref()?)
-}
-
-/// In 要你处理 what holds a live question comes first, then what waited longest;
-/// elsewhere the latest first. Ties keep the order given.
-#[cfg(test)]
-fn order(column: Column, keyed: &mut [(bool, u64, String)]) {
-    if column == Column::Needs {
-        keyed.sort_by_key(|(asks, at, _)| (!*asks, *at));
-    } else {
-        keyed.sort_by_key(|(_, at, _)| std::cmp::Reverse(*at));
-    }
-}
-
-fn order_indexed(column: Column, keyed: &mut [(bool, u64, String, Option<usize>)]) {
-    if column == Column::Needs {
-        keyed.sort_by_key(|(asks, at, ..)| (!*asks, *at));
-    } else {
-        keyed.sort_by_key(|(_, at, ..)| std::cmp::Reverse(*at));
-    }
 }
 
 impl Workbench {
@@ -356,14 +337,24 @@ impl Workbench {
         let mut keyed: Vec<(bool, u64, String, Option<usize>)> = Vec::with_capacity(local.len());
         for &(ws_idx, s) in local {
             let asks = needs_col && needs_attention(&self.workspace, s);
-            keyed.push((asks, self.session_updated(s), s.id.clone(), Some(ws_idx)));
+            keyed.push((
+                asks,
+                board_time(&self.workspace, s, column),
+                s.id.clone(),
+                Some(ws_idx),
+            ));
         }
         for r in remote.iter().filter(|r| r.column == column) {
             active += usize::from(r.online);
             let (asks, at) = match &r.target {
                 Target::Terminal(card) => (
                     needs_col && (card.approval.is_some() || card.waiting.is_some()),
-                    card.updated.unwrap_or(0),
+                    if column == Column::Running {
+                        card.running_since
+                    } else {
+                        card.updated
+                    }
+                    .unwrap_or(0),
                 ),
                 Target::Session(s) => (needs_col && s.needs_you, s.at),
             };
@@ -387,12 +378,13 @@ impl Workbench {
     ) -> Option<gpui::Stateful<gpui::Div>> {
         Some(self.remote_card_view(self.remote_card_at(id)?, cx))
     }
-    fn remote_pr_label(
+    /// Its pull request's pill, and 让它修 when checks failed and it can be told.
+    fn remote_pr_labels(
         &self,
         card: &RemoteCard,
         instance: Option<&str>,
         cx: &Context<Self>,
-    ) -> Option<gpui::Stateful<gpui::Div>> {
+    ) -> Option<(gpui::Stateful<gpui::Div>, Option<gpui::AnyElement>)> {
         if !crate::ui::pr_checks::enabled(cx) || !card.online || self.machine_quiet(card.index) {
             return None;
         }
@@ -401,9 +393,12 @@ impl Workbench {
         if !owner.host.attached() {
             return None;
         }
-        let (session, cwd) = card.pr_source(instance, owner.store.workspace_instance())?;
+        let (session, cwd) = card.session_source(instance, owner.store.workspace_instance())?;
         let pr = owner.pr_for_card(session, cwd, cx)?;
-        Some(super::card::RepoLabel::PullRequest(&pr).render(&card.board_id()))
+        Some((
+            super::card::RepoLabel::PullRequest(&pr).render(&card.board_id()),
+            self.ci_fix_chip(owner, session, &pr, &card.machine, cx),
+        ))
     }
 
     fn remote_card_view(&self, r: RemoteCard, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -419,14 +414,15 @@ impl Workbench {
                 Some(s.status),
                 None,
                 None,
-                Some(crate::model::time::short_ago(s.at, now())),
+                if r.column == Column::Running {
+                    (s.at != 0).then(|| super::layout::turn_clock(now().saturating_sub(s.at)))
+                } else {
+                    Some(crate::model::time::short_ago(s.at, now()))
+                },
             ),
         };
         let id = r.board_id();
         let agent = r.agent();
-        let quote = quote.filter(|q| {
-            r.column == Column::Needs && !q.trim().is_empty() && q.trim() != title.trim()
-        });
         let index = r.index;
         let open = r.target.clone();
         let route = std::sync::Arc::downgrade(&self.machines[index].view);
@@ -435,7 +431,21 @@ impl Workbench {
             .snapshot
             .as_ref()
             .map(|(id, _)| id.clone());
-        let pr = self.remote_pr_label(&r, instance.as_deref(), cx);
+        let quote = if r.online && r.column == Column::Running {
+            let view = self.machine_view(index);
+            let content = view.as_ref().and_then(|v| {
+                let owner = v.read(cx);
+                let (session, _) =
+                    r.session_source(instance.as_deref(), owner.store.workspace_instance())?;
+                owner.workspace.content.get(session).map(|c| c.as_ref())
+            });
+            Some(super::card::running_quote(content, &title))
+        } else {
+            quote.filter(|q| {
+                r.column == Column::Needs && !q.trim().is_empty() && q.trim() != title.trim()
+            })
+        };
+        let (pr, fix) = self.remote_pr_labels(&r, instance.as_deref(), cx).unzip();
         let link = T::color(T::link());
         let (word, state) = remote_badge(r.online, r.column, status, word.as_deref()).unzip();
         let frame = remote_frame(format!("card-{id}").into(), &r.machine, &title, word);
@@ -499,8 +509,15 @@ impl Workbench {
                     }),
             )
             .child(super::card::title_with_pr(title, pr))
-            .when_some(quote, |d, q| d.child(card_quote(q)))
-            .child(div().flex().items_center().gap(px(T::S6)).children(state))
+            .when_some(quote, |d, q| d.child(session_quote(r.column, q)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(T::S6))
+                    .children(state)
+                    .children(fix.flatten()),
+            )
     }
     /// An ended card opens its transcript on its machine's board, just as a local
     /// card opens the drawer. Only the drawer's explicit continue action resumes it.
@@ -658,15 +675,15 @@ mod tests {
             column: Column::Review,
         };
         let host = Some("owner");
-        assert_eq!(row.pr_source(host, host), Some(("s1", "/same/path")));
-        assert_eq!(row.pr_source(host, Some("other")), None);
-        assert_eq!(row.pr_source(None, None), None);
+        assert_eq!(row.session_source(host, host), Some(("s1", "/same/path")));
+        assert_eq!(row.session_source(host, Some("other")), None);
+        assert_eq!(row.session_source(None, None), None);
         row.online = false;
-        assert_eq!(row.pr_source(host, host), None);
+        assert_eq!(row.session_source(host, host), None);
         row.online = true;
         terminal.session = None;
         row.target = Target::Terminal(Box::new(terminal));
-        assert_eq!(row.pr_source(host, host), None);
+        assert_eq!(row.session_source(host, host), None);
     }
 
     #[test]
@@ -766,20 +783,5 @@ mod tests {
         w.quiet_spaces.insert("space".to_owned());
         let terminals = fibo_core::remote_cards::cards(&w, &Default::default(), now);
         assert!(board_history(&w, &terminals, now).is_empty());
-    }
-
-    #[test]
-    fn mixed_columns_keep_one_order() {
-        let mut keyed = vec![
-            (false, 30, "local-new".into()),
-            (true, 50, "remote-asks".into()),
-            (false, 10, "remote-old".into()),
-        ];
-        order(Column::Needs, &mut keyed);
-        let ids: Vec<_> = keyed.iter().map(|k| k.2.as_str()).collect();
-        assert_eq!(ids, ["remote-asks", "remote-old", "local-new"]);
-        order(Column::Review, &mut keyed);
-        let ids: Vec<_> = keyed.iter().map(|k| k.2.as_str()).collect();
-        assert_eq!(ids, ["remote-asks", "local-new", "remote-old"]);
     }
 }

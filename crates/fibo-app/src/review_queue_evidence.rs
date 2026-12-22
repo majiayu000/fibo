@@ -1,7 +1,7 @@
 //! MOORING_REVIEW_QUEUE_EVIDENCE=1, run by scripts/todo-demo.py: 逐个验收's table of states
 //! with real keys and a real click, each checked against the host's copy of the workspace.
 //! Use MOORING_REVIEW_QUEUE_EVIDENCE=output for the failed-test follow-up walk,
-//! or =navigation for the exits that keep the remaining review items.
+//! =reply for the reply box, or =navigation for the exits that keep the remaining review items.
 //! Simulated agents, no model, its own host and HOME.
 use super::*;
 use gpui::WindowHandle;
@@ -15,6 +15,10 @@ pub(super) fn start(handle: WindowHandle<Workbench>, directory: &Path, cx: &mut 
     };
     if walk == "git-changes" {
         Workbench::visual_git_changes_evidence(handle, directory, native_click, cx);
+        return true;
+    }
+    if walk == "reply" {
+        Workbench::visual_reply_evidence(handle, directory, cx);
         return true;
     }
     if walk == "git-revert" {

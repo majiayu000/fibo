@@ -1,7 +1,7 @@
 //! Cached, failure-safe readers for `remote-devices.json` and `remote-routes-revoked`, plus
 //! atomic owner-file claiming so relay reconnects and periodic rechecks never wipe revocations.
 use fibo_host::devices::{self, Device};
-use fibo_remote::wire;
+use fibo_remote::{secure::Code, wire};
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -163,9 +163,39 @@ pub(super) struct RouteCache {
     revoked: Revoked,
     last_valid: Option<RoutePair>,
     last_error: Option<String>,
+    /// The machine code's token hash this process registers with, and its file as last read.
+    code: Option<String>,
+    code_stamp: Option<FileStamp>,
 }
 
 impl RouteCache {
+    pub(super) fn registered_as(&mut self, code: &Code) {
+        self.code = Some(wire::token_hash(&code.token()));
+        self.code_stamp = None;
+    }
+
+    /// Whether another code than the registered one is saved now. A file that is missing or
+    /// cannot be read says nothing, and is looked at again at the next check.
+    pub(super) fn code_replaced(&mut self, socket: &Path) -> bool {
+        let Some(registered) = &self.code else {
+            return false;
+        };
+        let Ok(stamp) = file_stamp(&devices::code_file(socket)) else {
+            return false;
+        };
+        if self.code_stamp.as_ref() == Some(&stamp) {
+            return false;
+        }
+        let Ok(Some(saved)) = devices::saved_code(socket) else {
+            return false;
+        };
+        if wire::token_hash(&saved.token()) != *registered {
+            return true;
+        }
+        self.code_stamp = Some(stamp);
+        false
+    }
+
     pub(super) fn load_paired(&mut self, socket: &Path) -> io::Result<&[Device]> {
         self.paired.load(socket)
     }

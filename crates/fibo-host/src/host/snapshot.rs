@@ -32,7 +32,9 @@ impl Host {
                 let live = lock(terminal)?;
                 let tail = live.vt.tail_text(usize::from(live.rows))?;
                 let busy = live.exited
-                    || live.reports.pending()
+                    || live
+                        .reports
+                        .pending(self.recognition.terminal_reports.get(id))
                     || (!self.title_busy.contains_key(id)
                         && crate::agents::adapter(runtime).title_busy(&live.title) == Some(true));
                 (tail, busy)
@@ -124,6 +126,7 @@ impl Host {
             if !working {
                 c.turn = Turn::Running;
                 c.turn_started = since;
+                c.progress_at = None;
                 c.turn_start_source = None;
                 c.signal = cue.into();
                 c.signal_at = since;
@@ -158,6 +161,7 @@ impl Host {
             // The first banner can precede the asynchronous provider lookup.
             c.permission_prompt = seen.blocks_chat_input() && c.approval.is_empty();
             c.plan_menu = crate::screen_plan::auto_or_manual(seen);
+            c.question_open = seen.open_question();
             if let Some(t) = &s.terminal {
                 self.overlay_http_ask(t, c);
                 c.wait_instance = self.wait_instance(t);
@@ -177,29 +181,46 @@ impl Host {
             // Numbered buttons and their labels must describe the same observation.
             // A transcript from an earlier dialog may still be waiting for input.
             if let Some(question) = seen.question() {
-                if seen.rule().is_some_and(|r| r.id == "choice") {
+                if seen.display_only() || seen.blocks_chat_input() && !c.choices.is_empty() {
                     c.waiting = question.to_owned();
-                    c.choices = wait::numbered_choices(seen);
+                    c.choices.clear();
+                } else if seen.rule().is_some_and(|r| r.id == "queued_question") {
+                    c.waiting = fibo_core::remote_cards::QUEUED_QUESTION.into();
+                    c.choices.clear();
+                } else if matches!(
+                    seen.action(),
+                    Some(crate::agents::menus::Action::Choices(_))
+                ) || seen
+                    .rule()
+                    .is_some_and(|r| matches!(r.id.as_str(), "choice" | "async_choice"))
+                {
+                    let labels = wait::numbered_choices(seen);
+                    let original = self
+                        .workspace
+                        .content
+                        .get(&s.id)
+                        .map_or(question, |log| wait::choice_title(log, question, &labels));
+                    c.waiting = original.to_owned();
+                    c.choices = labels;
                 } else if crate::screen_plan::is_plan(seen) {
                     c.waiting = seen.plan.as_deref().unwrap_or(question).to_owned();
                     c.choices.clear();
                 }
             }
         }
-        // What the program itself reports outranks every guess above and the log: it is
-        // the program's own word, not a reading of its output.
+        // The program's own report takes precedence unless its turn and
+        // the prompt on screen are about different things.
         for s in w.agent_sessions.iter().filter(|s| s.current) {
-            let Some(r) = s
-                .terminal
-                .as_ref()
-                .and_then(|t| self.recognition.terminal_reports.get(t))
-            else {
+            let Some(id) = &s.terminal else { continue };
+            let Some(r) = self.recognition.terminal_reports.get(id) else {
                 continue;
             };
-            let Some(c) = w.content.get_mut(&s.id).map(std::sync::Arc::make_mut) else {
+            if self.report_keeps_prompt(id, &r.state) {
                 continue;
-            };
-            fibo_core::program_state::apply(c, r);
+            }
+            if let Some(c) = w.content.get_mut(&s.id) {
+                fibo_core::program_state::apply(Arc::make_mut(c), r);
+            }
         }
         // A job left in the background keeps a stopped turn working; a server does not.
         // After the program's report: Codex says `done` when its turn ends, which says
@@ -207,6 +228,19 @@ impl Host {
         self.overlay_shells(w);
         self.keep_ended_turns(w);
     }
+
+    /// Codex reports the model turn: a follow-up can interrupt work, and
+    /// finishing the plan still leaves its implementation menu to answer.
+    pub(super) fn report_keeps_prompt(&self, id: &str, state: &str) -> bool {
+        self.screen_waits.get(id).is_some_and(|seen| match state {
+            "working" => wait::async_prompt(seen),
+            "done" => {
+                seen.rules.id == "codex" && seen.rule().is_some_and(|r| r.id == "implement_plan")
+            }
+            _ => false,
+        })
+    }
+
     /// The workspace with only the sessions clients see (in a terminal, or recent) and
     /// their content. Sessions are filtered before they are copied: the store keeps every
     /// session it ever bound, and a long-used install had 5068 of them for 1540 sent, all
@@ -232,6 +266,7 @@ impl Host {
             space_last_cwd,
             pinned_terminals,
             seen_turns,
+            scheduled,
             review_branches,
             spaces,
             tasks,
@@ -263,6 +298,7 @@ impl Host {
             space_last_cwd: space_last_cwd.clone(),
             pinned_terminals: pinned_terminals.clone(),
             seen_turns: seen_turns.clone(),
+            scheduled: scheduled.clone(),
             review_branches: review_branches.clone(),
             spaces: spaces.clone(),
             tasks: tasks.clone(),

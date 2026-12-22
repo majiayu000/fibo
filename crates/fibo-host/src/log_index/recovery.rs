@@ -1,5 +1,5 @@
 //! Event-triggered subtree repair.
-use super::Index;
+use super::{deletion, Index};
 use crate::recognition::Transcript;
 use fibo_core::model::Agent;
 use std::{fs, io, path::PathBuf, time::Duration};
@@ -38,6 +38,10 @@ impl Recovery {
                 match fs::read_dir(&path) {
                     Ok(entries) => self.current = Some((runtime, entries)),
                     Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                    Err(e) if deletion::unreadable(&path, &e) => {
+                        index.queue_recovery(&[path])?;
+                        continue;
+                    }
                     Err(e) => return Err(e),
                 }
             }

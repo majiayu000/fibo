@@ -9,7 +9,7 @@ pub(super) struct ReplyBranch {
 }
 
 /// A confirmed task start may finish after another editor or tab took over.
-struct TaskLaunch {
+pub(super) struct TaskLaunch {
     task: String,
     title: String,
     agent: Agent,
@@ -456,7 +456,7 @@ impl Workbench {
         .detach();
     }
 
-    fn reveal_launch(
+    pub(super) fn reveal_launch(
         &mut self,
         tab_id: String,
         terminal: &str,

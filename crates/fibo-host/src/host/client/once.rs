@@ -37,7 +37,7 @@ impl Drop for NamedInput<'_> {
     }
 }
 
-pub(super) fn is_sending() -> bool {
+pub(in crate::host) fn is_sending() -> bool {
     !ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
 }
 
@@ -69,6 +69,7 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
         Request::SendText { id, .. }
         | Request::SendKeys { id, .. }
         | Request::WaitKey { id, .. }
+        | Request::AnswerQuestion { id, .. }
         | Request::SendInput { id, .. }
         | Request::AnswerApproval { id, .. }
         | Request::AnswerAlways { id, .. }
@@ -81,7 +82,10 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
         | Request::ControlAgent {
             id,
             action:
-                AgentControl::Interrupt { .. } | AgentControl::SendNow | AgentControl::SetMode { .. },
+                AgentControl::Interrupt { .. }
+                | AgentControl::SendNow
+                | AgentControl::SetMode { .. }
+                | AgentControl::Say { .. },
             ..
         } => id,
         Request::AnswerPrompt(answer) | Request::AnswerInstance { answer, .. } => &answer.id,

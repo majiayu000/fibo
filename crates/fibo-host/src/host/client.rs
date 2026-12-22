@@ -3,15 +3,14 @@
 use super::*;
 use fibo_platform::local;
 pub(super) mod agent_control;
-mod computers;
-mod diagnostic_logs;
 mod edit;
 mod hook;
 mod last_dir;
-mod launch;
+pub(super) mod launch;
 mod modes;
 mod new_worktree;
-mod once;
+pub(super) mod once;
+mod pairing;
 mod pictures;
 mod plugins;
 mod pr_status;
@@ -209,7 +208,7 @@ fn hand_over_until(stream: local::Stream, shared: &Shared, deadline: Instant) ->
         host.retry_agent_exits()?;
         // The last byte can reach the PTY before a named input or a child report
         // has recorded its result. Let the original host settle it before handoff.
-        if host.report_back.is_sending() || once::is_sending() || launch::checking_out() {
+        if host.typing_for_someone() || launch::checking_out() {
             drop(host);
             if Instant::now() >= deadline {
                 return Err(io::Error::new(
@@ -427,9 +426,11 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             plugins::reload(shared)?;
             Ok(Reply::Ok)
         }
-        Request::DiagnosticLogs { bytes } => {
-            diagnostic_logs::read(&supervisor(shared)?.socket(), bytes)
-        }
+        Request::DiagnosticLogs { bytes } => Ok(Reply::Logs(fibo_core::diagnostic_logs::read(
+            supervisor(shared)?.socket().parent(),
+            fibo_platform::dirs::logs().as_deref(),
+            bytes,
+        ))),
         Request::VerboseLog { on } => {
             // Before turning it off, so either way the switch is in the log.
             log::info!("detailed logging {}", if on { "on" } else { "off" });
@@ -491,6 +492,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
         | Request::LaunchTab { .. }
         | Request::RemoteOpen { .. }
         | Request::RemoteOpenWorktree { .. }
+        | Request::PassOn(_)
         | Request::LaunchTaskSplit { .. }) => launch::dispatch(shared, request),
         request @ (Request::Chat { .. }
         | Request::ToolCalls { .. }
@@ -633,13 +635,15 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             target,
             instance,
             key,
-        } => {
-            super::wait::press(shared, id, target, instance, key)?;
-            Ok(Reply::Ok)
-        }
+        } => super::wait::press(shared, id, target, instance, key).map(|()| Reply::Ok),
+        Request::AnswerQuestion {
+            id,
+            target,
+            instance,
+            answer,
+        } => super::wait::reply(shared, id, target, instance, answer).map(|()| Reply::Ok),
         Request::AnswerPrompt(answer) => {
-            super::approval::answer(shared, answer)?;
-            Ok(Reply::Ok)
+            super::approval::answer(shared, answer).map(|()| Reply::Ok)
         }
         Request::AnswerFirst {
             id,
@@ -669,25 +673,9 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             supervisor(shared)?.configure(enabled, relay, key, also)?;
             Ok(Reply::Ok)
         }
-        Request::RemotePair { name, role } => {
-            let remote = supervisor(shared)?;
-            let relay = remote.relay();
-            if relay.is_empty() {
-                return Err(io::Error::other(t!("先填中继地址")));
-            }
-            let role = crate::devices::parse_role(&role)?;
-            let name = Some(name.trim())
-                .filter(|n| !n.is_empty())
-                .unwrap_or(t!("手机"));
-            let alts: Vec<String> = remote.also().into_iter().map(|a| a.relay).collect();
-            let (_, link) = crate::devices::pair_link(&remote.socket(), &relay, &alts, name, role)?;
-            remote.refresh();
-            Ok(Reply::Text(link))
-        }
-        Request::RemotePairComputer { name } => {
-            computers::pair(supervisor(shared)?.as_ref(), &name)
-        }
-        Request::RemoteJoin { link, name } => computers::join(&link, name.as_deref()),
+        Request::RemotePair { name, role } => pairing::phone(&*supervisor(shared)?, &name, &role),
+        Request::RemotePairComputer { name } => pairing::computer(&*supervisor(shared)?, &name),
+        Request::RemoteJoin { link, name } => pairing::join(&link, name.as_deref()),
         Request::RemoteDevice { device, change } => {
             let remote = supervisor(shared)?;
             let socket = remote.socket();

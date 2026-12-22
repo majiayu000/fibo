@@ -1,6 +1,6 @@
 //! Kitty graphics placements: where each picture a program sent sits on the grid, and its
 //! pixels as a texture, converted once per image generation rather than per frame.
-use super::Screen;
+use super::{CellMetrics, Screen};
 use fibo_core::terminal::{
     Vt,
     libghostty_vt::{self, kitty::graphics},
@@ -11,6 +11,8 @@ use std::sync::Arc;
 
 /// One placement in the viewport, in device pixels from its top-left cell.
 pub struct Picture {
+    z: i32,
+    image_id: u32,
     pub col: i32,
     pub row: i32,
     pub x_offset: u32,
@@ -42,7 +44,6 @@ impl Pictures {
         };
         let mut placements = iter.update(&storage)?;
         let mut used = Vec::new();
-        let mut drawn = Vec::new();
         while let Some(placement) = placements.next() {
             // Unicode placeholders (tmux) and placements scrolled out of the viewport.
             if placement.is_virtual()? {
@@ -73,22 +74,20 @@ impl Pictures {
                 }
             };
             used.push(key);
-            drawn.push((
-                placement.z()?,
-                Picture {
-                    col: info.viewport_col,
-                    row: info.viewport_row,
-                    x_offset: placement.x_offset()?,
-                    y_offset: placement.y_offset()?,
-                    width: info.pixel_width,
-                    height: info.pixel_height,
-                    image: texture,
-                },
-            ));
+            out.pictures.push(Picture {
+                z: placement.z()?,
+                image_id: key.0,
+                col: info.viewport_col,
+                row: info.viewport_row,
+                x_offset: placement.x_offset()?,
+                y_offset: placement.y_offset()?,
+                width: info.pixel_width,
+                height: info.pixel_height,
+                image: texture,
+            });
         }
-        // Lower z first, so a picture placed over another covers it.
-        drawn.sort_by_key(|(z, _)| *z);
-        out.pictures.extend(drawn.into_iter().map(|(_, p)| p));
+        // Kitty breaks ties at the same z by image id.
+        out.pictures.sort_by_key(|p| (p.z, p.image_id));
         // Textures no placement shows any more leave the GPU atlas on the next paint.
         let retired = &mut out.retired_pictures;
         self.textures.retain(|key, texture| {
@@ -147,19 +146,31 @@ fn texture(
     )]))))
 }
 
-/// Pictures over the cells they cover, clipped to the grid. Drawn above the text: the
-/// cells under a picture are blank in what Codex, Grok and kitten icat send.
-pub fn paint(sc: &mut Screen, bounds: Bounds<Pixels>, cell: (Pixels, Pixels), window: &mut Window) {
-    for texture in sc.retired_pictures.drain(..) {
-        let _ = window.drop_image(texture);
+/// Kitty reserves the lowest quarter of the signed z range for placements
+/// below explicit cell backgrounds. The rest of the negative range is below ink.
+pub(super) fn layers(pictures: &[Picture]) -> (&[Picture], &[Picture], &[Picture]) {
+    let (negative, above_text) = pictures.split_at(pictures.partition_point(|p| p.z < 0));
+    let (below_cells, below_text) =
+        negative.split_at(negative.partition_point(|p| p.z < i32::MIN / 2));
+    (below_cells, below_text, above_text)
+}
+
+pub(super) fn paint(
+    pictures: &[Picture],
+    bounds: Bounds<Pixels>,
+    cell: CellMetrics,
+    window: &mut Window,
+) {
+    if pictures.is_empty() {
+        return;
     }
     let scale = window.scale_factor();
     let device = |v: u32| px(v as f32 / scale);
-    for p in &sc.pictures {
+    for p in pictures {
         let at = Bounds::new(
             point(
-                bounds.left() + cell.0 * p.col as f32 + device(p.x_offset),
-                bounds.top() + cell.1 * p.row as f32 + device(p.y_offset),
+                bounds.left() + cell.width * p.col as f32 + device(p.x_offset),
+                bounds.top() + cell.height * p.row as f32 + device(p.y_offset),
             ),
             size(device(p.width), device(p.height)),
         );
@@ -172,4 +183,36 @@ pub fn paint(sc: &mut Screen, bounds: Bounds<Pixels>, cell: (Pixels, Pixels), wi
             false,
         );
     }
+}
+
+#[test]
+fn kitty_placements_straddle_cell_backgrounds_and_text() {
+    let mut vt = Vt::new(40, 8).unwrap();
+    vt.set_cell_pixels((16, 34)).unwrap();
+    // A recap-style picture and caption share cells. Also place images right
+    // on each boundary, in a different order from their stacking order.
+    for (id, z) in [
+        (10, 0),
+        (8, -1),
+        (4, -1_073_741_825),
+        (9, 1),
+        (5, -1_073_741_824),
+        (3, -1),
+    ] {
+        vt.feed(
+            format!("\x1b_Ga=T,z={z},f=24,s=1,v=1,c=40,r=8,q=2,i={id},C=1;Bh81\x1b\\").as_bytes(),
+        );
+    }
+    vt.feed(b"\x1b[2;3H\x1b[48;2;3;10;24mYour year");
+    let sc = super::capture(&vt).unwrap();
+    assert!(
+        sc.rows[1]
+            .iter()
+            .any(|r| r.text.contains("Your year") && r.bg.is_some())
+    );
+    let (below_cells, below_text, above_text) = layers(&sc.pictures);
+    let ids = |layer: &[Picture]| layer.iter().map(|p| p.image_id).collect::<Vec<_>>();
+    assert_eq!(ids(below_cells), [4]);
+    assert_eq!(ids(below_text), [5, 3, 8]);
+    assert_eq!(ids(above_text), [10, 9]);
 }

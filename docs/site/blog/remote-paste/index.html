@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>How Fibo lets Claude Code on the other end of ssh take a pasted screenshot · Fibo Blog</title>
-<meta name="description" content="Over ssh, Claude Code reads the clipboard of the computer it runs on, so a pasted screenshot never arrives. After testing 20 kinds of paste: a paste that is only one absolute image path becomes an attachment. Fibo saves the picture on that computer, then pastes only the path. With a manual recipe and the test table.">
+<title>Paste screenshots into Claude Code over ssh · Fibo Blog</title>
+<meta name="description" content="Over ssh, Claude Code can’t see your clipboard, so pasted screenshots never arrive. What 20 paste tests showed, a manual recipe, and how Fibo does it.">
 <link rel="canonical" href="https://fibo.page/blog/remote-paste/">
 <link rel="alternate" hreflang="en" href="https://fibo.page/blog/remote-paste/">
 <link rel="alternate" hreflang="zh-CN" href="https://fibo.page/blog/remote-paste/zh.html">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Fibo">
 <meta property="og:title" content="How Fibo lets Claude Code on the other end of ssh take a pasted screenshot">
-<meta property="og:description" content="Over ssh, Claude Code reads the clipboard of the computer it runs on, so a pasted screenshot never arrives. After testing 20 kinds of paste: a paste that is only one absolute image path becomes an attachment. Fibo saves the picture on that computer, then pastes only the path. With a manual recipe and the test table.">
+<meta property="og:description" content="Over ssh, Claude Code can’t see your clipboard, so pasted screenshots never arrive. What 20 paste tests showed, a manual recipe, and how Fibo does it.">
 <meta property="og:url" content="https://fibo.page/blog/remote-paste/">
 <meta property="og:image" content="https://fibo.page/blog/remote-paste/images/00-cover-en.webp">
 <meta name="twitter:card" content="summary_large_image">
@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="alternate" type="application/atom+xml" title="Fibo Blog" href="../feed.xml">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "How Fibo lets Claude Code on the other end of ssh take a pasted screenshot", "description": "Over ssh, Claude Code reads the clipboard of the computer it runs on, so a pasted screenshot never arrives. After testing 20 kinds of paste: a paste that is only one absolute image path becomes an attachment. Fibo saves the picture on that computer, then pastes only the path. With a manual recipe and the test table.", "image": "https://fibo.page/blog/remote-paste/images/00-cover-en.webp", "datePublished": "2026-11-27", "dateModified": "2026-11-27", "inLanguage": "en", "mainEntityOfPage": "https://fibo.page/blog/remote-paste/", "author": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/"}, "publisher": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/", "logo": {"@type": "ImageObject", "url": "https://fibo.page/brand/apple-touch-icon.png"}}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "How Fibo lets Claude Code on the other end of ssh take a pasted screenshot", "description": "Over ssh, Claude Code can’t see your clipboard, so pasted screenshots never arrive. What 20 paste tests showed, a manual recipe, and how Fibo does it.", "image": "https://fibo.page/blog/remote-paste/images/00-cover-en.webp", "datePublished": "2026-11-27", "dateModified": "2026-11-27", "inLanguage": "en", "mainEntityOfPage": "https://fibo.page/blog/remote-paste/", "author": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/"}, "publisher": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/", "logo": {"@type": "ImageObject", "url": "https://fibo.page/brand/apple-touch-icon.png"}}}</script>
 <link rel="stylesheet" href="../post.css">
 
 <script>(()=>{const r=document.documentElement,k='fibo-landing-theme';try{r.dataset.theme=localStorage.getItem(k)==='dark'?'dark':'light';localStorage.setItem('fibo-landing-lang','en')}catch(e){}

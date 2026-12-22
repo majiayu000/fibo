@@ -116,7 +116,13 @@ impl Index {
                 need_start = false;
             }
             if need_turn && probe.card.turn != Turn::Unknown {
+                // The prefix describes the first prompt. Restore the signal
+                // with the state, or a completed turn inherits that prompt's time.
                 parser.card.turn = probe.card.turn;
+                parser.card.signal_at = probe.card.signal_at;
+                parser.card.signal = probe.card.signal;
+                parser.card.signal_detail = probe.card.signal_detail;
+                parser.card.updated = parser.card.updated.max(probe.card.updated);
                 parser.card.waited = probe.card.waited;
                 need_turn = false;
             }

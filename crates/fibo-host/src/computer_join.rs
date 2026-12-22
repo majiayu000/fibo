@@ -7,9 +7,12 @@ use serde_json::Value;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// How long the ssh try at join waits for the machine before keeping only the relay.
 const SSH_TRY_SECONDS: &str = "5";
+/// The whole try, for a machine that lets ssh in and then never answers.
+const SSH_TRY: Duration = Duration::from_secs(10);
 
 /// What `join` did to the machine it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,9 +131,30 @@ fn ssh_reaches(host: &str, machine: &str) -> bool {
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     fibo_platform::process::no_console(&mut command);
-    command
-        .output()
-        .is_ok_and(|out| out.status.success() && answers_as(&out.stdout, machine))
+    answer_within(command, SSH_TRY).is_some_and(|said| answers_as(&said, machine))
+}
+
+/// What `command` printed, if it ended well within `wait`; one still running then is killed.
+fn answer_within(mut command: Command, wait: Duration) -> Option<Vec<u8>> {
+    let mut child = command.stdout(Stdio::piped()).spawn().ok()?;
+    let until = Instant::now() + wait;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let mut said = Vec::new();
+                io::Read::read_to_end(&mut child.stdout.take()?, &mut said).ok()?;
+                return status.success().then_some(said);
+            }
+            Ok(None) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
 }
 
 fn answers_as(stdout: &[u8], machine: &str) -> bool {
@@ -247,6 +271,25 @@ mod tests {
         assert!(!answers_as(b"", "m-123"), "no Fibo there, or an old one");
         assert!(!answers_as(b"", ""), "a link without a machine id");
         assert!(!ssh_reaches("-oProxyCommand=x", "m-123"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_machine_that_never_answers_does_not_hold_the_join() {
+        let sh = |script: &str| {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", script]);
+            command
+        };
+        let long = Duration::from_secs(20);
+        assert_eq!(answer_within(sh("echo m-1"), long).unwrap(), b"m-1\n");
+        assert_eq!(answer_within(sh("echo m-1; exit 1"), long), None);
+        let started = Instant::now();
+        assert_eq!(
+            answer_within(sh("exec sleep 30"), Duration::from_millis(100)),
+            None
+        );
+        assert!(started.elapsed() < long);
     }
 
     #[test]

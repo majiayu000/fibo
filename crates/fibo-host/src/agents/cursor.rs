@@ -195,7 +195,13 @@ fn arguments(name: &str, input: &Value) -> Value {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|q| json!({"question": q["prompt"], "options": q["options"]}))
+        .map(|q| {
+            json!({
+                "question": q["prompt"],
+                "options": q["options"],
+                "multiSelect": q["allowMultiple"],
+            })
+        })
         .collect();
     json!({ "questions": questions })
 }

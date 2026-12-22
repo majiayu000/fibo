@@ -523,6 +523,13 @@ impl Workspace {
             }
             Edit::PinTerminal { id, pinned } => self.pin_terminal(&id, pinned)?,
             Edit::SeeTurn { session, turn } => self.see_turn(&session, turn)?,
+            Edit::ContinueAfterQuota { session, turn, on } => {
+                self.continue_after_quota(session, &turn, on, crate::time::now())?
+            }
+            Edit::StartTaskWhenDue { task, start } => {
+                self.start_when_due(task, start, crate::time::now())?
+            }
+            Edit::StartMissedTask { task } => self.start_missed_task(&task, crate::time::now())?,
             Edit::ReviewBranch {
                 parent,
                 child,
@@ -563,21 +570,20 @@ impl Workspace {
                 run,
                 input,
                 turn,
+                failed_at,
                 version,
             } => {
                 let changed = t!("完成记录、运行的 Agent 或轮次已变化，已保留画面");
                 let facts = snapshot.ok_or(changed)?;
                 let s = facts.current_agent(&run.terminal).ok_or(changed)?;
+                let c = facts.content.get(&s.id).ok_or(changed)?;
                 if s.outcome != Outcome::Completed
                     || facts.session_outcome_version(&s.id).as_ref() != Some(&version)
                     || facts.current_turn(&s.id) != Some(turn.as_str())
                     || facts.agent_run(&run.terminal).as_ref() != Some(&run)
                     || crate::status::live_terminal(facts, s).is_none()
-                    || facts
-                        .content
-                        .get(&s.id)
-                        .and_then(|c| c.ended_turn())
-                        .is_none()
+                    || c.failed_at() != failed_at
+                    || (failed_at.is_none() && c.ended_turn().is_none())
                 {
                     return Err(changed.into());
                 }

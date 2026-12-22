@@ -276,6 +276,7 @@ mod remote_folder;
 mod review_branches;
 mod review_output;
 mod review_queue;
+mod review_reply;
 mod worktree_form;
 mod worktree_switch;
 #[cfg(feature = "visual-test")]
@@ -291,7 +292,9 @@ mod pace;
 mod pane_menu;
 mod pressure;
 use overview::OverviewState;
+mod ci_fix;
 mod palette;
+mod pass_on;
 mod pr_status;
 use palette::Search;
 mod hosts;
@@ -303,6 +306,7 @@ mod render;
 mod requests;
 mod resume;
 use resume::reopen_candidate;
+mod scheduled;
 mod sessions;
 mod settings;
 use sessions::{Attention, Resuming};
@@ -374,6 +378,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.default_global::<worktree_form::AutoName>();
         // Other machines' own hosts, reached once it is drawn and kept (`hosts`).
         cx.defer_in(window, |this, window, cx| this.reach_hosts(window, cx));
         // Opening where you left off is the host's to say; a space put aside is not where
@@ -555,6 +560,7 @@ impl Workbench {
                 show_hidden: false,
                 agent: None,
                 drawer: None,
+                ci: Default::default(),
                 drop_over: None,
                 lift: None,
                 lift_seq: 0,
@@ -575,6 +581,7 @@ impl Workbench {
                 #[cfg(feature = "visual-test")]
                 review_output_points: [None; 5],
                 review_rest: Vec::new(),
+                reply: Default::default(),
                 scroll: gpui::ScrollHandle::new(),
                 columns: Default::default(),
                 welcome: overview,

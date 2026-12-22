@@ -202,6 +202,7 @@ impl Workbench {
                     .text_ellipsis()
                     .child(line),
             )
+            .children(self.continue_row(&session.id, true, cx))
             .child(div().flex_1())
             .child(
                 div()

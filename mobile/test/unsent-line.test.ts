@@ -9,6 +9,7 @@ test('chat offers a failed send retry only for the current pairing', () => {
   const pairingNote = "Not sent (hold to delete): The pairing for this message changed or couldn't be confirmed. Check the original conversation before sending it manually.";
   const stopped = { ...row, action: false, hint: pairingNote, note: pairingNote };
   expect(JSON.parse(output)).toEqual({
+    spent: [['asked'], ['delete', 'spent'], ['asked'], ['retry', 'spent'], ['delete', 'spent']],
     same: { ...row, action: true, hint: 'Tap to retry, hold to delete', note: 'Not sent (tap to retry, hold to delete): Reason from the outbox' },
     changed: stopped,
     unknown: stopped,
@@ -16,6 +17,8 @@ test('chat offers a failed send retry only for the current pairing', () => {
     waiting: { ...row, action: false, hint: 'Sends after reconnecting (hold to delete)', note: 'Sends after reconnecting (hold to delete)' },
     changedBeforeError: stopped,
     unknownBeforeError: stopped,
+    // Delete before reconnect can send the text, but don't unmount the active touch target.
+    gesture: ['held', 'dequeued', 'released'],
     actions: [
       ['retry', 'same'], ['delete', 'same'], ['delete', 'changed'], ['delete', 'changed'], ['delete', 'unknown'],
       ['delete', 'unpaired'], ['delete', 'waiting'], ['delete', 'changed-before-error'], ['delete', 'unknown-before-error'],

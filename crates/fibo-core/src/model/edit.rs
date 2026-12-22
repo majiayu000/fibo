@@ -184,6 +184,9 @@ pub enum Edit {
         run: AgentRun,
         input: u64,
         turn: String,
+        /// Only a failure already shown when the user marked the pane may close it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        failed_at: Option<u64>,
         version: String,
     },
     AssignTask {
@@ -224,6 +227,23 @@ pub enum Edit {
     SeeTurn {
         session: String,
         turn: String,
+    },
+    /// Ticks or unticks 额度恢复后接着做 on the card showing `turn` of `session`. Sent only
+    /// to a host that lists `Workspace::scheduled`.
+    ContinueAfterQuota {
+        session: String,
+        turn: String,
+        on: bool,
+    },
+    /// Ticks 到期自动开工 for a todo, with the Agent and folder to start it in; None unticks
+    /// it. Sent only to a host that lists `Workspace::scheduled`.
+    StartTaskWhenDue {
+        task: String,
+        start: Option<TaskStart>,
+    },
+    /// The user's yes to a start that was missed while nothing could run.
+    StartMissedTask {
+        task: String,
     },
     /// Link an existing session to a review item, or remove that exact link.
     ReviewBranch {
