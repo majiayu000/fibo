@@ -276,6 +276,7 @@ mod remote_folder;
 mod review_branches;
 mod review_output;
 mod review_queue;
+mod review_reply;
 mod worktree_form;
 mod worktree_switch;
 #[cfg(feature = "visual-test")]
@@ -578,6 +579,7 @@ impl Workbench {
                 #[cfg(feature = "visual-test")]
                 review_output_points: [None; 5],
                 review_rest: Vec::new(),
+                reply: Default::default(),
                 scroll: gpui::ScrollHandle::new(),
                 columns: Default::default(),
                 welcome: overview,

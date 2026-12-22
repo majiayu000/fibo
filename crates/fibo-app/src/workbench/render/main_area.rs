@@ -128,6 +128,9 @@ impl Workbench {
                     )
                     .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                         let k = &event.keystroke;
+                        if this.reply_typing(window, cx) {
+                            return;
+                        }
                         if this.review_changes_view().is_some() && !k.modifiers.modified() {
                             if k.key == "escape" {
                                 this.close_review_changes(cx);

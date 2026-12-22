@@ -339,6 +339,11 @@ impl Workbench {
                     self.click_row(None, &s, None, window, cx);
                 }
             }
+            // 逐个验收 on the finished turns waiting for a word.
+            "Review" => {
+                self.start_review(now(), cx);
+                assert!(!self.overview.cleanup.is_empty());
+            }
             "QuickTask" => {
                 self.show_quick_task(window, cx);
                 if let Some((field, _)) = &self.tasks.quick_task {
