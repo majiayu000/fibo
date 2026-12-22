@@ -225,6 +225,9 @@ pub struct AgentSpec {
     pub answers: Option<Answers>,
     /// api 2: text its empty input box shows, for a CLI whose box has no arrow.
     pub input_hint: Vec<String>,
+    /// Whether the host can ask its account for the usage limits as they are now, free of
+    /// charge (`fibo-host` `agents/limits.rs`). A declaration has no way to.
+    pub asks_limits: bool,
 }
 
 /// Keys that interrupt a CLI's running turn, for one where Ctrl-C does something else.
@@ -742,6 +745,7 @@ fn declare(file: &Path, home: &Path, known: &[AgentSpec]) -> Result<AgentSpec, S
         interrupt,
         answers: d.answers,
         input_hint: d.input_hint,
+        asks_limits: false,
     })
 }
 

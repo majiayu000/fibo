@@ -33,6 +33,7 @@ pub mod program_state;
 pub mod prompt_pin;
 pub mod protocol;
 pub mod quota;
+pub mod quota_limit;
 mod quota_merge;
 pub mod reason;
 pub mod redact;

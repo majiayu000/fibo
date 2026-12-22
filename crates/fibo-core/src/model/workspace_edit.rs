@@ -523,6 +523,9 @@ impl Workspace {
             }
             Edit::PinTerminal { id, pinned } => self.pin_terminal(&id, pinned)?,
             Edit::SeeTurn { session, turn } => self.see_turn(&session, turn)?,
+            Edit::ContinueAfterQuota { session, turn, on } => {
+                self.continue_after_quota(session, &turn, on, crate::time::now())?
+            }
             Edit::ReviewBranch {
                 parent,
                 child,

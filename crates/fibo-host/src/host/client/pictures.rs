@@ -20,6 +20,8 @@ pub(super) struct Target {
     strict: bool,
     /// The input count of the review a reply answers: see `say::still_waits`.
     pub(super) review: Option<u64>,
+    /// Typed while its user is not there: see `say::left_alone`.
+    pub(super) unattended: bool,
 }
 
 impl Target {
@@ -45,6 +47,7 @@ impl Target {
             control,
             strict,
             review: None,
+            unattended: false,
         })
     }
 
@@ -58,6 +61,7 @@ impl Target {
             control: Some(target.clone()),
             strict: true,
             review: None,
+            unattended: false,
         })
     }
 
@@ -94,6 +98,9 @@ impl Target {
         let target = self.clone();
         write_message_checked(shared, &self.live, id, bytes, pasting, move |host, id| {
             target.check_session(host, id)?;
+            if let Some(seen) = target.control.as_ref().filter(|_| target.unattended) {
+                typing::say::left_alone(host, id, seen, pasting)?;
+            }
             match (&target.control, target.review) {
                 (Some(seen), Some(input)) => {
                     typing::say::still_waits(host, id, seen, pasting.then_some(input))

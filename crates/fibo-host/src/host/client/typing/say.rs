@@ -39,6 +39,47 @@ pub(in crate::host::client) fn send(
     })
 }
 
+/// Text the user ticked to go out once a condition holds, minutes or days later
+/// (`host/scheduled`), to the turn they ticked.
+pub(in crate::host) fn send_scheduled(
+    shared: &Shared,
+    id: &str,
+    text: &str,
+    target: &ControlTarget,
+) -> io::Result<()> {
+    let mut bound = pictures::Target::of(&*lock(shared)?, id, target).map_err(not_typed)?;
+    bound.unattended = true;
+    send_message(
+        shared,
+        id,
+        text,
+        Some(b"\r"),
+        MessageTarget::Pictures(&bound),
+    )
+}
+
+/// What a message written with nobody there needs besides its turn and no open menu: an
+/// Agent at rest, and before the paste an empty input box, whose words the Enter would send
+/// along. `idle_input` cannot say either: it counts input since a card was looked at, and only
+/// for a turn that waits for review, while this one ended on an error, perhaps days ago.
+pub(in crate::host::client) fn left_alone(
+    host: &Host,
+    id: &str,
+    target: &ControlTarget,
+    pasting: bool,
+) -> io::Result<()> {
+    report_allowed(host, id, target)?;
+    if pasting {
+        crate::host::scheduled::box_empty(host, id)?;
+    }
+    Ok(())
+}
+
+/// Whether the screen of `id` shows something of its Agent's waiting for an answer.
+pub(in crate::host) fn prompt_shown(host: &Host, live: &live::Live, id: &str) -> bool {
+    message_allowed(host, live, id).is_err()
+}
+
 /// A reply from 逐个验收 goes to a turn that still waits for review. Before the paste the input
 /// count must be the one its card showed: anything typed since may sit half-written in the
 /// prompt. Our own paste moves the count, so the key after it is not held to it.

@@ -228,6 +228,13 @@ pub enum Edit {
         session: String,
         turn: String,
     },
+    /// Ticks or unticks 额度恢复后接着做 on the card showing `turn` of `session`. Sent only
+    /// to a host that lists `Workspace::scheduled`.
+    ContinueAfterQuota {
+        session: String,
+        turn: String,
+        on: bool,
+    },
     /// Link an existing session to a review item, or remove that exact link.
     ReviewBranch {
         parent: String,

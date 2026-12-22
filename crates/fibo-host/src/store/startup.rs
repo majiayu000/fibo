@@ -1,5 +1,5 @@
 //! Open, validate and stage the workspace before the host starts serving.
-use super::{db_error, outcome_turns, requests, starts, Store, SCHEMA_VERSION};
+use super::{db_error, outcome_turns, requests, scheduled, starts, Store, SCHEMA_VERSION};
 use fibo_core::model::{ProcessState, Workspace};
 use rusqlite::{Connection, OpenFlags};
 use std::{collections::HashSet, io, path::Path};
@@ -105,6 +105,7 @@ impl Store {
         db.execute_batch(outcome_turns::SCHEMA).map_err(db_error)?;
         db.execute_batch(requests::TABLE).map_err(db_error)?;
         db.execute_batch(starts::TABLE).map_err(db_error)?;
+        db.execute_batch(scheduled::TABLE).map_err(db_error)?;
         check_tab_layout(root, &db)?;
         if version != SCHEMA_VERSION {
             db.pragma_update(None, "user_version", SCHEMA_VERSION)
@@ -159,6 +160,7 @@ impl Store {
                 session.current = false;
             }
         }
+        workspace.settle_interrupted_schedule(fibo_core::time::now());
         workspace.revision += 1;
         Self::write_workspace(&self.0, &before, &workspace, None)?;
         Ok(workspace)

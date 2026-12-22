@@ -5,6 +5,7 @@ mod archive;
 mod outcome_turns;
 pub(crate) mod reclaim;
 mod requests;
+mod scheduled;
 mod starts;
 mod startup;
 mod trim;
@@ -301,6 +302,7 @@ impl Store {
         if can_read("agent_starts")? {
             starts::load(&self.0, &mut w)?;
         }
+        scheduled::load(&self.0, &mut w, can_read("scheduled")?)?;
         Ok(w)
     }
     #[cfg(test)]
@@ -453,6 +455,7 @@ impl Store {
         }
         // After its terminal's row, which it refers to.
         starts::save(tx, before, w)?;
+        scheduled::save(tx, before, w)?;
         let order_changed = before.tabs.len() != w.tabs.len()
             || before.tabs.iter().zip(&w.tabs).any(|(a, b)| a.id != b.id);
         if order_changed {

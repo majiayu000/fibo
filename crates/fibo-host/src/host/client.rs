@@ -9,7 +9,7 @@ mod last_dir;
 mod launch;
 mod modes;
 mod new_worktree;
-mod once;
+pub(super) mod once;
 mod pictures;
 mod plugins;
 mod pr_status;
@@ -207,7 +207,7 @@ fn hand_over_until(stream: local::Stream, shared: &Shared, deadline: Instant) ->
         host.retry_agent_exits()?;
         // The last byte can reach the PTY before a named input or a child report
         // has recorded its result. Let the original host settle it before handoff.
-        if host.report_back.is_sending() || once::is_sending() || launch::checking_out() {
+        if host.typing_for_someone() || launch::checking_out() {
             drop(host);
             if Instant::now() >= deadline {
                 return Err(io::Error::new(

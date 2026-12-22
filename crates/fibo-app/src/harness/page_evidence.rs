@@ -259,6 +259,15 @@ pub(super) fn start(
                         "{name}: selected history page {last_page} and checked the expected results"
                     );
                 }
+                // A covered window draws nothing by itself: start the slide-in now, so the
+                // shot after the wait has the drawer in place.
+                if name == "BoardDrawer" {
+                    cx.update_window(handle.into(), |_, window, app| {
+                        window.refresh();
+                        window.draw(app).clear(app);
+                    })
+                    .unwrap();
+                }
                 // Starting an Agent and placing the task text takes a few quiet checks.
                 let settle = match name {
                     "TodoStart" => 4,

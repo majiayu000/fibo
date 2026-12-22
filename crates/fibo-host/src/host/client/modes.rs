@@ -270,6 +270,7 @@ mod tests {
             hooks: Default::default(),
             report_back: Default::default(),
             shell_watch: Default::default(),
+            scheduler: Default::default(),
             reconciled: HashMap::new(),
         };
         let shared = Arc::new(Mutex::new(host));

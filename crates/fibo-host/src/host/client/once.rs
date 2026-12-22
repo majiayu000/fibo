@@ -37,7 +37,7 @@ impl Drop for NamedInput<'_> {
     }
 }
 
-pub(super) fn is_sending() -> bool {
+pub(in crate::host) fn is_sending() -> bool {
     !ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
 }
 

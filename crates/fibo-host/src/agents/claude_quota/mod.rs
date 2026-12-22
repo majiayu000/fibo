@@ -19,6 +19,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> io::Result<()> {
     match args.next().as_deref() {
         Some("status") => status::run(PathBuf::from(args.next().ok_or_else(usage_error)?)),
         Some("usage") => usage::run(&data_dir()?),
+        Some("now") => usage::now(),
         Some("setup") => settings::setup(&data_dir()?),
         Some("teardown") => settings::teardown(&data_dir()?),
         _ => Err(usage_error()),
@@ -26,7 +27,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> io::Result<()> {
 }
 
 fn usage_error() -> io::Error {
-    io::Error::other("用法：fibo claude-quota status <数据目录> | usage | setup | teardown")
+    io::Error::other("用法：fibo claude-quota status <数据目录> | usage | now | setup | teardown")
 }
 
 /// Fibo hands a plugin command its data directory.

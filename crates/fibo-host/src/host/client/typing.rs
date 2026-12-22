@@ -2,6 +2,7 @@
 use super::*;
 
 pub(super) mod say;
+pub(in crate::host) use say::{prompt_shown, send_scheduled};
 
 /// A paste from outside the app, plus Enter as its own write: an Agent that sees the
 /// Enter inside the paste would take it as a newline in the prompt, not a submit.

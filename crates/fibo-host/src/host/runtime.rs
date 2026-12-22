@@ -378,6 +378,7 @@ pub(super) fn serve_runtime(
         hooks: Default::default(),
         report_back: report_back::ReportBack::default(),
         shell_watch: Default::default(),
+        scheduler: Default::default(),
         reconciled: HashMap::new(),
         workspace,
         terminals: HashMap::new(),
@@ -525,6 +526,7 @@ pub(super) fn serve_runtime(
     archive::start_archiving(&host);
     crate::store::reclaim::start(root);
     shell_watch::start(&host)?;
+    super::scheduled::start(&host)?;
     background_jobs::start(&host, &index.roots);
     super::history_reader::start(&host);
     start_subscription(Arc::clone(&host), index);
