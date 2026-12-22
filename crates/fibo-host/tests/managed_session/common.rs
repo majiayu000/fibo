@@ -31,6 +31,14 @@ impl Host {
             None,
         )
     }
+    /// A host whose config folder (machines.json, relay-links) is its own under its root,
+    /// so a request that joins another computer never writes the user's.
+    pub(crate) fn start_with_own_config() -> Self {
+        let lease = FixtureLease::Shared {
+            _guard: FIXTURES.read().unwrap_or_else(|e| e.into_inner()),
+        };
+        Self::with_options(lease, None, true)
+    }
     pub(crate) fn start_with_submit_window_ms(ms: u64) -> Self {
         Self::with_lease_and_window(
             FixtureLease::Shared {
@@ -51,8 +59,14 @@ impl Host {
         Self::with_lease_and_window(lease, None)
     }
     fn with_lease_and_window(lease: FixtureLease, submit_window_ms: Option<u64>) -> Self {
+        Self::with_options(lease, submit_window_ms, false)
+    }
+    fn with_options(lease: FixtureLease, submit_window_ms: Option<u64>, own_config: bool) -> Self {
         let root = std::env::temp_dir().join(format!("kl-{}", uuid::Uuid::new_v4().simple()));
         let mut command = fixture_command(&root);
+        if own_config {
+            command.env("XDG_CONFIG_HOME", root.join("config"));
+        }
         if let Some(ms) = submit_window_ms {
             command.env("FIBO_TEST_SUBMIT_WINDOW_MS", ms.to_string());
         }

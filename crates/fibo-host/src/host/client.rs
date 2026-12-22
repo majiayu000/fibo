@@ -10,6 +10,7 @@ pub(super) mod launch;
 mod modes;
 mod new_worktree;
 pub(super) mod once;
+mod pairing;
 mod pictures;
 mod plugins;
 mod pr_status;
@@ -672,21 +673,9 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             supervisor(shared)?.configure(enabled, relay, key, also)?;
             Ok(Reply::Ok)
         }
-        Request::RemotePair { name, role } => {
-            let remote = supervisor(shared)?;
-            let relay = remote.relay();
-            if relay.is_empty() {
-                return Err(io::Error::other(t!("先填中继地址")));
-            }
-            let role = crate::devices::parse_role(&role)?;
-            let name = Some(name.trim())
-                .filter(|n| !n.is_empty())
-                .unwrap_or(t!("手机"));
-            let alts: Vec<String> = remote.also().into_iter().map(|a| a.relay).collect();
-            let (_, link) = crate::devices::pair_link(&remote.socket(), &relay, &alts, name, role)?;
-            remote.refresh();
-            Ok(Reply::Text(link))
-        }
+        Request::RemotePair { name, role } => pairing::phone(&*supervisor(shared)?, &name, &role),
+        Request::RemotePairComputer { name } => pairing::computer(&*supervisor(shared)?, &name),
+        Request::RemoteJoin { link, name } => pairing::join(&link, name.as_deref()),
         Request::RemoteDevice { device, change } => {
             let remote = supervisor(shared)?;
             let socket = remote.socket();

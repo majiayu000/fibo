@@ -34,7 +34,7 @@
 
 - `via` 的意思不变：只认这个字段的旧版 Fibo 照它走一条路。`auto` 为 true 时，新版两条都连，先通过 Fibo 握手的路线先用，之后按下面的规则换。
 - 有没有中继这条路，看 `<config>/relay-links/<host>.link` 在不在。`auto` 为 true 但没有链接文件，就只走 ssh，悬停时说「中继：没配对」。
-- 怎么写：`join` 碰到已有的 ssh 机器，保持 `via: ssh`，并设 `auto: true`；`join` 一台新机器，写 `via: relay`，不设 `auto`，因为 ssh 连不连得上不知道，用户可以在设置里打开。设置里的「路线」：自动写 `auto: true`，只走 ssh 或只走中继写对应的 `via`，并去掉 `auto`。
+- 怎么写：`join` 碰到已有的 ssh 机器，保持 `via: ssh`，并设 `auto: true`；`join` 一台新机器，先试 `ssh <名字>`：答出的机器 id 和配对链接里一样，就写 `auto: true`（via 缺省为 ssh）；否则写 `via: relay`，不设 `auto`，用户可以在设置里打开（12-16 起，[pair-back](../decisions/2026-12-16-pair-back.md)；之前只写中继）。设置里的「路线」：自动写 `auto: true`，只走 ssh 或只走中继写对应的 `via`，并去掉 `auto`。
 - 旧数据：没有 `auto` 的条目和今天完全一样。#638 之后被 `join` 从 ssh 改成 `relay` 的条目，新版不自动改回来，因为分不清用户是不是故意的；设置里点「自动」就恢复。
 - 旧版读新文件：Spec 没有 `deny_unknown_fields`，旧版会忽略 `auto`，按 `via` 走。不新增 `via: "auto"`，因为旧版读到不认识的值会整份 `machines.json` 报格式错误，所有机器都不见了（`machines.rs` 的 `load_from`）。
 
