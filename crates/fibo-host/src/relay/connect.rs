@@ -36,6 +36,8 @@ enum Ended {
     /// (#69): either way leaving for good hands the code over, so it tries again later.
     Replaced,
     Lost(String),
+    /// `--new-code` replaced the machine code: registered again at once, under the new one.
+    NewCode,
 }
 
 /// How long a machine pushed off by another connection on its code waits before it takes
@@ -74,6 +76,14 @@ fn after(
             );
             Ok((REPLACED_WAIT, why, RemoteState::Connecting))
         }
+        Ended::NewCode => {
+            *wait = Duration::from_secs(1);
+            Ok((
+                Duration::ZERO,
+                t!("配对码已更换，正在重新连接").into(),
+                RemoteState::Connecting,
+            ))
+        }
         Ended::Lost(why) => {
             if was_up {
                 *wait = Duration::from_secs(1);
@@ -99,9 +109,23 @@ pub(super) async fn stay_connected(
 ) -> io::Result<()> {
     let mut wait = Duration::from_secs(1);
     let mut routes = RouteCache::default();
+    let mut code = code.clone();
     loop {
-        let (ended, was_up) =
-            connect_with_cache(base, code, key.as_deref(), &name, socket, live, &mut routes).await;
+        // `--new-code` is another process: it leaves this one only the file to notice.
+        if let Ok(Some(saved)) = devices::saved_code(socket) {
+            code = saved;
+        }
+        routes.registered_as(&code);
+        let (ended, was_up) = connect_with_cache(
+            base,
+            &code,
+            key.as_deref(),
+            &name,
+            socket,
+            live,
+            &mut routes,
+        )
+        .await;
         let (pause, again, state) = after(ended, was_up, &mut wait)?;
         log::warn!("和中继断开：{again:?}");
         live.state(state, again);
@@ -151,6 +175,11 @@ async fn connect_with_cache(
             routes_cache.last_valid().unwrap_or_default()
         }
     };
+    // After the routes: `--new-code` saves the code before it pairs, so a route made under a
+    // new code is never read here without the new code being seen too.
+    if routes_cache.code_replaced(socket) {
+        return (Ended::NewCode, false);
+    }
     let hash = wire::token_hash(&code.token());
     // Nothing secret in the URL: proxies log it, and the hash is all it takes to register as
     // this machine (#69). The relay never read a query here; the hash goes in `Register`.
@@ -274,6 +303,11 @@ async fn connect_with_cache(
             // within HANDSHAKE_LIMIT, including proof of the channel key afterward.
             _ = recheck.tick() => {
                 let (paired_ok, next_routes) = routes_cache.refresh_status(socket);
+                // Before the routes go out: published under the old code, they would be leased
+                // to it, and the relay would refuse them to the new one for days.
+                if routes_cache.code_replaced(socket) {
+                    break Ended::NewCode;
+                }
                 match next_routes {
                     Ok(routes) => {
                         if routes != sent {
