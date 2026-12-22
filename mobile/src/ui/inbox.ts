@@ -4,6 +4,7 @@
 import { tr } from '../i18n';
 import type { Card, Machine } from '../remote/hub';
 import { cardTitle } from './format';
+import { isWindowsFolder, windowsPathKey } from './spaces';
 import { rank, spaceName, statusKey, statusWord } from './status';
 
 export type Item = { m: Machine; c: Card };
@@ -305,10 +306,13 @@ export const namesComputer = (machines: Linked[]) => machines.filter((m) => m.st
 /** Every conversation, 稍后提醒 and 已处理 too, narrowed to a space and to words in its title, space or directory. */
 export function searchCards(a: Arranged, query: string, space: string | null): Item[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const paths = /[\\/]/.test(query) ? words.map(windowsPathKey) : [];
   return [...a.pinned, ...a.rest, ...a.later, ...a.done].filter((i) => {
     const name = spaceName(i.m, i.c);
     if (space !== null && name !== space) return false;
     const hay = [cardTitle(i.c), name, i.c.cwd, i.c.branch].filter(Boolean).join(' ').toLowerCase();
-    return words.every((w) => hay.includes(w));
+    // Accept typed or pasted separators for the directory only. Keep all literal matches.
+    const folder = paths.length && isWindowsFolder(i.c.cwd) ? windowsPathKey(i.c.cwd) : '';
+    return words.every((w, n) => hay.includes(w) || (paths[n] && folder.includes(paths[n])));
   });
 }

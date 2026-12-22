@@ -509,6 +509,35 @@ describe('the home screen', () => {
     expect(namesComputer([{ name: 'a', status: 'online' }, { name: 'b', status: 'online' }])).toBe(true);
   });
 
+  test('Windows directory words take either slash, including for deferred and done cards', () => {
+    const m = {
+      ...one([
+        card('drive', 'running', 0, { title: 'Build', cwd: 'C:\\My Work\\Fibo' }),
+        card('slash', 'running', 0, { space: 'b', cwd: 'D:/work/fibo', outcome: 'deferred' }),
+        card('unc', 'review', 0, { space: 'b', cwd: '\\\\?\\UNC\\Team\\Share\\Fibo', outcome: 'done' }),
+      ]),
+      spaces: { s: 'Dev', b: 'Other' },
+    };
+    const a = arrange([m], []);
+    expect(ids(searchCards(a, 'build c:/my work/FIBO', null))).toEqual(['drive']);
+    expect(ids(searchCards(a, 'work\\fibo', null))).toEqual(['drive', 'slash']);
+    expect(ids(searchCards(a, 'work/fibo', 'Other'))).toEqual(['slash']);
+    expect(ids(searchCards(a, '//team/share/fibo', null))).toEqual(['unc']);
+  });
+
+  test('only Windows directories get slash aliases, not POSIX names, titles, spaces or branches', () => {
+    const m = {
+      ...one([
+        card('unix', 'running', 0, { cwd: '/src/one\\two' }),
+        card('win', 'running', 0, { cwd: 'C:\\Else', title: 'one\\two', branch: 'feature/thing' }),
+      ]),
+      spaces: { s: 'group\\name' },
+    };
+    const a = arrange([m], []);
+    for (const q of ['one/two', 'group/name', 'feature\\thing', '\\\\?\\']) expect(searchCards(a, q, null)).toEqual([]);
+    expect(ids(searchCards(a, 'one\\two', null))).toEqual(['unix', 'win']);
+  });
+
   test('search finds title, space and directory, in 稍后提醒 and 已处理 too, narrowed to a space', () => {
     const m = {
       ...one([
