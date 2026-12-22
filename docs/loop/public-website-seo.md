@@ -23,3 +23,8 @@ Before launch: no GitHub Pages site or product-site Search Console property veri
 
 ## 8. Decision
 Adopt the static site if public and browser checks pass. Do not add a framework, duplicate documentation platform, or analytics account for this scope. Indexing and growth remain unverified until Google reports actual data. Update this record with acceptance and deployment evidence.
+
+## 9. 2026-12-22 review
+Found: Google has at least ten fibo.page addresses, but the first page for "run multiple claude code codex agents parallel mac app" did not include Fibo. The Chinese home page had no address of its own, the home page had lost its structured data, six of seven English posts had descriptions over 300 characters, and the first view downloaded about 3.4 MB.
+Decided (adopted): `zh/` is built from the English page by `scripts/build-site.py` at deploy time; head text is held to a width by `scripts/test_build_site.py`; large pictures load when they are about to be seen.
+Open: pages for the words people search (running several agents, compared with tmux) are not written. Search Console figures and Bing were not read. Check that `zh/` is indexed and compare impressions two weeks after deployment.

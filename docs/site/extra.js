@@ -8,7 +8,6 @@
   if (motionSw && matchMedia('(prefers-reduced-motion: reduce)').matches && motionSw.getAttribute('aria-checked') === 'true') motionSw.click();
   const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
   const load = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
-  const redraw = [];                       // 换语言时要重画的动态文字
   const zh = () => root.lang === 'zh-CN';
   const T = (en, cn) => zh() ? cn : en;
 
@@ -26,7 +25,7 @@
     if (note) note.textContent = (mode === 'auto' ? hm + ' · ' : '') + line;
   }
   $$('.skyctl button').forEach(b => b.addEventListener('click', () => setSky(b.dataset.sky)));
-  setSky('day'); redraw.push(() => setSky(skyMode));   // 默认固定白天，Auto 才按时间换
+  setSky('day');   // 默认固定白天，Auto 才按时间换
 
   /* ---------- 首屏截图上轮流弹出的提醒 ---------- */
   const toasts = $('#toasts');
@@ -48,7 +47,6 @@
       timer = setTimeout(() => { el.classList.add('out'); timer = setTimeout(show, 1300); }, 3400);
     };
     setTimeout(show, 1400);
-    redraw.push(() => { clearTimeout(timer); k = Math.max(0, k - 1); show(); });
   }
 
   /* ---------- 关掉窗口，它们还在跑 ---------- */
@@ -68,7 +66,7 @@
     setInterval(() => { rows.forEach(r => r[3]++); draw(); }, 1000);
     $('#win-close').addEventListener('click', () => { closed = true; demo.classList.add('closed'); draw(); });
     $('#win-open').addEventListener('click', () => { closed = false; reopened = true; demo.classList.remove('closed'); draw(); });
-    draw(); redraw.push(draw);
+    draw();
   }
 
   /* ---------- 一行 printf 报状态 ---------- */
@@ -91,7 +89,7 @@
     };
     $$('#osc-states button').forEach(b => b.addEventListener('click', () => { state = b.dataset.s; draw(); }));
     p.addEventListener('input', draw);
-    draw(); redraw.push(draw);
+    draw();
   }
 
   /* ---------- agent 生 agent：每个跑完一轮的 agent 再起一个 ---------- */
@@ -133,7 +131,7 @@
     stepBtn.addEventListener('click', () => { touched = true; stop(); if (cur < G - 1) { cur++; draw(); } });
     $('#tree-reset').addEventListener('click', () => { touched = false; stop(); cur = 0; draw(); if (seen) play(); });
     new IntersectionObserver(es => { seen = es[0].isIntersecting; seen ? play() : stop(); }, { threshold: .4 }).observe(tree);
-    draw(); redraw.push(draw);
+    draw();
   }
 
   /* ---------- 30 秒短片：点了才加载、才播放 ---------- */
@@ -282,46 +280,21 @@
   setTheme(load('fibo-landing-theme') === 'dark' ? 'dark' : 'light');
   if (themeBtn) themeBtn.addEventListener('click', () => setTheme(root.dataset.theme === 'dark' ? 'light' : 'dark'));
 
-  /* ---------- 中文 / English：按元素的英文原文查表替换 ---------- */
-  // 词条是 [英文原文的开头, 中文]：短的要完全相同，24 个字符以上的按开头匹配，取最长的那条
-  const LIST = window.FIBO_ZH || [], EXACT = new Map(LIST), used = window.FIBO_ZH_USED = new Set();
-  const find = key => {
-    if (EXACT.has(key)) { used.add(key); return EXACT.get(key); }
-    let best = null;
-    for (const [k, v] of LIST) if (k.length >= 24 && key.startsWith(k) && (!best || k.length > best[0].length)) best = [k, v];
-    if (best) used.add(best[0]);
-    return best ? best[1] : undefined;
-  };
-  const INLINE = new Set(['EM', 'B', 'I', 'CODE', 'BR', 'KBD', 'SPAN', 'STRONG', 'SMALL', 'U']);
-  const norm = s => s.replace(/\s+/g, ' ').trim();
-  const langBtn = $('#langbtn'), title = document.title;
-  function setLang(lang) {
-    root.lang = lang === 'zh' ? 'zh-CN' : 'en';
-    save('fibo-landing-lang', lang);
-    $$('h1,h2,h3,h4,p,a,button,summary,li,small,span,output').forEach(el => {
-      if (!el.isConnected || el.closest('svg,[data-noi18n]')) return;
-      const key = el.dataset.en !== undefined ? el.dataset.en : norm(el.textContent);
-      const cn = find(key);
-      if (cn === undefined) return;
-      const kids = [...el.children];
-      if (kids.every(c => INLINE.has(c.tagName))) {
-        if (el.dataset.en === undefined) { el.dataset.en = key; el._html = el.innerHTML; }
-        el.innerHTML = lang === 'zh' ? cn : el._html;
-      } else {
-        // 里面有图标、按钮之类：只换那一段文字
-        const tn = [...el.childNodes].filter(n => n.nodeType === 3 && n.nodeValue.trim());
-        if (tn.length !== 1) return;
-        if (el.dataset.en === undefined) { el.dataset.en = key; el._text = tn[0].nodeValue; }
-        tn[0].nodeValue = lang === 'zh' ? cn.replace(/<[^>]+>/g, '') : el._text;
-      }
+  /* ---------- 中文 / English ---------- */
+  // 中文首页是 zh/ 下自己的一页，由 scripts/build-site.py 按 i18n.js 的词表生成；这里只记住读者选了哪种，
+  // 英文页开头据此转到中文页。脚本后写进去的英文，在中文页上按同一张词表补换。
+  const langBtn = $('#langbtn');
+  if (langBtn) ['click', 'auxclick'].forEach(e => langBtn.addEventListener(e, () => save('fibo-landing-lang', zh() ? 'en' : 'zh')));
+  if (zh()) {
+    const words = new Map(window.FIBO_ZH || []);
+    $$('p,a,button,li,small,span,output').forEach(el => {
+      if (el.children.length || el.closest('svg,[data-noi18n]')) return;
+      const cn = words.get(el.textContent.trim());
+      if (cn !== undefined) el.innerHTML = cn;
     });
-    // 博客：blog/ 和 blog/<文章>/ 的中文版都是后面加 zh.html；文章封面中文是 00-cover.webp，英文是 00-cover-en.webp
-    $$('a[href^="blog/"]').forEach(x => x.setAttribute('href', x.getAttribute('href').replace(/zh\.html$/, '') + (lang === 'zh' ? 'zh.html' : '')));
-    $$('.bpost img').forEach(x => x.setAttribute('src', x.getAttribute('src').replace(/00-cover(-en)?\.webp$/, lang === 'zh' ? '00-cover.webp' : '00-cover-en.webp')));
-    document.title = lang === 'zh' ? 'Fibo：在 Mac 上同时跑很多个 Coding Agent' : title;
-    if (langBtn) { langBtn.textContent = lang === 'zh' ? 'EN' : '中文'; langBtn.setAttribute('aria-label', lang === 'zh' ? 'Switch to English' : '切换到中文'); }
-    redraw.forEach(f => f());
   }
-  if (langBtn) langBtn.addEventListener('click', () => setLang(zh() ? 'en' : 'zh'));
-  if (load('fibo-landing-lang') === 'zh') setLang('zh');
+
+  /* ---------- 大幅背景图：快滚到时才下载 ---------- */
+  const near = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('near'); near.unobserve(e.target); } }), { rootMargin: '1200px 0px' });
+  $$('.canvas,.desk,.start,.sp-panel,.plug,.motion').forEach(el => near.observe(el));
 })();
