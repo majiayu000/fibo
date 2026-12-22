@@ -1,7 +1,7 @@
 /* /blog: the home page's look (polish.css, extra.css) carried over to long posts.
    Same tokens, the same nav over the same hero picture, the same night footer. */
-@font-face{font-family:Fraunces;src:url(../fonts/Fraunces.ttf) format("truetype");font-weight:100 900;font-style:normal;font-display:swap}
-@font-face{font-family:Fraunces;src:url(../fonts/Fraunces-Italic.ttf) format("truetype");font-weight:100 900;font-style:italic;font-display:swap}
+@font-face{font-family:Fraunces;src:url(../fonts/Fraunces.woff2) format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:Fraunces;src:url(../fonts/Fraunces-Italic.woff2) format("woff2");font-weight:100 900;font-style:italic;font-display:swap}
 :root{
   --ink:#141a2e; --body:#474e63; --soft:#6f7589; --line:#e8e4da; --paper:#fbfaf6; --mist:#f4f1ea; --card:#fff;
   --night:#0c1024; --night-line:rgba(255,255,255,.1); --night-body:rgba(255,255,255,.62);

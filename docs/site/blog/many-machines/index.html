@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>One Window for Terminals on Every Machine: Fibo’s Multi-Host Architecture and Slow-Link Sync Design · Fibo Blog</title>
-<meta name="description" content="How Fibo lets one desktop window operate terminals across multiple machines: why we dropped our separate remote UI, how one ssh -L socket tunnel unified 85 native RPCs, how we decoupled per-window view chrome from per-host state, and how we shrank refreshes from 3.59 MB to 660 bytes on a 54 KB/s link.">
+<title>One window for the terminals on every machine · Fibo Blog</title>
+<meta name="description" content="How one ssh -L tunnel lets a Fibo window drive terminals on several machines, and how a refresh on a 54 KB/s link shrank from 3.59 MB to 660 bytes.">
 <link rel="canonical" href="https://fibo.page/blog/many-machines/">
 <link rel="alternate" hreflang="en" href="https://fibo.page/blog/many-machines/">
 <link rel="alternate" hreflang="zh-CN" href="https://fibo.page/blog/many-machines/zh.html">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Fibo">
 <meta property="og:title" content="One Window for Terminals on Every Machine: Fibo’s Multi-Host Architecture and Slow-Link Sync Design">
-<meta property="og:description" content="Protocol unification over ssh -L, isolating localhost assumptions, decoupling view chrome from host state, and shrinking refreshes 5,400× from 3.59 MB to 660 bytes.">
+<meta property="og:description" content="How one ssh -L tunnel lets a Fibo window drive terminals on several machines, and how a refresh on a 54 KB/s link shrank from 3.59 MB to 660 bytes.">
 <meta property="og:url" content="https://fibo.page/blog/many-machines/">
 <meta property="og:image" content="https://fibo.page/blog/many-machines/images/00-cover-en.webp">
 <meta name="twitter:card" content="summary_large_image">
@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="alternate" type="application/atom+xml" title="Fibo Blog" href="../feed.xml">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "One Window for Terminals on Every Machine: Fibo’s Multi-Host Architecture and Slow-Link Sync Design", "description": "How Fibo lets one desktop window operate terminals across multiple machines: why we dropped our separate remote UI, how one ssh -L socket tunnel unified 85 native RPCs, how we decoupled per-window view chrome from per-host state, and how we shrank refreshes from 3.59 MB to 660 bytes on a 54 KB/s link.", "image": "https://fibo.page/blog/many-machines/images/00-cover-en.webp", "datePublished": "2026-11-16", "dateModified": "2026-11-16", "inLanguage": "en", "mainEntityOfPage": "https://fibo.page/blog/many-machines/", "author": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/"}, "publisher": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/", "logo": {"@type": "ImageObject", "url": "https://fibo.page/brand/apple-touch-icon.png"}}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "One Window for Terminals on Every Machine: Fibo’s Multi-Host Architecture and Slow-Link Sync Design", "description": "How one ssh -L tunnel lets a Fibo window drive terminals on several machines, and how a refresh on a 54 KB/s link shrank from 3.59 MB to 660 bytes.", "image": "https://fibo.page/blog/many-machines/images/00-cover-en.webp", "datePublished": "2026-11-16", "dateModified": "2026-11-16", "inLanguage": "en", "mainEntityOfPage": "https://fibo.page/blog/many-machines/", "author": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/"}, "publisher": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/", "logo": {"@type": "ImageObject", "url": "https://fibo.page/brand/apple-touch-icon.png"}}}</script>
 <link rel="stylesheet" href="../post.css">
 
 <script>(()=>{const r=document.documentElement,k='fibo-landing-theme';try{r.dataset.theme=localStorage.getItem(k)==='dark'?'dark':'light';localStorage.setItem('fibo-landing-lang','en')}catch(e){}

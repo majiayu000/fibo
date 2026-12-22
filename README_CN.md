@@ -17,7 +17,7 @@ Fibo 是原生 macOS 工作台。用独立终端运行 Claude Code、Codex 等 [
 [![Rust](https://img.shields.io/badge/Rust-1.99-B7410E?style=flat-square&logo=rust&logoColor=white)](rust-toolchain.toml)
 [![GPUI](https://img.shields.io/badge/UI-GPUI-084CCF?style=flat-square&logo=zedindustries&logoColor=white)](https://gpui.rs/)
 [![libghostty](https://img.shields.io/badge/terminal-libghostty-3551F3?style=flat-square&logo=ghostty&logoColor=white)](https://github.com/ghostty-org/ghostty)
-[![Website](https://img.shields.io/badge/website-fibo.page-111111?style=flat-square)](https://fibo.page)
+[![Website](https://img.shields.io/badge/website-fibo.page-111111?style=flat-square)](https://fibo.page/zh/)
 
 [![12 agents built in](https://img.shields.io/badge/agents-12%20built%20in-555?style=flat-square)](#03--什么-agent-都能接)
 [![Claude Code](https://img.shields.io/badge/-Claude%20Code-D97757?style=flat-square&logo=claude&logoColor=white)](#03--什么-agent-都能接)
@@ -30,7 +30,7 @@ Fibo 是原生 macOS 工作台。用独立终端运行 Claude Code、Codex 等 [
 [![Qoder CLI](https://img.shields.io/badge/-Qoder%20CLI-2E7D32?style=flat-square)](#03--什么-agent-都能接)
 [![Hermes, Droid, Pi, oh-my-pi](https://img.shields.io/badge/-%2B%20Hermes%2C%20Droid%2C%20Pi%2C%20oh--my--pi-777?style=flat-square)](#03--什么-agent-都能接)
 
-[安装](#安装) · [界面](#能做什么) · [官网](https://fibo.page) · [博客](https://fibo.page/blog/zh.html) · [问答](#常见问题) · [English](README.md)
+[安装](#安装) · [界面](#能做什么) · [官网](https://fibo.page/zh/) · [博客](https://fibo.page/blog/zh.html) · [问答](#常见问题) · [English](README.md)
 
 <img src="docs/readme/eight.svg" alt="天台上从 1 只兔子变成 2、3、5、8 只。戴耳机的那只举手了，它有个问题要问你。" width="960" />
 
