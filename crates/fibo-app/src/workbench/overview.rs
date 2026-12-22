@@ -63,6 +63,8 @@ pub(super) struct OverviewState {
     pub(super) agent: Option<fibo_core::model::Agent>,
     /// The session whose detail drawer is open on the board.
     pub(super) drawer: Option<String>,
+    /// 「让它修」: the text about to go to a session, over the board.
+    pub(super) ci: super::ci_fix::CiFix,
     /// The column a dragged card hangs over, and the column it came from.
     pub(super) drop_over: Option<(super::board::Column, super::board::Column)>,
     /// The card picked up off the board, or flying after its drop.

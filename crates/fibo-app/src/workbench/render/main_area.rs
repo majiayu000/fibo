@@ -151,6 +151,15 @@ impl Workbench {
                             cx.stop_propagation();
                             return;
                         }
+                        // The text about to be sent is over the drawer: only Esc reaches it.
+                        if this.overview.ci.is_open() && !k.modifiers.modified() {
+                            if k.key == "escape" {
+                                this.overview.ci.dismiss();
+                                cx.notify();
+                            }
+                            cx.stop_propagation();
+                            return;
+                        }
                         // The board's drawer walks its column with j/k or the arrows.
                         if this.overview.drawer.is_some() && !k.modifiers.modified() {
                             let by = match k.key.as_str() {

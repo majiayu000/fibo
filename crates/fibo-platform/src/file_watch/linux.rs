@@ -83,7 +83,7 @@ impl Watches {
         while let Some(dir) = pending.pop() {
             match self.add(&dir, TREE) {
                 Ok(()) => (),
-                Err(e) if gone(&e) => continue,
+                Err(e) if gone(&e) || closed(&e) => continue,
                 Err(e) => return Err(e),
             }
             let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -115,7 +115,7 @@ impl Watches {
             return Ok(());
         }
         match self.add(dir, TREE) {
-            Err(e) if !gone(&e) => return Err(e),
+            Err(e) if !gone(&e) && !closed(&e) => return Err(e),
             _ => (),
         }
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -176,6 +176,12 @@ impl Watches {
             !below
         });
     }
+}
+
+/// A folder this user may not read cannot be watched. The rest of the tree still is: one
+/// such folder must not leave every log without events.
+fn closed(e: &io::Error) -> bool {
+    e.raw_os_error() == Some(libc::EACCES)
 }
 
 fn gone(e: &io::Error) -> bool {

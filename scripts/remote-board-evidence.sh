@@ -54,7 +54,7 @@ if [ "${MOORING_FIXTURE_PR:-}" = 1 ]; then
   cat > "$R/far-bin/gh" <<'SH'
 #!/bin/sh
 printf '%s\n' "$PWD" "$@" >> "$0.calls"
-echo '{"number":807,"url":"https://github.com/example/fixture/pull/807","state":"OPEN","statusCheckRollup":[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"}]}'
+echo '{"number":807,"url":"https://github.com/example/fixture/pull/807","state":"OPEN","statusCheckRollup":[{"__typename":"CheckRun","name":"Build","workflowName":"CI","detailsUrl":"https://github.com/example/fixture/actions/runs/7/job/8","status":"COMPLETED","conclusion":"FAILURE"}]}'
 SH
   cp "$R/far-bin/gh" "$R/bin/gh"
   chmod +x "$R/far-bin/gh" "$R/bin/gh"
@@ -91,7 +91,8 @@ records = [(now - 600, 'session_meta', {'id': 'far-codex', 'cwd': project, 'sour
 open(log, 'w').write(''.join(json.dumps({'timestamp': at, 'type': t, 'payload': p}, ensure_ascii=False) + '\n' for at, t, p in records))
 print(list(rpc({'Edit': {'edit': {'AddSpace': {'id': 's', 'name': 'far', 'cwd': project}}}})))
 print(list(rpc({'Edit': {'edit': {'AddSpace': {'id': 'empty', 'name': 'empty', 'cwd': ''}}}})))
-script = 'exec 3<' + log + '; printf "%s\\n" "› 整理远程看板的验收清单" "清单已整理好，请核对。"; while IFS= read -r l; do :; done'
+# Bracketed paste on, as the real CLI has it: without it the host takes no message of several lines.
+script = 'exec 3<' + log + '; printf "\\033[?2004h"; printf "%s\\n" "› 整理远程看板的验收清单" "清单已整理好，请核对。"; while IFS= read -r l; do :; done'
 print(list(rpc({'Launch': {'id': 'far', 'space': 's', 'argv': [R + '/codex', '-c', script], 'cwd': project, 'cols': 100, 'rows': 30}})))
 print(list(rpc({'Edit': {'edit': {'CreateTab': {'tab': {'id': 't', 'space': 's', 'title': '', 'default_task': None, 'layout': {'Leaf': 'far'}}}}}})))
 deadline = time.time() + 30

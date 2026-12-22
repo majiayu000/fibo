@@ -14,4 +14,8 @@ pub enum StoreError {
     Start(std::io::Error),
     Write(std::io::Error),
     Rejected(String),
+    /// Longer than the tool takes in one command; `max` is in bytes. Nothing was changed.
+    TooLong {
+        max: usize,
+    },
 }

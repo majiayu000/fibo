@@ -12,7 +12,7 @@ import { confirm, oops } from '@/actions';
 import { lang, tr } from '@/i18n';
 import { getMachine, refresh, remote, speaksV2, supports, transcribe as transcribeAudio, useHub, write } from '@/remote/hub';
 import { requestId, UnknownWrite } from '@/remote/named';
-import { getDraft, resetDraft, setDraft, useDraft } from '@/store/draft';
+import { getDraft, keepFailed, resetDraft, setDraft, useDraft } from '@/store/draft';
 import { rememberSent } from '@/store/sentPictures';
 import { Composer } from '@/ui/composer';
 import { Icon } from '@/ui/icons';
@@ -165,7 +165,7 @@ export default function NewTask() {
           images.push((await write<{ path: string }>(m.id, 'image', { data: p.base64 }, { device })).path);
         }
       }
-      if (worktree && !currentForm(started)) return true;
+      if (worktree && !currentForm(started)) throw new Error(tr('创建前离开了这一页'));
       if (worktreeKey !== undefined && !receipt) {
         receipt = { request: requestId(), images, at: Date.now() };
         worktreeRequests.set(worktreeKey, receipt);
@@ -192,7 +192,11 @@ export default function NewTask() {
     } catch (e) {
       if (worktreeKey !== undefined && !(e instanceof UnknownWrite)) worktreeRequests.delete(worktreeKey);
       // The old composer must not restore this attempt into the newly selected form.
-      if (!currentForm(started)) return true;
+      if (!currentForm(started)) {
+        keepFailed({ text: prompt, pictures });
+        oops(tr('刚才的新任务没有确认创建成功：{why}。写的内容可以在新任务页取回', { why: (e as Error).message }));
+        return true;
+      }
       oops((e as Error).message);
       return false;
     } finally {
@@ -325,6 +329,8 @@ export default function NewTask() {
           placeholder={resume ? tr('接着说什么（可以不写）') : tr('要它做什么…')}
           kept={{ text: draft.prompt, pictures: [] }}
           onKeep={keep}
+          recovered={draft.failed}
+          onRecovered={() => setDraft({ failed: undefined })}
           onTranscribe={transcribe}
           voiceOwner={voiceOwner}
         />

@@ -92,3 +92,11 @@ MOORING_LANG=zh cargo test -p fibo-app --features visual-test -- pane_menu::test
 2026-12-20 用正在运行的 Claude Code 重验时发现，程序通过 OSC 7501 上报的 `error` 也会进入关闭前的检查。用户可以确认已经显示的主程序错误。执行关闭时，终端最新读到的主程序报告必须仍和后台发布的那条一致。未发布的新错误、子任务错误、等待输入或尚未结束的工作都保留窗格。旧后台仍会保留这种出错窗格。
 
 用 `cargo test -p fibo-host --test managed_session marking_an_idle_program_error` 检查从终端上报到关窗的完整路径。上面的对照命令改用 `MOORING_FIXTURE_CODEX_LIMIT=report`，可以同时覆盖日志和终端上报。
+
+## 2026-12-22 补充 · 从看板给会话发一段话
+
+「让它修」要把一段文字发给用户在看板上看到的那条会话。它加在已有的 `ControlAgent` 里（`AgentControl::Say`），核对终端、会话和轮次，粘贴前和提交前各一次。会话停着时直接提交，在跑时用该 Agent 的排队键，有菜单或没有排队键时拒绝。可选的 `idle_input` 给验收页回话用：只在那一轮仍等你验收、终端里没有新输入时发送，不排队。
+
+旧后台不认识这个操作，窗口从 PR 结果里缺少检查名认出旧后台，不发请求。以后从窗口或手机给「看到的那一轮」发文字，也用它，不再新增一种。
+
+用 `cargo test -p fibo-host --test say_to_turn` 和 `--test managed_session review_say` 检查。
