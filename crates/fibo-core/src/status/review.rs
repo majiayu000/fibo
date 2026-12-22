@@ -31,6 +31,32 @@ pub fn review_refusal(w: &Workspace, s: &AgentSession, now: u64) -> Option<Strin
     })
 }
 
+/// Why the user's words cannot go straight to a turn that waits for review. The card and
+/// the host ask the same question. A server the turn left running is no obstacle here:
+/// nothing is closed.
+pub fn reply_refusal(w: &Workspace, s: &AgentSession, now: u64) -> Option<String> {
+    if live_terminal(w, s).is_none() {
+        return Some(t!("它没有开着的终端，这里发不了：按 C 打开会话再说").into());
+    }
+    if w.review_input(&s.id).is_none() {
+        return Some(t!("还没确认这个 Agent 的进程，暂时发不了，请稍后再试").into());
+    }
+    let state = of(w, s, now);
+    if state == Status::Waiting
+        || w.content
+            .get(&s.id)
+            .is_none_or(|c| c.live_pending || c.turn == Turn::Waiting)
+    {
+        return Some(t!("它在等你处理提问或审批，回话不能代答：按 C 打开处理").into());
+    }
+    (state != Status::Review).then(|| {
+        t!(
+            "它现在{label}，不再停在你看到的那一轮，没有发送",
+            label = state.label()
+        )
+    })
+}
+
 pub fn can_complete_review(w: &Workspace, s: &AgentSession, now: u64) -> bool {
     review_refusal(w, s, now).is_none()
 }

@@ -1,6 +1,8 @@
 //! Text, named keys and raw input typed into a terminal from outside its pane.
 use super::*;
 
+pub(super) mod say;
+
 /// A paste from outside the app, plus Enter as its own write: an Agent that sees the
 /// Enter inside the paste would take it as a newline in the prompt, not a submit.
 pub(in crate::host) fn send_text(

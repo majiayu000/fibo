@@ -245,3 +245,14 @@
 "选择支线会话" = "Select a branch conversation"
 "关联到「{title}」" = "Link to \"{title}\""
 "没有可关联的会话" = "No conversations to link"
+
+# AgentControl::Say and the reply box in 逐个验收
+"没有要发送的文字" = "There is no text to send"
+"没有确认发出（{why}）。输入框里可能留着这段文字，请先打开终端检查" = "Not confirmed as sent ({why}). The text may still be in the prompt, so check the terminal first"
+"它在等你回答，答完才能发送" = "It is waiting for your answer. Answer it before sending"
+"它正在干活，也不能排队，等这一轮结束再发" = "It is working and cannot queue messages. Send this when the turn ends"
+"你看过之后终端里又有新输入，没有发送：先打开看一下" = "Something was typed in the terminal after you looked. Nothing was sent. Open it first"
+"它没有开着的终端，这里发不了：按 C 打开会话再说" = "It has no open terminal, so nothing can be sent here. Press C to open the session"
+"还没确认这个 Agent 的进程，暂时发不了，请稍后再试" = "This Agent's process isn't confirmed yet. Try again in a moment"
+"它在等你处理提问或审批，回话不能代答：按 C 打开处理" = "It is waiting on a question or an approval, which a reply can't answer. Press C to open it"
+"它现在{label}，不再停在你看到的那一轮，没有发送" = "It's {label} now, no longer at the turn you saw. Nothing was sent"

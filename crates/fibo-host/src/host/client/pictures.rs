@@ -18,6 +18,8 @@ pub(super) struct Target {
     live: LiveTerminal,
     pub(super) control: Option<ControlTarget>,
     strict: bool,
+    /// The input count of the review a reply answers: see `say::still_waits`.
+    pub(super) review: Option<u64>,
 }
 
 impl Target {
@@ -42,6 +44,20 @@ impl Target {
             live,
             control,
             strict,
+            review: None,
+        })
+    }
+
+    /// The turn a client saw, on the terminal that shows it now.
+    pub(super) fn of(host: &Host, id: &str, target: &ControlTarget) -> io::Result<Self> {
+        agent_control::session(&host.workspace, id, target)?;
+        let live = (host.terminals.get(id).cloned())
+            .ok_or_else(|| io::Error::other("terminal not found"))?;
+        Ok(Self {
+            live,
+            control: Some(target.clone()),
+            strict: true,
+            review: None,
         })
     }
 
@@ -77,7 +93,13 @@ impl Target {
     ) -> io::Result<()> {
         let target = self.clone();
         write_message_checked(shared, &self.live, id, bytes, pasting, move |host, id| {
-            target.check_session(host, id)
+            target.check_session(host, id)?;
+            match (&target.control, target.review) {
+                (Some(seen), Some(input)) => {
+                    typing::say::still_waits(host, id, seen, pasting.then_some(input))
+                }
+                _ => Ok(()),
+            }
         })
     }
 
