@@ -23,6 +23,9 @@ mod scan_bench;
 mod scan_scope;
 #[path = "touch_tests.rs"]
 mod touch;
+#[cfg(unix)]
+#[path = "unreadable_dir_tests.rs"]
+mod unreadable_dir;
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {

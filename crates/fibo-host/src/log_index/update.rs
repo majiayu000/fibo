@@ -9,7 +9,7 @@ use fibo_core::content::Source;
 use rusqlite::{Transaction, TransactionBehavior};
 
 use super::{
-    deletion::{indexed_inode, regular_file},
+    deletion::{self, indexed_inode, regular_file},
     *,
 };
 
@@ -343,7 +343,11 @@ impl Index {
         }
         let key = path.to_string_lossy().into_owned();
         // Confirm that the log root is available before interpreting an absent file.
-        let Some(meta) = regular_file(path)? else {
+        let meta = match regular_file(path) {
+            Err(e) if deletion::unreadable(path, &e) => return Ok(PreparedUpdate::Noop(None)),
+            meta => meta?,
+        };
+        let Some(meta) = meta else {
             if self.can_confirm_absence(path)? {
                 return Ok(PreparedUpdate::Delete { key });
             }
