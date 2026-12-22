@@ -89,18 +89,23 @@ impl Target {
 }
 
 pub(super) fn send(shared: &Shared, input: &PictureInput) -> io::Result<()> {
-    crate::pictures::check_files(&input.images)?;
     let id = &input.id;
-    let target = Target::capture(shared, id, input.session.as_deref())?;
-    let submit = match input.steer {
-        Some(steer) => Some(turn_submit(shared, id, &input.text, steer)?),
-        None => input.submit.then_some(b"\r".as_slice()),
+    let ready = || -> io::Result<_> {
+        crate::pictures::check_files(&input.images)?;
+        let target = Target::capture(shared, id, input.session.as_deref())?;
+        let submit = match input.steer {
+            Some(steer) => Some(turn_submit(shared, id, &input.text, steer)?),
+            None => input.submit.then_some(b"\r".as_slice()),
+        };
+        let seen = match target.on_screen(shared, id) {
+            Ok(shown) => Some(shown),
+            Err(error) if target.strict => return Err(error),
+            Err(_) => None,
+        };
+        Ok((target, submit, seen))
     };
-    let mut seen = match target.on_screen(shared, id) {
-        Ok(shown) => Some(shown),
-        Err(error) if target.strict => return Err(error),
-        Err(_) => None,
-    };
+    // No path is pasted before this: refused here, the same request can still be sent.
+    let (target, submit, mut seen) = ready().map_err(typing::not_typed)?;
     let deadline = Instant::now() + WAIT;
     for (index, path) in input.images.iter().enumerate() {
         if let Err(error) = send_message(shared, id, path, None, MessageTarget::Pictures(&target)) {
