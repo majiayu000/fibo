@@ -21,6 +21,10 @@ pub struct TaskLog {
     pub source: Option<String>,
     #[serde(default)]
     pub notes: Vec<TaskNote>,
+    /// The day to look at it again, `YYYY-MM-DD` on this machine's calendar (`task_due`).
+    /// Logs written before this have none; an older build rewriting a log drops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,18 +74,63 @@ impl Workspace {
         ));
         parts.join("\n\n")
     }
-    /// The todo a terminal works for: its conversation's, else what its next conversation
-    /// would take. The same order a binding consumes them in.
-    pub fn terminal_task(&self, terminal: &str) -> Option<&Task> {
-        let id = match self.current_agent(terminal) {
-            Some(session) => session.task.clone()?,
-            None => match self.pending_tasks.get(terminal) {
-                Some(pending) => pending.clone()?,
-                None => self.terminal_tab(terminal)?.default_task.clone()?,
-            },
+    /// The first binding of a new conversation consumes this choice. An explicit
+    /// cancellation or a closed override must not expose the tab's default.
+    pub(super) fn next_task_id(&self, terminal: &str) -> Option<&str> {
+        let id = match self.pending_tasks.get(terminal) {
+            Some(task) => task.as_deref()?,
+            None => self.terminal_tab(terminal)?.default_task.as_deref()?,
         };
+        (!matches!(
+            self.task_outcomes.get(id),
+            Some(Outcome::Completed | Outcome::Abandoned)
+        ))
+        .then_some(id)
+    }
+
+    fn pane_task_id<'a>(
+        &'a self,
+        terminal: &str,
+        session: Option<&'a AgentSession>,
+    ) -> Option<&'a str> {
+        match session {
+            Some(s) => s.task.as_deref(),
+            None => self.next_task_id(terminal),
+        }
+    }
+
+    /// A pane may already have found the conversation it shows, including a
+    /// historical one. Its own assignment, even an empty one, is final.
+    pub fn pane_task(&self, terminal: &str, session: Option<&AgentSession>) -> Option<&Task> {
+        let id = self.pane_task_id(terminal, session)?;
         self.tasks.iter().find(|t| t.id == id)
     }
+
+    /// The current conversation's todo, or what a new conversation would take.
+    pub fn terminal_task(&self, terminal: &str) -> Option<&Task> {
+        self.pane_task(terminal, self.current_agent(terminal))
+    }
+
+    /// Prefer a running conversation to a candidate. Keep terminal order among equals.
+    pub fn task_terminal(&self, task: &str) -> Option<&Terminal> {
+        let current = self.current_agents();
+        let mut candidate = None;
+        for t in self
+            .terminals
+            .iter()
+            .filter(|t| t.state == ProcessState::Running)
+        {
+            let session = current.get(t.id.as_str()).copied();
+            if self.pane_task_id(&t.id, session) == Some(task) {
+                if session.is_some() {
+                    return Some(t);
+                }
+                candidate.get_or_insert(t);
+            }
+        }
+        candidate
+    }
+
     /// The open todos a conversation is tied to: the ones it works for or was noted in.
     /// What the window offers to complete with it when you mark it done; nothing guessed.
     pub fn session_todos(&self, session: &str, now: u64) -> Vec<&Task> {

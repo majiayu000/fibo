@@ -407,37 +407,6 @@ impl Workbench {
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_sidebar_group(&key, open, cx)))
             .into_any_element()
     }
-    /// Lists one of the shown machine's spaces alone, or all of them again.
-    fn toggle_machine_space(&mut self, host: String, id: &str, cx: &mut Context<Self>) -> bool {
-        let again = self.sidebar.machine_space_for(&host) == Some(id);
-        self.sidebar.machine_space = (!again).then(|| (host, id.to_owned()));
-        self.sidebar.motion.arrive_plain();
-        cx.notify();
-        !again
-    }
-    /// One of machine `index`'s space chips clicked: as a space of this machine, the list
-    /// narrows to it and its main area shows it; clicked again, every space is listed again.
-    pub(super) fn pick_machine_space(
-        &mut self,
-        index: usize,
-        id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(host) = self.machine_host(index) else {
-            return;
-        };
-        if self.board_in_front() {
-            self.sidebar.space_filter = None;
-            self.sidebar.machine_space = Some((host.clone(), id.to_owned()));
-            self.sidebar.motion.arrive_plain();
-            self.filter_board_space(Some(host), id, cx);
-        } else if self.toggle_machine_space(host, id, cx) {
-            self.sidebar.space_filter = None;
-            // With peek on, or in another machine's own window, the list alone, as before.
-            self.open_on_host(index, super::hosts::Go::Space(id.to_owned()), window, cx);
-        }
-    }
     /// The machine the column shows. The list comes from the side you went: down the rail
     /// from below, along the chips from the right.
     pub(super) fn set_machine_scope(&mut self, host: Option<String>) {
@@ -462,8 +431,10 @@ impl Workbench {
             _ => ((0., 0.), None),
         };
         self.sidebar.motion.switched(side, rail, clock());
+        if self.sidebar.filtered_space(host.as_deref()).is_none() {
+            self.sidebar.space_filter = None;
+        }
         self.sidebar.machine_scope = host;
-        self.sidebar.machine_space = None;
     }
     /// The local rows for the list: the local section's fold and the list's arrival.
     pub(super) fn moving_rows(&self, mut rows: Vec<gpui::AnyElement>) -> Vec<gpui::AnyElement> {
@@ -507,7 +478,12 @@ impl Workbench {
     }
     pub fn visual_machine_space(&mut self, index: usize, id: &str, cx: &mut Context<Self>) {
         if let Some(host) = self.machine_host(index) {
-            self.toggle_machine_space(host, id, cx);
+            self.sidebar.toggle_filter(SpaceFilter {
+                host: Some(host),
+                id: id.into(),
+            });
+            self.sidebar.motion.arrive_plain();
+            cx.notify();
         }
     }
     pub fn visual_arrive(&mut self, cx: &mut Context<Self>) {

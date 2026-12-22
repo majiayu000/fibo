@@ -6,7 +6,7 @@ import type { Space } from '../ui/spaces';
 
 export type Phase = 'working' | 'waiting' | 'idle' | 'shell';
 
-export type WaitKind = 'browser' | 'form' | 'free_input' | 'choices' | 'menu' | 'plan' | 'plan_manual';
+export type WaitKind = 'browser' | 'form' | 'free_input' | 'choices' | 'queued_question' | 'question' | 'menu' | 'plan' | 'plan_manual';
 
 /** A terminal as `list` gives it. */
 export type AgentControls = {
@@ -56,6 +56,10 @@ export type Card = {
   session?: string | null;
   title?: string | null;
   approval?: string | null;
+  /** Execution of this conversation, replaced on each process start or rebind. */
+  run?: string;
+  /** Issued for a specific live prompt and CLI execution. */
+  wait_instance?: string;
   waiting?: string | null;
   wait_kind?: WaitKind | null;
   /** The desktop's state (`Status::key`) and its word; absent from hosts before 11-03. */

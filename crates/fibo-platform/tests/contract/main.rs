@@ -9,6 +9,7 @@ mod fs;
 mod inspect;
 mod launch;
 mod local;
+mod log_file;
 mod process;
 mod shell;
 mod system;

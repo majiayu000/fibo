@@ -25,6 +25,50 @@ impl Drop for Fixture {
     }
 }
 
+#[test]
+fn a_second_failed_write_rolls_back_the_whole_log_batch_and_its_checkpoint() {
+    let f = Fixture::new();
+    let mut index = f.index();
+    index.initialize().unwrap();
+    index.reset_checkpoint(10).unwrap();
+    let paths = ["first", "second"].map(|id| {
+        let path = f.0.join(format!("logs/{id}.jsonl"));
+        fs::write(
+            &path,
+            format!(
+                "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":\"/tmp\"}}}}\n"
+            ),
+        )
+        .unwrap();
+        path
+    });
+    let progress = |i: &Index| {
+        i.db.query_row(
+            "SELECT event_id,(SELECT count(*) FROM log_files),(SELECT count(*) FROM session_content) FROM log_index WHERE id=1",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)),
+        ).unwrap()
+    };
+    index
+        .db
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_second AFTER INSERT ON log_files
+         WHEN (SELECT count(*) FROM log_files)=2 BEGIN SELECT RAISE(ABORT,'second log'); END;",
+        )
+        .unwrap();
+    let failed = index.update_many(paths.clone(), 11).unwrap_err();
+    assert!(failed.to_string().contains("second log"), "{failed}");
+    index.flush().unwrap();
+    assert_eq!(progress(&index), (10, 0, 0));
+    for path in &paths {
+        assert!(index.card(path.to_str().unwrap()).unwrap().is_none());
+    }
+    index.db.execute_batch("DROP TRIGGER fail_second").unwrap();
+    assert_eq!(index.update_many(paths, 11).unwrap().len(), 2);
+    index.flush().unwrap();
+    assert_eq!(progress(&index), (11, 2, 2));
+}
+
 fn claude_user(cli_id: &str, text: &str, at: u64) -> String {
     serde_json::json!({
         "type": "user",

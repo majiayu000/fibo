@@ -4,11 +4,13 @@
 //! file and version, and the screen lines it saw; a screen no rule takes says why.
 //!
 //! A rule hangs on one anchor line (the lowest that fits) and a numbered menu next to it.
-//! Only two strict shapes ship; anything else is no evidence, never a guess:
+//! Some built-in CLIs require a distinct keyboard and focus check (`agents::menus`).
+//! The common data-driven rules include:
 //! - an approval: "Do you want to …?" / "Would you like to …?" followed by a numbered
 //!   option list whose first choice is "Yes", ending at the bottom of the screen;
 //! - a choice question: a cursor-marked numbered option above a footer that offers both
 //!   "Enter to select" and "Esc to cancel".
+use crate::agents::menus::{self, Action};
 use fibo_core::{content::short, model::Agent};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -29,6 +31,8 @@ pub struct Rules {
     pub rules: Vec<Rule>,
     #[serde(skip)]
     pub source: Source,
+    #[serde(skip)]
+    read_menu: Option<menus::Reader>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Source {
@@ -170,7 +174,7 @@ impl Rules {
         }
         Ok(rules)
     }
-    /// "claude 内置 2026.12.10.2", or the override file it came from.
+    /// "claude 内置 2026.12.19.1", or the override file it came from.
     pub fn origin(&self) -> String {
         match &self.source {
             Source::Bundled => t!("{id} 内置 {version}", id = self.id, version = self.version),
@@ -191,10 +195,19 @@ pub fn bundled(agent: Agent) -> Arc<Rules> {
 /// A plugin's rules can be wrong; they fall back like a broken override, never panic.
 fn of_adapter(agent: Agent) -> Rules {
     let text = crate::agents::adapter(agent).screen_rules();
-    Rules::parse(text, Source::Bundled).unwrap_or_else(|e| {
-        eprintln!("fibo: {} 的画面规则不可用，改用默认规则：{e}", agent.key());
+    let mut rules = Rules::parse(text, Source::Bundled).unwrap_or_else(|e| {
+        log::warn!("{} 的画面规则不可用，改用默认规则：{e}", agent.key());
         compile(crate::agents::DEFAULT_SCREEN_RULES)
-    })
+    });
+    if let Some(read) = menus::reader(agent) {
+        rules.id = agent.key().to_ascii_lowercase();
+        rules.version = "2026.12.19.1".into();
+        rules.read_menu = Some(read);
+        rules
+            .rules
+            .retain(|r| matches!(r.id.as_str(), "approval" | "choice"));
+    }
+    rules
 }
 /// The rules a CLI without its own file is read with, as every CLI was before rules files.
 pub fn default_rules() -> Arc<Rules> {
@@ -216,7 +229,7 @@ fn active(agent: Agent, config: Option<&Path>) -> Rules {
     match config.and_then(|dir| load_override(agent, dir)) {
         Some(Ok(rules)) => rules,
         Some(Err(e)) => {
-            eprintln!("fibo: 画面规则覆盖文件不可用，改用内置规则：{e}");
+            log::warn!("画面规则覆盖文件不可用，改用内置规则：{e}");
             of_adapter(agent)
         }
         None => of_adapter(agent),
@@ -338,12 +351,16 @@ pub struct Hit {
     pub rule: usize,
     pub question: String,
     pub evidence: Vec<String>,
+    pub(crate) action: Option<Action>,
 }
 #[derive(Clone, Debug)]
 pub struct Explained {
     pub rules: Arc<Rules>,
     /// The rule that matched, or why each rule did not, in rule order.
     pub found: Result<Hit, Vec<Miss>>,
+    /// The host may bind a reply to the command, diff or plan above the menu.
+    pub(crate) context: Option<[u8; 32]>,
+    pub(crate) plan: Option<String>,
 }
 /// A menu's 「don't ask again」 option: the key that takes it and its words as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -353,13 +370,26 @@ pub struct AlwaysOption {
 }
 impl PartialEq for Explained {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.rules, &other.rules) && self.found == other.found
+        Arc::ptr_eq(&self.rules, &other.rules)
+            && self.found == other.found
+            && self.context == other.context
+            && self.plan == other.plan
     }
 }
 impl Eq for Explained {}
 impl Explained {
     pub fn waiting(&self) -> bool {
         self.found.is_ok()
+    }
+    pub(crate) fn action(&self) -> Option<&Action> {
+        self.found.as_ref().ok()?.action.as_ref()
+    }
+    pub(crate) fn open_question(&self) -> bool {
+        self.rule().is_some_and(|r| r.id == "async_choice")
+            && matches!(self.action(), Some(Action::Choices(_)))
+    }
+    pub(crate) fn display_only(&self) -> bool {
+        self.rule().is_some_and(|r| r.id == "form") || self.action() == Some(&Action::ViewOnly)
     }
     pub fn question(&self) -> Option<&str> {
         self.found.as_ref().ok().map(|h| h.question.as_str())
@@ -393,6 +423,9 @@ impl Explained {
     /// has no such option. Never 「switch to auto mode」: that hands over every later prompt.
     pub fn always_option(&self) -> Option<AlwaysOption> {
         let hit = self.found.as_ref().ok()?;
+        if hit.action.is_some() {
+            return None;
+        }
         let lines = &hit.evidence;
         lines.iter().enumerate().find_map(|(i, l)| {
             let (_, n, first) = option(l)?;
@@ -531,7 +564,37 @@ impl Explained {
 /// Reads the bottom of a quiet screen with `rules`, as whole lines: a narrow pane's wrapped
 /// question, options and footer are joined back first (`screen_lines`).
 pub fn explain(rules: Arc<Rules>, tail: &str) -> Explained {
-    let joined = crate::screen_lines::logical(tail);
+    if let Some(read) = rules.read_menu {
+        let found = menus::read(read, tail, &rules.rules)
+            .ok_or_else(|| vec![Miss::NoAnchor; rules.rules.len()]);
+        return Explained {
+            rules,
+            found,
+            context: None,
+            plan: None,
+        };
+    }
+    if rules.id == "codex" && rules.source == Source::Bundled {
+        if let Some(question) = crate::screen_lines::follow_up::Question::read(tail) {
+            if let Some(rule) = rules
+                .rules
+                .iter()
+                .position(|rule| rule.id == "async_choice")
+            {
+                return Explained {
+                    rules,
+                    found: Ok(question.hit(rule)),
+                    context: None,
+                    plan: None,
+                };
+            }
+        }
+    }
+    let joined = if rules.id == "codex" {
+        crate::screen_lines::codex_lines(tail)
+    } else {
+        crate::screen_lines::logical(tail)
+    };
     let lines: Vec<&str> = joined.iter().map(String::as_str).collect();
     let lines = &lines[lines.len().saturating_sub(rules.bottom_lines)..];
     let mut misses = Vec::new();
@@ -540,10 +603,25 @@ pub fn explain(rules: Arc<Rules>, tail: &str) -> Explained {
             Ok((ask, span)) => {
                 let found = Ok(Hit {
                     rule: i,
+                    action: match rule.id.as_str() {
+                        "implement_plan" => Some(crate::screen_plan::codex_action(
+                            lines[ask],
+                            &lines[span.clone()],
+                        )),
+                        "input_choice" => Some(menus::codex_question(lines, ask)),
+                        // Without the full live panel the last row may be a draft, not an option.
+                        "async_choice" => Some(Action::ViewOnly),
+                        _ => None,
+                    },
                     question: lines[ask].to_owned(),
                     evidence: lines[span].iter().map(|l| (*l).to_owned()).collect(),
                 });
-                return Explained { rules, found };
+                return Explained {
+                    rules,
+                    found,
+                    context: None,
+                    plan: None,
+                };
             }
             Err(miss) => misses.push(miss),
         }
@@ -551,6 +629,8 @@ pub fn explain(rules: Arc<Rules>, tail: &str) -> Explained {
     Explained {
         rules,
         found: Err(misses),
+        context: None,
+        plan: None,
     }
 }
 /// A numbered menu entry: whether a cursor marks it, its number, its text.
@@ -621,6 +701,9 @@ fn check(rule: &Rule, lines: &[&str]) -> Result<(usize, std::ops::RangeInclusive
     }
     let ask = match rule.ask {
         Ask::Anchor => anchor,
+        Ask::AboveMenu if matches!(rule.id.as_str(), "async_choice" | "input_choice") => {
+            first.checked_sub(1).ok_or(Miss::NoAsk)?
+        }
         Ask::AboveMenu => lines[..first]
             .iter()
             .rposition(|l| option(l).is_none())
@@ -635,144 +718,4 @@ fn check(rule: &Rule, lines: &[&str]) -> Result<(usize, std::ops::RangeInclusive
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn every_registered_cli_has_valid_bundled_rules() {
-        for agent in Agent::all() {
-            let rules = bundled(agent);
-            assert!(!rules.rules.is_empty(), "{}", agent.key());
-        }
-        assert_eq!(default_rules().id, "claude");
-    }
-    #[test]
-    fn an_override_wins_only_when_it_reads_and_validates() {
-        let dir = std::env::temp_dir().join(format!("fibo-rules-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(dir.join("screen-rules")).unwrap();
-        let agent = Agent::all()[0];
-        let stem = agent.key().to_lowercase();
-        let file = dir.join("screen-rules").join(format!("{stem}.json"));
-        assert!(load_override(agent, &dir).is_none(), "no file, no override");
-
-        assert_eq!(active(agent, Some(&dir)).source, Source::Bundled);
-
-        std::fs::write(&file, b"\xff\xfe{}").unwrap();
-        let err = load_override(agent, &dir).unwrap().unwrap_err();
-        assert!(err.contains(&file.display().to_string()), "{err}");
-
-        std::fs::write(&file, "{ not json").unwrap();
-        assert!(load_override(agent, &dir).unwrap().is_err());
-        // A broken file is reported and the bundled rules read the screen.
-        let fallback = active(agent, Some(&dir));
-        assert_eq!(fallback.source, Source::Bundled);
-        assert_eq!(fallback.version, bundled(agent).version);
-        let wrong_state = format!(
-            r#"{{"id":"{stem}","version":"1","bottom_lines":16,"rules":[{{"id":"x","name":"x","state":"working","anchor":{{"contains":["a"]}},"menu":{{"side":"below"}},"ask":"anchor"}}]}}"#
-        );
-        std::fs::write(&file, wrong_state).unwrap();
-        let err = load_override(agent, &dir).unwrap().unwrap_err();
-        assert!(err.contains("state"), "{err}");
-
-        // A valid override that also refuses screens showing a transcript viewer.
-        let text = crate::agents::DEFAULT_SCREEN_RULES
-            .replace("\"id\": \"claude\"", &format!("\"id\": \"{stem}\""))
-            .replace("\"version\": \"2026.12.10.2\"", "\"version\": \"test.1\"")
-            .replace(
-                "\"ask\": \"anchor\"",
-                "\"ask\": \"anchor\", \"not\": [{ \"contains\": [\"Showing detailed transcript\"] }]",
-            );
-        std::fs::write(&file, text).unwrap();
-        let rules = Arc::new(active(agent, Some(&dir)));
-        assert_eq!(rules.version, "test.1");
-        assert_eq!(rules.source, Source::Override(file.clone()));
-        let approval = "Do you want to proceed?\n❯ 1. Yes\n  2. No\n";
-        assert!(explain(Arc::clone(&rules), approval).waiting());
-        let viewer = format!("{approval}showing detailed transcript · ctrl+o to toggle\n");
-        let e = explain(Arc::clone(&rules), &viewer);
-        assert!(!e.waiting());
-        assert!(matches!(&e.found, Err(m) if matches!(m[2], Miss::Excluded(_))));
-        assert!(e.fallback().contains("排除行"), "{}", e.fallback());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-    #[test]
-    fn a_match_names_its_rule_and_lines_and_a_miss_says_why() {
-        let rules = default_rules();
-        let e = explain(
-            Arc::clone(&rules),
-            "⏺ Bash(ls)\n│ Do you want to proceed? │\n│ ❯ 1. Yes │\n│   2. No │\n",
-        );
-        assert_eq!(e.rule().map(|r| r.id.as_str()), Some("approval"));
-        assert_eq!(
-            e.found.as_ref().unwrap().evidence,
-            ["Do you want to proceed?", "❯ 1. Yes", "2. No"]
-        );
-        assert_eq!(
-            e.detail(),
-            "规则：approval 审批（claude 内置 2026.12.10.2）\n看到：Do you want to proceed? / ❯ 1. Yes / 2. No"
-        );
-        let idle = explain(Arc::clone(&rules), "$ ls\nsrc\n$ ");
-        assert_eq!(
-            idle.fallback(),
-            "没认出提问框（底部没有计划或审批或选择题的提示；规则 claude 内置 2026.12.10.2）"
-        );
-        let answered = explain(
-            Arc::clone(&rules),
-            "Do you want to proceed?\n❯ 1. Yes\n  2. No\n⏺ Bash(ls)\n  ⎿ a\n  ⎿ b\n  ⎿ c\n  ⎿ d\n",
-        );
-        assert!(
-            answered.fallback().contains("审批——选项下面还有输出"),
-            "{}",
-            answered.fallback()
-        );
-        assert_eq!(
-            answered.to_json()["misses"][2]["reason"],
-            "output_after_menu"
-        );
-    }
-    /// The phone's 「总是允许」 on real menus: Codex's letter, Claude Code's number, and
-    /// nothing on a menu without such an option.
-    #[test]
-    fn always_takes_the_dont_ask_again_option_or_nothing() {
-        let screen = |cli: &str, name: &str| {
-            let path = format!(
-                "{}/tests/fixtures/screens/{cli}/{name}",
-                env!("CARGO_MANIFEST_DIR")
-            );
-            std::fs::read_to_string(path).unwrap()
-        };
-        let codex = explain(
-            bundled(Agent::Codex),
-            &screen("codex", "approval-cargo-test.txt"),
-        );
-        assert_eq!(codex.always_key().as_deref(), Some("a"));
-        let bash = explain(default_rules(), &screen("claude", "approval-bash.txt"));
-        assert_eq!(bash.always_key().as_deref(), Some("2"));
-        let write = explain(default_rules(), &screen("claude", "approval-write-r9.txt"));
-        assert_eq!(write.always_key().as_deref(), Some("2"));
-        let plain = explain(
-            default_rules(),
-            "Do you want to proceed?\n❯ 1. Yes\n  2. No\n",
-        );
-        assert!(plain.approval().is_some());
-        assert_eq!(plain.always_key(), None);
-        let idle = explain(default_rules(), "$ ls\n");
-        assert_eq!(idle.always_key(), None);
-        // Handing over every later prompt is not 「不再询问这一条」, whatever it says.
-        let auto = explain(
-            default_rules(),
-            "Do you want to proceed?\n❯ 1. Yes\n  2. Yes, and switch to auto mode · don't ask again\n  3. No\n",
-        );
-        assert!(auto.approval().is_some());
-        assert_eq!(auto.always_key(), None);
-    }
-
-    #[test]
-    fn invalidate_cache_replaces_cached_rules_without_leaking() {
-        let before = bundled(Agent::Claude);
-        let same = bundled(Agent::Claude);
-        assert!(Arc::ptr_eq(&before, &same));
-        invalidate_cache();
-        let after = bundled(Agent::Claude);
-        assert!(!Arc::ptr_eq(&before, &after));
-    }
-}
+mod tests;

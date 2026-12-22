@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { NOT_YET, remote, supports, useHub } from '@/remote/hub';
 import { CodeView } from '@/ui/codeview';
-import { copyWithNote } from '@/ui/copy';
+import { createCopyNotice } from '@/ui/copy';
 import { Btn, Nav, Notice, mono, useBottom } from '@/ui/kit';
 import { type Theme, useTheme } from '@/ui/theme';
 import { allText, byteLength, bytes, extend, loaded, type Loaded, metaWords, missing, type ToolDetail, toolName, viewRows } from '@/ui/toolview';
@@ -51,7 +51,13 @@ function ToolCallDetail({ machine, session, call }: { machine: string; session: 
   const [error, setError] = useState('');
   const [fetching, setFetching] = useState(false);
   const [note, setNote] = useState('');
+  const [copyNotice] = useState(() => createCopyNotice(setNote));
   const left = useRef(false);
+
+  useEffect(() => {
+    setNote('');
+    return copyNotice.cancel;
+  }, [copyNotice, part]);
 
   useEffect(() => {
     left.current = false;
@@ -124,7 +130,7 @@ function ToolCallDetail({ machine, session, call }: { machine: string; session: 
 
   const copy = () => {
     if (!text) return;
-    copyWithNote(allText(text), rest > 0 ? tr('已复制取到的部分，中间还差 {size}', { size: bytes(rest) }) : tr('已复制全部'), setNote, () => left.current);
+    void copyNotice.copy(allText(text), rest > 0 ? tr('已复制取到的部分，中间还差 {size}', { size: bytes(rest) }) : tr('已复制全部'));
   };
 
   const steps = detail?.steps ?? [];

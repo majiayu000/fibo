@@ -10,11 +10,15 @@ impl Drop for Db {
     }
 }
 impl Db {
-    /// A WAL database like the host's, created without auto-vacuum as every one before this was.
-    fn new() -> Self {
+    fn empty() -> Self {
         let dir = std::env::temp_dir().join(format!("fibo-reclaim-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let db = Db { dir };
+        Self { dir }
+    }
+
+    /// A WAL database from before new workspaces enabled incremental vacuum.
+    fn new() -> Self {
+        let db = Self::empty();
         db.open()
             .execute_batch(
                 "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
@@ -51,6 +55,23 @@ impl Db {
             .unwrap()
             .len()
     }
+}
+
+#[test]
+fn the_first_maintenance_pass_never_rewrites_a_fresh_workspace() {
+    let fresh = Db::empty();
+    let (host, _) = super::super::Store::open(&fresh.dir).unwrap();
+    let db = fresh.open();
+    assert_eq!(reclaim(&db).unwrap(), Reclaimed::Nothing);
+    assert_eq!(pragma(&db, "auto_vacuum").unwrap(), INCREMENTAL);
+    drop(host);
+
+    // A populated pre-versioning database still waits for the background pass.
+    let old = Db::new();
+    let (_host, _) = super::super::Store::open(&old.dir).unwrap();
+    let db = old.open();
+    assert_eq!(pragma(&db, "auto_vacuum").unwrap(), 0);
+    assert_eq!(reclaim(&db).unwrap(), Reclaimed::Converted);
 }
 
 #[test]
@@ -148,4 +169,62 @@ fn the_hosts_open_connections_keep_working() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert_eq!(texts, ["before", "after"]);
+}
+
+fn wal_size(d: &Db) -> u64 {
+    std::fs::metadata(d.dir.join("workbench.sqlite-wal")).map_or(0, |m| m.len())
+}
+
+/// The whole pass over a database an older build filled with tool output, the host's own
+/// connection still open on it: the output, the pages it took and the write-ahead log go.
+#[test]
+fn a_pass_shrinks_a_database_full_of_tool_output() {
+    let d = Db::empty();
+    let index = crate::log_index::Index::open(&d.dir, vec![]).unwrap();
+    let db = d.open();
+    reclaim(&db).unwrap();
+    let tx = db.unchecked_transaction().unwrap();
+    for n in 0..5000 {
+        tx.execute(
+            "INSERT INTO session_records VALUES('log',1,?1,0,10,'tool_result',?2,'c',0)",
+            rusqlite::params![n, "x".repeat(8192)],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    assert!(wal_size(&d) > 2 * KEEP_WAL, "one large transaction");
+
+    pass(&d.dir).unwrap();
+    assert_eq!(wal_size(&d), 0);
+    let file = std::fs::metadata(d.dir.join("workbench.sqlite")).unwrap();
+    assert!(file.len() < 12 << 20, "{} bytes left", file.len());
+    let rows: i64 = db
+        .query_row("SELECT count(*) FROM session_records", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 5000);
+    drop((index, db));
+}
+
+/// A reader in the middle of the write-ahead log keeps it: the pass gives up at once instead
+/// of holding the host's writes back until the reader is done, and the next one cuts it.
+#[test]
+fn a_reader_keeps_the_write_ahead_log_without_a_wait() {
+    let d = Db::new();
+    let db = d.open();
+    let reader = d.open();
+    d.churn(&db, 1);
+    let read = reader.unchecked_transaction().unwrap();
+    read.query_row("SELECT count(*) FROM rows", [], |_| Ok(()))
+        .unwrap();
+    d.churn(&db, 1);
+
+    let began = std::time::Instant::now();
+    assert!(!cut_wal(&db).unwrap());
+    assert!(began.elapsed() < BUSY, "waited {:?}", began.elapsed());
+    assert!(wal_size(&d) > 0);
+    d.open().execute("DELETE FROM rows", []).unwrap();
+
+    drop(read);
+    assert!(cut_wal(&db).unwrap());
+    assert_eq!(wal_size(&d), 0);
 }

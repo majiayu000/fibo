@@ -12,6 +12,8 @@ struct Fake {
     sent: Mutex<Vec<Index>>,
     asked: Mutex<Vec<Option<u64>>>,
     stale: Mutex<bool>,
+    edits: Mutex<usize>,
+    refuse_reads: Mutex<bool>,
 }
 fn serve(name: &str) -> (std::path::PathBuf, Arc<Fake>) {
     let dir = std::env::temp_dir().join(format!("fibo-{name}-{}", std::process::id()));
@@ -24,6 +26,8 @@ fn serve(name: &str) -> (std::path::PathBuf, Arc<Fake>) {
         sent: Mutex::default(),
         asked: Mutex::default(),
         stale: Mutex::default(),
+        edits: Mutex::default(),
+        refuse_reads: Mutex::default(),
     });
     let host = Arc::clone(&fake);
     std::thread::spawn(move || {
@@ -36,11 +40,17 @@ fn serve(name: &str) -> (std::path::PathBuf, Arc<Fake>) {
                 build: Default::default(),
             };
             send(&mut stream, CONTROL, &hello).unwrap();
-            let (since, fields) = match receive(&mut stream).unwrap() {
-                Request::Brief(since, _) => (since, false),
-                Request::BriefAll(since, _) => (since, true),
+            let (since, fields, request) = match receive(&mut stream).unwrap() {
+                Request::Brief(since, request) => (since, false, request),
+                Request::BriefAll(since, request) => (since, true, request),
                 other => panic!("not brief: {other:?}"),
             };
+            if matches!(*request, Request::Edit { .. }) {
+                *host.edits.lock().unwrap() += 1;
+            } else if *host.refuse_reads.lock().unwrap() {
+                send(&mut stream, CONTROL, &Reply::Error("refresh failed".into())).unwrap();
+                continue;
+            }
             host.asked.lock().unwrap().push(since);
             let mut sent = host.sent.lock().unwrap();
             let stale = std::mem::take(&mut *host.stale.lock().unwrap());
@@ -126,10 +136,40 @@ fn a_delta_whose_base_is_gone_here_is_asked_for_whole() {
 }
 
 #[test]
+fn a_confirmed_edit_never_repeats_when_its_view_is_gone() {
+    use fibo_core::{model::Edit, protocol::RequestId};
+
+    let (socket, fake) = serve("brief-edit-gone");
+    let held = Held::default();
+    let w = workspace(
+        held.deliver(&socket, Request::Workspace, ALL, Some("fake"))
+            .1,
+    );
+    for failed in [false, true] {
+        held.0.lock().unwrap().clear();
+        *fake.stale.lock().unwrap() = true;
+        *fake.refuse_reads.lock().unwrap() = failed;
+        let edit = Request::Edit {
+            request: Some(RequestId::fresh()),
+            edit: Edit::AddTask(w.tasks[0].clone()),
+        };
+        let (_, settled, sync_error) = held.deliver(&socket, edit, ALL, Some("fake"));
+        assert_eq!(*fake.edits.lock().unwrap(), 1 + usize::from(failed));
+        if failed {
+            assert!(matches!(settled, Settled::Confirmed(Reply::Ok)));
+            assert_eq!(sync_error.as_deref(), Some("refresh failed"));
+        } else {
+            assert_eq!(sync_error, None);
+            workspace(settled);
+        }
+    }
+}
+
+#[test]
 fn an_opening_read_cannot_cache_a_different_hosts_delta() {
     let (socket, _) = serve("brief-crossed");
     let held = Held::default();
-    let (instance, reply) = held.deliver(&socket, Request::Workspace, ALL, Some("previous"));
+    let (instance, reply, _) = held.deliver(&socket, Request::Workspace, ALL, Some("previous"));
     assert_eq!(instance.as_deref(), Some("fake"));
     assert_eq!(
         reply.into_result().unwrap_err().kind(),
@@ -198,7 +238,7 @@ fn an_edit_retries_across_an_ordinary_host_restart_without_its_old_delta_base() 
             }
         }
     });
-    let (instance, reply) = held.deliver(
+    let (instance, reply, _) = held.deliver(
         &socket,
         Request::Edit {
             request: Some(id),

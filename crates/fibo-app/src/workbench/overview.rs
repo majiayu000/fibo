@@ -37,7 +37,7 @@ pub(super) struct OverviewState {
     pub(super) was_shown: bool,
     pub(super) here: Option<String>,
     /// The session whose 「你在这里」 card shows its secondary actions.
-    pub(super) here_more: Option<String>,
+    pub(super) here_more: Option<ShownSession>,
     pub(super) show_stale: bool,
     pub(super) show_closed: bool,
     pub(super) cleanup: Vec<String>,
@@ -52,6 +52,7 @@ pub(super) struct OverviewState {
     pub(super) review_output_points: [Option<gpui::Point<gpui::Pixels>>; 5],
     /// What was left of 逐个验收 when 继续 opened one of them: 接着验收 picks up there.
     pub(super) review_rest: Vec<String>,
+    pub(super) reply: super::review_reply::ReviewReply,
     pub(super) show_running: bool,
     pub(super) show_review: bool,
     /// The overview's scroll, so a group's pill can bring that group into view.
@@ -62,6 +63,8 @@ pub(super) struct OverviewState {
     pub(super) agent: Option<fibo_core::model::Agent>,
     /// The session whose detail drawer is open on the board.
     pub(super) drawer: Option<String>,
+    /// 「让它修」: the text about to go to a session, over the board.
+    pub(super) ci: super::ci_fix::CiFix,
     /// The column a dragged card hangs over, and the column it came from.
     pub(super) drop_over: Option<(super::board::Column, super::board::Column)>,
     /// The card picked up off the board, or flying after its drop.
@@ -74,7 +77,7 @@ pub(super) struct OverviewState {
     pub(super) spots: super::board_drawer::BoardSpots,
     pub(super) toast: Option<super::board_drawer::Toast>,
     pub(super) toast_seq: u64,
-    pub(super) card_menu: Option<String>,
+    pub(super) card_menu: Option<ShownSession>,
     /// Opened by coming back after a while, not by the user: titled 「欢迎回来」.
     pub(super) welcome: bool,
     /// Holds keyboard focus while the overview shows, so Esc returns to the panes.
@@ -120,6 +123,7 @@ impl Workbench {
         )
         .unwrap_or(self.overview.cleanup.len());
         self.overview.cleanup_results.clear();
+        self.overview.reply.replied.clear();
         self.overview.cleanup_review = false;
         self.overview.here = None;
         if self.overview.cleanup.is_empty() {

@@ -7,7 +7,7 @@ use crate::protocol::{CONTROL, MAJOR, receive, receive_reply, send, send_client_
 use crate::protocol::{Reply, Request};
 use std::io;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 
 /// How long the window and the CLI keep resending before saying the outcome is unknown:
 /// longer than a host takes to restart and hand its terminals over.
@@ -72,6 +72,7 @@ pub fn resendable(request: &Request) -> bool {
     match request {
         Request::Edit { request, .. }
         | Request::DecideOutcome { request, .. }
+        | Request::DecideRunOutcome { request, .. }
         | Request::AddFolderSpace { request, .. } => request.is_some(),
         Request::Brief(_, request) | Request::BriefAll(_, request) => resendable(request),
         Request::Launch { .. }
@@ -79,6 +80,7 @@ pub fn resendable(request: &Request) -> bool {
         | Request::Once { .. }
         | Request::Workspace
         | Request::RecognitionStatus
+        | Request::AgentCommands
         | Request::Quotas
         | Request::Plugins
         | Request::ReloadPlugins => true,
@@ -203,7 +205,14 @@ pub fn deliver_with_hello<'a>(
         }
         _ => None,
     };
-    let start = Instant::now();
+    // The Host can expire a receipt while the client is suspended. Count the
+    // same wall time and keep the last delivery error if the clock went back.
+    let start = SystemTime::now();
+    let in_time = |delay| {
+        start
+            .elapsed()
+            .is_ok_and(|age| age.saturating_add(delay) <= patience)
+    };
     let mut wait = Duration::from_millis(100);
     let mut ever_sent = false;
     loop {
@@ -217,10 +226,13 @@ pub fn deliver_with_hello<'a>(
             Settled::Unknown { sent, .. } => !sent || resendable(request),
             _ => false,
         };
-        if !again || start.elapsed() + wait > patience {
+        if !again || !in_time(wait) {
             return settled;
         }
         std::thread::sleep(wait);
+        if !in_time(Duration::ZERO) {
+            return settled;
+        }
         wait = (wait * 2).min(Duration::from_secs(1));
     }
 }
@@ -233,6 +245,7 @@ mod tests {
     use fibo_platform::local;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
 
     #[test]
     fn only_a_missing_host_counts_as_absent() {

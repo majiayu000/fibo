@@ -5,13 +5,17 @@ mod archive;
 mod outcome_turns;
 pub(crate) mod reclaim;
 mod requests;
+mod scheduled;
 mod starts;
 mod startup;
+mod trim;
 
 #[cfg(test)]
 mod schema_tests;
 
-pub(crate) use requests::{AppliedRequest, PendingClose, StopTarget, UNSURE as REQUEST_UNSURE};
+pub(crate) use requests::{
+    AppliedRequest, NamedWrite, PendingClose, StopTarget, UNSURE as REQUEST_UNSURE,
+};
 pub struct Store(Connection);
 const SCHEMA_VERSION: i32 = 1;
 fn db_error(error: impl std::error::Error + Send + Sync + 'static) -> io::Error {
@@ -298,6 +302,7 @@ impl Store {
         if can_read("agent_starts")? {
             starts::load(&self.0, &mut w)?;
         }
+        scheduled::load(&self.0, &mut w, can_read("scheduled")?)?;
         Ok(w)
     }
     #[cfg(test)]
@@ -450,6 +455,7 @@ impl Store {
         }
         // After its terminal's row, which it refers to.
         starts::save(tx, before, w)?;
+        scheduled::save(tx, before, w)?;
         let order_changed = before.tabs.len() != w.tabs.len()
             || before.tabs.iter().zip(&w.tabs).any(|(a, b)| a.id != b.id);
         if order_changed {

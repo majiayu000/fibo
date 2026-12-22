@@ -11,14 +11,10 @@ impl Index {
         &mut self,
         mut between: impl FnMut(&mut Self) -> io::Result<()>,
     ) -> io::Result<()> {
+        // Kept in the table for when they can be read; passed over for the rest of this walk.
+        let mut unreadable = std::collections::HashSet::new();
         loop {
-            let dir: Option<(String, String)> = self
-                .db
-                .query_row("SELECT path,runtime FROM log_scan_dirs LIMIT 1", [], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })
-                .optional()
-                .map_err(err)?;
+            let dir = self.next_scan_dir(&unreadable)?;
             let Some((path, runtime)) = dir else {
                 // Each start: what an older index kept of the logs it saw removed (#607).
                 self.forget_left_behind()?;
@@ -64,6 +60,10 @@ impl Index {
                     }
                 }
                 Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                Err(e) if deletion::unreadable(Path::new(&path), &e) => {
+                    unreadable.insert(path);
+                    continue;
+                }
                 Err(e) => return Err(e),
             }
             let tx = Self::immediate_tx(&mut self.db)?;
@@ -80,5 +80,23 @@ impl Index {
             self.counts.writes += 1;
             between(self)?;
         }
+    }
+
+    fn next_scan_dir(
+        &self,
+        passed: &std::collections::HashSet<String>,
+    ) -> io::Result<Option<(String, String)>> {
+        let mut q = self
+            .db
+            .prepare_cached("SELECT path,runtime FROM log_scan_dirs")
+            .map_err(err)?;
+        let mut rows = q.query([]).map_err(err)?;
+        while let Some(row) = rows.next().map_err(err)? {
+            let path: String = row.get(0).map_err(err)?;
+            if !passed.contains(&path) {
+                return Ok(Some((path, row.get(1).map_err(err)?)));
+            }
+        }
+        Ok(None)
     }
 }

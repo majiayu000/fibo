@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { Btn } from './kit';
-import { SayDialog } from './sheets';
+import { useSettled } from './useHold';
 import { useTheme } from './theme';
 import { longWait, type WaitView } from './waits';
 import { tr } from '../i18n';
@@ -11,65 +11,63 @@ import { tr } from '../i18n';
 export function WaitPanel({
   view,
   canKey,
-  onKeys,
+  onKey,
   onTerminal,
-  other,
-  onOther,
 }: {
   view: WaitView;
   /** The computer takes keys from this phone. */
   canKey: boolean;
-  onKeys: (keys: string[]) => void;
+  onKey: (key: string) => void;
   onTerminal: () => void;
-  /** The key of the menu's own 「Type something else」 (waits.ts `otherKey`), when it has one. */
-  other?: string | null;
-  /** Writes `text` into that option and answers with it. */
-  onOther?: (key: string, text: string) => void;
 }) {
   const t = useTheme();
-  const [writing, setWriting] = useState(false);
+  const settled = useSettled(JSON.stringify([canKey, view.text, view.options]));
+  const press = (key: string) => { if (settled.passes()) onKey(key); };
   // Six lines keep the composer in sight; a plan runs longer, and its steps were cut off with
   // only 「看终端」 to read them by (2026-11-26 walk). 看全文 opens it here, scrolling in place.
   const long = longWait(view.text);
   const [whole, setWhole] = useState(false);
   useEffect(() => setWhole(false), [view.text]);
   return (
-    <View style={{ paddingHorizontal: 18, paddingBottom: 10, gap: 8 }}>
+    <ScrollView
+      style={{ flexGrow: 0, flexShrink: 1, minHeight: 0 }}
+      contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 10, gap: 8 }}
+      keyboardShouldPersistTaps="handled"
+    >
       {view.plan && <Text style={{ color: t.wait, fontSize: 14, fontWeight: '500' }}>{tr('它要按这个计划开始')}</Text>}
-      <ScrollView style={{ maxHeight: whole ? 300 : undefined }} scrollEnabled={whole} nestedScrollEnabled>
-        <Text numberOfLines={whole ? undefined : 6} style={{ color: t.wait, fontSize: 13, lineHeight: 19 }}>
-          {view.text}
-        </Text>
-      </ScrollView>
+      <Text numberOfLines={whole ? undefined : 6} style={{ color: t.wait, fontSize: 13, lineHeight: 19 }}>
+        {view.text}
+      </Text>
       {!!view.computer && <Text style={{ color: t.dim, fontSize: 13, lineHeight: 19 }}>{view.computer}</Text>}
-      {!view.options.length && !view.computer && (
+      {!canKey && !view.computer && <Text style={{ color: t.dim, fontSize: 13 }}>{tr('手机无法确认这次按键，请在电脑上处理')}</Text>}
+      {canKey && (view.queued || view.question) && (
+        <Text style={{ color: t.dim, fontSize: 13, lineHeight: 18 }}>
+          {view.queued ? tr('回答请点「展开问题」。直接发消息可能会结束这次提问。')
+            : view.options.length ? tr('点选一项，或在下方填写其他答案。') : tr('在下方输入答案，发送后提交给 Codex。')}
+        </Text>
+      )}
+      {canKey && view.keys && (
         <Text style={{ color: t.dim, fontSize: 12, lineHeight: 17 }}>{tr('先点「看终端」看清楚，再用 ↑ ↓ 移到要的那项、按回车')}</Text>
       )}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {canKey && view.options.map((o) => <Btn key={o.key} label={o.label} onPress={() => onKeys([o.key])} />)}
-        {canKey && !!other && !!onOther && <Btn label={view.plan ? tr('改计划…') : tr('自己写…')} onPress={() => setWriting(true)} />}
+        {canKey && view.options.map((o) => <Btn key={o.key} label={o.label} disabled={!settled.ready} onPress={() => press(o.key)} />)}
         {long && <Btn label={whole ? tr('收起') : tr('看全文')} onPress={() => setWhole(!whole)} />}
         <Btn label={tr('看终端')} onPress={onTerminal} />
         {canKey && view.keys && (
           <>
-            <Btn label="↑" onPress={() => onKeys(['up'])} />
-            <Btn label="↓" onPress={() => onKeys(['down'])} />
-            <Btn label={tr('回车')} onPress={() => onKeys(['enter'])} />
+            <Btn label="↑" disabled={!settled.ready} onPress={() => press('up')} />
+            <Btn label="↓" disabled={!settled.ready} onPress={() => press('down')} />
+            <Btn label={tr('回车')} disabled={!settled.ready} onPress={() => press('enter')} />
           </>
         )}
-        {canKey && <Btn label="Esc" onPress={() => onKeys(['esc'])} />}
+        {canKey && view.question && <Btn label={tr('返回上一步')} disabled={!settled.ready} onPress={() => press('shift-right')} />}
+        {canKey && !view.queued && !view.question && <Btn label="Esc" disabled={!settled.ready} onPress={() => press('esc')} />}
       </View>
-      <SayDialog
-        visible={writing}
-        title={view.plan ? tr('不开始，告诉它计划要怎么改') : tr('不选上面的，自己写')}
-        placeholder={view.plan ? tr('比如：先别动数据库，只改前端') : tr('写你的回答')}
-        action={view.plan ? tr('发给它') : tr('回答')}
-        onClose={() => setWriting(false)}
-        onSend={(text) => {
-          setWriting(false);
-          if (other && text.trim()) onOther?.(other, text);
-        }}
-      />
-    </View>
+      {canKey && !view.queued && !view.question && !!view.options.length && (
+        <Text style={{ color: t.dim, fontSize: 12, lineHeight: 17 }}>
+          {view.plan ? tr('要修改计划，请在电脑上输入') : tr('要填写其他答案，请在电脑上输入')}
+        </Text>
+      )}
+    </ScrollView>
   );
 }

@@ -30,8 +30,22 @@ impl Workbench {
     pub(super) fn running_agents(&self, closing: &Closing) -> Vec<(String, Option<Phase>)> {
         let ids = match closing {
             Closing::Tab(id) => self.workspace.tab_terminals(id),
-            Closing::Pane(id) | Closing::Agent(id) | Closing::Unmatched(id) => vec![id.clone()],
-            Closing::Host => self.running_terminals(),
+            Closing::Pane(id) | Closing::Unmatched(id) => vec![id.clone()],
+            Closing::Agent(run) => {
+                return self
+                    .workspace
+                    .agent_sessions
+                    .iter()
+                    .find(|s| s.id == run.session)
+                    .map(|s| {
+                        vec![(
+                            self.workspace.session_title(s),
+                            live_phase(&self.workspace, s),
+                        )]
+                    })
+                    .unwrap_or_default();
+            }
+            Closing::Host(_) => self.running_terminals(),
         };
         ids.into_iter()
             .filter(|id| {
@@ -62,15 +76,10 @@ impl Workbench {
         self.layout.menu = None;
         self.layout.tab_menu = None;
         self.layout.session_menu = None;
-        self.layout.remote_menu = None;
         self.layout.space_menu = None;
         let quiet = match closing {
             // A host that hands its terminals over ends none of them: nothing to confirm.
-            Closing::Host => {
-                self.running_terminals().is_empty()
-                    || crate::lifecycle::stale_build().is_some_and(|b| b.handoff)
-                    || crate::lifecycle::misplaced_host().is_some()
-            }
+            Closing::Host(ref host) => host.build.handoff || self.running_terminals().is_empty(),
             // An Agent whose turn has ended loses nothing it can't resume: only work in
             // progress or a question waiting for an answer is worth a confirmation, and
             // so is a tab of several splits, which a stray click would undo at once.
@@ -87,7 +96,7 @@ impl Workbench {
         }
     }
     /// Stops the older host off the UI thread and quits; the app reopens with its own host.
-    fn restart_host(&mut self, cx: &mut Context<Self>) {
+    fn restart_host(&mut self, host: crate::lifecycle::RunningHost, cx: &mut Context<Self>) {
         let Some(root) = self.store.socket().parent().map(Path::to_path_buf) else {
             return;
         };
@@ -97,7 +106,7 @@ impl Workbench {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { crate::lifecycle::restart_host(&root) })
+                .background_spawn(async move { crate::lifecycle::restart_host(&root, &host) })
                 .await;
             match result {
                 Ok(()) => {
@@ -117,12 +126,12 @@ impl Workbench {
     pub(super) fn close_now(&mut self, closing: Closing, cx: &mut Context<Self>) {
         self.layout.confirm_close = None;
         // Only the Agent ends; its pane stays where it is, zoomed or not.
-        if let Closing::Agent(id) = closing {
-            return self.request(Request::StopAgent { id }, cx);
+        if let Closing::Agent(run) = closing {
+            return self.request(Request::StopRun(run), cx);
         }
         self.nav.zoomed = None;
         let (tab, edit) = match closing {
-            Closing::Host => return self.restart_host(cx),
+            Closing::Host(host) => return self.restart_host(host, cx),
             Closing::Agent(_) => return,
             // What the user agreed to end: refused if an Agent split it meanwhile.
             Closing::Tab(id) => {

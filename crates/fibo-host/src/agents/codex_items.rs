@@ -51,7 +51,7 @@ pub(super) fn final_said(parser: &mut Parser, s: String, at: u64, source: &Sourc
     let s = spoken(s);
     if short(&s, 1400) == parser.card.last_reply {
         // The final item's prefix can match while the link at its end changed.
-        parser.remember_reply_ports(&s);
+        parser.remember_long_reply(&s);
         parser.card.completed_claim = claims_done(&s);
         parser.card.updated = parser.card.updated.max(at);
         return;

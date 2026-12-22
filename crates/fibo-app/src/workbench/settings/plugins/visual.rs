@@ -16,6 +16,7 @@ impl Workbench {
             v.market.tab = Tab::Installed;
             v.market.there = Some(Ok(vec![fibo_core::protocol::InstalledPlugin {
                 id: "studio-build".into(),
+                revision: Some("shown".into()),
                 name: "Studio Build".into(),
                 version: "2.1.0".into(),
                 enabled: false,

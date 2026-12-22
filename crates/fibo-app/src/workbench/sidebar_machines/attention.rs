@@ -26,16 +26,6 @@ impl View {
             .map(|s| (s.space.as_deref(), Some(s.status)));
         live.chain(history)
     }
-
-    pub(in crate::workbench) fn waiting_by_space(&self) -> FxHashMap<&str, usize> {
-        let mut counts = FxHashMap::default();
-        if self.link == Link::Online && !self.spec.quiet {
-            for space in self.waiting().filter_map(|(space, _)| space) {
-                *counts.entry(space).or_default() += 1;
-            }
-        }
-        counts
-    }
 }
 
 #[derive(Default)]
@@ -299,10 +289,17 @@ mod tests {
             view.board_history = board_history(&w, &view.terminals, now).into();
             assert_eq!(view.board_history.len(), usize::from(!attached));
             assert_eq!(view.waiting().count(), 1);
-            assert_eq!(view.waiting_by_space()["agent"], 1);
+            assert_eq!(
+                view.waiting()
+                    .filter(|(id, _)| *id == Some("agent"))
+                    .count(),
+                1
+            );
+            assert_eq!(crate::model::session_state::needs_by_space(&w)["agent"], 1);
         }
         view.link = Link::Offline("offline".into());
-        assert!(view.waiting_by_space().is_empty());
+        drop(view);
+        assert_eq!(RemoteWaiting::from_machines(&[machine]).wants.0, 0);
     }
 
     #[test]

@@ -24,9 +24,15 @@ pub struct Card {
     pub phase: Phase,
     pub agent: Option<String>,
     pub session: Option<String>,
+    /// Execution token issued by the host. Required to interrupt a working turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
     pub title: Option<String>,
     /// The approval it asks, when it asks one.
     pub approval: Option<String>,
+    /// Scope for answers and single menu keys. Absent on display-only cards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_instance: Option<String>,
     /// What it waits on the user for.
     pub waiting: Option<String>,
     /// Machine-readable category of `waiting`, derived from the canonical untranslated
@@ -125,6 +131,10 @@ pub enum WaitKind {
     FreeInput,
     /// Numbered choices presented on screen (`1. …`, `2. …`).
     Choices,
+    /// A Codex follow-up with its own key to open it, before numbers can select.
+    QueuedQuestion,
+    /// The input is a scoped answer, not a new user message. Choices are optional.
+    Question,
     /// Interactive terminal menu / dialog whose options aren't parsed into buttons.
     Menu,
     /// Claude's menu to start on a plan: `2` starts and asks before each edit, `1` starts in

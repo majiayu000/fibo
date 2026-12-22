@@ -1,12 +1,13 @@
-//! Secrets out of anything a tool call shows a phone. One pass, one function, on the machine
-//! before the text leaves: a relay and a phone are not trusted with them. It works from what
+//! Secrets out of tool calls shown on a phone and exported diagnostics. One pass on the
+//! machine that holds the data, before the text leaves. It works from what
 //! a secret looks like, so it can miss one and can hide what only looks like one; the
 //! numbers on real logs are in docs/phone-app/v2-plan.md.
 use regex::{Captures, Regex};
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
-pub const HIDDEN: &str = "[已隐藏]";
+/// A stable marker in exported logs and tool results, also recognized on a second pass.
+pub const HIDDEN: &str = not_ui!("[已隐藏]");
 
 /// A private key's whole block; one cut off before its end hides what is left.
 static KEY_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
@@ -75,7 +76,7 @@ const NOT_A_VALUE: &[&str] = &[
     "changeme",
     "redacted",
     "hidden",
-    "已隐藏",
+    not_ui!("已隐藏"),
 ];
 
 /// Whether what follows a secret-sounding name is one, rather than code or a count:

@@ -11,7 +11,7 @@ use std::{
     future::Future,
     io,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// A host restart drops the status link for a moment and it reconnects on its own;
@@ -35,6 +35,12 @@ pub struct Launch {
     /// New work starts in its own new git worktree (#600).
     pub worktree: Option<WorktreeStart>,
     pub resume: Option<Resume>,
+    /// What was picked for this start, while it waits: the Agent, the command and its
+    /// folder, and the pane to split. A launch that replaces it replaces them as well, so a
+    /// plain terminal asked for last opens no CLI.
+    pub agent: Option<Agent>,
+    pub run: Option<(String, String)>,
+    pub beside: Option<(String, fibo_core::layout::Axis)>,
 }
 
 /// A resume follows its queued launch even if the shown space or tab changes.
@@ -61,10 +67,14 @@ pub struct Store {
     /// The user action in flight, when it is a request (launches are not).
     in_flight: Option<Request>,
     /// Requests made while another user action was in flight, in order.
-    queued: VecDeque<Request>,
+    /// A retry also keeps the first attempt that may have reached the Host.
+    queued: VecDeque<(Request, Option<SystemTime>)>,
     /// The launch asked for while another action was in flight; it runs after `queued`.
-    held_launch: Option<(Launch, Option<Agent>)>,
+    held_launch: Option<Launch>,
     recognition: RecognitionStatus,
+    /// A receipt can announce a replacement before its status arrives. The counters
+    /// are per host, so even a matching plugins revision must refresh once then.
+    plugins_pending: bool,
     /// When the status link to the host dropped, and why; `None` while it is up.
     cut_off_at: Option<(Instant, String)>,
     /// This outage's one automatic host start was made (`start_host_once`).
@@ -117,6 +127,7 @@ impl Store {
             queued: VecDeque::new(),
             held_launch: None,
             recognition: RecognitionStatus::default(),
+            plugins_pending: false,
             cut_off_at: None,
             host_started: false,
             host_start_failed: false,
@@ -130,6 +141,17 @@ impl Store {
     pub fn socket(&self) -> &Path {
         &self.socket
     }
+    /// Background refreshes may observe the conditional close before its reply.
+    pub fn closing_completed(&self) -> bool {
+        matches!(
+            self.in_flight,
+            Some(Request::Edit {
+                edit: Edit::CloseCompleted { .. },
+                ..
+            })
+        )
+    }
+
     pub fn busy(&self) -> bool {
         self.busy
     }
@@ -138,6 +160,9 @@ impl Store {
     }
     pub fn recognition(&self) -> &RecognitionStatus {
         &self.recognition
+    }
+    pub fn plugins_changed(&self, revision: u64) -> bool {
+        self.plugins_pending || self.recognition.plugins_revision != revision
     }
     /// A disconnected window still holds its last status. Do not present it as live.
     pub fn host_degraded(&self) -> bool {
@@ -162,6 +187,7 @@ impl Store {
         self.host_started = false;
         self.host_start_failed = false;
         self.recognition = status;
+        self.plugins_pending = false;
     }
     /// What the status subscription reported. The last status stays while the link is
     /// down; reconnecting brings a whole new one.
@@ -221,6 +247,7 @@ impl Store {
         }
         if let Some(previous) = self.instance().map(str::to_owned) {
             self.retired_instances.insert(previous);
+            self.plugins_pending = true;
         }
         self.feed = Feed::of(&self.socket, Some(instance));
         self.recognition.workspace_revision = 0;
@@ -289,34 +316,49 @@ impl Store {
         self.in_flight = None;
         self.slow = false;
     }
-    /// A request made during another action waits its turn. Dropped only when it repeats
-    /// one still pending: a second creation of the same kind (a double click makes one,
-    /// not two) or a second refresh.
-    pub fn hold(&mut self, request: Request) {
+    /// Independent todo drafts may have identical titles. Only a repeat of
+    /// the same named submission can share the first one's receipt.
+    pub fn hold(&mut self, request: Request, sent: Option<SystemTime>) {
         let key = repeat_key(&request);
-        let repeats = |r: &Request| key.is_some() && repeat_key(r) == key;
-        if self.in_flight.as_ref().is_some_and(repeats) || self.queued.iter().any(repeats) {
+        let repeats = |r: &Request| match (&request, r) {
+            (
+                Request::Edit {
+                    request: Some(id),
+                    edit: Edit::AddTask(task),
+                },
+                Request::Edit {
+                    request: Some(other),
+                    edit: Edit::AddTask(pending),
+                },
+            ) => id == other && task == pending,
+            _ => key.is_some() && repeat_key(r) == key,
+        };
+        if self.in_flight.as_ref().is_some_and(repeats)
+            || self.queued.iter().any(|(r, _)| repeats(r))
+        {
             return;
         }
-        self.queued.push_back(request);
+        self.queued.push_back((request, sent));
     }
-    pub fn next_queued(&mut self) -> Option<Request> {
-        self.queued.pop_front()
+    pub fn next_queued(&mut self) -> Option<(Request, Option<SystemTime>)> {
+        // A successful save may already have started its Agent. Popping a
+        // request now would send it straight back to the tail of this queue.
+        (!self.busy).then(|| self.queued.pop_front()).flatten()
     }
     /// Whether a launch may start now; during another action it waits instead, the
     /// latest one asked for (a double click opens one terminal, not two).
-    pub fn admit_launch(&mut self, launch: &Launch, agent: &mut Option<Agent>) -> bool {
+    pub fn admit_launch(&mut self, launch: &Launch) -> bool {
         if self.busy {
-            // A plain shell must replace the earlier choice as well as the slot.
-            self.held_launch = Some((launch.clone(), agent.take()));
+            self.held_launch = Some(launch.clone());
         }
         !self.busy
     }
-    pub fn has_queued_agent(&self) -> bool {
-        matches!(&self.held_launch, Some((_, Some(_))))
+    pub fn next_launch(&mut self) -> Option<Launch> {
+        (!self.busy).then(|| self.held_launch.take()).flatten()
     }
-    pub fn next_launch(&mut self) -> Option<(Launch, Option<Agent>)> {
-        self.held_launch.take()
+    /// Whether the launch that waits starts an Agent.
+    pub fn agent_waits(&self) -> bool {
+        self.held_launch.as_ref().is_some_and(|l| l.agent.is_some())
     }
     /// Starts a background sync unless one is in flight; that one fetches again after.
     pub fn begin_sync(&mut self) -> bool {
@@ -333,22 +375,13 @@ impl Store {
         self.syncing = false;
         std::mem::take(&mut self.sync_again)
     }
-    /// A background refresh's outcome on the window's error line: a failure shows, and a
-    /// later success clears only what a refresh put there, never a user action's error.
-    pub fn settle_sync(&mut self, shown: &mut Option<String>, failure: Option<String>) {
-        match failure {
-            Some(words) => {
-                *shown = Some(words.clone());
-                self.sync_error = Some(words);
-            }
-            None => {
-                if let Some(old) = self.sync_error.take()
-                    && shown.as_deref() == Some(old.as_str())
-                {
-                    *shown = None;
-                }
-            }
-        }
+    /// Refreshes have their own notice. They can neither replace an action's
+    /// receipt nor clear an identically worded error from that action.
+    pub fn settle_sync(&mut self, failure: Option<String>) {
+        self.sync_error = failure;
+    }
+    pub fn shown_error<'a>(&'a self, action: Option<&'a str>) -> Option<&'a str> {
+        action.or(self.sync_error.as_deref())
     }
     pub fn send(&self, request: Request) -> impl Future<Output = io::Result<Reply>> + use<> {
         let socket = self.socket.clone();
@@ -373,7 +406,7 @@ impl Store {
     pub fn deliver(
         &self,
         request: Request,
-    ) -> impl Future<Output = (Option<String>, Settled)> + use<> {
+    ) -> impl Future<Output = (Option<String>, Settled, Option<String>)> + use<> {
         let (feed, brief) = (self.feed.clone(), Understood::of(&self.recognition));
         async move { feed.deliver(request, brief) }
     }
@@ -414,7 +447,7 @@ impl Store {
         mut place: Edit,
         task: Option<String>,
         start_in: Option<String>,
-    ) -> impl Future<Output = (Option<String>, io::Result<Reply>)> + use<> {
+    ) -> impl Future<Output = (Option<String>, io::Result<Reply>, Option<String>)> + use<> {
         let socket = self.socket.clone();
         let (feed, brief) = (self.feed.clone(), Understood::of(&self.recognition));
         async move {
@@ -439,22 +472,14 @@ impl Store {
                         base,
                     },
                 ) {
-                    Ok(Reply::Text(path)) => {
-                        // The host may have added a suffix to avoid a collision.
-                        if let Edit::CreateTab { tab } = &mut place
-                            && tab.title.is_empty()
-                            && task.is_none()
-                            && let Some(name) = path.rsplit(['/', '\\']).next()
-                        {
-                            tab.title = name.to_owned();
-                        }
-                        *cwd = path;
-                    }
+                    // A tab title becomes the first conversation's manual name.
+                    // The worktree only chooses its directory.
+                    Ok(Reply::Text(path)) => *cwd = path,
                     Ok(other) => {
                         let why = format!("unexpected reply: {other:?}");
-                        return (None, Err(io::Error::other(why)));
+                        return (None, Err(io::Error::other(why)), None);
                     }
-                    Err(e) => return (None, Err(worktree_refusal(e))),
+                    Err(e) => return (None, Err(worktree_refusal(e)), None),
                 }
             }
             if let Some(spaces) = spaces
@@ -479,40 +504,49 @@ impl Store {
                         axis,
                         task: task.clone(),
                     },
-                    _ => return (None, Err(io::Error::other("invalid task start placement"))),
+                    _ => {
+                        return (
+                            None,
+                            Err(io::Error::other("invalid task start placement")),
+                            None,
+                        );
+                    }
                 };
-                let (instance, result) = deliver(atomic);
-                return (instance, result.into_result());
+                let (instance, result, sync_error) = deliver(atomic);
+                return (instance, result.into_result(), sync_error);
             }
             let terminal = match &request {
                 Request::Launch { id, .. } => Some(id.clone()),
                 _ => None,
             };
-            let (mut instance, launched) = deliver(request);
+            let (mut instance, launched, mut sync_error) = deliver(request);
             // Lost on the way back, it may be running all the same.
             let maybe = matches!(launched, Settled::Unknown { sent: true, .. });
             let placed = match launched.into_result() {
-                Ok(Reply::Workspace(_)) => (|| {
-                    if let (Some(task), Some(terminal)) = (task, terminal.clone()) {
-                        let pending = Request::Edit {
+                Ok(reply) if matches!(reply, Reply::Workspace(_)) || sync_error.is_some() => {
+                    (|| {
+                        if let (Some(task), Some(terminal)) = (task, terminal.clone()) {
+                            let pending = Request::Edit {
+                                request: Some(RequestId::fresh()),
+                                edit: Edit::SetPendingTask {
+                                    terminal,
+                                    task: Some(task),
+                                },
+                            };
+                            deliver(pending).1.into_result()?;
+                        }
+                        let place = Request::Edit {
                             request: Some(RequestId::fresh()),
-                            edit: Edit::SetPendingTask {
-                                terminal,
-                                task: Some(task),
-                            },
+                            edit: place,
                         };
-                        deliver(pending).1.into_result()?;
-                    }
-                    let place = Request::Edit {
-                        request: Some(RequestId::fresh()),
-                        edit: place,
-                    };
-                    let (landed, placed) = deliver(place);
-                    instance = landed;
-                    placed.into_result()
-                })(),
+                        let (landed, placed, error) = deliver(place);
+                        instance = landed;
+                        sync_error = error;
+                        placed.into_result()
+                    })()
+                }
                 Ok(_) => Err(io::Error::other("launch response missing")),
-                Err(e) if !maybe => return (instance, Err(e)),
+                Err(e) if !maybe => return (instance, Err(e), None),
                 Err(e) => Err(e),
             };
             if placed.is_err()
@@ -520,7 +554,7 @@ impl Store {
             {
                 stop_unplaced(&socket, terminal);
             }
-            (instance, placed)
+            (instance, placed, sync_error)
         }
     }
 }
@@ -535,20 +569,19 @@ fn stop_unplaced(socket: &Path, terminal: String) {
         _ => return,
     }
     if let Err(e) = rpc(socket, &Request::Stop { id: terminal }) {
-        eprintln!("停下没放进画面的终端失败: {e}");
+        log::warn!("停下没放进画面的终端失败: {e}");
     }
 }
 
 pub fn record_left(socket: &Path, at: u64) {
     if let Err(e) = rpc(socket, &Request::ClientLeft { at }) {
-        eprintln!("记录离开时间失败: {e}");
+        log::warn!("记录离开时间失败: {e}");
     }
 }
-/// What makes two pending requests the same click: creations by kind, a refresh.
+/// Other pending actions deliberately coalesced by the window.
 pub fn repeat_key(request: &Request) -> Option<String> {
     match request {
         Request::Edit { edit, .. } => match edit {
-            Edit::AddTask(_) => Some("add task".into()),
             Edit::AddSpace(_) => Some("add space".into()),
             Edit::SaveSessionTask { session, .. } => Some(format!("save {session}")),
             _ => None,

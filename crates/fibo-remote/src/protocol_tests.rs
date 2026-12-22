@@ -8,7 +8,7 @@ fn requests_are_flat_objects_tagged_by_op() {
         id: 7,
         op: Op::Keys {
             terminal: "rt".into(),
-            keys: vec!["up".into()],
+            keys: crate::ops::KeyInput::Manual(vec!["up".into()]),
             request: None,
         },
     };
@@ -125,7 +125,7 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
         },
         Op::Keys {
             terminal: "t".into(),
-            keys: vec!["enter".into()],
+            keys: crate::ops::KeyInput::Manual(vec!["enter".into()]),
             request: None,
         },
         Op::Input {
@@ -137,7 +137,10 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
             terminal: "t".into(),
             session: Some("s".into()),
             turn: Some("turn-1".into()),
-            question: "Allow?".into(),
+            question: crate::ops::ApprovalQuestion::Observed {
+                text: "Allow?".into(),
+                instance: "fixture".into(),
+            },
             allow: true,
             always: false,
             subject: None,
@@ -153,12 +156,15 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
         Op::Trust {
             terminal: "t".into(),
             folder: "/tmp".into(),
-            trust: true,
+            trust: crate::ops::FirstChoice::Observed {
+                accept: true,
+                instance: "trust-1".into(),
+            },
             request: None,
         },
         Op::Update {
             terminal: "t".into(),
-            update: false,
+            update: crate::ops::FirstChoice::Direct(false),
             request: None,
         },
         Op::Chat {
@@ -222,7 +228,8 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
         Op::Stop {
             terminal: "t".into(),
             session: "s".into(),
-            turn: "1".into(),
+            running_turn: "1".into(),
+            run: "execution".into(),
             request: None,
         },
         Op::Quota,
@@ -344,6 +351,8 @@ fn wait_kind_serializes_as_stable_snake_case() {
         (WaitKind::Form, "form"),
         (WaitKind::FreeInput, "free_input"),
         (WaitKind::Choices, "choices"),
+        (WaitKind::QueuedQuestion, "queued_question"),
+        (WaitKind::Question, "question"),
         (WaitKind::Menu, "menu"),
         (WaitKind::Plan, "plan"),
         (WaitKind::PlanManual, "plan_manual"),

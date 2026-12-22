@@ -213,3 +213,6 @@ html[lang=zh-CN] .theorem p:first-of-type{font-family:"Songti SC","Noto Serif SC
 html[lang=zh-CN] .eyebrow,html[lang=zh-CN] .fnum{letter-spacing:.04em}
 /* 深色版里白底按钮的字要保持深色 */
 html[data-theme=dark] .btn.white{color:#141a2e}
+
+/* 首屏以下的大幅背景图等快滚到（extra.js 加 .near）再下载；没有脚本时照常显示 */
+html.js :is(.canvas,.desk,.start,.sp-panel,.plug,.motion):not(.near){background-image:none!important}

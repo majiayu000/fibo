@@ -83,7 +83,7 @@ impl Workbench {
             cx.notify();
             return;
         }
-        if !self.host.attached() && self.agent_missing(session.runtime) {
+        if self.agent_missing(session.runtime) {
             self.say_not_installed(session.runtime, cx);
             return;
         }

@@ -1,0 +1,96 @@
+// Words said or written while something else goes on are kept: the real Composer and new-task
+// page, drawn once, with only what they reach outside themselves replaced.
+import { mock } from 'bun:test';
+import { rn } from '../rn';
+
+const React = await import('react');
+const cleanups: (() => void)[] = [];
+mock.module('react', () => ({
+  ...React,
+  useEffect: () => undefined,
+  useLayoutEffect: () => undefined,
+  useState: (initial: unknown) => [typeof initial === 'function' ? initial() : initial, () => undefined],
+  useRef: (value: unknown) => ({ current: value }),
+  useMemo: (make: () => unknown) => make(),
+  useCallback: (f: unknown) => f,
+  useSyncExternalStore: (_subscribe: unknown, get: () => unknown) => get(),
+}));
+const parts = Object.fromEntries(['View', 'Text', 'TextInput', 'Pressable', 'Image', 'ScrollView', 'Keyboard'].map((n) => [n, n]));
+mock.module('react-native', () => rn({ ...parts, StyleSheet: { create: (s: unknown) => s, hairlineWidth: 1 } }));
+mock.module('expo-router', () => ({
+  router: { replace: () => undefined, back: () => undefined, push: () => undefined },
+  useFocusEffect: (run: () => () => void) => { cleanups.push(run()); },
+}));
+const notices: string[] = [];
+mock.module('../../src/actions', () => ({ confirm: async () => false, oops: (m: string) => notices.push(m) }));
+let said: (text: string) => void = () => undefined;
+mock.module('../../src/ui/holdtalk', () => ({
+  useHold: (_d: unknown, on: { said: typeof said }) => { said = on.said; return { shown: false, away: false, handlers: {} }; },
+  VoiceGlow: 'VoiceGlow',
+}));
+mock.module('../../src/ui/dictation', () => ({ useDictation: () => ({ can: true, cancel: () => undefined }) }));
+mock.module('../../src/ui/attachsheet', () => ({ AttachSheet: 'AttachSheet' }));
+mock.module('../../src/ui/icons', () => ({ Icon: 'Icon' }));
+mock.module('../../src/ui/keyboard', () => ({ useBottomOverKeyboard: () => 0, KeyboardSafe: 'KeyboardSafe' }));
+mock.module('../../src/ui/kit', () => ({ noOutline: {}, mono: {}, Label: 'Label', Nav: 'Nav', Notice: 'Notice', Switch: 'Switch' }));
+mock.module('../../src/ui/pictures', () => ({ MAX_PICTURES: 4, pick: async () => null }));
+mock.module('../../src/ui/theme', () => ({ useTheme: () => ({}), ago: () => '' }));
+mock.module('../../src/ui/spacefield', () => ({ SpaceField: 'SpaceField' }));
+mock.module('../../src/store/kv', () => ({ remembered: (_k: string, v: object) => ({ get: () => v, set: () => undefined, subscribe: () => () => undefined }) }));
+mock.module('../../src/store/sentPictures', () => ({ rememberSent: () => undefined }));
+const machine = { id: 'mac', status: 'online', link: { device: 'pair' }, ops: ['open'], cards: [], spaceList: [] };
+let fail: (e: Error) => void = () => undefined;
+mock.module('../../src/remote/hub', () => ({
+  useHub: () => ({ machines: [machine] }),
+  getMachine: () => machine,
+  refresh: async () => undefined,
+  remote: () => null,
+  speaksV2: () => true,
+  supports: (_m: unknown, op: string) => machine.ops.includes(op),
+  transcribe: async () => '',
+  write: () => new Promise((_done, no) => { fail = no; }),
+}));
+
+type Node = { type?: unknown; props?: Record<string, unknown> };
+function find(node: unknown, type: unknown): Node | undefined {
+  if (Array.isArray(node)) return node.map((n) => find(n, type)).find(Boolean);
+  if (!node || typeof node !== 'object') return undefined;
+  const n = node as Node;
+  return n.type === type ? n : find(n.props?.children, type);
+}
+
+const { Composer } = await import('../../src/ui/composer');
+const sent: string[] = [];
+const kept: string[] = [];
+let arrive: (ok: boolean) => void = () => undefined;
+Composer({
+  agent: 'Codex', running: false, canStop: false, offline: false, onStop: () => undefined, voiceOwner: () => null,
+  onSend: (text: string) => { sent.push(text); return new Promise<boolean>((done) => { arrive = done; }); },
+  onError: (m: string) => notices.push(m),
+  onKeep: (d: { text: string }) => kept.push(d.text),
+} as unknown as Parameters<typeof Composer>[0]);
+said('first');
+said('second');
+await Bun.sleep(0);
+arrive(true);
+await Bun.sleep(0);
+const spoken = { sent, kept: kept.at(-1), notices: notices.splice(0).length };
+
+const { getDraft, setDraft } = await import('../../src/store/draft');
+const { default: NewTask } = await import('../../src/app/new');
+setDraft({ machine: 'mac', device: 'pair', cwd: '/work' });
+const box = find(NewTask(), Composer);
+const start = box?.props?.onSend as (text: string, pictures: unknown[]) => Promise<boolean>;
+const result = start('write the report', []);
+await Bun.sleep(0);
+for (const leave of cleanups) leave();
+setDraft({ prompt: 'something else', cwd: '/other' });
+fail(new Error('no such folder'));
+const handled = await result;
+const task = {
+  handled, prompt: getDraft().prompt, failed: getDraft().failed?.map((f) => f.text),
+  told: notices.some((n) => n.includes('no such folder')),
+};
+// Offered in the box again.
+const offered = (find(NewTask(), Composer)?.props?.recovered as { text: string }[] | undefined)?.map((f) => f.text);
+console.log(JSON.stringify({ spoken, task, offered }));

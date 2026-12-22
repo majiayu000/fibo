@@ -213,7 +213,7 @@ pub(super) enum SessionAction {
     /// Closes this terminal's pane, asking first while its Agent runs.
     Close(String),
     /// 标记完成, 放弃 or 撤销结局: the same endings the session's card offers.
-    Settle(Outcome),
+    Settle(Outcome, Box<ShownSession>),
 }
 
 /// The last path segment, as a folder is named.

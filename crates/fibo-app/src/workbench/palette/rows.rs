@@ -42,7 +42,12 @@ impl Workbench {
                 Hit::NewWorktree => (
                     glyph(not_ui!("＋")),
                     t!("在新 worktree 里新建终端").into(),
-                    t!("选择起始分支，命名新工作树").into(),
+                    if cx.global::<worktree_form::AutoName>().0 {
+                        t!("自动命名并创建工作树，按 Shift + Enter 可修改")
+                    } else {
+                        t!("选择起始分支，命名新工作树")
+                    }
+                    .into(),
                     String::new(),
                     String::new(),
                 ),
@@ -148,6 +153,13 @@ impl Workbench {
                             .unwrap_or_default(),
                     )
                 }
+                Hit::RemoteMessage { host, hit } => (
+                    glyph("“"),
+                    excerpt(&hit.text, query, EXCERPT),
+                    self.remote_message_sub(host, hit, cx),
+                    String::new(),
+                    ago(hit.position.at.max(0) as u64, now()),
+                ),
                 Hit::Session { id, .. }
                 | Hit::Message(MessageMatch {
                     position: MessagePosition { session: id, .. },

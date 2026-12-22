@@ -149,7 +149,7 @@ fn run(source: &RecordSource, dir: &Path, stop: &AtomicBool) {
                 db = None;
                 let e = e.to_string();
                 if e != last_error {
-                    eprintln!("fibo: {} 读不了：{e}", source.sqlite.display());
+                    log::warn!("{} 读不了：{e}", source.sqlite.display());
                     last_error = e;
                 }
             }

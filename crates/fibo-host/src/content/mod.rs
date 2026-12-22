@@ -17,13 +17,15 @@ mod children;
 mod citation;
 pub(crate) use citation::spoken;
 mod db;
+mod end;
+use end::LOG_SIGNAL;
 pub mod prompt_unread;
 mod result;
 mod rules;
-pub use children::{children, link_child, Children, CHILD_SIGNAL};
+pub use children::{children, link_child, ChildDialog, Children, CHILD_SIGNAL};
 pub use db::{card, load, save, save_records, save_state, schema};
 use rules::*;
-pub(crate) use rules::{claims_done, preview_ports, re, user_text};
+pub(crate) use rules::{claims_done, claude_input, preview_ports, re, user_text};
 // A session_meta line may exceed the 16 KiB head budget because of base_instructions.
 // Decode only complete top-level metadata values in its prefix, never scan its body.
 pub fn header_value(runtime: Agent, bytes: &[u8]) -> Option<Value> {
@@ -177,6 +179,9 @@ pub struct Parser {
     /// The turn a subagent's dialog interrupted, restored once that dialog is gone.
     #[serde(default)]
     pub(crate) child_wait_from: Option<Turn>,
+    /// Which child's log episode owns the current dialog. Missing on older cards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) child_wait: Option<(String, u32)>,
     /// Waiting on a non-blocking question (`request_user_input_async`): its own ack and
     /// subsequent `clock.sleep` calls must not overwrite `Turn::Waiting` back to `Running`.
     #[serde(default)]
@@ -202,7 +207,7 @@ pub struct Parser {
     pub(crate) rules: u32,
 }
 /// Bumped when parsing rules change what a saved state means; such states are reseeded.
-pub const RULES: u32 = 23;
+pub const RULES: u32 = 28;
 /// What `claude agents --json` says about a live session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Official {
@@ -220,7 +225,8 @@ pub struct Record {
     pub code: Option<i32>,
 }
 impl Parser {
-    pub(crate) fn remember_reply_ports(&mut self, full: &str) {
+    pub(crate) fn remember_long_reply(&mut self, full: &str) {
+        self.card.remember_question(full);
         let ports = &mut self.card.long_reply_ports;
         ports.clear();
         if full != self.card.last_reply && full.contains("://") {
@@ -318,6 +324,7 @@ impl Parser {
                 self.card.title = short(&s.replace('\n', " "), 70);
             }
             self.record("user", s.clone(), "", None, at, source);
+            self.card.progress_at = None;
             self.card.asks.push(Quote {
                 text: short(&s, 1200),
                 at,
@@ -335,7 +342,8 @@ impl Parser {
         } else {
             self.record("assistant", s.clone(), "", None, at, source);
             self.card.last_reply = short(&s, 1400);
-            self.remember_reply_ports(&s);
+            self.card.progress_at = (!final_answer).then_some(at);
+            self.remember_long_reply(&s);
             if final_answer {
                 self.card.completed_claim = claims_done(&s);
             }
@@ -349,9 +357,11 @@ impl Parser {
             } else {
                 id.into()
             };
+            self.card.progress_at = None;
             self.card.turn_started = at;
             self.card.turn_start_source = (!source.path.is_empty()).then(|| source.clone());
             self.card.turn_key = self.turn_id.clone();
+            self.card.turn_key_before_recovery.clear();
             self.card.completed_claim = false;
             self.card.waiting.clear();
             self.card.choices.clear();
@@ -416,7 +426,10 @@ impl Parser {
             self.async_question = false;
             self.card.waiting = plan_waiting(&args);
             self.card.choices.clear();
-        } else if self.card.turn == Turn::Waiting && self.async_question && !is_sleep_tool(name) {
+        } else if self.card.turn == Turn::Waiting
+            && self.async_question
+            && !keeps_async_question(name)
+        {
             self.card.turn = Turn::Running;
             self.async_question = false;
             self.card.waiting.clear();
@@ -468,7 +481,8 @@ impl Parser {
             }
             _ => String::new(),
         };
-        self.settle(before, "日志", self.card.updated, detail);
+        self.repeated_end(before, from, LOG_SIGNAL);
+        self.settle(before, LOG_SIGNAL, self.card.updated, detail);
     }
     fn add_line(&mut self, runtime: Agent, line: &[u8], source: Source) -> Option<Value> {
         let Ok(v) = serde_json::from_slice::<Value>(line) else {
@@ -483,7 +497,9 @@ impl Parser {
     pub fn hook(&mut self, event: &str, facts: &HookFacts, at: u64, source: Source) {
         let before = self.card.turn;
         self.card.workflow_stop(event, facts, at);
+        let from = self.records.len();
         self.hook_event(event, facts, at, &source);
+        self.repeated_end(before, from, "Hook");
         let detail = match &facts.notification {
             _ if self.card.turn == before => String::new(),
             Some(n) if event == "Notification" => format!("事件：{event}（{n}）"),
@@ -585,7 +601,7 @@ impl Parser {
                 self.card.waiting = format!("{reason}（Claude 官方状态）");
                 self.phase(Turn::Waiting, "", at, &source);
             }
-            Official::Busy if self.card.turn == Turn::Waiting => {
+            Official::Busy if self.card.turn == Turn::Waiting && !self.async_question => {
                 self.card.turn = Turn::Running;
                 self.card.waiting.clear();
                 self.card.choices.clear();
@@ -626,8 +642,16 @@ impl Parser {
         match &kids.waiting {
             Some(w) if self.card.turn != Turn::Waiting => {
                 self.child_wait_from = Some(self.card.turn);
-                self.card.waiting = w.clone();
+                self.child_wait = Some(w.id.clone());
+                self.card.waiting.clone_from(&w.text);
                 self.phase(Turn::Waiting, "", at, &source);
+            }
+            Some(w) if self.waits_on_child() => {
+                if self.child_wait.as_ref().is_some_and(|id| *id != w.id) {
+                    self.replace_dialog(CHILD_SIGNAL, at);
+                }
+                self.child_wait = Some(w.id.clone());
+                self.card.waiting.clone_from(&w.text);
             }
             None if self.card.turn == Turn::Waiting => {
                 if let Some(turn) = self.child_wait_from.take() {
@@ -645,14 +669,26 @@ impl Parser {
         self.card.keep_subagents(kids.subagents.clone());
         self.settle(before, CHILD_SIGNAL, at, String::new());
     }
+    fn replace_dialog(&mut self, signal: &str, at: u64) {
+        self.card.replace_wait(at);
+        self.card.updated = self.card.updated.max(at);
+        self.card.signal = signal.into();
+        self.card.signal_at = at;
+        self.card.signal_detail.clear();
+    }
     /// `detail` is the card's `signal_detail` when the turn changed, built only then.
     fn settle(&mut self, before: Turn, signal: &str, at: u64, detail: String) {
+        let child_gone = !self.waits_on_child() && self.child_wait.take().is_some();
         if self.card.turn == before {
+            // An explicit question from the parent took over a child's dialog.
+            if child_gone && before == Turn::Waiting {
+                self.replace_dialog(signal, at);
+            }
             return;
         }
         self.card.end_wait(before, at);
         if self.card.turn == Turn::Waiting {
-            self.card.waiting_episode += 1;
+            self.card.begin_wait();
         } else {
             self.completed_while_waiting = false;
             self.child_wait_from = None;
@@ -746,7 +782,8 @@ pub(crate) use hook_question::{
     claude_plan_args, is_plan_file, question_choices, question_summary,
 };
 use hook_question::{
-    hook_question, is_async_question_tool, is_question_tool, is_sleep_tool, plan_waiting, PLAN_PATH,
+    hook_question, is_async_question_tool, is_question_tool, keeps_async_question, plan_waiting,
+    PLAN_PATH,
 };
 #[cfg(test)]
 mod tests;

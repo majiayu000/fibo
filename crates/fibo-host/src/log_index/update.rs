@@ -9,7 +9,7 @@ use fibo_core::content::Source;
 use rusqlite::{Transaction, TransactionBehavior};
 
 use super::{
-    deletion::{indexed_inode, regular_file},
+    deletion::{self, indexed_inode, regular_file},
     *,
 };
 
@@ -24,14 +24,25 @@ impl Index {
     ) -> io::Result<()> {
         self.amend(runtime, cli_id, path, |parser, at, source| {
             parser.hook(event, facts, at, source);
-            Ok(())
+            Ok(true)
         })
+        .map(|_| ())
     }
     /// The user's input answered what the session waits on (`Content::answer`).
-    pub fn answered(&self, runtime: Agent, cli_id: &str, path: &str) -> io::Result<()> {
-        self.amend(runtime, cli_id, path, |parser, at, _| {
+    pub fn answered(
+        &self,
+        runtime: Agent,
+        cli_id: &str,
+        path: &str,
+        seen: &fibo_core::content::Content,
+        at: u64,
+    ) -> io::Result<bool> {
+        self.amend(runtime, cli_id, path, |parser, _, _| {
+            if !parser.card.same_unanswered_wait(seen) {
+                return Ok(false);
+            }
             parser.card.answer(at);
-            Ok(())
+            Ok(true)
         })
     }
     /// One poll of a waiting session. `status` is the CLI's answer, if it gave one; either
@@ -49,14 +60,13 @@ impl Index {
         }
         self.amend(runtime, cli_id, path, |parser, at, source| {
             if parser.waits_on_child() {
-                let started = parser.card.turn_started;
-                let kids = crate::content::children(&self.db, runtime, cli_id, at, started)?;
+                let kids = crate::content::children(&self.db, runtime, cli_id, at, parser)?;
                 parser.recheck_children(&kids, status, at, source.clone());
             }
             if let Some(status) = status {
                 parser.official(status, at, source);
             }
-            Ok(())
+            Ok(true)
         })?;
         Ok(true)
     }
@@ -77,8 +87,8 @@ impl Index {
             &mut crate::content::Parser,
             u64,
             fibo_core::content::Source,
-        ) -> io::Result<()>,
-    ) -> io::Result<()> {
+        ) -> io::Result<bool>,
+    ) -> io::Result<bool> {
         let mut held = self.write_held()?;
         let source = fibo_core::content::Source {
             path: path.into(),
@@ -96,9 +106,11 @@ impl Index {
                     .as_ref()
                     .is_none_or(|(id, _)| id != cli_id)
             {
-                return Ok(());
+                return Ok(false);
             }
-            apply(&mut e.parser, fibo_core::content::now(), source)?;
+            if !apply(&mut e.parser, fibo_core::content::now(), source)? {
+                return Ok(false);
+            }
             let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)
                 .map_err(err)?;
             let written = write_cursor(&tx, path, e.runtime, &e.cursor)
@@ -111,20 +123,22 @@ impl Index {
                 held.entries.remove(path);
             }
             held.writes.record(path);
-            return written;
+            return written.map(|_| true);
         }
         if indexed_inode(&self.db, runtime, cli_id, path)?.is_none() {
-            return Ok(());
+            return Ok(false);
         }
         let mut parser = crate::content::load(&self.db, path)?;
-        apply(&mut parser, fibo_core::content::now(), source)?;
+        if !apply(&mut parser, fibo_core::content::now(), source)? {
+            return Ok(false);
+        }
         let tx =
             Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate).map_err(err)?;
         crate::content::save(&tx, path, &parser)?;
         tx.commit().map_err(err)?;
         held.writes.record(path);
         drop(held);
-        Ok(())
+        Ok(true)
     }
     /// Read [offset, captured size) only; a bounded partial line survives restart.
     /// First import reads a 16 KiB identity header and at most 128 KiB of recent content.
@@ -329,7 +343,11 @@ impl Index {
         }
         let key = path.to_string_lossy().into_owned();
         // Confirm that the log root is available before interpreting an absent file.
-        let Some(meta) = regular_file(path)? else {
+        let meta = match regular_file(path) {
+            Err(e) if deletion::unreadable(path, &e) => return Ok(PreparedUpdate::Noop(None)),
+            meta => meta?,
+        };
+        let Some(meta) = meta else {
             if self.can_confirm_absence(path)? {
                 return Ok(PreparedUpdate::Delete { key });
             }
@@ -412,7 +430,7 @@ impl Index {
             // One log this user cannot read (written by `sudo claude`, say) is skipped;
             // failing here would stop every other session from updating.
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-                eprintln!("跳过读不了的对话记录 {}：{e}", path.display());
+                log::warn!("跳过读不了的对话记录 {}：{e}", path.display());
                 return Ok(PreparedUpdate::Noop(None));
             }
             Err(e) => return Err(e),
@@ -422,10 +440,13 @@ impl Index {
                 "log rotated while opening; cursor not advanced",
             ));
         }
-        let mut parser = if fresh || !seeded {
-            crate::content::Parser::default()
+        let (mut parser, previous) = if fresh || !seeded {
+            (
+                crate::content::Parser::default(),
+                (!fresh).then_some(stored.card),
+            )
         } else {
-            stored
+            (stored, None)
         };
         parser.file_mtime = Some((key.clone(), Some(updated)));
         if let Some((_, cwd)) = &c.identity {
@@ -495,6 +516,10 @@ impl Index {
             tail_from = (recent && c.offset > 0).then_some(c.offset);
             // The prefix is original intent, never proof of the current turn.
             parser.card.turn = fibo_core::content::Turn::Unknown;
+            parser.card.turn_started = 0;
+            parser.card.turn_start_source = None;
+            parser.card.turn_key.clear();
+            parser.turn_id.clear();
             c.pending.clear();
             c.elide = Elide::default();
             c.discard = c.offset > 0;
@@ -569,6 +594,27 @@ impl Index {
                 offset,
             };
             self.recover_before_tail(runtime, &mut file, source, c.offset, &mut parser)?;
+            // Only the same question at the same place in the same file can
+            // tie a prefix or hook key to the recovered start. A later start
+            // without a question yet still belongs to a different turn.
+            let card = &mut parser.card;
+            if let (Some(previous), Some(ask), Some(start)) =
+                (&previous, card.asks.last(), &card.turn_start_source)
+            {
+                if previous.asks.last() == Some(ask)
+                    && start.offset < card.from_offset
+                    && start.offset <= ask.source.offset
+                {
+                    card.turn_key_before_recovery = if previous.turn_key == card.turn_key {
+                        previous.turn_key_before_recovery.clone()
+                    } else {
+                        previous.turn_key.clone()
+                    };
+                }
+            }
+        }
+        if let Some(previous) = &previous {
+            initial_tail::keep_hook_background(previous, &mut parser.card);
         }
         if self.recent(updated) {
             if let Some(q) = c
@@ -696,7 +742,7 @@ pub(super) fn refresh_parent(
     };
     let mut record_write = false;
     let parser = if let Some(e) = held.entries.get_mut(&t.path) {
-        let kids = crate::content::children(db, runtime, parent, now, e.parser.card.turn_started)?;
+        let kids = crate::content::children(db, runtime, parent, now, &e.parser)?;
         if persist {
             let mut updated = e.parser.clone();
             updated.children(&kids, now, source);
@@ -711,7 +757,7 @@ pub(super) fn refresh_parent(
         }
     } else {
         let mut owner = crate::content::load(db, &t.path)?;
-        let kids = crate::content::children(db, runtime, parent, now, owner.card.turn_started)?;
+        let kids = crate::content::children(db, runtime, parent, now, &owner)?;
         owner.children(&kids, now, source);
         crate::content::save(db, &t.path, &owner)?;
         record_write = true;

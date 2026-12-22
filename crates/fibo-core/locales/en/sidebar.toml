@@ -43,7 +43,6 @@
 "正在只看 {name}，点一下看全部" = "Showing only {name}, click to show all"
 "只看 {name}" = "Only {name}"
 "{name} · 断开" = "{name} · offline"
-"{name}，点一下看全部空间" = "{name}, click to show all spaces"
 "{name}，点一下收起" = "{name}, click to collapse"
 "{name}，点一下展开" = "{name}, click to expand"
 "在 {name} 上开一个新终端" = "Open a new terminal on {name}"
@@ -76,12 +75,7 @@
 "{text}，共 {count} 个" = "{text}, {count} in all"
 
 [add_space]
-"先写一个名字" = "Type a name first"
-"{host} 没连上，连上后再建" = "{host} is not connected; try again once it is"
-"回车建好，目录可以之后在它的标签页里选" = "Enter makes it; pick its folder later in its tab"
-"在这台电脑上新建空间" = "New space on this computer"
 "新建空间" = "New space"
-"在 {name} 上新建空间" = "New space on {name}"
 "只看" = "Only"
 "看全部空间" = "Show all spaces"
 "看全部" = "Show all"

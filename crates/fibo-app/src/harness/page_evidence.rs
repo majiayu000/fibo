@@ -259,9 +259,20 @@ pub(super) fn start(
                         "{name}: selected history page {last_page} and checked the expected results"
                     );
                 }
+                // A covered window draws nothing by itself: start the slide-in now, so the
+                // shot after the wait has the drawer in place.
+                if matches!(name, "BoardDrawer" | "BoardPassOn") {
+                    cx.update_window(handle.into(), |_, window, app| {
+                        window.refresh();
+                        window.draw(app).clear(app);
+                    })
+                    .unwrap();
+                }
                 // Starting an Agent and placing the task text takes a few quiet checks.
                 let settle = match name {
                     "TodoStart" => 4,
+                    // Include the host's conditional close after the completion animation.
+                    _ if page == "CompleteError" => 4,
                     // A login shell with a rich prompt takes longer before the command goes in.
                     "ActionRun" => 6,
                     _ => 1,

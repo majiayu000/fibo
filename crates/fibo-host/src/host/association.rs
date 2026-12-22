@@ -312,7 +312,7 @@ impl Association {
             }
         }
         let bindings = crate::recognition::screen_bindings(&threads, &terminals);
-        super::screen_match::commit(shared, bindings, &panes, &cached)
+        super::screen_match::commit(shared, bindings, &workspace, &panes, &cached)
     }
 }
 /// Scoped index errors wait for a file event to try the scope again. If the index
@@ -455,9 +455,9 @@ pub(super) fn follow_associated(
     // its prompt back until exit and screen association would never see it. While a managed
     // Agent is unbound, also follow recent unassociated logs of such Agents from its cwd.
     if !unbound.is_empty() {
-        let cwds: Vec<_> = unbound
-            .iter()
-            .filter_map(|pid| fibo_platform::inspect::cwd(*pid))
+        let cwds: HashMap<_, _> = unbound
+            .into_iter()
+            .filter_map(|pid| fibo_platform::inspect::cwd(pid).map(|cwd| (pid, cwd)))
             .collect();
         let window = fibo_core::content::now().saturating_sub(600);
         let mut candidates: Vec<_> = index
@@ -467,16 +467,22 @@ pub(super) fn follow_associated(
                 crate::agents::adapter(t.runtime).outside_pty()
                     && !associated.iter().any(|p| p.as_os_str() == t.path.as_str())
                     && fibo_platform::fs::canonical(std::path::Path::new(&t.cwd))
-                        .is_ok_and(|c| cwds.iter().any(|cwd| c.as_os_str() == cwd.as_str()))
+                        .is_ok_and(|c| cwds.values().any(|cwd| c.as_os_str() == cwd.as_str()))
             })
             .collect();
+        const LIMIT: usize = 16;
         candidates.sort_by_key(|t| std::cmp::Reverse(t.updated));
+        let remaining = LIMIT.saturating_sub(candidates.len());
         associated.extend(
             candidates
                 .into_iter()
-                .take(16)
+                .take(LIMIT)
                 .map(|t| std::path::PathBuf::from(t.path)),
         );
+        if remaining > 0 {
+            let host = lock(shared)?;
+            rollout_recovery::follow_idle(&host, window, &cwds, remaining, &mut associated);
+        }
     }
     // The same holds for a bound session's subagents: their logs stay open too.
     let parents: Vec<_> = {
@@ -586,7 +592,7 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                 refresh_agents(&shared, &index.cached()?)?;
                 if let Err(error) = rollout_recovery::restore(&shared, &mut index, &mut association)
                 {
-                    eprintln!("Live log recovery deferred: {error}");
+                    log::info!("Live log recovery deferred: {error}");
                 }
                 follow_associated(&shared, &mut index, &mut association, &watch)?;
                 loop {
@@ -766,7 +772,7 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                 retry = SUBSCRIPTION_RETRY_MIN;
             }
             if let Err(persist) = index.fail(&error) {
-                eprintln!("persist subscription failure: {persist}");
+                log::warn!("persist subscription failure: {persist}");
             }
             let _ = publish_recognition(
                 &shared,
@@ -775,7 +781,7 @@ pub(super) fn start_subscription(shared: Shared, mut index: crate::log_index::In
                 &format!("识别中断：{error}；{} 秒后自动重试", retry.as_secs()),
                 &[],
             );
-            eprintln!("log subscription failed, retrying in {retry:?}: {error}");
+            log::warn!("log subscription failed, retrying in {retry:?}: {error}");
             thread::sleep(retry);
             retry = (retry * 2).min(SUBSCRIPTION_RETRY_MAX);
         }

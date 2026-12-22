@@ -200,14 +200,56 @@ fn login_path(shell: &Path, timeout: Duration) -> Option<String> {
         ),
         _ => return None,
     };
-    let mut cmd = Command::new(shell);
-    cmd.args(args)
-        .arg(script)
-        .stdin(Stdio::null())
+    login_output(Command::new(shell).args(args).arg(script), timeout)?
+        .lines()
+        .find_map(|l| l.strip_prefix(MARK).map(str::to_owned))
+        .filter(|p| !p.trim().is_empty())
+}
+
+/// Query the same login environment as a new terminal, including aliases and
+/// functions. Command names are positional arguments, never shell source.
+pub fn login_commands(names: &[&str]) -> Option<Vec<String>> {
+    let shell = shell::login_shell()?;
+    if !matches!(shell.file_name()?.to_str()?, "bash" | "zsh") {
+        return None;
+    }
+    let mut command = Command::new(shell);
+    command
+        .args([
+            "-l",
+            "-i",
+            "-c",
+            r#"
+        for exe in "$@"; do
+            if command -v "$exe" >/dev/null 2>&1; then printf '\nfibo-found:%s\n' "$exe"; fi
+        done
+        printf '\nfibo-probe-done\n'
+        "#,
+            "fibo",
+        ])
+        .args(names);
+    let output = login_output(&mut command, Duration::from_secs(5))?;
+    // Startup files can print text or exit before the query. Only a completed
+    // query distinguishes "nothing installed" from "could not check".
+    if !output.lines().any(|l| l == "fibo-probe-done") {
+        return None;
+    }
+    Some(
+        output
+            .lines()
+            .filter_map(|l| l.strip_prefix("fibo-found:"))
+            .filter(|name| names.contains(name))
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+fn login_output(cmd: &mut Command, timeout: Duration) -> Option<String> {
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    super::no_console(&mut cmd);
-    let (mut child, group) = Group::spawn(&mut cmd).ok()?;
+    super::no_console(cmd);
+    let (mut child, group) = Group::spawn(cmd).ok()?;
     let (out, closed) = collect(child.stdout.take()?, 1024 * 1024);
     let deadline = Instant::now() + timeout;
     loop {
@@ -226,10 +268,7 @@ fn login_path(shell: &Path, timeout: Duration) -> Option<String> {
     group.kill();
     let _ = closed.recv_timeout(DRAIN);
     let out = out.lock().ok()?;
-    String::from_utf8_lossy(&out)
-        .lines()
-        .find_map(|l| l.strip_prefix(MARK).map(str::to_owned))
-        .filter(|p| !p.trim().is_empty())
+    Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 #[cfg(all(test, unix))]

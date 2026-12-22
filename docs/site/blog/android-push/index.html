@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Who delivers Android alerts when your phone is locked? · Fibo Blog</title>
+<meta name="description" content="Why did a vivo phone need Google after I’d allowed notifications? Follow two Fibo alerts through Expo and FCM, then explore how apps in China reach locked phones.">
+<link rel="canonical" href="https://fibo.page/blog/android-push/">
+<link rel="alternate" hreflang="en" href="https://fibo.page/blog/android-push/">
+<link rel="alternate" hreflang="zh-CN" href="https://fibo.page/blog/android-push/zh.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Fibo">
+<meta property="og:title" content="Who delivers Android notifications when your phone is locked?">
+<meta property="og:description" content="Why did a vivo phone need Google after I’d allowed notifications? Follow two Fibo alerts through Expo and FCM, then explore how apps in China reach locked phones.">
+<meta property="og:url" content="https://fibo.page/blog/android-push/">
+<meta property="og:image" content="https://fibo.page/blog/android-push/images/00-cover.webp">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#1499ad">
+<link rel="icon" type="image/svg+xml" href="../../brand/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="../../brand/favicon-32.png">
+<link rel="apple-touch-icon" href="../../brand/apple-touch-icon.png">
+<link rel="alternate" type="application/atom+xml" title="Fibo Blog" href="../feed.xml">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Who delivers Android notifications when your phone is locked?", "description": "Why did a vivo phone need Google after I’d allowed notifications? Follow two Fibo alerts through Expo and FCM, then explore how apps in China reach locked phones.", "image": "https://fibo.page/blog/android-push/images/00-cover.webp", "datePublished": "2026-12-20", "dateModified": "2026-12-20", "inLanguage": "en", "mainEntityOfPage": "https://fibo.page/blog/android-push/", "author": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/"}, "publisher": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/", "logo": {"@type": "ImageObject", "url": "https://fibo.page/brand/apple-touch-icon.png"}}}</script>
+<link rel="stylesheet" href="../post.css">
+<style>
+h1, h2 { text-wrap:balance }
+.mast .lede { text-wrap:balance }
+.post > p { overflow-wrap:anywhere }
+.note { border-left:2px solid var(--line); padding-left:14px; margin:20px 0; font-size:14px }
+figure:first-child { margin-top:0 }
+.graphic svg, #big svg { width:100%; height:auto; display:block; border-radius:12px }
+.graphic text, #big text { font-family:var(--sans) }
+.graphic .mn, #big .mn { font-family:var(--mono) }
+figcaption { color:var(--body) }
+figcaption b { margin-right:8px }
+.smallcap { display:none }
+.enlarge, dialog button { color:var(--sky); font:inherit; border:0; background:none; cursor:pointer; padding:5px 10px }
+.enlarge:hover, dialog button:hover { text-decoration:underline }
+dialog { background:var(--paper); color:var(--ink); border:0; margin:auto; max-width:96vw; border-radius:14px }
+dialog::backdrop { background:rgba(8,27,63,.8) }
+dialog form { display:flex; justify-content:space-between; align-items:center; padding:9px 16px }
+#big { max-width:96vw; max-height:77vh; overflow:auto }
+#big svg { width:clamp(750px,88vw,1360px) }
+.demobox { background:var(--mist); padding:16px; margin-top:8px; border-radius:12px; font-size:15px }
+.demorow { display:flex; align-items:center; gap:14px; margin-bottom:6px }
+.demorow input { min-width:0; flex:1; accent-color:var(--sky); height:36px; cursor:pointer }
+#hh { color:var(--sky); font:600 20px var(--mono) }
+@media (max-width:640px) {
+  h1 { font-size:clamp(28px,8vw,38px) }
+  .widecap { display:none }
+  .smallcap { display:inline }
+  .post th, .post td { padding:10px 7px }
+  .post th { font:600 13px var(--sans); text-transform:none }
+  .post td { font-size:14px; overflow-wrap:anywhere }
+  .toc a { padding-block:7px }
+}
+@media (max-width:420px) {
+  .nav .wrap { gap:8px }
+  .right { gap:6px }
+  .right .btn.sm { padding:0 8px }
+}
+@media print {
+  .enlarge, .nav, dialog, .demorow input, .demorow label { display:none }
+  .mast .in { padding:26px 12px }
+  .mast h1 { font-size:28px }
+  .mast .in, .mast .lede, .mast h1 { color:#141a2e; text-shadow:none }
+  .mast { background:none }
+  .mast::before, .mast::after { display:none }
+  figure, table { break-inside:avoid }
+  h2,h3 { break-after:avoid }
+}
+</style>
+
+<script>(()=>{const r=document.documentElement,k='fibo-landing-theme';try{r.dataset.theme=localStorage.getItem(k)==='dark'?'dark':'light';localStorage.setItem('fibo-landing-lang','en')}catch(e){}
+addEventListener('DOMContentLoaded',()=>{const b=document.getElementById('themebtn');if(b)b.onclick=()=>{const t=r.dataset.theme==='dark'?'light':'dark';r.dataset.theme=t;try{localStorage.setItem(k,t)}catch(e){}}})})()</script>
+</head>
+<body>
+<section class="mast">
+<header class="nav"><div class="wrap">
+  <a class="logo" href="../../" aria-label="Fibo"><img src="../../brand/fibo-icon.svg" alt=""><svg viewBox="-76 -1506 3776 1948" role="img" aria-label="Fibo"><g transform="translate(0.0 0) scale(1 -1)"><path d="M68 790Q68 827 96.0 850.0Q124 873 171 873H258L295 1017Q342 1227 444.5 1339.0Q547 1451 726 1451Q834 1451 892.5 1396.0Q951 1341 951 1265Q951 1191 909.5 1147.5Q868 1104 802 1104Q762 1104 732.0 1122.0Q702 1140 676.5 1164.0Q651 1188 626.5 1206.0Q602 1224 574 1224Q545 1224 526.0 1207.5Q507 1191 499 1159Q491 1130 506.0 1095.0Q521 1060 541.5 1020.5Q562 981 574 935Q581 905 578 872H667Q720 872 750.0 856.0Q780 840 780 794Q780 756 756.0 723.5Q732 691 693.0 671.0Q654 651 609 651H521L357 48Q350 20 347.5 -2.5Q345 -25 345 -43Q345 -76 364.5 -97.0Q384 -118 403.5 -139.5Q423 -161 423 -198Q423 -251 376.0 -294.0Q329 -337 256.0 -362.0Q183 -387 104 -387Q15 -387 -10.5 -319.5Q-36 -252 -1 -133L197 550Q213 605 200.5 636.5Q188 668 144 689Q108 715 88.0 738.5Q68 762 68 790Z" fill="currentColor"/></g><g transform="translate(778.0 0) scale(1 -1)"><path d="M449.56912126019597 362.83167900145054Q425.8480358533561 304.7717499434948 428.2803716864437 276.9187930095941Q430.71270751953125 249.06583607569337 459.3382568359375 249.06583607569337Q472.2826960943639 249.06583607569337 484.41160741634667 254.0159251037985Q496.5405187383294 258.96601413190365 516.0884018726647 271.94232120737433Q530.8588882572949 281.58090794086456 543.7304555568844 283.48107585310936Q556.6020228564739 285.38124376535416 569.2359869889915 276.98881985247135Q589.30822372064 267.3400006406009 593.1660533230752 236.0196814443916Q597.0238829255104 204.6993622481823 572.0911832749844 157.19051693752408Q528.0429526790977 77.07132656127214 446.6860629953444 26.579470736905932Q365.32917331159115 -23.91238508746028 263.80459221452475 -23.91238508746028Q176.67132089659572 -23.91238508746028 131.90606880374253 15.437427196651697Q87.14081671088934 54.787239480763674 83.64020635932684 123.25825046002865Q80.13959600776434 191.72926143929362 116.64069999754429 277.8519158884883L228.13414512947202 552.5812929011881Q257.1319371499121 621.332378141582 254.01298632659018 649.0705664996058Q250.89403550326824 676.8087548576295 221.09136484190822 676.8087548576295Q207.33303516730666 676.8087548576295 193.6113158725202 670.5166965629905Q179.88959657773376 664.2246382683516 160.43602883070707 651.5709630288184Q142.09781485050917 641.5340025089681 127.06820504926145 639.4289979338646Q112.03859524801373 637.3239933587611 100.28719947487116 643.7277168110013Q77.63593560829759 653.596567761153 73.6522847097367 685.801221318543Q69.66863381117582 718.0058748759329 96.32587108761072 762.3453663773835Q143.0158333517611 836.7437374852598 228.7191981896758 888.252812974155Q314.4225630275905 939.7618884630501 411.98278062045574 939.7618884630501Q494.47380309551954 939.7618884630501 539.3451872896403 901.0030132047832Q584.2165714837611 862.2441379465163 588.4181347303092 791.3279472514987Q592.6196979768574 720.4117565564811 552.5949974879622 623.5620995387435Z" fill="currentColor"/></g><circle class="dot" cx="1296.1" cy="-1242.4" r="196.0"/><g transform="translate(1451.0 0) scale(1 -1)"><path d="M601 1061 499 734Q514 755 530 774Q596 853 677.5 896.5Q759 940 849 940Q971 940 1038.5 863.0Q1106 786 1103 646Q1101 506 1052.5 384.5Q1004 263 922.5 171.5Q841 80 739.5 29.0Q638 -22 528 -22Q408 -22 332 42Q301 68 282 108L230 46Q210 25 183.5 10.5Q157 -4 123 -4Q62 -4 38.0 44.5Q14 93 49 214L267 981Q310 1129 398.0 1233.0Q486 1337 622.0 1392.0Q758 1447 945 1447Q1075 1447 1150.0 1394.5Q1225 1342 1225 1258Q1225 1196 1186.5 1153.0Q1148 1110 1080 1110Q1030 1110 988.0 1132.5Q946 1155 909.0 1184.0Q872 1213 837.0 1235.5Q802 1258 765 1258Q710 1258 672.5 1213.5Q635 1169 601 1061Z M693 745Q657 745 618.0 713.5Q579 682 542.0 629.5Q505 577 475.5 512.0Q446 447 428.0 379.5Q410 312 408 251Q407 194 428.0 167.5Q449 141 489 141Q526 141 564.5 166.5Q603 192 639.5 237.5Q676 283 705.0 343.5Q734 404 752.0 474.0Q770 544 772 619Q774 668 763.5 695.5Q753 723 735.0 734.0Q717 745 693 745Z" fill="currentColor"/></g><g transform="translate(2584.0 0) scale(1 -1)"><path d="M673.2437749840319 941.8751911409199Q815.2732222527266 938.132080078125 905.4609382692724 882.1055753193796Q995.6486542858183 826.0790705606341 1033.6491096559912 727.476566888392Q1071.649565026164 628.8740632161498 1055.8930562622845 497.1787813194096Q1043.0881808698177 379.99490325152874 991.5722485855222 282.79549145139754Q940.0563163012266 185.59607965126634 856.4832256473601 115.63345373980701Q772.9101349934936 45.67082782834768 663.1269580833614 9.00766583904624Q553.3437811732292 -27.655496150255203 423.9298952817917 -23.54209015145898Q286.3423291519284 -18.91287872567773 196.48138732649386 36.24278579838574Q106.6204455010593 91.39845032244921 68.95540079660714 189.54033238440752Q31.29035609215498 287.68221444636583 48.51500718295574 419.342223379761Q61.1755927875638 528.0518261417747 106.2824385613203 624.0812456570566Q151.3892843350768 720.1106651723385 228.97815687954426 793.0479920115322Q306.5670294240117 865.9853188507259 417.4405330084264 905.8018105272204Q528.3140365928411 945.6183022037148 673.2437749840319 941.8751911409199Z M476.7811836078763 144.42831851169467Q503.75799349695444 142.81466569378972 532.0094203576446 158.84268273971975Q560.2608472183347 174.87069978564978 587.0507021211088 207.2502729203552Q613.8405570238829 239.62984605506063 637.3963525313884 287.2581267375499Q660.9521480388939 334.8864074200392 679.616710588336 396.30782360211015Q698.281273137778 457.7292397841811 709.762426096946 531.6536776907742Q723.6095083542168 617.2207717970014 717.2520942296833 669.3457323890179Q710.8946801051497 721.4706929810345 687.8596911747009 746.1072031799704Q664.824702244252 770.7437133789062 628.5922541543841 773.01868211478Q597.206264577806 775.1481403596699 566.5102683529258 755.7366461232305Q535.8142721280456 736.325151886791 507.6755774859339 699.3122249711305Q479.53688284382224 662.29929805547 456.012439602986 612.0588719695807Q432.4879963621497 561.8184458836913 415.07093404978514 501.8627956751734Q397.65387173742056 441.9071454666555 388.45597222447395 376.2840408049524Q376.3101014494896 295.2231904640794 384.64339731261134 244.97630411200225Q392.9766931757331 194.72941775992513 417.38975634612143 170.7891077492386Q441.80281951650977 146.8487977385521 476.7811836078763 144.42831851169467Z" fill="currentColor"/></g></svg></a>
+  <nav class="links" aria-label="Main"><a href="../../#features">Features</a><a href="../../#start">Get started</a><a href="../../#faq">FAQ</a><a href="https://github.com/majiayu000/fibo/releases">Changelog</a><a class="on" href="../">Blog</a></nav>
+  <div class="right">
+    <button type="button" class="btn glass sm" id="themebtn" aria-label="Switch between light and dark">◐</button><a class="btn glass sm" href="zh.html" hreflang="zh-CN" lang="zh-CN">中文</a>
+    <a class="btn glass sm gh" href="https://github.com/majiayu000/fibo"><svg viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
+    <a class="btn white sm" href="https://github.com/majiayu000/fibo/releases/latest">Download</a>
+  </div>
+</div></header>
+<div class="in">
+<span class="pill">Field notes · December 2026</span>
+<h1>Who delivers Android notifications when your phone is locked?</h1>
+<p class="lede">One alert reached my vivo in a second. Another left me two seconds to answer. I traced both from a coding session on my Mac to the lock screen.</p>
+</div>
+</section>
+
+<main class="post">
+<figure><img class="figure-img" fetchpriority="high" width="1839" height="855" alt="An orange paper plane flies from a computer in one window toward a phone in another at night." src="images/00-cover.webp"></figure>
+<p>At 22:00:40, my phone received a notification.</p>
+<p>Two seconds later, the test question on my computer closed. By the time I tapped the notification, Fibo was telling me the alert had expired or the computer was offline.</p>
+<p>The message had made it all the way to my phone. But how long does it take to get a phone out of your pocket?</p>
+<p><a href="https://fibo.page/" target="_blank" rel="noreferrer noopener">Fibo</a> lets you pick up an AI coding session on your phone while the work runs on your computer. Sometimes the agent stops to ask a question or get permission to read a file. You can walk away from your desk as long as your phone tells you when it’s your turn to make a decision.</p>
+<p>That evening I ran into a puzzle before I could get even the first alert to appear on my vivo. I’d already tapped “Allow” when Android asked about notifications. Why did my phone still need to reach Google?</p>
+<aside class="note">These observations come from a physical phone tested on December 19, 2026. I recorded times to the second in Beijing time (UTC+8). The three illustrations were generated with AI.</aside>
+
+<nav class="toc" aria-label="Contents">
+  <a href="#network">Why did registration time out when Expo was reachable?</a>
+  <a href="#registration">Before the first alert, the phone needs an address</a>
+  <a href="#sleep">Who’s listening when the screen goes dark?</a>
+  <a href="#apps">What Feishu and a parcel courier have in common</a>
+  <a href="#sound">The alert was there. Why didn’t I hear it?</a>
+  <a href="#apk">Can a sideloaded app receive messages on its own?</a>
+  <a href="#vendors">What changes when you send the APK to a friend?</a>
+  <a href="#quiet-hours">Why is it still quiet at 7:30 a.m.?</a>
+  <a href="#pricing">How much can you send for free?</a>
+  <a href="#receipts">The dashboard says 98 phones reached. How many lit up?</a>
+  <a href="#expiry">Back to the alert with two seconds left</a>
+  <a href="#test">Next time, unplug the phone first</a>
+</nav>
+
+<h2 id="network">Why did registration time out when Expo was reachable?</h2>
+<p>The phone was a vivo V2352A running Android 16. I’d installed Fibo 0.1.8, build 7, with push support. Google Play services was installed and enabled. I’d granted notification permission and selected the computer I wanted to hear from in Fibo.</p>
+<p>I tapped the registration button. About three minutes went by before it failed. The phone’s logs narrowed the problem down to Firebase Installations. The app was trying to get the credentials it needed for the next step.</p>
+<p>I had a useful point of comparison. From both the phone and the Mac, I tried reaching three services over HTTPS. All I wanted to know was whether I could connect and get a response. I sent no credentials or notifications.</p>
+<figure><div class="graphic"><svg xmlns="http://www.w3.org/2000/svg" width="960" height="358" viewBox="0 0 960 358" role="img" aria-label="In the same evening’s HTTPS checks, the phone reached Expo but timed out on both Google endpoints. The Mac received HTTP responses from all three.">
+  <title>In the same evening’s HTTPS checks, the phone reached Expo but timed out on both Google endpoints. The Mac received HTTP responses from all three.</title>
+  <rect x="0" y="0" width="960" height="358" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <text x="34" y="51" fill="#475F7D" font-size="23" font-weight="600" text-anchor="start">Endpoint</text>
+  <rect x="423" y="26" width="22" height="34" rx="4" fill="none" stroke="#1849AE" stroke-width="2.6"/>
+  <path d="M431 55L437 55" fill="none" stroke="#1849AE" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="460" y="51" fill="#1849AE" font-size="23" font-weight="640" text-anchor="start">Phone on Wi-Fi</text>
+  <rect x="715" y="30" width="36" height="23" rx="2" fill="none" stroke="#1849AE" stroke-width="2.6"/>
+  <path d="M711 58L755 58" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="771" y="51" fill="#1849AE" font-size="23" font-weight="640" text-anchor="start">Mac</text>
+  <path d="M34 76L926 76" fill="none" stroke="#132D57" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="34" y="118" fill="#132D57" font-size="26" font-weight="630" text-anchor="start">Firebase Installations</text>
+  <text x="34" y="147" fill="#475F7D" font-size="18" font-weight="500" text-anchor="start">firebaseinstallations.googleapis.com</text>
+  <circle cx="442" cy="122" r="13" fill="#B63E13" stroke="none" stroke-width="2"/>
+  <path d="M437 117l10 10M447 117l-10 10" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="471" y="131" fill="#B63E13" font-size="25" font-weight="630" text-anchor="start">Timed out</text>
+  <circle cx="729" cy="122" r="13" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <path d="M723 122l4 5l8 -10" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="758" y="131" fill="#1849AE" font-size="25" font-weight="620" text-anchor="start">HTTP 404</text>
+  <path d="M34 167L926 167" fill="none" stroke="#AFBED3" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="34" y="205" fill="#132D57" font-size="26" font-weight="630" text-anchor="start">FCM registration</text>
+  <text x="34" y="234" fill="#475F7D" font-size="18" font-weight="500" text-anchor="start">fcmregistrations.googleapis.com</text>
+  <circle cx="442" cy="209" r="13" fill="#B63E13" stroke="none" stroke-width="2"/>
+  <path d="M437 204l10 10M447 204l-10 10" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="471" y="218" fill="#B63E13" font-size="25" font-weight="630" text-anchor="start">Timed out</text>
+  <circle cx="729" cy="209" r="13" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <path d="M723 209l4 5l8 -10" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="758" y="218" fill="#1849AE" font-size="25" font-weight="620" text-anchor="start">HTTP 404</text>
+  <path d="M34 254L926 254" fill="none" stroke="#AFBED3" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="34" y="292" fill="#132D57" font-size="26" font-weight="630" text-anchor="start">Expo push registration</text>
+  <text x="34" y="321" fill="#475F7D" font-size="18" font-weight="500" text-anchor="start">exp.host</text>
+  <circle cx="442" cy="296" r="13" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <path d="M436 296l4 5l8 -10" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="471" y="305" fill="#1849AE" font-size="25" font-weight="630" text-anchor="start">HTTP 405</text>
+  <circle cx="729" cy="296" r="13" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <path d="M723 296l4 5l8 -10" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="758" y="305" fill="#1849AE" font-size="25" font-weight="620" text-anchor="start">HTTP 405</text>
+  </svg></div>
+<figcaption><b>Fig. 01</b><span><span class="widecap">We checked whether each service would respond over HTTPS. These requests carried no notifications.</span><span class="smallcap">The phone timed out on both Google endpoints and got a 405 from Expo. The Mac got responses from all three.</span></span><button type="button" aria-haspopup="dialog" class="enlarge" data-name="HTTPS connectivity" aria-label="Enlarge figure 1, https connectivity">Enlarge</button></figcaption>
+</figure>
+<p>For this test, <a href="https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Reference/Status/404" target="_blank" rel="noreferrer noopener">404</a> and <a href="https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Reference/Status/405" target="_blank" rel="noreferrer noopener">405</a> were good news. A 404 usually means the server couldn’t find the requested resource. A 405 means it wouldn’t accept that request method. Either way, the server had answered. The phone could resolve both Google hostnames, but two IPv4 attempts to each one timed out. IPv6 connections failed too.</p>
+<p>I then enabled a network proxy on the phone. At 20:53, Fibo showed “Registered.” At 21:07:32, a test session on the computer paused for an answer. One second later, a Fibo notification appeared on the lock screen. I hadn’t touched the notification permission again.</p>
+<p><strong>That evening, the phone had trouble reaching Google’s registration services directly.</strong> The records can’t tell us where along the network path things went wrong or what would happen on another network.</p>
+<aside class="note">Both the registration and notification records came from the same phone. The Mac showed that the services could respond over a different network path.</aside>
+
+<h2 id="registration">Before the first alert, the phone needs an address</h2>
+<p>The phone could reach Expo, yet registration failed. When I traced the code in that build, I finally saw which request had to come first.</p>
+<p>Expo is the framework we use for Fibo’s mobile app. It also runs a service that forwards push notifications. Fibo asks Expo for a push address that the computer can use later. To issue one, Expo first needs to know how to reach this particular installation of the app on this particular phone.</p>
+<p>This build of Fibo calls <a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/mobile/src/push/native.ts" target="_blank" rel="noreferrer noopener">getExpoPushTokenAsync</a>. I followed that call into <a href="https://unpkg.com/expo-notifications@58.1.11/src/getExpoPushTokenAsync.ts" target="_blank" rel="noreferrer noopener">expo-notifications 58.1.11</a>, the version pinned in the build. If the caller hasn’t supplied a device token, the library fetches one first. The <a href="https://unpkg.com/expo-notifications@58.1.11/android/src/main/java/expo/modules/notifications/tokens/PushTokenModule.kt" target="_blank" rel="noreferrer noopener">native Android code</a> requests it from Firebase’s messaging service. If that step fails, the request to register with Expo may never leave the phone.</p>
+<figure><div class="graphic"><svg xmlns="http://www.w3.org/2000/svg" width="960" height="349" viewBox="0 0 960 349" role="img" aria-label="The phone gets a device token and an Expo push token, then registers with the paired computer. Alerts travel from the computer through a relay, Expo and FCM to Android.">
+  <title>The phone gets a device token and an Expo push token, then registers with the paired computer. Alerts travel from the computer through a relay, Expo and FCM to Android.</title>
+  <rect x="0" y="0" width="960" height="349" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <text x="32" y="47" fill="#132D57" font-size="25" font-weight="640" text-anchor="start">How the phone registers</text>
+  <rect x="32.0" y="79" width="288" height="64" rx="8" fill="#FFEDDB" stroke="none" stroke-width="1.4"/>
+  <text x="176" y="120" fill="#B63E13" font-size="25" font-weight="630" text-anchor="middle">Get FCM token</text>
+  <path d="M330.0 111L373.0 111" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M363.0 104L373.0 111L363.0 118" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="383.0" y="79" width="254" height="64" rx="8" fill="#FFFFFF" stroke="#AFBED3" stroke-width="1.4"/>
+  <text x="510" y="120" fill="#132D57" font-size="25" font-weight="630" text-anchor="middle">Get Expo token</text>
+  <path d="M647.0 111L694.0 111" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M684.0 104L694.0 111L684.0 118" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="704.0" y="79" width="224" height="64" rx="8" fill="#1849AE" stroke="none" stroke-width="1.4"/>
+  <text x="816" y="120" fill="#FFFFFF" font-size="21" font-weight="630" text-anchor="middle">Register with host</text>
+  <path d="M32 178L928 178" fill="none" stroke="#AFBED3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 8"/>
+  <text x="32" y="227" fill="#132D57" font-size="25" font-weight="640" text-anchor="start">How an alert gets back to the phone</text>
+  <rect x="32.0" y="254" width="132" height="64" rx="8" fill="#1849AE" stroke="none" stroke-width="1.4"/>
+  <text x="98" y="295" fill="#FFFFFF" font-size="21" font-weight="630" text-anchor="middle">Computer</text>
+  <path d="M174.0 286L205.5 286" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M195.5 279L205.5 286L195.5 293" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="215.5" y="254" width="125" height="64" rx="8" fill="#FFFFFF" stroke="#AFBED3" stroke-width="1.4"/>
+  <text x="278" y="295" fill="#132D57" font-size="25" font-weight="630" text-anchor="middle">Relay</text>
+  <path d="M350.5 286L375.0 286" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M365.0 279L375.0 286L365.0 293" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="385.0" y="254" width="132" height="64" rx="8" fill="#FFFFFF" stroke="#AFBED3" stroke-width="1.4"/>
+  <text x="451" y="295" fill="#132D57" font-size="25" font-weight="630" text-anchor="middle">Expo</text>
+  <path d="M527.0 286L550.0 286" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M540.0 279L550.0 286L540.0 293" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="560.0" y="254" width="132" height="64" rx="8" fill="#FFEDDB" stroke="none" stroke-width="1.4"/>
+  <text x="626" y="295" fill="#B63E13" font-size="25" font-weight="630" text-anchor="middle">FCM</text>
+  <path d="M702.0 286L733.0 286" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M723.0 279L733.0 286L723.0 293" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="743.0" y="254" width="184" height="64" rx="8" fill="#132D57" stroke="none" stroke-width="1.4"/>
+  <text x="835" y="295" fill="#FFFFFF" font-size="25" font-weight="630" text-anchor="middle">Android</text>
+  </svg></div>
+<figcaption><b>Fig. 02</b><span><span class="widecap">Registration and delivery in the Android build I tested. Arrows show the order of the steps.</span><span class="smallcap">The phone gets a Google token first. Alerts travel from the computer through a relay, Expo and FCM to the phone.</span></span><button type="button" aria-haspopup="dialog" class="enlarge" data-name="Registration and delivery" aria-label="Enlarge figure 2, registration and delivery">Enlarge</button></figcaption>
+</figure>
+<p>The address identifies an installation. Knowing it gives you no authority to approve anything. When Fibo says “Registered,” we know the computer has saved the address and the notification preferences. Google calls its service <a href="https://firebase.google.com/docs/cloud-messaging/fcm-architecture" target="_blank" rel="noreferrer noopener">Firebase Cloud Messaging</a>, or FCM. Its standard Android delivery path relies on Google Play services and access to the relevant <a href="https://firebase.google.com/docs/cloud-messaging/network-configuration" target="_blank" rel="noreferrer noopener">network endpoints</a>.</p>
+<p><strong>You can grant Android notification permission without connecting to Google. The push service in this build of Fibo does need that connection.</strong> Moving the relay closer to the phone would still leave that step in place.</p>
+<aside class="note">See <a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/mobile/src/push/registration.ts#L147-L154" target="_blank" rel="noreferrer noopener">Fibo’s registration code</a>, <a href="https://docs.expo.dev/push-notifications/sending-notifications-custom/" target="_blank" rel="noreferrer noopener">Expo’s documentation</a> and <a href="https://firebase.google.com/docs/projects/manage-installations" target="_blank" rel="noreferrer noopener">Firebase Installations</a>. <a href="https://firebase.google.com/docs/cloud-messaging/migrate/tokens-to-fids" target="_blank" rel="noreferrer noopener">Google is changing how it identifies devices</a>, so this account follows the version I tested.</aside>
+
+<h2 id="sleep">Who’s listening when the screen goes dark?</h2>
+<p>Leave a chat open and a new line appears the moment someone hits Send. The app already has a connection to the server. Can it keep using that connection after you turn off the screen?</p>
+<p><a href="https://source.android.com/docs/core/power/platform_mgmt" target="_blank" rel="noreferrer noopener">Android’s power management</a> takes into account whether the screen is on, whether the phone is charging and whether it’s moving. Turning the screen off can trigger a light power-saving mode. Unplug the phone and leave it still for a while and it may enter a deeper sleep. Ordinary apps get fewer chances to use the network. Pending work can wait for short <a href="https://developer.android.com/training/monitoring-device-state/doze-standby?hl=zh-cn" target="_blank" rel="noreferrer noopener">maintenance windows</a>.</p>
+<figure><img class="figure-img" loading="lazy" width="1860" height="846" alt="A phone drawn as a two-story building. The room upstairs is dark while a night attendant downstairs catches a paper plane." src="images/01-on-duty.webp">
+<figcaption><b>Illustration</b><span>Many apps can share a connection that the phone’s operating system keeps open.</span></figcaption>
+</figure>
+<p>Many apps can share a connection that the operating system maintains. When a notification arrives ready to display, the system can post it on the app’s behalf. The app’s own process may have disappeared long ago. <a href="https://dev.mi.com/xiaomihyperos/documentation/detail?pId=1533" target="_blank" rel="noreferrer noopener">Xiaomi’s documentation for MIUI</a> explicitly assigns the job of keeping that connection alive to the system.</p>
+<p>Some messages contain only data. The developer expects the app to fetch details from a server and decide whether to alert the user. That depends on whether the app can run and reach the network. <a href="https://developer.honor.com/cn/kitdoc?category=%E5%9F%BA%E7%A1%80%E6%9C%8D%E5%8A%A1&amp;docId=noun-explanation.md&amp;kitId=11002&amp;navigation=guides" target="_blank" rel="noreferrer noopener">HONOR’s developer documentation</a> calls these two formats notification messages and pass-through messages. <a href="https://firebase.google.com/docs/cloud-messaging/android/receive-messages" target="_blank" rel="noreferrer noopener">FCM’s Android guide</a> also explains how handling changes when an app moves into the background.</p>
+<p>Could the app wake up every few seconds and ask the server? <a href="https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work" target="_blank" rel="noreferrer noopener">WorkManager</a>, a common Android tool for scheduling recurring tasks, has a minimum repeat interval of 15 minutes. The system decides when the work actually runs. That’s a long time to leave an agent waiting for permission to read a file.</p>
+
+<h2 id="apps">What Feishu and a parcel courier have in common</h2>
+<p>I looked through the public documentation of several popular apps in China. The two most useful clues came from a help page for people who were missing messages and a disclosure tucked away in a courier’s privacy policy.</p>
+<p><a href="https://www.feishu.cn/hc/zh-CN/articles/360025451293-%E5%AE%89%E5%8D%93%E8%AE%BE%E5%A4%87%E6%94%B6%E4%B8%8D%E5%88%B0%E6%96%B0%E6%B6%88%E6%81%AF%E9%80%9A%E7%9F%A5%E6%80%8E%E4%B9%88%E5%8A%9E" target="_blank" rel="noreferrer noopener">Feishu’s help center</a> explains that the operating system may stop the app’s process after the screen locks. At that point, new message alerts depend on the phone maker’s offline push service. The page lists other factors too, including service disruptions, rate limits at certain hours and custom builds packaged by an employer.</p>
+<p>“Offline” is easy to misread here. <strong>The phone is still online. The app has lost its own connection to the server.</strong> Put the phone in airplane mode and turn off Wi-Fi, and news of something that just happened elsewhere still can’t get through.</p>
+<figure><div class="graphic"><svg xmlns="http://www.w3.org/2000/svg" width="960" height="345" viewBox="0 0 960 345" role="img" aria-label="An online app can receive a message itself. Once its process is gone, the manufacturer can deliver a visible alert through the system. A disconnected phone can’t receive a remote alert in real time.">
+  <title>An online app can receive a message itself. Once its process is gone, the manufacturer can deliver a visible alert through the system. A disconnected phone can’t receive a remote alert in real time.</title>
+  <rect x="0" y="0" width="960" height="345" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <text x="34" y="72" fill="#132D57" font-size="21" font-weight="640" text-anchor="start">App online</text>
+  <rect x="196.0" y="31" width="180" height="64" rx="8" fill="#FFFFFF" stroke="#AFBED3" stroke-width="1.4"/>
+  <text x="286" y="72" fill="#132D57" font-size="21" font-weight="630" text-anchor="middle">App server</text>
+  <path d="M386.0 63L429.0 63" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M419.0 56L429.0 63L419.0 70" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="439.0" y="31" width="230" height="64" rx="8" fill="#E4ECFA" stroke="none" stroke-width="1.4"/>
+  <text x="554" y="72" fill="#1849AE" font-size="21" font-weight="630" text-anchor="middle">App connection</text>
+  <path d="M679.0 63L712.5 63" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M702.5 56L712.5 63L702.5 70" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="722.5" y="31" width="205" height="64" rx="8" fill="#1849AE" stroke="none" stroke-width="1.4"/>
+  <text x="825" y="72" fill="#FFFFFF" font-size="21" font-weight="630" text-anchor="middle">App shows alert</text>
+  <path d="M32 116L928 116" fill="none" stroke="#AFBED3" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="34" y="180" fill="#132D57" font-size="21" font-weight="640" text-anchor="start">No process</text>
+  <rect x="196.0" y="139" width="180" height="64" rx="8" fill="#FFFFFF" stroke="#AFBED3" stroke-width="1.4"/>
+  <text x="286" y="180" fill="#132D57" font-size="21" font-weight="630" text-anchor="middle">App server</text>
+  <path d="M386.0 171L429.0 171" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M419.0 164L429.0 171L419.0 178" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="439.0" y="139" width="230" height="64" rx="8" fill="#E4ECFA" stroke="none" stroke-width="1.4"/>
+  <text x="554" y="180" fill="#1849AE" font-size="21" font-weight="630" text-anchor="middle">Vendor push</text>
+  <path d="M679.0 171L712.5 171" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M702.5 164L712.5 171L702.5 178" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="722.5" y="139" width="205" height="64" rx="8" fill="#1849AE" stroke="none" stroke-width="1.4"/>
+  <text x="825" y="180" fill="#FFFFFF" font-size="21" font-weight="630" text-anchor="middle">OS shows alert</text>
+  <path d="M32 224L928 224" fill="none" stroke="#AFBED3" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="34" y="288" fill="#132D57" font-size="21" font-weight="640" text-anchor="start">No network</text>
+  <rect x="196.0" y="247" width="180" height="64" rx="8" fill="#FFFFFF" stroke="#AFBED3" stroke-width="1.4"/>
+  <text x="286" y="288" fill="#132D57" font-size="21" font-weight="630" text-anchor="middle">App server</text>
+  <path d="M386.0 279L429.0 279" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M419.0 272L429.0 279L419.0 286" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="439.0" y="247" width="230" height="64" rx="8" fill="#FFEDDB" stroke="none" stroke-width="1.4"/>
+  <text x="554" y="288" fill="#B63E13" font-size="21" font-weight="630" text-anchor="middle">Link down</text>
+  <path d="M679.0 279L712.5 279" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M702.5 272L712.5 279L702.5 286" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="722.5" y="247" width="205" height="64" rx="8" fill="#FFEDDB" stroke="none" stroke-width="1.4"/>
+  <text x="825" y="288" fill="#B63E13" font-size="21" font-weight="630" text-anchor="middle">No live delivery</text>
+  <rect x="678" y="254" width="40" height="50" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <path d="M688 290l10 -22M700 290l10 -22" fill="none" stroke="#B63E13" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  </svg></div>
+<figcaption><b>Fig. 03</b><span><span class="widecap">Three typical paths for the same alert. The app and operating system determine which one applies.</span><span class="smallcap">An online app can receive the alert. If Android has reclaimed the process, the system can display it. A phone without a network connection can’t get it in real time.</span></span><button type="button" aria-haspopup="dialog" class="enlarge" data-name="Three phone states" aria-label="Enlarge figure 3, three phone states">Enlarge</button></figcaption>
+</figure>
+<p><a href="https://mbhtml.yundasys.com/opserver/pages/thirdParty/information_sharing_checklist.html" target="_blank" rel="noreferrer noopener">Yunda Express’s data-sharing disclosure</a> gets more specific. When a parcel changes status, the app can use JPush to route an alert through Huawei, Xiaomi, OPPO, vivo or HONOR, depending on the device. The developer integrates one platform. Five different phone makers can handle the last leg.</p>
+<p><a href="https://pos.meituan.com/web/fe.rms-app/boss/sdk.html" target="_blank" rel="noreferrer noopener">Meituan’s merchant app</a> lists model-specific notification delivery as a reason for integrating these services. <a href="https://terms.alicdn.com/legal-agreement/terms/suit_bu1_dingtalk/suit_bu1_dingtalk202010091407_23127.html" target="_blank" rel="noreferrer noopener">DingTalk</a> and <a href="https://www.bilibili.com/blackboard/activity-JDBsks4XG.html" target="_blank" rel="noreferrer noopener">Bilibili</a> each list push components from several manufacturers. These disclosures tell us which services the apps have integrated. To trace a particular message, we’d need a record of that send.</p>
+<p>On an iPhone, Apple’s <a href="https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns" target="_blank" rel="noreferrer noopener">APNs</a> takes over. <a href="https://docs.expo.dev/push-notifications/overview/" target="_blank" rel="noreferrer noopener">Expo can route messages to either platform</a> through a single interface. One Send button on a dashboard can set two very different delivery systems in motion.</p>
+<aside class="note">The diagram omits sign-in and authentication. <a href="https://cloud.tencent.com/document/product/269/124308" target="_blank" rel="noreferrer noopener">Tencent Cloud</a> and <a href="https://help.aliyun.com/zh/document_detail/40009.html" target="_blank" rel="noreferrer noopener">Alibaba Cloud</a> explain how online and offline delivery share the work.</aside>
+
+<h2 id="sound">The alert was there. Why didn’t I hear it?</h2>
+<p>If the alert is sitting in the notification shade, you can change where you look for the problem. This time, at least, the phone had something to display. The next question is how the phone was allowed to interrupt you.</p>
+<p>On Android 13 and later, a newly installed app needs the user’s <a href="https://developer.android.com/develop/ui/compose/notifications/notification-permission?hl=zh-cn" target="_blank" rel="noreferrer noopener">permission</a> to post most ordinary notifications. Another setting goes back further. Starting with Android 8, apps targeting that version or later must assign each notification to a <a href="https://developer.android.com/develop/ui/compose/notifications/channels" target="_blank" rel="noreferrer noopener">notification channel</a>.</p>
+<p>It’s easy to confuse two uses of the word “channel.” A manufacturer’s push channel gets the message to the phone. An Android notification channel controls how a particular kind of message appears once it gets there.</p>
+<p>Fibo <a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/mobile/src/push/native.ts" target="_blank" rel="noreferrer noopener">creates a channel</a> called Fibo. When it first creates the channel, it requests high importance and asks Android to protect the contents on the lock screen. If you later silence the channel, the app can’t switch the sound back on by creating it again with the original settings.</p>
+<blockquote>If you didn’t hear a sound, pull down the notification shade. Finding a silent alert there can save you a lot of time troubleshooting the server.</blockquote>
+<p>Another detail is easy to stumble over in a test. <a href="https://developer.android.com/develop/ui/compose/notifications" target="_blank" rel="noreferrer noopener">Android 15’s notification cooldown</a> can reduce sound, vibration and pop-up interruptions for up to two minutes when similar alerts arrive in quick succession. The effect depends on the device and its settings. Hit Send ten times and count the sounds you hear, and you’ll learn very little about the delivery rate.</p>
+<p>Developers also encounter two kinds of priority. High FCM priority gives urgent messages a chance to arrive promptly while the phone sleeps. The phone’s settings still govern sounds and banners. Google looks at the past seven days of behavior for each app instance. If high-priority messages repeatedly produce no visible notifications, Google <a href="https://firebase.google.com/docs/cloud-messaging/android-message-priority" target="_blank" rel="noreferrer noopener">may lower their priority or have Google Play services display them on the app’s behalf</a>.</p>
+<p>I tried a simpler comparison that evening. I turned off just “Waiting for you” in Fibo and asked another question. No new notification appeared in the 24 seconds I watched. That’s all such a short observation can establish. If I’d forgotten to turn the setting back on, changing networks wouldn’t have helped.</p>
+<aside class="note">I restored the original setting after the test. The phone’s Do Not Disturb mode, lock screen privacy settings and the app’s own alert preferences each apply independently.</aside>
+
+<h2 id="apk">Can a sideloaded app receive messages on its own?</h2>
+<p>Yes. Some apps make the price of doing so quite visible in the notification shade.</p>
+<p>Home Assistant, the home automation project, offers a <a href="https://companion.home-assistant.io/docs/core/android-flavors/" target="_blank" rel="noreferrer noopener">minimal Android build</a> that runs without Google Play services. It can keep a two-way WebSocket connection open between the phone and your own server. When a device changes state, the server can tell the phone directly.</p>
+<p>The <a href="https://companion.home-assistant.io/docs/notifications/notification-local/" target="_blank" rel="noreferrer noopener">setup guide</a> recommends setting the persistent connection to “Always” for this build and considering whether to let the app run in the background. The <a href="https://github.com/home-assistant/android/blob/e883a685a27de4e143fe9af9245d739fb698c0c5/app/src/main/kotlin/io/homeassistant/companion/android/websocket/WebsocketManager.kt" target="_blank" rel="noreferrer noopener">Android source code</a> shows how the app uses a foreground service to receive updates and what it does when Android won’t let it start that service.</p>
+<p>That explains the persistent notification you sometimes get after installing a tool like this. It tells you the app is doing ongoing work. Keeping a connection open costs battery power, and the app has to reconnect when you change networks. The extra drain depends on your phone and how you use it.</p>
+<p><a href="https://docs.ntfy.sh/subscribe/phone/" target="_blank" rel="noreferrer noopener">Another open-source tool, ntfy</a>, lets you choose. Its F-Droid build runs without Firebase. To receive messages immediately, you can enable a foreground service and live with a persistent notification. The documentation warns that if you turn instant delivery off, some messages may arrive minutes or even hours late.</p>
+<h3>Two similar names, two different choices</h3>
+<p><a href="https://doc.dcloud.net.cn/uni-app-x/uni-push/open.html" target="_blank" rel="noreferrer noopener">UniPush in China</a> helps developers integrate with several phone makers. The developer still has to apply to each manufacturer and enter the corresponding settings. The user usually has nothing to choose.</p>
+<p>The open <a href="https://unifiedpush.org/developers/intro/" target="_blank" rel="noreferrer noopener">UnifiedPush protocol</a> puts the choice in the user’s hands. You pick an app on your phone to serve as a distributor. It keeps a connection to a push server and passes messages to other apps that support the protocol. <a href="https://unifiedpush.org/users/distributors/" target="_blank" rel="noreferrer noopener">ntfy can be that distributor</a>. Several clients can then share a connection, provided the distributor itself can keep running in the background.</p>
+<p>I’d try that for a tool I install on my own phone. If I were handing the tool to someone who just wanted to approve one action, I’d want to spare them the setup. That brings me back to the phone makers.</p>
+<aside class="note">These are approaches other projects use today. They’re options for Fibo to explore. The build I tested had none of these integrations.</aside>
+
+<h2 id="vendors">What changes when you send the APK to a friend?</h2>
+<p>For a personal project, getting one phone to receive a notification may be enough. Send the exact same Android installation package, or APK, to someone else and you have to ask who your push provider lets you reach.</p>
+<p><a href="https://cloud.tencent.com/document/product/269/132305" target="_blank" rel="noreferrer noopener">Tencent Cloud’s vivo integration guide</a> spells this out. Production notifications require a listing in the vivo app store. Before listing, developers with test access can use the API to send test messages only to designated devices. The phone you registered for testing might be the only one on your whole team that can receive anything.</p>
+<p>The integration tables from <a href="https://docs.jiguang.cn/jpush/client/Android/android_3rd_param" target="_blank" rel="noreferrer noopener">JPush</a> and <a href="https://help.aliyun.com/zh/document_detail/2874047.html" target="_blank" rel="noreferrer noopener">Alibaba Cloud</a> help you work out where to apply first and what you still need.</p>
+<div class="table"><table aria-label="Requirements for manufacturer push services"><colgroup><col style="width:26%"><col style="width:25%"><col style="width:49%"></colgroup><thead><tr><th scope="col">Brand</th><th scope="col">Account</th><th scope="col">App store listing</th></tr></thead><tbody><tr><td>Huawei</td><td>Individuals may apply</td><td>No listing prerequisite stated</td></tr><tr><td>HONOR</td><td>Company</td><td>No listing prerequisite stated</td></tr><tr><td>Xiaomi, OPPO, vivo</td><td>Company</td><td>Required. Check special distribution cases separately.</td></tr></tbody></table></div>
+<p>I’d use this table to decide whom to contact first. Xiaomi, for example, has published a separate <a href="https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2057" target="_blank" rel="noreferrer noopener">application process for internal company distribution</a>. An employer distributing a staff app and an individual posting an APK for download can face different requirements. Native HarmonyOS apps also need a separate check against the rules for that platform.</p>
+<h3>Would we have to rewrite the Expo app?</h3>
+<p>Fibo can keep its interface and pairing flow. To change delivery services, we’d first have to include the new native components in the build. At registration, the phone would also have to identify which service issued its address so the computer and relay could route the alert. <a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/crates/fibo-remote/src/ops/push.rs#L68-L127" target="_blank" rel="noreferrer noopener">Fibo’s current push protocol</a> accepts only Expo addresses.</p>
+<p><a href="https://github.com/jpush/jpush-react-native/blob/0ea6043b3a7f13085ba56c8c8d9efec430b3fd7e/documents/Expo-integration.md" target="_blank" rel="noreferrer noopener">JPush’s Expo integration guide</a> gives us a starting point. It records a successful build with Expo 58 and React Native 0.88.1. It also separates delivery tests on the Android emulator from offline tests on physical phones from Chinese manufacturers. The latter are still pending. We can follow the integration steps, but reliable delivery to this vivo needs its own test. The stock Expo Go app can’t load those extra native components.</p>
+<aside class="note">The table summarizes the two integration guides. Check the latest requirements in each manufacturer’s developer console for your account type, app category and distribution method before applying.</aside>
+
+<h2 id="quiet-hours">Why is it still quiet at 7:30 a.m.?</h2>
+<p>Suppose an agent on your computer asks a question at 7:30 a.m. You’ve enabled both “Waiting for you” and “Do not disturb” in Fibo. Will the computer send your phone an alert?</p>
+<p>The <a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/crates/fibo-host/src/relay/push/watch.rs#L157-L198" target="_blank" rel="noreferrer noopener">desktop app</a> first works out local time using the time zone offset the phone supplied at registration. Fibo’s <a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/crates/fibo-remote/src/ops/push.rs#L88-L101" target="_blank" rel="noreferrer noopener">quiet hours</a> run from 11 p.m. to 8 a.m. Ordinary questions get filtered out. Approval requests are an exception and can pass this check if you enable their separate switch.</p>
+<figure><div class="graphic"><svg xmlns="http://www.w3.org/2000/svg" width="960" height="350" viewBox="0 0 960 350" role="img" aria-label="From 10 p.m. to 9 a.m., two independent rules apply. Fibo’s quiet hours for questions end at 8 a.m. The vivo restriction on engagement messages ends at 7 a.m.">
+  <title>From 10 p.m. to 9 a.m., two independent rules apply. Fibo’s quiet hours for questions end at 8 a.m. The vivo restriction on engagement messages ends at 7 a.m.</title>
+  <rect x="0" y="0" width="960" height="350" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <path d="M68.0 62L68.0 283" fill="none" stroke="#D9E1F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="68.0" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">22</text>
+  <path d="M142.9090909090909 62L142.9090909090909 283" fill="none" stroke="#AFBED3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="142.9090909090909" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">23</text>
+  <path d="M217.8181818181818 62L217.8181818181818 283" fill="none" stroke="#AFBED3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="217.8181818181818" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">00</text>
+  <path d="M292.72727272727275 62L292.72727272727275 283" fill="none" stroke="#D9E1F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="292.72727272727275" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">01</text>
+  <path d="M367.6363636363636 62L367.6363636363636 283" fill="none" stroke="#D9E1F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="367.6363636363636" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">02</text>
+  <path d="M442.54545454545456 62L442.54545454545456 283" fill="none" stroke="#D9E1F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="442.54545454545456" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">03</text>
+  <path d="M517.4545454545455 62L517.4545454545455 283" fill="none" stroke="#D9E1F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="517.4545454545455" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">04</text>
+  <path d="M592.3636363636364 62L592.3636363636364 283" fill="none" stroke="#D9E1F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="592.3636363636364" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">05</text>
+  <path d="M667.2727272727273 62L667.2727272727273 283" fill="none" stroke="#D9E1F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="667.2727272727273" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">06</text>
+  <path d="M742.1818181818181 62L742.1818181818181 283" fill="none" stroke="#AFBED3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="742.1818181818181" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">07</text>
+  <path d="M817.0909090909091 62L817.0909090909091 283" fill="none" stroke="#AFBED3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="817.0909090909091" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">08</text>
+  <path d="M892.0 62L892.0 283" fill="none" stroke="#D9E1F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="892.0" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">09</text>
+  <rect x="68" y="86" width="824" height="70" rx="4" fill="#FFFFFF" stroke="#AFBED3" stroke-width="1"/>
+  <rect x="142.9090909090909" y="86" width="674.1818181818182" height="70" rx="4" fill="#DBE7FD" stroke="none" stroke-width="1.5"/>
+  <rect x="142.9090909090909" y="86" width="7" height="70" rx="0" fill="#132D57" stroke="none" stroke-width="1.5"/>
+  <text x="164.9090909090909" y="129" fill="#132D57" font-size="24" font-weight="660" text-anchor="start">Fibo questions</text>
+  <text x="427.9090909090909" y="129" fill="#132D57" font-size="22" font-weight="570" text-anchor="start">Quiet hours block alerts</text>
+  <rect x="68" y="188" width="824" height="70" rx="4" fill="#FFFFFF" stroke="#AFBED3" stroke-width="1"/>
+  <rect x="142.9090909090909" y="188" width="599.2727272727273" height="70" rx="4" fill="#FFEDDB" stroke="none" stroke-width="1.5"/>
+  <rect x="142.9090909090909" y="188" width="7" height="70" rx="0" fill="#B63E13" stroke="none" stroke-width="1.5"/>
+  <text x="164.9090909090909" y="231" fill="#B63E13" font-size="24" font-weight="660" text-anchor="start">vivo engagement</text>
+  <text x="427.9090909090909" y="231" fill="#B63E13" font-size="22" font-weight="570" text-anchor="start">Usually discarded</text>
+  <g id="clockmark">
+  <path d="M779.6363636363636 60L779.6363636363636 86" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M779.6363636363636 157L779.6363636363636 188" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M779.6363636363636 258L779.6363636363636 281" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <g opacity=".23">
+  <path d="M779.6363636363636 86L779.6363636363636 258" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" /></g>
+  <circle cx="779.6363636363636" cy="86" r="7" fill="#FFFFFF" stroke="#1849AE" stroke-width="4"/>
+  <circle cx="779.6363636363636" cy="258" r="7" fill="#FFFFFF" stroke="#1849AE" stroke-width="4"/></g>
+  <text x="65" y="320" fill="#475F7D" font-size="21" font-weight="550" text-anchor="start">Evening</text>
+  <text x="895" y="320" fill="#475F7D" font-size="21" font-weight="550" text-anchor="end">Morning</text>
+  <text x="480" y="320" fill="#475F7D" font-size="21" font-weight="550" text-anchor="middle">Shading marks restricted hours</text>
+  </svg></div>
+<div class="demobox"><div class="demorow"><label for="moment">Set time</label><input id="moment" type="range" min="0" max="660" step="15" value="570" aria-valuetext="07:30"><output id="hh" for="moment">07:30</output></div><output for="moment" id="decision" aria-live="polite">Fibo’s quiet hours block ordinary questions. The vivo night restriction is inactive.</output></div>
+<figcaption><b>Fig. 04</b><span><span class="widecap">Fibo’s quiet hours and vivo’s rule for engagement messages are independent. This clock leaves out approvals and Android permissions.</span><span class="smallcap">Two rules, two cutoffs. The vivo restriction on engagement messages ends at 7 a.m. Fibo’s quiet hours for questions end at 8 a.m.</span></span><button type="button" aria-haspopup="dialog" class="enlarge" data-name="Quiet hours" aria-label="Enlarge figure 4, quiet hours">Enlarge</button></figcaption>
+</figure>
+<p>If Fibo adds vivo push, we’ll have a second schedule to check. Under <a href="https://cloud.tencent.com/document/product/269/132305" target="_blank" rel="noreferrer noopener">the vivo rules documented by Tencent Cloud</a>, messages in the user engagement category are normally discarded between 11 p.m. and 7 a.m. They won’t be sent again in the morning. System messages are exempt from this particular restriction. The manufacturer can review the category a developer chooses.</p>
+<p>At 7:30 a.m. the manufacturer’s restriction has ended. Fibo’s quiet hours still have half an hour to run. You could read the manufacturer’s entire guide and never find out why the computer sent nothing.</p>
+<h3>Does a question from an AI count as chat?</h3>
+<p><a href="https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2322" target="_blank" rel="noreferrer noopener">Xiaomi’s rules effective August 1, 2026</a> expanded 16 message types into 75 categories. Its <a href="https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2321" target="_blank" rel="noreferrer noopener">classification table</a> explicitly excludes AI-initiated conversations from chats between friends. Workplace chat is limited to actual real-time conversations between employees.</p>
+<p>I’d show Xiaomi the Fibo workflow and ask about the “task progress” category. Xiaomi requires an update on real progress on a task assigned to the recipient. If a coding task I started pauses for my confirmation, does that qualify? I’d want the platform to review an example before assuming it does.</p>
+<aside class="note">The 7:30 scenario illustrates the rules. This build of Fibo has no vivo push integration, and its message category is still an open question.</aside>
+
+<h2 id="pricing">How much can you send for free?</h2>
+<p>Take one computer paired with one phone. It sends you ten questions today. You go away on business for eight days without opening the app again. On day nine the computer needs an urgent decision.</p>
+<p>Read the terms of three push services with that example in mind and you’ll find three different units of measurement.</p>
+<h3>Alibaba Cloud counts devices</h3>
+<p><a href="https://help.aliyun.com/zh/document_detail/434638.html" target="_blank" rel="noreferrer noopener">Alibaba Cloud’s Mobile Push pricing page</a> counts distinct devices an app sends to each month. The free allowance is 50,000 devices per app per month. If all ten questions go to the same installation on our phone, that uses one device. Read 50,000 as a message count and you’ll badly overestimate the cost of a tool that frequently alerts a few people.</p>
+<h3>Tencent Cloud checks when you were last active</h3>
+<p>The free tier in <a href="https://cloud.tencent.com/document/product/269/118065" target="_blank" rel="noreferrer noopener">Tencent Cloud IM’s push plans</a> has an easy-to-miss condition. Offline push can reach users active in the past seven days. If the service recorded no activity from the device during those eight days away, the offline alert on day nine would fall outside that window.</p>
+<p>The standard plan for mainland China listed a monthly price of CNY 1,499, with a limited-time offer of CNY 999 when I checked. It extends the window to 30 days. Some people open the app daily. Others return only when something goes wrong. The second group may depend most on that first alert bringing them back.</p>
+<h3>JPush looks at each request</h3>
+<p><a href="https://docs.jiguang.cn/jpush/client/Android/android_3rd_qps" target="_blank" rel="noreferrer noopener">JPush’s rules for non-VIP apps</a> allow at most 30% of the recipients in a single push request to go through manufacturer channels. Other recipients may still go through JPush’s own service. That percentage describes routing. It can’t predict how many of a hundred alerts will arrive.</p>
+<p>A computer running Fibo might need to alert just one person. How do you allocate 30% of one recipient? The public documentation doesn’t give a rounding rule that lets me predict the outcome. I’d check with the provider, wait until Android had reclaimed the app process, send one message from the computer and find out which route it actually took.</p>
+<aside class="note">This example is a reading of the plans as of December 19, 2026. I didn’t open a commercial account or run paid tests. Manufacturer eligibility, message categories and rate limits still apply separately.</aside>
+
+<h2 id="receipts">The dashboard says 98 phones reached. How many lit up?</h2>
+<p>Before answering from a screenshot, I’d want to know how the dashboard calculates that column.</p>
+<p><a href="https://cloud.tencent.com/document/product/269/124308" target="_blank" rel="noreferrer noopener">Tencent Cloud’s reporting guide</a> gives two ways to count devices reached. Its online channel and some manufacturers, including Xiaomi, count positive delivery receipts. For other channels, including vivo, the service starts with the number the manufacturer successfully sent and subtracts known delivery failures.</p>
+<figure><div class="graphic"><svg xmlns="http://www.w3.org/2000/svg" width="960" height="352" viewBox="0 0 960 352" role="img" aria-label="Of 100 messages sent, 94 have a positive receipt, two are known failures and four have an unknown outcome. Counting receipts gives 94. Subtracting failures gives 98.">
+  <title>Of 100 messages sent, 94 have a positive receipt, two are known failures and four have an unknown outcome. Counting receipts gives 94. Subtracting failures gives 98.</title>
+  <rect x="0" y="0" width="960" height="352" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <text x="32" y="44" fill="#132D57" font-size="25" font-weight="650" text-anchor="start">Suppose a provider sends 100 alerts</text>
+  <circle cx="43" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="67" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="91" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="115" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="139" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="163" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="187" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="211" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="235" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="259" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="283" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="307" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="331" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="355" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="379" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="403" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="427" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="451" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="475" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="499" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="43" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="67" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="91" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="115" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="139" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="163" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="187" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="211" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="235" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="259" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="283" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="307" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="331" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="355" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="379" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="403" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="427" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="451" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="475" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="499" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="43" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="67" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="91" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="115" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="139" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="163" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="187" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="211" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="235" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="259" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="283" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="307" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="331" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="355" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="379" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="403" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="427" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="451" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="475" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="499" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="43" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="67" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="91" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="115" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="139" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="163" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="187" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="211" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="235" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="259" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="283" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="307" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="331" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="355" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="379" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="403" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="427" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="451" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="475" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="499" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="43" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="67" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="91" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="115" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="139" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="163" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="187" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="211" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="235" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="259" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="283" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="307" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="331" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="355" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="379" cy="195" r="8.2" fill="#FFFFFF" stroke="#475F7D" stroke-width="2"/>
+  <circle cx="403" cy="195" r="8.2" fill="#FFFFFF" stroke="#475F7D" stroke-width="2"/>
+  <circle cx="427" cy="195" r="8.2" fill="#FFFFFF" stroke="#475F7D" stroke-width="2"/>
+  <circle cx="451" cy="195" r="8.2" fill="#FFFFFF" stroke="#475F7D" stroke-width="2"/>
+  <rect x="467" y="187" width="16" height="16" rx="1.4" fill="#B63E13" stroke="none" stroke-width="1.5"/>
+  <path d="M471 191l8 8M471 199l8 -8" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="491" y="187" width="16" height="16" rx="1.4" fill="#B63E13" stroke="none" stroke-width="1.5"/>
+  <path d="M495 191l8 8M495 199l8 -8" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M542 31L542 322" fill="none" stroke="#AFBED3" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="576" y="55" fill="#475F7D" font-size="23" font-weight="580" text-anchor="start">Count positive receipts</text>
+  <text class="mn" x="576" y="122" fill="#1849AE" font-size="62" font-weight="670" text-anchor="start">94</text>
+  <text x="668" y="119" fill="#475F7D" font-size="22" font-weight="500" text-anchor="start">devices</text>
+  <text x="576" y="162" fill="#132D57" font-size="21" font-weight="530" text-anchor="start">Only confirmed deliveries count</text>
+  <text x="576" y="214" fill="#475F7D" font-size="23" font-weight="580" text-anchor="start">Subtract known failures</text>
+  <text class="mn" x="576" y="281" fill="#132D57" font-size="62" font-weight="670" text-anchor="start">98</text>
+  <text x="668" y="278" fill="#475F7D" font-size="22" font-weight="500" text-anchor="start">devices</text>
+  <text x="576" y="321" fill="#132D57" font-size="21" font-weight="530" text-anchor="start">100 minus 2 includes 4 unknowns</text>
+  <path d="M576 180L925 180" fill="none" stroke="#AFBED3" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="42" cy="255" r="9" fill="#1849AE" stroke="#1849AE" stroke-width="2"/>
+  <text x="61" y="263" fill="#132D57" font-size="19" font-weight="540" text-anchor="start">94 confirmed</text>
+  <circle cx="226" cy="255" r="9" fill="#FFFFFF" stroke="#475F7D" stroke-width="2"/>
+  <text x="245" y="263" fill="#132D57" font-size="19" font-weight="540" text-anchor="start">4 unknown</text>
+  <rect x="369" y="246" width="18" height="18" rx="1.2" fill="#B63E13" stroke="none" stroke-width="1.5"/>
+  <path d="M374 251l8 8M374 259l8 -8" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="397" y="263" fill="#132D57" font-size="19" font-weight="540" text-anchor="start">2 failed</text>
+  <text x="33" y="316" fill="#475F7D" font-size="19" font-weight="530" text-anchor="start">Each symbol is one hypothetical message.</text>
+  </svg></div>
+<figcaption><b>Fig. 05</b><span><span class="widecap">One message per phone, sent to 100 phones. The data are hypothetical and illustrate two ways to count deliveries.</span><span class="smallcap">Of 100 phones, 94 confirmed delivery, two failed and four are unaccounted for. The figure of 98 includes those four.</span></span><button type="button" aria-haspopup="dialog" class="enlarge" data-name="Counting devices reached" aria-label="Enlarge figure 5, counting devices reached">Enlarge</button></figcaption>
+</figure>
+<p>The four phones with an unknown outcome account for the entire gap in the diagram. Both calculations use the same hypothetical sends. In practice, the receipts available differ by channel. Even if all 94 phones acknowledged delivery, we’d still need other evidence to know whether their screens lit up or anyone saw the alert.</p>
+<p>With Expo, the first thing you get back is a ticket. Success means Expo received your request. A receipt tells you what happened when Expo tried to hand the notification to FCM or APNs. <a href="https://docs.expo.dev/push-notifications/sending-notifications/" target="_blank" rel="noreferrer noopener">Expo recommends checking receipts about 15 minutes after sending</a>. That’s when to check the record. Your phone might have buzzed in the first second.</p>
+<p><a href="https://docs.expo.dev/push-notifications/faq/" target="_blank" rel="noreferrer noopener">Expo’s FAQ</a> also notes that a notification can occasionally reach the downstream service twice or fail to get there at all. Seeing two copies of the same approval card must never give someone two chances to authorize the same request.</p>
+<p>To compare two delivery options, I’d use the same locked phone under the same conditions. I’d log every event on the computer that should trigger an alert, then count the notifications that actually appeared. I’d record duplicates, late arrivals and alerts that were useless by the time I tapped them. Finally, I’d add a separate column to record whether the person had a chance to act before the task ended.</p>
+<aside class="note">These numbers only illustrate the two calculations. I didn’t use the five Chinese apps’ public disclosures to estimate their delivery rates.</aside>
+
+<h2 id="expiry">Back to the alert with two seconds left</h2>
+<p>At 21:58 that evening, Fibo failed to obtain a token again, even with the proxy still on. When I checked manually, all three HTTPS endpoints responded. Registration recovered about eight seconds after I brought the app back to the foreground. I can’t explain that failure from the records I have.</p>
+<p>Later, another question appeared on the phone. That was the one at the start of this story.</p>
+<figure><div class="graphic"><svg xmlns="http://www.w3.org/2000/svg" width="960" height="314" viewBox="0 0 960 314" role="img" aria-label="In one test the phone displayed a lock screen alert about a second after a question. In a separate test the question closed about two seconds after the alert arrived.">
+  <title>In one test the phone displayed a lock screen alert about a second after a question. In a separate test the question closed about two seconds after the alert arrived.</title>
+  <rect x="0" y="0" width="960" height="314" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <text x="34" y="87" fill="#475F7D" font-size="23" font-weight="600" text-anchor="start">First test</text>
+  <text class="mn" x="318" y="63" fill="#1849AE" font-size="32" font-weight="650" text-anchor="middle">21:07:32</text>
+  <text class="mn" x="800" y="63" fill="#1849AE" font-size="32" font-weight="650" text-anchor="middle">21:07:33</text>
+  <path d="M318 92L800 92" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="318" cy="92" r="8" fill="#FFFFFF" stroke="#1849AE" stroke-width="3"/>
+  <circle cx="800" cy="92" r="8" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <rect x="493" y="70" width="132" height="45" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <text x="559" y="101" fill="#1849AE" font-size="24" font-weight="650" text-anchor="middle">≈ 1 sec</text>
+  <text x="318" y="136" fill="#132D57" font-size="21" font-weight="580" text-anchor="middle">Question asked</text>
+  <text x="800" y="136" fill="#132D57" font-size="21" font-weight="580" text-anchor="middle">Lock screen alert</text>
+  <text x="34" y="234" fill="#475F7D" font-size="23" font-weight="600" text-anchor="start">Later test</text>
+  <text class="mn" x="318" y="210" fill="#B63E13" font-size="32" font-weight="650" text-anchor="middle">22:00:40</text>
+  <text class="mn" x="800" y="210" fill="#B63E13" font-size="32" font-weight="650" text-anchor="middle">22:00:42</text>
+  <path d="M318 239L800 239" fill="none" stroke="#B63E13" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="318" cy="239" r="8" fill="#FFFFFF" stroke="#B63E13" stroke-width="3"/>
+  <circle cx="800" cy="239" r="8" fill="#B63E13" stroke="none" stroke-width="2"/>
+  <rect x="493" y="217" width="132" height="45" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <text x="559" y="248" fill="#B63E13" font-size="24" font-weight="650" text-anchor="middle">≈ 2 sec</text>
+  <text x="318" y="283" fill="#132D57" font-size="21" font-weight="580" text-anchor="middle">Alert received</text>
+  <text x="800" y="283" fill="#132D57" font-size="21" font-weight="580" text-anchor="middle">Question closed</text>
+  <path d="M33 157L925 157" fill="none" stroke="#AFBED3" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+  </svg></div>
+<figcaption><b>Fig. 06</b><span><span class="widecap">Two separate tests. The top row measures how long the alert took to arrive. The bottom row measures how long the question stayed open after delivery.</span><span class="smallcap">One alert arrived about a second after the question. In another test, the question closed about two seconds after the alert arrived.</span></span><button type="button" aria-haspopup="dialog" class="enlarge" data-name="Two test questions" aria-label="Enlarge figure 6, two test questions">Enlarge</button></figcaption>
+</figure>
+<p>In the <a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/crates/fibo-host/src/relay/push/watch.rs#L157-L198" target="_blank" rel="noreferrer noopener">sending code</a>, Fibo caps the life of an alert at <a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/crates/fibo-remote/src/ops/push.rs#L68-L127" target="_blank" rel="noreferrer noopener">300 seconds</a>. When the relay forwards it to Expo, it passes along only the <a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/crates/fibo-relay/src/server/push/expo.rs#L42-L56" target="_blank" rel="noreferrer noopener">seconds still remaining</a>. Push services have their own <a href="https://firebase.google.com/docs/cloud-messaging/customize-messages/setting-message-lifespan" target="_blank" rel="noreferrer noopener">expiration rules</a> so a phone coming back online after a long outage doesn’t get a deluge of stale messages.</p>
+<p>So how do five minutes become two seconds? Five minutes is the upper limit on how long the alert can be forwarded or used. The test question itself can close at any time. The computer won’t hold it open for five minutes just because a notification is on its way.</p>
+<p>Fibo sends the relay and Expo a generic alert, a delivery address and the event identifiers needed for routing. To see file paths and conversation details, the phone uses its <a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/mobile/README.md#L39-L43" target="_blank" rel="noreferrer noopener">existing paired connection</a>. The <a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/crates/fibo-host/src/relay/push/mod.rs#L284-L317" target="_blank" rel="noreferrer noopener">computer checks</a> the device and the current request to make sure the task is still waiting for that answer.</p>
+<p>I also had OpenCode ask permission to read a test file that evening. The approval notification arrived, but expanding it didn’t reveal the “Allow once” button I expected. That check failed, and I still don’t know why. I tapped the body of the notification to open the session and approved a single read on the card in the conversation. When OpenCode asked to read the same file again, it needed permission again.</p>
+<p>If the test sheet had only one box labeled “Push works,” where would those two results go?</p>
+<aside class="note">The two questions and the file-read approval were separate tests. I tested the button in the notification separately from the approval card inside the app.</aside>
+
+<h2 id="test">Next time, unplug the phone first</h2>
+<p>I’d keep Expo and start by checking vivo’s requirements for test access and how it would classify the wording of an approval alert. If sideloading is our only option for now, I’d try a persistent connection and measure the extra battery drain overnight. I’d want to see this phone go all the way from receiving an alert to completing the action before paying for wider coverage.</p>
+<p>For people already using Feishu, there’s a temporary option. With the user’s consent, the computer could send “Fibo has a task that needs your confirmation” through a <a href="https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot?lang=zh-CN" target="_blank" rel="noreferrer noopener">group bot</a>. Everyone in the group can see it, so commands, file names and the approval itself would stay in Fibo.</p>
+<div class="table"><table aria-label="Next tests on a physical phone"><colgroup><col style="width:34%"><col style="width:66%"></colgroup><thead><tr><th scope="col">Test</th><th scope="col">What to record</th></tr></thead><tbody><tr><td>Turn off the proxy and try two networks</td><td>On regular Wi-Fi and mobile data, can I open the session? Which service delivered the notification?</td></tr><tr><td>Unplug the phone and check the process</td><td>Distinguish a freshly locked screen, deep sleep and a process reclaimed by Android. Mark any state I can’t confirm.</td></tr><tr><td>Test at different hours</td><td>Once I have test access, check the alert settings, message category and time of delivery.</td></tr><tr><td>Tap the alert and act</td><td>Can I act while the task is open? After it ends, can I safely dismiss the old request?</td></tr></tbody></table></div>
+<p>One notification that evening took me straight back to a test question asking me to choose between blue and green.</p>
+<p>Next time I want to leave the computer at my desk, turn off the phone’s proxy, unplug the cable and leave the screen locked for half an hour. Once I’ve confirmed that Android has reclaimed the app process, I’ll have the computer ask again. I want to pick up the phone, see those two colors and still have time to choose one.</p>
+<figure><img class="figure-img" loading="lazy" width="1942" height="809" alt="Morning light falls on a phone by a window. Its cable is unplugged, and an orange paper plane rests at the edge of the desk." src="images/02-unplugged.webp"></figure>
+<aside class="note">Half an hour of inactivity doesn’t guarantee deep sleep. A <a href="https://developer.android.com/about/versions/15/behavior-changes-all?hl=zh-cn" target="_blank" rel="noreferrer noopener">force-stopped app</a> needs its own test. I verified Expo notifications with the proxy enabled. Direct delivery through vivo, extended sleep and real overnight delivery still need testing.</aside>
+
+<dialog id="zoom" aria-labelledby="ztitle"><form method="dialog"><span id="ztitle">Enlarged figure</span><button autofocus>Close</button></form><div id="big"></div></dialog>
+<script>
+const slider = document.querySelector('#moment');
+const hand = document.querySelector('#clockmark');
+function showTime() {
+  const step = slider.valueAsNumber;
+  const minutes = (22 * 60 + step) % 1440;
+  const hh = String(Math.floor(minutes / 60)).padStart(2, '0');
+  const mm = String(minutes % 60).padStart(2, '0');
+  const time = hh + ':' + mm;
+  const fibo = minutes >= 23 * 60 || minutes < 8 * 60;
+  const vivo = minutes >= 23 * 60 || minutes < 7 * 60;
+  slider.setAttribute('aria-valuetext', time);
+  document.querySelector('#hh').textContent = time;
+  // The graph spans 824 viewBox units from 22:00 to 09:00, initially at 07:30.
+  hand.setAttribute('transform', 'translate(' + (step - 570) * 824 / 660 + ' 0)');
+  document.querySelector('#decision').textContent =
+    (fibo ? 'Fibo’s quiet hours block ordinary questions. ' : 'Fibo’s quiet hours don’t block questions at this time. ') +
+    (vivo ? 'At this hour vivo usually discards engagement messages.' : 'The vivo night restriction is inactive.');
+}
+slider.addEventListener('input', showTime);
+showTime();
+
+const zoom = document.querySelector('#zoom');
+const big = document.querySelector('#big');
+document.querySelectorAll('.enlarge').forEach(button => {
+  button.addEventListener('click', () => {
+    const diagram = button.closest('figure').querySelector('svg').cloneNode(true);
+    diagram.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
+    document.querySelector('#ztitle').textContent = button.dataset.name;
+    big.replaceChildren(diagram);
+    zoom.showModal();
+    big.scrollLeft = 0;
+  });
+});
+zoom.addEventListener('close', () => big.replaceChildren());
+</script>
+<nav class="pn" aria-label="More posts"><a class="pn-card" href="../why-gpui/"><span class="eyebrow">Previous post</span><b>Why Fibo dropped Tauri + xterm.js and draws its terminals natively with GPUI + libghostty-vt</b></a></nav>
+<footer class="end">
+  <p>Sources checked on December 19, 2026. The links in the article lead to the original material, much of it in Chinese. The diagrams are based on the test records and public documentation.</p>
+  <p><a href="../">← All posts</a> · <a href="../../">Back to fibo.page</a></p>
+</footer>
+</main>
+
+<footer><div class="wrap">
+  <div class="fcols">
+    <div><a class="logo" href="../../" aria-label="Fibo"><img src="../../brand/fibo-icon.svg" alt=""><svg viewBox="-76 -1506 3776 1948" role="img" aria-label="Fibo"><g transform="translate(0.0 0) scale(1 -1)"><path d="M68 790Q68 827 96.0 850.0Q124 873 171 873H258L295 1017Q342 1227 444.5 1339.0Q547 1451 726 1451Q834 1451 892.5 1396.0Q951 1341 951 1265Q951 1191 909.5 1147.5Q868 1104 802 1104Q762 1104 732.0 1122.0Q702 1140 676.5 1164.0Q651 1188 626.5 1206.0Q602 1224 574 1224Q545 1224 526.0 1207.5Q507 1191 499 1159Q491 1130 506.0 1095.0Q521 1060 541.5 1020.5Q562 981 574 935Q581 905 578 872H667Q720 872 750.0 856.0Q780 840 780 794Q780 756 756.0 723.5Q732 691 693.0 671.0Q654 651 609 651H521L357 48Q350 20 347.5 -2.5Q345 -25 345 -43Q345 -76 364.5 -97.0Q384 -118 403.5 -139.5Q423 -161 423 -198Q423 -251 376.0 -294.0Q329 -337 256.0 -362.0Q183 -387 104 -387Q15 -387 -10.5 -319.5Q-36 -252 -1 -133L197 550Q213 605 200.5 636.5Q188 668 144 689Q108 715 88.0 738.5Q68 762 68 790Z" fill="currentColor"/></g><g transform="translate(778.0 0) scale(1 -1)"><path d="M449.56912126019597 362.83167900145054Q425.8480358533561 304.7717499434948 428.2803716864437 276.9187930095941Q430.71270751953125 249.06583607569337 459.3382568359375 249.06583607569337Q472.2826960943639 249.06583607569337 484.41160741634667 254.0159251037985Q496.5405187383294 258.96601413190365 516.0884018726647 271.94232120737433Q530.8588882572949 281.58090794086456 543.7304555568844 283.48107585310936Q556.6020228564739 285.38124376535416 569.2359869889915 276.98881985247135Q589.30822372064 267.3400006406009 593.1660533230752 236.0196814443916Q597.0238829255104 204.6993622481823 572.0911832749844 157.19051693752408Q528.0429526790977 77.07132656127214 446.6860629953444 26.579470736905932Q365.32917331159115 -23.91238508746028 263.80459221452475 -23.91238508746028Q176.67132089659572 -23.91238508746028 131.90606880374253 15.437427196651697Q87.14081671088934 54.787239480763674 83.64020635932684 123.25825046002865Q80.13959600776434 191.72926143929362 116.64069999754429 277.8519158884883L228.13414512947202 552.5812929011881Q257.1319371499121 621.332378141582 254.01298632659018 649.0705664996058Q250.89403550326824 676.8087548576295 221.09136484190822 676.8087548576295Q207.33303516730666 676.8087548576295 193.6113158725202 670.5166965629905Q179.88959657773376 664.2246382683516 160.43602883070707 651.5709630288184Q142.09781485050917 641.5340025089681 127.06820504926145 639.4289979338646Q112.03859524801373 637.3239933587611 100.28719947487116 643.7277168110013Q77.63593560829759 653.596567761153 73.6522847097367 685.801221318543Q69.66863381117582 718.0058748759329 96.32587108761072 762.3453663773835Q143.0158333517611 836.7437374852598 228.7191981896758 888.252812974155Q314.4225630275905 939.7618884630501 411.98278062045574 939.7618884630501Q494.47380309551954 939.7618884630501 539.3451872896403 901.0030132047832Q584.2165714837611 862.2441379465163 588.4181347303092 791.3279472514987Q592.6196979768574 720.4117565564811 552.5949974879622 623.5620995387435Z" fill="currentColor"/></g><circle class="dot" cx="1296.1" cy="-1242.4" r="196.0"/><g transform="translate(1451.0 0) scale(1 -1)"><path d="M601 1061 499 734Q514 755 530 774Q596 853 677.5 896.5Q759 940 849 940Q971 940 1038.5 863.0Q1106 786 1103 646Q1101 506 1052.5 384.5Q1004 263 922.5 171.5Q841 80 739.5 29.0Q638 -22 528 -22Q408 -22 332 42Q301 68 282 108L230 46Q210 25 183.5 10.5Q157 -4 123 -4Q62 -4 38.0 44.5Q14 93 49 214L267 981Q310 1129 398.0 1233.0Q486 1337 622.0 1392.0Q758 1447 945 1447Q1075 1447 1150.0 1394.5Q1225 1342 1225 1258Q1225 1196 1186.5 1153.0Q1148 1110 1080 1110Q1030 1110 988.0 1132.5Q946 1155 909.0 1184.0Q872 1213 837.0 1235.5Q802 1258 765 1258Q710 1258 672.5 1213.5Q635 1169 601 1061Z M693 745Q657 745 618.0 713.5Q579 682 542.0 629.5Q505 577 475.5 512.0Q446 447 428.0 379.5Q410 312 408 251Q407 194 428.0 167.5Q449 141 489 141Q526 141 564.5 166.5Q603 192 639.5 237.5Q676 283 705.0 343.5Q734 404 752.0 474.0Q770 544 772 619Q774 668 763.5 695.5Q753 723 735.0 734.0Q717 745 693 745Z" fill="currentColor"/></g><g transform="translate(2584.0 0) scale(1 -1)"><path d="M673.2437749840319 941.8751911409199Q815.2732222527266 938.132080078125 905.4609382692724 882.1055753193796Q995.6486542858183 826.0790705606341 1033.6491096559912 727.476566888392Q1071.649565026164 628.8740632161498 1055.8930562622845 497.1787813194096Q1043.0881808698177 379.99490325152874 991.5722485855222 282.79549145139754Q940.0563163012266 185.59607965126634 856.4832256473601 115.63345373980701Q772.9101349934936 45.67082782834768 663.1269580833614 9.00766583904624Q553.3437811732292 -27.655496150255203 423.9298952817917 -23.54209015145898Q286.3423291519284 -18.91287872567773 196.48138732649386 36.24278579838574Q106.6204455010593 91.39845032244921 68.95540079660714 189.54033238440752Q31.29035609215498 287.68221444636583 48.51500718295574 419.342223379761Q61.1755927875638 528.0518261417747 106.2824385613203 624.0812456570566Q151.3892843350768 720.1106651723385 228.97815687954426 793.0479920115322Q306.5670294240117 865.9853188507259 417.4405330084264 905.8018105272204Q528.3140365928411 945.6183022037148 673.2437749840319 941.8751911409199Z M476.7811836078763 144.42831851169467Q503.75799349695444 142.81466569378972 532.0094203576446 158.84268273971975Q560.2608472183347 174.87069978564978 587.0507021211088 207.2502729203552Q613.8405570238829 239.62984605506063 637.3963525313884 287.2581267375499Q660.9521480388939 334.8864074200392 679.616710588336 396.30782360211015Q698.281273137778 457.7292397841811 709.762426096946 531.6536776907742Q723.6095083542168 617.2207717970014 717.2520942296833 669.3457323890179Q710.8946801051497 721.4706929810345 687.8596911747009 746.1072031799704Q664.824702244252 770.7437133789062 628.5922541543841 773.01868211478Q597.206264577806 775.1481403596699 566.5102683529258 755.7366461232305Q535.8142721280456 736.325151886791 507.6755774859339 699.3122249711305Q479.53688284382224 662.29929805547 456.012439602986 612.0588719695807Q432.4879963621497 561.8184458836913 415.07093404978514 501.8627956751734Q397.65387173742056 441.9071454666555 388.45597222447395 376.2840408049524Q376.3101014494896 295.2231904640794 384.64339731261134 244.97630411200225Q392.9766931757331 194.72941775992513 417.38975634612143 170.7891077492386Q441.80281951650977 146.8487977385521 476.7811836078763 144.42831851169467Z" fill="currentColor"/></g></svg></a><p>A native macOS workbench for running many coding agents at once. Open source, MIT licensed.</p><a class="btn white sm" style="margin-top:22px" href="https://github.com/majiayu000/fibo/releases/latest">Download</a></div>
+    <div><h4>Product</h4><ul><li><a href="../../#features">Features</a></li><li><a href="../../#start">Get started</a></li><li><a href="https://github.com/majiayu000/fibo/releases">Changelog</a></li><li><a href="../">Blog</a></li></ul></div>
+    <div><h4>Resources</h4><ul><li><a href="https://github.com/majiayu000/fibo#readme">Documentation</a></li><li><a href="../../#faq">FAQ</a></li><li><a href="https://github.com/majiayu000/fibo/issues">Report a problem</a></li></ul></div>
+    <div><h4>Project</h4><ul><li><a href="https://github.com/majiayu000/fibo">GitHub</a></li><li><a href="https://github.com/majiayu000/fibo/blob/main/LICENSE">License</a></li><li><a href="https://github.com/majiayu000/homebrew-tap">Homebrew tap</a></li></ul></div>
+  </div>
+  <div class="legal"><span>© 2026 Fibo. MIT licensed.</span><span class="formula">Fₙ = Fₙ₋₁ + Fₙ₋₂ · 1, 1, 2, 3, 5, 8, 13, 21 …</span><span>fibo.page</span></div>
+</div></footer>
+</body>
+</html>

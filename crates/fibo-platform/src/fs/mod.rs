@@ -9,6 +9,15 @@ mod replace;
 pub mod worktree;
 pub use replace::replace_file;
 
+/// Open an existing registration file only when it is private to this account.
+/// Without a verified access policy, leave the service to its own client.
+#[cfg(unix)]
+pub use imp::open_private;
+#[cfg(windows)]
+pub fn open_private(_path: &Path) -> Option<std::fs::File> {
+    None
+}
+
 /// A link at `at` to the directory `to`. May be refused where links need a right the account
 /// lacks: the error says so.
 pub fn link_dir(to: impl AsRef<Path>, at: &Path) -> io::Result<()> {

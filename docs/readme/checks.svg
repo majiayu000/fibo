@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 116" width="480" height="232" role="img" aria-labelledby="title desc">
+  <title id="title">Watch the checks on a pull request</title>
+  <desc id="desc">The checks for pull request 42 finish one by one. The last pending dot turns into a checkmark and a rabbit raises a green flag.</desc>
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      .second { animation: second 8s infinite }
+      .third { animation: third 8s infinite }
+      .flag { animation: cheer 8s ease-in-out infinite }
+      .cloth { animation: flutter 1.2s steps(3) infinite alternate }
+      .rabbit { animation: hop 8s infinite }
+      .confetti { animation: burst 8s ease-out infinite }
+      .blink { animation: blink 3.7s steps(1) infinite }
+    }
+    @keyframes second { 0%,22%,98%,100% { opacity: 0 } 25%,94% { opacity: 1 } }
+    @keyframes third { 0%,49%,97%,100% { opacity: 0 } 52%,94% { opacity: 1 } }
+    @keyframes cheer {
+      0%,49%,97%,100% { transform: translateY(18px) }
+      58% { transform: translateY(-4px) }
+      63%,89% { transform: none }
+    }
+    @keyframes flutter { to { transform: skewY(-5deg) } }
+    @keyframes hop {
+      0%,52%,64%,75%,100% { transform: none }
+      58% { transform: translateY(-10px) }
+      70% { transform: translateY(-5px) }
+    }
+    @keyframes burst {
+      0%,53% { opacity: 0; transform: translateY(14px) }
+      59% { opacity: 1; transform: translateY(-6px) }
+      87%,100% { opacity: 0; transform: translateY(19px) }
+    }
+    @keyframes blink { 45%,48% { opacity: 0 } }
+  </style>
+  <defs>
+    <linearGradient id="dusk" x2="0" y2="1">
+      <stop stop-color="#413265"/><stop offset=".75" stop-color="#cf6977"/><stop offset="1" stop-color="#ffc67b"/>
+    </linearGradient>
+    <g id="tick">
+      <circle r="9" fill="#80f3bf"/>
+      <path d="M-5 0l3 3 7-7" fill="none" stroke="#123648" stroke-width="2.5"/>
+    </g>
+    <g id="pending">
+      <circle r="8" stroke="#f5b155" stroke-width="2" fill="#493642"/>
+      <circle r="3" fill="#ffcc78"/>
+    </g>
+    <clipPath id="edge"><rect width="240" height="116" rx="6"/></clipPath>
+  </defs>
+  <g clip-path="url(#edge)">
+    <rect width="240" height="116" fill="url(#dusk)"/>
+    <circle cx="226" cy="75" r="19" fill="#ffdf9a"/>
+    <path fill="#ffe0ab" d="M11 11h2v2h-2zm67-4h2v2h-2zm57 5h2v2h-2zm15 17h2v2h-2zm77-10h2v2h-2zM114 8h1v1h-1Z"/>
+    <path fill="#603e6c" d="M0 70h13V58h16v21h94V68h15V58h14v10h8v4h45v-9h9v14h13V66h13v36H0Z"/>
+    <path fill="#302748" d="M0 86h240v30H0Z"/>
+    <path fill="#db8d8e" d="M0 86h240v2H0Z"/>
+    <path fill="#1b192f" d="M23 94h110v5H23Z"/>
+    <path fill="#8482b1" d="M31 75h8v20h-8zm80 0h8v20h-8Z"/>
+    <rect x="14" y="20" width="124" height="63" rx="6" fill="#282341"/>
+    <rect x="14" y="16" width="124" height="63" rx="6" fill="#151933" stroke="#fdb78c" stroke-width="1.5"/>
+    <path stroke="#444369" stroke-width="1.5" d="M21 46h110"/>
+    <g fill="none" stroke="#c8a6ff" stroke-width="2">
+      <circle cx="30" cy="26" r="2"/><circle cx="30" cy="38" r="2"/><path d="M30 28v8m12 0v-8h-6m3-3-3 3 3 3"/>
+      <circle cx="42" cy="38" r="2"/>
+    </g>
+    <g font-family="Menlo, Consolas, monospace" font-weight="bold" font-size="15">
+      <text x="57" y="37" fill="#f9e6ff">PR #42</text>
+      <text x="26" y="68" fill="#c2c5ef">CI</text>
+    </g>
+    <use href="#tick" x="64" y="62"/>
+    <use href="#pending" x="90" y="62"/><use href="#tick" class="second" x="90" y="62"/>
+    <use href="#pending" x="116" y="62"/><use href="#tick" class="third" x="116" y="62"/>
+    <ellipse cx="194" cy="98" rx="30" ry="5" fill="#1b192f"/>
+    <g class="rabbit">
+      <path fill="#fff2cf" d="M173 80V61h4v-6h5V37h3v-3h6v3h2v16h7V37h2v-3h6v3h3v18h5v6h4v19h-5v4h-5v11h-28V84h-5v-4Z"/>
+      <path fill="#f98b81" d="M185 39h4v14h-4zm19 0h4v14h-4zM176 73h7v3h-7zm29 0h7v3h-7Z"/>
+      <path class="blink" fill="#29223b" d="M182 65h4v6h-4zm18 0h4v6h-4Z"/>
+      <path fill="#29223b" d="M191 71h5v3h-5Z"/>
+      <path fill="#54c8ad" d="M178 81h37v5h-37zm27 5h6v7h-6Z"/>
+      <path fill="#fff4d9" d="M176 91h14v6h-14Zm25 0h14v6h-14Z"/>
+    </g>
+    <g transform="translate(171 17)">
+      <g class="flag">
+        <path stroke="#291d42" stroke-width="4" d="M0 0v60"/>
+        <path stroke="#fed488" stroke-width="2" d="M0 0v60"/>
+        <circle r="3" fill="#ffdc8f"/>
+        <g transform="scale(-.7 1)"><g class="cloth">
+          <path fill="#51ebb0" d="M2 2h31v3h10v15H28v-3H2Z"/>
+          <path fill="#ceffe3" d="M2 2h8v8H2zm16 0h8v8h-8zm-8 8h8v7h-8zm16 0h8v8h-8z"/>
+        </g></g>
+        <path fill="#ffebbf" d="M-5 42H8v9H-5Z"/>
+      </g>
+    </g>
+    <g class="confetti">
+      <path fill="#ffdb72" d="M147 31h3v6h-3zm66-13h6v3h-6zm15 32h4v4h-4zm-60-6h3v3h-3z"/>
+      <path fill="#89fcce" d="M149 48h5v3h-5zm77-16h3v6h-3zm-52-24h5v3h-5z"/>
+      <path fill="#ffc0df" d="M138 19h3v4h-3zm61-12h3v6h-3zm18 34h5v3h-5z"/>
+    </g>
+  </g>
+</svg>

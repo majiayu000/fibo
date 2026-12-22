@@ -118,10 +118,10 @@ impl Workbench {
         self.sidebar.machine_menu = None;
         if quiet {
             // Its heading goes, and what was under it.
-            if self.machine_space_of(index).is_some() {
-                self.sidebar.machine_space = None;
+            if self.sidebar.filtered_space(Some(&host)).is_some() {
+                self.sidebar.space_filter = None;
             }
-            self.cancel_machine_space_for(&host, cx);
+            self.forget_sidebar_controls(&host, cx);
             self.overview.forget_host_space(&host);
         }
         let name = machine_label(&host).to_owned();
@@ -185,8 +185,9 @@ impl Workbench {
     pub(in crate::workbench) fn sidebar_menus(&self, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
         let mut out = Vec::new();
         if let Some((id, position)) = &self.layout.space_menu {
-            out.push(self.space_menu_view(id, *position, cx));
+            out.extend(self.space_menu_view(id, *position, cx));
         }
+        out.extend(self.folder_popup(cx));
         let menu = self.sidebar.machine_menu.as_ref().and_then(|(host, at)| {
             let index = (0..self.machines.len())
                 .find(|i| self.machine_host(*i).as_deref() == Some(host.as_str()))?;
@@ -238,7 +239,8 @@ impl Workbench {
         const SHOWN: usize = 6;
         let row = super::super::sidebar_flat::ONE_LINE_ROW;
         let mut out = if foot_holds_spaces(self.machine_layout()) {
-            self.quiet_space_lines(cx)
+            let host = self.machine_scope().and_then(|i| self.machine_host(i));
+            self.quiet_space_lines(host.as_deref(), cx)
         } else {
             Vec::new()
         };

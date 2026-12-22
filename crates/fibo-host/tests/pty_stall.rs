@@ -4,7 +4,7 @@
 //!
 //! Runs the release host exactly as installed (`fibo serve`) in a private HOME and
 //! runtime; nothing in the product is instrumented. Each terminal runs a producer that
-//! writes `@<wall-clock ns>` lines (Agent-like output, a title spinner); a watcher attached
+//! writes `@<monotonic ns>` lines (Agent-like output, a title spinner); a watcher attached
 //! to every terminal stamps each line on arrival. Delivery latency = arrival − stamp, so a
 //! pump that cannot read (or cannot hand off what it read) shows up as latency. Hooks are
 //! the real `fibo hook` CLI with a Claude / Codex payload on stdin; logs are Codex and
@@ -127,9 +127,9 @@ fn pty_floor_without_host() {
         }));
     }
     thread::sleep(Duration::from_secs(3));
-    let start = wall_ns();
+    let start = monotonic_ns();
     thread::sleep(Duration::from_secs(seconds));
-    let end = wall_ns();
+    let end = monotonic_ns();
     // Readers keep draining while the producers die: macOS holds a closing terminal open
     // until its output is read.
     for c in &mut children {
@@ -225,7 +225,7 @@ fn pty_read_stall_under_load() {
     .unwrap();
 
     let cwd = project.to_string_lossy().into_owned();
-    let conversations: Vec<Conversation> = (0..terminals)
+    let mut conversations: Vec<Conversation> = (0..terminals)
         .map(|i| {
             let agent = if i % 2 == 0 {
                 Agent::Codex
@@ -241,6 +241,7 @@ fn pty_read_stall_under_load() {
             };
             Conversation {
                 terminal: format!("t{i}"),
+                hook_env: String::new(),
                 agent,
                 cli_id,
                 path,
@@ -248,7 +249,13 @@ fn pty_read_stall_under_load() {
             }
         })
         .collect();
-    for c in &conversations {
+    // The isolated PTY supplies its own hook environment to its test launcher.
+    let temporary = runtime.join("hook-env.sock");
+    let input = std::os::unix::net::UnixDatagram::bind(&temporary).unwrap();
+    input
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    for c in &mut conversations {
         fs::write(&c.path, c.header()).unwrap();
         let reply = f
             .call(&Request::Launch {
@@ -260,6 +267,8 @@ fn pty_read_stall_under_load() {
                     PRODUCER.into(),
                     title_ms.to_string(),
                     producer.clone(),
+                    temporary.to_string_lossy().into_owned(),
+                    HOOK_TOKEN_ENV.into(),
                 ],
                 cwd: cwd.clone(),
                 cols: 120,
@@ -270,7 +279,15 @@ fn pty_read_stall_under_load() {
             })
             .unwrap();
         assert!(!matches!(reply, Reply::Error(_)), "{reply:?}");
+        let mut value = [0u8; 256];
+        let n = input
+            .recv(&mut value)
+            .expect("terminal producer did not initialize");
+        assert!(n > 0 && n < value.len());
+        c.hook_env = std::str::from_utf8(&value[..n]).unwrap().to_owned();
     }
+    drop(input);
+    fs::remove_file(temporary).unwrap();
     // Bind every conversation to its terminal the way a starting Agent does.
     thread::sleep(Duration::from_secs(1));
     let mut bind = vec![];
@@ -363,7 +380,7 @@ fn pty_read_stall_under_load() {
             }
         });
     }
-    // (sent wall ns, run time ns, ok)
+    // (sent monotonic ns, run time ns, ok)
     let hook_runs = Arc::new(Mutex::new(Vec::<(u64, u64, bool)>::new()));
     let hook_errors = Arc::new(Mutex::new(Vec::<String>::new()));
     let hooks_sent = Arc::new(Mutex::new(Vec::<u64>::new()));
@@ -417,7 +434,7 @@ fn pty_read_stall_under_load() {
                 let event = events[(n / cs.len()) % events.len()];
                 n += 1;
                 let started = Instant::now();
-                let sent = wall_ns();
+                let sent = monotonic_ns();
                 if let Ok(child) = spawn_hook(&rt, &home, c, event) {
                     sent_log.lock().unwrap().push(sent);
                     let _ = tx.send((sent, started, child));
@@ -441,7 +458,7 @@ fn pty_read_stall_under_load() {
                             .filter(|l| !l.is_empty())
                             .count()
                     });
-                out.lock().unwrap().push((wall_ns(), n));
+                out.lock().unwrap().push((monotonic_ns(), n));
                 thread::sleep(Duration::from_millis(500));
             }
         });
@@ -486,7 +503,7 @@ fn pty_read_stall_under_load() {
         }
         logs_on.store(logs, Ordering::Relaxed);
         hooks_on.store(hooks, Ordering::Relaxed);
-        let start = wall_ns();
+        let start = monotonic_ns();
         let batches = log_batches.load(Ordering::Relaxed);
         let reads = app_reads.load(Ordering::Relaxed);
         // Where the host's threads wait, without touching the host: macOS `sample`.
@@ -505,7 +522,7 @@ fn pty_read_stall_under_load() {
         if let Some(mut s) = sampler {
             let _ = s.wait();
         }
-        let end = wall_ns();
+        let end = monotonic_ns();
         windows.push((
             name,
             start,

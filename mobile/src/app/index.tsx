@@ -7,12 +7,13 @@ import { router } from 'expo-router';
 import { type ComponentRef, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, type LayoutChangeEvent, type ListRenderItemInfo, Platform, Pressable, type StyleProp, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { BlurTargetView } from 'expo-blur';
-import { approve, deny, oops, settle } from '@/actions';
+import { approve, canAnswer, deny, oops, settle } from '@/actions';
 import { tk, tr } from '@/i18n';
 import { type Card, type HubState, type Machine, lastSnapshotAt, reconnect, supports } from '@/remote/hub';
 import { useHubSelector } from '@/remote/selectors';
 import { SNOOZE } from '@/remote/outcome';
-import { approvalScope, useAsk } from '@/remote/useAsk';
+import { approvalScope } from '@/remote/agentControl';
+import { useAsk } from '@/remote/useAsk';
 import { setInboxView, useInboxView } from '@/store/inboxView';
 import { drop, useOutbox } from '@/store/outbox';
 import { rowAnswers } from '@/ui/answers';
@@ -107,12 +108,12 @@ function WebStickyCell({ item, style, children, onLayout }: WebStickyCellProps) 
 // What the row's buttons answer: a new command, or the row moving, and a tap waits again.
 function ApprovalRow({ m, c, t, place, named }: Item & { t: Theme; place: string; named: boolean }) {
   const online = m.status === 'online';
-  const ask = useAsk(m.id, c, online);
-  const can = !!c.session && supports(m, 'approvalscope');
+  const ask = useAsk(m.id, c, online, m.link.device);
+  const can = canAnswer(m, c, ask);
   const [lines, setLines] = useState<number | null>(null);
   const buttons = rowAnswers(ask, lines, can);
   // A change from 看全文 to 允许 is a new button under the finger: the wait starts again.
-  const settled = useSettled(JSON.stringify([...approvalScope(c), ask.subject, ask.note, ask.detail, place, buttons]));
+  const settled = useSettled(JSON.stringify([ask.device, ...approvalScope(c), ask.subject, ask.note, ask.detail, place, buttons]));
   // Until the list shows the answer, the row is what it was: no second answer for what comes next.
   const [busy, setBusy] = useState(false);
   const mounted = useRef(true);
@@ -184,11 +185,11 @@ function Swiped({ m, c, t, last, nth, named, boxed, onSettle }: Item & { t: Them
   const place = `${nth}/${laid}`;
   const body = c.trust && online ? (
     <Row m={m} c={c} named={named} boxed onPress={() => open(m, c)}>
-      <TrustAsk machine={m.id} card={c} can={supports(m, 'trust')} place={place} />
+      <TrustAsk machine={m.id} device={m.link.device} card={c} can={supports(m, 'trust')} place={place} />
     </Row>
   ) : c.update && online ? (
     <Row m={m} c={c} named={named} boxed onPress={() => open(m, c)}>
-      <UpdateAsk machine={m.id} card={c} can={supports(m, 'update')} place={place} />
+      <UpdateAsk machine={m.id} device={m.link.device} card={c} can={supports(m, 'update')} place={place} />
     </Row>
   ) : c.approval && online ? <ApprovalRow m={m} c={c} t={t} place={place} named={named} /> : <Row m={m} c={c} last={last} named={named} boxed={boxed} onPress={() => open(m, c)} />;
   return (

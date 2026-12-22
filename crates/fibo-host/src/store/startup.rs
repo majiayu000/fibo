@@ -1,5 +1,5 @@
 //! Open, validate and stage the workspace before the host starts serving.
-use super::{db_error, outcome_turns, requests, starts, Store, SCHEMA_VERSION};
+use super::{db_error, outcome_turns, requests, scheduled, starts, Store, SCHEMA_VERSION};
 use fibo_core::model::{ProcessState, Workspace};
 use rusqlite::{Connection, OpenFlags};
 use std::{collections::HashSet, io, path::Path};
@@ -47,6 +47,17 @@ impl Store {
             .map_err(db_error)?;
         let version = supported_version(&db)?;
         check_legacy_layout(root, &db)?;
+        // Before the first page is allocated, incremental vacuum needs no
+        // rewrite. Leave populated databases to the existing background pass.
+        if version == 0
+            && db
+                .pragma_query_value(None, "page_count", |row| row.get::<_, i64>(0))
+                .map_err(db_error)?
+                == 0
+        {
+            db.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;")
+                .map_err(db_error)?;
+        }
         // WAL + NORMAL (docs/plan.md, stage 3): a crashed process loses nothing; only power loss
         // or an OS crash can drop the last few commits. Layout, tasks and outcomes can take that,
         // and commits under the host lock no longer fsync every time.
@@ -94,6 +105,7 @@ impl Store {
         db.execute_batch(outcome_turns::SCHEMA).map_err(db_error)?;
         db.execute_batch(requests::TABLE).map_err(db_error)?;
         db.execute_batch(starts::TABLE).map_err(db_error)?;
+        db.execute_batch(scheduled::TABLE).map_err(db_error)?;
         check_tab_layout(root, &db)?;
         if version != SCHEMA_VERSION {
             db.pragma_update(None, "user_version", SCHEMA_VERSION)
@@ -148,6 +160,7 @@ impl Store {
                 session.current = false;
             }
         }
+        workspace.settle_interrupted_schedule(fibo_core::time::now());
         workspace.revision += 1;
         Self::write_workspace(&self.0, &before, &workspace, None)?;
         Ok(workspace)

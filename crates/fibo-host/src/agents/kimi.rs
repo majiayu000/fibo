@@ -35,8 +35,13 @@ impl Adapter for Kimi {
             .unwrap_or_else(|| home.join(".kimi-code"))
             .join("sessions")
     }
-    fn runs(&self, executable: &str, _script: Option<&str>) -> bool {
-        executable == "kimi"
+    fn runs(&self, executable: &str, script: Option<&str>) -> bool {
+        // Kimi 2 sets process.title to "kimi-code" after launching as "kimi".
+        matches!(executable, "kimi" | "kimi-code")
+            || script.is_some_and(|s| {
+                super::npm_bin(executable, s, "kimi")
+                    || s.ends_with("/@moonshot-ai/kimi-code/dist/main.mjs")
+            })
     }
     fn process_session(&self, _pid: u32, args: &[String]) -> (Option<String>, bool) {
         let id = super::session_arg(
@@ -149,11 +154,20 @@ impl Adapter for Kimi {
             }
             "interaction.request" => {
                 p.child_wait_from = None;
-                p.card.waiting = r["request"]["action"]
-                    .as_str()
-                    .unwrap_or("需要在 Kimi 终端回答")
-                    .into();
-                p.card.choices.clear();
+                let request = &r["request"];
+                if request["questions"]
+                    .as_array()
+                    .is_some_and(|q| !q.is_empty())
+                {
+                    p.card.waiting = crate::content::question_summary(request);
+                    p.card.choices = crate::content::question_choices(request);
+                } else {
+                    p.card.waiting = request["action"]
+                        .as_str()
+                        .unwrap_or("需要在 Kimi 终端回答")
+                        .into();
+                    p.card.choices.clear();
+                }
                 p.phase(Turn::Waiting, "", at, source);
             }
             "interaction.resolved" => {

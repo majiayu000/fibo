@@ -2,8 +2,8 @@ use super::*;
 use crate::host::tests::{fixture, session};
 use std::sync::mpsc::channel;
 
-#[test]
-fn a_delayed_report_never_writes_into_the_next_conversation() {
+/// The shell reads one line. Any stray paste or early Enter changes it.
+fn check_writer(write: impl FnOnce(Shared, LiveTerminal, &'static str)) {
     let (mut host, root) = fixture();
     let id = "report-writer";
     let (child, master) = pty::spawn(
@@ -32,7 +32,7 @@ fn a_delayed_report_never_writes_into_the_next_conversation() {
     let input = Input::start(&master, id).unwrap();
     let terminal = Arc::new(Mutex::new(Live {
         vt: Vt::new(80, 24).unwrap(),
-        input: input.clone(),
+        input,
         master,
         cols: 80,
         rows: 24,
@@ -73,6 +73,24 @@ fn a_delayed_report_never_writes_into_the_next_conversation() {
         .agent_sessions
         .push(session("old", now, Some(id), true).into());
     let shared = Arc::new(Mutex::new(host));
+    write(shared.clone(), terminal.clone(), id);
+    let typed = read_through(b"read:current");
+    assert!(
+        typed.contains("read:current") && !typed.contains("stale"),
+        "{typed}"
+    );
+    drop((child, shared, terminal));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_delayed_report_never_writes_into_the_next_conversation() {
+    check_writer(delayed_report);
+}
+
+fn delayed_report(shared: Shared, terminal: LiveTerminal, id: &'static str) {
+    let input = lock(&terminal).unwrap().input.clone();
+    let now = fibo_core::content::now();
     let (stalled, reached) = channel();
     let (release, continue_writing) = channel();
     let blocker = thread::spawn(move || {
@@ -118,12 +136,99 @@ fn a_delayed_report_never_writes_into_the_next_conversation() {
         true,
     )
     .unwrap();
-    let typed = read_through(b"read:current");
-    eprintln!("stale write refused before typing: {refused}; actual PTY output {typed:?}");
-    assert!(
-        typed.contains("read:current") && !typed.contains("stale"),
-        "{typed}"
-    );
-    drop((child, shared, terminal));
-    fs::remove_dir_all(root).unwrap();
+}
+
+/// What the user ticked to go out later meets the terminal as it is then: a half-typed line
+/// is not sent along, and an empty box takes it.
+#[test]
+fn a_scheduled_line_never_sends_a_draft_along() {
+    check_writer(|shared, terminal, id| {
+        let draw = |input: &str| {
+            let mut live = lock(&terminal).unwrap();
+            live.vt.feed(
+                format!("\x1b[2J\x1b[H■ You've hit your usage limit.\r\n\r\n› {input}\r\n")
+                    .as_bytes(),
+            );
+        };
+        let target = ControlTarget {
+            session: "old".into(),
+            turn: String::new(),
+        };
+        for waiting in ["half a sentence", "1. Stop and wait", "\r\n  second line"] {
+            draw(waiting);
+            let refused = send_scheduled(&shared, id, "stale", &target).unwrap_err();
+            assert!(not_typed_error(&refused), "{refused}");
+        }
+        // Another turn began: refused before anything is typed.
+        draw("\x1b[2mAsk Codex to do anything\x1b[22m");
+        let next = ControlTarget {
+            turn: "later".into(),
+            ..target.clone()
+        };
+        assert!(not_typed_error(
+            &send_scheduled(&shared, id, "stale", &next).unwrap_err()
+        ));
+        // An approval came up, or it went back to work, since the scheduler last looked.
+        draw("ls\r\n\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n\r\n Esc to cancel");
+        let refused = send_scheduled(&shared, id, "stale", &target).unwrap_err();
+        assert!(not_typed_error(&refused), "{refused}");
+        draw("\x1b[2mAsk Codex to do anything\x1b[22m");
+        let working = |turn| {
+            let content = fibo_core::content::Content {
+                turn,
+                ..Default::default()
+            };
+            let mut host = lock(&shared).unwrap();
+            host.workspace.content.insert("old".into(), content.into());
+        };
+        working(fibo_core::content::Turn::Running);
+        let refused = send_scheduled(&shared, id, "stale", &target).unwrap_err();
+        assert!(not_typed_error(&refused), "{refused}");
+        working(fibo_core::content::Turn::Error);
+        send_scheduled(&shared, id, "current", &target).unwrap();
+    });
+}
+
+#[test]
+fn a_chat_message_never_answers_a_choice_or_plan_menu() {
+    const CHOICE: &str =
+        include_str!("../../../../tests/fixtures/screens/claude/choice-deploy.txt");
+    const PLAN: &str = include_str!("../../../../tests/fixtures/screens/claude/plan-wide-real.txt");
+    const OLD_PLAN: &str =
+        include_str!("../../../../tests/fixtures/screens/claude/plan-keep-planning-2.0.txt");
+    check_writer(|shared, terminal, id| {
+        let draw = |text: &str| {
+            let mut live = lock(&terminal).unwrap();
+            live.vt.feed(b"\x1b[2J\x1b[H");
+            live.vt
+                .feed(text.trim_end().replace('\n', "\r\n").as_bytes());
+        };
+        for (agent, menu) in [
+            (Agent::Codex, CHOICE),
+            (Agent::Codex, "2. Which shape?\n› 1. Circle\n  2. Star\n  3. Triangle\n  4. Other\n\n  enter submit   ⌃] skip   ⇧→ main prompt"),
+            (Agent::Codex, "› 1. Circle\n  2. Star\n\n  enter submit\n  ⌃] skip\n  ⇧→ main prompt"),
+            (Agent::Claude, CHOICE),
+            (Agent::Claude, PLAN),
+            (Agent::Claude, OLD_PLAN),
+        ] {
+            lock(&shared).unwrap().workspace.agent_sessions[0].runtime = agent;
+            draw(menu);
+            let error = send_text(&shared, id, "stale", true, Some("old")).unwrap_err();
+            assert!(not_typed_error(&error), "{agent:?}: {error}");
+        }
+
+        // A menu may open after the paste. The missing Enter must not make
+        // the caller treat a partial send as safe to replay.
+        draw("Type your answer:");
+        send_text(&shared, id, "cur", false, Some("old")).unwrap();
+        draw(CHOICE);
+        let error =
+            write_message_checked(&shared, &terminal, id, vec![b'\r'], false, |_, _| Ok(()))
+                .unwrap_err();
+        assert!(!not_typed_error(&error));
+        draw(include_str!(
+            "../../../../tests/fixtures/screens/claude/neg-choice-answered.txt"
+        ));
+        send_text(&shared, id, "rent", true, Some("old")).unwrap();
+    });
 }

@@ -31,7 +31,7 @@ pub(super) fn last(w: &Workspace, cwd: &str, agent: Agent) -> Option<rp::LastSes
 
 pub(super) fn last_session(socket: &Path, request: &Value) -> io::Result<Value> {
     let cwd = super::dirs::expand(super::text(request, "cwd")?)?;
-    let agent = super::writes::agent_named(super::text(request, "agent")?)?;
+    let agent = super::writes::agent_named(socket, super::text(request, "agent")?)?;
     let w = super::held::workspace(socket)?;
     let session = last(&w, &cwd.to_string_lossy(), agent);
     Ok(json!(rp::Last { session }))

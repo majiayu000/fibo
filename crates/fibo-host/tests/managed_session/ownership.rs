@@ -269,7 +269,9 @@ fn stop_agent_clears_current_without_stopping_shell_or_changing_outcome() {
         },
     })
     .unwrap();
-    h.call(Request::StopAgent { id: "shell".into() }).unwrap();
+    assert!(h.call(Request::StopAgent { id: "shell".into() }).is_err());
+    let run = h.workspace().agent_run("shell").unwrap();
+    h.call(Request::StopRun(run)).unwrap();
     let until = Instant::now() + Duration::from_secs(3);
     loop {
         let w = h.workspace();
@@ -442,4 +444,85 @@ fn marking_done_while_the_workspace_moves_is_never_refused() {
         refused
     );
     assert_eq!(h.workspace().agent_sessions[0].outcome, Outcome::Open);
+}
+
+#[test]
+fn a_delayed_stop_never_follows_a_rebind_or_a_resume_in_the_same_terminal() {
+    let h = Host::start();
+    h.setup();
+    let cli = h.root.join("codex");
+    std::os::unix::fs::symlink("/bin/sh", &cli).unwrap();
+    let child = |id: &str| {
+        let script = format!(
+            "echo $$ > {}; read -r wait",
+            shell_quote(&h.root.join(id).to_string_lossy())
+        );
+        format!(
+            "{} -c {}",
+            shell_quote(&cli.to_string_lossy()),
+            shell_quote(&script)
+        )
+    };
+    h.call(h.launch(
+        "one",
+        &format!(
+            "{}; {}; {}; read -r wait",
+            child("first"),
+            child("second"),
+            child("again")
+        ),
+    ))
+    .unwrap();
+    let bind = |stage: &str, id: &str| {
+        let file = h.root.join(format!("{id}.jsonl"));
+        let line = serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":"/tmp"}});
+        fs::write(&file, format!("{line}\n")).unwrap();
+        let pid: u32 = wait_file(&h.root.join(stage)).trim().parse().unwrap();
+        h.call(Request::Hook {
+            runtime: Agent::Codex,
+            pid,
+            cli_session_id: id.into(),
+            transcript: file.to_string_lossy().into_owned(),
+            ended: false,
+            event: None,
+            facts: Default::default(),
+            terminal: None,
+            token: None,
+            cwd: String::new(),
+        })
+        .unwrap();
+        wait_for(&h, "binding", |w| {
+            current_is(w, "one", id) && w.agent_run("one").is_some()
+        });
+        pid
+    };
+
+    let advance = || {
+        h.call(Request::SendText {
+            id: "one".into(),
+            text: "continue".into(),
+            submit: true,
+            session: None,
+        })
+        .unwrap()
+    };
+    let first = bind("first", "a");
+    let original = h.workspace().agent_run("one").unwrap();
+    advance();
+    let second = bind("second", "b");
+    assert_ne!(first, second);
+    assert!(h.call(Request::StopRun(original.clone())).is_err());
+    assert!(fibo_platform::inspect::started_micros(second).is_some());
+    advance();
+    let last = bind("again", "a");
+    let fresh = h.workspace().agent_run("one").unwrap();
+    assert_eq!(original.session, fresh.session);
+    assert_ne!(original.token, fresh.token);
+    assert!(h.call(Request::StopRun(original)).is_err());
+    assert!(fibo_platform::inspect::started_micros(last).is_some());
+    h.call(Request::StopRun(fresh)).unwrap();
+    wait_for(&h, "the requested execution exited", |w| {
+        w.current_agent("one").is_none()
+    });
+    assert_eq!(h.workspace().terminals[0].state, ProcessState::Running);
 }

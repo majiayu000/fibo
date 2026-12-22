@@ -277,3 +277,15 @@ fn the_bundled_example_plugins_all_take_effect() {
         }
     }
 }
+
+#[test]
+fn a_reload_needs_a_positive_reply_and_preserves_the_error() {
+    use fibo_core::protocol::Reply;
+    let ok = reload_note(Some(Ok(Reply::Ok)));
+    assert!(ok.contains("已重新读取"), "{ok}");
+    let odd = reload_note(Some(Ok(Reply::Plugins(vec![]))));
+    assert!(odd.contains("未能确认"), "{odd}");
+    let failed = reload_note(Some(Err(io::Error::other("refused by fixture"))));
+    assert!(failed.contains("refused by fixture"), "{failed}");
+    assert!(!failed.contains("没在运行"), "{failed}");
+}

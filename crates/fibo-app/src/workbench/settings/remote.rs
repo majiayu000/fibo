@@ -460,7 +460,7 @@ mod tests {
     #[gpui::test]
     fn relay_settings_load_on_search_and_keep_the_draft(cx: &mut gpui::TestAppContext) {
         let (settings, cx) = cx.add_window_view(|_, cx| {
-            SettingsView::new(Settings::default(), false, None, Default::default(), cx)
+            SettingsView::new(Settings::default(), None, Default::default(), cx)
         });
         cx.run_until_parked();
         assert!(settings.read_with(cx, |view, _| view.relay_fields.is_none()));

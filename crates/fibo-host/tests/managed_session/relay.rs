@@ -81,6 +81,18 @@ fn a_phone_on_a_relay_drives_a_terminal_through_a_channel_the_relay_cannot_read(
             fibo_remote::role::Role::Full
         )
     );
+    // An older phone's answerOther issued three independent, replayable
+    // writes. None may reach a replacement terminal, even the first key.
+    for request in [
+        json!({"id":50,"op":"keys","terminal":"rt","keys":["3"],"request":"old-key"}),
+        json!({"id":51,"op":"input","terminal":"rt","data":"aGk=","request":"old-text"}),
+        json!({"id":52,"op":"keys","terminal":"rt","keys":["enter"],"request":"old-enter"}),
+    ] {
+        phone.say(request.clone());
+        let reply = phone.next(|v| v["id"] == request["id"]);
+        assert!(reply["error"].is_string(), "unguarded reply: {reply}");
+    }
+    assert!(!typed.ops.iter().any(|op| op == "input"));
     phone.say(json!({ "id": 2, "op": "list" }));
     let list = phone.next(|v| v["id"] == 2);
     let typed: fibo_remote::protocol::List =

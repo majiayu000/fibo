@@ -1,4 +1,6 @@
 use super::*;
+#[path = "own_end_tests.rs"]
+mod own_end;
 use fibo_remote::secure::Channel;
 use tokio_tungstenite::WebSocketStream;
 
@@ -13,7 +15,7 @@ async fn fixture() -> (
 ) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let root = std::env::temp_dir().join(format!("fibo-relay-{}", uuid::Uuid::new_v4()));
+    let root = std::env::temp_dir().join(format!("fr-{}", &uuid::Uuid::new_v4().to_string()[..8]));
     std::fs::create_dir_all(&root).unwrap();
     let socket = root.join("workbench.sock");
     let (phone, _) = devices::pair_link(
@@ -86,11 +88,19 @@ async fn handshake(ws: &mut Relay, id: &str, key: &Code) -> Channel {
 fn subprocess(test: &str) -> Option<std::process::Output> {
     let test = test.split_once("::").unwrap().1;
     if std::env::var("MOORING_RELAY_REGRESSION").as_deref() == Ok(test) {
+        // The worker's lines as its log writes them, each copied to this child's stderr.
+        let log =
+            std::env::temp_dir().join(format!("fibo-relay-regression-{}.log", std::process::id()));
+        let _ = fibo_platform::log_file::init(fibo_platform::log_file::Sink::File {
+            path: &log,
+            stderr: fibo_platform::log_file::Stderr::Join,
+        });
         return None;
     }
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture"])
         .env("MOORING_RELAY_REGRESSION", test)
+        .env(fibo_platform::log_file::LEVEL_ENV, "debug")
         .output()
         .unwrap();
     assert!(

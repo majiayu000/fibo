@@ -6,3 +6,6 @@
 __pycache__/
 .DS_Store
 node_modules
+
+# The registration key packaging/relay/up.sh makes.
+/packaging/relay/relay.env*

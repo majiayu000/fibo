@@ -1,6 +1,6 @@
 //! Asking a CLI's own local HTTP API what it is waiting on, and answering it
-//! (`fibo_core::agent_answers`). Only ever 127.0.0.1, on a port its own process listens
-//! on. Plain HTTP/1.1 over a socket: two small requests are not worth a client library.
+//! (`fibo_core::agent_answers`). Only ever 127.0.0.1, on a port owned by the CLI or
+//! by its verified local service. Plain HTTP/1.1 over a socket: two small requests are not worth a client library.
 use base64::{engine::general_purpose::STANDARD, Engine};
 use fibo_core::agent_answers::Answers;
 use serde_json::Value;
@@ -8,11 +8,15 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
+mod opencode;
+
 const TIMEOUT: Duration = Duration::from_secs(3);
 
 /// What the CLI is asking, as its API says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asked {
+    /// Covers all provider parameters, even additional paths not in the label.
+    pub scope: [u8; 32],
     pub id: String,
     pub session: String,
     pub question: String,
@@ -24,9 +28,11 @@ pub struct Asked {
 }
 
 /// Where a CLI's API is: the port its process listens on, and its credentials.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Endpoint {
     port: u16,
+    /// A separate managed server, when the CLI itself is a client.
+    service: Option<u32>,
     /// The `Authorization` header's value. Never logged.
     auth: Option<String>,
 }
@@ -34,12 +40,15 @@ pub struct Endpoint {
 pub(crate) fn fixture_endpoint() -> Endpoint {
     Endpoint {
         port: 1,
+        service: None,
         auth: Some("fixture".into()),
     }
 }
-/// `None` when the process opened no port.
+/// Only use a local endpoint that belongs to this client.
 pub fn endpoint(api: &Answers, pid: u32) -> Option<Endpoint> {
-    let port = listening_port(pid)?;
+    let Some(port) = listening_port(pid) else {
+        return opencode::managed(api, pid);
+    };
     let auth = api.password_env.as_deref().and_then(|name| {
         let password = fibo_platform::inspect::env_var(pid, name).filter(|p| !p.is_empty())?;
         let user = api.username.as_deref().unwrap_or_default();
@@ -48,7 +57,11 @@ pub fn endpoint(api: &Answers, pid: u32) -> Option<Endpoint> {
             STANDARD.encode(format!("{user}:{password}"))
         ))
     });
-    Some(Endpoint { port, auth })
+    Some(Endpoint {
+        port,
+        auth,
+        service: None,
+    })
 }
 /// The documented permission-reply API takes a single ID and a literal "once".
 /// A listening port without authenticated credentials is only a display fallback.
@@ -77,6 +90,9 @@ pub fn pending_approval(
 ) -> io::Result<Option<Asked>> {
     if sessions.is_empty() {
         return Ok(None);
+    }
+    if at.service.is_some() {
+        return opencode::pending(at, sessions);
     }
     let list = call(at, "GET", &api.pending, None)?;
     Ok(approval_for(api, &list, sessions))
@@ -108,7 +124,9 @@ fn read(api: &Answers, entry: &Value) -> Option<Asked> {
         .and_then(Value::as_array)
         .map(|l| l.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
+    use sha2::Digest;
     Some(Asked {
+        scope: sha2::Sha256::digest(serde_json::to_vec(entry).ok()?).into(),
         id: text(&api.id)?.to_owned(),
         session: text("/sessionID")?.to_owned(),
         question: api.subject.iter().find_map(|p| text(p))?.to_owned(),
@@ -168,8 +186,18 @@ pub fn notice_target(at: &Endpoint, asked: &Asked) -> Option<String> {
     let full = full.to_str()?;
     safe_banner_path(full).then(|| full.to_owned())
 }
-/// Answers `id`: allow, allow always, or refuse.
-pub fn reply(api: &Answers, at: &Endpoint, id: &str, allow: bool, always: bool) -> io::Result<()> {
+/// Answer the same request in the same session.
+pub fn reply(
+    api: &Answers,
+    at: &Endpoint,
+    asked: &Asked,
+    allow: bool,
+    always: bool,
+) -> io::Result<()> {
+    if at.service.is_some() {
+        return opencode::reply(at, asked, allow, always);
+    }
+    let id = &asked.id;
     let body = match (allow, always) {
         (true, true) => &api.allow_always,
         (true, false) => &api.allow,
@@ -255,6 +283,22 @@ mod tests {
         .unwrap()
     }
     #[test]
+    fn matching_the_first_path_does_not_match_the_requested_scope() {
+        let request = |other: &str| {
+            read(
+                &api(),
+                &json!({
+                    "id":"one","sessionID":"session","permission":"read","patterns":["a",other]
+                }),
+            )
+            .unwrap()
+        };
+        let a = request("b");
+        let b = request("c");
+        assert_eq!(a.question, b.question);
+        assert_ne!(a, b);
+    }
+    #[test]
     fn a_notification_only_shows_the_full_read_target_from_its_provider() {
         // OpenCode read requests use a worktree-relative pattern and empty metadata.
         let value = json!({
@@ -279,6 +323,7 @@ mod tests {
         let (port, received) = serve(reply);
         let at = Endpoint {
             port,
+            service: None,
             auth: Some("Basic fixture".into()),
         };
         assert_eq!(
@@ -333,7 +378,11 @@ mod tests {
         let (port, sent) = serve(reply);
         let asked = pending_approval(
             &api(),
-            &Endpoint { port, auth: None },
+            &Endpoint {
+                port,
+                auth: None,
+                service: None,
+            },
             &["ses_current".into()],
         )
         .unwrap()
@@ -352,7 +401,11 @@ mod tests {
         assert_eq!(
             pending_approval(
                 &api(),
-                &Endpoint { port, auth: None },
+                &Endpoint {
+                    port,
+                    auth: None,
+                    service: None
+                },
                 &["ses_current".into()]
             )
             .unwrap(),
@@ -370,7 +423,11 @@ mod tests {
             .into_boxed_str(),
         );
         let (port, _) = serve(reply);
-        let at = Endpoint { port, auth: None };
+        let at = Endpoint {
+            port,
+            auth: None,
+            service: None,
+        };
         assert_eq!(pending_approval(&api(), &at, &[]).unwrap(), None);
         assert_eq!(
             pending_approval(&api(), &at, &["ses_current".into()]).unwrap(),
@@ -405,8 +462,16 @@ mod tests {
             let (port, sent) = serve("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ntrue");
             reply(
                 &api(),
-                &Endpoint { port, auth: None },
-                "per_1",
+                &Endpoint {
+                    port,
+                    auth: None,
+                    service: None,
+                },
+                &read(
+                    &api(),
+                    &json!({"id":"per_1","sessionID":"ses_a","permission":"read"}),
+                )
+                .unwrap(),
                 allow,
                 always,
             )
@@ -425,6 +490,7 @@ mod tests {
         let (port, sent) = serve("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]");
         let at = Endpoint {
             port,
+            service: None,
             auth: Some("Basic b3BlbmNvZGU6cA==".into()),
         };
         pending_approval(&api(), &at, &["ses_current".into()]).unwrap();
@@ -436,6 +502,97 @@ mod tests {
     #[test]
     fn a_refusal_from_the_api_is_an_error() {
         let (port, _) = serve("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
-        assert!(reply(&api(), &Endpoint { port, auth: None }, "gone", true, false).is_err());
+        assert!(reply(
+            &api(),
+            &Endpoint {
+                port,
+                auth: None,
+                service: None
+            },
+            &read(
+                &api(),
+                &json!({"id":"gone","sessionID":"ses_a","permission":"read"})
+            )
+            .unwrap(),
+            true,
+            false
+        )
+        .is_err());
+    }
+    #[test]
+    fn managed_permissions_are_read_and_answered_by_session_and_request() {
+        let body = json!({"data": [{
+            "sessionID": "ses_active", "id": "per_first", "action": "shell",
+            "resources": ["echo one", "echo two"], "save": ["echo *"],
+            "metadata": {"command": "echo one && echo two"}
+        }]})
+        .to_string();
+        let (port, received) = serve(Box::leak(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .into_boxed_str(),
+        ));
+        let mut endpoint = Endpoint {
+            port,
+            service: Some(42),
+            auth: None,
+        };
+        let ask = pending_approval(&api(), &endpoint, &["ses_active".into()])
+            .unwrap()
+            .unwrap();
+        assert!(received
+            .join()
+            .unwrap()
+            .starts_with("GET /api/session/ses_active/permission HTTP/1.1"));
+        assert_eq!(ask.question, "echo one && echo two\necho one\necho two");
+        assert_eq!(ask.kind, "shell");
+        assert!(ask.always.is_empty());
+        assert!(ask.notice_path.is_none());
+        assert!(reply(&api(), &endpoint, &ask, true, true).is_err());
+        for (allow, expected) in [(true, "once"), (false, "reject")] {
+            let (port, received) = serve("HTTP/1.1 204 No Content\r\n\r\n");
+            endpoint.port = port;
+            reply(&api(), &endpoint, &ask, allow, false).unwrap();
+            let sent = received.join().unwrap();
+            assert!(sent
+                .starts_with("POST /api/session/ses_active/permission/per_first/reply HTTP/1.1"));
+            assert_eq!(
+                sent.split_once("\r\n\r\n").unwrap().1,
+                json!({"decision":expected}).to_string()
+            );
+        }
+    }
+
+    #[test]
+    fn a_shared_service_must_identify_one_complete_request_for_this_session() {
+        let a =
+            json!({"sessionID":"ses_a","id":"per_first","action":"read","resources":["lib.rs"]});
+        for data in [
+            json!([]),
+            json!([a, a]),
+            json!([{"sessionID":"ses_other", "id":"per_a","action":"read","resources":["lib.rs"]}]),
+            json!([{"sessionID":"ses_a","id":"per_1/other","action":"read","resources":["lib.rs"]}]),
+            json!([{"sessionID":"ses_a","id":"per_1","action":"read","resources":[]}]),
+        ] {
+            let body = json!({"data":data}).to_string();
+            let (port, received) = serve(Box::leak(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .into_boxed_str(),
+            ));
+            let endpoint = Endpoint {
+                port,
+                service: Some(42),
+                auth: None,
+            };
+            assert!(pending_approval(&api(), &endpoint, &["ses_a".into()])
+                .unwrap()
+                .is_none());
+            received.join().unwrap();
+        }
     }
 }

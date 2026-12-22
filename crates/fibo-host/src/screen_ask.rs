@@ -32,8 +32,17 @@ pub(crate) fn described_approval(
         .approval()
         .ok_or_else(|| io::Error::other(t!("画面上现在没有审批")))?
         .to_owned();
+    if let Some(crate::agents::menus::Action::Approval { subject, .. }) = seen.action() {
+        return Ok(Ask {
+            kind: question.clone(),
+            question,
+            subject: subject.clone(),
+            ..Default::default()
+        });
+    }
     let a = approval_ask(tail).unwrap_or_default();
     Ok(Ask {
+        instance: None,
         question,
         kind: a.kind,
         subject: a.subject,
@@ -111,7 +120,7 @@ fn question_at(lines: &[&str], start: usize) -> Option<(usize, usize)> {
         .map(|(i, _)| (start, start + i))
 }
 /// The lowest approval question on screen.
-fn last_question(lines: &[&str]) -> Option<(usize, usize)> {
+pub(crate) fn last_question(lines: &[&str]) -> Option<(usize, usize)> {
     (0..lines.len()).rev().find_map(|i| question_at(lines, i))
 }
 fn is_tip(line: &str) -> bool {
@@ -488,7 +497,7 @@ fn filled(tail: &str) -> Vec<&str> {
     let lines: Vec<&str> = (tail.lines().map(str::trim))
         .filter(|l| !l.is_empty())
         .collect();
-    lines[lines.len().saturating_sub(20)..].to_vec()
+    lines[lines.len().saturating_sub(40)..].to_vec()
 }
 
 /// That prompt when it fills the bottom of the screen, as the CLI that draws it says.
@@ -702,7 +711,19 @@ mod tests {
         }
         assert!(trust_screen(&codex.replace("esc back", "esc cancel")).is_some());
 
+        let modern = codex.replace("esc back", "esc back · ⌃c quit");
+        for footer in [&modern, &modern.replace(" · ⌃c", " ·\n  ⌃c")] {
+            assert_eq!(trust_screen(footer), trust_screen(&codex));
+        }
+        let wrapped = modern.replace("~/t/new-folder", "~/t/new-\n  folder");
+        assert_eq!(trust_screen(&wrapped), trust_screen(&codex));
+        let lowercase = claude.replace("Enter to confirm · Esc", "enter to confirm · esc");
+        assert_eq!(trust_screen(&lowercase), trust_screen(&claude));
+
         for broken in [
+            modern.replace("esc back", "esc skip"),
+            modern.replace("⌃c quit", "⌃c something else"),
+            lowercase.replace("No, exit", "No"),
             codex.replace("esc back", "esc skip"),
             format!("{codex}\n  more\n  lines\n"),
             claude.replace("No, exit", "No"),

@@ -103,8 +103,13 @@ fn hook_security_daemon() {
 #[ignore = "subprocess fixture takeover daemon for hook_socket_security"]
 fn hook_security_takeover_daemon() {
     let root = PathBuf::from(std::env::var_os("MOORING_FIXTURE_RUNTIME").unwrap());
-    fibo_host::serve_taking_over(&root, vec![(Agent::Claude, root.join("logs/claude"))], 7)
-        .unwrap();
+    fibo_host::serve_taking_over(
+        &root,
+        vec![(Agent::Claude, root.join("logs/claude"))],
+        7,
+        None,
+    )
+    .unwrap();
 }
 
 fn wait_file(path: &Path) -> String {

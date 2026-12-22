@@ -1,14 +1,11 @@
-//! Other machines in the sidebar (docs/multi-machine/spec.md, step 1: look only). Each
-//! machine is a heading with how it is connected, then its Agent sessions as that
-//! machine's host worked them out: state, word and title come from its cards, never
-//! decided again here. A row opens the terminal's screen in the peek overlay, read only.
+//! Connections, terminal previews and commands for other machines.
+//! All sidebar layouts draw their rows from the owning workbench.
 use super::peek::{Peek, RemoteTitle};
 use super::*;
-use crate::machines::{Link, Remote};
+use crate::machines::Remote;
 use crate::terminal::pane::Pane;
-use crate::ui::widgets::{dot, label};
 use fibo_core::status::Status;
-use fibo_remote::protocol::{Card, Phase, Space};
+use fibo_remote::protocol::{Card, Phase};
 use futures::StreamExt;
 use std::sync::{
     Arc,
@@ -31,7 +28,7 @@ fn latency_moved(before: Option<Duration>, now: Option<Duration>) -> bool {
 }
 
 /// Whether machine `index`'s row `key` is the one currently in front (peek or hosted).
-fn below_row_shown(
+pub(super) fn machine_row_shown(
     front_route: Option<usize>,
     here: Option<&str>,
     index: usize,
@@ -51,7 +48,7 @@ impl Workbench {
         match crate::machines::load() {
             Ok(specs) => specs.into_iter().map(Remote::new).collect(),
             Err(e) => {
-                eprintln!("读取其他电脑配置失败：{e}");
+                log::warn!("读取其他电脑配置失败：{e}");
                 Vec::new()
             }
         }
@@ -192,152 +189,6 @@ impl Workbench {
         .detach();
     }
 
-    pub(super) fn machine_rows(&self, recent: bool, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
-        let mut out = Vec::new();
-        // Before any machine lock: `in_front` reads the hosted machine's focus under its lock.
-        let here = self.in_front(cx);
-        let front_route = self.front_listed_route();
-        for index in (0..self.machines.len()).filter(|i| self.listed_machine(*i)) {
-            let (name, link, sessions, shells) = {
-                let view = crate::sync::lock(&self.machines[index].view);
-                let name = view
-                    .machine
-                    .as_ref()
-                    .map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
-                let (rows, shells) = below_rows(&view.terminals);
-                let sessions: Vec<(String, Card)> = rows
-                    .into_iter()
-                    .map(|card| (remote_key(&view, &card.id), card.clone()))
-                    .collect();
-                (name, view.link.clone(), sessions, shells)
-            };
-            let (note, bad) = match &link {
-                Link::Online => (self.remote_summary(index, cx), false),
-                Link::Connecting => (t!("连接中…").to_owned(), false),
-                Link::Offline(why) => (t!("没连上：{detail}", detail = why), true),
-            };
-            let heading = self.machine_menu_on(
-                div()
-                    .id(gpui::SharedString::from(format!("machine-{index}")))
-                    .when(recent, |d| d.mx(px(T::S8)))
-                    .mt(px(T::S12))
-                    .px(px(T::S8))
-                    .flex()
-                    .items_center()
-                    .gap(px(T::S8))
-                    .child(
-                        label(name.clone())
-                            .flex_shrink_0()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_size(px(T::META)),
-                    )
-                    .child(
-                        label(note)
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(T::CHIP_SIZE))
-                            .text_color(if bad {
-                                Tone::Danger.ink()
-                            } else {
-                                T::color(T::muted())
-                            }),
-                    )
-                    .child(div().flex_1())
-                    .when(link == Link::Online && self.machine_manages(index), |d| {
-                        d.child(
-                            button(
-                                gpui::SharedString::from(format!("machine-open-{index}")),
-                                t!("＋"),
-                            )
-                            .aria_label(t!("在 {name} 上开一个新终端", name = &name))
-                            .h(px(T::SEGMENT_HEIGHT))
-                            .px(px(T::S6))
-                            .text_color(T::color(T::secondary()))
-                            .on_click(cx.listener(
-                                move |this, _, window, cx| {
-                                    let space = this.machine_space_of(index);
-                                    this.open_remote_shell(index, space, window, cx)
-                                },
-                            )),
-                        )
-                    }),
-                index,
-                cx,
-            );
-            out.push(heading.into_any_element());
-            if link != Link::Online {
-                continue;
-            }
-            for (key, card) in sessions {
-                let status = card.status.as_deref().and_then(Status::from_key);
-                let title = shown_title(&card);
-                let word = card.status_label.clone();
-                let shown = below_row_shown(front_route, here.as_deref(), index, &key);
-                let bucket = status.map_or(
-                    fibo_core::sidebar::Bucket::Stale,
-                    super::sidebar_list::bucket,
-                );
-                let open = (index, card.clone(), name.clone());
-                out.push(
-                    div()
-                        .id(gpui::SharedString::from(format!(
-                            "machine-{index}-{}",
-                            card.id
-                        )))
-                        .relative()
-                        .when(recent, |d| d.mx(px(T::S8)))
-                        .h(px(T::ROW))
-                        .px(px(T::S8))
-                        .flex()
-                        .items_center()
-                        .gap(px(T::S8))
-                        .rounded(px(T::CONTROL_RADIUS))
-                        .cursor_pointer()
-                        .when(shown, |d| d.bg(T::color(T::raised())))
-                        .hover(|s| s.bg(T::color(T::raised())))
-                        .child(status.map_or_else(
-                            || {
-                                crate::ui::widgets::unknown_mark(
-                                    T::DOT,
-                                    T::CHIP_SIZE,
-                                    T::color(T::muted()),
-                                )
-                            },
-                            dot,
-                        ))
-                        .child(div().flex_1().min_w_0().truncate().child(title))
-                        .when_some(word, |d, w| {
-                            d.child(
-                                label(w)
-                                    .flex_shrink_0()
-                                    .text_size(px(T::CHIP_SIZE))
-                                    .text_color(
-                                        status.map_or(T::color(T::muted()), |g| g.colors().1),
-                                    ),
-                            )
-                        })
-                        .child(self.note_remote_row(key, bucket))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            let (index, card, name) = open.clone();
-                            this.open_remote_peek(index, card, &name, window, cx);
-                        }))
-                        .into_any_element(),
-                );
-            }
-            if shells > 0 {
-                out.push(
-                    label(t!("另有 {shells} 个普通终端", shells))
-                        .when(recent, |d| d.mx(px(T::S8)))
-                        .px(px(T::S8))
-                        .text_size(px(T::CHIP_SIZE))
-                        .text_color(T::color(T::muted()))
-                        .into_any_element(),
-                );
-            }
-        }
-        out
-    }
-
     pub(super) fn open_remote_peek(
         &mut self,
         index: usize,
@@ -347,12 +198,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         // Worked in that machine's own workbench here, as a session of this one is.
-        if self.open_on_host(
-            index,
-            super::hosts::Go::Terminal(card.id.clone()),
-            window,
-            cx,
-        ) {
+        if self.open_on_host(index, card.id.clone(), window, cx) {
             return;
         }
         let Some(remote) = self.machines.get(index) else {
@@ -413,27 +259,6 @@ impl Workbench {
 }
 
 impl Workbench {
-    /// 「＋」 on a machine's heading: a shell in a new tab there, in `space` (else in the
-    /// space it shows), in that machine's own workbench here, which is then drawn.
-    pub(super) fn open_remote_shell(
-        &mut self,
-        index: usize,
-        space: Option<Space>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(view), Some(host)) = (self.machine_view(index), self.machine_host(index)) else {
-            return;
-        };
-        view.update(cx, |w, cx| {
-            if let Some(space) = &space {
-                w.open_space_tab(&space.id, cx);
-            }
-            w.launch(false, None, cx);
-        });
-        self.show_host(host, None, window, cx);
-    }
-
     /// 「关闭终端」 in a remote peek, once confirmed: ends that terminal there and closes
     /// the peek; a refusal stays in the peek's title bar.
     pub(super) fn end_remote(&mut self, cx: &mut Context<Self>) {
@@ -487,31 +312,16 @@ impl Workbench {
             .map(read)
     }
 
-    /// The approval another machine's terminal asks now, as that machine's list says.
-    pub(super) fn remote_approval(&self, r: &RemoteTitle) -> Option<String> {
-        self.with_remote_peek_card(r, |card| card.approval.clone())
-            .flatten()
-            .filter(|approval| !approval.is_empty())
-    }
-}
-
-impl Workbench {
     /// Answers another machine's approval through its own workbench here.
     pub(super) fn answer_remote(
         &self,
         r: &super::peek::RemoteTitle,
-        question: String,
-        allow: bool,
+        request: Request,
         cx: &gpui::App,
     ) -> impl std::future::Future<Output = std::io::Result<fibo_core::protocol::Reply>> + use<>
     {
-        let sent = (self.machine_view_by_host(&r.machine)).map(|view| {
-            view.read(cx).store.send(Request::AnswerApproval {
-                id: r.terminal.clone(),
-                question,
-                allow,
-            })
-        });
+        let sent =
+            (self.machine_view_by_host(&r.machine)).map(|view| view.read(cx).store.send(request));
         async move {
             match sent {
                 Some(sent) => sent.await,
@@ -589,11 +399,11 @@ impl Workbench {
     pub fn visual_open_remote_shell(
         &mut self,
         index: usize,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let space = self.machine_space_of(index);
-        self.open_remote_shell(index, space, window, cx);
+        let host = self.machine_host(index).unwrap();
+        self.open_heading_shell(Some(&host), cx);
     }
     /// Into the open peek: keys as you type them, or a mouse report.
     pub fn visual_in_peek(&mut self, text: &str, mouse: bool, cx: &mut Context<Self>) {
@@ -648,18 +458,12 @@ pub(super) fn retire_remote_targets(
     )
 }
 
-/// A machine's rows in the Below layout and its plain terminals: the same rows the other
-/// layouts list (no abandoned conversations), and only true shells counted as terminals.
-fn below_rows(terminals: &[Card]) -> (Vec<&Card>, usize) {
-    let sessions = terminals
-        .iter()
-        .filter(|c| super::sidebar_machines::listed_card(c))
-        .collect();
-    let shells = terminals
+/// Unbound agents have a row of their own, even if the shell is still their process.
+pub(super) fn plain_shells(terminals: &[Card]) -> usize {
+    terminals
         .iter()
         .filter(|c| c.phase == Phase::Shell && c.note.is_none())
-        .count();
-    (sessions, shells)
+        .count()
 }
 
 #[cfg(test)]
@@ -710,8 +514,11 @@ mod below_tests {
             card("shell", "shell", None, None),
             card("unbound", "shell", None, Some("claude")),
         ];
-        let (rows, shells) = below_rows(&cards);
-        let ids: Vec<&str> = rows.iter().map(|c| c.id.as_str()).collect();
+        let rows = cards
+            .iter()
+            .filter(|c| super::super::sidebar_machines::listed_card(c));
+        let shells = plain_shells(&cards);
+        let ids: Vec<&str> = rows.map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["open", "unbound"]);
         assert_eq!(shells, 1);
     }
@@ -774,10 +581,10 @@ mod below_tests {
     #[test]
     fn below_layout_highlights_by_in_front_key_and_route() {
         let key = "remote:m1:pty-1";
-        assert!(below_row_shown(Some(0), Some(key), 0, key));
-        assert!(!below_row_shown(Some(1), Some(key), 0, key));
-        assert!(!below_row_shown(None, Some(key), 0, key));
-        assert!(!below_row_shown(Some(0), Some("remote:m1:pty-2"), 0, key));
-        assert!(!below_row_shown(Some(0), None, 0, key));
+        assert!(machine_row_shown(Some(0), Some(key), 0, key));
+        assert!(!machine_row_shown(Some(1), Some(key), 0, key));
+        assert!(!machine_row_shown(None, Some(key), 0, key));
+        assert!(!machine_row_shown(Some(0), Some("remote:m1:pty-2"), 0, key));
+        assert!(!machine_row_shown(Some(0), None, 0, key));
     }
 }

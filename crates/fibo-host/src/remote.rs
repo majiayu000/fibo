@@ -131,6 +131,7 @@ pub fn run(args: impl Iterator<Item = String>) -> io::Result<()> {
     if a.has("report") {
         exit_with_parent();
     }
+    crate::remote_log::start(a.has("report"), &a.socket);
     if a.value("relay").is_some()
         || a.has("devices")
         || a.value("revoke").is_some()
@@ -391,6 +392,7 @@ fn hello(socket: &Path, access: &Access) -> io::Result<rp::Hello> {
         machine: machine(socket)?,
         ops: OPS
             .iter()
+            .filter(|op| access.device.is_none() || **op != "input")
             .filter(|op| crate::relay::push::advertised(access, op))
             .filter(|op| role.allows(op) && (**op != "transcribe" || transcribe::available(socket)))
             .map(|op| op.to_string())
@@ -443,30 +445,12 @@ fn ok_reply(reply: Reply) -> io::Result<Value> {
         other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
     }
 }
-/// This bridge lives as long as the phone's link and read the plugins when it started: once
-/// the host says they changed since, it reads them again, so an Agent a plugin added can
-/// be opened from the phone (`writes::agent_named`) without restarting the link.
-fn follow_plugins(revision: u64) {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEEN: AtomicU64 = AtomicU64::new(u64::MAX);
-    let before = SEEN.swap(revision, Ordering::SeqCst);
-    if before != u64::MAX && before != revision {
-        fibo_core::plugin::reload();
-    }
-}
 /// The whole of `list`, read from the host.
 fn full_list(socket: &Path, role: Role) -> io::Result<Value> {
+    // A host without recognition still lists terminals as shells. Read this first
+    // so the initial workspace also knows whether it can use BriefAll.
+    let seen = held::recognition(socket).unwrap_or_default();
     let w = held::workspace(socket)?;
-    // Which terminals run an Agent no conversation is tied to; without it they still
-    // list, as shells.
-    let seen = match rpc(socket, &Request::RecognitionStatus) {
-        Ok(Reply::Recognition(r)) => {
-            follow_plugins(r.plugins_revision);
-            held::note(&r);
-            r
-        }
-        _ => Default::default(),
-    };
     list::list(&w, &seen, socket, role)
 }
 fn unary(
@@ -477,7 +461,11 @@ fn unary(
 ) -> io::Result<Value> {
     let role = access.role;
     let terminal = || text(request, "terminal").map(str::to_owned);
-    match request["op"].as_str().unwrap_or_default() {
+    let op = request["op"].as_str().unwrap_or_default();
+    if access.device.is_some() {
+        asks::check_phone_request(op, request)?;
+    }
+    match op {
         "push" | "pushopen" | "pushanswer" => crate::relay::push::request(socket, access, request),
         "list" => full_list(socket, role),
         "read" => {
@@ -498,37 +486,12 @@ fn unary(
             }
         }
         "send" => turn_input::send(socket, request, client),
-        "keys" => {
-            modes::not_cycling(socket, request)?;
-            let keys = request["keys"]
-                .as_array()
-                .ok_or_else(|| io::Error::other(t!("keys 需要字符串数组")))?
-                .iter()
-                .map(|k| k.as_str().map(str::to_owned))
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| io::Error::other(t!("keys 需要字符串数组")))?;
-            let keys = Request::SendKeys {
-                id: terminal()?,
-                keys,
-            };
-            ok_reply(rpc(socket, &named(client, request, keys))?)
-        }
-        "input" => {
-            use base64::Engine;
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(text(request, "data")?)
-                .map_err(|e| io::Error::other(t!("data 不是 base64：{e}", e)))?;
-            let id = terminal()?;
-            guard::check_input_bytes(socket, &id, &bytes)?;
-            let input = Request::SendInput { id, bytes };
-            ok_reply(rpc(socket, &named(client, request, input))?)
-        }
+        "keys" | "input" => asks::input(socket, client, request, access.device.is_some()),
         "answer" => asks::answer(socket, request, client, access.device.as_ref()),
         "ask" => asks::ask(socket, &terminal()?, request),
         "modes" => modes::options(socket, request),
         "setmode" => modes::set(socket, request, client),
-        "trust" => asks::trust(socket, request, client),
-        "update" => asks::update(socket, request, client),
+        "trust" | "update" => asks::first(socket, request, client, access.device.is_some()),
         "chat" => chat::chat(socket, request),
         "suggestion" => chat::suggestion(socket, &terminal()?),
         "quota" => quota::quota(socket),

@@ -5,6 +5,7 @@ use crate::status;
 
 fn report(state: &str) -> ProgramReport {
     ProgramReport {
+        child_pending: false,
         state: state.into(),
         kind: None,
         progress: None,
@@ -76,6 +77,37 @@ fn idle_keeps_a_background_in_flight() {
         ..Default::default()
     });
     assert_eq!(bound(c, "idle"), Status::Background);
+}
+
+#[test]
+fn only_a_visible_failure_can_be_acknowledged() {
+    let mut c = content(Turn::Error);
+    apply(&mut c, &report("idle"));
+    assert_eq!(c.turn, Turn::Error);
+    assert!(!c.live_pending);
+    apply(&mut c, &report("done"));
+    assert_eq!(c.turn, Turn::Completed);
+    assert!(c.live_pending);
+}
+
+#[test]
+fn a_reported_error_only_releases_an_idle_turn() {
+    let mut r = report("error");
+    for turn in [Turn::Completed, Turn::Error, Turn::Interrupted] {
+        let mut c = content(turn);
+        apply(&mut c, &r);
+        assert_eq!(c.failed_at(), Some(r.since));
+        assert!(!c.live_pending);
+    }
+    for turn in [Turn::Running, Turn::Waiting] {
+        let mut c = content(turn);
+        apply(&mut c, &r);
+        assert!(c.live_pending);
+    }
+    r.child_pending = true;
+    let mut c = content(Turn::Error);
+    apply(&mut c, &r);
+    assert!(c.live_pending);
 }
 
 #[test]

@@ -37,7 +37,7 @@ impl Workbench {
             // The chips' own margins are the flat column's, which has no padding of its own.
             sidebar = sidebar
                 .when(all_spaces, |d| {
-                    d.child(div().mx(px(-T::S8)).children(self.space_tiles(cx)))
+                    d.child(div().mx(px(-T::S8)).children(self.space_tiles(None, cx)))
                 })
                 .child(self.space_line(all_spaces, cx));
         } else {
@@ -63,7 +63,7 @@ impl Workbench {
                 .layout
                 .renaming_space
                 .as_ref()
-                .filter(|(s, ..)| s.id == id)
+                .filter(|(s, ..)| s.host.is_none() && s.id == id)
             {
                 // Named in place, like a tab: the row keeps its height and dot, and only
                 // the name turns editable, outlined so the edit is plain to see.
@@ -157,20 +157,11 @@ impl Workbench {
                             .text_size(px(T::CHIP_SIZE))
                             .text_color(T::color(T::muted())),
                     )
-                    .on_mouse_down(gpui::MouseButton::Right, {
-                        let id = id.clone();
-                        cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                            this.layout.space_menu = Some((id.clone(), event.position));
-                            this.layout.space_switch = false;
-                            this.layout.space_removing = false;
-                            cx.stop_propagation();
-                            cx.notify();
-                        })
-                    })
+                    .map(|d| self.space_menu_on(d, SpaceFilter::local(id.clone()), cx))
                     .on_click(
                         cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                             if event.click_count() == 2 {
-                                this.rename_space(&id, window, cx);
+                                this.rename_space(SpaceFilter::local(id.clone()), window, cx);
                                 return;
                             }
                             this.pick_space(&id, cx);
@@ -184,7 +175,7 @@ impl Workbench {
                     .border_0()
                     .justify_start()
                     .text_color(T::color(T::muted()))
-                    .on_click(cx.listener(|this, _, window, cx| this.new_space(window, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.new_space_on(None, cx))),
             );
         }
         // Sorted by what each row shows. Within a state, newest started first: the
@@ -290,7 +281,17 @@ impl Workbench {
         let listed = sessions.into_iter().map(|(s, g, a, _)| (s, g, a)).collect();
         let (rows, more, owns_closed) = self.session_list(listed, &ended, current.as_deref(), cx);
         // The combined list can have remote or ended rows with no local sessions.
-        if !local_hidden && listed_count == 0 && unread.is_empty() && rows.is_empty() {
+        let empty = listed_count == 0 && unread.is_empty() && rows.is_empty();
+        if empty
+            && let Some(filter) = &self.sidebar.space_filter
+            && empty_space_shown(
+                filter.host.is_none(),
+                local_hidden,
+                self.machine_scope().is_some(),
+            )
+        {
+            sidebar = sidebar.child(self.empty_space(filter.clone(), cx));
+        } else if !local_hidden && empty {
             sidebar = sidebar.child(
                 div()
                     .flex()
@@ -553,5 +554,31 @@ impl Workbench {
                     .focus_visible(super::super::render::session_keys::focus_ring)
                     .on_click(cx.listener(|this, _, window, cx| this.show_settings(window, cx))),
             )
+    }
+}
+
+/// Whether this list owns the empty-space note for the picked space. A space on this
+/// machine needs this machine's rows on the list: with 本机 folded (or another machine
+/// shown alone) the list is empty because it is hidden, not because the space is.
+/// A space on another machine shows here only when that machine is shown alone.
+fn empty_space_shown(local_filter: bool, local_hidden: bool, machine_scoped: bool) -> bool {
+    if local_filter {
+        !local_hidden
+    } else {
+        machine_scoped
+    }
+}
+
+#[cfg(test)]
+mod empty_space_tests {
+    use super::empty_space_shown;
+
+    #[test]
+    fn folded_local_machine_hides_the_empty_space_note() {
+        assert!(empty_space_shown(true, false, false));
+        assert!(!empty_space_shown(true, true, false));
+        assert!(!empty_space_shown(true, true, true));
+        assert!(empty_space_shown(false, true, true));
+        assert!(!empty_space_shown(false, false, false));
     }
 }

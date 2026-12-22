@@ -69,9 +69,31 @@ fn a_restarted_host_does_not_replay_an_interrupted_worktree_open() {
     };
     {
         let mut host = lock(&host).unwrap();
-        host.store.started(&request).unwrap();
-        host.store = Store::open(&root).unwrap().0;
+        host.store
+            .started(NamedWrite::new(&request, ("open", true, "fixture fingerprint")).unwrap())
+            .unwrap();
     }
+    // Voluntary handoff cannot strand a checkout between Git and PTY launch.
+    let checkout = PHONE_WORKTREE.lock().unwrap();
+    let (old, candidate) = local::Stream::pair().unwrap();
+    drop(candidate);
+    let err = super::super::hand_over_until(old, &host, Instant::now()).unwrap_err();
+    drop(checkout);
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
+    // An actual crash is still possible and must not rerun the checkout.
+    lock(&host).unwrap().store = Store::open(&root).unwrap().0;
+    assert!(dispatch(
+        &host,
+        Request::RemoteOpenWorktree {
+            request: request.clone(),
+            fingerprint: "different checkout".into(),
+            launch: None,
+            name: "another".into(),
+        }
+    )
+    .unwrap_err()
+    .to_string()
+    .contains("请求号"));
     let reply = dispatch(
         &host,
         Request::RemoteOpenWorktree {
@@ -83,6 +105,29 @@ fn a_restarted_host_does_not_replay_an_interrupted_worktree_open() {
     )
     .unwrap();
     assert!(matches!(reply, Reply::RemoteOpenInterrupted), "{reply:?}");
+
+    let db = rusqlite::Connection::open(root.join("workbench.sqlite")).unwrap();
+    for old in ["\0started", "\0worktree retained:original failure"] {
+        db.execute(
+            "INSERT INTO requests VALUES('open:device:fixture',?1,unixepoch(),?2)",
+            rusqlite::params![format!("old-{}", old.len()), old],
+        )
+        .unwrap();
+        let lookup = Request::RemoteOpenWorktree {
+            request: RequestId {
+                client: "open:device:fixture".into(),
+                id: format!("old-{}", old.len()),
+            },
+            fingerprint: "cannot verify the checkout".into(),
+            launch: None,
+            name: "fixture".into(),
+        };
+        assert!(matches!(
+            dispatch(&host, lookup),
+            Ok(Reply::RemoteOpenInterrupted)
+        ));
+    }
+    drop(db);
     drop(host);
     fs::remove_dir_all(root).unwrap();
 }

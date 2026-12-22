@@ -1,6 +1,6 @@
 {
   "id": "claude",
-  "version": "2026.12.10.2",
+  "version": "2026.12.19.1",
   "bottom_lines": 16,
   "rules": [
     {
@@ -30,7 +30,21 @@
       "note": "工具审批：问句下面的底部识别区域内有以 Yes 开头的 1 号选项，最后一个选项就在画面底部。Codex 的问法也认；理由和命令可以折行。",
       "anchor": { "starts_with": ["Do you want to ", "Would you like to "], "ends_with": "?" },
       "menu": { "side": "below", "first_starts_with": "Yes", "last_within": 3 },
-      "ask": "anchor"
+      "ask": "anchor",
+      "not": [
+        { "contains": ["enter to select", "esc to cancel"] },
+        { "contains": ["space to toggle", "esc to cancel"] }
+      ]
+    },
+    {
+      "id": "form",
+      "name": "选择题",
+      "state": "waiting",
+      "note": "Claude Code 2.1.352 的多选和分页题。数字不能直接提交整份回答。",
+      "anchor": { "starts_with": ["↑/↓ to navigate · space to toggle", "↑/↓ to navigate · ←/→ to switch"], "contains": ["esc to cancel"] },
+      "anchor_within": 1,
+      "menu": { "side": "above", "cursor": true },
+      "ask": "above_menu"
     },
     {
       "id": "choice",

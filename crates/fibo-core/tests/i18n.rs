@@ -8,8 +8,8 @@
 //!   gain one, nor a new file appear; after converting, `MOORING_GUARD_UPDATE=1 cargo test -p
 //!   fibo-core --test i18n` lowers the numbers (it never raises one or adds a file).
 //!
-//! Text for logs and panics (`eprintln!`, `panic!`, `.expect(`…) is for us, not the reader,
-//! and is not counted.
+//! Text for logs and panics (`eprintln!`, `log::warn!`, `panic!`, `.expect(`…) is for us,
+//! not the reader, and is not counted.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -33,6 +33,12 @@ const KEY_DIRS: &[&str] = &[
 const LOGS: &[&str] = &[
     "eprintln!",
     "println!",
+    // The `log` macros (docs/decisions/2026-12-16-logging.md), written `log::warn!(…)`.
+    "error!",
+    "warn!",
+    "info!",
+    "debug!",
+    "trace!",
     "eprint!",
     "print!",
     "panic!",

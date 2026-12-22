@@ -14,15 +14,13 @@ bun test
 bun run typecheck
 ```
 
-For Android, install the Android SDK and JDK 17, then:
+For Android, install the Android SDK and JDK 17, set `ANDROID_HOME` and `JAVA_HOME`, then:
 
 ```sh
-bunx expo prebuild --platform android --no-install
-cd android
-./gradlew assembleRelease --no-daemon
+bash tools/build-android.sh
 ```
 
-The APK is under `android/app/build/outputs/apk/release/`. This local build uses the generated project's development signing setup; it is not an app-store release. To build and install a development version directly on a connected phone, use `bunx expo run:android` from `mobile/`.
+The APK and a manifest are in `target/android/` at the repository root. It targets arm64 phones; set `FIBO_ANDROID_ABIS` for others. The **Android package** workflow makes the same file. Both sign with React Native's public debug key, so the APK is for your own testing: don't hand it out. See [release preparation](../docs/phone-app/release-prep.md) for release signing. To build and install a development version directly on a connected phone, use `bunx expo run:android` from `mobile/`.
 
 For iOS, use macOS with Xcode and `bunx expo run:ios`; running on an iPhone requires your own signing configuration. Generated `android/` and `ios/` directories are not source files: configure native behavior in `app.json` and Expo config plugins.
 

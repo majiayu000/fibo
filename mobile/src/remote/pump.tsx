@@ -1,9 +1,12 @@
 // Sends what waits in the outbox as soon as its computer is online again; nothing to draw.
 import { useEffect, useRef } from 'react';
-import { drop, mark, stillQueued, useOutbox } from '../store/outbox';
-import { useHub, write } from './hub';
+import { claim, drop, mark, useOutbox } from '../store/outbox';
+import { Refused } from './client';
+import { supports, useHub, write } from './hub';
 import { oops } from '../actions';
 import { tr } from '../i18n';
+import { steerable } from '../ui/busy';
+import { stillBlocks, waitView } from '../ui/waits';
 
 export function Pump() {
   const { loaded, machines } = useHub();
@@ -50,20 +53,25 @@ export function Pump() {
         continue;
       }
       const card = m.cards.find((c) => c.id === u.terminal);
-      if (card?.approval || card?.trust || card?.update) {
+      // A queued message cannot confirm a menu warning on the user's behalf.
+      const waiting = card?.phase === 'waiting' ? card.waiting : null;
+      const kind = card?.wait_kind;
+      if (card?.trust || card?.update || stillBlocks(!!card?.approval, waitView(waiting, kind), waiting, kind)) {
         blockedLanes.add(lane);
         continue;
       }
       blockedLanes.add(lane);
       flying.current.add(u.id);
-      void stillQueued(u.id).then((queued) => {
-        if (!queued) return;
+      // As the box sends it while the Agent works: after this turn, not into the step at hand.
+      const how = card?.phase === 'working' && supports(m, 'steer') && steerable(card.controls) ? 'queue' : undefined;
+      void claim(u.id, how).then((sending) => {
+        if (!sending) return;
         const fields: Record<string, unknown> = {
           terminal: u.terminal, text: u.text, enter: true, request: u.id,
-          ...(u.session ? { session: u.session } : {}),
+          ...(u.session ? { session: u.session } : {}), ...(sending.how ? { how: sending.how } : {}),
         };
         return write(u.machine, 'send', fields, { device })
-          .then(() => drop(u.id), (e) => mark(u.id, (e as Error).message));
+          .then(() => drop(u.id), (e) => mark(u.id, (e as Error).message, e instanceof Refused));
       })
         .catch(failed)
         .finally(() => flying.current.delete(u.id));

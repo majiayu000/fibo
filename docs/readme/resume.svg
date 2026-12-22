@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 116" width="480" height="232" role="img" aria-labelledby="title desc">
+  <title id="title">Resume a conversation after a restart</title>
+  <desc id="desc">The computer restarts. The login.ts session offers Resume. A click brings its earlier messages back and the rabbit adds a new reply.</desc>
+  <style>
+    .boot, .choice, .pointer, .sleep { opacity: 0 }
+    @media (prefers-reduced-motion: no-preference) {
+      .chat { animation: chat 10.5s ease-in-out infinite; transform-origin: 147px 44px }
+      .boot { animation: boot 10.5s infinite }
+      .choice { animation: resume 10.5s infinite }
+      .pointer { animation: click 10.5s infinite }
+      .reply { animation: reply 10.5s infinite }
+      .sleep { animation: sleep 10.5s infinite }
+      .eyes { animation: eyes 10.5s infinite }
+      .power { animation: power 10.5s steps(1) infinite }
+      .cursor { animation: blink 1s steps(1) infinite }
+    }
+    @keyframes chat {
+      0%,17%,63%,100% { opacity: 1; transform: scaleY(1) }
+      20%,59% { opacity: 0; transform: scaleY(.03) }
+    }
+    @keyframes boot { 0%,21%,40%,100% { opacity: 0 } 25%,36% { opacity: 1 } }
+    @keyframes resume { 0%,39%,60%,100% { opacity: 0 } 41%,58% { opacity: 1 } }
+    @keyframes click {
+      0%,42% { opacity: 0; transform: translate(24px,22px) }
+      47% { opacity: 1 }
+      54%,57% { opacity: 1; transform: translate(0,0) }
+      61%,100% { opacity: 0 }
+    }
+    @keyframes reply { 0%,70%,97%,100% { opacity: 0; transform: translateY(5px) } 74%,93% { opacity: 1; transform: translateY(0) } }
+    @keyframes sleep { 0%,19%,41%,100% { opacity: 0 } 21%,39% { opacity: 1 } }
+    @keyframes eyes { 0%,19%,41%,100% { opacity: 1 } 21%,39% { opacity: 0 } }
+    @keyframes power { 0%,39%,100% { fill: #89efb0 } 18% { fill: #ff9a72 } }
+    @keyframes blink { 50% { opacity: .2 } }
+  </style>
+  <defs>
+    <linearGradient id="dawn" x2=".3" y2="1">
+      <stop stop-color="#25224f"/><stop offset=".6" stop-color="#674786"/><stop offset="1" stop-color="#ff9e79"/>
+    </linearGradient>
+    <linearGradient id="case" x2="0" y2="1">
+      <stop stop-color="#c9c5eb"/><stop offset="1" stop-color="#928cb6"/>
+    </linearGradient>
+    <g id="file">
+      <path fill="#99baff" d="M0 0h8l4 4v10H0Z"/>
+      <path fill="#e2ebff" d="M7 0v5h5Z"/>
+      <path fill="#435783" d="M2 7h7v1H2zm0 3h5v1H2Z"/>
+    </g>
+  </defs>
+  <rect width="240" height="116" rx="6" fill="url(#dawn)"/>
+  <path fill="#ffe8b9" d="M37 11h2v3h3v2h-3v3h-2v-3h-3v-2h3ZM9 37h1v1H9zm57-11h2v2h-2zm-48-8h1v1h-1zm211 12h2v2h-2zm-2 28h1v1h-1Z"/>
+  <path fill="#362c57" d="M0 72h13V59h11v5h7v13h22V64h19V51h9v26h132V62h14v5h13v33H0Z"/>
+  <path fill="#161a33" d="M0 91h240v19q0 6-6 6H6q-6 0-6-6Z"/>
+  <path fill="#846087" d="M0 93h240v2H0Z"/>
+  <path stroke="#101730" stroke-width="3" fill="none" d="M187 86v16h30v5h23"/>
+  <path fill="#68678e" d="M130 77h34v15h13v5h-60v-5h13Z"/>
+  <path fill="#d9cff2" d="M117 92h60v2h-60Z"/>
+  <rect x="74" y="11" width="145" height="75" rx="6" fill="#383555"/>
+  <rect x="74" y="8" width="145" height="75" rx="6" fill="url(#case)"/>
+  <rect x="80" y="14" width="133" height="62" rx="3" fill="#0e132b"/>
+  <path class="power" fill="#89efb0" d="M201 78h8v3h-8Z"/>
+  <g font-family="Menlo, Consolas, monospace" font-size="12" font-weight="bold">
+    <g class="chat">
+      <rect x="121" y="19" width="85" height="21" rx="4" fill="#3c4777"/>
+      <use href="#file" x="127" y="22"/>
+      <text x="143" y="34" fill="#f3f0ff">login.ts</text>
+      <path fill="#8ef0ce" d="M88 43h3v-3h2v3h3v2h-3v3h-2v-3h-3Z"/>
+      <path fill="#bcc1f3" d="M100 42h24v3h-24zm28 0h16v3h-16zm-28 7h38v3h-38Z"/>
+      <path class="cursor" fill="#ffcc6d" d="M142 48h4v5h-4Z"/>
+      <g class="reply" fill="#7df5c6">
+        <path d="M88 62l2-2 3 3 5-6 2 2-7 8Z"/>
+        <path d="M104 61h17v3h-17zm21 0h32v3h-32zm36 0h6v3h-6Z"/>
+      </g>
+    </g>
+    <g class="boot" stroke="#ffcf79" stroke-width="4" stroke-linecap="round" fill="none">
+      <path d="M139 35a13 13 0 1 0 16 0M147 30v14"/>
+    </g>
+    <g class="choice">
+      <use href="#file" x="111" y="22"/>
+      <text x="128" y="34" fill="#f3f0ff">login.ts</text>
+      <rect x="107" y="41" width="80" height="24" rx="4" fill="#ffdc79"/>
+      <path d="M127 50a6 6 0 1 0 0 6M127 45v6h-6" fill="none" stroke="#352744" stroke-width="2"/>
+      <text x="135" y="57" fill="#261e3b">Resume</text>
+    </g>
+    <path class="pointer" fill="#fff" stroke="#0e0c22" stroke-width="1" d="M169 56l1 14 4-4 3 6 3-2-3-5 6-1Z"/>
+  </g>
+  <!-- The rabbit sleeps through the reboot. -->
+  <path fill="#83ddc9" d="M17 95V73h3V62h4V43h3v-3h7v3h3v14h8V43h3v-3h7v3h3v18h4v5h3v19h-5v10Z"/>
+  <path fill="#ff917e" d="M28 45h5v12h-5zm21 0h5v12h-5ZM29 77h7v3h-7zm28 0h6v3h-6Z"/>
+  <path fill="#f46555" d="M20 57h42v5H20Zm-3-3h6v7h-6Zm-5 4h7v4h-7Zm2 6h6v4h-6Z"/>
+  <path class="eyes" fill="#151633" d="M34 69h4v6h-4zm20 0h4v6h-4Z"/>
+  <g class="sleep">
+    <path fill="#151633" d="M32 73h7v2h-7zm20 0h7v2h-7Z"/>
+    <path fill="#fff5bf" d="M47 31h8v2l-5 5h5v2h-8v-2l5-5h-5zm9-14h11v3l-7 7h7v3H56v-3l7-7h-7Z"/>
+  </g>
+  <path fill="#132039" d="M44 76h4v3h-4Z"/>
+  <path fill="#387787" d="M17 86h43v10H17Z"/>
+  <path fill="#655879" d="M40 88h51v12H40Z"/>
+  <path fill="#ada6ce" d="M40 88h51v8H40Z"/>
+  <path fill="#83ddc9" d="M31 94v-6h4v-3h10v3h3v6zm37-3v-6h3v-2h7v2h3v6Z"/>
+  <path fill="#554c74" d="M10 103h90v2H10Z"/>
+</svg>

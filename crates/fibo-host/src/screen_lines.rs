@@ -9,6 +9,8 @@
 //! A single word filling its row was cut, not wrapped, and is joined back without a space.
 use fibo_core::reason::width;
 
+pub(crate) mod follow_up;
+
 /// Box sides and rules, trimmed off both ends like the frame around a prompt.
 pub const FRAME: &[char] = &[
     '│', '┃', '║', '╭', '╮', '╰', '╯', '┌', '┐', '└', '┘', '─', '━', '═',
@@ -100,16 +102,24 @@ fn continues(above: &Row, row: &Row, room: usize) -> Option<&'static str> {
 
 /// The non-empty lines of `tail`, frames trimmed, with wrapped rows joined by a space.
 pub fn logical(tail: &str) -> Vec<String> {
-    let rows: Vec<Option<Row>> = tail.lines().map(row).collect();
-    let room = tail.lines().map(|l| width(l.trim_end())).max().unwrap_or(0);
+    let lines: Vec<_> = tail.lines().collect();
+    let question = crate::screen_ask::last_question(&lines);
+    let room = lines.iter().map(|l| width(l.trim_end())).max().unwrap_or(0);
     let mut out: Vec<String> = vec![];
-    let mut above: Option<&Row> = None;
-    for r in &rows {
-        let Some(r) = r else {
+    let mut above: Option<Row> = None;
+    for (i, line) in lines.into_iter().enumerate() {
+        let Some(r) = row(line) else {
             above = None;
             continue;
         };
-        match (above.and_then(|a| continues(a, r, room)), out.last_mut()) {
+        // Codex reserves a margin for the question that differs from the
+        // options' margin. Use the same bounded question as the approval card.
+        let gap = if question.is_some_and(|(first, last)| first < i && i <= last) {
+            Some(" ")
+        } else {
+            above.as_ref().and_then(|a| continues(a, &r, room))
+        };
+        match (gap, out.last_mut()) {
             (Some(gap), Some(line)) => {
                 line.push_str(gap);
                 line.push_str(r.text);
@@ -119,6 +129,69 @@ pub fn logical(tail: &str) -> Vec<String> {
         above = Some(r);
     }
     out
+}
+
+/// Codex 0.179 lays out the three shortcuts on one, two or three rows.
+/// Even a clipped question whose numbers we cannot verify still consumes Enter.
+pub(crate) fn codex_submit(tail: &str) -> bool {
+    follow_up::footer(tail).is_some()
+}
+
+/// Keep the title together even when it begins with a number. The bullets
+/// printed in scrollback are never the menu. Only the focused prompt counts.
+pub(crate) fn codex_lines(tail: &str) -> Vec<String> {
+    // A narrow request_user_input panel moves entire shortcuts onto the
+    // next row, dropping the separator. Require all three in order.
+    if let Some((body, hints)) = tail.rsplit_once("tab to add notes") {
+        if hints
+            .split_whitespace()
+            .filter(|s| *s != "|")
+            .eq("enter to submit answer esc to interrupt".split_whitespace())
+        {
+            // The timer is clipped at the edge. Treating that as wrapping
+            // would join the question to the counter and lose its title.
+            let body = body
+                .lines()
+                .map(|line| match line.split_once(" · auto-resolves in") {
+                    Some((title, _))
+                        if matches!(
+                            title.trim(),
+                            "Question 1/1 (1 unanswered)" | "Question 1/1"
+                        ) =>
+                    {
+                        title
+                    }
+                    _ => line,
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let mut lines = logical(&body);
+            lines.push("tab to add notes | enter to submit answer | esc to interrupt".into());
+            return lines;
+        }
+    }
+    if let Some((body, hints)) = follow_up::footer(tail) {
+        let mut lines = logical(body);
+        lines.push(hints);
+        return lines;
+    }
+    if let Some((before, after)) = tail.rsplit_once("⇧← to answer") {
+        let mut above = before.trim_end().lines().rev().map(str::trim);
+        // During the final seconds of a sleep, Codex adds e.g. " · 9s".
+        // The countdown changes neither the question nor the key that opens it.
+        let count = above.next().and_then(follow_up::count);
+        if let Some(n) = count.filter(|_| {
+            above.next() == Some(follow_up::HEADER)
+                && after.trim_start().starts_with('›')
+                && after.trim().lines().count() <= 10
+        }) {
+            return vec![format!(
+                "? {n} question{} ⇧← to answer",
+                if n == 1 { "" } else { "s" }
+            )];
+        }
+    }
+    logical(tail)
 }
 
 /// What Enter would answer in a menu still open at the bottom.

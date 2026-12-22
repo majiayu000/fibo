@@ -9,6 +9,10 @@ pub fn default_config_home() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(PathBuf::from)
 }
 
+pub fn logs() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("Fibo").join("Logs"))
+}
+
 pub fn user_name() -> Option<String> {
     std::env::var("USERNAME").ok()
 }

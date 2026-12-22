@@ -29,6 +29,10 @@ pub struct Workspace {
     /// resume repeats (model, permissions, config), never a prompt or an old resume.
     #[serde(default)]
     pub agent_launch: std::collections::HashMap<String, Vec<String>>,
+    /// Session -> opaque identity of the observed CLI binding. Only present on
+    /// live snapshots. A restart or a rebind requires a new observation.
+    #[serde(default)]
+    pub agent_runs: std::collections::HashMap<String, RunStamp>,
     /// Terminal -> what the host started its Agent with, until it first runs a conversation.
     #[serde(default)]
     pub agent_starts: std::collections::HashMap<String, AgentStart>,
@@ -53,6 +57,10 @@ pub struct Workspace {
     /// window on any machine (`model/seen_turns.rs`).
     #[serde(default)]
     pub seen_turns: std::collections::BTreeMap<String, String>,
+    /// What the host does later on its own because the user ticked it (`model/scheduled.rs`).
+    /// None: a host that does none of it, whose windows do not offer it.
+    #[serde(default, deserialize_with = "scheduled::read_schedule")]
+    pub scheduled: Option<Schedule>,
     /// A manually linked branch session ID and its parent session ID.
     #[serde(default)]
     pub review_branches: std::collections::BTreeMap<String, String>,
@@ -371,6 +379,53 @@ impl Outcome {
 }
 
 impl Workspace {
+    /// The operation keeps this exact target from the moment the user selects it.
+    pub fn agent_run(&self, terminal: &str) -> Option<AgentRun> {
+        self.session_run(self.current_agent(terminal)?)
+    }
+
+    /// The pane has already found the session for this frame.
+    pub fn session_run(&self, session: &AgentSession) -> Option<AgentRun> {
+        if !session.current {
+            return None;
+        }
+        Some(AgentRun {
+            terminal: session.terminal.clone()?,
+            session: session.id.clone(),
+            token: self.agent_runs.get(&session.id)?.token.clone(),
+        })
+    }
+
+    /// User input invalidates a close, but leaves the process target intact.
+    pub fn review_input(&self, session: &str) -> Option<u64> {
+        self.agent_runs.get(session)?.input
+    }
+
+    /// One desktop event per visible wait, failure or finished turn. The window
+    /// and the host compare the same key before showing or claiming a notice.
+    pub fn desktop_event(
+        &self,
+        session: &AgentSession,
+        at: u64,
+    ) -> Option<(String, crate::status::Status, &crate::content::Content)> {
+        use crate::{
+            hook::Event,
+            status::{self, Status},
+        };
+        if !session.managed() || !self.needs_you(session, at) {
+            return None;
+        }
+        let content = self.content.get(&session.id)?;
+        let state = status::of(self, session, at);
+        let event = match state {
+            Status::Waiting => Event::Waiting,
+            Status::Error => Event::Error,
+            Status::Review => Event::Done,
+            _ => return None,
+        };
+        Some((content.event_key(event), state, content))
+    }
+
     /// The outcome and turn this copy shows for a session.
     pub fn seen_session(&self, session: &AgentSession) -> SeenSession {
         SeenSession {
@@ -447,25 +502,6 @@ impl Workspace {
         }
         times.into_iter().filter(|t| *t > now).min()
     }
-    pub fn task_terminal(&self, task: &str) -> Option<&Terminal> {
-        let running = |t: &&Terminal| t.state == ProcessState::Running;
-        self.terminals
-            .iter()
-            .filter(running)
-            .find(|t| {
-                self.current_agent(&t.id)
-                    .is_some_and(|s| s.task.as_deref() == Some(task))
-            })
-            .or_else(|| {
-                self.terminals.iter().filter(running).find(|t| {
-                    self.current_agent(&t.id).is_none()
-                        && self.pending_tasks.get(&t.id) != Some(&None)
-                        && self
-                            .terminal_tab(&t.id)
-                            .is_some_and(|tab| tab.default_task.as_deref() == Some(task))
-                })
-            })
-    }
 
     /// The tab name of a terminal as every surface outside the window shows it (the
     /// CLI, the phone, plugins): `tab_title` without the titles programs set, which
@@ -528,13 +564,26 @@ impl Workspace {
         });
         (!others).then_some(tab)
     }
-    /// When the conversation last moved: the newer of what its log index recorded and
-    /// what its content (log, hook or screen) last saw. Every "N 分钟前", every sort by
-    /// recency and every 今天 / 更早 split reads this.
+    /// Age labels and recency ordering use the same clock. After a turn finishes,
+    /// transcript maintenance can advance the file time (even permanently in a
+    /// saved session) without the agent doing any more work.
     pub fn session_updated(&self, s: &AgentSession) -> u64 {
-        self.content
-            .get(&s.id)
-            .map_or(s.updated, |c| c.updated.max(s.updated))
+        let Some(c) = self.content.get(&s.id) else {
+            return s.updated;
+        };
+        use crate::content::Turn;
+        if matches!(c.turn, Turn::Error | Turn::Interrupted)
+            || c.turn == Turn::Completed
+                && !c.background.is_some_and(|b| b.keeps_working() || b.wakes())
+        {
+            if c.signal_at > 0 && c.signal_at >= c.turn_started {
+                return c.signal_at;
+            }
+            if c.updated > 0 && c.updated >= c.turn_started {
+                return c.updated;
+            }
+        }
+        c.updated.max(s.updated)
     }
     /// The folder a terminal works in as every surface names it: its conversation's
     /// when one is current there (an Agent started after a `cd` reports its own),
@@ -619,13 +668,19 @@ pub use content_map::ContentMap;
 pub use history::History;
 pub use outcome_versions::OutcomeVersions;
 mod edit;
-pub use edit::{Edit, SeenSession};
+pub use edit::{AgentRun, Edit, RunStamp, SeenSession, Setting};
 mod pins;
+mod scheduled;
+pub use scheduled::{Dropped, Hold, Schedule, Scheduled, Step, Work};
+mod scheduled_start;
+pub use scheduled_start::{ON_TIME, START_HOUR, TaskStart};
 mod shared_row;
 pub use shared_row::SharedRow;
 mod seen_turns;
 mod space;
+mod task_due;
 mod task_edit;
+pub use task_due::{days_until, due_label, parse_due};
 mod task_log;
 pub use task_log::{NOTE_LIMIT, TaskLog, TaskNote, short_id};
 mod tab_names;

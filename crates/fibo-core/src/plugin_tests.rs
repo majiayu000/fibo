@@ -1,8 +1,10 @@
 use super::*;
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kl-plugin-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    // A parent of its own: a plugin's records live beside the plugins directory.
+    let root = std::env::temp_dir().join(format!("kl-plugin-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let d = root.join("at");
     std::fs::create_dir_all(&d).unwrap();
     d
 }
@@ -331,4 +333,82 @@ fn uninstalling_removes_its_secrets() {
     uninstall_in(&plugins, "s", false).unwrap();
     assert_eq!(crate::secret::get("s", "token"), None);
     let _ = std::fs::remove_dir_all(&config);
+}
+
+#[test]
+fn a_confirmed_uninstall_must_not_run_the_replacements_teardown() {
+    let root = tmp("old-confirmation");
+    let plugins = dir(&root);
+    with_setup(&plugins, "x", "true", "true");
+    let shown = discover(&plugins).remove(0).target;
+    std::fs::rename(plugins.join("x"), plugins.join(".replaced")).unwrap();
+    with_setup(&plugins, "x", "true", "echo ran > ../unexpected");
+    let result = PluginChange::Uninstall.apply_in(&plugins, &shown.id, Some(&shown), false);
+    assert!(!plugins.join("unexpected").exists(), "{result:?}");
+    assert!(result.is_err() && plugins.join("x/plugin.json").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn forcing_a_failed_switch_cannot_disable_another_copy() {
+    let root = tmp("old-force");
+    let plugins = dir(&root);
+    with_setup(&plugins, "x", "true", "exit 3");
+    let shown = discover(&plugins).remove(0).target;
+    let change =
+        |force| PluginChange::SetEnabled(false).apply_in(&plugins, &shown.id, Some(&shown), force);
+    assert!(change(false).unwrap().unwrap_err().contains("退出码 3"));
+    with_setup(&plugins, "x", "true", "echo ran > ../unexpected");
+    let result = change(true);
+    assert!(!plugins.join("unexpected").exists(), "{result:?}");
+    assert!(result.is_err() && !turned_off(&plugins, "x"));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_switch_for_a_missing_row_cannot_predisable_a_future_install() {
+    let root = tmp("old-switch");
+    let plugins = dir(&root);
+    with_setup(&plugins, "x", "true", "true");
+    let shown = discover(&plugins).remove(0).target;
+    std::fs::remove_dir_all(plugins.join("x")).unwrap();
+    let result = PluginChange::SetEnabled(false).apply_in(&plugins, &shown.id, Some(&shown), false);
+    assert!(!turned_off(&plugins, "x"), "{result:?}");
+    assert!(result.is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn same_version_reinstall_loses_the_old_identity_and_missing_proof_is_refused() {
+    let root = tmp("same-version");
+    let plugins = dir(&root);
+    with_setup(&plugins, "x", "true", "true");
+    let shown = discover(&plugins).remove(0).target;
+    std::fs::rename(plugins.join("x"), plugins.join(".previous")).unwrap();
+    with_setup(&plugins, "x", "true", "true");
+    let mut current = discover(&plugins).remove(0).target;
+    let change = |target| PluginChange::Uninstall.apply_in(&plugins, "x", Some(target), true);
+    assert!(change(&shown).is_err());
+    current.revision = None;
+    assert!(change(&current).is_err());
+    assert!(plugins.join("x/plugin.json").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_failed_teardown_can_still_be_overruled_for_the_same_copy() {
+    let root = tmp("same-force");
+    let plugins = dir(&root);
+    with_setup(&plugins, "x", "true", "exit 3");
+    let shown = discover(&plugins).remove(0).target;
+    let retry = |force| {
+        PluginChange::Uninstall
+            .apply_in(&plugins, "x", Some(&shown), force)
+            .unwrap()
+    };
+    assert!(retry(false).is_err());
+    set_enabled_in(&plugins, "another", false, false).unwrap();
+    assert!(retry(true).unwrap().is_some());
+    assert!(!plugins.join("x").exists());
+    std::fs::remove_dir_all(root).unwrap();
 }

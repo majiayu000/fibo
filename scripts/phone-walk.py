@@ -63,7 +63,8 @@ PACKAGE = "dev.mooring.mobile"
 # Buttons that change something. They are only pressed on the test session: the screen shows its
 # name or the marker, and no other session's name (`on_test_session`).
 GUARDED = ("允许", "拒绝", "停下", "发送", "发给它", "标为看过", "标记完成", "接着做", "开始",
-           "排队", "先停下", "记下", "接着管", "已处理", "稍后提醒")
+           "排队", "先停下", "展开问题", "Open question", "提交答案", "Submit answer",
+           "返回上一步", "Go back one step", "记下", "接着管", "已处理", "稍后提醒")
 NEVER = ("以后都允许", "换机器码", "重新扫码")
 
 
@@ -250,7 +251,7 @@ def setup():
         time.sleep(4)
         subprocess.run([fibo(), "prompt", terminal, task, "--wait", "--timeout", "120"], check=True)
     else:
-        terminal = json.loads(r.stdout.strip().splitlines()[-1]).get("terminal")
+        terminal = json.loads(r.stdout.strip().splitlines()[-1])["id"]
         s["tests"].append({"dir": str(d), "terminal": terminal})
         save(s)
     print(json.dumps({"dir": str(d), "terminal": terminal}, ensure_ascii=False))
@@ -302,10 +303,17 @@ def nodes(wait=True):
     if "<hierarchy" not in xml and wait:
         die(f"{SETTLE_S} 秒里屏幕一直在变，读不到上面的字；用 shot 截图看，或等这一轮跑过一分钟")
     out = []
+    bounds = {}
     for m in re.finditer(r'<node [^>]*?text="([^"]*)"[^>]*?content-desc="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
         text = html.unescape(m.group(1) or m.group(2))
         if text:
             x1, y1, x2, y2 = map(int, m.groups()[2:])
+            # A tile and the label inside it can have different vertical centers.
+            # Android lists parents first. Separate tiles still count separately.
+            boxes = bounds.setdefault(text, [])
+            if any(a <= x1 <= x2 <= c and b <= y1 <= y2 <= d for a, b, c, d in boxes):
+                continue
+            boxes.append((x1, y1, x2, y2))
             out.append((text, (x1 + x2) // 2, (y1 + y2) // 2))
     return xml, out
 

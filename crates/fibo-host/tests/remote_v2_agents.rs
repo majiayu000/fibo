@@ -263,6 +263,28 @@ fn remote_stop_on_codex_presses_esc_and_replies_once_it_stopped() {
 }
 
 #[test]
+fn an_interrupt_cannot_borrow_the_new_execution_of_the_same_turn() {
+    let h = Host::start();
+    fake_codex(&h, "esc", &["1b"], 1);
+    let mut r = Remote::open(&h, None, &[]);
+    wait_phase(&mut r, "esc", "working");
+    let mut old = r.scoped(json!({ "op": "stop", "terminal": "esc", "request": "late" }));
+    assert!(
+        old.get("turn").is_none(),
+        "an old bridge would drop the run"
+    );
+    let legacy = json!({"op":"stop","terminal":"esc","turn":old["running_turn"],
+        "session":old["session"],"request":"legacy"});
+    r.error(legacy);
+    old["run"] = "earlier-execution".into();
+    r.error(old);
+    assert!(h.call(Request::Interrupt { id: "esc".into() }).is_err());
+    assert!(!h.screen("esc").contains("KEY="));
+    r.ok_control(json!({ "op": "stop", "terminal": "esc", "request": "current" }));
+    assert!(h.screen("esc").contains("keys: 1b"));
+}
+
+#[test]
 fn delayed_stop_and_confirmation_cannot_follow_the_terminal_to_a_new_turn() {
     use fibo_core::protocol::{AgentControl, ControlTarget};
     use std::io::Write;
@@ -274,7 +296,7 @@ fn delayed_stop_and_confirmation_cannot_follow_the_terminal_to_a_new_turn() {
     let first = r.scoped(json!({ "op": "stop", "terminal": "esc", "request": "earlier" }));
     let target = ControlTarget {
         session: first["session"].as_str().unwrap().to_owned(),
-        turn: first["turn"].as_str().unwrap().to_owned(),
+        turn: first["running_turn"].as_str().unwrap().to_owned(),
     };
     assert!(!target.turn.is_empty());
     let next = json!({
@@ -289,20 +311,21 @@ fn delayed_stop_and_confirmation_cannot_follow_the_terminal_to_a_new_turn() {
     let until = Instant::now() + Duration::from_secs(30);
     let later = loop {
         let current = r.scoped(json!({ "op": "stop", "terminal": "esc", "request": "later" }));
-        if current["turn"] != first["turn"] {
+        if current["running_turn"] != first["running_turn"] {
             break current;
         }
         assert!(Instant::now() < until, "the next turn did not show");
         std::thread::sleep(Duration::from_millis(50));
     };
     assert_eq!(later["session"], first["session"]);
+    let run = first["run"].as_str().unwrap().to_owned();
     let refused = r.error(first);
     assert!(refused.contains("终端中的对话或轮次已变"), "{refused}");
     let ended = h
         .call(Request::ControlAgent {
             id: "esc".into(),
             target,
-            action: AgentControl::AwaitInterrupt,
+            action: AgentControl::AwaitInterrupt { run },
         })
         .unwrap_err()
         .to_string();
@@ -322,8 +345,25 @@ fn the_windows_interrupt_on_codex_is_esc_and_hears_when_it_stopped() {
     let mut r = Remote::open(&h, None, &[]);
     wait_phase(&mut r, "esc", "working");
     let id = "esc".to_owned();
-    h.call(Request::Interrupt { id: id.clone() }).unwrap();
-    let ended = h.call(Request::AwaitInterrupt { id: id.clone() }).unwrap();
+    let w = h.workspace();
+    let run = w.agent_run(&id).unwrap();
+    let control = |action| Request::ControlAgent {
+        id: id.clone(),
+        target: ControlTarget {
+            session: run.session.clone(),
+            turn: w.current_turn(&run.session).unwrap().into(),
+        },
+        action,
+    };
+    let interrupt = control(AgentControl::Interrupt {
+        run: run.token.clone(),
+    });
+    h.call(interrupt.clone()).unwrap();
+    let ended = h
+        .call(control(AgentControl::AwaitInterrupt {
+            run: run.token.clone(),
+        }))
+        .unwrap();
     assert!(
         matches!(
             ended,
@@ -340,7 +380,7 @@ fn the_windows_interrupt_on_codex_is_esc_and_hears_when_it_stopped() {
     let cards = list["terminals"].as_array().unwrap();
     let card = cards.iter().find(|c| c["id"] == "esc").unwrap();
     assert_eq!(card["status_label"], "停下了", "{card}");
-    let e = h.call(Request::Interrupt { id: id.clone() }).unwrap_err();
+    let e = h.call(interrupt).unwrap_err();
     assert!(e.to_string().contains("没有要中断的"), "{e}");
     std::thread::sleep(Duration::from_millis(300));
     let screen = h.screen("esc");
@@ -544,4 +584,79 @@ fn send_now_rejects_old_targets_and_types_the_queue_key_for_the_current_turn() {
     assert!(!h.screen("queue").contains("PRESSED="));
     r.ok(current);
     h.wait_screen("queue", "PRESSED=1b5b31333b3575");
+}
+
+#[test]
+fn claude_local_shell_messages_preserve_the_command_and_both_streams() {
+    let h = Host::start();
+    let line = |id: &str, source: &str, text: &str| {
+        json!({
+            "type": "user", "uuid": id, "cwd": "/tmp", "entrypoint": "cli",
+            "userType": "external", "rowSource": source, "message": { "content": text }
+        })
+    };
+    let rows = [
+        line("1", "local", "<bash-input>echo hi</bash-input>"),
+        line(
+            "2",
+            "local",
+            "<bash-stdout>hi\n</bash-stdout><bash-stderr>oops</bash-stderr>",
+        ),
+        line(
+            "3",
+            "local",
+            "<bash-stdout>next</bash-stdout><bash-stderr></bash-stderr>",
+        ),
+        line(
+            "4",
+            "local",
+            "<bash-stdout></bash-stdout><bash-stderr>err</bash-stderr>",
+        ),
+        line("5", "other", "<bash-input>literal</bash-input>"),
+        line("6", "local", "explain <bash-input>x</bash-input>"),
+        line("7", "local", "<bash-stdout>partial"),
+    ];
+    h.claude("local", Path::new("/tmp"), &rows, "sleep 60");
+    let mut r = Remote::open(&h, None, &[]);
+    wait_phase(&mut r, "local", "working");
+    let page = r.ok(json!({ "op": "chat", "terminal": "local" }));
+    let text: Vec<_> = page["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        text,
+        [
+            "! echo hi",
+            "hi\noops",
+            "next",
+            "err",
+            "<bash-input>literal</bash-input>",
+            "explain <bash-input>x</bash-input>",
+            "<bash-stdout>partial"
+        ]
+    );
+}
+
+#[test]
+fn claude_local_queue_uses_the_working_phase_shown_on_the_phone() {
+    let h = Host::start();
+    let rows = [
+        json!({"type":"user", "uuid":"old", "cwd":"/tmp", "entrypoint":"cli", "userType":"external", "message":{"content":"last request"}}),
+        json!({"type":"assistant", "uuid":"failed", "isApiErrorMessage":true, "message":{"content":"error"}}),
+    ];
+    let reader = "import os; data = b''\nwhile len(data) < 7: data += os.read(0, 7 - len(data))\nprint('PRESSED=' + data.hex(), flush=True)\nos.read(0, 1)";
+    let shell = format!(
+        "stty -icanon -echo; echo 'esc to interrupt'; echo 'Queued · ctrl+enter to send now'; python3 -c {}",
+        shell_quote(reader)
+    );
+    h.claude("local", Path::new("/tmp"), &rows, &shell);
+    h.wait_screen("local", "Queued");
+    let mut r = Remote::open(&h, None, &[]);
+    wait_phase(&mut r, "local", "working");
+    let current = r.scoped(json!({ "op": "sendnow", "terminal": "local" }));
+    r.ok(current);
+    h.wait_screen("local", "PRESSED=1b5b31333b3575");
 }

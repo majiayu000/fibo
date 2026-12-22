@@ -36,6 +36,8 @@ enum Ended {
     /// (#69): either way leaving for good hands the code over, so it tries again later.
     Replaced,
     Lost(String),
+    /// `--new-code` replaced the machine code: registered again at once, under the new one.
+    NewCode,
 }
 
 /// How long a machine pushed off by another connection on its code waits before it takes
@@ -74,6 +76,14 @@ fn after(
             );
             Ok((REPLACED_WAIT, why, RemoteState::Connecting))
         }
+        Ended::NewCode => {
+            *wait = Duration::from_secs(1);
+            Ok((
+                Duration::ZERO,
+                t!("配对码已更换，正在重新连接").into(),
+                RemoteState::Connecting,
+            ))
+        }
         Ended::Lost(why) => {
             if was_up {
                 *wait = Duration::from_secs(1);
@@ -99,11 +109,25 @@ pub(super) async fn stay_connected(
 ) -> io::Result<()> {
     let mut wait = Duration::from_secs(1);
     let mut routes = RouteCache::default();
+    let mut code = code.clone();
     loop {
-        let (ended, was_up) =
-            connect_with_cache(base, code, key.as_deref(), &name, socket, live, &mut routes).await;
+        // `--new-code` is another process: it leaves this one only the file to notice.
+        if let Ok(Some(saved)) = devices::saved_code(socket) {
+            code = saved;
+        }
+        routes.registered_as(&code);
+        let (ended, was_up) = connect_with_cache(
+            base,
+            &code,
+            key.as_deref(),
+            &name,
+            socket,
+            live,
+            &mut routes,
+        )
+        .await;
         let (pause, again, state) = after(ended, was_up, &mut wait)?;
-        eprintln!("fibo remote: 和中继断开：{again:?}");
+        log::warn!("和中继断开：{again:?}");
         live.state(state, again);
         tokio::time::sleep(pause).await;
     }
@@ -151,6 +175,11 @@ async fn connect_with_cache(
             routes_cache.last_valid().unwrap_or_default()
         }
     };
+    // After the routes: `--new-code` saves the code before it pairs, so a route made under a
+    // new code is never read here without the new code being seen too.
+    if routes_cache.code_replaced(socket) {
+        return (Ended::NewCode, false);
+    }
     let hash = wire::token_hash(&code.token());
     // Nothing secret in the URL: proxies log it, and the hash is all it takes to register as
     // this machine (#69). The relay never read a query here; the hash goes in `Register`.
@@ -228,7 +257,7 @@ async fn connect_with_cache(
             Err(_) => return (Ended::Lost(t!("中继没有回应注册").into()), false),
         }
     };
-    eprintln!("fibo remote: 已连上中继 {base:?}");
+    log::info!("已连上中继 {base:?}");
     live.state(RemoteState::Connected, String::new());
 
     // Split control and data lanes: control frames (Wopened, Wclose, Routes, handshake answers,
@@ -274,6 +303,12 @@ async fn connect_with_cache(
             // within HANDSHAKE_LIMIT, including proof of the channel key afterward.
             _ = recheck.tick() => {
                 let (paired_ok, next_routes) = routes_cache.refresh_status(socket);
+                // Before the routes go out: published under the old code, they would be leased
+                // to it, and the relay would refuse them to the new one for days.
+                if routes_cache.code_replaced(socket) {
+                    break Ended::NewCode;
+                }
+                forget_ended(&mut sessions, live, &log);
                 match next_routes {
                     Ok(routes) => {
                         if routes != sent {
@@ -314,7 +349,7 @@ async fn connect_with_cache(
                     close(&ctrl_tx, &id, code, reason).await;
                     if let Some(Session::Open { device, .. }) = sessions.remove(&id) {
                         live.left(&id);
-                        eprintln!("fibo remote: 设备 {device:?} {}", why.label());
+                        log::info!("设备 {device:?} {}", why.label());
                         devices::log(
                             &log,
                             json!({ "event": "dropped", "device": device, "why": reason }),
@@ -382,7 +417,7 @@ async fn connect_with_cache(
                         // control: a computer turned down to less is refused, not served
                         // the phone protocol it never asked for.
                         Some((d, _)) if d.kind == Kind::Computer && d.role != Role::Full => {
-                            eprintln!("fibo remote: 电脑 {:?} 不是完全控制，已拒绝", d.name);
+                            log::warn!("电脑 {:?} 不是完全控制，已拒绝", d.name);
                             devices::log(
                                 &log,
                                 json!({ "event": "refused", "device": d.id, "why": "computer without full control" }),
@@ -411,7 +446,7 @@ async fn connect_with_cache(
                                         initial_credit = about.len() as u64;
                                         let _ = ctrl_tx.send(to_phone(proto, &id, &sealed));
                                     }
-                                    Err(e) => eprintln!("fibo remote: 电脑 {id:?}：{e:?}"),
+                                    Err(e) => log::warn!("电脑 {id:?}：{e:?}"),
                                 }
                             }
                             Some(Session::AwaitingProof {
@@ -424,7 +459,7 @@ async fn connect_with_cache(
                             })
                         }
                         None => {
-                            eprintln!("fibo remote: 设备 {device:?} 没有配对或密钥不对，已拒绝");
+                            log::warn!("设备 {device:?} 没有配对或密钥不对，已拒绝");
                             devices::log(&log, json!({ "event": "refused", "device": device }));
                             close(&ctrl_tx, &id, close::UNPAIRED, "not paired").await;
                             None
@@ -440,7 +475,7 @@ async fn connect_with_cache(
                     ..
                 }) => match recv.open(payload) {
                     Err(e) => {
-                        eprintln!("fibo remote: 手机 {id:?} 断开：{e:?}");
+                        log::info!("手机 {id:?} 断开：{e:?}");
                         close(&ctrl_tx, &id, close::BAD_MESSAGE, "bad message").await;
                         None
                     }
@@ -507,21 +542,17 @@ async fn connect_with_cache(
                         ) {
                             Ok(bridge) => bridge,
                             Err(e) => {
-                                eprintln!("fibo remote: 手机 {id:?} 无法启动会话：{e:?}");
+                                log::warn!("手机 {id:?} 无法启动会话：{e:?}");
                                 close(&ctrl_tx, &id, close::NORMAL, "session unavailable").await;
                                 continue;
                             }
                         };
                         if let Err(e) = bridge.deliver(opened) {
-                            eprintln!("fibo remote: 手机 {id:?} 断开：{e:?}");
+                            log::info!("手机 {id:?} 断开：{e:?}");
                             close(&ctrl_tx, &id, close::BAD_MESSAGE, "bad message").await;
                             continue;
                         }
-                        eprintln!(
-                            "fibo remote: 「{:?}」已连上（{}）",
-                            device.name,
-                            device.role.label()
-                        );
+                        log::debug!("「{:?}」已连上（{}）", device.name, device.role.label());
                         devices::log(
                             &log,
                             json!({ "event": "connected", "device": device.id, "name": device.name, "role": device.role, "kind": device.kind }),
@@ -548,7 +579,7 @@ async fn connect_with_cache(
                         since,
                     }),
                     Err(e) => {
-                        eprintln!("fibo remote: 手机 {id:?} 断开：{e:?}");
+                        log::info!("手机 {id:?} 断开：{e:?}");
                         live.left(&id);
                         close(&ctrl_tx, &id, close::BAD_MESSAGE, "bad message").await;
                         None
@@ -575,6 +606,7 @@ async fn connect_with_cache(
                     live.push.invalid(socket, live.relay(), &notice);
                 }
                 Ok(Frame::Wopen { id, path }) => {
+                    forget_ended(&mut sessions, live, &log);
                     let ours = path.split('?').next() == Some(wire::MOORING_PATH);
                     // The relay picks the id. Every message to this phone carries it in a
                     // binary frame, so one that does not fit never becomes a session.
@@ -609,7 +641,7 @@ async fn connect_with_cache(
                 Ok(Frame::Wclose { id, .. }) => {
                     if let Some(Session::Open { device, .. }) = sessions.remove(&id) {
                         live.left(&id);
-                        eprintln!("fibo remote: 设备 {device:?} 已离开");
+                        log::debug!("设备 {device:?} 已离开");
                         devices::log(&log, json!({ "event": "left", "device": device }));
                     }
                 }
@@ -676,6 +708,19 @@ async fn close(out: &mpsc::UnboundedSender<Message>, id: &str, code: u16, reason
         reason: Some(reason.into()),
     };
     let _ = out.send(Message::text(frame.to_text()));
+}
+
+/// Drops the sessions that ended on this side. The phone was told by the pump.
+fn forget_ended(sessions: &mut HashMap<String, Session>, live: &Live, log: &Path) {
+    sessions.retain(|id, session| match session {
+        Session::Open { bridge, device, .. } if bridge.over() => {
+            live.left(id);
+            log::debug!("设备 {device:?} 的会话已结束");
+            devices::log(log, json!({ "event": "left", "device": device }));
+            false
+        }
+        _ => true,
+    });
 }
 
 fn pending_count(sessions: &HashMap<String, Session>) -> usize {

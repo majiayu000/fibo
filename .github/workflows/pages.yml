@@ -2,7 +2,7 @@ name: Publish Fibo website
 on:
   push:
     branches: [main]
-    paths: ['docs/site/**', '.github/workflows/pages.yml']
+    paths: ['docs/site/**', 'scripts/build-site.py', '.github/workflows/pages.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,12 +19,8 @@ jobs:
       artifact_name: ${{ steps.artifact.outputs.name }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Stage only public website files
-        run: |
-          mkdir -p _site
-          cp docs/site/index.html docs/site/sitemap.xml docs/site/robots.txt docs/site/CNAME _site/
-          cp docs/site/polish.css docs/site/extra.css docs/site/extra.js docs/site/i18n.js _site/
-          cp -R docs/site/assets docs/site/agents docs/site/art-b docs/site/blog docs/site/brand docs/site/fonts docs/site/media docs/site/shots _site/
+      - name: Build the website
+        run: python3 -I scripts/build-site.py _site
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: ${{ env.PAGES_ARTIFACT_NAME }}

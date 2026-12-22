@@ -41,6 +41,9 @@ pub const PROBE_REPLY: &[u8] =
 /// One record as the program reported it, its `app` inherited when it gave none.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Said {
+    /// Derived only for the displayed record. Handoff carries the records themselves.
+    #[serde(skip)]
+    pub child_pending: bool,
     pub state: String,
     pub kind: Option<String>,
     pub progress: Option<u8>,
@@ -50,8 +53,13 @@ pub struct Said {
 }
 
 impl Said {
+    fn pending(&self) -> bool {
+        fibo_core::program_state::pending(&self.state)
+    }
+
     pub fn report(self, since: u64) -> ProgramReport {
         ProgramReport {
+            child_pending: self.child_pending,
             since,
             state: self.state,
             kind: self.kind,
@@ -214,6 +222,7 @@ impl Scanner {
             .and_then(|p| p.parse().ok())
             .filter(|p| *p <= 100);
         let said = |state: &str, progress| Said {
+            child_pending: false,
             state: state.into(),
             kind: None,
             progress,
@@ -238,6 +247,26 @@ impl Scanner {
         }
     }
 
+    fn child_pending(&self) -> bool {
+        self.records
+            .iter()
+            .any(|(id, record)| !id.is_empty() && record.pending())
+    }
+
+    /// The reader may not have published its latest scan under the Host lock yet.
+    pub(crate) fn pending(&self, published: Option<&ProgramReport>) -> bool {
+        // Only the exact published root failure can be acknowledged. An error
+        // in a child or a newer scan still needs the user's attention.
+        if let Some(error) = published.filter(|r| r.state == "error") {
+            return self.child_pending()
+                || self
+                    .records
+                    .get("")
+                    .is_none_or(|root| root.clone().report(error.since) != *error);
+        }
+        self.records.values().any(Said::pending)
+    }
+
     /// The record the host shows: the root, else the most urgent child, its `app` taken
     /// from the nearest ancestor that has one.
     fn shown(&self) -> Option<Said> {
@@ -254,6 +283,7 @@ impl Scanner {
                 .min_by_key(|(id, r)| (urgency(&r.state), id.matches('/').count()))
         })?;
         let mut said = said.clone();
+        said.child_pending = id.is_empty() && self.child_pending();
         let mut at = id.as_str();
         while said.app.is_empty() && !at.is_empty() {
             at = at.rsplit_once('/').map_or("", |(parent, _)| parent);
@@ -299,6 +329,7 @@ fn parse(body: &[u8]) -> Option<Report> {
         return None;
     }
     let said = Said {
+        child_pending: false,
         state: state.into(),
         kind: fields
             .get("kind")
@@ -370,6 +401,7 @@ mod tests {
     }
     fn said(state: &str) -> Said {
         Said {
+            child_pending: false,
             state: state.into(),
             kind: None,
             progress: None,
@@ -377,6 +409,32 @@ mod tests {
             title: String::new(),
             msg: String::new(),
         }
+    }
+
+    #[test]
+    fn only_the_published_root_error_can_be_acknowledged() {
+        let mut s = Scanner::default();
+        s.scan(b"\x1b]7501;state=error:app=claude\x07");
+        let error = s.shown().unwrap().report(7);
+        assert!(s.pending(None));
+        assert!(s.pending(Some(&said("done").report(5))));
+        assert!(!s.pending(Some(&error)));
+
+        let frame = s.handoff(Some(&error)).unwrap();
+        let (mut s, published) = Scanner::from_handoff(&frame).unwrap();
+        assert!(!s.pending(published.as_ref()));
+        s.scan(b"\x1b]7501;state=error:app=claude:msg=bmV3\x07");
+        assert!(s.pending(published.as_ref()));
+        let next = s.shown().unwrap().report(7);
+        assert!(!s.pending(Some(&next)));
+        for state in ["error", "blocked", "working"] {
+            s.scan(format!("\x1b]7501;state={state}:id=child\x07").as_bytes());
+            assert!(s.pending(Some(&next)));
+        }
+        s.scan(b"\x1b]7501;state=clear\x07");
+        assert!(s.pending(Some(&next)));
+        s.scan(b"\x1b]7501;state=error:id=child\x07");
+        assert!(s.pending(Some(&s.shown().unwrap().report(7))));
     }
 
     #[test]
@@ -433,7 +491,7 @@ mod tests {
         assert_eq!(s.records.len(), MAX_RECORDS);
         assert_eq!(s.partial.len(), LONGEST);
         let frame = s.handoff(None).unwrap();
-        eprintln!(
+        log::info!(
             "program status handoff: {} records, {} bytes",
             s.records.len(),
             frame.len()
@@ -455,6 +513,7 @@ mod tests {
         assert_eq!(
             got.change,
             Some(Some(Said {
+                child_pending: false,
                 state: "blocked".into(),
                 kind: Some("permission".into()),
                 progress: Some(40),

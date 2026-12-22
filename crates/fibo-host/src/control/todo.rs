@@ -1,7 +1,7 @@
 //! `fibo todo`: what an Agent writes down and writes back. There is no way to mark one
 //! done here on purpose: completing a todo is the user's call, made in the window.
 use super::*;
-use fibo_core::model::short_id;
+use fibo_core::model::{days_until, due_label, parse_due, short_id};
 use fibo_core::status::task_state;
 use fibo_core::time;
 
@@ -141,14 +141,18 @@ fn pick_space(w: &Workspace, a: &Args) -> io::Result<String> {
         }
     }
 }
-fn deliver_edit(a: &Args, edit: Edit) -> io::Result<()> {
+/// `--due`: None when not given, Some(None) for `none`. Checked before anything is sent.
+fn due_flag(a: &Args) -> io::Result<Option<Option<String>>> {
+    a.value("due")
+        .map(|v| parse_due(v, time::now()).map_err(io::Error::other))
+        .transpose()
+}
+fn deliver_edit(a: &Args, edit: Edit) -> io::Result<Reply> {
     let request = Request::Edit {
         request: Some(RequestId::fresh()),
         edit,
     };
-    deliver(&a.socket, &request, PATIENCE)
-        .into_result()
-        .map(|_| ())
+    deliver(&a.socket, &request, PATIENCE).into_result()
 }
 fn print_json(value: &serde_json::Value) -> io::Result<()> {
     println!(
@@ -171,6 +175,8 @@ fn task_json(w: &Workspace, task: &Task, now: u64) -> serde_json::Value {
         "closed": state.closed(),
         "created": log.created,
         "closed_at": log.closed,
+        "due": log.due,
+        "due_in": log.due.as_deref().and_then(|d| days_until(d, now)),
         "source": log.source,
         "notes": log.notes,
     })
@@ -199,6 +205,9 @@ fn list(a: Args) -> io::Result<()> {
             state: task_state(&w, task, now),
             space: space_name(&w, &task.space).to_owned(),
             title: task.title.clone(),
+            due: w
+                .task_due(&task.id)
+                .map(|d| (due_label(d, now), days_until(d, now))),
             note: w
                 .task_logs
                 .get(&task.id)
@@ -228,6 +237,9 @@ fn show(a: Args) -> io::Result<()> {
         space_name(&w, &task.space),
         task.title
     );
+    if let Some(due) = w.task_due(&task.id) {
+        println!("{due}  {}", due_label(due, now));
+    }
     if !task.description.trim().is_empty() {
         println!("\n{}\n{}", t!("用户写的："), task.description.trim());
     }
@@ -249,6 +261,7 @@ fn show(a: Args) -> io::Result<()> {
 fn add(a: Args) -> io::Result<()> {
     let w = workspace(&a.socket)?;
     let title = a.text(1)?;
+    let due = due_flag(&a)?.flatten();
     let space = pick_space(&w, &a)?;
     let session = own_session(&w);
     // Resolve --work before writing: on error the caller gets no id and may retry.
@@ -278,7 +291,11 @@ fn add(a: Args) -> io::Result<()> {
         agent: w.settings.default_agent,
     };
     let id = task.id.clone();
-    deliver_edit(&a, Edit::AddTaskFrom { task, session })?;
+    // A later failed read must not turn a confirmed add into a failed command.
+    let shown = match deliver_edit(&a, Edit::AddTaskFrom { task, session })? {
+        Reply::Workspace(w) => short_id(&w, &id),
+        _ => &id,
+    };
     // Only when asked: most things noted mid-conversation are not what it is working on.
     if let Some(session) = worker {
         deliver_edit(
@@ -287,13 +304,36 @@ fn add(a: Args) -> io::Result<()> {
                 id: session,
                 task: Some(id.clone()),
             },
-        )?;
+        )
+        .map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                t!(
+                    "待办已记下（{id}），--work 未能确认会话关联。请核对该待办，避免重复添加\n{e}",
+                    id,
+                    e
+                ),
+            )
+        })?;
+    }
+    // Last: a host too old for it has written the rest by then, and says so.
+    if let Some(due) = due {
+        let set = Edit::SetTaskDue {
+            task: id.clone(),
+            due: Some(due),
+        };
+        if let Err(e) = deliver_edit(&a, set) {
+            return Err(io::Error::other(t!(
+                "待办已记下（{id}），到期日没设上：{e}\n后台可能还是旧版；重启 Fibo 后用 fibo todo note --task {id} --due <日期> 补上",
+                id = &id,
+                e
+            )));
+        }
     }
     if a.has("json") {
         return print_json(&serde_json::json!({ "id": id }));
     }
-    let w = workspace(&a.socket)?;
-    println!("{}", short_id(&w, &id));
+    println!("{shown}");
     Ok(())
 }
 
@@ -322,9 +362,29 @@ fn note_session(w: &Workspace, task: &str) -> Option<String> {
 
 fn note(a: Args) -> io::Result<()> {
     let w = workspace(&a.socket)?;
-    let text = a.text(1)?;
+    let due = due_flag(&a)?;
+    // Only moving the day writes no note: a note is progress, and any note turns
+    // 未开始 into 有进展. A claim of done still needs its evidence.
+    let text = match (a.has_arg(1), &due) {
+        (false, Some(_)) if !a.has("done") => None,
+        _ => Some(a.text(1)?),
+    };
     let task = pick(&w, &a)?.id.clone();
     let session = note_session(&w, &task);
+    // The day first: a host too old for it refuses before the note is written, so a
+    // retry after restarting writes the note once.
+    if let Some(due) = due {
+        deliver_edit(
+            &a,
+            Edit::SetTaskDue {
+                task: task.clone(),
+                due,
+            },
+        )?;
+    }
+    let Some(text) = text else {
+        return Ok(());
+    };
     deliver_edit(
         &a,
         Edit::AddTaskNote {
@@ -334,6 +394,7 @@ fn note(a: Args) -> io::Result<()> {
             done: a.has("done"),
         },
     )
+    .map(|_| ())
 }
 
 #[cfg(test)]

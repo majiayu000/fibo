@@ -73,6 +73,16 @@ SESSIONS = [  # title, space, minutes ago, state
 ]
 SPACES = ['mooring', '工作空间', 'her', 'codex 专用']
 TODOS = [('t0', '键盘操作补齐', 0), ('t1', '给 CLI 加离线模式', 2), ('t2', '周五前交报销单', 1)]
+def reply_agent(root, logs, n):
+    """A turn of its own for every line it reads, kept in said-demo-N; demo-7 shows a menu once told."""
+    log, said = logs / f'demo-{n}.jsonl', root / f'said-demo-{n}'
+    (root / f'log-demo-{n}').symlink_to(log)
+    event = '{"timestamp":%s,"type":"event_msg","payload":{"type":"task_started","turn_id":"said-%s"}}\\n'
+    menu = f"(until [ -e '{root}/menu' ]; do sleep .2; done; " r"printf 'Which target?\n> 1. staging\n  2. production\nEnter to select · Esc to cancel\n') & " if n == 7 else ''
+    return (menu + 'i=0; while IFS= read -r line; do i=$((i+1)); printf "%s\\n" "$line" >> ' + f"'{said}'; "
+            + f"printf '{event}' \"$(date +%s)\" $i >> '{log}'; done; while :; do sleep 3600; done")
+
+
 def git_changes_fixture(root, env):
     for name in ('alpha', 'beta', 'outside'):
         work = root / f'git-{name}'
@@ -179,6 +189,7 @@ if cmd == 'start':
                     (at-3, 'response_item', {'type':'function_call_output', 'call_id':'test', 'output':'review-source-marker: expected Escape focus\nProcess exited with code 101\ntest result: FAILED. 2 passed; 1 failed'}),
                 ])
             reply = '已复核边界条件，回归通过。' if branch_walk and n == 7 else '做好了，请核对。'
+            if walk == 'reply' and n in (6, 8): reply = '改好了，测试也过了。\n\n要我直接提交吗？'
             rec.append((at, 'event_msg', {'type': 'task_complete', 'last_agent_message': reply}))
         elif state == 'stop': rec.append((at, 'event_msg', {'type': 'turn_aborted'}))
         (logs / (cid + '.jsonl')).write_text(''.join(json.dumps({'timestamp': t, 'type': k, 'payload': p}, ensure_ascii=False) + '\n' for t, k, p in rec))
@@ -194,7 +205,9 @@ if cmd == 'start':
     live = list(range(len(SESSIONS)))
     for n in live:
         sp = SESSIONS[n][1]
-        r = rpc(root, {'Launch': {'id': f'p{n}', 'space': f's{sp}', 'argv': [str(root / 'codex'), '-c', 'while :; do sleep 3600; done'], 'cwd': str(root / 'projects' / SPACES[sp]), 'cols': 100, 'rows': 35}}); assert 'Error' not in r, r
+        script = 'while :; do sleep 3600; done'
+        if walk == 'reply': script = reply_agent(root, logs, n)
+        r = rpc(root, {'Launch': {'id': f'p{n}', 'space': f's{sp}', 'argv': [str(root / 'codex'), '-c', script], 'cwd': str(root / 'projects' / SPACES[sp]), 'cols': 100, 'rows': 35}}); assert 'Error' not in r, r
         edit(root, {'CreateTab': {'tab': {'id': f'tab{n}', 'space': f's{sp}', 'title': SESSIONS[n][0], 'default_task': None, 'closed': False, 'layout': {'Leaf': f'p{n}'}}}})
     while True:
         w = rpc(root, 'Workspace')['Workspace']
@@ -223,6 +236,7 @@ if cmd == 'start':
         walk = os.environ.get('MOORING_REVIEW_QUEUE_EVIDENCE')
         if walk:
             env['MOORING_REVIEW_QUEUE_EVIDENCE'] = walk
+            if walk == 'reply': env |= {'MOORING_REPLY_ROOT': str(root), 'MOORING_REPLY_HOST': str(host.pid)}
         else:
             env['MOORING_TODO_DEMO_EVIDENCE'] = '1'
     if os.environ.get('MOORING_TODO_FUZZ_SEED'): env['MOORING_TODO_FUZZ_SEED'] = os.environ['MOORING_TODO_FUZZ_SEED']

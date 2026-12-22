@@ -4,6 +4,7 @@ mod gist;
 mod left_behind;
 mod plain;
 mod plan_menu;
+mod question;
 mod waited;
 use crate::model::AgentSession;
 #[cfg(test)]
@@ -102,16 +103,25 @@ pub struct Content {
     pub asks: Vec<Quote>,
     pub evidence: Vec<Evidence>,
     pub last_reply: String,
+    /// Set only when last_reply is a progress message in this turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress_at: Option<u64>,
     /// Local HTTP(S) ports from a reply too long for the card. Keep only numbers,
     /// so a host takeover can still check the listener without enlarging the excerpt.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub long_reply_ports: Vec<u16>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub long_reply_question: String,
     pub turn: Turn,
     pub turn_started: u64,
     /// The log record that began this turn, when the parser saw it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_start_source: Option<Source>,
     pub turn_key: String,
+    /// The same prompt's key before a log reread recovered its actual start.
+    /// Kept with the projection so a restart cannot separate the two identities.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub turn_key_before_recovery: String,
     pub updated: u64,
     pub completed_claim: bool,
     pub waiting: String,
@@ -126,6 +136,17 @@ pub struct Content {
     /// Counts entries into Waiting, so one dialog reported by several signals is one event.
     #[serde(default)]
     pub waiting_episode: u32,
+    /// A live wait can precede its log record and can recur without any log change.
+    /// This display key is never written back to the parser.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_event: Option<String>,
+    /// Opaque target of the currently offered action. Never persisted or
+    /// recreated from a display key after takeover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_instance: Option<String>,
+    /// The live Codex follow-up accepts a reply addressed to this wait.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub question_open: bool,
     /// How long this turn waited on the user (`clock_from`). Absent in cards written
     /// before 2026-11-18, whose clock counts from the turn's start as before.
     #[serde(default)]
@@ -150,6 +171,10 @@ pub struct Content {
     /// the session and ask the host for an action. This flag never grants one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub permission_prompt: bool,
+    /// A live prompt or unfinished child, even when a program reports the turn done.
+    /// Projected by the host only. A stale transcript excerpt is not a live prompt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live_pending: bool,
     /// Over a CLI's own API: its kind and what 「always」 grants. Live, never stored.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub approval_kind: String,
@@ -321,6 +346,11 @@ impl Content {
     pub fn ended_turn(&self) -> Option<(u64, &str)> {
         matches!(self.turn, Turn::Completed | Turn::Interrupted)
             .then_some((self.signal_at, self.turn_key.as_str()))
+    }
+
+    /// A failure can arrive after a reply, without starting another turn.
+    pub fn failed_at(&self) -> Option<u64> {
+        (self.turn == Turn::Error).then_some(self.signal_at)
     }
 
     /// The files the current turn touched, oldest first.

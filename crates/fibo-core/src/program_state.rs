@@ -34,8 +34,17 @@ pub fn of_program(state: &str) -> Status {
 /// `working` starts no turn either: it resumes one asking you, while a turn its log has
 /// not begun or has ended stays as the log says. Codex reports a few seconds of
 /// working between turns, unprompted; a real turn is in its log within moments.
+/// Even a report that does not start a visible turn can veto automatic closure.
 pub fn apply(c: &mut Content, r: &ProgramReport) {
     let turn = turn(&r.state);
+    c.live_pending |= r.child_pending
+        // The visible failure itself is checked by CloseCompleted. Keep every
+        // independent reason to retain this pane, including an unfinished log.
+        || matches!(turn, Turn::Running | Turn::Waiting)
+        || crate::status::pending_work(c)
+        // A program's done report cannot dismiss a failure it hides from the user.
+        || (c.turn == Turn::Error && turn == Turn::Completed)
+        || c.left_behind_detail().is_some();
     let idle = turn == Turn::Interrupted;
     let in_turn = matches!(c.turn, Turn::Running | Turn::Waiting);
     if (idle || turn == Turn::Running) && !in_turn {
@@ -52,7 +61,7 @@ pub fn apply(c: &mut Content, r: &ProgramReport) {
             } else {
                 t!("{said}（程序上报）", said)
             };
-            c.waiting_episode += 1;
+            c.begin_wait();
         }
         if turn == Turn::Error && c.error.is_empty() {
             c.error = if said.is_empty() {
@@ -70,6 +79,10 @@ pub fn apply(c: &mut Content, r: &ProgramReport) {
     c.signal = not_ui!("程序上报").into();
     c.signal_at = r.since;
     c.signal_detail = t!("终端里的程序报告 {state}（OSC 7501）", state = &r.state);
+}
+
+pub fn pending(state: &str) -> bool {
+    matches!(state, "working" | "blocked" | "error")
 }
 
 #[cfg(test)]

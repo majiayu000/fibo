@@ -1,12 +1,10 @@
+<h1 align="center"><img src="assets/fibo-1024.png" alt="" width="40" align="absmiddle" /> Fibo</h1>
+
 <div align="center">
 
-<img src="assets/fibo-1024.png" alt="Fibo" width="120" />
+### 8 agents. Only 1 needs you.
 
-# Fibo
-
-### Coding agents multiply. Fibo keeps every one running, in sight, and never lost.
-
-**A native macOS workbench for coding agents. Every session is a real terminal; Fibo shows which one needs you, keeps them running when the window closes, and brings back the conversation after a crash.**
+Fibo is a native macOS workbench for Claude Code, Codex and [10 more agents](#03--any-agent-cli). Run them in real terminals. Press <kbd>⌘J</kbd> to see who needs you.
 
 [![Release](https://img.shields.io/github/v/release/majiayu000/fibo?style=flat-square&label=release)](https://github.com/majiayu000/fibo/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/majiayu000/fibo/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/majiayu000/fibo/actions/workflows/ci.yml)
@@ -17,7 +15,7 @@
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20·%20Apple%20silicon%20%26%20Intel-black?style=flat-square&logo=apple)](https://github.com/majiayu000/fibo/releases/latest) [![Windows preview](https://img.shields.io/badge/Windows-x64%20preview-black?style=flat-square)](https://github.com/majiayu000/fibo/releases/latest) [![Linux preview](https://img.shields.io/badge/Linux-Ubuntu%2024.04%20preview-black?style=flat-square)](https://github.com/majiayu000/fibo/releases/latest)
 [![Homebrew](https://img.shields.io/badge/brew-majiayu000%2Ftap%2Ffibo-orange?style=flat-square&logo=homebrew)](https://github.com/majiayu000/homebrew-tap)
 [![Rust](https://img.shields.io/badge/Rust-1.99-B7410E?style=flat-square&logo=rust&logoColor=white)](rust-toolchain.toml)
-[![GPUI](https://img.shields.io/badge/UI-GPUI-084CCF?style=flat-square&logo=zedindustries&logoColor=white)](https://github.com/zed-industries/zed/tree/main/crates/gpui)
+[![GPUI](https://img.shields.io/badge/UI-GPUI-084CCF?style=flat-square&logo=zedindustries&logoColor=white)](https://gpui.rs/)
 [![libghostty](https://img.shields.io/badge/terminal-libghostty-3551F3?style=flat-square&logo=ghostty&logoColor=white)](https://github.com/ghostty-org/ghostty)
 [![Website](https://img.shields.io/badge/website-fibo.page-111111?style=flat-square)](https://fibo.page)
 
@@ -30,98 +28,234 @@
 [![DeepSeek](https://img.shields.io/badge/-DeepSeek-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](#03--any-agent-cli)
 [![Kimi Code](https://img.shields.io/badge/-Kimi%20Code-1A1A1A?style=flat-square)](#03--any-agent-cli)
 [![Qoder CLI](https://img.shields.io/badge/-Qoder%20CLI-2E7D32?style=flat-square)](#03--any-agent-cli)
-[![and more](https://img.shields.io/badge/-%2B%20Hermes%2C%20Droid%2C%20Pi%2C%20OpenCode-777?style=flat-square)](#03--any-agent-cli)
+[![Hermes, Droid, Pi, oh-my-pi](https://img.shields.io/badge/-%2B%20Hermes%2C%20Droid%2C%20Pi%2C%20oh--my--pi-777?style=flat-square)](#03--any-agent-cli)
 
-[Website](https://fibo.page) | [Blog](https://fibo.page/blog/) | [Install](#install) | [What it does](#what-it-does) | [FAQ](#faq) | [中文](README_CN.md)
+[Install](#install) · [Screenshots](#what-it-does) · [Website](https://fibo.page) · [Blog](https://fibo.page/blog/) · [FAQ](#faq) · [中文](README_CN.md)
 
-<img src="docs/site/assets/shot-main.webp" alt="Fibo with three panes: Codex waiting for an answer, Claude Code running, Codex ready for review; the sidebar lists Needs you 3 and Running 2" width="900" />
-
-<sub>If Fibo keeps you from missing an agent, a ⭐ on this repo helps other people find it.</sub>
+<img src="docs/readme/eight.svg" alt="One, two, three, five, eight rabbits open terminals on a rooftop. Only the one in headphones raises a paw." width="960" />
 
 </div>
 
----
-
-> The latest release [v0.1.8](https://github.com/majiayu000/fibo/releases/latest) is signed and notarized for Apple silicon and Intel Macs running macOS 14 or later. Windows x64 and Ubuntu 24.04 (x64 and arm64) are previews tested on CI runners for this release. Earlier Windows builds were also tested on a physical PC. The Windows installer is unsigned. Fibo was called Mooring, and before that Keepline, and lived in the `next/` directory of [majiayu000/keepline](https://github.com/majiayu000/keepline), which keeps the previous generation (Bun CLI, web dashboard, Tauri menu bar).
-
-## Install
-
-Download from the [latest release](https://github.com/majiayu000/fibo/releases/latest): `Fibo-<version>-arm64.dmg` for Apple silicon, `Fibo-<version>-x86_64.dmg` for Intel Macs, then drag Fibo to Applications. Or use Homebrew, which picks the right one:
+On macOS 14 or later, [download the DMG](https://github.com/majiayu000/fibo/releases/latest) or install with Homebrew.
 
 ```sh
 brew install --cask majiayu000/tap/fibo
 ```
 
-Open Fibo, run `claude` or `codex` in its terminal, and the session shows up in the sidebar. A release downloaded from GitHub updates itself; one installed with Homebrew updates with `brew upgrade --cask fibo` (see [How do I update?](#faq)).
-
-**Windows (preview):** run `Fibo-Setup-<version>.exe`; it installs for your user only, no admin needed. The installer is not code-signed yet, so SmartScreen warns about an unknown publisher: choose *More info*, then *Run anyway*. The Windows build does not update itself; run the newer installer to update, after ending the terminals in Fibo first: on Windows the host cannot yet hand its terminals to the new version. 0.1.4 was tried on a real Windows x64 machine.
-
-**Linux (preview):** on Ubuntu 24.04, x64 or arm64, run `sudo apt install ./fibo_<version>_amd64.deb` (or `fibo_<version>_arm64.deb`). It does not update itself: it checks GitHub once a day like the Mac build and shows a newer version in the status bar with a link to the release page; install the newer package to update. It has been installed and run on CI runners and in a fresh container, not yet on a real desktop.
-
-### Build from source
-
-You need macOS, Xcode, [Zig](https://ziglang.org/download/) 0.16.x and [rustup](https://rustup.rs) (the Rust version is pinned in `rust-toolchain.toml`).
-
-```sh
-git clone https://github.com/majiayu000/fibo.git
-cd fibo
-./bootstrap.sh            # fetches the pinned GPUI and libghostty sources
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./run.sh
-```
-
-The first build also downloads the Ghostty source and takes a while. Run `claude` or `codex` in a Fibo terminal and the session shows up in the sidebar.
+Install and sign in to the agent CLI you want to use. Open a project in Fibo and run `claude` or `codex` in a terminal. The session appears in the sidebar.
 
 ## What it does
 
+**Should signing in merge both carts?** Codex is waiting for your call. Press <kbd>⌘J</kbd> to jump to the question on the left. The other seven sessions keep running.
+
+<img src="docs/site/assets/shot-main.webp" alt="Fibo sample workspace with one session under Needs you and seven under Running. Codex asks whether to merge two carts while other agents work on checkout and test coupons." width="900" />
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/readme/jump.svg" alt="One of four terminals lights up. Command J brings the rabbit with a question into focus." width="100%" /><br />
+      <b>Who needs me?</b> Press <kbd>⌘J</kbd> to jump to the next waiting session.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/readme/background.svg" alt="The window closes. The rabbit keeps typing and the tests pass." width="100%" /><br />
+      <b>Close the window.</b> Your terminals stay alive and your tests keep running.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/readme/resume.svg" alt="After a restart the rabbit reopens the conversation about login.ts and adds a reply." width="100%" /><br />
+      <b>Rebooted?</b> Pick up the conversation about <code>login.ts</code> where you left off.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/readme/delegate.svg" alt="Claude asks Codex for a review. A winged envelope carries the report back." width="100%" /><br />
+      <b>Claude asks Codex for a review.</b> Enable automatic reports to get the result back.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/readme/worktrees.svg" alt="Two paths grow from main. The rabbits edit separate files in the cart and pay worktrees." width="100%" /><br />
+      <b>Same repo, separate worktrees.</b> Two agents can edit their own copies of the same file.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/readme/review.svg" alt="A rabbit spots a change from three retries to nine and confirms a restore to three." width="100%" /><br />
+      <b>Nine retries instead of three?</b> Check the diff and confirm before restoring a file.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/readme/machines.svg" alt="A remote rabbit asks a question. The laptop highlights that session and opens the same question." width="100%" /><br />
+      <b>Two Macs, one window.</b> Connect over passwordless SSH and open the other Mac’s Fibo sessions here.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/readme/checks.svg" alt="Three checks pass on PR #42. A rabbit raises a green flag." width="100%" /><br />
+      <b>Did CI pass?</b> Turn on PR checks and sign in to <code>gh</code> to see results on the board.
+    </td>
+  </tr>
+</table>
+
+<div align="center">
+
+<img src="docs/readme/phone.svg" alt="Over coffee, review OpenCode’s request to read login.ts on a paired phone. Confirm once and the agent continues on the computer." width="960" />
+
+**Stay for coffee.** Choose *Allow once* on the notification, check the full path to `login.ts` in the phone app, then confirm.
+
+<sub>Shown with an OpenCode request to read one file. You need a source build, your own relay and push notifications. The Android lock-screen action was fixed after v0.1.10. <a href="#phone-setup">See phone setup and versions</a>.</sub>
+
+</div>
+
 ### 01 · See which agent needs you
 
-Each session has one state, shown the same way in the sidebar, tabs, panes and the board: **waiting for you** (a question or an approval), **running**, **ready for review** (a turn ended), **done**. A turn ending is not the work being done: only you mark a session complete. The board lays every session out in columns, and the status bar shows your Codex, Claude and Grok quota.
+A few minutes later, the cart question is still **Waiting for you**. The coupon tests have finished and are **Ready for review**. After you check the result, click **Mark done** to move that card to **Done**.
 
-![The board: sessions in columns To-do, Running, Needs you, Stopped and Done](docs/site/assets/shot-board.webp)
+![The board shows three running sessions, two that need you, one stopped and two done. The cart question and coupon tests both need attention.](docs/site/assets/shot-board.webp)
 
-### 02 · Close it, they keep working
+- **Needs you** collects questions, approvals, errors, finished turns awaiting review and interrupted turns. Press <kbd>⌘J</kbd> to go through them. Sessions waiting on background work stay under **Running**.
+- **Busy right now?** Snooze one session or choose **Quiet** for a whole project space. <kbd>⌘J</kbd> skips them while they’re set aside.
+- The sidebar, tabs and panes share the same [session states](crates/fibo-core/src/status.rs). Check the status bar for Codex, Claude and Grok quotas.
+- **PR and CI status** is off by default. Sign in to `gh` on the computer running the session, then enable **Settings › General › Check PR and CI status**.
 
-Terminals live in a background host (`fibo serve`), not in the window. Quit, update or crash the app and every terminal is still there when it opens again (the Windows preview needs its terminals ended before an update). If the host itself goes (a reboot), sessions that were cut off show **resume**: one click reopens the same conversation with `claude --resume` or `codex resume`, with the flags it was started with.
+### 02 · Work in parallel and review each change
+
+In a Git repository, press <kbd>⌘P</kbd> and choose **New terminal in a new worktree**. Pick a starting branch and name the worktree. You can also delegate a task in a fresh worktree from a Fibo terminal.
+
+```sh
+fibo run codex "Test how we merge carts at sign-in" --worktree=cart
+```
+
+**Changes** shows edits in this turn’s transcript. **Git changes** shows the whole worktree, including edits made by scripts. Mark files as reviewed as you go. On supported macOS and Linux filesystems you can preview and confirm a restore of unstaged text changes. Fibo skips conflicts and files it can’t verify. [Restore limits](docs/decisions/2026-12-12-guarded-file-restore.md) (in Chinese).
 
 ### 03 · Any agent CLI
 
-Claude Code, Codex, Grok Build, Cursor Agent, Qoder CLI, Hermes, Factory Droid, Pi, oh-my-pi, DeepSeek Harness, Kimi Code and Gemini CLI are built in. Fibo reads the session records and events each tool provides; see the [integration boundaries](docs/decisions/2026-11-07-more-agent-inputs.md) (in Chinese) for supported formats, child relationships and state signals. Others are added with a JSON plugin (OpenCode ships as an example). Any program can report its own state with one `printf`, using the OSC 7501 status protocol:
+Fibo includes support for 12 CLIs. Install the agents you use separately.
+
+- Claude Code, Codex, Gemini CLI, Cursor Agent, Grok Build, Qoder CLI
+- DeepSeek Harness, Kimi Code, Hermes, Factory Droid, Pi, oh-my-pi
+
+Fibo reads each tool’s session records and events. See the [integration notes](docs/decisions/2026-11-07-more-agent-inputs.md) (in Chinese) for supported formats and state signals. Add other CLIs with a JSON plugin like [OpenCode](plugins/opencode/). Any program can report its state over OSC 7501.
 
 ```sh
 printf '\033]7501;state=working:app=deploy:progress=30\033\\'
 ```
 
-### 04 · Agents drive Fibo, and each other
+### 04 · Give another agent a task
 
-Inside a Fibo terminal, an agent can read and drive the others with the `fibo` command. `fibo run` starts another agent with a task. When automatic reporting is set up, Fibo tries to deliver `<fibo from=…>` reports once the parent is idle. If `--json` returns `null` for `report_to`, use `fibo read <child-id>` to check the existing task.
-
-Automatic delivery goes only to the original parent terminal and conversation. Queued reports can continue when a live host takeover preserves both. Resuming after a cold restart opens a new terminal. Check the child conversation’s history for any replies already written to its log.
+An agent in a Fibo terminal can use `fibo` to read other terminals, send messages and delegate work. For example, Claude can ask Codex to review the current branch.
 
 ```sh
 fibo list
-fibo run codex "review the diff on this branch and list real bugs only"
-fibo --skill          # the full guide, written for agents
+fibo run codex "Review the diff on this branch and list real bugs only"
+fibo --skill          # full guide for agents
 ```
 
-### 05 · Change it with plugins, or ask your agent to
+<details>
+<summary>Where does the report go?</summary>
 
-Plugins are plain files in `~/.config/fibo/plugins/`: commands for the pane menu and ⌘P, sidebar layouts, facts on each pane, hooks on state changes (notifications, webhooks), verification rules, the completion animation, new agent CLIs. Ask the agent in your terminal, for example "add a menu item that runs npm test beside this pane". It reads `fibo --skill plugins`, writes the plugin and checks it:
+With automatic reporting enabled, Fibo waits for the parent session to go idle before trying to deliver a `<fibo from=…>` report. If `--json` returns `null` for `report_to`, use `fibo read <child-id>` to check the existing task.
+
+Reports go only to the original conversation in the original parent terminal. Queued reports can still arrive if both survive a host handover. Resuming after a reboot opens a new terminal. Look in the child session’s history for replies already written to its log.
+
+</details>
+
+### 05 · Customize Fibo with plugins
+
+Plugins in `~/.config/fibo/plugins/` can add commands to the pane menu and <kbd>⌘P</kbd>, change the sidebar layout or completion animation, add details to a pane, send notifications and webhooks, run verification rules or integrate another agent CLI.
+
+Try asking your agent to “Read `fibo --skill plugins` and add a menu item that runs `npm test` beside this pane.” The following command shows which plugins loaded and why others didn’t.
 
 ```sh
-fibo plugins          # which plugins take effect, and why not
+fibo plugins
 ```
+
+## Install
+
+**macOS 14 or later** · Download a signed and notarized DMG from the [latest release](https://github.com/majiayu000/fibo/releases/latest). Choose `Fibo-<version>-arm64.dmg` for Apple silicon or `Fibo-<version>-x86_64.dmg` for Intel. Drag Fibo to Applications. Homebrew selects the right build automatically.
+
+**Windows x64 preview** · Download `Fibo-Setup-<version>.exe` from the [release page](https://github.com/majiayu000/fibo/releases/latest). It installs for your user without admin rights. The installer is unsigned, so SmartScreen may show an unknown publisher warning. Installed copies offer **Update Now** in the app. **Save your work first. A Windows update closes running terminals.**
+
+**Ubuntu 24.04 preview** · Download the `.deb` for your architecture. For example, to install v0.1.10, run `sudo apt install ./fibo_0.1.10_amd64.deb` in the download directory. On arm64, use `fibo_0.1.10_arm64.deb` instead. The status bar links to new releases. Download and install the new package to update.
+
+The [v0.1.10](https://github.com/majiayu000/fibo/releases/tag/v0.1.10) Windows and Ubuntu installers were tested on CI runners. The last Windows version tested on a physical PC was 0.1.4. The Ubuntu build has also run in a fresh container and still needs testing on a physical desktop.
+
+### Build from source
+
+You need macOS, Xcode, [Zig](https://ziglang.org/download/) 0.16.x and [rustup](https://rustup.rs). The Rust version is pinned in [rust-toolchain.toml](rust-toolchain.toml).
+
+```sh
+git clone https://github.com/majiayu000/fibo.git
+cd fibo
+./bootstrap.sh
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./run.sh
+```
+
+`bootstrap.sh` fetches pinned GPUI and libghostty-rs sources. The first build also downloads Ghostty and can take a while.
+
+### Phone setup
+
+The desktop works locally without a Fibo account or server. The Expo phone app requires a source build and a [self-hosted relay](docs/relay/self-host.en.md). There’s no public mobile installer or default hosted relay yet.
+
+1. Use the same commit on both devices. For desktop v0.1.10, build the [matching phone source](https://github.com/majiayu000/fibo/tree/v0.1.10/mobile).
+2. Under **Settings › Phone & remote** on the desktop, enter the relay URL and registration key, enable the connection and scan the pairing QR code with the phone. Noise encrypts the connection end to end.
+3. For alerts, [configure push notifications](mobile/README.md#optional-phone-notifications). The Android lock-screen action needs a build that includes [this fix](https://github.com/majiayu000/fibo/commit/0956503747374bef87279b1c7b67be103a483f16), which landed after v0.1.10. Tapping the notification body simply opens the conversation. Only a verified OpenCode request to read a single file offers the shortcut shown above.
 
 ## FAQ
 
-**How is it different from tmux, or from a terminal app?**
-tmux keeps terminals running after the window closes, and Fibo's host does the same. What tmux and a terminal app show is the text on the screen; they do not know what the agent in it is doing. Fibo reads each agent's own session records and events, so it can say which session is waiting for you, which is running and which ended a turn, put them all on one board, and after a reboot reopen the same conversation rather than an empty shell. The terminals themselves are drawn by libghostty, Ghostty's terminal core. Fibo does not touch an agent's model or loop.
+**How does Fibo compare with tmux?**
 
-**An agent does not show up in the sidebar.**
-1. It has to run inside a Fibo terminal; sessions started elsewhere appear on the board only.
-2. If it runs behind a wrapper (a sandbox, a VM), start it with `FIBO_AGENT=claude` (or `codex`, …) so Fibo knows what it is; the old name `MOORING_AGENT` works too.
-3. `fibo explain <terminal>` shows how Fibo read that screen; `fibo hooks status` shows whether the agent's hooks are installed and current.
+Both can keep a terminal running after you close its window. Fibo also reads agent transcripts and events, puts questions and finished turns in one queue, and can reopen recorded conversations after a reboot. Its terminals use libghostty, Ghostty’s terminal core. Each agent still controls its own model and tools.
 
-**Why does macOS keep asking whether Fibo can access other apps' data when I inspect Docker images?**
+**Why is my agent missing from the sidebar?**
+
+1. Run it in a Fibo terminal. Sessions discovered outside Fibo may appear as read-only entries on the board or in history.
+2. If you use a wrapper such as a sandbox or VM, set `FIBO_AGENT=claude` or `FIBO_AGENT=codex` before starting it. The old name `MOORING_AGENT` also works.
+3. Run `fibo explain <terminal>` to see how Fibo read the screen and `fibo hooks status` to check the agent’s hooks.
+
+<details>
+<summary>What survives closing the window, quitting or restarting?</summary>
+
+The background host (`fibo serve`) keeps terminals running when you quit Fibo or its window crashes. Closing an individual terminal ends its process. On macOS, an in-app update hands running terminals to the new host. A Windows update closes them.
+
+Restarting the computer ends the processes. For supported sessions, open the interrupted conversation again in its original directory. Fibo uses the CLI’s resume command, such as `claude --resume` or `codex resume`. It carries over supported options like the model and permission settings. For example, Codex skips `--remote` and `--no-daemon`.
+
+</details>
+
+<details>
+<summary>How do I update?</summary>
+
+By default, release builds check GitHub for updates once a day. Click a new version in the status bar or go to **Settings › About › Check for updates**.
+
+- **Mac DMG** · Choose **Update Now**. Fibo checks the ZIP against `SHA256SUMS`, verifies Fibo’s Developer ID signature (team `C5UWZ934C2`) and runs Gatekeeper before replacing and restarting the app. If verification fails, the update stops. If the app’s folder isn’t writable, download the DMG from the release page.
+- **Homebrew** · Run `brew upgrade --cask fibo`.
+- **Windows installer** · Save your work before clicking **Update Now**. Fibo checks the installer against `SHA256SUMS` and runs it after exiting. Running terminals close.
+- **Ubuntu** · Follow the status bar link to download and install a new `.deb`.
+- **Source build** · Run `git pull` and rebuild.
+
+</details>
+
+<details>
+<summary>Where does my data go?</summary>
+
+A new install keeps terminal data and the session index in `~/.local/share/fibo-workbench`, and settings and plugins in `~/.config/fibo`. Fibo reads agent transcripts locally. A phone connection uses end-to-end encryption. Optional push delivery sends a device token and generic event metadata to the relay and Expo. [What push notifications contain](mobile/README.md#optional-phone-notifications).
+
+Turn off the daily GitHub API request under **Settings › About › Check for updates automatically**. The relay connects only when you enable it.
+
+**Check PR and CI status** is off by default. When enabled, viewing a board card, opening its details or hovering over a sidebar session uses `gh` on that session’s computer to query GitHub, at most once a minute per folder per computer. If `gh` is missing, signed out or offline, Fibo shows no PR information. Other network activity depends on the remote plugin catalog, webhooks, SSH computers and plugins you use.
+
+</details>
+
+<details>
+<summary>Does Fibo change my agent settings?</summary>
+
+You can install hooks with `fibo hooks install`, in **Settings › General**, or when launching an agent from the welcome screen. The welcome screen names the files it will change and selects hook installation by default. Clear the checkbox to skip it. `fibo hooks uninstall` removes the hooks. Without them, Fibo infers state from transcripts and the screen.
+
+On startup, the packaged Mac app links `fibo` into `/opt/homebrew/bin` or `/usr/local/bin` when writable and updates an existing `mooring` link. If `~/.codex` exists, it adds a skill at `~/.codex/skills/fibo` for the `fibo todo` commands. Source builds skip this setup.
+
+Run `fibo setup` to inspect these items. Run `fibo setup remove` before deleting the app to remove them and disable future setup. Use `fibo setup install` to restore them.
+
+</details>
+
+<details>
+<summary>Why does macOS keep asking whether Fibo can access other apps' data when I inspect Docker images?</summary>
+
 Docker Desktop's credential helper can access Docker's protected app data when it runs under a Fibo terminal. macOS can name Fibo in the dialog because it hosts the terminal. A new helper process can trigger the prompt again even after you click Allow.
 
 For `docker buildx imagetools inspect`, use a separate [Docker CLI configuration](https://docs.docker.com/reference/cli/docker/) with the [macOS Keychain helper](https://docs.docker.com/reference/cli/docker/login/#credential-stores). This example assumes Docker Desktop is in `/Applications` and `docker-credential-osxkeychain` is on your `PATH`.
@@ -139,41 +273,30 @@ docker --config "${fibo_docker_config:?}" buildx imagetools inspect docker.io/li
 
 Pass the same `--config "$fibo_docker_config"` for subsequent inspections. If a private registry needs authentication, use `docker --config "$fibo_docker_config" login <registry>` to store its credentials in Keychain.
 
-**I used Mooring or Keepline. What changes?**
-Nothing to redo. On first start Fibo moves `~/.config/mooring` to `~/.config/fibo` (a link stays at the old place), keeps using the old runtime directory so the old host hands its terminals over, and still answers to `mooring` and `MOORING_*`; programs in its terminals also get `FIBO_*`. An app updated in place keeps its folder name (`Mooring.app`); macOS asks once more for notifications, since the app's identifier changed. Run `fibo hooks install` once if Keepline's hook entries are still there.
+</details>
 
-**What happens when I quit, update or restart?**
-Quitting or updating the app leaves every terminal running (the Windows preview needs them ended before an update). Restarting the machine ends them; each interrupted session then offers to resume its conversation in the same directory.
+<details>
+<summary>I used Mooring or Keepline. What changes?</summary>
 
-**Windows or Linux?**
-Macs with Apple silicon or Intel, macOS 14 or later. Windows x64 and Ubuntu 24.04 (x64, arm64) have preview packages on the release page; Windows updates by running the newer installer, Linux only points at the release page, and the Windows installer is not code-signed yet. The Windows preview was last tried on a real Windows machine with 0.1.4; the Linux one so far on CI runners.
+Fibo was called Mooring and, before that, Keepline. It used to live in `next/` in [majiayu000/keepline](https://github.com/majiayu000/keepline), which still hosts the earlier Bun CLI, web dashboard and Tauri menu bar.
 
-**Where is my data, and does anything leave my machine?**
-Terminals and the session index live in `~/.local/share/fibo-workbench`, settings and plugins in `~/.config/fibo`. Fibo reads the agents' own transcripts and never uploads them. The phone relay is opt-in and end-to-end encrypted.
+Nothing to redo. On first start Fibo moves `~/.config/mooring` to `~/.config/fibo` (a link stays at the old place), keeps using the old runtime directory so the old host hands its terminals over, and still answers to `mooring` and `MOORING_*`. Programs in its terminals also get `FIBO_*`. An app updated in place keeps its folder name (`Mooring.app`). macOS asks once more for notifications, since the app's identifier changed. Run `fibo hooks install` once if Keepline's hook entries are still there.
 
-The app automatically checks for updates with one `GET` to the GitHub API at most once a day. Turn this off under Settings › About › Check for updates automatically. The phone relay connects only after you enable it.
-
-Settings › General › Check PR and CI status is off by default. When enabled, viewing a board card, opening its details or hovering over a sidebar session asks the session's computer to query GitHub with `gh`, at most once a minute per folder on each computer. If `gh` is missing, signed out or offline, Fibo shows no PR information. Other network activity depends on fetching the remote plugin catalog, adding a webhook or SSH machine, or installing a plugin.
-
-**How do I update?**
-A release build checks GitHub once a day and shows the new version in the status bar; click it, or use Settings › About › Check for updates. Fibo downloads the release zip, checks it against the release's `SHA256SUMS`, checks that it is signed by Fibo's Developer ID (team `C5UWZ934C2`) and passes Gatekeeper, swaps it in place of the running app and restarts; every terminal keeps running. Nothing is installed if a check fails. Installed with Homebrew: run `brew upgrade --cask fibo`. In a folder you cannot write to (an app owned by root): download it from the release page. A build from source never updates itself; `git pull` and rebuild.
-
-**Does Fibo change my agent settings?**
-Hooks go into an agent's settings file only when you install them: `fibo hooks install`, Settings › General, or starting an agent from the first-run welcome page with its hook box ticked (it is ticked by default, and the page names the file it changes). `fibo hooks uninstall` removes them. Without hooks, state comes from transcripts and the screen.
-
-Apart from hooks, the packaged app sets up its command line each time it starts: it links `fibo` into `/opt/homebrew/bin` or `/usr/local/bin` when it can write there (an install from the Mooring days also keeps its `mooring` link up to date), and when `~/.codex` exists it writes a skill to `~/.codex/skills/fibo` that teaches Codex the `fibo todo` commands. `fibo setup` shows what is there; `fibo setup remove` takes it all away and keeps it away on later starts (run it before deleting the app so no link is left pointing at nothing); `fibo setup install` puts it back. A build from source does neither.
-
-**How do I connect from my phone?**
-Fibo on macOS works standalone locally without any server or account. To answer sessions away from your desk, deploy `fibo-relay` ([self-hosting guide](docs/relay/self-host.en.md)), enter your relay URL under Settings › Phone & remote, and pair the Expo app in [`mobile/`](mobile/) — traffic is end-to-end encrypted with Noise so the relay never sees plaintext. The phone app currently requires a source build and your own relay; there is no public mobile installer or default hosted relay.
+</details>
 
 ## Repository
 
-- `crates/fibo-app`: the GPUI window. `crates/fibo-host`: the background host and the `fibo` command. `crates/fibo-core`: the shared model and protocol. `crates/fibo-platform`: everything that depends on the operating system (one file per platform). `crates/fibo-plugin-host`: runs sidebar plugins in a sandbox. `crates/fibo-remote`, `fibo-relay`: the phone link and its relay.
-- `plugins/`: example plugins. `mobile/`: the phone chat app (Expo). `eval/`: terminal and protocol checks.
+- `crates/fibo-app` draws the GPUI window. `crates/fibo-host` runs the background service and the `fibo` command.
+- `crates/fibo-core` defines the shared model and protocol. `crates/fibo-platform` handles operating system differences.
+- `crates/fibo-plugin-host` runs sidebar plugins in a sandbox. See `plugins/` for examples.
+- `crates/fibo-remote` and `crates/fibo-relay` connect the Expo app in `mobile/` to the desktop.
+- `eval/` contains terminal rendering and protocol checks.
 
-Issues: [GitHub Issues](https://github.com/majiayu000/fibo/issues).
+Report a problem on [GitHub Issues](https://github.com/majiayu000/fibo/issues).
 
 <div align="center">
+
+<sub>If Fibo keeps you from missing an agent, a ⭐ on this repo helps other people find it.</sub>
 
 MIT License
 
@@ -183,9 +306,9 @@ MIT License
 
 ## The Agent Infra Stack
 
-This project is one layer of an open-source stack for running coding agents (Claude Code, Codex) as serious infrastructure. Every piece works standalone; together they close the loop:
+These open-source projects can each run independently alongside Fibo.
 
-`fibo` is the **Keep** layer: see which agent needs you, keep sessions alive, and return to the right conversation.
+Fibo keeps your sessions alive and shows which one needs you.
 
 | Layer | Project | What it does |
 |---|---|---|

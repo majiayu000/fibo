@@ -47,10 +47,10 @@ When the user says "note this down" or you spot follow-up work out of scope for 
 
 | Command | Purpose |
 |---|---|
-| `fibo todo add <title\|-> [--said <quote>] [--done-when <criterion>] [--space <space>] [--work] [--json]` | Record a todo and print its ID. `--said` preserves the user's exact words. `--done-when` says what counts as done. By default it only records which session noted it; pass `--work` only if this session is actively working on it (otherwise closing the todo also closes the session) |
-| `fibo todo note <text\|-> [--task <todo>] [--done]` | Add a progress note (what was done, what remains, what needs a decision; 1–2 sentences, up to 1000 chars). `--done` says it is done, with the evidence as text; the todo reads Awaiting your check. Defaults to the todo linked to the current terminal |
+| `fibo todo add <title\|-> [--said <quote>] [--done-when <criterion>] [--due <date>] [--space <space>] [--work] [--json]` | Record a todo and print its ID. `--said` preserves the user's exact words. `--done-when` says what counts as done. For something to look at on a later day ("a week after launch", "count on 12-17"), pass `--due 2026-12-30` (or `12-30`) rather than only writing the date in the title: once due it heads `list` and new sessions are told at start. By default it only records which session noted it; pass `--work` only if this session is actively working on it (otherwise closing the todo also closes the session) |
+| `fibo todo note [<text\|->] [--task <todo>] [--due <date>\|none] [--done]` | Add a progress note (what was done, what remains, what needs a decision; 1–2 sentences, up to 1000 chars). `--due` changes the due day; `none` clears it. To only move the day, give no text: no note is written, so a not-started todo stays not started. `--done` says it is done, with the evidence as text; the todo reads Awaiting your check. Defaults to the todo linked to the current terminal |
 | `fibo todo show [--task <todo>] [--json]` | Inspect a todo: user's words, acceptance criteria, and progress notes |
-| `fibo todo list [--all] [--json]` | Open todos; `--all` includes closed ones |
+| `fibo todo list [--all] [--json]` | Open todos, due today or overdue first; `--all` includes closed ones |
 
 For `fibo todo add`, `--space` matches a full space ID first, then a unique exact name. A duplicate name creates no todo. Confirm the intended space before retrying with one of the listed IDs.
 

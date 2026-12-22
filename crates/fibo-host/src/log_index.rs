@@ -353,7 +353,11 @@ impl Index {
         let rows = statement
             .query_map([], |r| r.get::<_, String>(0))
             .map_err(err)?;
-        rows.map(|r| r.map(PathBuf::from).map_err(err)).collect()
+        // A folder this user may not list waits in the table until it can be: repairing it on
+        // every event before then would only say again that recognition was interrupted.
+        rows.map(|r| r.map(PathBuf::from).map_err(err))
+            .filter(|r| !r.as_ref().is_ok_and(|dir| deletion::closed(dir)))
+            .collect()
     }
     /// The logs known to be inside `scope`.
     fn logs_under(&self, scope: &Path) -> io::Result<Vec<String>> {
@@ -386,7 +390,7 @@ impl Index {
                 continue;
             }
             for path in self.logs_under(scope)? {
-                if deletion::regular_file(Path::new(&path))?.is_none() {
+                if deletion::confirmed_gone(Path::new(&path))? {
                     missing.push(path);
                 }
             }
@@ -397,7 +401,7 @@ impl Index {
                 .write()
                 .map_err(|_| io::Error::other("log cursor lock poisoned"))?;
             for path in missing {
-                if deletion::regular_file(Path::new(&path))?.is_some() {
+                if !deletion::confirmed_gone(Path::new(&path))? {
                     continue;
                 }
                 if let Err(error) = self.delete_log(&mut held, &path) {
@@ -406,7 +410,7 @@ impl Index {
                 }
             }
         }
-        for path in scopes {
+        for path in scopes.iter().filter(|dir| !deletion::closed(dir)) {
             self.db
                 .execute(
                     "DELETE FROM log_scan_dirs WHERE path=?1",

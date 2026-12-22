@@ -247,6 +247,7 @@ mod tests {
             recognition_subscribers: subscribers,
             event_subscribers: HashMap::new(),
             events: Default::default(),
+            status_log: Default::default(),
             exits: None,
             terminal_pids: HashMap::new(),
             agent_pids: HashMap::new(),
@@ -263,11 +264,13 @@ mod tests {
             http_asks: HashMap::new(),
             screen_waits: HashMap::new(),
             screen_answered: HashMap::new(),
+            waits: HashMap::new(),
             title_busy: HashMap::new(),
             screen_busy: HashMap::new(),
             hooks: Default::default(),
             report_back: Default::default(),
             shell_watch: Default::default(),
+            scheduler: Default::default(),
             reconciled: HashMap::new(),
         };
         let shared = Arc::new(Mutex::new(host));

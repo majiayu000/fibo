@@ -26,7 +26,8 @@ pub(super) fn codex(turn: &Value) -> Option<Reading> {
     let sandbox = turn["sandbox_policy"]["type"].as_str();
     let (words, full) = match (turn["approval_policy"].as_str()?, sandbox) {
         ("never", Some("danger-full-access")) => (t!("全部放行"), Some(true)),
-        ("never", Some("read-only")) => (t!("只读"), Some(false)),
+        // Codex's Read Only mode can still ask to run a single command.
+        ("never" | "on-request", Some("read-only")) => (t!("只读"), Some(false)),
         ("never", Some("workspace-write")) => (t!("不问 · 沙箱内"), Some(false)),
         ("never", _) => (t!("不问 · 沙箱内"), None),
         ("on-request" | "on-failure" | "untrusted", _) => (t!("逐个确认"), Some(false)),

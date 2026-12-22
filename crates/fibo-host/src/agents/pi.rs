@@ -35,13 +35,16 @@ impl Adapter for Pi {
         }
     }
     fn runs(&self, executable: &str, script: Option<&str>) -> bool {
-        executable == if self.0 { "omp" } else { "pi" }
+        let command = if self.0 { "omp" } else { "pi" };
+        executable == command
             || script.is_some_and(|s| {
-                if self.0 {
-                    s.ends_with("/@oh-my-pi/pi-coding-agent/src/cli.ts")
-                } else {
-                    s.ends_with("/@earendil-works/pi-coding-agent/dist/bundle/cli.js")
-                }
+                super::npm_bin(executable, s, command)
+                    || if self.0 {
+                        s.ends_with("/@oh-my-pi/pi-coding-agent/dist/cli.js")
+                            || s.ends_with("/@oh-my-pi/pi-coding-agent/src/cli.ts")
+                    } else {
+                        s.ends_with("/@earendil-works/pi-coding-agent/dist/bundle/cli.js")
+                    }
             })
     }
     fn process_session(&self, _: u32, args: &[String]) -> (Option<String>, bool) {
@@ -157,17 +160,20 @@ impl Adapter for Pi {
                 if let Some(blocks) = m["content"].as_array() {
                     for b in blocks.iter().filter(|b| b["type"] == "toolCall") {
                         let name = b["name"].as_str().unwrap_or("");
-                        p.tool(
-                            b["id"].as_str().unwrap_or(""),
-                            if self.0 && name == "ask" {
-                                "AskUserQuestion"
-                            } else {
-                                name
-                            },
-                            b["arguments"].clone(),
-                            at,
-                            src,
-                        );
+                        let mut args = b["arguments"].clone();
+                        let tool = if self.0 && name == "ask" {
+                            if let Some(questions) =
+                                args.get_mut("questions").and_then(Value::as_array_mut)
+                            {
+                                for q in questions.iter_mut().filter(|q| q["multi"].is_boolean()) {
+                                    q["multiSelect"] = q["multi"].take();
+                                }
+                            }
+                            "AskUserQuestion"
+                        } else {
+                            name
+                        };
+                        p.tool(b["id"].as_str().unwrap_or(""), tool, args, at, src);
                     }
                 }
                 let turn = match m["stopReason"].as_str() {

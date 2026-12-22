@@ -1,6 +1,6 @@
 /* ===== 改版：只覆盖样子，不动原稿的内容和互动 ===== */
-@font-face{font-family:Fraunces;src:url(fonts/Fraunces.ttf) format("truetype");font-weight:100 900;font-style:normal;font-display:swap}
-@font-face{font-family:Fraunces;src:url(fonts/Fraunces-Italic.ttf) format("truetype");font-weight:100 900;font-style:italic;font-display:swap}
+@font-face{font-family:Fraunces;src:url(fonts/Fraunces.woff2) format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:Fraunces;src:url(fonts/Fraunces-Italic.woff2) format("woff2");font-weight:100 900;font-style:italic;font-display:swap}
 :root{
   --ink:#141a2e; --body:#474e63; --soft:#6f7589; --line:#e8e4da; --paper:#fbfaf6; --mist:#f4f1ea; --card:#fff;
   --night:#0c1024; --display:Fraunces,"Songti SC",ui-serif,Georgia,serif;
@@ -140,6 +140,11 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;bac
 /* 互动演示面板：和截图一样垫一张画，白卡片浮在上面 */
 .panel{--mat:clamp(16px,4.2vw,56px);position:relative;isolation:isolate;border:0;border-radius:24px;padding:calc(var(--mat) + 30px);background:#1fc3cf center/cover no-repeat}
 .panel::before{content:"";position:absolute;inset:var(--mat);z-index:-1;border-radius:16px;background:rgba(255,255,255,.96);box-shadow:0 1px 0 rgba(255,255,255,.6) inset,0 44px 80px -30px rgba(20,22,60,.6),0 12px 30px -12px rgba(20,22,60,.34)}
+/* 图的路径只能写在样式文件里：写在页面的 style 里会按页面地址找，zh/ 下就找不到 */
+.canvas.s1{background-image:var(--p-s1)}
+.canvas.s2{background-image:var(--p-s2)}
+.canvas.s3{background-image:var(--p-s3)}
+.canvas.s4{background-image:var(--p-s4)}
 .sp-panel{background:#1fc3cf var(--p-s3) center 70%/cover no-repeat}
 .plug{background-image:var(--p-s2);background-position:center 55%}
 .motion{background-image:var(--p-s1);background-position:center 62%}

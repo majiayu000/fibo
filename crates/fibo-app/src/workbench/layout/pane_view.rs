@@ -102,13 +102,8 @@ impl Workbench {
             .filter(|l| !l.is_empty())
             .collect();
         // 标记完成 whenever the Agent is not mid-turn or asking: done is yours to say.
-        let review = session.filter(|s| {
-            s.outcome == Outcome::Open
-                && matches!(
-                    status,
-                    Some(Status::Review | Status::Background | Status::Paused)
-                )
-        });
+        let review = session
+            .filter(|s| s.outcome == Outcome::Open && status.is_some_and(Status::offers_complete));
         let completing = self.completing(id);
         let line = T::color(if focused { T::focus() } else { T::border() });
         // Who and where, never the conversation's title again: that is the tab's and the
@@ -282,12 +277,7 @@ impl Workbench {
                             .panes
                             .get(&menu_at)
                             .and_then(|p| p.read(cx).path_target());
-                        this.layout.menu = Some(PaneMenu {
-                            terminal: menu_at.clone(),
-                            position: event.position(),
-                            page: MenuPage::Main,
-                            path,
-                        });
+                        this.layout.menu = Some(this.pane_menu(&menu_at, event.position(), path));
                         cx.notify();
                     })),
             );
@@ -305,15 +295,11 @@ impl Workbench {
                 .px(px(T::S14))
                 .py(px(T::S10))
                 .when_some(
-                    pane.read(cx)
-                        .handoff_state()
-                        .filter(|_| self.workspace.pending_tasks.get(id) != Some(&None))
-                        .zip(
-                            self.workspace
-                                .terminal_tab(id)
-                                .and_then(|t| t.default_task.as_ref())
-                                .and_then(|tid| self.workspace.tasks.iter().find(|t| &t.id == tid)),
-                        ),
+                    pane.read(cx).handoff_state().and_then(|state| {
+                        self.workspace
+                            .pane_task(id, self.current_agent(id))
+                            .map(|task| (state, task))
+                    }),
                     |d, (state, task)| d.child(self.handoff_bar(id, task, state, cx)),
                 )
                 .child(div().flex_1().min_h_0().child(pane.clone().cached(
@@ -373,12 +359,7 @@ impl Workbench {
                         .panes
                         .get(&menu_id)
                         .and_then(|p| p.read(cx).path_target());
-                    this.layout.menu = Some(PaneMenu {
-                        terminal: menu_id.clone(),
-                        position: event.position,
-                        page: MenuPage::Main,
-                        path,
-                    });
+                    this.layout.menu = Some(this.pane_menu(&menu_id, event.position, path));
                     cx.stop_propagation();
                     cx.notify();
                 }),

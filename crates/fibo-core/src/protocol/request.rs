@@ -75,7 +75,20 @@ pub enum Request {
     /// Plugins were installed, removed or switched: read them again. The host swaps its
     /// rules and hooks; agents stay as registered at its start.
     ReloadPlugins,
+    /// 设置 › 通用 › 详细日志 changed (`verbose_log`): the host logs debug records or stops.
+    /// A host before 12-17 answers that it does not know it, and reads the setting when it
+    /// next starts.
+    VerboseLog {
+        on: bool,
+    },
+    /// The last `bytes` of each of this machine's logs, secrets taken out, for 导出诊断包
+    /// (`Reply::Logs`). A host before 12-17 answers that it does not know it.
+    DiagnosticLogs {
+        bytes: u64,
+    },
     RecognitionStatus,
+    /// Which registered Agent commands this host's login shell can find.
+    AgentCommands,
     /// Each Agent's limits as this host's own window shows them, plugins' readings included:
     /// for a window attached from another machine, which cannot read those files. Hosts
     /// before it answer with an error.
@@ -88,12 +101,16 @@ pub enum Request {
     InstallPlugin {
         id: String,
         version: String,
-        confirmed: bool,
+        /// Offer::fingerprint, required even when no question was needed.
+        package: String,
+        replacing: Option<crate::plugin::PluginTarget>,
+        /// The exact question returned by Ask, never a bare yes.
+        confirmation: Option<String>,
     },
     /// The plugins installed on this host's machine. Hosts before it answer with an error.
     Plugins,
     ChangePlugin {
-        id: String,
+        target: crate::plugin::PluginTarget,
         change: PluginChange,
         force: bool,
     },
@@ -144,6 +161,14 @@ pub enum Request {
         edit: Edit,
         version: String,
         request: Option<RequestId>,
+    },
+    /// Completing a particular execution from a live pane. An older host must
+    /// not process a decision whose observed execution it cannot check.
+    DecideRunOutcome {
+        edit: Edit,
+        version: String,
+        request: Option<RequestId>,
+        run: crate::model::AgentRun,
     },
     /// Makes this directory a space or uses the existing one. A named replay looks up
     /// the original space by ID, including after it moves to another directory.
@@ -244,9 +269,11 @@ pub enum Request {
     TerminalCwd {
         id: String,
     },
+    /// Old clients have no evidence of which execution the user selected.
     StopAgent {
         id: String,
     },
+    StopRun(crate::model::AgentRun),
     Stop {
         id: String,
     },
@@ -309,6 +336,8 @@ pub enum Request {
         turn: String,
         source: crate::content::Source,
     },
+    /// 交给另一个 Agent 接着做: what it would be told, and starting it.
+    PassOn(crate::pass_on::PassOn),
     /// The files this session's current turn changed, read from its log when asked.
     TurnChanges {
         session: String,
@@ -446,24 +475,35 @@ pub enum Request {
     },
     /// A remote answer with the prompt and scope checked after any saved receipt.
     AnswerPrompt(ApprovalAnswer),
-    /// Answers an Agent's 「trust this folder?」, read off the screen before and after the
-    /// keys go out; refused when that prompt about `folder` is not what it shows.
-    AnswerTrust {
-        id: String,
-        folder: String,
-        trust: bool,
+    /// Keep these disjoint from the old unscoped wire shapes: an old host
+    /// must refuse rather than silently dropping the observed instance.
+    AnswerInstance {
+        instance: String,
+        answer: ApprovalAnswer,
     },
-    /// Interrupts the turn of the conversation in the terminal, with the key its CLI takes
-    /// for that (`Adapter::interrupt_key`), only while it is working: what its turn was at
-    /// that moment decides, not what a client saw earlier. The window's 中断这一轮 and a
-    /// phone's 停下 are both this and [`Request::AwaitInterrupt`].
+    AnswerQuestion {
+        id: String,
+        target: ControlTarget,
+        instance: String,
+        answer: String,
+    },
+    WaitKey {
+        id: String,
+        target: ControlTarget,
+        instance: String,
+        key: String,
+    },
+    /// A paired phone must supply the observed startup prompt. A direct
+    /// terminal command still checks the prompt at the head of the writer.
+    AnswerFirst {
+        id: String,
+        instance: Option<String>,
+        answer: FirstAnswer,
+    },
+    /// Older windows supplied only the pane id. Refuse these explicitly.
     Interrupt {
         id: String,
     },
-    /// After [`Request::Interrupt`]: replies [`Reply::Interrupted`] once the state says the
-    /// turn ended, with the Agent still there, and closes a command the turn left running.
-    /// Refused if it does not end within seconds or the Agent left. A key sent is not a turn
-    /// stopped. Outside `Once`: waiting must leave the terminal free for other input.
     AwaitInterrupt {
         id: String,
     },
@@ -475,15 +515,19 @@ pub enum Request {
     },
     Modes(crate::modes::ModeRequest),
     /// Typing, keys or an approval answer (`SendText`, `SendKeys`, `SendInput`,
-    /// `AnswerApproval`, `AnswerAlways`, `AnswerPrompt`, `AnswerTrust`, `Interrupt`) run
+    /// `AnswerApproval`, `AnswerAlways`, `AnswerInstance`, `AnswerFirst`, `WaitKey`, `AnswerQuestion`, `ControlAgent`) run
     /// at most once under `request`: a resend after a lost reply gets the first outcome
     /// back (a phone or another computer that reconnected). Edits name themselves.
     Once {
         request: RequestId,
         inner: Box<Request>,
     },
-    /// Confirms an existing successful receipt without running the named request again.
-    ConfirmApplied(RequestId),
+    /// Only check the original named input's receipt. A key alone cannot prove
+    /// which operation succeeded. A missing receipt must never start a new action.
+    ConfirmInput {
+        request: RequestId,
+        inner: Box<Request>,
+    },
     /// Named keys (`enter`, `esc`, `up`, `ctrl-c`, a single character…) typed into a
     /// terminal in order, beside whoever is typing there; arrows follow the program's
     /// cursor-key mode. For clients with no keyboard of their own, such as a phone.

@@ -54,7 +54,10 @@ pub(super) fn prompt(a: Args) -> io::Result<()> {
             session: &session.id,
             prior_turn: w.current_turn(&session.id),
             phase: phase_before,
-            waiting_episode: w.content.get(&session.id).map_or(0, |c| c.waiting_episode),
+            waiting: w
+                .content
+                .get(&session.id)
+                .map(|c| c.event_key(fibo_core::hook::Event::Waiting)),
         };
         let done = wait(
             &a.socket,
@@ -91,7 +94,7 @@ struct BeforePrompt<'a> {
     session: &'a str,
     prior_turn: Option<&'a str>,
     phase: Phase,
-    waiting_episode: u32,
+    waiting: Option<String>,
 }
 
 impl BeforePrompt<'_> {
@@ -110,9 +113,9 @@ impl BeforePrompt<'_> {
             Phase::Idle => matches!(now, Phase::Working | Phase::Waiting),
             Phase::Waiting => {
                 matches!(now, Phase::Working | Phase::Idle)
-                    || w.content
-                        .get(self.session)
-                        .is_some_and(|c| c.waiting_episode > self.waiting_episode)
+                    || w.content.get(self.session).is_some_and(|c| {
+                        Some(c.event_key(fibo_core::hook::Event::Waiting)) != self.waiting
+                    })
             }
             // The Agent may have been busy when we sent the message. A
             // question that appeared since then still needs attention.
@@ -120,6 +123,25 @@ impl BeforePrompt<'_> {
             Phase::None => false,
         })
     }
+}
+
+const STARTUP_GRACE: Duration = Duration::from_secs(20);
+
+fn prompt_ready(
+    before: Option<&BeforePrompt<'_>>,
+    started: bool,
+    now: Phase,
+    elapsed: Duration,
+) -> bool {
+    if started {
+        return true;
+    }
+    // An already running turn can finish without handling the new input.
+    // Neither time nor a temporarily missing turn key is a receipt.
+    if before.is_some_and(|p| p.phase == Phase::Working && p.prior_turn.is_some()) {
+        return false;
+    }
+    now == Phase::Idle && elapsed >= STARTUP_GRACE
 }
 
 /// Plain wait observes a state, even one the Agent is already in. When waiting
@@ -131,7 +153,6 @@ fn wait(
     timeout: Duration,
     before_prompt: Option<BeforePrompt<'_>>,
 ) -> io::Result<Phase> {
-    const GRACE: Duration = Duration::from_secs(20);
     let since = Instant::now();
     let mut started = before_prompt.is_none();
     loop {
@@ -147,12 +168,14 @@ fn wait(
         if let Some(before) = &before_prompt {
             started |= before.progressed(&w, id, now)?;
         }
-        if targets.contains(&now) && (started || now == Phase::Idle && since.elapsed() >= GRACE) {
+        if targets.contains(&now)
+            && prompt_ready(before_prompt.as_ref(), started, now, since.elapsed())
+        {
             return Ok(now);
         }
         // A shell with no Agent never gets there: say so instead of sitting out the
         // timeout (30 minutes by default). An Agent just started gets the grace to show up.
-        if now == Phase::None && since.elapsed() >= GRACE.min(timeout) {
+        if now == Phase::None && since.elapsed() >= STARTUP_GRACE.min(timeout) {
             return Err(io::Error::other(t!(
                 "这个终端里没有可识别的 Agent 对话；等 shell 里的命令请用 fibo read 看画面"
             )));

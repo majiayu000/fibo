@@ -105,12 +105,16 @@ impl Store {
             })
             .optional()
             .map_err(db_error)?;
-        let key = card.turn_key.as_str();
+        let same_turn = |key: &str| {
+            key == card.turn_key || (!key.is_empty() && key == card.turn_key_before_recovery)
+        };
         let newer = match marker {
-            Some((seen, indexed)) => key != seen && indexed.as_deref() != Some(key),
+            Some((seen, indexed)) => {
+                !same_turn(&seen) && !indexed.as_deref().is_some_and(same_turn)
+            }
             None => w
                 .current_turn(&session.id)
-                .is_some_and(|previous| previous != key),
+                .is_some_and(|previous| !same_turn(previous)),
         };
         if newer {
             let id = session.id.clone();

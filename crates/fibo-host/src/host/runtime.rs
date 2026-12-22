@@ -1,6 +1,17 @@
 use super::*;
 use fibo_platform::local;
 
+// Running and stale deadlines change projected status even when no deferred
+// decision needs to be reopened.
+fn publish_deadline(host: &mut Host, now: u64) -> io::Result<()> {
+    if !host.workspace.outcomes_due(now) {
+        return host.bump_overlay_revision();
+    }
+    let mut next = host.workspace.clone();
+    next.expire_outcomes(now);
+    host.commit(next)
+}
+
 // Wait for a deadline or a terminal exit that needs another write. No periodic polling.
 pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
     let (tx, rx) = sync_channel(1);
@@ -62,11 +73,7 @@ pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
                             return Ok(());
                         };
                         let mut host = lock(&shared)?;
-                        // Running and stale deadlines change projected status even
-                        // when there is no persisted outcome to expire.
-                        let mut next = host.workspace.clone();
-                        next.expire_outcomes(fibo_core::content::now());
-                        host.commit(next)?;
+                        publish_deadline(&mut host, fibo_core::content::now())?;
                     }
                 }
             }
@@ -81,7 +88,7 @@ pub(super) fn start_deadlines(shared: &Shared) -> io::Result<()> {
             if started.elapsed() > SUBSCRIPTION_RETRY_MAX {
                 retry = SUBSCRIPTION_RETRY_MIN;
             }
-            eprintln!("outcome or process exit write failed, retrying in {retry:?}: {e}");
+            log::warn!("outcome or process exit write failed, retrying in {retry:?}: {e}");
             thread::sleep(retry);
             retry = (retry * 2).min(SUBSCRIPTION_RETRY_MAX);
         }
@@ -96,6 +103,7 @@ struct Taken {
     replies: Arc<Mutex<Vec<u8>>>,
     report: Option<ProgramReport>,
     hook_token: Option<String>,
+    wait: Option<HandedWait>,
 }
 struct Takeover {
     stream: local::Stream,
@@ -103,12 +111,22 @@ struct Takeover {
     closing: Vec<HandedClose>,
     reports: Option<HandedReports>,
 }
-fn take_over(root: &Path) -> io::Result<Takeover> {
+fn take_over(root: &Path, expected: Option<&str>) -> io::Result<Takeover> {
     let mut stream = local::Stream::connect(root.join("workbench.sock"))?;
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
     send(&mut stream, CONTROL, &Request::Hello { major: MAJOR })?;
     match receive::<Reply>(&mut stream)? {
-        Reply::Hello { major: MAJOR, .. } => (),
+        Reply::Hello {
+            major: MAJOR,
+            instance,
+            ..
+        } => {
+            // A new owner can appear while this process starts or prepares its store.
+            // Check on the very connection about to freeze the old host.
+            if expected.is_some_and(|selected| instance.is_empty() || selected != instance) {
+                return Err(io::Error::other("the selected host changed before handoff"));
+            }
+        }
         other => return Err(io::Error::other(format!("old host refused: {other:?}"))),
     }
     send(&mut stream, CONTROL, &Request::Handoff)?;
@@ -185,6 +203,7 @@ fn take_over(root: &Path) -> io::Result<Takeover> {
                 replies,
                 report,
                 hook_token: handed.hook_token,
+                wait: handed.wait,
             })
         })
         .collect::<io::Result<Vec<_>>>()?;
@@ -260,15 +279,25 @@ pub(super) fn serve_runtime(
     roots: Vec<(Agent, std::path::PathBuf)>,
     recent_days: u64,
     takeover: bool,
+    expected: Option<&str>,
 ) -> io::Result<()> {
+    fibo_platform::fs::secure_dir(root)?;
+    // `fibo serve` set this up already; a host started in-process (a test's fixture) gets
+    // the same file here.
+    if let Err(e) = fibo_platform::log_file::init(fibo_platform::log_file::Sink::File {
+        path: &root.join("host.log"),
+        stderr: fibo_platform::log_file::Stderr::Join,
+    }) {
+        eprintln!("fibo: host.log: {e}");
+    }
+    fibo_core::verbose_log::apply(fibo_core::verbose_log::saved());
     if !std::sync::LazyLock::force(&BUILD).launch.is_empty() {
         // Every terminal inherits it: say so where whoever started it will look.
-        eprintln!(
-            "fibo: not started by the window ({:?}); its terminals inherit this. Open the app to start the host itself",
+        log::warn!(
+            "not started by the window ({:?}); its terminals inherit this. Open the app to start the host itself",
             BUILD.launch
         );
     }
-    fibo_platform::fs::secure_dir(root)?;
     // Only one contender may prepare a listener, or enter the gap between generations.
     let startup_lock = fibo_platform::fs::lock_file(&root.join(".host-start.lock"))?;
     startup_lock
@@ -326,6 +355,7 @@ pub(super) fn serve_runtime(
         recognition_subscribers: HashMap::new(),
         event_subscribers: HashMap::new(),
         events: Default::default(),
+        status_log: Default::default(),
         exits: None,
         terminal_pids: HashMap::new(),
         agent_pids: HashMap::new(),
@@ -342,11 +372,13 @@ pub(super) fn serve_runtime(
         http_asks: HashMap::new(),
         screen_waits: HashMap::new(),
         screen_answered: HashMap::new(),
+        waits: HashMap::new(),
         title_busy: HashMap::new(),
         screen_busy: HashMap::new(),
         hooks: Default::default(),
         report_back: report_back::ReportBack::default(),
         shell_watch: Default::default(),
+        scheduler: Default::default(),
         reconciled: HashMap::new(),
         workspace,
         terminals: HashMap::new(),
@@ -368,11 +400,11 @@ pub(super) fn serve_runtime(
                     live.exit_code = None;
                 }
                 if let Err(e) = record_exit(&host, &terminal, &id) {
-                    eprintln!("persist exit {id}: {e}");
+                    log::error!("persist exit {id}: {e}");
                 }
             }
-            if let Err(e) = lock(&host).and_then(|mut h| h.agent_exited(pid)) {
-                eprintln!("persist Agent exit: {e}");
+            if let Err(e) = lock(&host).and_then(|mut h| h.observed_exit(pid)) {
+                log::error!("persist Agent exit: {e}");
             }
         }
     })?);
@@ -388,7 +420,7 @@ pub(super) fn serve_runtime(
             terminals,
             closing,
             reports,
-        } = take_over(root)?;
+        } = take_over(root, expected)?;
         lock(&host)?.report_back = report_back::ReportBack::from_handoff(reports);
         (Some(stream), terminals, closing)
     } else {
@@ -404,7 +436,7 @@ pub(super) fn serve_runtime(
         {
             return Err(io::Error::other("the prepared socket is missing"));
         }
-        eprintln!(
+        log::info!(
             "handoff prepare: descriptors_ms={} workspace_ms={} index_and_watcher_ms={}",
             (descriptors_received - prepared_at).as_millis(),
             (workspace_loaded - handoff_started).as_millis(),
@@ -428,10 +460,10 @@ pub(super) fn serve_runtime(
     }
     // Only the new owner publishes hints other processes use to find it.
     if let Err(e) = pty::announce_host(root) {
-        eprintln!("announce host to terminals: {e}");
+        log::warn!("announce host to terminals: {e}");
     }
     if let Err(e) = pty::install_shell_integration(root) {
-        eprintln!("install shell integration: {e}");
+        log::warn!("install shell integration: {e}");
     }
     wait_log::start(root);
     super::exit_log::start(root);
@@ -443,6 +475,9 @@ pub(super) fn serve_runtime(
                 .recognition
                 .terminal_reports
                 .insert(t.id.clone(), report);
+        }
+        if let Some(wait) = t.wait {
+            guard.restore_wait(&t.id, wait);
         }
         if let Some(token) = t.hook_token {
             guard.terminal_tokens.insert(t.id.clone(), token);
@@ -465,7 +500,7 @@ pub(super) fn serve_runtime(
                     resume_closed_terminal(&mut guard, plan, Some(&request));
                 }
             }
-            Err(error) => eprintln!("recover close timers: {error}"),
+            Err(error) => log::warn!("recover close timers: {error}"),
         }
         for plan in closing {
             if !guard.closed.contains_key(&plan.terminal) {
@@ -473,7 +508,7 @@ pub(super) fn serve_runtime(
             }
         }
         if let Err(e) = guard.archive_idle() {
-            eprintln!("archiving idle conversations at start: {e}");
+            log::warn!("archiving idle conversations at start: {e}");
         }
     }
     // A terminal the older host started with an Agent may still wait on it, and nothing here
@@ -491,7 +526,9 @@ pub(super) fn serve_runtime(
     archive::start_archiving(&host);
     crate::store::reclaim::start(root);
     shell_watch::start(&host)?;
+    super::scheduled::start(&host)?;
     background_jobs::start(&host, &index.roots);
+    super::history_reader::start(&host);
     start_subscription(Arc::clone(&host), index);
     {
         let weak = Arc::downgrade(&host);
@@ -504,7 +541,7 @@ pub(super) fn serve_runtime(
             };
             let status = remote.status();
             if let Err(e) = lock(&host).and_then(|mut h| h.apply_remote(status)) {
-                eprintln!("publish remote status: {e}");
+                log::warn!("publish remote status: {e}");
             }
         });
         {
@@ -517,7 +554,7 @@ pub(super) fn serve_runtime(
         }
         let status = supervisor.status();
         if let Err(e) = lock(&host)?.apply_remote(status) {
-            eprintln!("publish remote status: {e}");
+            log::warn!("publish remote status: {e}");
         }
     }
     // An inherited terminal has no other host by now. A temporarily obstructed
@@ -538,7 +575,7 @@ pub(super) fn serve_runtime(
         fs::rename(&pending_socket, &socket)?;
     }
     drop(startup_lock);
-    eprintln!("fibo listening on {}", socket.display());
+    log::info!("fibo listening on {}", socket.display());
     let connections = Arc::new(std::sync::atomic::AtomicU64::new(0));
     spawn_accept_loop(
         hook_listener,
@@ -564,7 +601,7 @@ fn spawn_accept_loop(
         })
     {
         listener_health.stopped();
-        eprintln!("start hook socket listener: {e}");
+        log::warn!("start hook socket listener: {e}");
     }
 }
 
@@ -596,13 +633,13 @@ fn accept_loop(
                         | io::ErrorKind::BrokenPipe
                         | io::ErrorKind::ConnectionReset
                 ) {
-                    eprintln!("client disconnected: {e}");
+                    log::info!("client disconnected: {e}");
                 }
             }
         });
         // No thread for this client drops only its connection, not the host.
         if let Err(e) = dispatch.observe(served) {
-            eprintln!("serve client: {e}");
+            log::warn!("serve client: {e}");
         }
     }
 }
@@ -618,7 +655,7 @@ fn retry_runtime<S>(
         match attempt() {
             Ok(stream) => {
                 if failed > 0 {
-                    eprintln!("{action}: recovered after {failed} failures");
+                    log::info!("{action}: recovered after {failed} failures");
                 }
                 return stream;
             }
@@ -627,7 +664,7 @@ fn retry_runtime<S>(
                 // Once per streak, and then rarely: a listener broken for good must not
                 // fill the log ten lines a second.
                 if failed == 1 || failed.is_multiple_of(600) {
-                    eprintln!("{action} failed ({failed} in a row): {e}");
+                    log::warn!("{action} failed ({failed} in a row): {e}");
                 }
                 thread::sleep(pause);
             }
@@ -638,6 +675,31 @@ fn retry_runtime<S>(
 #[cfg(test)]
 mod socket_tests {
     use super::*;
+
+    #[test]
+    fn an_external_running_deadline_publishes_without_opening_a_write_transaction() {
+        use fibo_core::content::{Content, Turn};
+        let (mut host, root) = super::super::tests::fixture();
+        let session = super::super::tests::session("external", 100, None, false);
+        host.workspace.agent_sessions.push(session.into());
+        host.workspace.content.insert(
+            "external".into(),
+            Arc::new(Content {
+                turn: Turn::Running,
+                interactive: true,
+                updated: 100,
+                ..Default::default()
+            }),
+        );
+        let deadline = host.workspace.next_deadline(100).unwrap();
+        let before = host.workspace.revision;
+        let writes = host.store.count_commits();
+        publish_deadline(&mut host, deadline).unwrap();
+        assert_eq!(host.workspace.revision, before + 1);
+        assert_eq!(writes.load(Ordering::SeqCst), 0);
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn an_inherited_startup_is_prepared_again_after_sqlite_rolls_back_commit() {
@@ -676,7 +738,7 @@ mod socket_tests {
         finish_inherited_startup(&mut host, &root, &kept, &index).unwrap();
         assert_eq!(host.workspace.revision, before + 1);
         assert_eq!(revision(), before + 1);
-        eprintln!(
+        log::info!(
             "inherited startup revision {before} was committed as {}",
             revision()
         );

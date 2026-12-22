@@ -71,6 +71,7 @@ impl Workbench {
         self.tasks.picking = None;
         self.overview.drawer = None;
         self.overview.card_menu = None;
+        self.tasks.recover_board_draft();
         let draft = std::mem::take(&mut self.tasks.board_draft);
         let draft_space = self.tasks.board_draft_space.take();
         let field = cx.new(|cx| {
@@ -90,11 +91,18 @@ impl Workbench {
             crate::ui::field::FieldEvent::ClickOut => {}
         });
         window.focus(&field.focus_handle(cx), cx);
-        let space = (draft_space.filter(|id| self.workspace.spaces.iter().any(|s| &s.id == id)))
+        let space = if (self.tasks.board_reopened.is_some() || self.tasks.board_original.is_some())
+            && let Some(space) = &draft_space
+        {
+            space.clone()
+        } else {
+            let space = (draft_space
+                .filter(|id| self.workspace.spaces.iter().any(|s| &s.id == id)))
             .or_else(|| self.overview.local_space().map(str::to_owned))
             .unwrap_or_else(|| self.nav.space.clone());
-        // Written into a space put aside it would leave the board at once.
-        let space = self.attended_or_first(space);
+            // Written into a space put aside it would leave the board at once.
+            self.attended_or_first(space)
+        };
         self.tasks.board_quick = Some(BoardQuick {
             field,
             _events: events,
@@ -129,6 +137,7 @@ impl Workbench {
         }
         if self.overview.was_shown && !self.nav.overview() {
             self.tasks.picking = None;
+            self.overview.ci.leave();
         }
         self.overview.was_shown = self.nav.overview();
     }
@@ -138,6 +147,9 @@ impl Workbench {
             self.tasks.board_draft = q.field.read(cx).text.clone();
             self.tasks.board_draft_space =
                 (!self.tasks.board_draft.trim().is_empty()).then_some(q.space);
+            if self.tasks.board_draft_space.is_none() {
+                self.tasks.abandon_board_draft();
+            }
         }
     }
     pub(in crate::workbench) fn save_board_quick(
@@ -153,36 +165,114 @@ impl Workbench {
         if title.is_empty() || q.field.read(cx).composing() {
             return;
         }
-        // Filtered away, the card can't say it arrived, so a note does.
-        let hidden = self.overview.changed_only || !self.overview.includes_local_space(&q.space);
-        let toast = hidden.then(|| {
-            let space = (self.workspace.spaces.iter()).find(|s| s.id == q.space);
-            t!(
-                "「{title}」记到了「{space}」，现在的筛选下看不到",
+        let space = q.space.clone();
+        if let Some(id) = self.tasks.retry_board_draft(&title, &space) {
+            self.retry_save(&id, cx);
+            return;
+        }
+        let original = self.tasks.board_original.take();
+        let draft = if let Some(task) = &original {
+            Task {
                 title,
-                space = space.map_or(t!("外部"), |s| s.name.as_str())
-            )
-        });
-        let task = Task {
-            id: id(),
-            space: q.space.clone(),
-            title,
-            description: String::new(),
-            acceptance: vec![],
-            agent: self.workspace.settings.default_agent,
+                space,
+                ..task.clone()
+            }
+        } else {
+            Task {
+                id: String::new(),
+                space,
+                title,
+                description: String::new(),
+                acceptance: vec![],
+                agent: self.workspace.settings.default_agent,
+            }
         };
+        let edit = task_save::Save::task_edit(draft, original.as_ref());
         self.tasks.board_quick = None;
         window.focus(&self.overview.focus, cx);
+        let save = self.submit_save(edit, start, cx);
+        self.tasks.board_saves.push(task_save::BoardSave {
+            save,
+            filter: self.overview.filter_space.clone(),
+            changed_only: self.overview.changed_only,
+            refused: false,
+        });
+        cx.notify();
+    }
+
+    pub(in crate::workbench) fn settle_board_save(
+        &mut self,
+        at: usize,
+        confirmed: bool,
+        visible: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let reopened =
+            self.tasks.board_reopened.as_ref() == Some(&self.tasks.board_saves[at].save.id);
+        if !confirmed && !reopened {
+            self.tasks.board_saves[at].refused = true;
+            return;
+        }
+        let board = self.tasks.board_saves.remove(at);
+        let Some(task) = board.save.task() else {
+            return;
+        };
+        if reopened {
+            self.tasks.board_reopened = None;
+            if !confirmed {
+                return;
+            }
+            let same = if let Some(q) = &self.tasks.board_quick {
+                q.field.read(cx).text.trim() == task.title
+                    && q.space == task.space
+                    && q.new_space.is_none()
+            } else {
+                self.tasks.board_draft.trim() == task.title
+                    && self.tasks.board_draft_space.as_ref() == Some(&task.space)
+            };
+            if !same {
+                self.tasks.board_original = Some(task.clone());
+                if visible {
+                    self.draft_updated(cx);
+                }
+                return;
+            }
+            if self.tasks.board_quick.take().is_some() && visible && self.board_in_front() {
+                self.restore_shown_focus(cx);
+            }
+            self.tasks.board_draft.clear();
+            self.tasks.board_draft_space = None;
+            self.tasks.board_original = None;
+        }
+        // No picker, filter change or success toast while another card or
+        // another page is in front, or after a newer capture took over.
+        if !visible
+            || !self.board_in_front()
+            || self.tasks.board_quick.is_some()
+            || self.tasks.picking.is_some()
+            || self.overview.drawer.is_some()
+            || !self.tasks.board_draft.is_empty()
+            || at < self.tasks.board_saves.len()
+            || self.overview.changed_only != board.changed_only
+            || self.overview.filter_space != board.filter
+            || !self.workspace.tasks.iter().any(|t| t.id == task.id)
+        {
+            return;
+        }
         self.mark_fresh_todo(task.id.clone(), cx);
-        if start {
-            // Asks how to start on the card, once the host has it; the filter can't hide it.
+        if board.save.start {
             self.tasks.picking = Some((task.id.clone(), false));
             self.overview.filter_space = None;
             self.overview.changed_only = false;
-        } else if let Some(text) = toast {
+        } else if self.overview.changed_only || !self.overview.includes_local_space(&task.space) {
+            let space = self.workspace.spaces.iter().find(|s| s.id == task.space);
+            let text = t!(
+                "「{title}」记到了「{space}」，现在的筛选下看不到",
+                title = task.title,
+                space = space.map_or(t!("外部"), |s| s.name.as_str())
+            );
             self.show_toast(text, None, false, cx);
         }
-        self.edit(Edit::AddTask(task), cx);
     }
     fn mark_fresh_todo(&mut self, id: String, cx: &mut Context<Self>) {
         self.overview.fresh_todo = Some(FreshTodo {

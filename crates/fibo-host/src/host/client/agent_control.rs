@@ -23,7 +23,6 @@ pub(super) fn write(
     id: &str,
     target: Option<&ControlTarget>,
     bytes: impl Into<Vec<u8>>,
-    require_working: bool,
 ) -> io::Result<()> {
     let Some(target) = target.cloned() else {
         return input.write(bytes);
@@ -35,13 +34,7 @@ pub(super) fn write(
             .upgrade()
             .ok_or_else(|| io::Error::other("host closed"))?;
         let host = lock(&shared)?;
-        let session = session(&host.workspace, &id, &target)?;
-        if require_working {
-            let state = fibo_core::status::of(&host.workspace, session, fibo_core::content::now());
-            if state.phase() != fibo_core::status::Phase::Working {
-                return Err(io::Error::other(t!("这一轮已经结束，没有发出按键")));
-            }
-        }
+        session(&host.workspace, &id, &target)?;
         Ok(())
     })
 }
@@ -53,9 +46,14 @@ pub(super) fn run(
     action: AgentControl,
 ) -> io::Result<Reply> {
     match action {
-        AgentControl::Interrupt => interrupt(shared, &id, Some(&target)).map(|()| Reply::Ok),
-        AgentControl::AwaitInterrupt => stop::await_interrupt(shared, &id, Some(&target)),
+        AgentControl::Interrupt { run } => {
+            stop::interrupt(shared, &id, &target, run).map(|()| Reply::Ok)
+        }
+        AgentControl::AwaitInterrupt { run } => stop::await_interrupt(shared, &id, &target, run),
         AgentControl::SendNow => send_queued_turn(shared, &id, &target).map(|()| Reply::Ok),
+        AgentControl::Say { text, idle_input } => {
+            say::send(shared, &id, &target, &text, idle_input).map(|()| Reply::Ok)
+        }
         AgentControl::ModeOptions(kind) => {
             modes::run(shared, ModeRequest::Options { id, kind }, Some(&target))
         }

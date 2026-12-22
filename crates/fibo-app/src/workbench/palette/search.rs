@@ -239,6 +239,11 @@ impl Workbench {
                 sections.push(self.section(t!("聊天正文"), hits.len().to_string(), hits));
             }
         }
+        let remote = self.remote_message_hits(query);
+        if !remote.is_empty() {
+            let title = t!("其他电脑的聊天正文");
+            sections.push(self.section(title, remote.len().to_string(), remote));
+        }
         sections
     }
 
@@ -247,6 +252,7 @@ impl Workbench {
         self.search.message_result = None;
         self.search.message_failed = false;
         self.search.opened_message = None;
+        self.search_remote_messages(query, cx);
         if query.is_empty() || !self.search.is_open() || self.search.branch_parent.is_some() {
             return;
         }
@@ -428,7 +434,7 @@ impl Workbench {
         }
         match hit {
             Hit::NewSession => self.launch(false, None, cx),
-            Hit::NewWorktree => self.show_worktree_form(window, cx),
+            Hit::NewWorktree => self.new_worktree(window.modifiers().shift, window, cx),
             Hit::NextWaiting => self.next_waiting(window, cx),
             Hit::View(id) => self.choose_sidebar_preset(&id, cx),
             Hit::Machine(index) => self.switch_machine_quiet(index, cx),
@@ -448,6 +454,10 @@ impl Workbench {
             }
             Hit::Message(hit) => {
                 self.open_search_message(hit, cx);
+                return;
+            }
+            Hit::RemoteMessage { host, hit } => {
+                self.open_remote_message(host, hit, window, cx);
                 return;
             }
             Hit::Session { id, .. } => {

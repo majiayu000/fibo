@@ -18,6 +18,10 @@ module.exports = ({ config }) => {
       fiboPushAndroid: Boolean(googleServicesFile),
       fiboPushIos: true,
     },
-    plugins: [...config.plugins, ['expo-notifications', { defaultChannel: 'fibo' }]],
+    plugins: [
+      ...config.plugins,
+      ['expo-notifications', { defaultChannel: 'fibo' }],
+      ...(googleServicesFile ? ['./plugins/withApprovalNotifications'] : []),
+    ],
   };
 };

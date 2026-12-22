@@ -18,8 +18,6 @@ mod remote_menu;
 mod shared_row;
 pub(in crate::workbench) use shared_row::MachineRow;
 
-pub(in crate::workbench) use add_space::AddingSpace;
-
 /// A running terminal of another machine, as its host listed it: what ⌘J and the
 /// right-click menu go by. The column's rows are its sessions (`MachineRow`).
 pub(super) struct RemoteRow {
@@ -109,6 +107,61 @@ impl Workbench {
             || (self.machine_layout() == Machines::Sections
                 && !self.sidebar.showing("machine:local", true))
     }
+    pub(in crate::workbench) fn machine_index(&self, host: &str) -> Option<usize> {
+        (0..self.machines.len()).find(|i| self.machine_host(*i).as_deref() == Some(host))
+    }
+    /// The reachable workbench for sidebar actions on that machine.
+    pub(in crate::workbench) fn sidebar_owner(&self, index: usize) -> Option<Entity<Workbench>> {
+        let view = crate::sync::lock(&self.machines.get(index)?.view);
+        if view.link != Link::Online || view.spec.quiet {
+            return None;
+        }
+        self.machine_view_by_host(&view.spec.host)
+    }
+    /// A sidebar target always names its machine. A missing route must never
+    /// resolve to whatever happens to be on screen (including this machine).
+    pub(in crate::workbench) fn sidebar_source<'a>(
+        &'a self,
+        host: Option<&str>,
+        cx: &'a gpui::App,
+    ) -> Option<&'a Self> {
+        match host {
+            None => Some(self),
+            Some(host) => Some(self.sidebar_owner(self.machine_index(host)?)?.read(cx)),
+        }
+    }
+
+    pub(in crate::workbench) fn on_sidebar_owner<R>(
+        &mut self,
+        host: Option<&str>,
+        cx: &mut Context<Self>,
+        run: impl FnOnce(&mut Self, &mut Context<Self>) -> R,
+    ) -> Option<R> {
+        let Some(host) = host else {
+            return Some(run(self, cx));
+        };
+        let Some(view) = self.machine_index(host).and_then(|i| self.sidebar_owner(i)) else {
+            self.error = Some(t!("{machine} 现在没连上", machine = host));
+            cx.notify();
+            return None;
+        };
+        Some(view.update(cx, run))
+    }
+
+    pub(in crate::workbench) fn show_sidebar_owner(
+        &mut self,
+        host: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_peek(cx);
+        match host {
+            Some(host) => self.show_host(host.to_owned(), None, window, cx),
+            None => self.leave_host(cx),
+        }
+        cx.notify();
+    }
+
     pub(super) fn machine_host(&self, index: usize) -> Option<String> {
         let view = crate::sync::lock(&self.machines.get(index)?.view);
         Some(view.spec.host.clone())
@@ -117,30 +170,28 @@ impl Workbench {
         format!("machine:{host}")
     }
 
-    pub(super) fn remote_row_with_key(&self, key: &str) -> Option<(usize, RemoteRow)> {
-        self.machines
+    /// A second connection to this machine shares the same terminal keys.
+    /// The saved route, not the order of machines.json, owns the return.
+    pub(super) fn remote_row_with_key(&self, host: &str, key: &str) -> Option<(usize, RemoteRow)> {
+        let index = self.machine_index(host)?;
+        let view = crate::sync::lock(&self.machines[index].view);
+        let card = view
+            .terminals
             .iter()
-            .enumerate()
-            .find_map(|(index, remote)| {
-                let view = crate::sync::lock(&remote.view);
-                let card = view
-                    .terminals
-                    .iter()
-                    .find(|c| listed_card(c) && remote_key(&view, &c.id) == key)?
-                    .clone();
-                let host_name = view
-                    .machine
-                    .as_ref()
-                    .map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
-                Some((
-                    index,
-                    RemoteRow {
-                        host_name,
-                        key: key.to_owned(),
-                        card,
-                    },
-                ))
-            })
+            .find(|c| listed_card(c) && remote_key(&view, &c.id) == key)?
+            .clone();
+        let host_name = view
+            .machine
+            .as_ref()
+            .map_or_else(|| view.spec.host.clone(), |m| m.name.clone());
+        Some((
+            index,
+            RemoteRow {
+                host_name,
+                key: key.to_owned(),
+                card,
+            },
+        ))
     }
     /// The other machines' rows that go in 会话优先's own list.
     pub(super) fn listed_remote_rows<'a>(&'a self, cx: &'a gpui::App) -> Vec<MachineRow<'a>> {
@@ -403,20 +454,8 @@ impl Workbench {
     /// so when the row is in it, on this machine and on another alike.
     pub(super) fn reveal_machine(&mut self, index: Option<usize>, space: Option<&str>) {
         let host = index.and_then(|i| self.machine_host(i));
-        if let Some(host) = host.as_deref() {
-            // This machine's space alone lists no other machine's rows.
-            self.sidebar.space_filter = None;
-            if self
-                .sidebar
-                .machine_space
-                .as_ref()
-                .is_some_and(|(owner, id)| owner != host || Some(id.as_str()) != space)
-            {
-                self.sidebar.machine_space = None;
-            }
-        } else if self.sidebar.space_filter.as_deref() != space {
-            self.sidebar.space_filter = None;
-        }
+        self.sidebar
+            .discard_unrelated_filter(host.as_deref(), space);
         match self.machine_layout() {
             Machines::Rail => self.set_machine_scope(host),
             Machines::Mixed => {
@@ -424,14 +463,13 @@ impl Workbench {
                     self.set_machine_scope(None);
                 }
             }
-            Machines::Sections => {
-                let key = host.map_or_else(
-                    || "machine:local".to_owned(),
-                    |h| Self::machine_section_key(&h),
-                );
-                self.open_sidebar_group(key);
+            Machines::Sections | Machines::Below => {
+                if let Some(host) = host {
+                    self.open_sidebar_group(Self::machine_section_key(&host));
+                } else if self.machine_layout() == Machines::Sections {
+                    self.open_sidebar_group("machine:local".into());
+                }
             }
-            Machines::Below => {}
         }
     }
 }
@@ -501,11 +539,17 @@ mod tests {
     /// state this build works out itself.
     #[test]
     fn a_state_nobody_said_is_not_drawn_as_stopped() {
-        let below = include_str!("machines.rs");
-        assert!(!below.contains("then_some(Status::Stale)"));
-        assert!(below.contains("widgets::unknown_mark("));
-        let here = include_str!("sidebar/view.rs");
-        assert!(!here.contains("map_or(Status::Stale"));
+        let unlinked = include_str!("sidebar_list/unlinked.rs");
+        assert!(unlinked.contains("widgets::unknown_mark("));
+        assert!(unlinked.contains("flat_unknown()"));
+        for list in [
+            include_str!("sidebar/view.rs"),
+            include_str!("sidebar_machine_views.rs"),
+        ] {
+            assert!(list.contains("self.unlinked_rows("));
+            assert!(!list.contains("map_or(Status::Stale"));
+            assert!(!list.contains("then_some(Status::Stale)"));
+        }
         assert_eq!(Status::from_key("someday"), None);
     }
 }

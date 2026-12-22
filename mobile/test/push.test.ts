@@ -333,9 +333,11 @@ test('source builds explicitly suppress automatic APNs, and opted-in builds keep
       ...config, plugins: ['expo-router', ['expo-notifications', { enableRemoteNotifications: false }]],
     });
     process.env.FIBO_PUSH_PROJECT_ID = project;
+    const notifications = ['expo-notifications', { defaultChannel: 'fibo' }];
+    expect(configure({ config })).toMatchObject({ plugins: ['expo-router', notifications] });
     process.env.FIBO_PUSH_GOOGLE_SERVICES_FILE = 'fixture-google-services.json';
     expect(configure({ config })).toEqual({
-      plugins: ['expo-router', ['expo-notifications', { defaultChannel: 'fibo' }]],
+      plugins: ['expo-router', notifications, './plugins/withApprovalNotifications'],
       android: { package: 'test.fibo', googleServicesFile: 'fixture-google-services.json' },
       extra: { keep: 7, eas: { projectId: project }, fiboPushAndroid: true, fiboPushIos: true },
     });
@@ -346,6 +348,21 @@ test('source builds explicitly suppress automatic APNs, and opted-in builds keep
       else process.env[name] = before[index];
     });
   }
+});
+
+test('Android prebuild keeps one private FCM handler across repeated runs and preserves other services', async () => {
+  const configure = require('../plugins/withApprovalNotifications');
+  const { manifest } = configure({}).mods.android;
+  const other = { $: { 'android:name': '.OtherService' } };
+  const app = { $: { 'android:name': '.MainApplication' }, service: [other] };
+  const modResults = { manifest: { application: [app] } };
+  const modRequest = { projectRoot: process.cwd(), platform: 'android', modName: 'manifest' };
+  const first = await manifest({ modResults, modRequest });
+  const second = await manifest({ modResults: first.modResults, modRequest });
+  expect(second.modResults.manifest.application[0].service).toEqual([other, {
+    $: { 'android:name': '.ApprovalMessagingService', 'android:exported': 'false' },
+    'intent-filter': [{ action: [{ $: { 'android:name': 'com.google.firebase.MESSAGING_EVENT' } }] }],
+  }]);
 });
 
 test('an authenticated alternate relay can stop a subscription without a push token or delivery capability', async () => {

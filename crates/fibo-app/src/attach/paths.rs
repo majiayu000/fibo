@@ -55,10 +55,16 @@ pub(super) fn clear_embedded(local: &Path, both: bool) {
     }
 }
 
-/// The local service lives outside an attached window's forwarding directory.
-#[cfg(test)]
-pub fn this_machine() -> io::Result<PathBuf> {
-    Ok(runtime()?.join("workbench.sock"))
+impl super::Host {
+    /// A local window can have a custom --runtime. An attached socket's parent holds
+    /// the forward, never this machine's logs or service.
+    pub fn local_runtime(&self, socket: &Path) -> Option<PathBuf> {
+        if self.attached() {
+            runtime().ok()
+        } else {
+            socket.parent().map(Path::to_owned)
+        }
+    }
 }
 
 fn runtime() -> io::Result<PathBuf> {

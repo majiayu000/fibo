@@ -6,6 +6,7 @@ use super::*;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
     Completed,
+    Replied,
     Deferred,
     Abandoned,
     Current,
@@ -15,6 +16,7 @@ impl Step {
     fn fill(self) -> gpui::Hsla {
         match self {
             Self::Completed => T::color(T::secondary()),
+            Self::Replied => Status::Running.colors().0,
             Self::Deferred => Status::Deferred.colors().0,
             Self::Abandoned => T::color(T::muted()).opacity(0.5),
             Self::Current => T::color(T::primary()),
@@ -31,9 +33,10 @@ enum QueueAction {
     InspectChanges,
     Defer,
     Abandon,
+    Reply,
 }
 impl QueueAction {
-    /// ⏎ 完成, C 继续, L 稍后再看, ⌫ 放弃.
+    /// ⏎ 完成, C 继续, L 稍后再看, ⌫ 放弃, R 回话.
     fn of_key(key: &str) -> Option<Self> {
         Some(match key {
             "enter" => Self::Complete,
@@ -41,6 +44,7 @@ impl QueueAction {
             "d" => Self::InspectChanges,
             "l" => Self::Defer,
             "backspace" => Self::Abandon,
+            "r" => Self::Reply,
             _ => return None,
         })
     }
@@ -62,6 +66,7 @@ impl Workbench {
     pub(super) fn cleanup_key(
         &mut self,
         key: &str,
+        drawn: Option<&Edit>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -77,8 +82,15 @@ impl Workbench {
         let Some(action) = QueueAction::of_key(key) else {
             return false;
         };
-        if action == QueueAction::InspectChanges && !self.overview.cleanup_review {
+        if matches!(action, QueueAction::InspectChanges | QueueAction::Reply)
+            && !self.overview.cleanup_review
+        {
             return false;
+        }
+        if action == QueueAction::Complete && drawn != Some(&self.queue_completion(&s)) {
+            self.error = Some(t!("卡片已变化，请看过当前内容再操作").into());
+            cx.notify();
+            return true;
         }
         self.queue_action(action, &s, window, cx);
         true
@@ -91,9 +103,13 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.queue_blocked(s).is_some()
-            && !matches!(action, QueueAction::Continue | QueueAction::InspectChanges)
+        if !matches!(
+            action,
+            QueueAction::Continue | QueueAction::InspectChanges | QueueAction::Reply
+        ) && let Some(reason) = self.queue_blocked(s)
         {
+            self.error = Some(reason);
+            cx.notify();
             return;
         }
         match action {
@@ -115,6 +131,7 @@ impl Workbench {
                 self.edit(edit, cx);
             }
             QueueAction::Continue => self.open_session(s, window, cx),
+            QueueAction::Reply => self.focus_reply(window, cx),
             QueueAction::InspectChanges => self.open_review_changes(s, window, cx),
             QueueAction::Defer => {
                 self.overview.here = Some(s.id.clone());
@@ -152,6 +169,7 @@ impl Workbench {
             Some(Outcome::Completed) => Step::Completed,
             Some(Outcome::Deferred { .. }) => Step::Deferred,
             Some(Outcome::Abandoned) => Step::Abandoned,
+            _ if self.overview.reply.replied.contains(id) => Step::Replied,
             _ => Step::Pending,
         }
     }
@@ -174,7 +192,8 @@ impl Workbench {
             count(Step::Deferred),
             count(Step::Abandoned),
         );
-        let untouched = queue.len() - completed - deferred - abandoned;
+        let replied = count(Step::Replied);
+        let untouched = queue.len() - completed - replied - deferred - abandoned;
         let position = (self.overview.cleanup_index + 1).min(queue.len());
         let mut bar = div()
             .flex()
@@ -261,6 +280,9 @@ impl Workbench {
                     .text_size(px(T::SMALL))
                     .text_color(T::color(T::secondary()))
                     .child(swatch(Step::Completed, t!("完成 {completed}", completed)))
+                    .when(self.overview.cleanup_review, |d| {
+                        d.child(swatch(Step::Replied, t!("已回话 {replied}", replied)))
+                    })
                     .child(swatch(Step::Deferred, t!("稍后再看 {deferred}", deferred)))
                     .child(swatch(Step::Abandoned, t!("放弃 {abandoned}", abandoned)))
                     .child(swatch(Step::Pending, t!("还没处理 {untouched}", untouched))),
@@ -384,24 +406,17 @@ impl Workbench {
             }
             if self.overview.cleanup_review {
                 card = card
+                    .children(self.reply_question(s))
                     .children(self.review_test_links(s, cx))
                     .children(self.review_branch_section(s, cx));
             }
             page = page.child(card);
+            if self.overview.cleanup_review {
+                page = page.children(self.reply_box(s, cx));
+            }
             let blocked = self.queue_blocked(s);
-            if let Some(status) = blocked {
-                let left = self
-                    .overview
-                    .cleanup_review
-                    .then(|| fibo_core::status::left_behind(&self.workspace, s))
-                    .flatten();
-                page = page.child(label(match left {
-                    Some(left) => t!("{left}，这里标记会关掉它：打开看看或跳过", left),
-                    None => t!(
-                        "它现在{label}，这里不能标记：打开看看或跳过",
-                        label = status.label()
-                    ),
-                }));
+            if let Some(reason) = &blocked {
+                page = page.child(label(reason.clone()));
             }
             let mut actions = div().flex().flex_wrap().gap(px(T::S8));
             let act =
@@ -546,6 +561,7 @@ mod tests {
         assert_eq!(QueueAction::of_key("enter"), Some(QueueAction::Complete));
         assert_eq!(QueueAction::of_key("l"), Some(QueueAction::Defer));
         assert_eq!(QueueAction::of_key("backspace"), Some(QueueAction::Abandon));
+        assert_eq!(QueueAction::of_key("r"), Some(QueueAction::Reply));
         assert_eq!(QueueAction::of_key("x"), None);
     }
 }

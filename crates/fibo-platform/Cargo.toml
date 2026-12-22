@@ -9,6 +9,7 @@ license = "MIT"
 # tests/boundary.rs keeps these dependencies from appearing anywhere else.
 [dependencies]
 libc.workspace = true
+log.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
@@ -39,3 +40,4 @@ cc = "1"
 
 [dev-dependencies]
 regex.workspace = true
+log.workspace = true

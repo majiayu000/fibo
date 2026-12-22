@@ -7,6 +7,9 @@
 //! written for a newer Fibo loads what this one understands: a kind or a manifest field
 //! it does not know is skipped with a warning, and `mooring` (the plugin level it needs,
 //! `LEVEL`; the JSON key keeps its old name) refuses it outright when this build is too old.
+#[path = "plugin_change.rs"]
+mod change;
+pub use change::{PluginChange, PluginTarget};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -240,6 +243,7 @@ impl Plugin {
 /// One plugin directory's outcome; its files' own outcomes are reported per kind.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
+    pub target: PluginTarget,
     pub dir: PathBuf,
     pub result: Result<Plugin, String>,
 }
@@ -343,21 +347,21 @@ pub(crate) fn lock(plugins: &Path) -> Result<std::fs::File, String> {
 /// know about what is left. A plugin that does not load can be removed too, by its directory
 /// name, since nothing else could ever remove it; its teardown cannot run, and that is said.
 /// With `force`, a failing teardown no longer keeps it, and that is said too.
-pub fn uninstall(id: &str, force: bool) -> Result<Option<String>, String> {
-    let plugins = dir(CONFIG.get().ok_or(t!("找不到配置目录"))?);
-    uninstall_in(&plugins, id, force)
+pub fn uninstall_in(plugins: &Path, id: &str, force: bool) -> Result<Option<String>, String> {
+    PluginChange::Uninstall.apply_in(plugins, id, None, force)?
 }
 
-pub fn uninstall_in(plugins: &Path, id: &str, force: bool) -> Result<Option<String>, String> {
-    let _held = lock(plugins)?;
-    let mut off = disabled(plugins).map_err(|e| e.to_string())?;
+fn uninstall_locked(
+    plugins: &Path,
+    id: &str,
+    force: bool,
+    mut off: Vec<String>,
+    selected: Option<&Found>,
+) -> Result<Option<String>, String> {
     let mut warnings = Vec::new();
-    let found = discover(plugins);
-    let loaded = found
-        .iter()
-        .find(|f| f.result.as_ref().is_ok_and(|p| p.id == id));
-    let (target, data_id) = match loaded {
-        Some(f) => {
+    let (target, data_id) = match selected {
+        None => return Err(t!("没有装叫 {id} 的插件", id)),
+        Some(f) if f.result.is_ok() => {
             if f.dir.parent() != Some(plugins) {
                 return Err(t!("{dir} 不在插件目录里，没有删", dir = f.dir.display()));
             }
@@ -374,18 +378,7 @@ pub fn uninstall_in(plugins: &Path, id: &str, force: bool) -> Result<Option<Stri
             }
             (f.dir.clone(), id.to_owned())
         }
-        None => {
-            // Not loading: only an exact directory of the plugins folder, by name.
-            let named = crate::market::safe_path(id)
-                .then(|| {
-                    found
-                        .iter()
-                        .find(|f| f.dir == plugins.join(id) && f.result.is_err())
-                })
-                .flatten();
-            let Some(f) = named else {
-                return Err(t!("没有装叫 {id} 的插件", id));
-            };
+        Some(f) => {
             if f.dir.join("setup.json").is_file() {
                 warnings.push(
                     t!("它加载不了，teardown 没有跑；它改过的别的程序的设置可能还在").to_owned(),
@@ -484,26 +477,28 @@ pub fn switch_error() -> Option<String> {
 /// Turns a plugin on or off; `reload` applies it to the running process. A plugin whose
 /// setup fails stays off, with what it managed undone as far as its teardown can. A failing
 /// teardown keeps it on unless `force`: on, it still runs, so you must be able to stop it.
-pub fn set_enabled(id: &str, on: bool, force: bool) -> Result<Option<String>, String> {
-    let plugins = dir(CONFIG.get().ok_or(t!("找不到配置目录"))?);
-    set_enabled_in(&plugins, id, on, force)
-}
-
 pub fn set_enabled_in(
     plugins: &Path,
     id: &str,
     on: bool,
     force: bool,
 ) -> Result<Option<String>, String> {
+    PluginChange::SetEnabled(on).apply_in(plugins, id, None, force)?
+}
+
+fn set_enabled_locked(
+    plugins: &Path,
+    id: &str,
+    on: bool,
+    force: bool,
+    mut off: Vec<String>,
+    selected: Option<&Found>,
+) -> Result<Option<String>, String> {
     use crate::setup::Phase;
-    let _held = lock(plugins)?;
-    let mut off = disabled(plugins).map_err(|e| e.to_string())?;
     let was_on = !off.iter().any(|d| d == id);
     let mut warning = None;
     if was_on != on
-        && let Some(f) = discover(plugins)
-            .into_iter()
-            .find(|f| f.result.as_ref().is_ok_and(|p| p.id == id))
+        && let Some(f) = selected
     {
         if on {
             if let Err(why) = crate::setup::run(plugins, &f.dir, Phase::Setup) {
@@ -628,7 +623,12 @@ fn discover_with_switches(plugins: &Path, off: Option<&[String]>) -> Vec<Found> 
         {
             result = Err(t!("id \"{id}\" 和前面的插件重名", id = plugin.id));
         }
-        found.push(Found { dir, result });
+        let target = PluginTarget::read(&dir, &result);
+        found.push(Found {
+            target,
+            dir,
+            result,
+        });
     }
     found
 }

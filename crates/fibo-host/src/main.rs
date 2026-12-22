@@ -2,11 +2,13 @@
 extern crate fibo_core;
 
 mod control;
+mod hook_errors;
 mod hooks_cmd;
 mod plugins_cmd;
 mod programs;
 mod relay;
 mod remote;
+mod remote_log;
 mod themes_cmd;
 
 fn main() {
@@ -41,9 +43,9 @@ fn main() {
 /// exited with EMFILE, leaving every pane black. Raise the soft limit as far as allowed.
 fn raise_open_file_limit() {
     match fibo_platform::process::raise_open_file_limit() {
-        Ok(Some(wanted)) => eprintln!("fibo: open file limit raised to {wanted}"),
+        Ok(Some(wanted)) => log::info!("open file limit raised to {wanted}"),
         Ok(None) => (),
-        Err(e) => eprintln!("fibo: open file limit: {e}"),
+        Err(e) => log::warn!("open file limit: {e}"),
     }
 }
 
@@ -89,15 +91,24 @@ fn run() -> std::io::Result<()> {
         return Ok(());
     }
     let mut args = rest.into_iter();
+    // The host and the relay worker keep a file (each sets it up below); every other
+    // command prints warnings where its caller reads them.
+    if !matches!(cmd.name, "serve" | "remote") {
+        let _ = fibo_platform::log_file::init(fibo_platform::log_file::Sink::Stderr(
+            log::LevelFilter::Warn,
+        ));
+    }
     match cmd.name {
         "serve" => {
-            raise_open_file_limit();
             let mut remaining = Vec::new();
             let mut days = 7;
             let mut takeover = false;
+            let mut expected = None;
             while let Some(arg) = args.next() {
                 if arg == "--takeover" {
                     takeover = true;
+                } else if let Some(instance) = arg.strip_prefix("--takeover=") {
+                    expected = Some(instance.to_owned());
                 } else if arg == "--recent-days" {
                     days = args
                         .next()
@@ -110,20 +121,30 @@ fn run() -> std::io::Result<()> {
                 }
             }
             let runtime = runtime_dir(remaining.into_iter())?;
-            fibo_core::plugin_context::set_runtime(std::path::Path::new(&runtime));
-            let serve = if takeover {
-                fibo_host::serve_taking_over
-            } else {
-                fibo_host::serve_with_options
-            };
+            let root = std::path::Path::new(&runtime);
+            // Before anything else writes: from here stderr ends up in host.log too. A log that
+            // cannot be opened does not keep the host from serving. The runtime is made
+            // private here, as the window does, before the log's file lands in it.
+            if !root.exists() {
+                fibo_platform::fs::create_private_dir(root)?;
+            }
+            if let Err(e) = fibo_platform::log_file::init(fibo_platform::log_file::Sink::File {
+                path: &root.join("host.log"),
+                stderr: fibo_platform::log_file::Stderr::Join,
+            }) {
+                eprintln!("fibo: host.log: {e}");
+            }
+            raise_open_file_limit();
+            fibo_core::plugin_context::set_runtime(root);
             plugins_cmd::write_agents_md();
-            fibo_host::cli_setup::install(std::path::Path::new(&runtime));
+            fibo_host::cli_setup::install(root);
             fibo_host::start_mirrors();
-            serve(
-                std::path::Path::new(&runtime),
-                fibo_host::recognition::roots()?,
-                days,
-            )
+            let roots = fibo_host::recognition::roots()?;
+            if takeover || expected.is_some() {
+                fibo_host::serve_taking_over(root, roots, days, expected.as_deref())
+            } else {
+                fibo_host::serve_with_options(root, roots, days)
+            }
         }
         "scan" => scan(args),
         // Where another machine's window forwards to: this host's socket, as every
@@ -143,12 +164,15 @@ fn run() -> std::io::Result<()> {
             match args.next().as_deref() {
                 None => print!("{}", control::skill()),
                 Some("plugins") => print!("{}", control::plugins_skill()),
-                Some("session") => print!("{}", control::session_skill()),
+                Some("session") => {
+                    print!("{}", control::session_skill());
+                    print!("{}", control::session_reminder());
+                }
                 Some(other) => {
                     return Err(std::io::Error::other(t!(
                         "没有叫 {other} 的说明；有：fibo --skill、fibo --skill plugins、fibo --skill session",
                         other
-                    )))
+                    )));
                 }
             }
             Ok(())
@@ -233,8 +257,7 @@ fn scan(args: impl Iterator<Item = String>) -> std::io::Result<()> {
     Ok(())
 }
 fn hook(mut args: impl Iterator<Item = String>) -> std::io::Result<()> {
-    use fibo_core::{model::Agent, protocol::*};
-    use std::io::Read;
+    use fibo_core::protocol::RUNTIME_ENV;
     let mut runtime = None;
     let mut agent = None;
     while let Some(arg) = args.next() {
@@ -259,8 +282,18 @@ fn hook(mut args: impl Iterator<Item = String>) -> std::io::Result<()> {
     let Some(runtime) = runtime.or_else(|| std::env::var(RUNTIME_ENV).ok()) else {
         return Ok(());
     };
+    let result = hook_send(&runtime, agent.as_deref());
+    if let Err(e) = &result {
+        hook_errors::record(std::path::Path::new(&runtime), agent.as_deref(), e);
+    }
+    result
+}
+
+/// What `fibo hook` does once it knows its host: read the payload and hand it over.
+fn hook_send(runtime: &str, agent: Option<&str>) -> std::io::Result<()> {
+    use fibo_core::{model::Agent, protocol::*};
+    use std::io::Read;
     let agent = agent
-        .as_deref()
         .and_then(Agent::from_executable)
         .ok_or_else(|| std::io::Error::other(t!("fibo hook 要写 --agent codex|claude|grok")))?;
     let mut bytes = Vec::new();
@@ -293,7 +326,7 @@ fn hook(mut args: impl Iterator<Item = String>) -> std::io::Result<()> {
         token: fibo_host::hook_token_env(),
         cwd: value["cwd"].as_str().unwrap_or("").to_owned(),
     };
-    let root = std::path::Path::new(&runtime);
+    let root = std::path::Path::new(runtime);
     let reply = match rpc(&root.join("hook.sock"), &request) {
         Ok(reply) => reply,
         // Fall back to workbench.sock when talking to an older host without hook.sock.

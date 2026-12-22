@@ -196,7 +196,7 @@ impl Index {
                     path: key.clone(),
                     updated: cursor.updated,
                 });
-                if in_db && seeded && (ahead.is_some() || defer) {
+                if in_db && seeded && (defer || held.entries.contains_key(&key)) {
                     held.entries.insert(
                         key,
                         Entry {
@@ -225,16 +225,29 @@ impl Index {
                 known,
                 defer,
             } => {
-                let adapter = crate::agents::adapter(runtime);
-                let tx = self.db.savepoint().map_err(err)?;
+                let links_children = crate::agents::adapter(runtime).links_children();
+                // Both update paths already hold BEGIN IMMEDIATE for writes.
+                // Any error here rolls back the whole batch in Index::finish.
+                let tx = &self.db;
+                // The parent reads the child's episode from its saved card in this
+                // transaction. Only a new dialog needs to bypass deferred writes.
+                let new_child_dialog = links_children
+                    && !parser.card.parent.is_empty()
+                    && parser.card.active_wait().is_some()
+                    && parser.card.active_wait()
+                        != held
+                            .entries
+                            .get(&key)
+                            .and_then(|e| e.parser.card.active_wait());
                 let now_written = !defer
                     || !in_db
                     || replaced
+                    || new_child_dialog
                     || !seeded
                     || refresh_initial_ask
                     || (c.identity.is_some() && !known);
                 if now_written {
-                    write_cursor(&tx, &key, runtime, &c)?;
+                    write_cursor(tx, &key, runtime, &c)?;
                 }
                 if !seeded || replaced {
                     tx.execute("DELETE FROM session_records WHERE path=?1", [&key])
@@ -254,31 +267,24 @@ impl Index {
                     ..Default::default()
                 };
                 let mut parent = None;
-                if adapter.links_children() {
+                if links_children {
                     if !parser.card.parent.is_empty() {
-                        crate::content::link_child(&tx, &key, &parser.card)?;
+                        crate::content::link_child(tx, &key, &parser.card)?;
                         parent = Some(parser.card.parent.clone());
                     } else if let Some((id, _)) = &c.identity {
-                        let kids = crate::content::children(
-                            &tx,
-                            runtime,
-                            id,
-                            now,
-                            parser.card.turn_started,
-                        )?;
+                        let kids = crate::content::children(tx, runtime, id, now, &parser)?;
                         parser.children(&kids, now, live(&key));
                     }
                 }
-                crate::content::save_records(&tx, &key, &parser)?;
+                crate::content::save_records(tx, &key, &parser)?;
                 if now_written {
-                    crate::content::save_state(&tx, &key, &parser)?;
+                    crate::content::save_state(tx, &key, &parser)?;
                 }
                 let touched = if let Some(parent) = parent {
-                    refresh_parent(&tx, held, runtime, &parent, &key, false)?
+                    refresh_parent(tx, held, runtime, &parent, &key, false)?
                 } else {
                     None
                 };
-                tx.commit().map_err(err)?;
                 held.writes.record(&key);
                 if replaced {
                     held.removed.push(key.clone());
@@ -292,7 +298,9 @@ impl Index {
                     cwd,
                     updated: c.updated,
                 });
-                if defer || ahead.is_some() {
+                // A direct read (e.g. on watch registration) can advance a
+                // clean cached entry too. Readers prefer that entry over SQLite.
+                if defer || held.entries.contains_key(&key) {
                     parser.records.clear();
                     parser.transitions.clear();
                     parser.rules = crate::content::RULES;

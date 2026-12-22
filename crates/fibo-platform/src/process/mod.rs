@@ -13,6 +13,15 @@ pub mod catalog;
 pub mod git;
 pub mod plugin;
 
+/// Returns false if the original process is gone or its identity has changed.
+pub use imp::terminate_if_started;
+
+/// Force a stop with the same process check. Windows already stops on the first request.
+#[cfg(unix)]
+pub use imp::kill_if_started;
+#[cfg(windows)]
+pub use imp::terminate_if_started as kill_if_started;
+
 /// What a command started: everything in it ends with `kill`. Dropping this ends nothing.
 pub struct Group(imp::Group);
 
@@ -114,6 +123,21 @@ pub fn kill_group(group: i32) -> io::Result<()> {
         return Ok(());
     }
     imp::kill_group(group)
+}
+
+/// Unix PTYs attach input to a foreground process group. Windows uses the
+/// owning process tree instead and does not expose a PTY foreground group.
+pub const FOREGROUND_GROUPS: bool = cfg!(unix);
+
+/// A single membership check, without enumerating the whole process table.
+pub fn in_group(pid: u32, group: i32) -> bool {
+    if pid == 0 || group <= 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    return imp::in_group(pid, group);
+    #[cfg(windows)]
+    (pid == group as u32)
 }
 
 /// The processes still in a Unix group, even after its leader exits. Windows has no

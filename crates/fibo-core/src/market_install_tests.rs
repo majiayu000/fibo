@@ -1,8 +1,10 @@
 use super::*;
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kl-install-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    // A parent of its own: a plugin's records live beside the plugins directory.
+    let root = std::env::temp_dir().join(format!("kl-install-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let d = root.join("at");
     std::fs::create_dir_all(&d).unwrap();
     d
 }
@@ -382,6 +384,8 @@ fn what_a_crash_left_is_cleared_and_a_lost_plugin_comes_back() {
     assert!(ambiguous, "an older install left no proof it completed");
 }
 
+#[path = "market_install_edited_tests.rs"]
+mod edited;
 #[path = "market_install_recovery_tests.rs"]
 mod recovery;
 
@@ -621,10 +625,10 @@ fn a_build_too_old_for_the_opencode_declarations_gets_the_version_before_them() 
         .into_iter()
         .find(|e| e.id == "opencode")
         .unwrap();
-    assert_eq!(entry.version, "0.2.4");
+    assert_eq!(entry.version, "0.2.5");
     assert_eq!(entry.mooring, Some(10));
     assert!(entry.compatible(), "this build reads it");
-    assert_eq!(entry.for_this_build().version, "0.2.4");
+    assert_eq!(entry.for_this_build().version, "0.2.5");
 
     let mut older_build = entry;
     older_build.mooring = Some(plugin::LEVEL + 1);
@@ -642,4 +646,142 @@ fn a_build_too_old_for_the_opencode_declarations_gets_the_version_before_them() 
     assert_eq!(older.mooring, None);
     let old = std::fs::read_to_string(catalog.join("opencode/versions/0.1.0/agent.json")).unwrap();
     assert!(!old.contains("screen_rules") && !old.contains("interrupt"));
+}
+
+fn pending_upgrade(tag: &str, change: impl FnOnce(&Path, &Path), check: impl FnOnce(&Path)) {
+    let catalog = tmp(&format!("{tag}-catalog"));
+    let plugins = tmp(&format!("{tag}-plugins"));
+    sweep_offer(&catalog, "1.0.0")
+        .install_into(&plugins)
+        .unwrap();
+    let pending = sweep_offer(&catalog, "2.0.0").prepare(&plugins).unwrap();
+    change(&catalog, &plugins);
+    let result = pending.commit();
+    check(&plugins);
+    std::fs::remove_dir_all(catalog).unwrap();
+    std::fs::remove_dir_all(plugins).unwrap();
+    assert!(result.is_err());
+}
+
+fn sweep_offer(catalog: &Path, version: &str) -> Offer {
+    offer_of(
+        catalog,
+        &format!(
+            r#"{{"api":1,"id":"sweep","name":"Sweep","version":"{version}","provides":["effects"]}}"#
+        ),
+        &[("effects.json", r#"{"api":1,"complete":{"style":"sweep"}}"#)],
+    )
+}
+
+#[test]
+fn a_prepared_upgrade_leaves_a_newer_install_alone() {
+    pending_upgrade(
+        "stale-version",
+        |catalog, plugins| {
+            sweep_offer(catalog, "3.0.0").install_into(plugins).unwrap();
+        },
+        |plugins| {
+            let kept = plugin::check(&plugins.join("sweep")).unwrap();
+            assert_eq!(kept.version.as_deref(), Some("3.0.0"));
+        },
+    );
+}
+
+#[test]
+fn a_prepared_upgrade_does_not_remove_files_added_since_confirmation() {
+    pending_upgrade(
+        "stale-files",
+        |_, plugins| {
+            std::fs::write(plugins.join("sweep/notes.txt"), "keep").unwrap();
+        },
+        |plugins| {
+            assert_eq!(
+                std::fs::read_to_string(plugins.join("sweep/notes.txt")).unwrap(),
+                "keep"
+            );
+        },
+    );
+}
+
+#[test]
+fn a_prepared_upgrade_does_not_change_from_enabled_to_disabled() {
+    pending_upgrade(
+        "stale-switch",
+        |_, plugins| {
+            plugin::set_enabled_in(plugins, "sweep", false, false).unwrap();
+        },
+        |plugins| {
+            let kept = plugin::check(&plugins.join("sweep")).unwrap();
+            assert_eq!(kept.version.as_deref(), Some("1.0.0"));
+        },
+    );
+}
+
+#[test]
+fn a_prepared_upgrade_does_not_swap_in_changed_staged_bytes() {
+    let plugins = tmp("staged-bytes-plugins");
+    let catalog = tmp("staged-bytes-catalog");
+    let pending = sweep_offer(&catalog, "1.0.0").prepare(&plugins).unwrap();
+    let file = pending.stage.as_ref().unwrap().join("effects.json");
+    std::fs::write(file, "{}").unwrap();
+    let result = pending.commit();
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(entries(&plugins), 0);
+    std::fs::remove_dir_all(catalog).unwrap();
+    std::fs::remove_dir_all(plugins).unwrap();
+}
+
+#[test]
+fn a_catalog_cannot_call_an_older_package_a_new_version() {
+    let plugins = tmp("wrong-version-plugins");
+    let catalog = tmp("wrong-version-catalog");
+    let mut offer = sweep_offer(&catalog, "1.0.0");
+    offer.entry.version = "2.0.0".into();
+    let result = offer.install_into(&plugins);
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(entries(&plugins), 0);
+    std::fs::remove_dir_all(catalog).unwrap();
+    std::fs::remove_dir_all(plugins).unwrap();
+}
+
+#[test]
+fn an_upgrade_keeps_a_disabled_plugin_off_despite_unrelated_changes() {
+    let plugins = tmp("disabled-stays-disabled-plugins");
+    let catalog = tmp("disabled-stays-disabled-catalog");
+    sweep_offer(&catalog, "1.0.0")
+        .install_into(&plugins)
+        .unwrap();
+    plugin::set_enabled_in(&plugins, "sweep", false, false).unwrap();
+    let pending = sweep_offer(&catalog, "2.0.0").prepare(&plugins).unwrap();
+    assert!(!pending.enabled());
+    plugin::set_enabled_in(&plugins, "unrelated", false, false).unwrap();
+    let path = pending.commit().unwrap();
+    assert_eq!(
+        plugin::check(&path).unwrap().version.as_deref(),
+        Some("2.0.0")
+    );
+    assert!(plugin::turned_off(&plugins, "sweep"));
+    std::fs::remove_dir_all(catalog).unwrap();
+    std::fs::remove_dir_all(plugins).unwrap();
+}
+
+#[test]
+fn package_identity_tracks_what_is_installed_not_where_the_catalog_lives() {
+    let catalog = tmp("offer-key");
+    let mut offer = sweep_offer(&catalog, "1.0.0");
+    let initial = offer.fingerprint();
+    offer.source = Source::Remote("https://example.invalid".into());
+    offer.entry.versions.push(offer.entry.clone());
+    assert_eq!(offer.fingerprint(), initial);
+    for change in [
+        |o: &mut Offer| o.entry.network = Some(true),
+        |o: &mut Offer| o.entry.files[0].sha256.push('a'),
+        |o: &mut Offer| o.entry.version = "1.0.1".into(),
+        |o: &mut Offer| o.publisher = Publisher::Unsigned,
+    ] {
+        let mut changed = offer.clone();
+        change(&mut changed);
+        assert_ne!(changed.fingerprint(), initial);
+    }
+    std::fs::remove_dir_all(catalog).unwrap();
 }

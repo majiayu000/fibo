@@ -3,7 +3,7 @@
 //! Only 等你验收 goes in. Enter closes the terminal, so a question (等你回答), a failure
 //! (出错了), a wakeup (等后台) or a turn that left a server running stays out: one key must
 //! not skip an answer or end a server. A session that leaves 等你验收 while queued stays in the queue, can only be
-//! opened or skipped, and is never marked.
+//! opened or skipped, and is never marked. Those whose reply ends in a question come first.
 use super::board::Column;
 use super::board::remote::RemoteCard;
 use super::*;
@@ -61,6 +61,7 @@ impl Workbench {
                     return None;
                 }
                 owner.sort_column(Column::Needs, &mut sessions);
+                super::review_reply::asking_first(&owner.workspace, &mut sessions);
                 Some(HostReview {
                     host,
                     instance: owner.store.workspace_instance()?.to_owned(),
@@ -109,10 +110,10 @@ impl Workbench {
     }
 
     pub(super) fn start_review(&mut self, at: u64, cx: &mut Context<Self>) {
-        let queue: Vec<String> = (self.column_sessions(Column::Needs, at).into_iter())
-            .filter(|s| self.session_reviewable(s))
-            .map(|s| s.id.clone())
-            .collect();
+        let mut sessions = self.column_sessions(Column::Needs, at);
+        sessions.retain(|s| self.session_reviewable(s));
+        super::review_reply::asking_first(&self.workspace, &mut sessions);
+        let queue = sessions.iter().map(|s| s.id.clone()).collect();
         self.start_review_queue(queue, cx);
     }
     fn start_review_queue(&mut self, queue: Vec<String>, cx: &mut Context<Self>) {
@@ -121,6 +122,8 @@ impl Workbench {
         let rest = std::mem::take(&mut self.overview.review_rest);
         self.start_cleanup(resumed(rest, queue), cx);
         self.overview.cleanup_review = true;
+        // Fresh input counts for the replies: the host does not announce typing.
+        self.request(Request::Workspace, cx);
     }
     /// Opening a session leaves the queue, by its 继续 or from outside it (a sidebar row,
     /// ⌘J, 回到刚才), whose page would cover the session again each frame (#614). See
@@ -137,13 +140,20 @@ impl Workbench {
         );
     }
     /// The state that keeps this queued session from being marked here, if any.
-    pub(super) fn queue_blocked(&self, s: &AgentSession) -> Option<Status> {
-        let allowed = if self.overview.cleanup_review {
-            self.session_reviewable(s)
-        } else {
-            fibo_core::status::can_cleanup_session(&self.workspace, s, now())
-        };
-        (!allowed).then(|| status_of(&self.workspace, s))
+    pub(super) fn queue_blocked(&self, s: &AgentSession) -> Option<String> {
+        let at = now();
+        if self.overview.cleanup_review {
+            if let Some(reason) = self.reply_unsettled(&s.id) {
+                return Some(reason);
+            }
+            return fibo_core::status::review_refusal(&self.workspace, s, at);
+        }
+        (!fibo_core::status::can_cleanup_session(&self.workspace, s, at)).then(|| {
+            t!(
+                "它现在{label}，这里不能标记：打开看看或跳过",
+                label = status_of(&self.workspace, s).label()
+            )
+        })
     }
     /// Capture the turn and its terminal from the card. During review the host makes
     /// the decision and takes the pane out as one edit.
@@ -151,14 +161,16 @@ impl Workbench {
         let id = session.id.clone();
         let seen = self.workspace.seen_session(session);
         if self.overview.cleanup_review {
-            Edit::CompleteReview {
+            Edit::AcceptReview {
+                input: self.workspace.review_input(&id),
                 version: self
                     .workspace
                     .session_outcome_version(&id)
                     .unwrap_or_default(),
                 id,
                 seen,
-                terminal: live_terminal(&self.workspace, session).map(|t| t.id.clone()),
+                run: live_terminal(&self.workspace, session)
+                    .and_then(|t| self.workspace.agent_run(&t.id)),
             }
         } else {
             Edit::CleanupSession {
@@ -171,10 +183,7 @@ impl Workbench {
 
     /// When the accepted snapshot removes the selected tab, keep the close navigation:
     /// the next surviving tab on the right, or one on the left.
-    pub(super) fn follow_review_tabs(&mut self, next: &Workspace) {
-        if !self.overview.cleanup_review {
-            return;
-        }
+    pub(super) fn follow_closed_tab(&mut self, next: &Workspace) {
         let Some(current) = self.nav.tab.as_deref() else {
             return;
         };
@@ -280,7 +289,9 @@ impl Workbench {
             self.overview.review_rest.len(),
             current.map(|s| self.workspace.session_title(s)),
             here.map(|s| self.workspace.session_title(s)),
-            current.and_then(|s| self.queue_blocked(s)).map(Status::key),
+            current
+                .filter(|s| self.queue_blocked(s).is_some())
+                .map(|s| status_of(&self.workspace, s).key()),
             self.tasks.form.is_some(),
             self.review_changes_view().is_some(),
             needs.iter().any(|s| self.session_reviewable(s)),

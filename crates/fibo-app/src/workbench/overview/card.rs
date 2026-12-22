@@ -176,14 +176,7 @@ impl Workbench {
                         .text_color(T::color(T::muted()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.overview.here = None;
-                            this.overview.card_menu =
-                                if this.overview.card_menu.as_ref() == Some(&menu_id) {
-                                    None
-                                } else {
-                                    Some(menu_id.clone())
-                                };
-                            cx.notify();
+                            this.toggle_card_menu(&menu_id, cx);
                         })),
                     ),
             )
@@ -209,6 +202,7 @@ impl Workbench {
                     .text_ellipsis()
                     .child(line),
             )
+            .children(self.continue_row(&session.id, true, cx))
             .child(div().flex_1())
             .child(
                 div()
@@ -245,18 +239,24 @@ impl Workbench {
                         )),
                     ),
             )
-            .when(self.overview.card_menu.as_ref() == Some(&session.id), |d| {
-                d.child(
-                    gpui::deferred(
-                        self.session_actions(&session, cx)
-                            .absolute()
-                            .top(px(T::ROW + T::S12))
-                            .right(px(T::S12))
-                            .occlude(),
+            .when_some(
+                self.overview
+                    .card_menu
+                    .as_ref()
+                    .filter(|s| s.id == session.id),
+                |d, shown| {
+                    d.child(
+                        gpui::deferred(
+                            self.session_actions(&session, shown, cx)
+                                .absolute()
+                                .top(px(T::ROW + T::S12))
+                                .right(px(T::S12))
+                                .occlude(),
+                        )
+                        .priority(1),
                     )
-                    .priority(1),
-                )
-            })
+                },
+            )
             .when(self.overview.here.as_ref() == Some(&session.id), |d| {
                 d.child(self.here_card(&session, false, cx))
             })

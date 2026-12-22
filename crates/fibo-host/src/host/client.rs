@@ -6,10 +6,10 @@ pub(super) mod agent_control;
 mod edit;
 mod hook;
 mod last_dir;
-mod launch;
+pub(super) mod launch;
 mod modes;
 mod new_worktree;
-mod once;
+pub(super) mod once;
 mod pictures;
 mod plugins;
 mod pr_status;
@@ -164,7 +164,9 @@ pub(super) fn serve_client_with_role(
             send(&mut stream, CONTROL, &Reply::Error(reason.into()))?;
             continue;
         }
+        let (name, started) = (super::slow::name(&request), Instant::now());
         let result = super::brief::dispatch(&host, request);
+        super::slow::request(&name, started);
         let reply = result.unwrap_or_else(|e| Reply::Error(e.to_string()));
         send_reply(&mut stream, &reply, split_workspace)?;
     }
@@ -192,7 +194,10 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
             "this system cannot hand a running terminal over",
         ));
     }
-    let deadline = Instant::now() + Duration::from_secs(10);
+    hand_over_until(stream, shared, Instant::now() + Duration::from_secs(10))
+}
+
+fn hand_over_until(stream: local::Stream, shared: &Shared, deadline: Instant) -> io::Result<()> {
     loop {
         let mut host = launch_gate::ready(shared, None)?;
         let frozen = Instant::now();
@@ -200,14 +205,14 @@ pub(super) fn hand_over(stream: local::Stream, shared: &Shared) -> io::Result<()
         // These commits can also start a child report.
         retry_terminal_exits(&mut host)?;
         host.retry_agent_exits()?;
-        // Typing can finish before the report's queue records the result. Keep the
-        // original host responsible for settling the receipt before handoff.
-        if host.report_back.is_sending() {
+        // The last byte can reach the PTY before a named input or a child report
+        // has recorded its result. Let the original host settle it before handoff.
+        if host.typing_for_someone() || launch::checking_out() {
             drop(host);
             if Instant::now() >= deadline {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    "an Agent report is still being sent; the current host still owns it",
+                    "a write is still settling; the current host still owns it",
                 ));
             }
             thread::sleep(Duration::from_millis(20));
@@ -259,6 +264,7 @@ fn hand_over_paused(
             title: live.title.clone(),
             cell: live.cell.get(),
             hook_token: host.terminal_tokens.get(id).cloned(),
+            wait: host.handoff_wait(id),
         })
         .collect();
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
@@ -295,7 +301,7 @@ fn hand_over_paused(
     match read_frame(&mut stream) {
         Ok((ACK, taken)) if taken == HANDOFF_TAKEN => {
             let freeze_ms = frozen.elapsed().as_millis();
-            eprintln!("handed {count} terminals to a newer host; exiting (frozen_ms={freeze_ms})");
+            log::info!("handed {count} terminals to a newer host; exiting (frozen_ms={freeze_ms})");
             std::process::exit(0);
         }
         other => Err(io::Error::other(format!(
@@ -315,6 +321,16 @@ fn supervisor(shared: &Shared) -> io::Result<std::sync::Arc<super::remote::Super
         .ok_or_else(|| io::Error::other(t!("远程还没准备好")))
 }
 
+/// Match the desktop's banner against the current overlaid workspace. A delayed
+/// claim must not replace the receipt for a newer question on the same desktop.
+pub(super) fn current_notification(w: &Workspace, session: &str, key: &str) -> bool {
+    w.agent_sessions
+        .iter()
+        .find(|s| s.id == session)
+        .and_then(|s| w.desktop_event(s, fibo_core::content::now()))
+        .is_some_and(|(current, state, _)| current == key && state.desktop_enabled(&w.settings))
+}
+
 pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
     match request {
         Request::MachineId => {
@@ -322,6 +338,17 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Text(crate::devices::machine(&socket)?.id))
         }
         Request::RecognitionStatus => Ok(Reply::Recognition(recognition_status(&*lock(shared)?))),
+        Request::AgentCommands => {
+            // Only the registered executables. Never take a script from the window,
+            // or hold the workspace lock while the shell reads the user's profile.
+            let names: Vec<_> = fibo_core::agent::Agent::all()
+                .into_iter()
+                .map(|a| a.executable())
+                .collect();
+            Ok(Reply::AgentCommands(
+                fibo_platform::process::plugin::login_commands(&names),
+            ))
+        }
         Request::Quotas => {
             // Plugins' files and commands are read outside the lock.
             fibo_core::quota::install();
@@ -375,11 +402,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                     None => session.clone(),
                 };
                 if !(settings.notifications || settings.sound)
-                    || !host
-                        .workspace
-                        .agent_sessions
-                        .iter()
-                        .any(|s| s.id == session)
+                    || !current_notification(&host.snapshot(), &session, &key)
                     || !host.store.claim_notification(&receipt, &key)?
                 {
                     return Ok(Reply::NotificationClaimed(false));
@@ -387,7 +410,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
                 settings.notifications && approval
             };
             let action = action
-                .then(|| super::http_ask::notification(shared, &session))
+                .then(|| super::http_ask::notification(shared, &session, &key))
                 .flatten();
             Ok(action.unwrap_or(Reply::NotificationClaimed(true)))
         }
@@ -402,13 +425,37 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             plugins::reload(shared)?;
             Ok(Reply::Ok)
         }
+        Request::DiagnosticLogs { bytes } => Ok(Reply::Logs(fibo_core::diagnostic_logs::read(
+            supervisor(shared)?.socket().parent(),
+            fibo_platform::dirs::logs().as_deref(),
+            bytes,
+        ))),
+        Request::VerboseLog { on } => {
+            // Before turning it off, so either way the switch is in the log.
+            log::info!("detailed logging {}", if on { "on" } else { "off" });
+            fibo_core::verbose_log::apply(on);
+            Ok(Reply::Ok)
+        }
         Request::Plugins => plugins::installed(),
-        Request::ChangePlugin { id, change, force } => plugins::change(shared, &id, change, force),
+        Request::ChangePlugin {
+            target,
+            change,
+            force,
+        } => plugins::change(shared, &target, change, force),
         Request::InstallPlugin {
             id,
             version,
-            confirmed,
-        } => plugins::install(shared, &id, &version, confirmed),
+            package,
+            replacing,
+            confirmation,
+        } => plugins::install(
+            shared,
+            &id,
+            &version,
+            &package,
+            replacing.as_ref(),
+            confirmation.as_deref(),
+        ),
         Request::ClientLeft { at } => {
             let mut host = lock(shared)?;
             let mut next = host.workspace.clone();
@@ -430,14 +477,21 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             edit,
             version,
             request,
-        } => edit::decide_outcome(shared, edit, &version, request),
+        } => edit::decide_outcome(shared, edit, &version, request, None),
+        Request::DecideRunOutcome {
+            edit,
+            version,
+            request,
+            run,
+        } => edit::decide_outcome(shared, edit, &version, request, Some(run)),
         Request::AddFolderSpace { path, request } => edit::add_folder_space(shared, &path, request),
         Request::Once { request, inner } => once::once(shared, request, *inner),
-        Request::ConfirmApplied(request) => once::confirm_applied(shared, &request),
+        Request::ConfirmInput { request, inner } => once::confirm_input(shared, &request, &inner),
         request @ (Request::Launch { .. }
         | Request::LaunchTab { .. }
         | Request::RemoteOpen { .. }
         | Request::RemoteOpenWorktree { .. }
+        | Request::PassOn(_)
         | Request::LaunchTaskSplit { .. }) => launch::dispatch(shared, request),
         request @ (Request::Chat { .. }
         | Request::ToolCalls { .. }
@@ -483,25 +537,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             Ok(Reply::Text(text))
         }
         Request::ReadApproval { id, target } => {
-            let host = lock(shared)?;
-            let runtime = agent_control::session(&host.workspace, &id, &target)?.runtime;
-            if let Some(ask) = host.http_approval(&id) {
-                return Ok(Reply::Approval(ask));
-            }
-            let terminal = host
-                .terminals
-                .get(&id)
-                .ok_or_else(|| io::Error::other("terminal not found"))?;
-            let (viewport, tail) = {
-                let live = lock(terminal)?;
-                (
-                    live.vt.tail_text(usize::from(live.rows))?,
-                    live.vt.tail_text(400)?,
-                )
-            };
-            drop(host);
-            let seen = crate::screen_rules::explain(crate::screen_rules::rules(runtime), &viewport);
-            crate::screen_ask::described_approval(&seen, &tail).map(Reply::Approval)
+            super::approval::read(shared, &id, &target).map(Reply::Approval)
         }
         Request::InputSuggestion { id } => suggestion::read(shared, &id),
         Request::PrStatus { session } => pr_status::read(shared, &session),
@@ -589,12 +625,31 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             )?;
             Ok(Reply::Ok)
         }
-        Request::AnswerPrompt(answer) => {
-            super::approval::answer(shared, answer)?;
+        Request::AnswerInstance { instance, answer } => {
+            super::approval::answer_instance(shared, answer, Some(instance))?;
             Ok(Reply::Ok)
         }
-        Request::AnswerTrust { id, folder, trust } => {
-            answer_trust(shared, &id, &folder, trust)?;
+        Request::WaitKey {
+            id,
+            target,
+            instance,
+            key,
+        } => super::wait::press(shared, id, target, instance, key).map(|()| Reply::Ok),
+        Request::AnswerQuestion {
+            id,
+            target,
+            instance,
+            answer,
+        } => super::wait::reply(shared, id, target, instance, answer).map(|()| Reply::Ok),
+        Request::AnswerPrompt(answer) => {
+            super::approval::answer(shared, answer).map(|()| Reply::Ok)
+        }
+        Request::AnswerFirst {
+            id,
+            instance,
+            answer,
+        } => {
+            answer_first(shared, &id, instance, answer)?;
             Ok(Reply::Ok)
         }
         Request::SendKeys { id, keys } => {
@@ -605,11 +660,9 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             type_input(shared, &id, &bytes)?;
             Ok(Reply::Ok)
         }
-        Request::Interrupt { id } => {
-            interrupt(shared, &id, None)?;
-            Ok(Reply::Ok)
-        }
-        Request::AwaitInterrupt { id } => stop::await_interrupt(shared, &id, None),
+        Request::Interrupt { .. } | Request::AwaitInterrupt { .. } => Err(io::Error::other(t!(
+            "无法确认原来的 Agent 和轮次，请刷新后再操作"
+        ))),
         Request::RemoteConfigure {
             enabled,
             relay,
@@ -709,34 +762,10 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             let path = fibo_platform::inspect::cwd(pid).ok_or_else(io::Error::last_os_error)?;
             Ok(Reply::Cwd(path))
         }
-        Request::StopAgent { id } => {
-            let (pid, runtime, workspace) = {
-                let host = lock(shared)?;
-                let session = host
-                    .workspace
-                    .current_agent(&id)
-                    .ok_or_else(|| io::Error::other(t!("没有已识别的活动 Agent")))?;
-                let pid = host
-                    .agent_pids
-                    .iter()
-                    .find(|(_, sid)| *sid == &session.id)
-                    .map(|(pid, _)| *pid)
-                    .ok_or_else(|| io::Error::other(t!("Agent 进程身份未确认，未发送停止信号")))?;
-                (pid, session.runtime, host.workspace.clone())
-            };
-            let processes = crate::recognition::processes(&workspace)?;
-            if !processes
-                .iter()
-                .any(|p| p.pid == pid && p.runtime == Some(runtime))
-                || crate::recognition::terminal_for_process(pid, &processes, &workspace).as_deref()
-                    != Some(id.as_str())
-            {
-                return Err(io::Error::other(t!("Agent 进程身份已变化，未发送停止信号")));
-            }
-            // A freshly verified Agent PID only; never kill the PTY shell or group.
-            fibo_platform::process::terminate(pid as i32)?;
-            Ok(Reply::Ok)
-        }
+        Request::StopAgent { .. } => Err(io::Error::other(t!(
+            "请更新 Fibo 后再停止 Agent，未发送停止信号"
+        ))),
+        Request::StopRun(run) => agent_run::stop_run(shared, &run),
         Request::RecoverTerminal { id, place } => recover_terminal::run(shared, &id, place),
         Request::Stop { id } => {
             let terminal = launch_gate::ready(shared, Some(&id))?

@@ -4,17 +4,21 @@
 // phone could not read left 「等你回答」 and Esc, and the conversation stuck).
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { otherKey, sendBlocked, stillBlocks, waitView, longWait } from '../src/ui/waits';
+import { sendBlocked, stillBlocks, waitView, longWait, starting } from '../src/ui/waits';
 
-// 2026-12-08 walk: Claude's menu had 4. Type something else under red/green/blue; the card
-// offered only the three, and no way to answer in words.
-test("Claude's question can be answered in words through its own last option", () => {
+test('a numbered question offers only the choices that were actually reported', () => {
   const asked = waitView('【Color】Pick one color?\n1. red\n2. green\n3. blue');
-  expect(otherKey(asked, 'claude')).toBe('4');
-  expect(otherKey(asked, 'codex')).toBeNull();
-  expect(otherKey(waitView('等你处理'), 'claude')).toBeNull();
-  // A menu read off the screen lists the option itself.
-  expect(otherKey(waitView('Pick?\n1. red\n2. Type something else'), 'claude')).toBeNull();
+  expect(asked?.options.map((o) => o.key)).toEqual(['1', '2', '3']);
+});
+
+test('a numbered question cannot replace the label of a choice with the same number', () => {
+  const question = '2) 只部署预发吗？';
+  const view = waitView(`${question}\n1. staging\n2. production`, 'choices')!;
+  expect(view.options).toEqual([
+    { key: '1', label: 'staging' },
+    { key: '2', label: 'production' },
+  ]);
+  expect(view.text).toBe(question);
 });
 
 type Rule = { id: string; kind: string; match: string };
@@ -132,7 +136,7 @@ describe('machine-readable wait_kind works across host locales', () => {
 
 // v0.1.6 walk (card.plan): Claude 2.1.340's plan menu read as an approval, and 允许 pressed 1,
 // 「Yes, and use auto mode」. Its starts are two buttons now, the one that asks first first.
-test('a plan offers its two starts by their own keys and its 3 for what to change', () => {
+test('a plan offers only its two supported starts', () => {
   const plan = waitView('【计划】按这个计划开始做吗？\nPlan: add plan-ok\n1、Append', 'plan')!;
   expect(plan.plan).toBe(true);
   expect(plan.keys).toBe(false);
@@ -140,7 +144,6 @@ test('a plan offers its two starts by their own keys and its 3 for what to chang
     { key: '2', label: '开始（改动逐个问我）' },
     { key: '1', label: '开始并切 auto' },
   ]);
-  expect(otherKey(plan, 'claude')).toBe('3');
   // A host from before says `menu`: no button presses 1, the keys are the way as before.
   const old = waitView('【计划】按这个计划开始做吗？\nPlan: add plan-ok\n1、Append', 'menu')!;
   expect(old.plan).toBeFalsy();
@@ -149,19 +152,56 @@ test('a plan offers its two starts by their own keys and its 3 for what to chang
 });
 
 // 2026-12-10 walk (L23): when Claude allows bypass permissions, option 1 switches to BYPASS
-// PERMISSIONS; the phone hides option 1 and offers only safe option 2 and option 3 (改计划…).
-test('a bypass-mode plan hides option 1 and offers only safe manual start (2) and change (3)', () => {
+// PERMISSIONS; the phone offers only the safe manual start.
+test('a bypass-mode plan offers only the manual start', () => {
   const text = '【计划】按这个计划开始做吗？\nPlan: add plan-ok\n1、Append';
   const manual = waitView(text, 'plan_manual')!;
   expect(manual.plan).toBe(true);
   expect(manual.keys).toBe(false);
   expect(manual.options).toEqual([{ key: '2', label: '开始（改动逐个问我）' }]);
   expect(manual.options.some((o) => o.key === '1')).toBe(false);
-  expect(otherKey(manual, 'claude')).toBe('3');
   expect(sendBlocked(manual, text, false, 'plan_manual')).toContain('Esc');
   // Unknown wait_kind on an older phone falls back safely to ↑ ↓ Enter keys, never offering 1.
   const legacy = waitView(text, 'future_plan' as never)!;
   expect(legacy.plan).toBeFalsy();
   expect(legacy.options).toEqual([]);
   expect(legacy.keys).toBe(true);
+});
+
+test('a first prompt the host cannot identify only offers a computer handoff', () => {
+  const base = { id: 'q', space: 's', cwd: '/test', tab: '' };
+  const prompt = starting({ ...base, phase: 'waiting' });
+  expect(prompt?.keys).toBe(false);
+  expect(prompt?.computer).toContain('电脑');
+  expect(prompt?.options).toEqual([]);
+  expect(starting({ ...base, phase: 'waiting', session: 'current' })).toBeNull();
+  expect(starting({ ...base, phase: 'shell' })).toBeNull();
+  expect(starting({ ...base, phase: 'shell', agent: 'codex' })?.computer).toContain('电脑');
+});
+
+test('a folded Codex question keeps the main prompt open for an explicit message', () => {
+  const title = 'Codex 提出了一个问题';
+  const view = waitView(title, 'queued_question')!;
+  expect(view.options).toEqual([{ key: 'shift-left', label: '展开问题' }]);
+  expect(view.keys).toBe(false);
+  expect(view.queued).toBe(true);
+  expect(sendBlocked(view, title, false, 'queued_question')).toBe('');
+  expect(sendBlocked(view, title, true, 'queued_question')).toBe('');
+  expect(stillBlocks(false, view, title, 'queued_question')).toBe(true);
+});
+
+test('an expanded Codex question offers the reported choices and a scoped text reply, never Esc', () => {
+  for (const [waiting, labels] of [
+    ['How should we compare?', []],
+    ['2. Which one?\n1. A', ['A']],
+    ['2. Which one?\n1. A\n2. B', ['A', 'B']],
+  ] as const) {
+    const view = waitView(waiting, 'question')!;
+    expect(view.question).toBe(true);
+    expect(view.text).toBe(waiting.split('\n')[0]);
+    expect(view.options.map(o => o.label)).toEqual([...labels]);
+    expect(view.keys).toBe(false);
+    expect(sendBlocked(view, waiting, false, 'question')).toBe('');
+    expect(stillBlocks(false, view, waiting, 'question')).toBe(true);
+  }
 });

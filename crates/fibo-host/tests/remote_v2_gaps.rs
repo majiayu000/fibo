@@ -115,6 +115,9 @@ fn model_and_permission_come_from_each_clis_log() {
         (p.card.model.as_str(), p.card.permission.as_str()),
         ("gpt-6.1-sol", "全部放行")
     );
+    codex(&mut p, "on-request", "read-only");
+    assert_eq!(p.card.permission, "只读");
+    assert_eq!(p.card.permission_full, Some(false));
     codex(&mut p, "on-request", "workspace-write");
     assert_eq!(p.card.permission, "逐个确认", "a later turn's policy wins");
     assert_eq!(p.card.unknown_records, 0);
@@ -335,6 +338,16 @@ fn addspace_makes_one_space_for_a_folder_for_the_full_role_only() {
         json!({ "op": "addspace", "path": h.root.join("nope").to_string_lossy(), "request": "a3" }),
     );
     assert!(e.contains("目录不存在"), "{e}");
+    let created_later = scratch(&h, "nope");
+    let refused = json!({"op":"addspace","path":created_later,"request":"a3"});
+    assert_eq!(
+        r.error(refused),
+        e,
+        "a later mkdir cannot turn a refusal into a new edit"
+    );
+    assert!(r
+        .error(json!({"op":"addspace","path":path,"request":"a3"}))
+        .contains("请求号"));
     let mut answer = Remote::open(&h, Some("answer"), &[]);
     assert!(!answer.ops().contains(&"addspace".into()));
     let e = answer.error(json!({ "op": "addspace", "path": path, "request": "a4" }));
@@ -350,6 +363,10 @@ fn addspace_replay_returns_the_same_space_after_the_desktop_moves_it() {
     let add = json!({ "op": "addspace", "path": first, "request": "lost-reply" });
     let original = phone.ok(add.clone());
     let id = original["id"].as_str().unwrap().to_owned();
+    let other = scratch(&h, "folder-changed");
+    assert!(phone
+        .error(json!({ "op": "addspace", "path": other, "request": "lost-reply" }))
+        .contains("请求号"));
     let matched = json!({ "op": "addspace", "path": first, "request": "matched-existing" });
     assert_eq!(phone.ok(matched.clone()), original);
     h.call(Request::Edit {
@@ -389,7 +406,7 @@ fn addspace_replay_returns_the_same_space_after_the_desktop_moves_it() {
 }
 
 #[test]
-fn addspace_replay_without_a_target_from_an_older_host_is_refused() {
+fn addspace_cannot_borrow_an_edit_receipt_even_for_the_same_folder() {
     let h = Host::start();
     let folder = scratch(&h, "legacy-space");
     h.call(Request::Edit {
@@ -408,7 +425,7 @@ fn addspace_replay_without_a_target_from_an_older_host_is_refused() {
     let mut phone = Remote::open(&h, None, &[]);
     assert!(phone
         .error(json!({ "op": "addspace", "path": folder, "request": "old" }))
-        .contains("空间不存在"));
+        .contains("请求号"));
     assert_eq!(h.workspace().spaces, before);
     assert_eq!(
         phone.ok(json!({ "op": "addspace", "path": folder, "request": "new" }))["id"],

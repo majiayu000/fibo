@@ -150,7 +150,19 @@ pub(in crate::host) fn resume_closed_terminal(
             .iter()
             .any(|group| has_original_member(group.id, &group.members));
     if eligible {
-        // The old host already sent HUP. Resume only its deadline.
+        // A retry can arrive while the original timer is still armed. Do not
+        // replace it or restart the grace period.
+        if let Some(state) = host
+            .closed
+            .get(&closing.terminal)
+            .filter(|state| state.armed() && state.handed == closing)
+        {
+            if let Some(request) = request {
+                state.bind_request(request);
+            }
+            return true;
+        }
+        // HUP may already have gone out. Resume only the recorded deadline.
         let remaining = closing.deadline_ms.saturating_sub(now_ms());
         let delay = Duration::from_millis(remaining).min(HANGUP_GRACE);
         arm_close(host, closing, request, delay);
@@ -158,7 +170,7 @@ pub(in crate::host) fn resume_closed_terminal(
     }
     if let Some(request) = request {
         if let Err(error) = host.store.forget_close_plan(request, &closing) {
-            eprintln!("discard inactive close timer: {error}");
+            log::warn!("discard inactive close timer: {error}");
         }
     }
     false
@@ -194,7 +206,7 @@ fn arm_close(host: &mut Host, closing: HandedClose, request: Option<&RequestId>,
             }
             if let Some(request) = state.request() {
                 if let Err(error) = host.store.forget_close_plan(request, &state.handed) {
-                    eprintln!("finish close timer: {error}");
+                    log::warn!("finish close timer: {error}");
                 }
             }
             state.cancel();
@@ -242,7 +254,7 @@ fn hang_up_groups(
 
 fn force_stop(group: i32) {
     if let Err(e) = process::kill_group(group) {
-        eprintln!("kill closed terminal's group {group}: {e}");
+        log::warn!("kill closed terminal's group {group}: {e}");
     }
 }
 

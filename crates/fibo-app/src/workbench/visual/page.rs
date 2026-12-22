@@ -17,12 +17,19 @@ impl Workbench {
             name,
             "Overview"
                 | "SpaceFromBoard"
+                | "RemoteSpaceFromBoard"
                 | "OverviewEnd"
                 | "OverviewList"
                 | "RemoteHistory"
                 | "RemoteSpaceGit"
                 | "Closed"
                 | "BoardDrawer"
+                | "BoardDueMissed"
+                | "BoardPassOn"
+                | "CiFixBlocked"
+                | "CiFixDrawer"
+                | "CiFixPreview"
+                | "CiFixSend"
                 | "BoardAccept"
                 | "BoardRefuse"
                 | "BoardDrag"
@@ -30,6 +37,7 @@ impl Workbench {
         );
         self.go(Navigate::Fixture(overview), cx);
         self.overview.drawer = None;
+        self.overview.ci.leave();
         self.overview.toast = None;
         self.overview.closed_only = name == "Closed";
         // 鸟瞰's list page, as 「稍后再看与已结束」 opens it.
@@ -51,7 +59,7 @@ impl Workbench {
         self.overview.show_running = false;
         self.statusbar = None;
         // `MainSpace` narrows 会话优先 to the sample's 工作空间, as a click on its chip does.
-        self.sidebar.space_filter = (name == "MainSpace").then(|| "s0".to_owned());
+        self.sidebar.space_filter = (name == "MainSpace").then(|| SpaceFilter::local("s0".into()));
         self.sync_panes(cx);
         if std::env::var("MOORING_FIXTURE_CHILD_ADAPTERS").as_deref() == Ok("workflows") {
             for (id, c) in &self.workspace.content {
@@ -64,22 +72,46 @@ impl Workbench {
             }
         }
         match name {
-            "SpaceFromBoard" => self.new_space(window, cx),
+            "SpaceFromBoard" => self.new_space_on(None, cx),
+            "RemoteSpaceFromBoard" => {
+                self.visual_remote_history(true, window, cx);
+                self.visual_choose_preset("machine-rail", cx);
+                self.set_machine_scope(Some("studio".into()));
+                let view = self.machine_view_by_host("studio").unwrap();
+                cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                self.visual_begin_add_machine_space(
+                    self.machine_index("studio").unwrap(),
+                    window,
+                    cx,
+                );
+            }
             // The status bar's 工作中 popover beside the sidebar: one session, one color.
             "StatusSessions" => self.statusbar = Some(super::statusbar::StatusPop::Sessions),
             // 额度's popover, with MOORING_FIXTURE_QUOTA_SPARE a week about to go unused.
             "StatusQuota" => self.statusbar = Some(super::statusbar::StatusPop::Quota),
             // Main is the window as it opens (docs/ui-v3/v3-4.png); 看进度's card has its own.
             "Main" | "MainSpace" | "UnboundAgent" | "EmptyTab" => {}
+            // MOORING_FIXTURE_IMAGE_PROMPT=1 MOORING_FIXTURE_CODEX_LIMIT=1
+            "CompleteError" => {
+                assert!(matches!(self.pane_status("p0"), Some((Status::Error, _))));
+                self.visual_complete("p0", cx);
+            }
+            // The turn bar still shows the last conversation after Codex returned to zsh.
+            "CompleteHistory" => {
+                assert!(self.current_agent("p1").is_none());
+                assert!(matches!(self.pane_status("p1"), Some((Status::Review, _))));
+                let session = self.pane_session("p1").unwrap();
+                let shown = ShownSession::capture(&self.workspace, session);
+                self.complete_pane("p1".into(), &shown, cx);
+            }
             // 标记完成 on it, in its menu; asked for real, the fixture's screen names no
             // conversation, so the host's answer opens the close-only confirmation.
             "UnboundAgentMenu" => {
-                self.layout.menu = Some(PaneMenu {
-                    terminal: "pstart".into(),
-                    position: gpui::point(px(T::WINDOW_WIDTH / 2.), px(T::TOP * 3.)),
-                    page: MenuPage::Main,
-                    path: None,
-                })
+                self.layout.menu = Some(self.pane_menu(
+                    "pstart",
+                    gpui::point(px(T::WINDOW_WIDTH / 2.), px(T::TOP * 3.)),
+                    None,
+                ))
             }
             "UnboundAgentConfirm" => {
                 self.layout.menu = None;
@@ -93,7 +125,7 @@ impl Workbench {
                 let row = self.workspace.agent_sessions.iter();
                 let row = row.into_iter().find(|s| s.cli_session_id == "visual-2");
                 if let Some(s) = row.cloned() {
-                    self.click_row(&s, false, window, cx);
+                    self.click_row(None, &s, None, window, cx);
                 }
             }
             "HereClickOut" => {
@@ -109,6 +141,11 @@ impl Workbench {
                     .first()
                     .map(|s| s.id.clone());
             }
+            // The drawer of the session whose pull request has failed checks, and its preview.
+            "CiFixBlocked" => self.visual_ci_fix(super::ci_fix::Shot::Blocked, cx),
+            "CiFixDrawer" => self.visual_ci_fix(super::ci_fix::Shot::Offered, cx),
+            "CiFixPreview" => self.visual_ci_fix(super::ci_fix::Shot::Preview, cx),
+            "CiFixSend" => self.visual_ci_fix(super::ci_fix::Shot::Sent, cx),
             "BoardAccept" | "BoardRefuse" => {
                 use super::board::Column;
                 let from = if name == "BoardAccept" {
@@ -134,8 +171,8 @@ impl Workbench {
             // The close dialog over a waiting Agent, and over one whose turn is under way.
             // The top bar's entry for an older host, and its restart dialog.
             "RestartHost" => {
-                crate::lifecycle::visual_stale_host();
-                self.layout.confirm_close = Some(Closing::Host);
+                let host = crate::lifecycle::visual_stale_host();
+                self.layout.confirm_close = Some(Closing::Host(host));
             }
             "CloseIdle" | "CloseWorking" => {
                 if name == "CloseWorking"
@@ -172,7 +209,7 @@ impl Workbench {
             }
             "HereMore" => {
                 self.overview.here = self.workspace.current_agent("p0").map(|s| s.id.clone());
-                self.overview.here_more = self.overview.here.clone();
+                self.overview.here_more = self.shown_pane("p0");
             }
             // The filled form, the line being written last; the login shell's answer is
             // fixed so the run does not depend on what this machine has installed.
@@ -263,6 +300,15 @@ impl Workbench {
                 );
                 self.nav.task_detail = Some("task2".into());
             }
+            // 交给另一个 Agent: what it would be told, in the drawer.
+            "BoardPassOn" => self.visual_pass_on(cx),
+            // 到期自动开工: to pick, ticked, and missed (in the detail and on the card).
+            "TodoDue" | "TodoDueOn" | "TodoDueMissed" | "BoardDueMissed" => {
+                self.visual_due_start(name);
+                if name != "BoardDueMissed" {
+                    self.nav.task_detail = Some("task2".into());
+                }
+            }
             "TodoStart" => {
                 let text = self
                     .workspace
@@ -301,8 +347,13 @@ impl Workbench {
                     let row = row.into_iter().find(|s| s.cli_session_id == "visual-2");
                     let s = row.cloned().expect("visual-2's session");
                     assert!(!self.overview.cleanup.contains(&s.id));
-                    self.click_row(&s, false, window, cx);
+                    self.click_row(None, &s, None, window, cx);
                 }
+            }
+            // 逐个验收 on the finished turns waiting for a word.
+            "Review" => {
+                self.start_review(now(), cx);
+                assert!(!self.overview.cleanup.is_empty());
             }
             "QuickTask" => {
                 self.show_quick_task(window, cx);
@@ -367,12 +418,11 @@ impl Workbench {
             }
             "PaneMenu" => {
                 self.nav.focused = Some("p0".into());
-                self.layout.menu = Some(PaneMenu {
-                    terminal: "p0".into(),
-                    position: gpui::point(px(T::WINDOW_WIDTH / 2.), px(T::TOP * 3.)),
-                    page: MenuPage::Main,
-                    path: None,
-                });
+                self.layout.menu = Some(self.pane_menu(
+                    "p0",
+                    gpui::point(px(T::WINDOW_WIDTH / 2.), px(T::TOP * 3.)),
+                    None,
+                ));
             }
             // Runs the first action a real pane offers, as a click in its menu would.
             "ActionRun" => {
@@ -413,12 +463,23 @@ impl Workbench {
                 }
             }
             "Closed" => self.visual_close_two_sessions(),
+            // 按机器 with one of this Mac's spaces picked, then 本机 folded: the list under
+            // the folded heading stays empty, with no 「这个空间还没有会话」 note.
+            "MainSpaceFolded" => {
+                self.visual_remote_history(false, window, cx);
+                self.visual_choose_preset("machine-fold", cx);
+                self.sidebar.space_filter = Some(SpaceFilter::local("s0".into()));
+                self.visual_toggle_group("machine:local", cx);
+            }
             "RemoteHistory" | "RemoteSpaceGit" => {
                 self.visual_remote_history(name == "RemoteSpaceGit", window, cx);
                 if name == "RemoteSpaceGit" {
                     self.visual_choose_preset("machine-rail", cx);
                     self.set_machine_scope(Some("studio".into()));
-                    self.sidebar.machine_space = Some(("studio".into(), "s0".into()));
+                    self.sidebar.space_filter = Some(SpaceFilter {
+                        host: Some("studio".into()),
+                        id: "s0".into(),
+                    });
                 }
             }
             // The overview's foot: the folded groups below the cards.
@@ -462,7 +523,8 @@ impl Workbench {
                 let (scope, folds, selected) = (parts[1], parts[2].as_bytes(), parts[3]);
                 self.sidebar.preset = parts[4].into();
                 self.sidebar.collapsed = false;
-                self.sidebar.space_filter = (scope != "all").then(|| scope.to_owned());
+                self.sidebar.space_filter =
+                    (scope != "all").then(|| SpaceFilter::local(scope.to_owned()));
                 self.sidebar.toggled.clear();
                 for (key, fold) in [("recent:today", folds[0]), ("recent:older", folds[1])] {
                     self.sidebar.toggled.insert(key.into(), fold == b'o');
@@ -580,15 +642,19 @@ impl Workbench {
                         remote: None,
                     }
                 });
-                self.layout.space_menu = (parts.get(4) == Some(&"menu"))
-                    .then(|| ("s0".into(), gpui::point(px(T::S20), px(T::TOP * 2.))));
+                self.layout.space_menu = (parts.get(4) == Some(&"menu")).then(|| {
+                    (
+                        SpaceFilter::local("s0".into()),
+                        gpui::point(px(T::S20), px(T::TOP * 2.)),
+                    )
+                });
                 self.layout.space_switch = true;
                 if parts.get(4) == Some(&"pop") {
                     self.statusbar = Some(super::statusbar::StatusPop::Sessions);
                 }
                 if parts.get(4) == Some(&"doneclick") {
                     let session = self.visual_session_of("dense-s6");
-                    self.click_row(&session, true, window, cx);
+                    self.click_row(None, &session, Some(&session.id), window, cx);
                 }
             }
             _ => panic!("unknown visual page"),

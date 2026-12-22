@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 116" width="480" height="232" role="img" aria-labelledby="title desc">
+  <title id="title">Two worktrees from one branch</title>
+  <desc id="desc">Two paths grow from main. One rabbit works in the cart folder and the other in the pay folder. Each opens its own file.</desc>
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      .line { animation: fork 8s ease-in-out infinite }
+      .left { animation: left 8s infinite }
+      .right { animation: right 8s infinite }
+      .file { animation: page 8s infinite }
+      .paws { animation: paws 8s infinite }
+      .keys { animation: type .64s steps(2) infinite alternate }
+      .twinkle { animation: twinkle 2.4s steps(3) infinite }
+    }
+    @keyframes fork { 0%,6%,99%,100% { stroke-dashoffset: 112 } 26%,91% { stroke-dashoffset: 0 } }
+    @keyframes left {
+      0%,21%,98%,100% { transform: translateY(49px) }
+      30% { transform: translateY(-4px) }
+      34%,90% { transform: none }
+    }
+    @keyframes right {
+      0%,29%,98%,100% { transform: translateY(49px) }
+      38% { transform: translateY(-4px) }
+      42%,90% { transform: none }
+    }
+    @keyframes page {
+      0%,43%,96%,100% { transform: translateY(36px) }
+      52% { transform: translateY(-3px) }
+      56%,89% { transform: none }
+    }
+    @keyframes paws { 0%,39%,92%,100% { opacity: 0 } 42%,89% { opacity: 1 } }
+    @keyframes type { to { transform: translateY(2px) } }
+    @keyframes twinkle { 50% { opacity: .25 } }
+  </style>
+  <defs>
+    <linearGradient id="forest" x2="0" y2="1">
+      <stop stop-color="#172547"/><stop offset=".68" stop-color="#27606d"/><stop offset="1" stop-color="#9ebd8a"/>
+    </linearGradient>
+    <g id="hare">
+      <path fill="currentColor" d="M-15 9V-5h2v-4h3v-15h2v-2h4v2h2v12h4v-12h2v-2h4v2h2v15h3v4h2V9h-3v5h-24V9Z"/>
+      <path fill="#f88781" d="M-8-22h3v10h-3zm13 0h3v10H5zM-13 3h5v2h-5zm21 0h5v2H8Z"/>
+      <path fill="#1c1732" d="M-8-3h3v5h-3ZM5-3h3v5H5ZM-2 2h4v2h-4Z"/>
+    </g>
+    <g id="page">
+      <path fill="#fffbdb" d="M0 0h13l6 6v17H0Z"/>
+      <path fill="#98abcf" d="M13 0v6h6Z"/>
+      <path fill="#624b82" d="M4 9h11v2H4zm0 4h7v2H4zm0 4h10v2H4Z"/>
+    </g>
+    <g id="folder">
+      <path fill="#131e37" d="M0 0h26l6 6h47v23H0Z"/>
+      <path fill="currentColor" d="M0-3h26l6 6h47v23H0Z"/>
+      <path fill="white" opacity=".5" d="M0-3h26l2 2H0ZM0 3h79v2H0Z"/>
+    </g>
+    <g id="keys">
+      <rect x="13" y="-5" width="8" height="6" rx="2"/><rect x="31" y="1" width="8" height="6" rx="2"/>
+    </g>
+    <clipPath id="stage"><path d="M0 0h240v79H0Z"/></clipPath>
+  </defs>
+  <rect width="240" height="116" rx="6" fill="url(#forest)"/>
+  <path fill="#add4de" d="M15 21h2v2h-2zm49-11h2v2h-2zm79 25h1v1h-1zm71-18h2v2h-2zm16 23h2v2h-2zM9 50h1v1H9ZM154 6h1v1h-1Z"/>
+  <path class="twinkle" fill="#ffe892" d="M35 8h2v3h3v2h-3v3h-2v-3h-3v-2h3ZM187 13h2v2h2v2h-2v2h-2v-2h-2v-2h2ZM116 58h2v3h3v2h-3v3h-2v-3h-3v-2h3Z"/>
+  <path fill="#16454f" d="M0 64h10V55h6v5h9v8h13v-8h14v20h42v-8h9V61h7v18h21V63h9v9h27V57h9v8h21v6h15V59h9v-8h7v7h12v54H0Z"/>
+  <path fill="#14273a" d="M0 95h240v15q0 6-6 6H6q-6 0-6-6Z"/>
+  <path fill="#7fce99" d="M0 94h240v3H0Zm10 0v-7h3v4h3v3zm101 0v-6h3v-5h3v8h4v-5h4v8zm111 0v-4h4v-6h3v10Z"/>
+  <g fill="none" stroke-width="2.5" stroke-dasharray="112">
+    <path class="line" stroke="#6aefc1" d="M120 24v8H81v13"/>
+    <path class="line" stroke="#ffa78a" d="M120 24v8h81v13"/>
+  </g>
+  <rect x="90" y="7" width="60" height="20" rx="5" fill="#ffdc88"/>
+  <path d="M101 11v12m0-5h6v-6" fill="none" stroke="#322947" stroke-width="2"/>
+  <circle cx="101" cy="12" r="2" fill="#322947"/><circle cx="107" cy="12" r="2" fill="#322947"/><circle cx="101" cy="22" r="2" fill="#322947"/>
+  <g clip-path="url(#stage)">
+    <g class="left">
+      <use href="#hare" x="47" y="61" color="#fff3c8"/>
+      <path fill="#16223a" d="M30 60v-5h3v-3h6v-2h16v2h6v3h3v5h-2v-4h-4v-2H36v2h-4v4Z"/>
+      <path fill="#ef8b42" d="M28 59h6v10h-6zm32 0h6v10h-6Z"/>
+    </g>
+    <g class="right">
+      <use href="#hare" x="167" y="61" color="#a7c5ff"/>
+      <path fill="#ff6787" d="M171 43h4v2h3v-2h4v7h-4v-2h-3v2h-4Z"/>
+    </g>
+    <g class="file">
+      <use href="#page" x="72" y="56"/><use href="#page" x="192" y="56"/>
+      <path fill="#49b693" d="M76 65h11v2H76Z"/><path fill="#ed785a" d="M196 69h7v2h-7Z"/>
+    </g>
+  </g>
+  <use href="#folder" color="#76efbf" x="20" y="75"/>
+  <use href="#folder" color="#ffa98c" x="140" y="75"/>
+  <g class="paws">
+    <g class="keys"><use href="#keys" x="20" y="75" fill="#fff3c8"/><use href="#keys" x="140" y="75" fill="#a7c5ff"/></g>
+    <circle cx="81" cy="45" r="3" fill="#6aefc1"/><circle cx="201" cy="45" r="3" fill="#ffa78a"/>
+  </g>
+  <g fill="#1c2239" font-family="Menlo, Consolas, monospace" font-weight="bold" font-size="12" text-anchor="middle">
+    <text x="128" y="21">main</text><text x="60" y="94">cart</text><text x="180" y="94">pay</text>
+  </g>
+</svg>

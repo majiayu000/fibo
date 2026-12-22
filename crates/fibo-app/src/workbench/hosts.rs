@@ -22,7 +22,7 @@ pub(super) struct Hosts {
     opening: Vec<(String, Arc<crate::attach::Attempt>)>,
     /// The machine last picked before it was reached, and where to go there: drawn once
     /// it is.
-    wanted: Option<(String, Option<Go>)>,
+    wanted: Option<(String, Option<String>)>,
     /// This workbench is another machine's, drawn in a window of this one.
     pub(super) embedded: bool,
     /// Embedded and the one drawn now. Kept undrawn it only follows its machine's
@@ -33,7 +33,7 @@ pub(super) struct Hosts {
     /// Drawn embedded: how many need you on every machine, as the window counts them.
     pub(super) window_wants: Option<(usize, fibo_core::status::Status)>,
     /// Where to go the next time it draws: asked for before it was shown.
-    go: Option<Go>,
+    pub(super) go: Option<String>,
     /// The machines list changed: reach those new to it on the next frame.
     pub(super) reach_again: bool,
     pub(super) remote_waiting: super::sidebar_machines::attention::RemoteWaiting,
@@ -59,18 +59,12 @@ pub(super) fn embedded_link(store: &Store) -> Link {
     }
 }
 
-/// Where another machine's workbench opens at.
-#[derive(Clone)]
-pub(super) enum Go {
-    Space(String),
-    Terminal(String),
-}
-
 /// What a machine's workbench drawn in this window asks of it.
 pub(super) enum HostEvent {
     /// 「← 本机」.
     Home,
     Receipt(requests::Receipt),
+    CancelPendingNotice,
     /// Its sidebar toggle or ⌘\: the window's own sidebar folds or comes back.
     ToggleSidebar,
     /// 下一个要你的 (⌘J or its chip): the next on any machine, as the window finds it.
@@ -92,6 +86,13 @@ impl Workbench {
             .find(|(h, _)| h == host)
             .map(|(_, v)| v.clone())
     }
+    pub(super) fn shows_host(&self, host: Option<&str>) -> bool {
+        self.hosts.showing.as_deref() == host
+    }
+    pub(super) fn shown_workbench<'a>(&'a self, cx: &'a gpui::App) -> &'a Self {
+        self.hosted_view().map_or(self, |v| v.read(cx))
+    }
+
     /// The sidebar stays in this window, but commands for the main area belong
     /// to the workbench on screen, including its workspace and host connection.
     pub(super) fn on_shown<R>(
@@ -111,14 +112,37 @@ impl Workbench {
             cx.notify();
         });
     }
+    pub(super) fn subscribe_host(
+        &self,
+        view: &Entity<Workbench>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.subscribe_in(view, window, |this, _, event, window, cx| match event {
+            HostEvent::Receipt(receipt) => this.remote_receipt(receipt, cx),
+            HostEvent::Home => this.show_home(window, cx),
+            HostEvent::CancelPendingNotice => this.cancel_pending_notice(cx),
+            HostEvent::ToggleSidebar => this.toggle_sidebar(cx),
+            HostEvent::NextWaiting => this.next_waiting(window, cx),
+            HostEvent::Back => this.go_back(window, cx),
+            HostEvent::Overview => this.show_overview(cx),
+            HostEvent::BackToBoard => {
+                this.leave_host(cx);
+                this.go(Navigate::BackToBoard, cx);
+            }
+        })
+        .detach();
+    }
     /// `host`'s own workbench in this window's place, at `go`; reached the first time.
     pub(super) fn show_host(
         &mut self,
         host: String,
-        go: Option<Go>,
+        go: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A same-host row pick can still be waiting for the next focus pass.
+        self.cancel_pending_notice(cx);
         if let Some((_, view)) = self.hosts.views.iter().find(|(h, _)| *h == host) {
             view.update(cx, |w, cx| {
                 w.hosts.go = go;
@@ -179,16 +203,16 @@ impl Workbench {
                     .as_ref()
                     .and_then(|p| p.remote.as_ref())
                     .map(|r| r.machine.as_str()),
-                self.layout.remote_menu.as_ref().map(|(h, _, _)| h.as_str()),
+                self.session_menu_host(),
                 &host,
             );
             if close_peek {
                 self.close_peek(cx);
             }
             if close_menu {
-                self.layout.remote_menu = None;
+                self.layout.session_menu = None;
             }
-            self.cancel_machine_space_for(&host, cx);
+            self.forget_sidebar_controls(&host, cx);
             self.nav.trail.retire_host(&host);
             self.overview.forget_host_space(&host);
             if self.hosts.behind_board.as_ref() == Some(&host) {
@@ -197,8 +221,8 @@ impl Workbench {
             if self.sidebar.machine_scope.as_deref() == Some(&host) {
                 self.sidebar.machine_scope = None;
             }
-            if self.sidebar.machine_space_for(&host).is_some() {
-                self.sidebar.machine_space = None;
+            if self.sidebar.filtered_space(Some(&host)).is_some() {
+                self.sidebar.space_filter = None;
             }
             if self.hosts.showing.as_ref() == Some(&host) {
                 self.leave_host(cx);
@@ -272,19 +296,7 @@ impl Workbench {
                     Ok((root, workspace)) => {
                         let socket = socket_of(&root);
                         let view = cx.new(|cx| Workbench::embedded(socket, workspace, window, cx));
-                        cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
-                            HostEvent::Receipt(receipt) => this.remote_receipt(receipt, cx),
-                            HostEvent::Home => this.show_home(window, cx),
-                            HostEvent::ToggleSidebar => this.toggle_sidebar(cx),
-                            HostEvent::NextWaiting => this.next_waiting(window, cx),
-                            HostEvent::Back => this.go_back(window, cx),
-                            HostEvent::Overview => this.show_overview(cx),
-                            HostEvent::BackToBoard => {
-                                this.leave_host(cx);
-                                this.go(Navigate::BackToBoard, cx);
-                            }
-                        })
-                        .detach();
+                        this.subscribe_host(&view, window, cx);
                         // Its rows in this sidebar, from its own workspace from now on.
                         let feed = host.clone();
                         cx.observe(&view, move |this, view, cx| {
@@ -409,6 +421,7 @@ impl Workbench {
         let pins = w.workspace.pinned_terminals.clone();
         let mut v = crate::sync::lock(&machine.view);
         let mut waiting_changed = v.link != link || v.terminals != cards || v.snapshot != snapshot;
+        let disconnected = v.link == Link::Online && link != Link::Online;
         let spaces_changed = v.spaces != spaces;
         let mut changed = waiting_changed || spaces_changed || v.pins != pins;
         let removed_filter = spaces_changed
@@ -433,6 +446,9 @@ impl Workbench {
         v.pins = pins;
         v.snapshot = snapshot;
         drop(v);
+        if disconnected {
+            self.forget_sidebar_controls(host, cx);
+        }
         if removed_filter {
             self.overview.filter_space = None;
         }
@@ -501,12 +517,13 @@ impl Workbench {
             return None;
         }
         let route = self.front_remote_route()?;
-        let active = self.hosted_view()?;
-        let view = active.read(cx);
+        let view = self.hosted_view()?.read(cx);
         if !view.nav.overview() {
             return None;
         }
-        Some((route, view.overview.drawer.clone()?))
+        let board = &view.overview;
+        let session = board.drawer.as_ref().or(board.here.as_ref())?;
+        Some((route, session.clone()))
     }
     pub(super) fn front_remote_terminal(&self, cx: &gpui::App) -> Option<(usize, String)> {
         let route = self.front_remote_route()?;
@@ -516,17 +533,6 @@ impl Workbench {
             .and_then(|p| p.remote.as_ref().map(|r| r.terminal.clone()))
             .or_else(|| self.hosted_view()?.read(cx).nav.focused.clone())?;
         Some((route, terminal))
-    }
-    /// The terminal focused in the machine drawn here, as 下一个要你的 names it.
-    pub(super) fn hosted_focus(&self, cx: &gpui::App) -> Option<String> {
-        let host = self.hosts.showing.as_ref()?;
-        let terminal = self.hosted_view()?.read(cx).nav.focused.clone()?;
-        let machine =
-            (self.machines.iter()).find(|m| crate::sync::lock(&m.view).spec.host == *host)?;
-        Some(super::machines::remote_key(
-            &crate::sync::lock(&machine.view),
-            &terminal,
-        ))
     }
     /// Whether the sidebar is folded away; drawn embedded, whether the window's own is.
     pub(super) fn sidebar_folded(&self) -> bool {
@@ -590,15 +596,12 @@ impl Workbench {
         // made now, and its machine's hooks read as a window coming to the front reads them.
         if self.undrawn() {
             self.hosts.shown = true;
+            self.probe_agents(cx);
             self.sync_panes(cx);
             self.read_hooks(cx);
         }
-        match self.hosts.go.take() {
-            Some(Go::Terminal(id)) => {
-                self.focus_terminal(&id, window, cx);
-            }
-            Some(Go::Space(id)) => self.open_space_tab(&id, cx),
-            None => {}
+        if let Some(terminal) = self.hosts.go.take() {
+            self.focus_terminal(&terminal, window, cx);
         }
     }
     /// The status bar's way back, on another machine's workbench drawn in this window.
@@ -627,7 +630,7 @@ impl Workbench {
     pub(super) fn open_on_host(
         &mut self,
         index: usize,
-        go: Go,
+        go: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -729,28 +732,34 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let go = space.map(|s| Go::Space(s.to_owned()));
-        self.show_host(host.to_owned(), go, window, cx);
+        if let Some(id) = space
+            && self.machine_view_by_host(host).is_some()
+        {
+            self.show_space(&SpaceFilter::new(Some(host), id), cx);
+        } else {
+            self.show_host(host.to_owned(), None, window, cx);
+        }
     }
     /// `host`'s space chip in this sidebar clicked.
     pub fn visual_pick_machine_space(
         &mut self,
         host: &str,
         space: &str,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let index = (self.machines.iter())
-            .position(|m| crate::sync::lock(&m.view).spec.host == host)
-            .expect("a machine in machines.json");
-        self.pick_machine_space(index, space, window, cx);
+        self.click_space_chip(
+            SpaceFilter {
+                host: Some(host.into()),
+                id: space.into(),
+            },
+            cx,
+        );
     }
     /// The one space of another machine the list is narrowed to.
     pub fn visual_machine_space_filter(&self) -> Option<String> {
-        self.sidebar
-            .machine_space
-            .as_ref()
-            .map(|(_, id)| id.clone())
+        let target = self.sidebar.space_filter.as_ref()?;
+        target.host.as_ref().map(|_| target.id.clone())
     }
     pub fn visual_show_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_home(window, cx);
@@ -763,16 +772,17 @@ impl Workbench {
         let host = self.hosts.showing.clone()?;
         let view = self.hosted_view()?;
         let w = view.read(cx);
-        let space = match &w.hosts.go {
-            Some(Go::Space(id)) => Some(id.clone()),
-            Some(Go::Terminal(id)) => w.workspace.terminal_tab(id).map(|t| t.space.clone()),
-            None => None,
-        };
+        let space = w
+            .hosts
+            .go
+            .as_ref()
+            .and_then(|id| w.workspace.terminal_tab(id))
+            .map(|t| t.space.clone());
         Some((host, space.unwrap_or_else(|| w.nav.space.clone())))
     }
     /// Whether the shown machine's space chip `id` is lit in this sidebar.
     pub fn visual_machine_chip_lit(&self, host: &str, id: &str) -> bool {
-        self.sidebar.machine_space_for(host) == Some(id)
+        self.sidebar.filtered_space(Some(host)) == Some(id)
     }
     /// Drawn embedded: how wide the window's own sidebar beside it was, None when it was
     /// not drawn beside one.

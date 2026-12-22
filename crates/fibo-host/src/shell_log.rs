@@ -4,43 +4,57 @@
 use crate::background_shells::contains;
 use std::collections::HashMap;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// The words Claude Code answers a started background task with, right before its id.
-const STARTED: [&str; 2] = ["with ID: ", "Monitor started (task "];
+/// The words Claude Code answers a started background task with, right before its id:
+/// asked for or moved by hand ("with ID: "), a Monitor, and a foreground command it moved
+/// itself after 600 s ("Command was moved to the background (ID: …) after running for 600s").
+const STARTED: [&str; 3] = ["with ID: ", "Monitor started (task ", "background (ID: "];
 
 /// `(task id, command)` for each of `ids` that this session started. A subagent's tasks are
 /// listed with the session's but logged only in its own file, so those files are read for
-/// whatever the session's own log does not have.
-pub fn commands_in_session(log: &Path, ids: &[String]) -> io::Result<Vec<(String, String)>> {
-    let mut out = Vec::new();
-    commands_in_log(log, ids, &mut out)?;
-    for sub in subagent_logs(&log.with_extension("").join("subagents")) {
-        if out.len() >= ids.len() {
-            break;
-        }
-        // One unreadable subagent must not cost the others' commands.
-        if let Err(e) = commands_in_log(&sub, ids, &mut out) {
-            eprintln!("background shells: {}: {e}", sub.display());
-        }
+/// whatever the session's own log does not have. Keep confirmed matches in `out` even on
+/// error: only missing ids need another look.
+pub fn commands_in_session(
+    log: &Path,
+    ids: &[String],
+    out: &mut Vec<(String, String)>,
+) -> io::Result<()> {
+    commands_in_log(log, ids, out)?;
+    if out.len() == ids.len() {
+        return Ok(());
     }
-    Ok(out)
+    match std::fs::read_dir(log.with_extension("").join("subagents")) {
+        Ok(entries) => subagent_commands(entries, ids, out),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
-/// Subagent logs under `dir`, at any depth: a workflow's are in their own folder.
-fn subagent_logs(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return vec![];
-    };
-    let mut logs = Vec::new();
-    for path in entries.flatten().map(|e| e.path()) {
-        if path.is_dir() {
-            logs.extend(subagent_logs(&path));
-        } else if path.extension().is_some_and(|x| x == "jsonl") {
-            logs.push(path);
+/// A workflow has its own folder. Keep looking at siblings if any one file is unreadable.
+fn subagent_commands(
+    entries: std::fs::ReadDir,
+    ids: &[String],
+    out: &mut Vec<(String, String)>,
+) -> io::Result<()> {
+    let mut result = Ok(());
+    for entry in entries {
+        let read = entry.and_then(|entry| {
+            let path = entry.path();
+            if std::fs::metadata(&path)?.is_dir() {
+                subagent_commands(std::fs::read_dir(path)?, ids, out)
+            } else if path.extension().is_some_and(|x| x == "jsonl") {
+                commands_in_log(&path, ids, out)
+            } else {
+                Ok(())
+            }
+        });
+        if out.len() == ids.len() {
+            return Ok(());
         }
+        result = result.and(read);
     }
-    logs
+    result
 }
 
 fn commands_in_log(log: &Path, ids: &[String], out: &mut Vec<(String, String)>) -> io::Result<()> {
@@ -90,6 +104,7 @@ fn commands_in_log(log: &Path, ids: &[String], out: &mut Vec<(String, String)>) 
 mod tests {
     use super::*;
     use std::fs;
+    use std::path::PathBuf;
 
     fn temp() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("kl-shells-{}", uuid::Uuid::new_v4()));
@@ -132,11 +147,47 @@ mod tests {
         let dir = temp();
         let log = dir.join("s.jsonl");
         fs::write(&log, rows.join("\n")).unwrap();
-        let got = commands_in_session(&log, &ids(&["aaa", "bbb"])).unwrap();
+        let mut got = Vec::new();
+        commands_in_session(&log, &ids(&["aaa", "bbb"]), &mut got).unwrap();
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             got,
             pairs(&[("aaa", "sleep 1; echo 'one'"), ("bbb", "cargo test")])
+        );
+    }
+
+    /// A foreground command Claude Code moved to the background itself, at its 600 s limit,
+    /// as 2.1.351 writes it: its output can come first, in the same answer.
+    #[test]
+    fn a_command_moved_to_the_background_at_the_time_limit_is_found() {
+        let dir = temp();
+        let log = dir.join("s.jsonl");
+        fs::write(
+            &log,
+            call(
+                "Bash",
+                "t1",
+                "until done; do sleep 30; done",
+                "Command was moved to the background (ID: bojf) after running for 600s, \
+                 the maximum for a foreground command. Output is being written to: /x",
+            ) + &call(
+                "Bash",
+                "t2",
+                "cleanup; wait for rollout",
+                "cleaned\nCommand was moved to the background (ID: bg6h) after running for 600s",
+            ),
+        )
+        .unwrap();
+        let mut got = Vec::new();
+        commands_in_session(&log, &ids(&["bojf", "bg6h"]), &mut got).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        got.sort();
+        assert_eq!(
+            got,
+            pairs(&[
+                ("bg6h", "cleanup; wait for rollout"),
+                ("bojf", "until done; do sleep 30; done"),
+            ])
         );
     }
 
@@ -186,8 +237,8 @@ mod tests {
         .unwrap();
         // Not a log, even with the words in it.
         fs::write(subs.join("agent-a.meta.json"), "with ID: other").unwrap();
-        let mut got =
-            commands_in_session(&log, &ids(&["main", "sub", "mon", "wf", "other"])).unwrap();
+        let mut got = Vec::new();
+        commands_in_session(&log, &ids(&["main", "sub", "mon", "wf", "other"]), &mut got).unwrap();
         fs::remove_dir_all(&dir).unwrap();
         got.sort();
         assert_eq!(
@@ -201,14 +252,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_unreadable_subagent_directory_is_not_an_empty_search() {
+        let dir = temp();
+        let log = dir.join("s.jsonl");
+        fs::write(&log, "").unwrap();
+        fs::create_dir(dir.join("s")).unwrap();
+        fs::write(dir.join("s/subagents"), "not a directory").unwrap();
+        assert!(commands_in_session(&log, &ids(&["a"]), &mut vec![]).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// The session's own log is what a restart cannot do without; its subagents are extra.
     #[test]
     fn a_session_without_a_log_is_an_error_and_without_subagents_is_not() {
         let dir = temp();
         let log = dir.join("s.jsonl");
-        assert!(commands_in_session(&log, &ids(&["a"])).is_err());
+        assert!(commands_in_session(&log, &ids(&["a"]), &mut vec![]).is_err());
         fs::write(&log, "").unwrap();
-        assert!(commands_in_session(&log, &ids(&["a"])).unwrap().is_empty());
+        let mut got = Vec::new();
+        commands_in_session(&log, &ids(&["a"]), &mut got).unwrap();
+        assert!(got.is_empty());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

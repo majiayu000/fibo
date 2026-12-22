@@ -48,3 +48,11 @@ bun run typecheck && bun run lint && bun test
 ## More Information
 
 [中继配置说明](../relay/self-host.md) · [手机构建说明](../../mobile/README.md) · [审批归属校验](2026-12-03-phone-approval-read-scope.md) · [Expo SDK 58 通知模块](https://docs.expo.dev/versions/v58.0.0/sdk/notifications/)
+
+## 2026-12-16　提醒送达与审批资格分开
+
+一次等待由 Host 的等待标识决定。同一问题补齐轮次、修改提示文字时保留送达记录。原本只有提示，后来第一次获得可核实的审批动作时，允许升级一次。换了提问的子 Agent、程序明确换了请求，或原题结束再问，按新问题处理。声音和送达记录都不授予批准权限。动作失效时收回旧按钮，不能让晚到的撤销清掉新问题。
+
+手机保留原有一小时的进程内去重。暂停且仍要处理的会话计入非紧急摘要，暂停本身不发完成推送。插件仍能观察中断事件。历史列表范围不变。
+
+可用 `cargo test -p fibo-host --bin fibo -- relay::push`、`cargo test -p fibo-host --lib -- http_ask wait:: events::` 以及手机目录中的 `bun test test/inbox.test.ts` 复核。

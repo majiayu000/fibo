@@ -303,13 +303,33 @@ impl Remote {
             .to_owned()
     }
     pub fn scoped(&mut self, mut request: Value) -> Value {
-        let list = self.ok(json!({ "op": "list" }));
-        let card = (list["terminals"].as_array().unwrap().iter())
-            .find(|c| c["id"] == request["terminal"])
-            .expect("the fixture's terminal is on the list");
-        request["session"] = card["session"].clone();
-        request["turn"] = card["turn"].as_str().unwrap_or_default().into();
-        request
+        // The transcript can say "working" before the host has identified the process.
+        // Scope a stop from one complete card, before sending the request even once.
+        let stop = request["op"] == "stop";
+        let until = Instant::now() + Duration::from_secs(30);
+        loop {
+            let list = self.ok(json!({ "op": "list" }));
+            let card = (list["terminals"].as_array().unwrap().iter())
+                .find(|c| c["id"] == request["terminal"])
+                .expect("the fixture's terminal is on the list");
+            if stop && card["run"].as_str().is_none_or(str::is_empty) {
+                assert!(
+                    Instant::now() < until,
+                    "no execution identified for {}",
+                    request["terminal"]
+                );
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+            request["session"] = card["session"].clone();
+            if stop {
+                request["running_turn"] = card["turn"].clone();
+                request["run"] = card["run"].clone();
+            } else {
+                request["turn"] = card["turn"].as_str().unwrap_or_default().into();
+            }
+            return request;
+        }
     }
     pub fn ok_control(&mut self, request: Value) -> Value {
         let request = self.scoped(request);

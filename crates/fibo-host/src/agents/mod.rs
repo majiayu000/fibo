@@ -17,6 +17,8 @@ mod claude_attach;
 pub mod claude_quota;
 mod claude_subagent_end;
 mod claude_suggestion;
+mod composer;
+pub(crate) use composer::{composer, Composer};
 pub(crate) mod claude_workflows;
 pub(crate) mod codex;
 mod codex_background;
@@ -35,6 +37,8 @@ mod hermes_store;
 pub mod hooks;
 mod kimi;
 pub mod launch;
+pub(crate) mod limits;
+pub(crate) mod menus;
 pub mod modes;
 pub mod modes_drive;
 pub use tool_lines::{describe_tool, Described, ToolCallLine, ToolOutput};
@@ -218,6 +222,11 @@ pub trait Adapter: Sync {
     /// (a status-line snapshot, its own log), asked each time conversation `id`'s
     /// transcript grows. None: it records none outside the transcript.
     fn account(&self, _transcript: &Path, _id: &str) -> Option<fibo_core::quota::Quota> {
+        None
+    }
+    /// How to ask the account for its limits as they are now, for a CLI whose
+    /// `AgentSpec::asks_limits` says so.
+    fn limits(&self) -> Option<&'static limits::Limits> {
         None
     }
     /// Whether a file under the root is a transcript.
@@ -534,6 +543,15 @@ fn program_name(path: &str) -> &str {
         Some(at) if name[at..].eq_ignore_ascii_case(".exe") => &name[..at],
         _ => name,
     }
+}
+
+/// A shebang leaves the npm bin link in argv, even when the package script
+/// itself has another name. Match only the interpreter's entry point.
+fn npm_bin(program: &str, script: &str, name: &str) -> bool {
+    matches!(program, "node" | "bun")
+        && script
+            .strip_suffix(name)
+            .is_some_and(|dir| dir.ends_with("/bin/") || dir.ends_with("/node_modules/.bin/"))
 }
 
 fn is_interpreter(program: &str) -> bool {

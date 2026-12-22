@@ -70,6 +70,8 @@ mod restart_binding;
 mod resume_recovery;
 #[path = "managed_session/review_complete.rs"]
 mod review_complete;
+#[path = "managed_session/review_say.rs"]
+mod review_say;
 #[path = "managed_session/started.rs"]
 mod started;
 #[path = "managed_session/status.rs"]
@@ -78,6 +80,8 @@ mod status;
 mod terminal_io;
 #[path = "managed_session/todo.rs"]
 mod todo;
+#[path = "managed_session/todo_due.rs"]
+mod todo_due;
 #[path = "managed_session/two_relays.rs"]
 mod two_relays;
 
@@ -101,7 +105,7 @@ fn daemon_fixture() {
         (Agent::Grok, root.join("grok-home/sessions")),
     ];
     if std::env::var_os("MOORING_FIXTURE_TAKEOVER").is_some() {
-        fibo_host::serve_taking_over(&root, roots, 7).unwrap();
+        fibo_host::serve_taking_over(&root, roots, 7, None).unwrap();
     } else {
         fibo_host::serve_with_roots(&root, roots).unwrap();
     }

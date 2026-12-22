@@ -110,6 +110,9 @@ fn a_phone_notes_closes_and_reopens_a_todo_and_only_with_full_control() {
     r.error(json!({ "op": "todoadd", "title": "x", "space": "nowhere" }));
     let add = json!({ "op": "todoadd", "title": " 修键盘 ", "said": "输入法挡住了", "space": "p", "request": "a1" });
     r.ok(add.clone());
+    let mut other = add.clone();
+    other["said"] = json!("另一条说明");
+    assert!(r.error(other).contains("请求号"));
     r.ok(add);
     let w = h.workspace();
     assert_eq!(w.tasks.len(), 1, "a resend adds it once");
@@ -165,6 +168,12 @@ fn a_phone_notes_closes_and_reopens_a_todo_and_only_with_full_control() {
         "a phone without a decision proof cannot close a todo"
     );
     let receipt = r.ok(close.clone());
+    assert!(r
+        .error(set(open.clone(), json!("Abandoned"), &version, "done"))
+        .contains("请求号"));
+    let mut another = close.clone();
+    another["version"] = json!("another");
+    assert!(r.error(another).contains("请求号"));
     assert!(receipt["version"].is_string());
     assert_eq!(current(), Outcome::Completed);
     assert_eq!(listed(&mut r), json!([]));

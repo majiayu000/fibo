@@ -69,16 +69,23 @@ impl Adapter for Hermes {
                 p.message(false, text(&v["content"]), at, src, false);
                 if let Some(calls) = calls {
                     for c in calls {
-                        p.tool(
-                            c["id"].as_str().unwrap_or(""),
-                            match c["function"]["name"].as_str().unwrap_or("") {
-                                "clarify" => "AskUserQuestion",
-                                name => name,
-                            },
-                            input(&c["function"]["arguments"]),
-                            at,
-                            src,
-                        );
+                        let function = &c["function"];
+                        let name = function["name"].as_str().unwrap_or("");
+                        let mut args = input(&function["arguments"]);
+                        let tool = if name == "clarify" {
+                            if let Some(questions) =
+                                args.get_mut("questions").and_then(Value::as_array_mut)
+                            {
+                                for q in questions.iter_mut().filter(|q| q.is_object()) {
+                                    q["options"] = q["choices"].take();
+                                    q["multiSelect"] = q["multi_select"].take();
+                                }
+                            }
+                            "AskUserQuestion"
+                        } else {
+                            name
+                        };
+                        p.tool(c["id"].as_str().unwrap_or(""), tool, args, at, src);
                     }
                 }
                 // A stored assistant message may be an intermediate response. Hermes

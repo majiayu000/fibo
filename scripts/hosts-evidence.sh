@@ -29,7 +29,10 @@ mkdir -p "$R/farhome/code/api" "$R/farhome/code/a-api-old" "$R/farhome/api"
   git init -q -b fixture-remote
   git -c user.name=Fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m fixture
 )
+# Opposite login profiles make it observable if either picker consults the other host.
 mkdir -m 700 "$R/far" "$R/rt"
+printf '%s\n' 'export PATH=/usr/bin:/bin:/usr/sbin:/sbin' 'alias claude=:' > "$R/home/.bash_profile"
+printf '%s\n' 'export PATH=/usr/bin:/bin:/usr/sbin:/sbin' 'alias codex=:' > "$R/farhome/.bash_profile"
 cat > "$R/bin/ssh" <<SH
 #!/bin/bash
 # Fake ssh: drops options and the host. \`-N -L here:there\` links here to there and stays
@@ -53,7 +56,7 @@ chmod +x "$R/bin/ssh"
 printf '#!/bin/sh\nMOORING_RUNTIME=%s/far exec %s/target/debug/fibo "$@"\n' "$R" "$REPO" > "$R/far-fibo"
 chmod +x "$R/far-fibo"
 printf '[{"host":"far","path":"%s/far-fibo"}]' "$R" > "$R/home/.config/fibo/machines.json"
-env -i PATH=/usr/bin:/bin HOME="$R/farhome" LANG=en_US.UTF-8 \
+env -i PATH=/usr/bin:/bin HOME="$R/farhome" SHELL=/bin/bash LANG=en_US.UTF-8 \
   "$REPO/target/debug/fibo" serve --runtime "$R/far" > "$R/far.log" 2>&1 &
 FAR=$!
 rpc() {
@@ -85,7 +88,7 @@ if [ -z "$added" ]; then
   kill $FAR 2>/dev/null
   exit 1
 fi
-PATH="$R/bin:$PATH" HOME="$R/home" MOORING_HOSTS_EVIDENCE=1 MOORING_HOSTS_FARHOME="$R/farhome" \
+PATH="$R/bin:$PATH" HOME="$R/home" SHELL=/bin/bash MOORING_HOSTS_EVIDENCE=1 MOORING_HOSTS_FARHOME="$R/farhome" \
   perl -e 'alarm 180; exec @ARGV' "$REPO/target/debug/fibo-app" --runtime "$R/rt" --visual-evidence "$R/shots" > "$R/app.log" 2>&1
 APP_STATUS=$?
 echo "app exit $APP_STATUS"

@@ -1,12 +1,14 @@
 // One approval, large: what it wants to run in big mono type, what it said just before,
 // 拒绝 and 允许, the menu's own 「don't ask again」 option in its
-// words (none when the menu has none), and 「拒绝，并告诉它…」.
+// words (none when the menu has none), and 「拒绝，并写说明…」.
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { approve, deny, oops } from '@/actions';
+import type { Ask } from '@/ui/parse';
+import { approve, canAnswer, deny, oops, saveExplanation } from '@/actions';
 import { type Card, type Machine, NOT_YET, remote, supports, useHub } from '@/remote/hub';
-import { approvalScope, useAsk } from '@/remote/useAsk';
+import { approvalScope } from '@/remote/agentControl';
+import { useAsk } from '@/remote/useAsk';
 import { PAGE_ANSWERS } from '@/ui/answers';
 import { cardTitle } from '@/ui/format';
 import { SpaceMark } from '@/ui/icons';
@@ -23,18 +25,64 @@ export default function Approve() {
   const { machines } = useHub();
   const m = machines.find((x) => x.id === machine);
   const card = m?.cards.find((c) => c.id === terminal);
-  // A terminal can name another conversation or turn while this route stays open.
-  const key = JSON.stringify([machine, terminal, ...approvalScope(card)]);
-  return <Approval key={key} machine={machine} terminal={terminal} m={m} card={card} />;
+  // A card can disappear or change while the user is typing. Keep the dialog
+  // and its original target alive independently of the current card.
+  const [note, setNote] = useState<{ machine: string; card: Card; ask: Ask } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
+  const paired = note?.machine === machine && !!note?.ask.device && note.ask.device === m?.link.device;
+  const current = paired && terminal === note.card.id && canAnswer(m, note.card, note.ask) && supports(m, 'send');
+
+  async function save(text: string) {
+    if (!note || !paired || saving.current) return;
+    saving.current = true;
+    setBusy(true);
+    try {
+      if (current) {
+        if (!(await deny(note.machine, note.card, note.ask, text))) return;
+      } else {
+        saveExplanation(note.machine, note.card, note.ask, text);
+      }
+      setNote(null);
+      oops(current
+        ? tr('已拒绝，说明已存到原对话草稿，确认后再发送')
+        : tr('说明已存到原对话草稿，没有发送'));
+    } catch (e) {
+      oops((e as Error).message);
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }
+
+  const key = JSON.stringify([machine, m?.link.device, terminal, ...approvalScope(card)]);
+  return (
+    <>
+      <Approval key={key} machine={machine} terminal={terminal} m={m} card={card}
+        onTell={(card, ask) => setNote({ machine, card: { ...card }, ask: { ...ask } })} />
+      <SayDialog
+        visible={!!note}
+        busy={busy}
+        disabled={!paired}
+        title={!paired ? tr('配对已变化，说明没有保存，请复制后再关闭')
+          : current ? tr('拒绝审批，说明留在原对话草稿里') : tr('审批或权限已变化，说明没有发送')}
+        placeholder={tr('比如：先别推，等我回来看一眼')}
+        action={current ? tr('拒绝并存草稿') : tr('存到原对话草稿')}
+        onClose={() => { if (!saving.current) setNote(null); }}
+        onSend={save}
+      />
+    </>
+  );
 }
 
-function Approval({ machine, terminal, m, card }: { machine: string; terminal: string; m?: Machine; card?: Card }) {
+function Approval({ machine, terminal, m, card, onTell }: {
+  machine: string; terminal: string; m?: Machine; card?: Card; onTell: (card: Card, ask: Ask) => void;
+}) {
   const t = useTheme();
   const bottom = useBottom();
   const online = m?.status === 'online';
-  const ask = useAsk(machine, card, online);
+  const ask = useAsk(machine, card, online, m?.link.device);
   const [said, setSaid] = useState('');
-  const [telling, setTelling] = useState(false);
   const [busy, setBusy] = useState(false);
   const answering = useRef(false);
   const visit = useRef<symbol | null>(null);
@@ -62,13 +110,13 @@ function Approval({ machine, terminal, m, card }: { machine: string; terminal: s
   }, [online, machine, terminal, session]);
 
   // What it asks arrives after the page does; 允许 waits until that has been up a moment.
-  const settled = useSettled(JSON.stringify([ask.subject, ask.note, ask.detail, ask.always]));
+  const settled = useSettled(JSON.stringify([ask.device, ask.instance, ask.subject, ask.note, ask.detail, ask.always]));
   const off = busy || !settled.ready;
   const gone = !card?.approval;
-  const can = !!card?.session && supports(m, 'approvalscope');
+  const can = !!card && canAnswer(m, card, ask);
   const space = m && card ? spaceName(m, card) : '';
 
-  async function run(f: () => Promise<boolean>, closeTell = false) {
+  async function run(f: () => Promise<boolean>) {
     const started = visit.current;
     if (!started || answering.current || !settled.passes()) return;
     answering.current = true;
@@ -76,7 +124,6 @@ function Approval({ machine, terminal, m, card }: { machine: string; terminal: s
     try {
       const done = await f();
       if (done && visit.current === started) {
-        if (closeTell) setTelling(false);
         router.back();
       }
     } catch (e) {
@@ -146,9 +193,10 @@ function Approval({ machine, terminal, m, card }: { machine: string; terminal: s
                 ))}
               </View>
             ) : online && (
-              <Notice text={supports(m, 'approvalscope')
-                ? tr('审批所属的对话已变，请重新打开审批')
-                : supports(m, 'answer') ? tr(NOT_YET) : tr('这台手机的权限是「只看」，不能答审批')} />
+              <Notice text={!supports(m, 'answer') ? tr('这台手机的权限是「只看」，不能答审批')
+                : !supports(m, 'approvalscope') ? tr(NOT_YET)
+                  : !card.wait_instance ? tr('无法确认这次审批，请在电脑上处理')
+                    : tr('审批信息还未核实，请稍候或在电脑上处理')} />
             )}
           </View>
         )}
@@ -166,23 +214,12 @@ function Approval({ machine, terminal, m, card }: { machine: string; terminal: s
               />
             )}
             {supports(m, 'send') && (
-              <Wide kind="outline" height={46} label={tr('拒绝，并告诉它…')} disabled={busy} onPress={() => setTelling(true)} textStyle={{ fontSize: 15, fontWeight: '500' }} />
+              <Wide kind="outline" height={46} label={tr('拒绝，并写说明…')} disabled={off} onPress={() => { if (settled.passes()) onTell(card, ask); }} textStyle={{ fontSize: 15, fontWeight: '500' }} />
             )}
           </View>
         )}
         {gone && card && <Notice text={tr('电脑上这个审批已经答过或者取消了。')} />}
       </ScrollView>
-      <SayDialog
-        visible={telling}
-        title={tr('拒绝，并告诉它')}
-        placeholder={tr('比如：先别推，等我回来看一眼')}
-        action={tr('拒绝并发送')}
-        onClose={() => setTelling(false)}
-        onSend={(text) => {
-          if (!card) return;
-          run(() => deny(machine, card, ask, text), true);
-        }}
-      />
     </View>
   );
 }

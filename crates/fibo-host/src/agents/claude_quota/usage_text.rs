@@ -2,19 +2,15 @@
 //! interface, so whatever it can't tell is an error: that is not knowing, and the last reading
 //! stays. "No limits" is only what it says when it prints nothing but the session's cost (an API
 //! key, or no sign-in).
-use jiff::{civil, tz::TimeZone, Timestamp, ToSpan};
+use fibo_core::quota_limit::reset_time;
 use regex::Regex;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
 const SESSION: i64 = 5 * 3600;
 const WEEK: i64 = 7 * 86_400;
-const SLACK: i64 = 86_400;
 /// From here on the account's own window, the next read comes sooner.
 const NEAR: f64 = 90.;
-const MONTHS: [&str; 12] = [
-    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
-];
 
 macro_rules! pattern {
     ($name:ident, $text:literal) => {
@@ -37,11 +33,6 @@ pattern!(
 pattern!(
     window,
     r"^Current (session|week(?: \(([^)]+)\))?):\s*([0-9.]+)% used(?:\s*·\s*resets (.+))?$"
-);
-pattern!(clock, r"(?i)^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$");
-pattern!(
-    dated,
-    r"^([A-Za-z]{3})[a-z]* (\d{1,2})(?:, (\d{4}))?(?: at|,) (.+)$"
 );
 pattern!(colors, "\u{1b}\\[[0-9;]*m");
 
@@ -123,70 +114,6 @@ fn strip_only(scope: &str) -> &str {
 
 fn reading(used: f64, resets: &str, now: i64, span: i64) -> Value {
     json!({ "used": used, "resets_at": reset_time(resets, now, span) })
-}
-
-/// "Nov 7 at 3:49pm (Asia/Shanghai)", "Oct 9, 2:59pm (UTC)", "Oct 9, 2026 at 3pm", "3pm (UTC)".
-/// A window is never further ahead than its length, which settles the year or the day. 0 when
-/// it reads as none of them: a window then says nothing of when, rather than the wrong time.
-fn reset_time(text: &str, now: i64, span: i64) -> i64 {
-    let mut s = text.trim();
-    let mut zone = TimeZone::system();
-    if let (Some(open), true) = (s.rfind('('), s.ends_with(')')) {
-        if let Ok(named) = TimeZone::get(&s[open + 1..s.len() - 1]) {
-            zone = named;
-        }
-        s = s[..open].trim();
-    }
-    let Ok(at) = Timestamp::from_second(now) else {
-        return 0;
-    };
-    let today = at.to_zoned(zone.clone()).date();
-    let moment = |date: civil::Date, (h, m): (i8, i8)| -> Option<i64> {
-        let local = civil::DateTime::new(date.year(), date.month(), date.day(), h, m, 0, 0).ok()?;
-        Some(local.to_zoned(zone.clone()).ok()?.timestamp().as_second())
-    };
-    if let Some(d) = dated().captures(s) {
-        let month = d[1].to_ascii_lowercase();
-        let Some(month) = MONTHS.iter().position(|m| *m == month) else {
-            return 0;
-        };
-        let (Some(time), Ok(day)) = (hour_minute(&d[4]), d[2].parse::<i8>()) else {
-            return 0;
-        };
-        let on = |year: i16| civil::Date::new(year, month as i8 + 1, day).ok();
-        if let Some(year) = d.get(3).and_then(|y| y.as_str().parse().ok()) {
-            return on(year).and_then(|x| moment(x, time)).unwrap_or(0);
-        }
-        let mut past = 0;
-        for year in today.year() - 1..=today.year() + 1 {
-            let Some(r) = on(year).and_then(|x| moment(x, time)) else {
-                continue;
-            };
-            if r >= now - SLACK && r <= now + span + SLACK {
-                return r;
-            }
-            if r < now {
-                past = r;
-            }
-        }
-        return past;
-    }
-    let Some(time) = hour_minute(s) else {
-        return 0;
-    };
-    (0..=2)
-        .filter_map(|d: i64| today.checked_add(d.days()).ok())
-        .filter_map(|date| moment(date, time))
-        .find(|r| *r > now)
-        .unwrap_or(0)
-}
-
-fn hour_minute(text: &str) -> Option<(i8, i8)> {
-    let m = clock().captures(text.trim())?;
-    let pm = m[3].eq_ignore_ascii_case("pm");
-    let hour = m[1].parse::<i8>().ok()? % 12 + if pm { 12 } else { 0 };
-    let minute = m.get(2).map_or(Some(0), |x| x.as_str().parse().ok())?;
-    Some((hour, minute))
 }
 
 #[cfg(test)]

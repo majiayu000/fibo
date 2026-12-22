@@ -33,7 +33,7 @@ impl Workbench {
         if !undrawn
             && !self.store.busy()
             && self.tasks.chosen_agent.is_none()
-            && !self.store.has_queued_agent()
+            && !self.store.agent_waits()
             && let Some(id) = reopen_candidate(&self.workspace, &ids, &self.layout.reopened)
         {
             self.layout.reopened.insert(id.clone());

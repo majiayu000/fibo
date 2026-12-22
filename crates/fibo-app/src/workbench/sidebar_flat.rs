@@ -297,8 +297,6 @@ impl Workbench {
         let quiet = there.is_some_and(|r| r.quiet());
         let dropped = there.is_some_and(|r| r.dropped());
         let done = g == Status::Closed;
-        let fold_remote =
-            done && there.is_some_and(|_| completed_card_needed(&from.workspace, session));
         let unfolded = done && self.layout.done_open.as_deref() == Some(key.as_str());
         // Subagents take the second line, except on a row that asks you something.
         let subs = from
@@ -347,7 +345,11 @@ impl Workbench {
         // Narrowed to one space, every row's space is the same and goes unsaid.
         let narrowed = match there {
             None => self.space_filter().is_some(),
-            Some(_) => self.machine_scope().is_some() && self.sidebar.machine_space.is_some(),
+            Some(_) => self
+                .sidebar
+                .machine_scope
+                .as_deref()
+                .is_some_and(|h| self.sidebar.filtered_space(Some(h)).is_some()),
         };
         let session_space = from.workspace.session_space(session);
         let space = session_space
@@ -416,7 +418,7 @@ impl Workbench {
         } else {
             line.flex_1().min_w_0()
         };
-        let place = there.map(|r| (r.index, r.target().to_owned()));
+        let host = there.map(|r| r.host.clone());
         let there_tip = there.and_then(|r| self.there_tip(r));
         let local_tip = there_tip.is_none().then(|| {
             from.session_hover_tip(
@@ -460,13 +462,17 @@ impl Workbench {
                         d.child(self.subagent_line(&key, subs, subs_live, subs_open, cx))
                             .when(subs_open, |d| {
                                 let row = session.clone();
-                                let place = place.clone();
+                                let host = host.clone();
+                                let done_key = done.then(|| key.clone());
                                 let click: super::sidebar_subagents::Click =
-                                    std::rc::Rc::new(move |this, window, cx| match &place {
-                                        Some((index, terminal)) => {
-                                            this.click_there(*index, terminal, false, window, cx)
-                                        }
-                                        None => this.click_row(&row, done, window, cx),
+                                    std::rc::Rc::new(move |this, window, cx| {
+                                        this.click_row(
+                                            host.as_deref(),
+                                            &row,
+                                            done_key.as_deref(),
+                                            window,
+                                            cx,
+                                        )
                                     });
                                 d.child(self.subagent_tree(&key, click, subs, subs_live, cx))
                             })
@@ -488,37 +494,39 @@ impl Workbench {
                 ))
             })
             // The hover card would cover the right-click menu.
-            .when(
-                self.layout.session_menu.is_none() && self.layout.remote_menu.is_none(),
-                |d| match (local_tip, there_tip) {
+            .when(self.layout.session_menu.is_none(), |d| {
+                match (local_tip, there_tip) {
                     (Some(tip), _) => d.tooltip(tip),
                     (None, Some(tip)) => d.tooltip(super::diagnostics::tip_lines(tip)),
                     (None, None) => d,
-                },
-            );
-        let row = match there {
-            None => row.on_mouse_down(
+                }
+            });
+        let row = row.when(!quiet && !dropped, |row| {
+            row.on_mouse_down(
                 gpui::MouseButton::Right,
-                self.open_session_menu(session, cx),
-            ),
-            Some(r) if !quiet && r.online => {
-                row.on_mouse_down(gpui::MouseButton::Right, self.open_remote_menu(r, cx))
-            }
-            Some(_) => row,
-        };
+                self.open_session_menu(there.map(|r| r.host.clone()), session, cx),
+            )
+        });
         let key_click = key.clone();
         let row = row.when(!dropped, |d| {
             d.on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    let rename = event.click_count() == 2;
-                    match &place {
-                        Some(_) if fold_remote && !rename => this.toggle_done(&key_click, cx),
-                        Some((index, terminal)) => {
-                            this.layout.done_open = None;
-                            this.click_there(*index, terminal, rename, window, cx)
-                        }
-                        None if rename => this.rename_session(&open.id, window, cx),
-                        None => this.click_row(&open, done, window, cx),
+                    if event.click_count() == 2 {
+                        this.dispatch_session_action(
+                            host.as_deref(),
+                            &open.id,
+                            &SessionAction::Rename,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        this.click_row(
+                            host.as_deref(),
+                            &open,
+                            done.then_some(&key_click),
+                            window,
+                            cx,
+                        );
                     }
                 }),
             )
@@ -526,26 +534,6 @@ impl Workbench {
         match there.filter(|r| r.quiet()) {
             Some(r) => self.machine_menu_on(row, r.index, cx),
             None => row,
-        }
-    }
-    /// A row's click, or a click on a branch under it.
-    pub(super) fn click_row(
-        &mut self,
-        session: &AgentSession,
-        done: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if done && completed_card_needed(&self.workspace, session) {
-            self.toggle_done(&session.id, cx);
-            return;
-        }
-        self.layout.done_open = None;
-        if done {
-            self.close_peek(cx);
-            self.open_session(session, window, cx);
-        } else {
-            self.peek_or_open(session, window, cx);
         }
     }
     /// Unfolds the ✓ row keyed `key`, or folds it when it is the one unfolded.
@@ -566,7 +554,7 @@ impl Workbench {
         session: &AgentSession,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let place = there.map(|r| (r.index, r.target().to_owned()));
+        let host = there.map(|r| r.host.clone());
         let said = from
             .workspace
             .content
@@ -578,7 +566,11 @@ impl Workbench {
                     .find(|l| !l.is_empty())
             })
             .unwrap_or_else(|| t!("没有留下回复").into());
-        let (resume, undo) = (session.clone(), session.clone());
+        let id = session.id.clone();
+        let undo = SessionAction::Settle(
+            Outcome::Open,
+            Box::new(ShownSession::capture(&from.workspace, session)),
+        );
         let action = |id: String, text: &'static str| {
             div()
                 .id(gpui::SharedString::from(id))
@@ -616,20 +608,18 @@ impl Workbench {
                     .child(
                         action(format!("done-resume-{}", session.id), t!("继续对话")).on_click(
                             cx.listener({
-                                let place = place.clone();
+                                let host = host.clone();
+                                let id = id.clone();
                                 move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     this.layout.done_open = None;
-                                    match &place {
-                                        Some((index, target)) => this.remote_action(
-                                            *index,
-                                            target,
-                                            &SessionAction::Continue,
-                                            window,
-                                            cx,
-                                        ),
-                                        None => this.continue_session(&resume, window, cx),
-                                    }
+                                    this.dispatch_session_action(
+                                        host.as_deref(),
+                                        &id,
+                                        &SessionAction::Continue,
+                                        window,
+                                        cx,
+                                    );
                                 }
                             }),
                         ),
@@ -639,16 +629,13 @@ impl Workbench {
                             cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.layout.done_open = None;
-                                match &place {
-                                    Some((index, target)) => this.remote_action(
-                                        *index,
-                                        target,
-                                        &SessionAction::Settle(Outcome::Open),
-                                        window,
-                                        cx,
-                                    ),
-                                    None => this.settle_session(&undo, Outcome::Open, false, cx),
-                                }
+                                this.dispatch_session_action(
+                                    host.as_deref(),
+                                    &id,
+                                    &undo,
+                                    window,
+                                    cx,
+                                );
                             }),
                         ),
                     ),
