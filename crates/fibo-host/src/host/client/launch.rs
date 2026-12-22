@@ -24,7 +24,7 @@ enum Placement {
     },
 }
 
-pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
+pub(in crate::host) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
     dispatch_with(shared, request, pty::spawn_with_token)
 }
 

@@ -672,6 +672,8 @@ pub use edit::{AgentRun, Edit, RunStamp, SeenSession, Setting};
 mod pins;
 mod scheduled;
 pub use scheduled::{Dropped, Hold, Schedule, Scheduled, Step, Work};
+mod scheduled_start;
+pub use scheduled_start::{ON_TIME, START_HOUR, TaskStart};
 mod shared_row;
 pub use shared_row::SharedRow;
 mod seen_turns;

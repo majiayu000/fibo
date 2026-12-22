@@ -165,6 +165,7 @@ impl Workbench {
                 (self.workspace.task_logs.get(&task.id)).and_then(|l| l.notes.last()),
                 |d, note| d.child(card_quote(note.text.clone())),
             )
+            .children(self.due_start_line(&task.id, cx))
             .child(
                 div()
                     .flex()

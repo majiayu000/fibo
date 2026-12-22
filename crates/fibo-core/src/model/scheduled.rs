@@ -6,7 +6,7 @@ use super::*;
 use crate::content::Turn;
 use std::collections::BTreeMap;
 
-/// Session (for `Work::Continue`) -> what waits for it. None in `Workspace::scheduled`: a
+/// Session (for `Work::Continue`) or todo (for `Work::Start`) -> what waits for it. None in `Workspace::scheduled`: a
 /// host from before it, whose windows then offer none of this.
 pub type Schedule = BTreeMap<String, Scheduled>;
 
@@ -28,6 +28,8 @@ pub enum Work {
         terminal: String,
         turn: String,
     },
+    /// Start the todo as 开始 does, on its due day (`scheduled_start.rs`).
+    Start { task: String, with: TaskStart },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Step {
@@ -68,6 +70,8 @@ pub enum Hold {
     Queued,
     /// The Agent is doing something its log has not said yet, or something left running.
     Busy,
+    /// Its moment passed while nothing could run here. Only the user's yes starts it now.
+    Missed,
 }
 /// It will not act, and why.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +86,12 @@ pub enum Dropped {
     GaveUp,
     /// It was being typed when the host stopped, or the terminal did not confirm it.
     Unsure,
+    /// The todo already has a conversation working on it, or one that finished it.
+    Begun,
+    /// The folder picked for it is gone.
+    NoFolder,
+    /// The terminal could not be started.
+    Failed,
 }
 
 /// Past the moment the limit renews: the CLI drops its seconds, and clocks differ a little.
@@ -93,22 +103,18 @@ impl Scheduled {
     pub fn waiting(&self) -> bool {
         matches!(self.step, Step::Waiting { .. })
     }
-    pub fn session(&self) -> &str {
-        let Work::Continue { session, .. } = &self.work;
-        session
-    }
-    /// The moment to show: when it is due, or when a reading said to come back.
-    pub fn expected(&self) -> u64 {
-        match self.step {
-            Step::Waiting {
-                hold: Some(Hold::Spent(Some(until))),
-                ..
-            } => until.max(self.due),
-            _ => self.due,
+    /// The conversation it is for; None for a todo.
+    pub fn session(&self) -> Option<&str> {
+        match &self.work {
+            Work::Continue { session, .. } => Some(session),
+            Work::Start { .. } => None,
         }
     }
     /// One line for the card: what will happen or what came of it.
     pub fn words(&self, now: u64) -> String {
+        if let Work::Start { with, .. } = &self.work {
+            return self.start_words(with, now);
+        }
         let when = |at| crate::time::upcoming(at, now);
         match self.step {
             Step::Waiting { hold: None, .. } if self.due > now => {
@@ -140,6 +146,7 @@ impl Scheduled {
                 Hold::Prompt => t!("终端里有选择等你处理，处理完才会发").into(),
                 Hold::Draft => t!("终端输入框里有没发的字，清空后才会发").into(),
                 Hold::Busy => t!("它还有事没做完，停下后才会发").into(),
+                Hold::Missed => String::new(),
                 Hold::Queued => t!("额度已恢复，排队等前一个发完").into(),
             },
             Step::Acting { .. } => t!("正在发「继续」").into(),
@@ -150,6 +157,8 @@ impl Scheduled {
                 Dropped::Settled => t!("没有自动发：你已经收尾了"),
                 Dropped::GaveUp => t!("没有自动发：等了一天还是发不了"),
                 Dropped::Unsure => t!("不确定「继续」有没有发到，请看一眼终端"),
+                // Only a todo's.
+                Dropped::Begun | Dropped::NoFolder | Dropped::Failed => "",
             }
             .into(),
         }
@@ -183,11 +192,14 @@ impl Workspace {
     /// an answer here is final. Ask the host's stored workspace, not a snapshot: what only
     /// the screen says for now is a `Hold`.
     pub fn scheduled_refusal(&self, entry: &Scheduled) -> Option<Dropped> {
-        let Work::Continue {
-            session,
-            terminal,
-            turn,
-        } = &entry.work;
+        let (session, terminal, turn) = match &entry.work {
+            Work::Continue {
+                session,
+                terminal,
+                turn,
+            } => (session, terminal, turn),
+            Work::Start { task, .. } => return self.start_refusal(task),
+        };
         let Some(s) = self.agent_sessions.iter().find(|s| &s.id == session) else {
             return Some(Dropped::Moved);
         };
@@ -251,11 +263,19 @@ impl Workspace {
     }
     /// After the host that was typing it is gone: whether it arrived cannot be known.
     pub fn settle_interrupted_schedule(&mut self, now: u64) {
+        let here = &self.terminals;
         for entry in self.scheduled.iter_mut().flat_map(|all| all.values_mut()) {
             if matches!(entry.step, Step::Acting { .. }) {
-                entry.step = Step::Dropped {
-                    at: now,
-                    why: Dropped::Unsure,
+                // A start is stored with its terminal, so that one can be looked up.
+                let started =
+                    (entry.start_terminal()).is_some_and(|id| here.iter().any(|t| t.id == id));
+                entry.step = if started {
+                    Step::Done { at: now }
+                } else {
+                    Step::Dropped {
+                        at: now,
+                        why: Dropped::Unsure,
+                    }
                 };
             }
         }
@@ -264,10 +284,16 @@ impl Workspace {
     pub fn prune_schedule(&mut self, now: u64) {
         let listed: std::collections::HashSet<&str> =
             self.agent_sessions.iter().map(|s| s.id.as_str()).collect();
+        let tasks: std::collections::HashSet<&str> =
+            self.tasks.iter().map(|t| t.id.as_str()).collect();
         if let Some(all) = &mut self.scheduled {
             all.retain(|_, e| match e.step {
                 Step::Done { at } | Step::Dropped { at, .. } => {
-                    now.saturating_sub(at) < KEPT && listed.contains(e.session())
+                    let there = match &e.work {
+                        Work::Continue { session, .. } => listed.contains(session.as_str()),
+                        Work::Start { task, .. } => tasks.contains(task.as_str()),
+                    };
+                    now.saturating_sub(at) < KEPT && there
                 }
                 _ => true,
             });

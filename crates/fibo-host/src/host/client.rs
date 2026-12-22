@@ -6,7 +6,7 @@ pub(super) mod agent_control;
 mod edit;
 mod hook;
 mod last_dir;
-mod launch;
+pub(super) mod launch;
 mod modes;
 mod new_worktree;
 pub(super) mod once;

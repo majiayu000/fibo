@@ -3,6 +3,8 @@ use super::*;
 use fibo_core::content::Evidence;
 
 mod criterion;
+mod due_start;
+pub(super) use due_start::DuePick;
 mod evidence;
 mod head;
 mod progress;
@@ -164,6 +166,9 @@ impl Workbench {
                             .child(task.description.trim().to_owned()),
                     ),
             );
+        }
+        if let Some(due) = self.due_panel(task, cx) {
+            left = left.child(due);
         }
         if let Some(progress) = self.progress_panel(task, cx) {
             left = left.child(progress);

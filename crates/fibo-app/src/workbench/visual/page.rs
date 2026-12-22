@@ -24,6 +24,7 @@ impl Workbench {
                 | "RemoteSpaceGit"
                 | "Closed"
                 | "BoardDrawer"
+                | "BoardDueMissed"
                 | "BoardAccept"
                 | "BoardRefuse"
                 | "BoardDrag"
@@ -287,6 +288,13 @@ impl Workbench {
                     cx,
                 );
                 self.nav.task_detail = Some("task2".into());
+            }
+            // 到期自动开工: to pick, ticked, and missed (in the detail and on the card).
+            "TodoDue" | "TodoDueOn" | "TodoDueMissed" | "BoardDueMissed" => {
+                self.visual_due_start(name);
+                if name != "BoardDueMissed" {
+                    self.nav.task_detail = Some("task2".into());
+                }
             }
             "TodoStart" => {
                 let text = self

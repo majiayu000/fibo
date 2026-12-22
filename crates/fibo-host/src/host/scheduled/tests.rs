@@ -9,19 +9,19 @@ use std::collections::HashSet;
 
 const DUE: u64 = 2_000_000;
 
-struct Fake {
-    now: Cell<u64>,
+pub(super) struct Fake {
+    pub now: Cell<u64>,
     /// Used percent and when it renews; None: cannot be read.
     used: Cell<Option<(u16, u64)>>,
     reads: Cell<u32>,
     hold: Cell<Option<Hold>>,
-    sent: RefCell<Vec<(String, u64)>>,
-    fails: RefCell<Option<io::Error>>,
+    pub sent: RefCell<Vec<(String, u64)>>,
+    pub fails: RefCell<Option<io::Error>>,
     /// What the user does while the account is being asked.
     meanwhile: RefCell<Option<Box<dyn Fn()>>>,
 }
 impl Fake {
-    fn at(now: u64) -> Self {
+    pub fn at(now: u64) -> Self {
         Self {
             now: Cell::new(now),
             used: Cell::new(Some((3, now + 9_000))),
@@ -32,7 +32,7 @@ impl Fake {
             meanwhile: Default::default(),
         }
     }
-    fn sent(&self) -> Vec<String> {
+    pub fn sent(&self) -> Vec<String> {
         self.sent.borrow().iter().map(|(t, _)| t.clone()).collect()
     }
 }
@@ -73,6 +73,37 @@ impl World for Fake {
         (self.sent.borrow_mut()).push((terminal.into(), self.now()));
         self.fails.borrow_mut().take().map_or(Ok(()), Err)
     }
+    fn start(
+        &self,
+        shared: &Shared,
+        task: &str,
+        with: &TaskStart,
+        terminal: String,
+    ) -> io::Result<()> {
+        assert!(lock(shared)?.typing_for_someone(), "a handover must wait");
+        let said = format!("{task} {} {}", with.agent.key(), with.cwd);
+        self.sent.borrow_mut().push((said, self.now()));
+        if let Some(e) = self.fails.borrow_mut().take() {
+            return Err(e);
+        }
+        // As a launch leaves it: stored with its terminal.
+        let mut host = lock(shared)?;
+        let mut next = host.workspace.clone();
+        next.terminals.push(terminal_row(&terminal));
+        host.commit(next)
+    }
+}
+pub(super) fn terminal_row(id: &str) -> Terminal {
+    Terminal {
+        id: id.into(),
+        space: "s".into(),
+        argv: vec!["/bin/sh".into()],
+        cwd: "/tmp".into(),
+        pid: Some(1),
+        state: ProcessState::Running,
+        exit_code: None,
+        error: None,
+    }
 }
 
 fn content(turn: Turn, key: &str) -> Content {
@@ -86,7 +117,7 @@ fn content(turn: Turn, key: &str) -> Content {
 }
 
 /// `ids` stopped by the limit in terminals of the same names, all ticked, due at `DUE`.
-fn stopped(ids: &[&str]) -> (Shared, PathBuf) {
+pub(super) fn stopped(ids: &[&str]) -> (Shared, PathBuf) {
     let root = std::env::temp_dir().join(format!("kl-sched-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&root).unwrap();
     let (store, empty) = Store::open(&root).unwrap();
@@ -99,16 +130,7 @@ fn stopped(ids: &[&str]) -> (Shared, PathBuf) {
         cwd: "/tmp".into(),
     });
     for id in ids {
-        next.terminals.push(Terminal {
-            id: (*id).into(),
-            space: "s".into(),
-            argv: vec!["/bin/sh".into()],
-            cwd: "/tmp".into(),
-            pid: Some(1),
-            state: ProcessState::Running,
-            exit_code: None,
-            error: None,
-        });
+        next.terminals.push(terminal_row(id));
         let s = super::super::tests::session(id, 1_000, Some(id), true);
         next.agent_sessions.push(s.into());
         let c = content(Turn::Error, "k1");
@@ -136,7 +158,7 @@ fn stopped(ids: &[&str]) -> (Shared, PathBuf) {
 }
 
 /// The host goes away and another opens the same directory. `kept`: handed over alive.
-fn restart(shared: Shared, root: &Path, kept: &[&str]) -> Shared {
+pub(super) fn restart(shared: Shared, root: &Path, kept: &[&str]) -> Shared {
     let content = lock(&shared).unwrap().workspace.content.clone();
     drop(shared);
     let kept: HashSet<String> = kept.iter().map(|k| k.to_string()).collect();
@@ -147,7 +169,7 @@ fn restart(shared: Shared, root: &Path, kept: &[&str]) -> Shared {
     Arc::new(Mutex::new(test_host(root, store, workspace, index)))
 }
 
-fn step(shared: &Shared, id: &str) -> Step {
+pub(super) fn step(shared: &Shared, id: &str) -> Step {
     let host = lock(shared).unwrap();
     host.workspace.scheduled_for(id).unwrap().step.clone()
 }
@@ -156,7 +178,7 @@ fn change(shared: &Shared, id: &str, turn: Turn, key: &str) {
     let c = content(turn, key);
     host.workspace.content.insert(id.into(), c.into());
 }
-fn dropped(shared: &Shared, id: &str) -> Option<Dropped> {
+pub(super) fn dropped(shared: &Shared, id: &str) -> Option<Dropped> {
     match step(shared, id) {
         Step::Dropped { why, .. } => Some(why),
         _ => None,
