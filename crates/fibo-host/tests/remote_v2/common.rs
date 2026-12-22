@@ -125,11 +125,14 @@ impl Host {
         let path = logs.join(format!("{id}.jsonl"));
         let seed = self.root.join(format!("seed-{terminal}"));
         let mut lines = String::new();
+        // One time for them all: read per row, it could pass a second between two rows and
+        // give the work between them a duration.
+        let now = fibo_core::content::now();
         for row in rows {
             let mut row = row.clone();
             row["sessionId"] = id.clone().into();
             if row.get("timestamp").is_none() {
-                row["timestamp"] = fibo_core::content::now().into();
+                row["timestamp"] = now.into();
             }
             lines += &format!("{row}\n");
         }
