@@ -7,6 +7,8 @@ mod install_here;
 mod reload;
 #[path = "declared_agent/resume_gate.rs"]
 mod resume_gate;
+#[path = "declared_agent/stop_agent.rs"]
+mod stop_agent;
 #[path = "support/tied.rs"]
 mod tied;
 use fibo_core::{model::*, protocol::*};
@@ -232,60 +234,6 @@ fn declaration(transcripts: bool) -> impl FnOnce(&Path) -> String {
             if transcripts { t.as_str() } else { "" }
         )
     }
-}
-
-#[test]
-fn a_declared_cli_binds_its_transcript_and_stop_agent_ends_only_it() {
-    let h = Host::start(declaration(true));
-    let log = h.root.join("logs/fake/one.jsonl");
-    let row =
-        serde_json::json!({"sid":"fake-1","cwd":"/tmp","role":"user","content":"整理一下发布说明"});
-    let pid_file = h.root.join("cli-pid");
-    // The CLI holds its transcript open, as a real one does while it runs.
-    h.run_cli(
-        "pane",
-        &format!(
-            "exec 3>>{}; echo {} >&3; echo $$ > {}; read -r line",
-            shell_quote(&log.to_string_lossy()),
-            shell_quote(&row.to_string()),
-            shell_quote(&pid_file.to_string_lossy())
-        ),
-    );
-    h.wait(
-        "the declared CLI's transcript never bound to its terminal",
-        |h| {
-            h.workspace()
-                .current_agent("pane")
-                .is_some_and(|s| s.runtime.key() == "fake" && s.cli_session_id == "fake-1")
-        },
-    );
-    let w = h.workspace();
-    let session = w.current_agent("pane").unwrap();
-    assert_eq!(w.content[&session.id].title, "整理一下发布说明");
-
-    let pid: i32 = fs::read_to_string(&pid_file)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    h.call(Request::StopRun(w.agent_run("pane").unwrap()))
-        .unwrap();
-    h.wait("Stop Agent did not end the declared CLI", |h| {
-        h.workspace().current_agent("pane").is_none()
-    });
-    assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "the CLI is still alive");
-    let w = h.workspace();
-    assert_eq!(
-        w.terminals[0].state,
-        ProcessState::Running,
-        "the shell stays"
-    );
-    // Stored under its declared id, and read back as the same Agent.
-    let db = rusqlite::Connection::open(h.root.join("workbench.sqlite")).unwrap();
-    let runtime: String = db
-        .query_row("SELECT runtime FROM agent_sessions", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(runtime, "fake");
 }
 
 /// No restart: a plugin that declares a CLI takes effect on `ReloadPlugins`, and its
