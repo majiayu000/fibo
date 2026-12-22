@@ -26,6 +26,10 @@ impl Workbench {
                 | "BoardDrawer"
                 | "BoardDueMissed"
                 | "BoardPassOn"
+                | "CiFixBlocked"
+                | "CiFixDrawer"
+                | "CiFixPreview"
+                | "CiFixSend"
                 | "BoardAccept"
                 | "BoardRefuse"
                 | "BoardDrag"
@@ -33,6 +37,7 @@ impl Workbench {
         );
         self.go(Navigate::Fixture(overview), cx);
         self.overview.drawer = None;
+        self.overview.ci.leave();
         self.overview.toast = None;
         self.overview.closed_only = name == "Closed";
         // 鸟瞰's list page, as 「稍后再看与已结束」 opens it.
@@ -136,6 +141,11 @@ impl Workbench {
                     .first()
                     .map(|s| s.id.clone());
             }
+            // The drawer of the session whose pull request has failed checks, and its preview.
+            "CiFixBlocked" => self.visual_ci_fix(super::ci_fix::Shot::Blocked, cx),
+            "CiFixDrawer" => self.visual_ci_fix(super::ci_fix::Shot::Offered, cx),
+            "CiFixPreview" => self.visual_ci_fix(super::ci_fix::Shot::Preview, cx),
+            "CiFixSend" => self.visual_ci_fix(super::ci_fix::Shot::Sent, cx),
             "BoardAccept" | "BoardRefuse" => {
                 use super::board::Column;
                 let from = if name == "BoardAccept" {
@@ -339,6 +349,11 @@ impl Workbench {
                     assert!(!self.overview.cleanup.contains(&s.id));
                     self.click_row(None, &s, None, window, cx);
                 }
+            }
+            // 逐个验收 on the finished turns waiting for a word.
+            "Review" => {
+                self.start_review(now(), cx);
+                assert!(!self.overview.cleanup.is_empty());
             }
             "QuickTask" => {
                 self.show_quick_task(window, cx);

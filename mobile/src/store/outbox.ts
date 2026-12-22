@@ -1,41 +1,84 @@
 // What you wrote while the computer was out of reach: kept on this phone, shown in the
 // inbox's 「未发送」 and under the conversation, and sent as soon as it is back.
 import { useSyncExternalStore } from 'react';
+import { tr } from '../i18n';
 import { persistedFile } from './fileKv';
 
 export type Unsent = {
   id: string; machine: string; terminal: string; session: string; text: string; at: number; error?: string;
   /** The pairing at enqueue time. Older rows can have no known owner. */
   device?: string | null;
+  /** When it was first sent (ms), 0 before that. Rows from before 2026-12-22 do not say. */
+  tried?: number;
+  /** How the first send went, the same on every resend: the computer refuses an id used for something else. */
+  how?: 'queue';
+  /** The computer's last refusal while this row is being tried again. */
+  was?: string;
+  /** The computer will not run this id again: a resend needs a new one, once the person has looked. */
+  spent?: boolean;
 };
+
+/** How long the computer remembers a request id: `REQUEST_KEPT_SECS` on the host. */
+const RECEIPT_LIFETIME_MS = 24 * 60 * 60 * 1000;
+const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 const box = persistedFile<{ items: Unsent[] }>('mooring.outbox', { items: [] });
 export const outboxReady = box.ready;
 export const reloadOutbox = () => box.reload();
 
 export async function enqueue(u: Omit<Unsent, 'id' | 'at' | 'device'> & { device: string }) {
-  const item = { ...u, id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, at: Date.now() / 1000 };
+  const item: Unsent = { ...u, id: newId(), at: Date.now() / 1000, tried: 0 };
   await box.set((v) => ({ items: [...v.items, item] }));
   return item;
 }
 
-/** Give an already queued deletion time to commit before an automatic send. */
-export async function stillQueued(id: string) {
-  await box.set((v) => v);
-  return box.get().items.some((u) => u.id === id && !u.error);
+/**
+ * The row to send now, or nothing when it was deleted meanwhile. Saved as tried before a byte
+ * leaves. One first sent longer ago than the computer remembers its id could run twice, so it
+ * waits for the person instead.
+ */
+export async function claim(id: string, how?: 'queue'): Promise<Unsent | undefined> {
+  const now = Date.now();
+  await box.set((v) => {
+    const u = v.items.find((x) => x.id === id && !x.error);
+    if (!u) return v;
+    const tried = u.tried ?? u.at * 1000;
+    let next: Unsent = u;
+    if (tried === 0) next = { ...u, tried: now, ...(how ? { how } : {}) };
+    else if (now - tried >= RECEIPT_LIFETIME_MS) {
+      next = { ...u, spent: true, error: tr('隔了一天以上，不确定之前发出去没有。请先看一眼原对话再决定要不要重发') };
+    }
+    return next === u ? v : { items: v.items.map((x) => (x === u ? next : x)) };
+  });
+  return box.get().items.find((u) => u.id === id && !u.error);
 }
 
 export function drop(id: string) {
   return box.set((v) => ({ items: v.items.filter((x) => x.id !== id) }));
 }
 
-export function mark(id: string, error: string) {
-  return box.set((v) => ({ items: v.items.map((x) => (x.id === id ? { ...x, error } : x)) }));
+/**
+ * `refused`: the computer said so itself. The same refusal twice may be its kept answer to an
+ * id it already used up, which every further resend would only repeat.
+ */
+export function mark(id: string, error: string, refused = false) {
+  return box.set((v) => ({
+    items: v.items.map((x) => (x.id === id ? { ...x, error, was: undefined, spent: refused && x.was === error } : x)),
+  }));
 }
 
-/** Tries a failed one again: the pump picks it up once its error is gone. */
+/**
+ * Tries a failed one again: the pump picks it up once its error is gone. A spent row goes
+ * under a new id, so ask the person first: its words may already be there.
+ */
 export function retry(id: string) {
-  return box.set((v) => ({ items: v.items.map((x) => (x.id === id ? { ...x, error: undefined } : x)) }));
+  return box.set((v) => ({
+    items: v.items.map((x) => {
+      if (x.id !== id) return x;
+      if (x.spent) return { ...x, id: newId(), tried: 0, how: undefined, was: undefined, spent: undefined, error: undefined };
+      return { ...x, was: x.error, error: undefined };
+    }),
+  }));
 }
 
 export const unsent = () => box.get().items;

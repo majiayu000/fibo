@@ -10,7 +10,10 @@ use fibo_remote::{
 };
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc as std_mpsc, Arc, Condvar, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc as std_mpsc, Arc, Condvar, Mutex,
+};
 use std::thread;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
@@ -33,6 +36,9 @@ pub(super) struct Bridge {
     ours: local::Stream,
     /// A computer's stream comes compressed (`squeeze.rs`); a phone's does not.
     unsqueeze: Option<Mutex<Unsqueeze>>,
+    /// Set once the pump is done, however it ended: the relay forgets a session closed from
+    /// here without a word back, so nothing else would tell its owner to.
+    over: Arc<AtomicBool>,
 }
 
 /// DATA bytes in flight to the phone, unacknowledged.
@@ -83,6 +89,7 @@ impl Bridge {
                 let _ = remote::serve(BufReader::new(remote_reader), theirs, &socket, access);
             });
         }
+        let over = Arc::new(AtomicBool::new(false));
         let (input, inbox) = std_mpsc::sync_channel::<(Vec<u8>, u32)>(INPUT_QUEUE);
         {
             let (send, out, id) = (send.clone(), out.clone(), id.to_owned());
@@ -118,7 +125,11 @@ impl Bridge {
                 proto,
                 squeeze,
             };
-            thread::spawn(move || pump.run(&mut reader));
+            let over = over.clone();
+            thread::spawn(move || {
+                pump.run(&mut reader);
+                over.store(true, Ordering::Release);
+            });
         }
         Ok(Self {
             recv: Mutex::new(recv),
@@ -126,7 +137,13 @@ impl Bridge {
             credit,
             ours,
             unsqueeze,
+            over,
         })
+    }
+
+    /// Whether the session behind this bridge has ended.
+    pub(super) fn over(&self) -> bool {
+        self.over.load(Ordering::Acquire)
     }
 
     pub(super) fn receive(&self, message: &[u8]) -> io::Result<()> {

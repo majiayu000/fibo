@@ -17,6 +17,11 @@ const PAUSE: Duration = Duration::from_millis(20);
 /// After start, so the first pass does not compete with startup and the first scan.
 const FIRST: Duration = Duration::from_secs(60);
 const EVERY: Duration = Duration::from_secs(3600);
+/// A write-ahead log larger than this is cut back. Automatic checkpoints keep it near 4 MB;
+/// one large transaction leaves the file at that size for good (12-22: 195 MB, 3 MB in use).
+const KEEP_WAL: u64 = 16 << 20;
+const WAL_TRIES: usize = 20;
+const BUSY: Duration = Duration::from_secs(5);
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Reclaimed {
@@ -86,20 +91,62 @@ fn checkpoint(db: &Connection) -> io::Result<()> {
         .map_err(db_error)
 }
 
+/// Cuts the write-ahead log file back to nothing, if no reader or writer is in the way right
+/// now. Without a busy timeout: TRUNCATE holds the write lock while it waits for readers, and
+/// the host's writes would wait behind it. Whether it did.
+fn cut_wal(db: &Connection) -> io::Result<bool> {
+    checkpoint(db)?;
+    db.busy_timeout(Duration::ZERO).map_err(db_error)?;
+    let mut cut = false;
+    for _ in 0..WAL_TRIES {
+        // Its first column: 1 when something was in the way.
+        let busy: i64 = db
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+            .map_err(db_error)?;
+        cut = busy == 0;
+        if cut {
+            break;
+        }
+        thread::sleep(PAUSE);
+    }
+    db.busy_timeout(BUSY).map_err(db_error)?;
+    Ok(cut)
+}
+
 fn pass(root: &Path) -> io::Result<()> {
     let file = root.join("workbench.sqlite");
-    let before = std::fs::metadata(&file).map_or(0, |m| m.len());
+    let size = |file: &Path| std::fs::metadata(file).map_or(0, |m| m.len());
+    let before = size(&file);
     let db = Connection::open(&file).map_err(db_error)?;
-    db.busy_timeout(Duration::from_secs(5)).map_err(db_error)?;
+    db.busy_timeout(BUSY).map_err(db_error)?;
+    // As the host's own connections: no fsync for every step.
+    db.execute_batch("PRAGMA synchronous=NORMAL;")
+        .map_err(db_error)?;
+    let started = std::time::Instant::now();
+    let emptied = super::trim::trim(&db)?;
+    if emptied > 0 {
+        log::info!(
+            "workbench.sqlite: emptied {emptied} copies of tool output in {} ms",
+            started.elapsed().as_millis()
+        );
+    }
     let started = std::time::Instant::now();
     let done = reclaim(&db)?;
     if done != Reclaimed::Nothing {
-        let after = std::fs::metadata(&file).map_or(0, |m| m.len());
         log::info!(
             "reclaim workbench.sqlite: {done:?} {} MB -> {} MB in {} ms",
             before >> 20,
-            after >> 20,
+            size(&file) >> 20,
             started.elapsed().as_millis()
+        );
+    }
+    let wal = root.join("workbench.sqlite-wal");
+    let held = size(&wal);
+    if held > KEEP_WAL && cut_wal(&db)? {
+        log::info!(
+            "workbench.sqlite-wal: {} MB -> {} MB",
+            held >> 20,
+            size(&wal) >> 20
         );
     }
     Ok(())

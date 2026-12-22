@@ -1,4 +1,6 @@
 use super::*;
+#[path = "own_end_tests.rs"]
+mod own_end;
 use fibo_remote::secure::Channel;
 use tokio_tungstenite::WebSocketStream;
 
@@ -13,7 +15,7 @@ async fn fixture() -> (
 ) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let root = std::env::temp_dir().join(format!("fibo-relay-{}", uuid::Uuid::new_v4()));
+    let root = std::env::temp_dir().join(format!("fr-{}", &uuid::Uuid::new_v4().to_string()[..8]));
     std::fs::create_dir_all(&root).unwrap();
     let socket = root.join("workbench.sock");
     let (phone, _) = devices::pair_link(

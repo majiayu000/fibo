@@ -82,7 +82,10 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
         | Request::ControlAgent {
             id,
             action:
-                AgentControl::Interrupt { .. } | AgentControl::SendNow | AgentControl::SetMode { .. },
+                AgentControl::Interrupt { .. }
+                | AgentControl::SendNow
+                | AgentControl::SetMode { .. }
+                | AgentControl::Say { .. },
             ..
         } => id,
         Request::AnswerPrompt(answer) | Request::AnswerInstance { answer, .. } => &answer.id,

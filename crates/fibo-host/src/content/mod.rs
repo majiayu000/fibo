@@ -225,7 +225,8 @@ pub struct Record {
     pub code: Option<i32>,
 }
 impl Parser {
-    pub(crate) fn remember_reply_ports(&mut self, full: &str) {
+    pub(crate) fn remember_long_reply(&mut self, full: &str) {
+        self.card.remember_question(full);
         let ports = &mut self.card.long_reply_ports;
         ports.clear();
         if full != self.card.last_reply && full.contains("://") {
@@ -342,7 +343,7 @@ impl Parser {
             self.record("assistant", s.clone(), "", None, at, source);
             self.card.last_reply = short(&s, 1400);
             self.card.progress_at = (!final_answer).then_some(at);
-            self.remember_reply_ports(&s);
+            self.remember_long_reply(&s);
             if final_answer {
                 self.card.completed_claim = claims_done(&s);
             }

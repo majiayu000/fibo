@@ -59,6 +59,8 @@ pub fn section_jump(sizes: &[usize], index: usize, back: bool) -> usize {
     if starts.is_empty() {
         return 0;
     }
+    // Shift+Tab must start from the same visible row as Enter when results shrink.
+    let index = index.min(sizes.iter().sum::<usize>().saturating_sub(1));
     let current = starts.iter().rposition(|s| *s <= index).unwrap_or(0);
     let next = if back {
         // ⇧Tab from inside a group goes to its own top first.
@@ -142,5 +144,16 @@ mod tests {
         assert_eq!(section_jump(&sizes, 3, true), 2);
         assert_eq!(section_jump(&sizes, 2, true), 0);
         assert_eq!(section_jump(&sizes, 0, true), 5);
+    }
+
+    #[test]
+    fn section_jump_uses_the_visible_row_after_results_shrink() {
+        // The previous selection was the last session in [1, 2, 1].
+        let sizes = [1, 1, 1];
+        assert_eq!(section_jump(&sizes, 3, true), 1);
+        assert_eq!(section_jump(&sizes, 3, false), 0);
+        assert_eq!(section_jump(&[2, 0, 1, 0], 8, true), 0);
+        assert_eq!(section_jump(&[2, 3], 8, true), 2);
+        assert_eq!(section_jump(&[0, 0], 8, true), 0);
     }
 }

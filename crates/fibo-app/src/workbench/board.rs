@@ -400,6 +400,7 @@ impl Workbench {
             .children(motion)
             .children(self.lift_view(cx))
             .children(self.drawer_view(cx))
+            .children(self.ci_fix_view(cx))
             .children(self.toast_view(cx))
     }
 

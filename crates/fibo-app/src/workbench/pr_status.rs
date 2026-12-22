@@ -209,6 +209,7 @@ mod tests {
             url: format!("https://example.test/pull/{number}"),
             state: PrState::Open,
             checks: Default::default(),
+            failing: Vec::new(),
         }
     }
 
