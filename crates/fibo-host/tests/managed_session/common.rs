@@ -32,7 +32,8 @@ impl Host {
         )
     }
     /// A host whose config folder (machines.json, relay-links) is its own under its root,
-    /// so a request that joins another computer never writes the user's.
+    /// so a request that joins another computer never writes the user's. A program put in
+    /// `bin` under its root is found before the system's.
     pub(crate) fn start_with_own_config() -> Self {
         let lease = FixtureLease::Shared {
             _guard: FIXTURES.read().unwrap_or_else(|e| e.into_inner()),
@@ -66,6 +67,9 @@ impl Host {
         let mut command = fixture_command(&root);
         if own_config {
             command.env("XDG_CONFIG_HOME", root.join("config"));
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let dirs = std::iter::once(root.join("bin")).chain(std::env::split_paths(&path));
+            command.env("PATH", std::env::join_paths(dirs).unwrap());
         }
         if let Some(ms) = submit_window_ms {
             command.env("FIBO_TEST_SUBMIT_WINDOW_MS", ms.to_string());
