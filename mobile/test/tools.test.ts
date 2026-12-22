@@ -103,6 +103,18 @@ describe('a long text in pieces', () => {
       expect(viewRows(extend(l, middle + tail), total, kind)).toEqual(viewRows(full, total, kind));
     });
   }
+  test('a successful retry clears the failed stretch even before the entire gap is filled', () => {
+    const output = { ...loaded({ total: 9, head: 'a', tail: 'z', tail_at: 8 }), chunkError: 'offline' };
+    const input = { ...output, chunkError: 'other error' };
+    const partial = extend(output, '中');
+    expect(partial.chunkError).toBeUndefined();
+    expect(missing(partial, byteLength(partial.head))).toBe(4);
+    expect(input.chunkError).toBe('other error');
+    expect(output.chunkError).toBe('offline');
+    const full = extend(output, '中🙂z');
+    expect(full.chunkError).toBeUndefined();
+    expect(allText(full)).toBe('a中🙂z');
+  });
   test('a whole short text has no gap and no extra empty row', () => {
     const l = loaded({ total: 4, head: 'a\nb\n', tail: '', tail_at: 4 });
     expect(viewRows(l, 4, 'text')).toEqual([

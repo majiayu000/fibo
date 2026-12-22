@@ -70,7 +70,7 @@ export function metaWords(call: ToolCall, named = true): string {
 }
 
 /** A text as held on the phone while its page is open: the head grows towards the tail. */
-export type Loaded = { total: number; head: string; tail: string; tailAt: number };
+export type Loaded = { total: number; head: string; tail: string; tailAt: number; chunkError?: string };
 
 export const loaded = (t: ToolText): Loaded => ({ total: t.total, head: t.head, tail: t.tail, tailAt: t.tail_at });
 
@@ -107,7 +107,7 @@ export function extend(l: Loaded, text: string): Loaded {
     if (bytes > left) break;
     end += char.length;
   }
-  return { ...l, head: l.head + text.slice(0, end) };
+  return { ...l, head: l.head + text.slice(0, end), chunkError: undefined };
 }
 
 /** All of it, when nothing is missing; else what has come, in order. */
