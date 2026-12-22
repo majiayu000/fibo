@@ -292,6 +292,7 @@ mod pane_menu;
 mod pressure;
 use overview::OverviewState;
 mod palette;
+mod pass_on;
 mod pr_status;
 use palette::Search;
 mod hosts;

@@ -15,7 +15,7 @@ mod start;
 #[cfg(test)]
 mod start_tests;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use super::*;
 use crate::agents::{adapter, composer, limits::Reading, Composer};

@@ -9,6 +9,8 @@ pub(super) struct TaskUi {
     pub(super) picking: Option<(String, bool)>,
     /// What 到期自动开工 would start, being picked in a todo's detail.
     pub(super) due_start: super::task_detail::DuePick,
+    /// 交给另一个 Agent: what it would be told, open in the drawer.
+    pub(super) pass_on: Option<super::pass_on::Passing>,
     pub(super) last_agent: Option<Agent>,
     /// 「在新 worktree 里」: new work gets its own worktree; off until turned on, then
     /// kept for the next start (#600).

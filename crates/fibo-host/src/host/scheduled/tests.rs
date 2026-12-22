@@ -93,7 +93,7 @@ impl World for Fake {
         host.commit(next)
     }
 }
-pub(super) fn terminal_row(id: &str) -> Terminal {
+pub(in crate::host) fn terminal_row(id: &str) -> Terminal {
     Terminal {
         id: id.into(),
         space: "s".into(),
@@ -117,7 +117,7 @@ fn content(turn: Turn, key: &str) -> Content {
 }
 
 /// `ids` stopped by the limit in terminals of the same names, all ticked, due at `DUE`.
-pub(super) fn stopped(ids: &[&str]) -> (Shared, PathBuf) {
+pub(in crate::host) fn stopped(ids: &[&str]) -> (Shared, PathBuf) {
     let root = std::env::temp_dir().join(format!("kl-sched-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&root).unwrap();
     let (store, empty) = Store::open(&root).unwrap();
@@ -170,7 +170,7 @@ pub(super) fn restart(shared: Shared, root: &Path, kept: &[&str]) -> Shared {
 }
 
 /// The end of a test: the store is closed first, for Windows deletes no file still open.
-pub(super) fn gone(shared: Shared, root: PathBuf) {
+pub(in crate::host) fn gone(shared: Shared, root: PathBuf) {
     drop(shared);
     fs::remove_dir_all(root).unwrap();
 }

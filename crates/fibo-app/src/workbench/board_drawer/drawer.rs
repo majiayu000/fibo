@@ -208,6 +208,7 @@ impl Workbench {
                     ),
             )
             .children(self.continue_row(&s.id, false, cx))
+            .children(self.pass_on_row(&s.id, false, cx))
             .child(actions);
         if !asks.is_empty() {
             main = main.child(section(t!("你问过"))).children(asks);

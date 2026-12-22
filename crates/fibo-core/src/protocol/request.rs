@@ -336,6 +336,8 @@ pub enum Request {
         turn: String,
         source: crate::content::Source,
     },
+    /// 交给另一个 Agent 接着做: what it would be told, and starting it.
+    PassOn(crate::pass_on::PassOn),
     /// The files this session's current turn changed, read from its log when asked.
     TurnChanges {
         session: String,

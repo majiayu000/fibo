@@ -360,6 +360,7 @@ impl Workbench {
             .child(title_with_pr(title.clone(), standalone))
             .when_some(quote, |d, q| d.child(session_quote(column, q)))
             .children(self.continue_row(&session.id, true, cx))
+            .children(self.pass_on_row(&session.id, true, cx))
             .child(
                 div()
                     .flex()

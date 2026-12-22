@@ -2,6 +2,10 @@
 use super::*;
 use crate::store::NamedWrite;
 
+mod agent_tab;
+mod pass_on;
+pub(in crate::host) use agent_tab::AgentTab;
+
 // Git already serializes worktree creation. A phone checks the receipt again
 // while this lock is held, without queuing on an unfinished Git checkout.
 static PHONE_WORKTREE: Mutex<()> = Mutex::new(());
@@ -25,6 +29,9 @@ enum Placement {
 }
 
 pub(in crate::host) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
+    if let Request::PassOn(ask) = request {
+        return pass_on::dispatch(shared, ask);
+    }
     dispatch_with(shared, request, pty::spawn_with_token)
 }
 
