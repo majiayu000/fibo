@@ -586,14 +586,15 @@ fn a_resume_start_ends_with_the_cli_it_started() {
             .iter()
             .any(|s| s.cli_session_id == "fake-old")
     });
-    let quit = h.root.join("quit");
+    // Do not fork a polling helper while the host selects the innermost resume CLI.
+    let mut quit = resume_gate::Gate::new(h.root.join("quit"));
     let pid_file = h.root.join("resume-cli-pid");
     h.run_resuming(
         "resumed",
         &format!(
-            "printf '%s' $$ > {}; while [ ! -e {} ]; do sleep 0.05; done",
+            "printf '%s' $$ > {}; {}",
             shell_quote(&pid_file.to_string_lossy()),
-            shell_quote(&quit.to_string_lossy())
+            quit.wait()
         ),
         "fake-old",
         Some(AgentStart::resuming(Agent::from_key("fake"), "fake-old")),
@@ -611,7 +612,8 @@ fn a_resume_start_ends_with_the_cli_it_started() {
         "original resume CLI {pid} argv: {:?}",
         fibo_platform::inspect::argv(pid)
     );
-    fs::write(&quit, "").unwrap();
+    assert!(fibo_platform::process::exists(pid as i32));
+    quit.advance();
     let exit_seen = std::cell::Cell::new(false);
     h.wait("the start outlived the CLI it started", |h| {
         let w = h.workspace();
@@ -623,7 +625,7 @@ fn a_resume_start_ends_with_the_cli_it_started() {
                 h.recognition().terminal_agents.get("resumed")
             );
         }
-        start.is_none()
+        exit_seen.get() && start.is_none()
     });
     let w = h.workspace();
     assert!(w.current_agent("resumed").is_none());
