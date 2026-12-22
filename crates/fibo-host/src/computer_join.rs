@@ -273,22 +273,32 @@ mod tests {
         assert!(!ssh_reaches("-oProxyCommand=x", "m-123"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_machine_that_never_answers_does_not_hold_the_join() {
-        let sh = |script: &str| {
-            let mut command = Command::new("/bin/sh");
-            command.args(["-c", script]);
+        let run = |argv: &[&str]| {
+            let mut command = Command::new(argv[0]);
+            command.args(&argv[1..]);
             command
         };
+        let (says, fails, hangs): (&[&str], &[&str], &[&str]) = if cfg!(windows) {
+            (
+                &["cmd", "/C", "echo m-1"],
+                &["cmd", "/C", "echo m-1& exit 1"],
+                &["ping", "-n", "30", "127.0.0.1"],
+            )
+        } else {
+            (
+                &["sh", "-c", "echo m-1"],
+                &["sh", "-c", "echo m-1; exit 1"],
+                &["sleep", "30"],
+            )
+        };
         let long = Duration::from_secs(20);
-        assert_eq!(answer_within(sh("echo m-1"), long).unwrap(), b"m-1\n");
-        assert_eq!(answer_within(sh("echo m-1; exit 1"), long), None);
+        let said = answer_within(run(says), long).expect("an answer");
+        assert!(answers_as(&said, "m-1"), "{said:?}");
+        assert_eq!(answer_within(run(fails), long), None);
         let started = Instant::now();
-        assert_eq!(
-            answer_within(sh("exec sleep 30"), Duration::from_millis(100)),
-            None
-        );
+        assert_eq!(answer_within(run(hangs), Duration::from_millis(100)), None);
         assert!(started.elapsed() < long);
     }
 
