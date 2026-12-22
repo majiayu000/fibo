@@ -32,6 +32,8 @@ export default function TodoNew() {
   const [title, setTitle] = useState('');
   const [said, setSaid] = useState('');
   const [busy, setBusy] = useState(false);
+  // Keyboard submit and Save can share a render before busy takes effect.
+  const saving = useRef(false);
   const ready = writable && !!chosen && !!title.trim() && !busy;
   const visit = useRef<symbol | null>(null);
   useFocusEffect(useCallback(() => {
@@ -47,10 +49,11 @@ export default function TodoNew() {
 
   async function save() {
     const started = visit.current;
-    if (!m || !ready || !started) return;
+    if (!m || !ready || !started || saving.current) return;
     const device = m.link.device;
     const current = () => visit.current === started && getMachine(m.id)?.link.device === device;
     if (!current()) return;
+    saving.current = true;
     setBusy(true);
     try {
       await write(m.id, 'todoadd', { title: title.trim(), said: said.trim(), space: chosen }, { device });
@@ -59,6 +62,7 @@ export default function TodoNew() {
     } catch (e) {
       if (current()) oops((e as Error).message);
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   }
@@ -90,6 +94,7 @@ export default function TodoNew() {
           <Label>{tr('要做的事')}</Label>
           <TextInput
             value={title}
+            editable={!busy}
             onChangeText={setTitle}
             placeholder={tr('一句话写清要做什么')}
             placeholderTextColor={t.dim}
@@ -103,6 +108,7 @@ export default function TodoNew() {
           <Label>{tr('你说的（可不填）')}</Label>
           <TextInput
             value={said}
+            editable={!busy}
             onChangeText={setSaid}
             placeholder={tr('背景、要求，交给 Agent 时原样带上')}
             placeholderTextColor={t.dim}

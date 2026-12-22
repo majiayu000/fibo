@@ -107,7 +107,6 @@
 "加一台电脑" = "Add a computer"
 "填 ssh 能免密登录的主机名；那台电脑上要装着 Fibo。侧栏里只看，不能打字" = "A host name ssh can log in to without a password, with Fibo installed. View-only in the sidebar; you can't type"
 "经中继配对的电脑" = "Computers paired through the relay"
-"在那台上运行 fibo remote pair --computer，再在这台上 join：只是这台能看那台。要那台也看这台，反过来再做一次。两台也能互相 ssh 时，把路线改成「自动」走更快的那条" = "Run fibo remote pair --computer on that one, then join here: only this one sees that one. For that one to see this one, do it the other way too. When the two can also ssh to each other, set the route to Auto to take the faster way"
 "添加" = "Add"
 "{host} 已经加过了" = "{host} is already added"
 "没存上：{e}" = "Couldn't save: {e}"
@@ -253,3 +252,15 @@
 
 "{relay}：暂时无法核对设备是否已确认" = "{relay} · Cannot verify device confirmations right now"
 "配对状态未知" = "Pairing status unknown"
+
+"在那台上运行 fibo remote pair --computer，再在这台上 join：只是这台能看那台。要那台也看这台，在它那一行点「也配反方向」。join 时会顺便试 ssh，连得上就两条路自动选快的" = "Run fibo remote pair --computer on that computer, then join here: only this one sees that one. For that one to see this one too, click “Pair the other way” on its row. Join also tries ssh, and when it reaches the computer both ways are kept and the faster is taken"
+"这台的 Fibo 后台还是旧版本：重启 Fibo 后再点" = "This computer’s Fibo background is an older version: restart Fibo, then try again"
+"「{host}」上的 Fibo 太旧，不认识这个请求：先在那台更新 Fibo 再点。没有配上，这台什么也没改" = "Fibo on “{host}” is too old to know this request: update Fibo there, then try again. Nothing was paired and nothing changed here"
+"没有配上：{error}" = "Not paired: {error}"
+"「{host}」没有接受：{error}。没有配上，这台什么也没改" = "“{host}” did not accept: {error}. Nothing was paired and nothing changed here"
+"两边都配好了：这台能看「{host}」，它也能看这台" = "Paired both ways: this computer sees “{host}”, and it sees this one"
+"这台能看「{host}」，它还看不了这台。点「也配反方向」让它也能看、操作这台" = "This computer sees “{host}”; it cannot see this one yet. “Pair the other way” lets it see and control this one too"
+"正在配…" = "Pairing…"
+"也配反方向" = "Pair the other way"
+"这台还没连上它" = "this computer is not connected to it yet"
+"配好了：「{host}」现在也能看、操作这台" = "Paired: “{host}” can now see and control this computer too"

@@ -1,5 +1,17 @@
 import { expect, test } from 'bun:test';
-import { type Outcome, outcomeUndo, sessionOutcome, SNOOZE, todoOutcome } from '../src/remote/outcome';
+import { type Outcome, currentTodoUndo, outcomeUndo, sessionOutcome, SNOOZE, todoOutcome } from '../src/remote/outcome';
+
+test('a reopened todo retires the old Undo, not the pre-close row waiting for refresh', () => {
+  const before = { id: 'x', outcome_seen: 'Open' as const, outcome_version: 'v0' };
+  const fields = todoOutcome(before, 'Completed');
+  const undo = { ...outcomeUndo(fields.seen, { version: 'v1' })!, previousVersion: fields.version };
+  expect(currentTodoUndo(undo, before)).toBe(undo);
+  expect(currentTodoUndo(undo)).toBe(undo);
+  expect(currentTodoUndo(undo, {})).toBe(undo);
+  expect(currentTodoUndo(undo, { outcome_version: 'v1' })).toBe(undo);
+  expect(currentTodoUndo(undo, { outcome_version: 'v2' })).toBeNull();
+  expect(currentTodoUndo(null, before)).toBeNull();
+});
 
 test('session undo uses the original turn, exact reminder and version from its own receipt', () => {
   const reminder: Outcome = { Deferred: { reason: 'from host', until: 5601 } };

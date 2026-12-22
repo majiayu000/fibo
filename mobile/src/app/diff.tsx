@@ -11,7 +11,7 @@ import { shallowEqual, useHubSelector } from '@/remote/selectors';
 import { type ReviewFile, useReviewed } from '@/store/reviewed';
 import { Icon } from '@/ui/icons';
 import { Btn, Nav, Notice, TITLE_WEIGHT, mono, useBottom } from '@/ui/kit';
-import { type Check, checkLine, diffLines, diffWords } from '@/ui/parse';
+import { type Check, checkLine, diffLines, diffWords, patchNotice } from '@/ui/parse';
 import { SayDialog } from '@/ui/sheets';
 import { tilde } from '@/ui/status';
 import { type Theme, useTheme } from '@/ui/theme';
@@ -41,6 +41,7 @@ const FileCard = memo(function FileCard({
   // Names only: nothing to open.
   const expanded = open && !names;
   const lines = useMemo(() => (expanded ? diffLines(f.patch) : []), [expanded, f.patch]);
+  const notice = expanded ? patchNotice(f, lines) : '';
   return (
     <View style={[s.sheet, { backgroundColor: t.card, borderColor: t.line }]}>
       <Pressable disabled={names} onPress={() => onOpen(f.path)} style={[s.fh, expanded && { borderBottomWidth: 1, borderColor: t.sep }]}>
@@ -80,14 +81,15 @@ const FileCard = memo(function FileCard({
                 </View>
               ),
             )}
-            {f.truncated && <Text style={[s.dl, { color: t.dim, paddingLeft: 12 }]}>{tr('…太长，只显示了前面一部分')}</Text>}
-            {!f.patch && <Text style={[s.dl, { color: t.dim, paddingLeft: 12 }]}>{tr('没有可显示的文本改动')}</Text>}
+            {!!notice && <Text style={[s.dl, { color: t.dim, paddingLeft: 12 }]}>{notice}</Text>}
           </View>
         </ScrollView>
       )}
     </View>
   );
 });
+
+type DiffAction = 'idle' | 'asking' | 'sending';
 
 type DiffRoute = { machine: string; terminal?: string; cwd?: string };
 
@@ -140,7 +142,16 @@ function DiffDetail({ machine, terminal, cwd, target }: DiffRoute & { target: Di
   const [diff, setDiff] = useState<Diff | null>(null);
   const [error, setError] = useState('');
   const [openSet, setOpen] = useState<Record<string, boolean>>({});
-  const [asking, setAsking] = useState(false);
+  // A second tap, or Return and Send, can arrive before React redraws.
+  // Each call would otherwise receive its own request id, even for the same text.
+  const [action, setAction] = useState<DiffAction>('idle');
+  const currentAction = useRef<DiffAction>('idle');
+  const transition = (from: DiffAction, to: DiffAction) => {
+    if (currentAction.current !== from) return false;
+    currentAction.current = to;
+    setAction(to);
+    return true;
+  };
   const [sent, setSent] = useState('');
   const { has: isReviewed, toggle: toggleReviewed } = useReviewed(machine, diff?.cwd ?? '', !!diff?.summary);
   const focused = useIsFocused();
@@ -174,14 +185,17 @@ function DiffDetail({ machine, terminal, cwd, target }: DiffRoute & { target: Di
   const check = checkLine(diff?.checks);
   const seen = files.filter(isReviewed).length;
   const words = diffWords(diff);
-  const say = (text: string) => {
+  const say = async (text: string, from: 'idle' | 'asking') => {
     const started = visit.current;
-    if (!started || !terminal || !diff) return;
-    sendToConversation(machine, { id: terminal, session: diff.session }, text)
-      .then(() => setSent(text))
-      .catch((e) => {
-        if (visit.current === started) oops((e as Error).message);
-      });
+    if (!started || !terminal || !diff || !transition(from, 'sending')) return;
+    try {
+      await sendToConversation(machine, { id: terminal, session: diff.session }, text);
+      setSent(text);
+    } catch (e) {
+      if (visit.current === started) oops((e as Error).message);
+    } finally {
+      transition('sending', 'idle');
+    }
   };
   const renderFile = useCallback(
     ({ item: f }: ListRenderItemInfo<ReviewFile>) => (
@@ -233,7 +247,7 @@ function DiffDetail({ machine, terminal, cwd, target }: DiffRoute & { target: Di
             contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 16, gap: 10 }}
             ListHeaderComponent={words.note !== '' ? <Text style={{ fontSize: 12, color: t.dim, paddingHorizontal: 4 }}>{words.note}</Text> : undefined}
             ListEmptyComponent={<Notice text={words.empty} />}
-            ListFooterComponent={diff.truncated ? <Notice text={tr('改动太多，只列出了一部分')} /> : undefined}
+            ListFooterComponent={diff.truncated ? <Notice text={tr('改动未完整显示，请到电脑上查看')} /> : undefined}
           />
           {files.length > 0 && (
             <View style={[s.sheet, s.sum, { backgroundColor: t.card, borderColor: t.line, marginBottom: bottom + 8 }]}>
@@ -252,8 +266,8 @@ function DiffDetail({ machine, terminal, cwd, target }: DiffRoute & { target: Di
               </View>
               {terminal && canSend && (
                 <View style={{ flexDirection: 'row', gap: 8 }}>
-                  <Btn tall label={tr('要求修改')} onPress={() => setAsking(true)} />
-                  <Btn tall primary label={tr('让它提交')} onPress={() => say(notUi('提交吧'))} />
+                  <Btn tall label={tr('要求修改')} disabled={action !== 'idle'} onPress={() => transition('idle', 'asking')} />
+                  <Btn tall primary label={tr('让它提交')} disabled={action !== 'idle'} onPress={() => say(notUi('提交吧'), 'idle')} />
                 </View>
               )}
             </View>
@@ -261,15 +275,12 @@ function DiffDetail({ machine, terminal, cwd, target }: DiffRoute & { target: Di
         </>
       )}
       <SayDialog
-        visible={asking}
+        visible={action === 'asking'}
         title={tr('要求修改')}
         placeholder={tr('比如：偏移量别写死，取标题栏的高度')}
         action={tr('发给它')}
-        onClose={() => setAsking(false)}
-        onSend={(text) => {
-          setAsking(false);
-          say(text);
-        }}
+        onClose={() => transition('asking', 'idle')}
+        onSend={(text) => say(text, 'asking')}
       />
     </View>
   );

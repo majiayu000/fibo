@@ -47,6 +47,8 @@ mod lost_listings;
 mod outcome_recovery;
 #[path = "managed_session/ownership.rs"]
 mod ownership;
+#[path = "managed_session/pair_back.rs"]
+mod pair_back;
 #[path = "managed_session/phone.rs"]
 mod phone;
 #[path = "managed_session/phone_fixture.rs"]

@@ -1,12 +1,12 @@
 // One todo: your words, what done means, the progress written back, newest first. 接着做 goes
 // to the conversation working on it, or starts its Agent for it; 标记完成 is yours, with an undo.
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { oops } from '@/actions';
 import { tr } from '@/i18n';
 import { type Machine, type Todo, getMachine, refresh, supports, useHub, write } from '@/remote/hub';
-import { type OutcomeUndo, outcomeUndo, todoOutcome } from '@/remote/outcome';
+import { type TodoUndo, currentTodoUndo, outcomeUndo, todoOutcome } from '@/remote/outcome';
 import { Nav, Notice, Wide, useBottom } from '@/ui/kit';
 import { agentName } from '@/ui/status';
 import { ago, useTheme } from '@/ui/theme';
@@ -15,18 +15,24 @@ import { StateWord } from '@/ui/todoWord';
 
 export default function TodoScreen() {
   const { machine, id } = useLocalSearchParams<{ machine: string; id: string }>();
-  const m = useHub().machines.find((x) => x.id === machine);
-  return <TodoDetail key={JSON.stringify([machine, m?.link.device, id])} m={m} machine={machine} id={id} />;
+  const { machines } = useHub();
+  const m = machines.find((x) => x.id === machine);
+  return <TodoDetail key={JSON.stringify([machine, m?.link.device, id])} m={m} machine={machine} id={id} named={machines.length > 1} />;
 }
 
-function TodoDetail({ m, machine, id }: { m?: Machine; machine: string; id: string }) {
+function TodoDetail({ m, machine, id, named }: { m?: Machine; machine: string; id: string; named: boolean }) {
   const t = useTheme();
   const live = m?.todos?.find((x) => x.id === id);
   // Closed, it leaves the list: the screen keeps what it showed, to undo from.
   const seen = useRef<Todo | undefined>(undefined);
   if (live) seen.current = live;
   const todo = live ?? seen.current;
-  const [closed, setClosed] = useState<OutcomeUndo | null>(null);
+  const [completion, setCompletion] = useState<TodoUndo | null>(null);
+  const closed = currentTodoUndo(completion, live);
+  // Once a different decision is visible, don't resurrect Undo if the row leaves again.
+  useEffect(() => {
+    if (completion && !closed) setCompletion(null);
+  }, [completion, closed]);
   const [busy, setBusy] = useState(false);
   // Returning to a mounted detail is a new visit for navigation and alerts.
   const visit = useRef<symbol | null>(null);
@@ -60,7 +66,10 @@ function TodoDetail({ m, machine, id }: { m?: Machine; machine: string; id: stri
         ? todoOutcome({ id: todo!.id, outcome_seen: 'Completed', outcome_version: closed.version }, closed.before)
         : todoOutcome(todo!, 'Completed');
       const receipt = await write<{ version?: unknown }>(machine, 'todooutcome', fields, { device });
-      if (currentPairing()) setClosed(closed ? null : outcomeUndo(fields.seen, receipt));
+      if (currentPairing()) {
+        const undo = closed ? null : outcomeUndo(fields.seen, receipt);
+        setCompletion(undo && { ...undo, previousVersion: fields.version });
+      }
     } catch (e) {
       if (currentPairing() && visit.current === started) oops((e as Error).message);
     } finally {
@@ -92,12 +101,15 @@ function TodoDetail({ m, machine, id }: { m?: Machine; machine: string; id: stri
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <Nav rule title={tr('待办')} right={!closed && live ? <StateWord todo={live} t={t} /> : undefined} />
+      <Nav rule title={tr('待办')} right={!closed && live ? <StateWord todo={live} t={t} lastSeen={m.status !== 'online'} /> : undefined} />
       <ScrollView contentContainerStyle={{ paddingBottom: 16 }}>
         <View style={{ paddingHorizontal: 18, paddingTop: 16, gap: 4 }}>
           <Text selectable style={{ fontSize: 19, lineHeight: 27, fontWeight: '600', color: t.text }}>
             {todo.title}
           </Text>
+          {named && !!m.name?.trim() && (
+            <Text style={{ fontSize: 13, color: t.dim }}>{m.name.trim()}</Text>
+          )}
           <Text style={{ fontSize: 13, color: t.dim }}>
             {[todoSpace(m, todo), agentName(todo), todo.created ? tr('记于 {when}', { when: ago(todo.created) }) : ''].filter(Boolean).join(' · ')}
           </Text>

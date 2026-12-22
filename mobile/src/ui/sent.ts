@@ -25,7 +25,7 @@ export function sameWords(logged: string, sent: string, pictures = 0) {
 export function shownWords(logged: string) {
   const tags = logged.match(new RegExp(PICTURE, 'g'))?.length ?? 0;
   if (!tags) return logged;
-  const words = logged.replace(new RegExp(PICTURE, 'g'), ' ').replace(/\s+/g, ' ').trim();
+  const words = wordsBeside(logged);
   return `${tr('[{n} 张图片]', { n: tags })} ${words}`.trim();
 }
 
@@ -89,7 +89,9 @@ export function pairLogged(sent: SentPictures[], id: string, at: number, text: s
 
 /** The words a bubble shows next to its own thumbnails: the tags, and the count, go. */
 export function wordsBeside(logged: string) {
-  return logged.replace(new RegExp(PICTURE, 'g'), ' ').replace(/\s+/g, ' ').trim();
+  // Unlike delivery matching, display and long-press copy must keep the layout
+  // inside each text run. Only normalize the seams where a CLI inserted a tag.
+  return logged.split(new RegExp(PICTURE, 'g')).map((part) => part.trim()).filter(Boolean).join(' ');
 }
 
 /** The newest `most` sends; the ones that fall off, whose copies can go. */

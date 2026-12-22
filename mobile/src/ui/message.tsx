@@ -57,16 +57,18 @@ export const Mine = memo(function Mine({ text, at, note, tone, copyable, onPress
   const t = useTheme();
   const [said, say] = useCopied();
   const [selecting, setSelecting] = useState(false);
+  // A picture-only message has thumbnails but no text to put on the clipboard.
+  const canCopy = !!text && (!!copyable || !!onPress);
   return (
     <View style={{ gap: 6 }}>
       <Pressable
-        disabled={!copyable && !onPress}
+        disabled={!canCopy && !onPress}
         onPress={onPress}
         accessibilityRole={onPress ? 'button' : undefined}
-        onLongPress={() => {
+        onLongPress={canCopy ? () => {
           Clipboard.setStringAsync(text).catch(() => undefined);
           say(COPIED);
-        }}
+        } : undefined}
         style={[s.mine, { backgroundColor: t.bubble }, tone === 'pending' && { opacity: 0.6 }, tone === 'queued' && { backgroundColor: t.waitBg, borderWidth: 1.5, borderStyle: 'dashed', borderColor: t.run }]}
       >
         {tone === 'queued' ? (

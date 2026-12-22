@@ -35,6 +35,12 @@ pub struct Launch {
     /// New work starts in its own new git worktree (#600).
     pub worktree: Option<WorktreeStart>,
     pub resume: Option<Resume>,
+    /// What was picked for this start, while it waits: the Agent, the command and its
+    /// folder, and the pane to split. A launch that replaces it replaces them as well, so a
+    /// plain terminal asked for last opens no CLI.
+    pub agent: Option<Agent>,
+    pub run: Option<(String, String)>,
+    pub beside: Option<(String, fibo_core::layout::Axis)>,
 }
 
 /// A resume follows its queued launch even if the shown space or tab changes.
@@ -349,6 +355,10 @@ impl Store {
     }
     pub fn next_launch(&mut self) -> Option<Launch> {
         (!self.busy).then(|| self.held_launch.take()).flatten()
+    }
+    /// Whether the launch that waits starts an Agent.
+    pub fn agent_waits(&self) -> bool {
+        self.held_launch.as_ref().is_some_and(|l| l.agent.is_some())
     }
     /// Starts a background sync unless one is in flight; that one fetches again after.
     pub fn begin_sync(&mut self) -> bool {

@@ -56,29 +56,8 @@ pub fn run(a: &Args) -> io::Result<()> {
         return list_devices(&a.socket);
     }
     if let Some(link) = a.value("join") {
-        let (host, both) = computer::join(link, a.value("name"))?;
-        println!(
-            "{}",
-            if both {
-                t!(
-                    "{host} 现在有两条路：ssh 和中继，自动选快的。设置 › 手机与远程里可以改成只走一条",
-                    host
-                )
-            } else {
-                format!(
-                    "{}\n{}",
-                    t!(
-                        "已加上「{host}」：经中继连过去，不用 ssh。打开 Fibo 窗口就能在侧栏看到它",
-                        host
-                    ),
-                    // join writes only the relay (docs/multi-machine/routes.md).
-                    t!(
-                        "这台经中继连到「{host}」。如果这台也能 ssh 到「{host}」，在设置 › 手机与远程 › 其他电脑里把它的路线改成「自动」，会走更快的那条",
-                        host
-                    )
-                )
-            }
-        );
+        let (host, joined) = fibo_host::computer_join::join(link, a.value("name"))?;
+        println!("{}", fibo_host::computer_join::told(&host, joined));
         return Ok(());
     }
     if a.has("dial") {
@@ -241,7 +220,7 @@ pub fn run(a: &Args) -> io::Result<()> {
         println!(
             "{}",
             t!(
-                "这只让「{name}」看、操作这台电脑。要让这台也看「{name}」：在「{name}」上运行同样的命令，再在这台上 join",
+                "「{name}」能看这台，这台还看不了「{name}」。要这台也看它：等「{name}」join 完，在它的设置 › 手机与远程 › 其他电脑里点这台那一行的「也配反方向」",
                 name
             )
         );

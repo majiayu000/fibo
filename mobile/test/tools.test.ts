@@ -103,6 +103,18 @@ describe('a long text in pieces', () => {
       expect(viewRows(extend(l, middle + tail), total, kind)).toEqual(viewRows(full, total, kind));
     });
   }
+  test('a successful retry clears the failed stretch even before the entire gap is filled', () => {
+    const output = { ...loaded({ total: 9, head: 'a', tail: 'z', tail_at: 8 }), chunkError: 'offline' };
+    const input = { ...output, chunkError: 'other error' };
+    const partial = extend(output, '中');
+    expect(partial.chunkError).toBeUndefined();
+    expect(missing(partial, byteLength(partial.head))).toBe(4);
+    expect(input.chunkError).toBe('other error');
+    expect(output.chunkError).toBe('offline');
+    const full = extend(output, '中🙂z');
+    expect(full.chunkError).toBeUndefined();
+    expect(allText(full)).toBe('a中🙂z');
+  });
   test('a whole short text has no gap and no extra empty row', () => {
     const l = loaded({ total: 4, head: 'a\nb\n', tail: '', tail_at: 4 });
     expect(viewRows(l, 4, 'text')).toEqual([
@@ -140,6 +152,15 @@ describe('rows', () => {
     }
     expect(tool.every((r) => r.kind === 'line' && r.tone === 'add')).toBe(true);
   });
+  test('one wide character counts once even when it uses two UTF-16 units', () => {
+    const text = 'a𠮷中🙂';
+    expect(columns(textRows(text))).toBe(7);
+    expect(columns(textRows('𠮷'.repeat(20)))).toBe(40);
+    expect(columns(textRows('abcde\n𠮷🙂\n'))).toBe(5);
+    const row = loaded({ head: '𠮷', tail: '🙂a', total: 10, tail_at: 5 });
+    expect(columns(viewRows(row, 4, 'text'))).toBe(3);
+    expect(columns(viewRows(extend(row, 'x'), 5, 'text'))).toBe(6);
+  });
   test('CJK takes two columns, tabs four', () => {
     expect(columns([{ kind: 'line', text: '中文a' }])).toBe(5);
     const rows = viewRows(loaded({ total: 2, head: '\tx', tail: '', tail_at: 2 }), 2, 'text');
@@ -157,6 +178,19 @@ describe('rows', () => {
 describe('commandSteps', () => {
   test('a chained command reads a step a line', () => {
     expect(commandSteps('cd /a && FOO=1 cargo test 2>&1 | tail -3; echo done')).toBe('cd /a &&\nFOO=1 cargo test 2>&1\n| tail -3;\necho done');
+  });
+  test('a combined output pipe stays one operator, even across a saved tail', () => {
+    const head = 'cargo test |';
+    const tail = '&  tail -3';
+    const total = utf8(head + tail);
+    const text = loaded({ total, head, tail, tail_at: utf8(head) });
+    expect(viewRows(text, utf8(head), 'command')).toEqual([
+      { kind: 'line', text: 'cargo test', tone: undefined },
+      { kind: 'line', text: '|& tail -3', tone: undefined },
+    ]);
+    expect(allText(text)).toBe(head + tail);
+    expect(commandSteps('build|&filter | sort')).toBe('build\n|& filter\n| sort');
+    expect(commandSteps("echo 'x |& y' || echo ok")).toBe("echo 'x |& y' ||\necho ok");
   });
   test('quotes, a here-document and a redirect stay whole', () => {
     expect(commandSteps(`git commit -m 'a && b; c | d'`)).toBe(`git commit -m 'a && b; c | d'`);

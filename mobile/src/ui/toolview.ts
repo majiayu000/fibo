@@ -70,7 +70,7 @@ export function metaWords(call: ToolCall, named = true): string {
 }
 
 /** A text as held on the phone while its page is open: the head grows towards the tail. */
-export type Loaded = { total: number; head: string; tail: string; tailAt: number };
+export type Loaded = { total: number; head: string; tail: string; tailAt: number; chunkError?: string };
 
 export const loaded = (t: ToolText): Loaded => ({ total: t.total, head: t.head, tail: t.tail, tailAt: t.tail_at });
 
@@ -107,7 +107,7 @@ export function extend(l: Loaded, text: string): Loaded {
     if (bytes > left) break;
     end += char.length;
   }
-  return { ...l, head: l.head + text.slice(0, end) };
+  return { ...l, head: l.head + text.slice(0, end), chunkError: undefined };
 }
 
 /** All of it, when nothing is missing; else what has come, in order. */
@@ -118,7 +118,7 @@ export type ViewRow = { kind: 'line'; text: string; tone?: 'add' | 'del' } | { k
 /** Longest row drawn: a line past this goes on over the next rows, none is cut. */
 export const MOST_COLUMNS = 1000;
 
-/** A shell command read as steps: a new line after `&&`, `||` and `;`, before `|`, outside
+/** A shell command read as steps: a new line after `&&`, `||` and `;`, before `|` and `|&`, outside
  * quotes. Only for reading; a copy keeps the text as it ran. A here-document stays as it is. */
 export function commandSteps(text: string): string {
   if (text.includes('<<')) return text;
@@ -145,7 +145,9 @@ export function commandSteps(text: string): string {
       out += ';\n';
       while (text[i + 1] === ' ') i++;
     } else if (c === '|' && text[i - 1] !== '>') {
-      out = `${out.trimEnd()}\n| `;
+      const pipe = two === '|&' ? two : c;
+      out = `${out.trimEnd()}\n${pipe} `;
+      i += pipe.length - 1;
       while (text[i + 1] === ' ') i++;
     } else out += c;
   }
@@ -210,7 +212,12 @@ export function columns(rows: ViewRow[]): number {
   for (const r of rows) {
     if (r.kind !== 'line') continue;
     let n = 0;
-    for (let i = 0; i < r.text.length; i++) n += r.text.charCodeAt(i) > 0x2e7f ? 2 : 1;
+    for (let i = 0; i < r.text.length; i++) {
+      // A supplementary character occupies a pair of UTF-16 units, not two wide glyphs.
+      const point = r.text.codePointAt(i) ?? 0;
+      n += point > 0x2e7f ? 2 : 1;
+      if (point > 0xffff) i++;
+    }
     if (n > most) most = n;
   }
   return most;

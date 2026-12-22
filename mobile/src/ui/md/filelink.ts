@@ -18,3 +18,17 @@ export function tapOf(url: string, canPreview: boolean): LinkTap {
   if (canPreview && previewable(path)) return { kind: 'preview', path: withoutAnchor(path) };
   return { kind: 'copy', path };
 }
+
+/** Nested links start in the displayed file's folder, not the conversation's working directory. */
+export function previewLocation(full: string) {
+  // Backslashes can be part of a POSIX filename. The host returns an absolute path.
+  const windows = /^(?:[a-z]:[\\/]|\\\\)/i.test(full);
+  const slash = full.lastIndexOf('/');
+  const end = 1 + (windows ? Math.max(slash, full.lastIndexOf('\\')) : slash);
+  const folder = full.slice(0, end);
+  const near = (path: string) => {
+    if (/^[/~]/.test(path) || (windows && /^(?:[a-z]:[\\/]|\\)/i.test(path))) return path;
+    return folder + (windows && folder.endsWith('\\') ? path.replace(/\//g, '\\') : path);
+  };
+  return { name: full.slice(end) || full, near };
+}

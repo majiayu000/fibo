@@ -1,6 +1,6 @@
 // An Agent reply turned into a Markdown tree, once. Pure, so tests and the corpus tool run
 // it without React Native. See docs/phone-app/markdown.md for why this parser.
-import type { Root, RootContent } from 'mdast';
+import type { Parents, Root, RootContent } from 'mdast';
 
 /** Codex's memory citations end a reply; they are for its own bookkeeping, not for reading. */
 const CITATION = /^[ \t]*<oai-mem-citation>[\s\S]*?(?:<\/oai-mem-citation>[ \t]*$|(?![\s\S]))/gm;
@@ -12,6 +12,8 @@ export function readable(text: string): string {
 
 /** Nothing here can mean Markdown, so the parser has nothing to add: half of all replies. */
 const MARKUP = /[*_`~[\]<>|#&\\!@]|^\s*(?:\d+[.)]|-+|=+|\+)(?:\s|$)|https?:|www\./m;
+// An indented block can start a reply or follow a blank line, not interrupt a paragraph.
+const INDENTED_CODE = /(?:^|(?:^|\n)[ \t]*\n)(?: {4}| {0,3}\t)[ \t]*\S/;
 
 type Parser = { parse: (text: string) => Root };
 let parser: Parser | null = null;
@@ -38,7 +40,17 @@ function plain(text: string): Root {
 
 export function parseMarkdown(text: string): Root {
   const src = readable(text.replace(/\r\n/g, '\n'));
-  return MARKUP.test(src) ? remark().parse(src) : plain(src);
+  return MARKUP.test(src) || INDENTED_CODE.test(src) ? remark().parse(src) : plain(src);
+}
+
+/** CommonMark: the first matching definition wins, even across nested blocks. */
+export function definitions(root: Parents, into = new Map<string, string>()) {
+  for (const c of root.children) {
+    if (c.type === 'definition') {
+      if (!into.has(c.identifier)) into.set(c.identifier, c.url);
+    } else if ('children' in c && c.type !== 'paragraph' && c.type !== 'heading' && c.type !== 'table') definitions(c, into);
+  }
+  return into;
 }
 
 const CACHE_MAX = 400;

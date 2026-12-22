@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { openable, parseMarkdown, parsed, pathOf, readable } from '../src/ui/md/parse';
+import { definitions, openable, parseMarkdown, parsed, pathOf, readable } from '../src/ui/md/parse';
 import { columnWidths, monoWidth, textWidth } from '../src/ui/md/table';
 
 type N = { type: string; value?: string; url?: string; lang?: string; children?: N[] };
@@ -11,6 +11,16 @@ test('a reply splits into the blocks it is drawn from', () => {
   const md = ['## 结论', '还差两件事：', '', '1. 手机端轮询', '   - 每 2 秒', '2. 断线补齐', '', '```rust', 'fn main() {}', '```', '> 引用', '', '---', '', '| a | b |', '|---|---|', '| 1 | 2 |'].join('\n');
   expect(kinds(md)).toEqual(['heading', 'paragraph', 'list', 'code', 'blockquote', 'thematicBreak', 'table']);
   expect(find(parseMarkdown(md) as N, 'code')?.lang).toBe('rust');
+});
+
+test('indented code reaches the Markdown parser without punctuation', () => {
+  expect(first('    total = 42')).toMatchObject({ type: 'code', value: 'total = 42' });
+  expect(first('\tresult')).toMatchObject({ type: 'code', value: 'result' });
+  const reply = '示例\r\n\r\n    alpha\r\n      beta';
+  expect(kinds(reply)).toEqual(['paragraph', 'code']);
+  expect(find(parsed(reply) as N, 'code')?.value).toBe('alpha\n  beta');
+  expect(kinds('   not code')).toEqual(['paragraph']);
+  expect(kinds('intro\n    continuation')).toEqual(['paragraph']);
 });
 
 test('an unclosed fence keeps the rest as code', () => {
@@ -63,6 +73,15 @@ test('underlined headings work without other markup', () => {
 test('text with no markup skips the parser and keeps its paragraphs', () => {
   expect(kinds('第一段\n\n第二段')).toEqual(['paragraph', 'paragraph']);
   expect(parsed('同一句')).toBe(parsed('同一句'));
+});
+
+test('reference links keep the first definition in document order', () => {
+  const same = parseMarkdown('[see][plan]\n\n[PLAN]: docs/first.md\n[plan]: docs/second.md');
+  expect(definitions(same).get('plan')).toBe('docs/first.md');
+  const nested = parseMarkdown('> [plan]: one.md\n\n[plan]: two.md\n[other]: three.md\n\n[plan] [other]');
+  expect([...definitions(nested)]).toEqual([['plan', 'one.md'], ['other', 'three.md']]);
+  const empty = parseMarkdown('[a]\n\n[a]: <>\n[a]: later.md');
+  expect(definitions(empty).get('a')).toBe('');
 });
 
 test('only what a phone can open opens', () => {
