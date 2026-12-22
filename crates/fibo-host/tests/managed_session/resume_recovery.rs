@@ -2,6 +2,8 @@
 //! enclosing CLI can still own the resume that opened that pane.
 use super::{restart_binding::take_over, *};
 use std::fs::{self, OpenOptions};
+#[path = "../support/running.rs"]
+mod running;
 
 fn launch(h: &Host, terminal: &str, script: &str, resume: &str) -> Request {
     launch_with_start(
@@ -314,7 +316,7 @@ fn recovering_the_nested_codex_keeps_the_original_resume_reserved() {
     wait_for(&h, "original exit released only A", |w| {
         !w.agent_starts.contains_key("initial-a") && current_is(w, "initial-a", &nested)
     });
-    assert!(!fibo_platform::process::exists(a_pid));
+    assert!(!running::running(a_pid));
     assert!(fibo_platform::process::exists(b_pid));
     assert!(matches!(h.call(retry(&h)).unwrap(), Reply::Workspace(_)));
     assert_eq!(h.workspace().tabs.len(), 2);
