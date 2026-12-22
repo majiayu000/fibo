@@ -180,8 +180,10 @@ impl Parser {
             }
         }
         let stays_waiting_async = self.async_question
-            && ((is_async_question_tool(&call.name) && !code.is_some_and(|n| n != 0))
-                || is_sleep_tool(&call.name));
+            && ((is_async_question_tool(&call.name)
+                && !code.is_some_and(|n| n != 0)
+                && object["accepted"] != false)
+                || keeps_async_question(&call.name));
         if self.card.turn == Turn::Waiting
             && !stays_waiting_async
             && (code.is_some()

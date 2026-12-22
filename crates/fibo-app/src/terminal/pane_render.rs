@@ -268,7 +268,7 @@ impl Render for Pane {
                             );
                             pane.layout_cache.align_viewport(pane.viewport.0);
                             screen::paint_cached(
-                                &pane.screen,
+                                &mut pane.screen,
                                 &font,
                                 bounds,
                                 metrics,
@@ -276,12 +276,6 @@ impl Render for Pane {
                                 &mut pane.layout_cache,
                                 window,
                                 cx,
-                            );
-                            screen::paint_pictures(
-                                &mut pane.screen,
-                                bounds,
-                                (metrics.width, metrics.height),
-                                window,
                             );
                             if look.cursor_guide && focused {
                                 screen::paint_guide(&pane.screen, bounds, metrics, window);

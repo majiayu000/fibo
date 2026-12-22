@@ -84,6 +84,19 @@
     "state": "idle",
     "note": "真实换行理由审批后追加完成输出，旧审批不能继续显示。"
   },
+  "approval-narrow-0179.txt": {
+    "state": "waiting",
+    "rule": "approval",
+    "question": "Would you like to run the following command?",
+    "note": "Codex 0.179 真机窄屏，问句最后一行早于选项区折行，不能按最长选项的宽度推断。",
+    "ask": {
+      "kind": "Command",
+      "subject": "touch\n./phone-walk-ok",
+      "note": "Do you\napprove running\n`touch\n./phone-walk-ok` once\nin the current\ntemporary directory?"
+    },
+    "always": "p",
+    "always_label": "允许，`touch ./phone-walk- ok` 开头的命令以后不再询问"
+  },
   "approval-narrow-wrapped-real.txt": {
     "state": "waiting",
     "rule": "approval",

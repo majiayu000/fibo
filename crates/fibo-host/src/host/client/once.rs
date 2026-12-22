@@ -69,6 +69,7 @@ pub(super) fn once(shared: &Shared, request: RequestId, inner: Request) -> io::R
         Request::SendText { id, .. }
         | Request::SendKeys { id, .. }
         | Request::WaitKey { id, .. }
+        | Request::AnswerQuestion { id, .. }
         | Request::SendInput { id, .. }
         | Request::AnswerApproval { id, .. }
         | Request::AnswerAlways { id, .. }

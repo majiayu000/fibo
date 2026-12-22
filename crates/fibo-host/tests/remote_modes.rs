@@ -282,6 +282,21 @@ fn codex_model_scrolls_its_menu_and_reads_the_footer() {
 }
 
 #[test]
+fn codex_179_uses_the_advertised_session_key_for_effort_and_model() {
+    let h = Host::start();
+    let keys = start(&h, "c", "codex", "--enter-session");
+    let mut r = Remote::open(&h, None, &[]);
+    h.wait_screen("c", "GPT-6.1-Sol default");
+    set(&mut r, "c", "effort", "High");
+    h.wait_screen("c", "GPT-6.1-Sol high");
+    set(&mut r, "c", "model", "GPT-6-Luna");
+    h.wait_screen("c", "GPT-6-Luna medium");
+    let log = pressed(&keys);
+    assert_eq!(log.matches("PICK-SESSION").count(), 2, "{log}");
+    assert!(!log.contains("PICK-DEFAULT"), "{log}");
+}
+
+#[test]
 fn codex_full_access_answers_its_question_and_reads_back_what_is_current() {
     let h = Host::start();
     let keys = start(&h, "c", "codex", "");

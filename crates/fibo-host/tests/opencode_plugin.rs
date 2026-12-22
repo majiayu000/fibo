@@ -120,3 +120,25 @@ fn its_empty_input_box_counts_as_ready_and_its_output_does_not() {
         "the arrow check alone misses it"
     );
 }
+
+#[test]
+fn v2_only_single_select_forms_are_numbered_questions() {
+    let ask = "┃ Which format?\n┃  1. JSON\n┃  2. CSV\n┃  3. Type your own answer\n";
+    let footer = "┃ ↑↓ select  enter submit  esc dismiss";
+    let form = format!("{ask}{footer}");
+    let seen = explain(rules(), &form);
+    assert_eq!(seen.question(), Some("Which format?"));
+    assert_eq!(seen.rule().unwrap().id, "choice");
+    assert!(!seen.blocks_chat_input());
+    for other in [
+        "⇆ tab  ↑↓ select  enter toggle  esc dismiss",
+        "⇆ tab  ↑↓ select  enter confirm  esc dismiss",
+        "⇆ tab  enter submit  esc dismiss",
+        "enter submit  esc dismiss",
+    ] {
+        let seen = explain(rules(), &format!("{ask}{other}"));
+        assert_eq!(seen.rule().unwrap().id, "form", "{other}");
+        assert!(seen.approval().is_none());
+    }
+    assert!(!explain(rules(), &format!("{form}\nAnswer received")).waiting());
+}

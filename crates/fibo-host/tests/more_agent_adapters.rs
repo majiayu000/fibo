@@ -535,3 +535,132 @@ fn persisted_cli_names_win_over_the_first_prompt_in_the_shared_title() {
         );
     }
 }
+
+#[test]
+fn a_single_question_preserves_the_agent_labels_but_a_form_has_no_number_keys() {
+    use fibo_host::content::Parser;
+    for multi in [false, true] {
+        let options = json!([{"label":"Alpha"},{"label":"Beta"}]);
+        let args =
+            json!({"questions":[{"question":"Where?","options":options,"multiSelect":multi}]});
+        let blocks = json!([{"type":"tool_use","id":"ask","name":"AskUserQuestion","input":args}]);
+        let pi = |name: &str, arguments: Value| {
+            json!({"type":"message","message":{"role":"assistant","stopReason":"toolUse","content":[
+                {"type":"toolCall","id":"ask","name":name,"arguments":arguments}
+            ]}})
+        };
+        for (agent, event) in [
+            (
+                Agent::Qoder,
+                json!({"type":"assistant","uuid":"a","message":{"role":"assistant","content":blocks}}),
+            ),
+            (
+                Agent::Droid,
+                json!({"type":"message","id":"a","message":{"role":"assistant","content":blocks}}),
+            ),
+            (Agent::Pi, pi("AskUserQuestion", args.clone())),
+            (
+                Agent::Omp,
+                pi(
+                    "ask",
+                    json!({"questions":[{"id":"q","question":"Where?","options":options,"multi":multi}]}),
+                ),
+            ),
+            (
+                Agent::Dsh,
+                json!({"type":"tool/call","data":{"callId":"ask","name":"ask_user_question","arguments":args}}),
+            ),
+            (
+                Agent::Kimi,
+                json!({"type":"interaction.request","request":args}),
+            ),
+            (
+                Agent::Gemini,
+                json!({"type":"gemini","toolCalls":[{"id":"a","name":"ask_user","args":args,"status":"awaiting_approval"}]}),
+            ),
+            (
+                Agent::Cursor,
+                json!({"role":"assistant","message":{"content":[{"type":"tool_use","name":"AskQuestion","input":{
+                "questions":[{"id":"q","prompt":"Where?","options":options,"allowMultiple":multi}]}}]}}),
+            ),
+            (
+                Agent::Hermes,
+                json!({"role":"assistant","tool_calls":[{"id":"ask","function":{"name":"clarify","arguments":
+                json!({"questions":[{"question":"Where?","choices":["Alpha","Beta"],"multi_select":multi}]}).to_string()}}]}),
+            ),
+        ] {
+            let mut parser = Parser::default();
+            parser.add(
+                agent,
+                &serde_json::to_vec(&event).unwrap(),
+                Default::default(),
+            );
+            let card = &parser.card;
+            assert_eq!(card.turn, Turn::Waiting, "{agent:?}");
+            assert!(card.waiting.contains("Where?"), "{agent:?}");
+            if multi {
+                assert!(card.choices.is_empty(), "{agent:?}");
+            } else {
+                assert_eq!(card.choices, ["Alpha", "Beta"], "{agent:?}");
+            }
+            assert!(
+                card.wait_instance.is_none(),
+                "a stored event cannot authorize keys for {agent:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_approval_after_a_question_cannot_reuse_its_buttons() {
+    use fibo_host::content::Parser;
+    let args = json!({"questions":[{"question":"Where?","options":["A","B"]}]});
+    for (agent, events) in [
+        (
+            Agent::Dsh,
+            [
+                json!({"type":"tool/call","data":{"callId":"a","name":"ask_user_question","arguments":args}}),
+                json!({"type":"approval/asked","data":{"id":"approval1","toolName":"bash","reason":"write file"}}),
+                json!({"type":"approval/decided","data":{"id":"approval1","outcome":"rejected"}}),
+            ],
+        ),
+        (
+            Agent::Kimi,
+            [
+                json!({"type":"interaction.request","request":args}),
+                json!({"type":"interaction.request","request":{"toolName":"Bash","action":"write file"}}),
+                json!({"type":"interaction.resolved","response":{"decision":"rejected"}}),
+            ],
+        ),
+        (
+            Agent::Gemini,
+            [
+                json!({"type":"gemini","toolCalls":[{"id":"a","name":"ask_user","args":args,"status":"awaiting_approval"}]}),
+                json!({"type":"gemini","toolCalls":[{"id":"b","name":"run_shell_command","description":"write file","status":"awaiting_approval"}]}),
+                json!({"type":"gemini","toolCalls":[{"id":"b","name":"run_shell_command","status":"cancelled"}]}),
+            ],
+        ),
+    ] {
+        let mut parser = Parser::default();
+        for (n, event) in events.iter().enumerate() {
+            parser.add(
+                agent,
+                &serde_json::to_vec(event).unwrap(),
+                Default::default(),
+            );
+            let c = &parser.card;
+            match n {
+                0 => assert_eq!(c.choices, ["A", "B"], "{agent:?}"),
+                1 => {
+                    assert_eq!(c.turn, Turn::Waiting);
+                    assert_eq!(c.waiting, "write file");
+                    assert!(c.choices.is_empty());
+                }
+                _ => {
+                    assert_eq!(c.turn, Turn::Running);
+                    assert!(c.waiting.is_empty() && c.choices.is_empty());
+                }
+            }
+        }
+    }
+}

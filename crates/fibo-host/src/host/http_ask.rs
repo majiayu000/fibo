@@ -110,7 +110,7 @@ impl Host {
     pub(super) fn shown_http_ask(&self, terminal: &str) -> Option<&ScopedAsk> {
         self.screen_waits
             .get(terminal)
-            .filter(|seen| seen.waiting())?;
+            .filter(|seen| seen.blocks_chat_input())?;
         let entry = self.ask_for_wait(terminal)?;
         let owner = self.workspace.current_agent(terminal)?;
         (self.run_token(terminal) == Some(entry.run.as_str())
@@ -282,7 +282,7 @@ impl Host {
                         && !host
                             .screen_waits
                             .get(&id)
-                            .is_some_and(|seen| seen.waiting()))
+                            .is_some_and(|seen| seen.blocks_chat_input()))
                     || host
                         .screen_answered
                         .get(&id)
@@ -436,13 +436,7 @@ pub(super) fn answer(
             return Err(approval::gone());
         }
     }
-    cli_http::reply(
-        api,
-        &endpoint,
-        &expected.ask.id,
-        answer.allow,
-        answer.always,
-    )?;
+    cli_http::reply(api, &endpoint, &expected.ask, answer.allow, answer.always)?;
     lock(shared)?.finish_http(id, expected.instance, started);
     Ok(true)
 }

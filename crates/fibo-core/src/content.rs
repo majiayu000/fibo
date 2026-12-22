@@ -102,6 +102,9 @@ pub struct Content {
     pub asks: Vec<Quote>,
     pub evidence: Vec<Evidence>,
     pub last_reply: String,
+    /// Set only when last_reply is a progress message in this turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress_at: Option<u64>,
     /// Local HTTP(S) ports from a reply too long for the card. Keep only numbers,
     /// so a host takeover can still check the listener without enlarging the excerpt.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -138,6 +141,9 @@ pub struct Content {
     /// recreated from a display key after takeover.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_instance: Option<String>,
+    /// The live Codex follow-up accepts a reply addressed to this wait.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub question_open: bool,
     /// How long this turn waited on the user (`clock_from`). Absent in cards written
     /// before 2026-11-18, whose clock counts from the turn's start as before.
     #[serde(default)]
@@ -337,6 +343,11 @@ impl Content {
     pub fn ended_turn(&self) -> Option<(u64, &str)> {
         matches!(self.turn, Turn::Completed | Turn::Interrupted)
             .then_some((self.signal_at, self.turn_key.as_str()))
+    }
+
+    /// A failure can arrive after a reply, without starting another turn.
+    pub fn failed_at(&self) -> Option<u64> {
+        (self.turn == Turn::Error).then_some(self.signal_at)
     }
 
     /// The files the current turn touched, oldest first.

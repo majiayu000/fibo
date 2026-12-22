@@ -364,9 +364,20 @@ pub(super) fn check_screen_wait(
     if let Some(settle) =
         settle.filter(|at| agent.is_some() && seen.waiting() && *at > Instant::now())
     {
-        return Ok(Some(settle));
+        // A different live Codex follow-up after navigation cannot be the
+        // previous frame. Don't hide the next question for three seconds.
+        let next_question = wait::async_prompt(&seen)
+            && !seen.display_only()
+            && lock(shared)?
+                .waits
+                .get(id)
+                .and_then(|w| w.hidden.as_deref())
+                .is_some_and(|old| Some(old) != seen.question());
+        if !next_question {
+            return Ok(Some(settle));
+        }
     }
-    if seen.approval().is_some() || crate::screen_plan::is_plan(&seen) {
+    if seen.approval().is_some() || crate::screen_plan::requires_context(&seen) {
         let context = lock(terminal)?.vt.tail_text(400)?;
         approval::bind_context(&mut seen, &context)?;
     }
@@ -401,8 +412,9 @@ pub(super) fn check_screen_wait(
         let before = host.screen_waits.get(id).and_then(|e| e.question());
         wait_log::waiting(before, id, host.workspace.current_agent(id), seen, &tail);
     }
+    let approval = seen.as_ref().is_some_and(|s| s.blocks_chat_input());
     host.set_screen_wait(id, seen)?;
-    host.http_ask_read(shared, id, !veto)?;
+    host.http_ask_read(shared, id, approval)?;
     if !veto {
         return Ok(None);
     }
@@ -587,7 +599,19 @@ pub(super) fn apply_official(
 pub(super) fn record_submission(shared: &Shared, terminal: &str) -> io::Result<()> {
     {
         let mut host = lock(shared)?;
-        note_submission(&mut host, terminal);
+        // Enter at a shell prompt can start a CLI. It cannot also be a prompt to
+        // that CLI, even if another pane in this folder just submitted a turn.
+        let pending = host.recognition.terminal_agents.get(terminal).copied();
+        if pending.is_some() || host.workspace.current_agent(terminal).is_some() {
+            note_submission(&mut host, terminal);
+        }
+        // A shared writer may still hold this unbound pane's idle log open.
+        // Wake the watch to register it even without a directory event.
+        if pending.is_some_and(|agent| crate::agents::adapter(agent).outside_pty()) {
+            if let Some(events) = &host.log_events {
+                events.file(std::path::PathBuf::new());
+            }
+        }
     }
     probe_after_submission(shared, terminal)
 }

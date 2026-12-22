@@ -5,12 +5,16 @@ import type { Unsent } from '../../src/store/outbox';
 import { rn } from '../rn';
 
 const actions: string[][] = [];
+const gesture: string[] = [];
 mock.module('react-native', () => rn({ Pressable: 'fixture-pressable' }));
 mock.module('../../src/ui/message', () => ({ Mine: 'fixture-bubble' }));
 mock.module('../../src/actions', () => ({ oops: (message: string) => actions.push(['notice', message]) }));
 mock.module('../../src/store/outbox', () => ({
   retry: async (id: string) => { actions.push(['retry', id]); },
-  drop: async (id: string) => { actions.push(['delete', id]); },
+  drop: async (id: string) => {
+    actions.push(['delete', id]);
+    if (id === 'waiting') gesture.push('dequeued');
+  },
 }));
 
 const { UnsentLine } = await import('../../src/ui/unsentLine');
@@ -21,11 +25,15 @@ const row = { machine: 'synthetic-host', terminal: 'synthetic-pane', session: 's
   text: 'Queued text', error: 'Reason from the outbox', at: 1 };
 const event = {} as Parameters<NonNullable<PressableProps['onPress']>>[0];
 async function probe(item: Unsent, device?: string) {
-  const { props } = UnsentLine({ item, device }) as ReactElement<PressableProps & {
+  const onHoldChange = (held: boolean) => {
+    if (item.id === 'waiting') gesture.push(held ? 'held' : 'released');
+  };
+  const { props } = UnsentLine({ item, device, onHoldChange }) as ReactElement<PressableProps & {
     children: ReactElement<{ text: string; note: string }>;
   }>;
   await props.onPress?.(event);
   await props.onLongPress?.(event);
+  props.onPressOut?.(event);
   if (item.id === 'changed') {
     const action = (actionName: string) => ({ nativeEvent: { actionName } }) as Parameters<NonNullable<PressableProps['onAccessibilityAction']>>[0];
     await props.onAccessibilityAction?.(action('activate'));
@@ -45,4 +53,4 @@ const unpaired = await probe({ ...row, id: 'unpaired' });
 const waiting = await probe({ ...row, id: 'waiting', device: 'current', error: undefined }, 'current');
 const changedBeforeError = await probe({ ...row, id: 'changed-before-error', device: 'previous', error: undefined }, 'current');
 const unknownBeforeError = await probe({ ...row, id: 'unknown-before-error', error: undefined }, 'current');
-console.log(JSON.stringify({ same, changed, unknown, unpaired, waiting, changedBeforeError, unknownBeforeError, actions }));
+console.log(JSON.stringify({ same, changed, unknown, unpaired, waiting, changedBeforeError, unknownBeforeError, actions, gesture }));

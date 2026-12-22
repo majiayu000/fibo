@@ -80,10 +80,12 @@ pub(super) fn send_queued_turn(
     target: &ControlTarget,
 ) -> io::Result<()> {
     let started = Instant::now();
-    let (input, key) = {
+    let (terminal, key) = {
         let host = lock(shared)?;
-        let session = agent_control::session(&host.workspace, id, target)?;
-        let state = fibo_core::status::of(&host.workspace, session, fibo_core::content::now());
+        // A local command can be running on screen before Claude logs a new turn.
+        let facts = host.snapshot();
+        let session = agent_control::session(&facts, id, target)?;
+        let state = fibo_core::status::of(&facts, session, fibo_core::content::now());
         if state.phase() != fibo_core::status::Phase::Working {
             return Err(io::Error::other(t!(
                 "这一轮已经结束，排队的消息没有立刻发送"
@@ -104,9 +106,18 @@ pub(super) fn send_queued_turn(
         }
         message_allowed(&host, &live, id).map_err(not_typed)?;
         live.input_at = Some(Instant::now());
-        (live.input.clone(), key)
+        (Arc::clone(terminal), key)
     };
-    agent_control::write(shared, &input, id, Some(target), key, true)?;
+    let expected = target.clone();
+    write_message_checked(shared, &terminal, id, key, false, move |host, id| {
+        let facts = host.snapshot();
+        let session = agent_control::session(&facts, id, &expected)?;
+        let state = fibo_core::status::of(&facts, session, fibo_core::content::now());
+        if state.phase() != fibo_core::status::Phase::Working {
+            return Err(io::Error::other(t!("这一轮已经结束，没有发出按键")));
+        }
+        Ok(())
+    })?;
     typed_control(shared, id, key.contains(&b'\r'), Some(target), started)
 }
 
@@ -190,7 +201,7 @@ pub(super) fn send_message(
             }
             MessageTarget::Pictures(target) => target.write(shared, id, bytes, true)?,
             MessageTarget::Control(target) => {
-                agent_control::write(shared, &input, id, Some(target), bytes, false)?;
+                agent_control::write(shared, &input, id, Some(target), bytes)?;
             }
             MessageTarget::Session(session) => {
                 write_session(session, bytes.into_bytes(), true)?;
@@ -356,9 +367,11 @@ fn message_allowed(host: &Host, live: &live::Live, id: &str) -> io::Result<()> {
     // A numbered choice or plan can take Enter even when option 1 isn't
     // "Yes". A plain request for text has no numbered menu.
     if !approval
-        && seen
-            .rule()
-            .is_some_and(|rule| rule.menu.side != crate::screen_rules::Side::None)
+        && (crate::screen_lines::codex_submit(&tail)
+            || seen.display_only()
+            // A folded follow-up leaves the main composer focused. Once opened,
+            // only its scoped answer may paste there, including text-only questions.
+            || seen.rule().is_some_and(|rule| rule.menu.side != crate::screen_rules::Side::None))
     {
         return Err(io::Error::other(t!(
             "它在等你选择，请先处理菜单，再检查输入框"
@@ -397,6 +410,8 @@ pub(in crate::host) fn key_bytes(key: &str, application_cursor: bool) -> io::Res
         "esc" => b"\x1b".to_vec(),
         "tab" => b"\t".to_vec(),
         "shift-tab" => b"\x1b[Z".to_vec(),
+        "shift-left" => b"\x1b[1;2D".to_vec(),
+        "shift-right" => b"\x1b[1;2C".to_vec(),
         "backspace" => b"\x7f".to_vec(),
         "space" => b" ".to_vec(),
         "up" => arrow('A'),
@@ -462,7 +477,7 @@ pub(super) fn send_keys_for(
         live.input_at = Some(Instant::now());
         (live.input.clone(), bytes)
     };
-    agent_control::write(shared, &input, id, target, bytes, false)?;
+    agent_control::write(shared, &input, id, target, bytes)?;
     typed_control(
         shared,
         id,

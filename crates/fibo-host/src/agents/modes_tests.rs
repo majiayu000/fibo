@@ -111,6 +111,37 @@ fn a_dialog_with_its_hint_below_the_pointer_is_no_input_box() {
 }
 
 #[test]
+fn codex_wraps_titles_current_and_the_footer_at_25_columns() {
+    let models = "  Select Model and\n  Effort\n\n› 1. GPT-6.3-Astra\n     (current)\n  2. GPT-6.2-Sol\n\n  enter select · esc back";
+    let m = menu(models, "Select Model and Effort").unwrap();
+    assert!(m.rows[0].current);
+    assert_eq!(m.rows[0].label, "GPT-6.3-Astra");
+    assert!(!m.rows[1].current);
+    assert!(menu(
+        &models.replace("and\n", "and\n\n"),
+        "Select Model and Effort"
+    )
+    .is_none());
+
+    let levels = "  Select Reasoning\n  Level for\n  GPT-6.3-Astra\n\n› 3. High\n  4. Extra high\n\n  enter session · esc\n  back";
+    let m = menu(levels, "Select Reasoning Level").unwrap();
+    assert_eq!(pointed(&m).unwrap().label, "High");
+    assert!(m.keys.starts_with("enter session ·"));
+    let permissions = "  Update Model\n  Permissions\n\n  1. Ask for approval\n› 4. Read Only (current)\n\n  enter select · esc back";
+    let m = menu(permissions, "Update Model Permissions").unwrap();
+    assert_eq!(pointed(&m).unwrap().label, "Read Only");
+
+    let idle = "› Ask Codex to do anythi\n\n  GPT-6.3-Astra high · /\n  private/tmp/fibo-\n  repair/…\n  ← for agents";
+    assert_eq!(codex_footer(idle).as_deref(), Some("GPT-6.3-Astra high"));
+    let wrapped = "› Ask Codex to do anythi\n\n  GPT-6.3-Astra\n  persistent · /private/\n  tmp/fibo-repair-…\n            ∞ Persistent";
+    assert_eq!(
+        codex_footer(wrapped).as_deref(),
+        Some("GPT-6.3-Astra persistent")
+    );
+    assert!(codex_footer("  GPT-6.3-Astra high · /tmp\n› Ask Codex to do anything").is_none());
+}
+
+#[test]
 fn footers_say_the_mode_and_the_model() {
     let s = |foot: &str| format!("❯\n─────\n  🪞🔴🔴🟢\n  {foot}\n");
     assert_eq!(

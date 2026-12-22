@@ -340,13 +340,7 @@ impl<'a> Steps<'a> {
                 "没看到选档位的菜单，没有换，请在终端里换"
             )));
         };
-        if !read::offers_session(&effort.keys) {
-            self.close(2)?;
-            return Err(io::Error::other(t!(
-                "菜单没有只改这次会话的选项，没有换，请在终端里换"
-            )));
-        }
-        self.keys(&["s"])?;
+        self.choose_codex_level(&effort, 2)?;
         let footer = self.wait(Duration::from_secs(3), |t| {
             read::codex_footer(t).filter(|f| f.starts_with(choice))
         })?;

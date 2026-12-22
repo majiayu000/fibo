@@ -483,8 +483,8 @@
     {
       "id": "opencode",
       "name": "OpenCode",
-      "version": "0.2.4",
-      "description": "从 OpenCode 的 SQLite 库读会话和子 Agent：兼容 v1/v2 表结构，含父子归属、回合状态、权限提示、中断、报错与改动证据",
+      "version": "0.2.5",
+      "description": "从 OpenCode 的 SQLite 库读会话和子 Agent：兼容 v1/v2 表结构，含父子归属、回合状态、权限提示、v2 单选题、中断、报错与改动证据",
       "provides": [
         "agent"
       ],
@@ -492,13 +492,13 @@
       "files": [
         {
           "path": "agent.json",
-          "sha256": "ed29449fe441ab6c31a05e8d0abd8dd0c7d6786caa2bf567ddcc71e9d0d22819",
-          "size": 12198
+          "sha256": "100a475957ec312284aa67a0c6fdde382863cfa5768d5de65edbd7609d2ba017",
+          "size": 13261
         },
         {
           "path": "plugin.json",
-          "sha256": "029fdc9ff1868155d257c4f5083dee5618041094a3ebb86184491532198a2c79",
-          "size": 304
+          "sha256": "db9f665503623b92fd03d60c52fc9fc260ee9aae7acbce1a21a263e8d5af00a0",
+          "size": 319
         }
       ],
       "versions": [

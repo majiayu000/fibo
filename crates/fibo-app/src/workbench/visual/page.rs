@@ -84,6 +84,19 @@ impl Workbench {
             "StatusQuota" => self.statusbar = Some(super::statusbar::StatusPop::Quota),
             // Main is the window as it opens (docs/ui-v3/v3-4.png); 看进度's card has its own.
             "Main" | "MainSpace" | "UnboundAgent" | "EmptyTab" => {}
+            // MOORING_FIXTURE_IMAGE_PROMPT=1 MOORING_FIXTURE_CODEX_LIMIT=1
+            "CompleteError" => {
+                assert!(matches!(self.pane_status("p0"), Some((Status::Error, _))));
+                self.visual_complete("p0", cx);
+            }
+            // The turn bar still shows the last conversation after Codex returned to zsh.
+            "CompleteHistory" => {
+                assert!(self.current_agent("p1").is_none());
+                assert!(matches!(self.pane_status("p1"), Some((Status::Review, _))));
+                let session = self.pane_session("p1").unwrap();
+                let shown = ShownSession::capture(&self.workspace, session);
+                self.complete_pane("p1".into(), &shown, cx);
+            }
             // 标记完成 on it, in its menu; asked for real, the fixture's screen names no
             // conversation, so the host's answer opens the close-only confirmation.
             "UnboundAgentMenu" => {
@@ -424,6 +437,14 @@ impl Workbench {
                 }
             }
             "Closed" => self.visual_close_two_sessions(),
+            // 按机器 with one of this Mac's spaces picked, then 本机 folded: the list under
+            // the folded heading stays empty, with no 「这个空间还没有会话」 note.
+            "MainSpaceFolded" => {
+                self.visual_remote_history(false, window, cx);
+                self.visual_choose_preset("machine-fold", cx);
+                self.sidebar.space_filter = Some(SpaceFilter::local("s0".into()));
+                self.visual_toggle_group("machine:local", cx);
+            }
             "RemoteHistory" | "RemoteSpaceGit" => {
                 self.visual_remote_history(name == "RemoteSpaceGit", window, cx);
                 if name == "RemoteSpaceGit" {

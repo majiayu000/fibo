@@ -107,7 +107,7 @@ impl SettingsView {
                                     })
                                     .collect::<Vec<_>>()
                             };
-                            let preview = screen::Screen {
+                            let mut preview = screen::Screen {
                                 background: T::terminal_bg(),
                                 rows: vec![
                                     line(&[
@@ -129,7 +129,7 @@ impl SettingsView {
                                 ..Default::default()
                             };
                             screen::paint_cached(
-                                &preview,
+                                &mut preview,
                                 &font,
                                 bounds,
                                 metrics,

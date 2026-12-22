@@ -131,6 +131,10 @@ pub enum WaitKind {
     FreeInput,
     /// Numbered choices presented on screen (`1. …`, `2. …`).
     Choices,
+    /// A Codex follow-up with its own key to open it, before numbers can select.
+    QueuedQuestion,
+    /// The input is a scoped answer, not a new user message. Choices are optional.
+    Question,
     /// Interactive terminal menu / dialog whose options aren't parsed into buttons.
     Menu,
     /// Claude's menu to start on a plan: `2` starts and asks before each edit, `1` starts in

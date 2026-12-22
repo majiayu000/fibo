@@ -1,11 +1,9 @@
-//! `Request::DiagnosticLogs`: this machine's logs for 导出诊断包, read by its own host so a
-//! window can collect them from every computer it shows (docs/decisions/2026-12-16-logging.md
-//! §8, §9). Only the logs that keep to the logging rule (ids, causes, no conversation): the
-//! records holding screen lines (`program-exits.jsonl`, `screen-waits.jsonl`) stay out. Each
-//! goes through `redact` before it leaves the machine.
-use super::*;
-use fibo_core::protocol::LogTail;
+//! Logs included in a diagnostic export. The window collects its own machine's logs even
+//! when only a remote host is running. Other machines collect theirs before sending them.
+//! Files with terminal text (program-exits.jsonl, screen-waits.jsonl) stay out.
+use crate::protocol::LogTail;
 use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 
 /// In the runtime, then in the window's log folder of this account.
 const HOST_LOGS: &[&str] = &[
@@ -21,26 +19,23 @@ const MOST: u64 = 1 << 20;
 /// BEGIN line) is still seen whole by `redact` and its rest does not slip out.
 const MARGIN: u64 = 64 << 10;
 
-pub(super) fn read(socket: &std::path::Path, bytes: u64) -> io::Result<Reply> {
-    let runtime = socket.parent().unwrap_or(std::path::Path::new("."));
-    let window = fibo_platform::dirs::logs();
-    let places = HOST_LOGS.iter().map(|n| (*n, runtime.join(n))).chain(
-        WINDOW_LOGS
-            .iter()
-            .filter_map(|n| Some((*n, window.as_ref()?.join(n)))),
-    );
+/// Take the same bounded, redacted snapshot for local exports and DiagnosticLogs replies.
+pub fn read(runtime: Option<&Path>, window: Option<&Path>, bytes: u64) -> Vec<LogTail> {
+    let keep = bytes.min(MOST);
     let mut logs = Vec::new();
-    for (name, path) in places {
-        let keep = bytes.min(MOST);
-        if let Some(text) = tail(&path, keep + MARGIN) {
-            let clean = crate::redact::redact(&text);
-            logs.push(LogTail {
-                name: name.to_owned(),
-                text: last_lines(&clean, keep).to_owned(),
-            });
+    for (dir, names) in [(runtime, HOST_LOGS), (window, WINDOW_LOGS)] {
+        let Some(dir) = dir else { continue };
+        for &name in names {
+            if let Some(text) = tail(&dir.join(name), keep + MARGIN) {
+                let clean = crate::redact::redact(&text);
+                logs.push(LogTail {
+                    name: name.to_owned(),
+                    text: last_lines(&clean, keep).to_owned(),
+                });
+            }
         }
     }
-    Ok(Reply::Logs(logs))
+    logs
 }
 
 /// At most the last `bytes` of `text`, from the start of a line.
@@ -58,7 +53,7 @@ fn last_lines(text: &str, bytes: u64) -> &str {
 }
 
 /// The last `bytes` of the file from the first whole line; None when there is no file.
-fn tail(path: &std::path::Path, bytes: u64) -> Option<String> {
+fn tail(path: &Path, bytes: u64) -> Option<String> {
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     let from = len.saturating_sub(bytes);
@@ -87,9 +82,7 @@ mod tests {
         }
         text.push_str("token ghp_0123456789abcdefghijABCDEFGHIJ012345 leaked\n");
         std::fs::write(dir.join("host.log"), &text).unwrap();
-        let Reply::Logs(logs) = read(&dir.join("workbench.sock"), 120).unwrap() else {
-            panic!("not logs");
-        };
+        let logs = read(Some(&dir), None, 120);
         let host = logs.iter().find(|l| l.name == "host.log").unwrap();
         assert!(host.text.starts_with("line "), "{:?}", host.text);
         assert!(!host.text.contains("ghp_0123456789"), "{}", host.text);
@@ -112,9 +105,7 @@ mod tests {
             body.repeat(20)
         );
         std::fs::write(dir.join("host.log"), &text).unwrap();
-        let Reply::Logs(logs) = read(&dir.join("workbench.sock"), 400).unwrap() else {
-            panic!("not logs");
-        };
+        let logs = read(Some(&dir), None, 400);
         let host = &logs.iter().find(|l| l.name == "host.log").unwrap().text;
         assert!(host.ends_with("after 2\n"), "{host}");
         assert!(!host.contains("QUJDREVG"), "key material left: {host}");

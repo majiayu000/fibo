@@ -22,7 +22,7 @@ import { useTheme } from './theme';
 import { tr } from '../i18n';
 import { remembered } from '../store/kv';
 import type { AgentControls } from '../remote/hub';
-import { type ChatDraft, type ChatDraftTarget, type UpdateChatDraft, EMPTY_DRAFT, keepChatDraft, sendDraft, takeSavedDraft, useChatDraft } from '../store/chatDraft';
+import { type ChatDraft, type ChatDraftTarget, type UpdateChatDraft, EMPTY_DRAFT, editDraftText, keepChatDraft, sendDraft, takeSavedDraft, useChatDraft } from '../store/chatDraft';
 
 /** Talking or typing, the same in every box: the one picked last. */
 const mode = remembered('composer.mode', { talk: false });
@@ -51,6 +51,7 @@ export function Composer({
   draftTarget,
   onTranscribe,
   voiceOwner,
+  question,
   placeholder,
   sendsEmpty,
   onResume,
@@ -87,6 +88,8 @@ export function Composer({
   onTranscribe?: (audio: string) => Promise<string>;
   /** A held recording belongs to this target through release and transcription. */
   voiceOwner: () => object | null;
+  /** Wait instance of the displayed question. Never redirect an answer on a refresh. */
+  question?: string;
   /** Said in the empty box instead of the conversation's own words (the new-session page). */
   placeholder?: string;
   /** Sending nothing means something: picking up the last conversation needs no words. */
@@ -99,7 +102,7 @@ export function Composer({
   const [local, setLocal] = useState(kept ?? EMPTY_DRAFT);
   const latestLocal = useRef(local);
   const shared = useChatDraft(draftTarget);
-  const { text: draft, pictures, saved } = draftTarget ? shared : local;
+  const { text: draft, pictures, saved, replyTo } = draftTarget ? shared : local;
   const update: UpdateChatDraft = (edit) => {
     if (draftTarget) {
       keepChatDraft(draftTarget, edit);
@@ -110,7 +113,8 @@ export function Composer({
       onKeep?.(next);
     }
   };
-  const setDraft = (text: string) => update((current) => ({ ...current, text }));
+  const setDraft = (text: string) => update((current) => editDraftText(current, text, question, offline));
+  const offlineAnswer = offline && !!(question || replyTo);
   const setPictures = (edit: (pictures: Picture[]) => Picture[]) =>
     update((current) => ({ ...current, pictures: edit(current.pictures) }));
   const [choosing, setChoosing] = useState(false);
@@ -139,6 +143,10 @@ export function Composer({
   };
   async function go(text: string, with_: Picture[] = []) {
     if ((!text.trim() && !with_.length && !sendsEmpty) || sending.current) return;
+    if (replyTo && replyTo !== question) {
+      onError?.(tr('问题已变化，原答案已保留。请核对并编辑后再发送。'));
+      return;
+    }
     sending.current = true;
     dictation.cancel();
     sentAt.current = Date.now();
@@ -146,7 +154,7 @@ export function Composer({
     clearTimeout(sentTimer.current);
     sentTimer.current = setTimeout(() => setJustSent(false), STOP_AFTER_SEND_MS);
     try {
-      await sendDraft(update, { text, pictures: with_ }, () => onSend(text.trim(), with_, how));
+      await sendDraft(update, { text, pictures: with_, replyTo: question }, () => onSend(text.trim(), with_, how));
     } catch (error) {
       onError?.((error as Error).message);
     } finally {
@@ -163,7 +171,7 @@ export function Composer({
     clearTimeout(sentTimer.current);
     sentTimer.current = setTimeout(() => setJustSent(false), STOP_AFTER_SEND_MS);
     try {
-      await sendSpoken(update, spoken, (clean) => onSend(clean, [], how));
+      await sendSpoken(update, spoken, (clean) => onSend(clean, [], how), question);
     } catch (error) {
       onError?.((error as Error).message);
     } finally {
@@ -176,7 +184,8 @@ export function Composer({
     nothing: () => onError?.(tr('没听清，按住再说一次')),
   });
   const talkPicked = useSyncExternalStore(mode.subscribe, () => mode.get().talk);
-  const talking = dictation.can && talkPicked;
+  const canTalk = dictation.can && !offlineAnswer;
+  const talking = canTalk && talkPicked;
   function switchTo(talk: boolean) {
     mode.set({ talk });
     clearTimeout(focusTimer.current);
@@ -195,6 +204,7 @@ export function Composer({
       setPicking(false);
     }
   }
+  const disabled = stop ? justSent : empty || picking || offlineAnswer;
   // The + opens pictures and this conversation's settings: shown when either is there.
   const sheetable = !!canAttach || pictures.length > 0 || !!permission || !!onPermission || !!onResume;
   return (
@@ -265,7 +275,7 @@ export function Composer({
           multiline
           numberOfLines={Platform.OS === 'web' ? 1 : undefined}
           style={[s.input, { color: t.text }, noOutline]}
-          accessibilityLabel={tr('给 Agent 发消息')}
+          accessibilityLabel={question ? tr('填写答案') : tr('给 Agent 发消息')}
         />
       )}
       <View style={s.bar}>
@@ -297,7 +307,7 @@ export function Composer({
           </Pressable>
         )}
         <View style={{ flex: 1 }} />
-        {dictation.can && (
+        {canTalk && (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={talking ? tr('打字') : tr('说话')}
@@ -315,12 +325,12 @@ export function Composer({
         )}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={stop ? tr('停下') : tr('发送')}
-          disabled={stop ? justSent : empty || picking}
+          accessibilityLabel={stop ? tr('停下') : question ? tr('提交答案') : tr('发送')}
+          disabled={disabled}
           onPress={() => (stop ? stopNow() : go(draft, pictures))}
           style={({ pressed }) => [
             s.send,
-            { backgroundColor: t.act, opacity: (stop ? justSent : empty || picking) ? 0.35 : pressed ? 0.7 : 1 },
+            { backgroundColor: t.act, opacity: disabled ? 0.35 : pressed ? 0.7 : 1 },
           ]}
         >
           <Icon name={stop ? 'stop' : 'up'} size={stop ? 14 : 16} width={2.4} color={t.onAct} />

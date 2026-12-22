@@ -138,8 +138,8 @@ export async function deny(machine: string, card: Card, ask: Ask, feedback?: str
   }).then((done) => done === true);
 }
 
-/** A menu choice is one press for the exact wait that supplied its buttons. */
-export async function pressWaitKey(machine: string, device: string | undefined, card: Card, key: string) {
+/** An answer belongs only to the exact wait that supplied the prompt. */
+export async function pressWaitKey(machine: string, device: string | undefined, card: Card, input: string | { answer: string }) {
   const m = getMachine(machine);
   const terminal = card.id;
   const [session, turn, instance] = approvalScope(card);
@@ -148,10 +148,11 @@ export async function pressWaitKey(machine: string, device: string | undefined, 
   if (!device || m?.link.device !== device || !supports(m, 'keys') || !current
     || liveSession !== session || liveTurn !== turn || current.phase !== card.phase
     || current.trust || current.update || current.approval || liveWait !== instance
-    || !session || !instance || card.phase !== 'waiting') {
+    || !session || !instance || card.phase !== 'waiting'
+    || (typeof input !== 'string' && (card.wait_kind !== 'question' || current.wait_kind !== 'question'))) {
     throw new Error(tr('问题已变化，未按键，请重新查看'));
   }
-  const keys = { key, session, turn, instance };
+  const keys = { session, turn, instance, ...(typeof input === 'string' ? { key: input } : input) };
   await write(machine, 'keys', { terminal, keys }, { device, capability: 'keys' });
   setTimeout(() => refresh(machine), 300);
 }

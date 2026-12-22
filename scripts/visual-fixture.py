@@ -13,6 +13,7 @@ credentials or user data. Needs a debug build with visual tests:
 Pages are the harness's names, e.g. MOORING_PAGE_LIST=Dense-first-standard-light,Main.
 MOORING_VISUAL_BIN picks the build directory (default target/debug).
 MOORING_PAGE_LIST=KeyboardWalk at prepare and capture adds a local plugin and a Tab byte probe.
+CompleteHistory leaves the finished Codex conversation in p1 above a running zsh.
 MOORING_FIXTURE_BOARD=1 at prepare fills the board's worst cases: a live running turn, three
 done sessions, and a long branch on every project.
 MOORING_FIXTURE_QUOTA_SPARE=1 at prepare has the week's usage window renew in five hours, for
@@ -23,6 +24,9 @@ MOORING_FIXTURE_QUOTA_PIN at prepare pins the given Agent key for StatusQuota.
 MOORING_FIXTURE_CONTEXT=1 at prepare states how full each session's context window is.
 MOORING_FIXTURE_IMAGE_PROMPT=1 shows a shared-daemon Codex pane whose first message
 contains a large pasted image. The terminal must bind from the prompt alone.
+With MOORING_FIXTURE_CODEX_LIMIT=1 its turn then stops on the usage limit (出错了).
+With MOORING_FIXTURE_CODEX_LIMIT=report the program also reports the error over OSC 7501.
+MOORING_WHY_EVIDENCE=1 at capture opens that pane's menu (1-menu.png) and its explanation.
 MOORING_LANG=en (or zh) at capture renders the window in that language; Settings-<Page> pages
 (Settings-General, Settings-Look, …) open the settings window.
 MOORING_FIXTURE_MACHINES=1 at prepare lists two other computers that never connect, for
@@ -349,6 +353,8 @@ if sys.argv[1] == 'prepare':
         (root / 'codex').symlink_to('/bin/sh')
         prompt = '看一下 [Image #1] 这个窗格为什么没有完成按钮？'
         script = f'printf "› %s\\n\\n• 正在检查窗格状态。\\n" {shlex.quote(prompt)}; read -r line'
+        if os.environ.get('MOORING_FIXTURE_CODEX_LIMIT') == 'report':
+            script = r"printf '\033]7501;state=error\007'; " + script
         launch = {'id': 'p0', 'space': 's0', 'argv': [str(root / 'codex'), '-c', script],
                   'cwd': str(project), 'cols': 100, 'rows': 30}
         assert 'Error' not in rpc(root, {'Launch': launch})
@@ -369,6 +375,12 @@ if sys.argv[1] == 'prepare':
                     {'type': 'input_text', 'text': '</image>'}, {'type': 'input_text', 'text': prompt}]}),
                 ('response_item', {'type': 'message', 'role': 'assistant', 'content': [
                     {'type': 'output_text', 'text': '正在检查窗格状态。'}]})]
+        if os.environ.get('MOORING_FIXTURE_CODEX_LIMIT'):
+            # New Codex ends a failed turn with task_complete and the reason beside it.
+            limit = ('You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase '
+                     'more credits or try again at Dec 22nd, 2026 7:04 AM.')
+            rows.append(('event_msg', {'type': 'task_complete', 'turn_id': 't1', 'last_agent_message': None,
+                                       'error': {'message': limit, 'codex_error_info': 'usage_limit_exceeded'}}))
         data = ''.join(json.dumps({'timestamp': now, 'type': t, 'payload': p}) + '\n' for t, p in rows)
         (root / 'turn').write_text(data)
         (root / 'turn').rename(logs / 'visual-image.jsonl')
@@ -386,12 +398,14 @@ if sys.argv[1] == 'prepare':
         edit(root, {'AddTaskNote': {'task': 'task2', 'session': None, 'text': 'PR #12 已合并，CI 全绿。', 'done': True}})
         edit(root, {'SetTaskOutcome': {'id': 'task1', 'outcome': 'Completed'}})
     (root / 'codex').symlink_to('/bin/sh')
+    history = 'CompleteHistory' in os.environ.get('MOORING_PAGE_LIST', '')
     for n in range(3):
         lines = ['› ' + titles[n], '', '• 已读取项目上下文', '• 修改标签命名', '', '此处为隔离视觉测试输出，未调用模型。']
         script = 'exec 3<' + shlex.quote(str(logs / f'visual-{n}.jsonl')) + '; printf "%s\\n" ' + ' '.join(shlex.quote(s) for s in lines) + '; while IFS= read -r line; do printf "%s\\n" "$line"; done'
         if keyboard_walk and n == 0:
             script = 'stty raw -echo; dd bs=1 count=1 of="$HOME/fixture-tab"; stty sane; ' + script
-        r = rpc(root, {'Launch': {'id': f'p{n}', 'space': 's0', 'argv': [str(root / 'codex'), '-c', script], 'cwd': str(root / 'projects/工作空间'), 'cols': 90, 'rows': 35}}); assert 'Error' not in r, r
+        argv = ['/bin/zsh', '-f'] if history and n == 1 else [str(root / 'codex'), '-c', script]
+        r = rpc(root, {'Launch': {'id': f'p{n}', 'space': 's0', 'argv': argv, 'cwd': str(root / 'projects/工作空间'), 'cols': 90, 'rows': 35}}); assert 'Error' not in r, r
     if child_sources:
         visual_child_fixture.launch(root, child_sources, rpc)
     start = ['/bin/zsh', '-f']
@@ -440,7 +454,10 @@ if sys.argv[1] == 'prepare':
         assert time.monotonic() < deadline, 'index timeout'; time.sleep(.1)
     for n in range(3):
         t = next(t for t in w['terminals'] if t['id'] == f'p{n}')
-        r = rpc(root, {'Hook': {'runtime': 'Codex', 'pid': t['pid'], 'cli_session_id': f'visual-{n}', 'transcript': str(logs / f'visual-{n}.jsonl'), 'ended': False, 'event': None}}); assert 'Error' not in r, r
+        hook = {'runtime': 'Codex', 'pid': t['pid'], 'cli_session_id': f'visual-{n}', 'transcript': str(logs / f'visual-{n}.jsonl'), 'ended': False, 'event': None}
+        if history and n == 1:
+            hook.update(terminal=t['id'], ended=True)
+        r = rpc(root, {'Hook': hook}); assert 'Error' not in r, r
         session = next(s for s in rpc(root, 'Workspace')['Workspace']['agent_sessions'] if s['cli_session_id'] == f'visual-{n}')
         edit(root, {'AssignTask': {'id': session['id'], 'task': 'task0'}})
         if n == 0:
@@ -516,6 +533,7 @@ else:
         # The Search page types this instead of its default query (反馈).
         if os.environ.get('MOORING_SEARCH_QUERY'): env['MOORING_SEARCH_QUERY'] = os.environ['MOORING_SEARCH_QUERY']
         if os.environ.get('MOORING_SETTINGS_QUERY'): env['MOORING_SETTINGS_QUERY'] = os.environ['MOORING_SETTINGS_QUERY']
+        if os.environ.get('MOORING_WHY_EVIDENCE'): env['MOORING_WHY_EVIDENCE'] = '1'
         result = subprocess.run([str(BIN / 'fibo-app'), '--runtime', str(root / 'runtime'), '--visual-evidence', str(directory)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
         if (root / 'fake-gh/gh.calls').is_file():
             (directory / 'gh.calls').write_bytes((root / 'fake-gh/gh.calls').read_bytes())

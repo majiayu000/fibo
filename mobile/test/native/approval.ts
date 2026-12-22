@@ -199,3 +199,20 @@ test('one wait choice carries the observation, never a delayed text or enter', a
   await expect(pressWaitKey('m', 'pair', machine.cards[0], '2')).rejects.toThrow('问题已变化');
   expect(sent).toHaveLength(1);
 });
+
+test('text answers name the displayed question and cannot become a key or follow a new target', async () => {
+  const shown: Card = { ...terminal, wait_kind: 'question', waiting: 'Which?', session: 's', turn: 'u', wait_instance: 'q1' };
+  machine.cards = [shown];
+  await pressWaitKey('m', 'pair', shown, { answer: 'Both' });
+  expect(sent).toEqual([{
+    op: 'keys', fields: { terminal: 't', keys: { session: 's', turn: 'u', instance: 'q1', answer: 'Both' } },
+    options: { device: 'pair', capability: 'keys' },
+  }]);
+  for (const change of [{ wait_instance: 'q2' }, { turn: 'new' }, { session: 'new' }, { approval: 'Allow?' }, { wait_kind: 'choices' as const }]) {
+    machine.cards = [{ ...shown, ...change }];
+    await expect(pressWaitKey('m', 'pair', shown, { answer: '2' })).rejects.toThrow();
+  }
+  machine.cards = [shown];
+  await expect(pressWaitKey('m', 'wrong', shown, { answer: 'Both' })).rejects.toThrow();
+  expect(sent).toHaveLength(1);
+});

@@ -455,9 +455,9 @@ pub(super) fn follow_associated(
     // its prompt back until exit and screen association would never see it. While a managed
     // Agent is unbound, also follow recent unassociated logs of such Agents from its cwd.
     if !unbound.is_empty() {
-        let cwds: Vec<_> = unbound
-            .iter()
-            .filter_map(|pid| fibo_platform::inspect::cwd(*pid))
+        let cwds: HashMap<_, _> = unbound
+            .into_iter()
+            .filter_map(|pid| fibo_platform::inspect::cwd(pid).map(|cwd| (pid, cwd)))
             .collect();
         let window = fibo_core::content::now().saturating_sub(600);
         let mut candidates: Vec<_> = index
@@ -467,16 +467,22 @@ pub(super) fn follow_associated(
                 crate::agents::adapter(t.runtime).outside_pty()
                     && !associated.iter().any(|p| p.as_os_str() == t.path.as_str())
                     && fibo_platform::fs::canonical(std::path::Path::new(&t.cwd))
-                        .is_ok_and(|c| cwds.iter().any(|cwd| c.as_os_str() == cwd.as_str()))
+                        .is_ok_and(|c| cwds.values().any(|cwd| c.as_os_str() == cwd.as_str()))
             })
             .collect();
+        const LIMIT: usize = 16;
         candidates.sort_by_key(|t| std::cmp::Reverse(t.updated));
+        let remaining = LIMIT.saturating_sub(candidates.len());
         associated.extend(
             candidates
                 .into_iter()
-                .take(16)
+                .take(LIMIT)
                 .map(|t| std::path::PathBuf::from(t.path)),
         );
+        if remaining > 0 {
+            let host = lock(shared)?;
+            rollout_recovery::follow_idle(&host, window, &cwds, remaining, &mut associated);
+        }
     }
     // The same holds for a bound session's subagents: their logs stay open too.
     let parents: Vec<_> = {

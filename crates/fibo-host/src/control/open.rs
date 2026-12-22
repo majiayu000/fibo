@@ -283,7 +283,7 @@ pub(super) fn open(
             rows,
             scheme: colors.base(),
             colors: Some(colors),
-            start: None,
+            start: fibo_host::codex_split_start(command),
         },
     );
     if let Settled::Unknown { sent: true, error } = launch {

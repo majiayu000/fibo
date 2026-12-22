@@ -154,6 +154,8 @@ fn a_chat_message_never_answers_a_choice_or_plan_menu() {
         };
         for (agent, menu) in [
             (Agent::Codex, CHOICE),
+            (Agent::Codex, "2. Which shape?\n› 1. Circle\n  2. Star\n  3. Triangle\n  4. Other\n\n  enter submit   ⌃] skip   ⇧→ main prompt"),
+            (Agent::Codex, "› 1. Circle\n  2. Star\n\n  enter submit\n  ⌃] skip\n  ⇧→ main prompt"),
             (Agent::Claude, CHOICE),
             (Agent::Claude, PLAN),
             (Agent::Claude, OLD_PLAN),

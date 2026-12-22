@@ -94,3 +94,16 @@ test('blank speech sends nothing and typing send still clears the draft as befor
   expect(chatDraft(chat)).toEqual({ text: '', pictures: [] });
   forgetChatDraft('voice-draft-mac');
 });
+
+test('a failed spoken answer keeps its question when swapped with another draft', async () => {
+  const chat = target('two-questions');
+  const update = (edit: Parameters<typeof keepChatDraft>[1]) => keepChatDraft(chat, edit);
+  update(() => ({ text: 'blue', pictures: [], replyTo: 'second' }));
+  await sendSpoken(update, 'both', async () => false, 'first');
+  update(takeSavedDraft);
+  expect(chatDraft(chat)).toEqual({
+    text: 'both', pictures: [], replyTo: 'first',
+    saved: [{ text: 'blue', pictures: [], replyTo: 'second' }],
+  });
+  forgetChatDraft('voice-draft-mac');
+});

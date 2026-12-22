@@ -2,8 +2,8 @@
   "api": 1,
   "id": "opencode",
   "name": "OpenCode",
-  "version": "0.2.4",
-  "description": "从 OpenCode 的 SQLite 库读会话和子 Agent：兼容 v1/v2 表结构，含父子归属、回合状态、权限提示、中断、报错与改动证据",
+  "version": "0.2.5",
+  "description": "从 OpenCode 的 SQLite 库读会话和子 Agent：兼容 v1/v2 表结构，含父子归属、回合状态、权限提示、v2 单选题、中断、报错与改动证据",
   "provides": [
     "agent"
   ],

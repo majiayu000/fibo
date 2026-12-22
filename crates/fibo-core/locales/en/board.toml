@@ -15,6 +15,7 @@
 "稍后再看与已结束" = "Snoozed and ended"
 
 [board.card]
+"等待进度更新" = "Waiting for a progress update"
 "外部" = "External"
 "{needs} 个{needs_you_word}" = "{needs} {needs_you_word}"
 "{len} 个会话在做" = "{len} {len|session|sessions} working"
@@ -152,6 +153,7 @@
 "聊天正文搜索失败" = "Message search failed"
 "会话 {sessions} · 消息 {messages} · 待办 {todos}" = "Sessions {sessions} · Messages {messages} · To-dos {todos}"
 "聊天正文" = "Messages"
+"其他电脑的聊天正文" = "Messages on other machines"
 "已保存的聊天正文、会话信息和待办里都没有找到。" = "No match in saved messages, session details or to-dos."
 "Agent 回复" = "Agent reply"
 "0 项" = "0 results"
@@ -161,8 +163,8 @@
 "选择" = "Select"
 "打开" = "Open"
 "切换分组" = "Next group"
-"只搜索本地已索引的内容 · {sessions} 个会话" = "Searches local indexed content only · {sessions} {sessions|session|sessions}"
-"只搜索本地已索引的内容" = "Searches local indexed content only"
+"只搜索已索引的内容 · {sessions} 个会话" = "Searches indexed content only · {sessions} {sessions|session|sessions}"
+"只搜索已索引的内容" = "Searches indexed content only"
 "{name} {count} 个，只看这一组" = "{name}: {count}, show only this group"
 "再点一下看全部" = "Click again to show all"
 "共 {open} 个没收尾，按鸟瞰的列计数，点一下只看这一组" = "{open} open, counted by the Board's columns; click to show only that group"

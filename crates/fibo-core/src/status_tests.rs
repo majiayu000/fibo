@@ -239,3 +239,85 @@ fn a_trust_prompt_in_a_tab_needs_you_without_a_conversation() {
     w.quiet_spaces.insert("sp".into());
     assert!(!first_ask_needs_you(&w, "t", NOW));
 }
+
+#[test]
+fn a_pane_offers_complete_unless_its_agent_works_asks_or_it_is_settled() {
+    // 12-18: a Codex turn stopped by its usage limit reads 出错了, and its pane had no
+    // 标记完成; done is yours to say whenever the Agent is not mid-turn or asking.
+    let offered: Vec<_> = Status::ALL
+        .into_iter()
+        .filter(|g| g.offers_complete())
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            Status::Error,
+            Status::Background,
+            Status::Review,
+            Status::Fresh,
+            Status::Paused,
+            Status::Stale,
+            Status::Deferred,
+        ]
+    );
+}
+
+#[test]
+fn marking_a_failed_turn_closes_only_its_own_idle_pane() {
+    use crate::model::{Edit, OutcomeVersions};
+    use std::sync::Arc;
+
+    // Claude stopped on an account error. Codex is still running in the other split.
+    let mut w = crate::sample::every_state();
+    w.outcome_versions = OutcomeVersions::begin("host".into());
+    let c = Arc::make_mut(w.content.get_mut("split").unwrap());
+    c.turn = Turn::Error;
+    c.turn_key = "failed".into();
+    c.signal_at = NOW;
+    let s = w.current_agent("pty-split").unwrap();
+    assert_eq!(of(&w, s, NOW), Status::Error);
+    assert!(!can_complete_review(&w, s, NOW));
+    w.edit(Edit::SetOutcome {
+        id: s.id.clone(),
+        outcome: Outcome::Completed,
+        seen: Some(w.seen_session(s)),
+    })
+    .unwrap();
+    let close = Edit::CloseCompleted {
+        run: w.agent_run("pty-split").unwrap(),
+        turn: "failed".into(),
+        failed_at: Some(NOW),
+        version: w.session_outcome_version("split").unwrap(),
+        input: 0,
+    };
+    // A normal completion (including one sent by an older window) saw no failure.
+    let mut unseen = serde_json::to_value(&close).unwrap();
+    unseen["CloseCompleted"]
+        .as_object_mut()
+        .unwrap()
+        .remove("failed_at");
+    let unseen = serde_json::from_value(unseen).unwrap();
+    assert!(w.clone().edit_with_snapshot(unseen, Some(&w)).is_err());
+    let keep = |change: fn(&mut Content)| {
+        let mut facts = w.clone();
+        change(Arc::make_mut(facts.content.get_mut("split").unwrap()));
+        let mut next = w.clone();
+        assert!(
+            next.edit_with_snapshot(close.clone(), Some(&facts))
+                .is_err()
+        );
+        assert!(next.terminal_tab("pty-split").is_some());
+    };
+    keep(|c| c.live_pending = true);
+    keep(|c| c.background.get_or_insert_default().agents = 1);
+    keep(|c| c.background.get_or_insert_default().monitors = 1);
+    keep(|c| c.background.get_or_insert_default().shells = 1);
+    keep(|c| c.signal_at += 1); // Another failure on the same turn during the animation.
+    let facts = w.clone();
+    w.edit_with_snapshot(close, Some(&facts)).unwrap();
+    assert_eq!(w.tab_terminals("tab-split"), ["pty-split-two"]);
+    assert_eq!(
+        of(&w, w.current_agent("pty-split-two").unwrap(), NOW),
+        Status::Running
+    );
+}

@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 116" width="480" height="232" role="img" aria-labelledby="title desc">
+  <title id="title">Review a diff and confirm a restore</title>
+  <desc id="desc">A rabbit spots an increase from three retries to nine. The pointer chooses restore and confirms it. The original value of three returns.</desc>
+  <style>
+    .confirm, .saved, .smile { opacity: 0 }
+    @media (prefers-reduced-motion: no-preference) {
+      .glass { animation: scan 9s infinite }
+      .cursor { animation: point 9s ease-in-out infinite }
+      .diff { animation: diff 9s infinite }
+      .undo { animation: pick 9s infinite }
+      .confirm { animation: approve 9s infinite }
+      .saved, .smile { animation: restore 9s infinite }
+      .ears { animation: nod 9s infinite }
+    }
+    @keyframes scan {
+      0%,10%,90%,100% { transform: none }
+      20% { transform: translate(3px,-7px) }
+      32%,55% { transform: translate(3px,5px) }
+      69%,83% { transform: translate(10px,16px) }
+    }
+    @keyframes point {
+      0%,29%,68%,100% { opacity: 0; transform: translate(23px,15px) }
+      35% { opacity: 1 }
+      42%,47%,58%,62% { opacity: 1; transform: none }
+      45%,60% { opacity: 1; transform: translateY(2px) }
+      53% { opacity: 1; transform: translateX(-8px) }
+    }
+    @keyframes diff { 0%,61%,98%,100% { opacity: 1 } 64%,94% { opacity: 0 } }
+    @keyframes pick { 0%,45%,97%,100% { opacity: 1 } 46%,95% { opacity: 0 } }
+    @keyframes approve { 0%,45%,62%,100% { opacity: 0 } 47%,61% { opacity: 1 } }
+    @keyframes restore { 0%,63%,96%,100% { opacity: 0 } 66%,93% { opacity: 1 } }
+    @keyframes nod { 0%,62%,72%,100% { transform: none } 67% { transform: translateY(5px) } }
+  </style>
+  <defs>
+    <linearGradient id="desk" x2=".25" y2="1">
+      <stop stop-color="#30245b"/><stop offset="1" stop-color="#9e5982"/>
+    </linearGradient>
+    <linearGradient id="lens" x2="1" y2="1">
+      <stop stop-color="#bff8ff" stop-opacity=".86"/><stop offset="1" stop-color="#51cefb" stop-opacity=".2"/>
+    </linearGradient>
+    <clipPath id="rim"><rect width="240" height="116" rx="6"/></clipPath>
+  </defs>
+  <g clip-path="url(#rim)">
+    <rect width="240" height="116" fill="url(#desk)"/>
+    <path fill="#cda7e3" d="M9 18h2v2H9zm41-9h2v2h-2zm29 14h2v2h-2zM13 42h2v2h-2zm63-34h1v1h-1zm158 33h2v2h-2Z"/>
+    <path fill="#ffdd87" d="M68 26h2v3h3v2h-3v3h-2v-3h-3v-2h3ZM17 6h2v2h2v2h-2v2h-2v-2h-2V8h2Z"/>
+    <path fill="#241d42" d="M0 93h240v23H0Z"/><path fill="#dc99af" d="M0 93h240v3H0Z"/>
+    <ellipse cx="44" cy="102" rx="36" ry="4" fill="#17142f"/>
+    <g class="ears">
+      <path fill="#ffce91" d="M24 54V22h3v-4h8v4h3v32Zm22 0V22h3v-4h8v4h3v32Z"/>
+      <path fill="#f27f7b" d="M28 25h6v22h-6Zm22 0h6v22h-6Z"/>
+    </g>
+    <path fill="#ffce91" d="M14 76V55h4v-7h7v-5h34v5h7v7h4v21h-5v6h-8v16H26V82h-8v-6Z"/>
+    <path fill="#241c38" d="M34 58h5v8h-5zm21 0h5v8h-5ZM45 67h6v3h-6Z"/>
+    <path fill="#f87f7b" d="M24 68h9v4h-9zm35 0h7v4h-7Z"/>
+    <path fill="#594281" d="M23 82h37v5H23Zm6 4h9v11h-9Z"/>
+    <path fill="#fff1c2" d="M21 95h16v6H21zm26 0h15v6H47Z"/>
+    <path class="smile" fill="#281c3a" d="M42 72h3v2h5v-2h3v3h-3v2h-5v-2h-3Z"/>
+    <path fill="#ffce91" d="M54 76h34v8H54Z"/>
+    <g class="glass">
+      <path stroke="#241e42" stroke-width="8" d="M80 69 96 86"/>
+      <path stroke="#f4ac57" stroke-width="4" d="M80 69 96 86"/>
+      <circle cx="66" cy="57" r="20" fill="url(#lens)" stroke="#262144" stroke-width="5"/>
+      <circle cx="66" cy="57" r="20" fill="none" stroke="#ffdb83" stroke-width="2.5"/>
+      <path d="M54 51q2-6 10-8" fill="none" stroke="white" stroke-width="3" stroke-linecap="round"/>
+      <rect x="76" y="74" width="12" height="10" rx="4" fill="#ffce91"/>
+    </g>
+    <g font-family="Menlo, Consolas, monospace" font-size="12" font-weight="bold">
+      <rect x="95" y="13" width="136" height="95" rx="6" fill="#16162e"/>
+      <rect x="95" y="10" width="136" height="95" rx="6" fill="#1b203b" stroke="#ac94c7"/>
+      <path fill="#8bbdff" d="M105 16h7l4 4v8h-11Z"/><path fill="#e2e9ff" d="M111 16v5h5Z"/>
+      <text x="122" y="26" fill="#eeeaff">retry.ts</text>
+      <g class="diff">
+        <rect x="101" y="34" width="124" height="19" rx="2" fill="#532e4a"/>
+        <rect x="101" y="55" width="124" height="19" rx="2" fill="#174943"/>
+        <text x="109" y="48" fill="#ffafbc">− tries = 3</text>
+        <text x="109" y="69" fill="#95f2c7">+ tries = 9</text>
+      </g>
+      <g class="undo">
+        <rect x="186" y="79" width="39" height="20" rx="4" fill="#ffda79"/>
+        <path fill="none" stroke="#261d40" stroke-width="2.3" d="M199 87h10a4 4 0 0 1 0 8h-5m0-13-5 5 5 5"/>
+      </g>
+      <g class="confirm">
+        <text x="106" y="94" fill="#ffda79">Restore?</text>
+        <rect x="186" y="79" width="39" height="20" rx="4" fill="#ffa58a"/>
+        <path stroke="#29203b" stroke-width="2.5" d="m199 89 4 4 8-9" fill="none"/>
+      </g>
+      <g class="saved">
+        <path fill="#343958" d="M105 37h65v3h-65zm0 31h80v3h-80Z"/>
+        <text x="109" y="58" fill="#f5f3ff">tries = 3</text>
+        <path fill="none" stroke="#80e9b6" stroke-width="2.5" d="m109 88 4 4 8-9"/>
+        <text x="128" y="93" fill="#80e9b6">Restored</text>
+      </g>
+    </g>
+    <g class="cursor"><path stroke="#15142c" stroke-width="1" fill="#fff" d="M211 92v15l4-4 3 6 3-2-3-6h6Z"/></g>
+  </g>
+</svg>

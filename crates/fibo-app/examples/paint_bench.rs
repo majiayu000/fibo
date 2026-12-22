@@ -88,7 +88,7 @@ impl Render for Pane {
                 entity.update(cx, |p, cx| {
                     let metrics = screen::CellMetrics::measure(&p.font, window).unwrap();
                     screen::paint_cached(
-                        &p.screen,
+                        &mut p.screen,
                         &p.font,
                         bounds,
                         metrics,

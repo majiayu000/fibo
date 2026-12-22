@@ -41,6 +41,7 @@ mod program_status_evidence;
 mod quiet_space_evidence;
 mod reason_evidence;
 mod reconnect_evidence;
+mod remote_search_evidence;
 #[path = "remote_typing_evidence.rs"]
 mod remote_typing_evidence;
 mod rename_click_out_evidence;
@@ -95,6 +96,7 @@ pub fn start(
         || remote_typing_evidence::start(handle, evidence.clone(), cx)
         || attach_evidence::start(handle, evidence.clone(), cx)
         || hosts_evidence::start(handle, evidence.clone(), cx)
+        || remote_search_evidence::start(handle, evidence.clone(), cx)
         || cpu_probe_evidence::start(handle, evidence.clone(), cx)
         || pane_drag_evidence::start(handle, evidence.clone(), cx)
         || tab_drag_evidence::start(handle, evidence.clone(), cx)
@@ -248,12 +250,22 @@ fn native_click(
     position: gpui::Point<gpui::Pixels>,
     button: gpui::MouseButton,
 ) {
+    native_click_with_modifiers(window, app, position, button, Default::default());
+}
+
+fn native_click_with_modifiers(
+    window: &mut gpui::Window,
+    app: &mut App,
+    position: gpui::Point<gpui::Pixels>,
+    button: gpui::MouseButton,
+    modifiers: gpui::Modifiers,
+) {
     use gpui::InputEvent;
     window.dispatch_event(
         gpui::MouseDownEvent {
             button,
             position,
-            modifiers: Default::default(),
+            modifiers,
             click_count: 1,
             first_mouse: false,
         }
@@ -264,7 +276,7 @@ fn native_click(
         gpui::MouseUpEvent {
             button,
             position,
-            modifiers: Default::default(),
+            modifiers,
             click_count: 1,
         }
         .to_platform_input(),

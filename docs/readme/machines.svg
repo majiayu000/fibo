@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 116" width="480" height="232" role="img" aria-labelledby="title desc">
+  <title id="title">One window for two computers</title>
+  <desc id="desc">A rabbit at the remote computer asks a question. Over SSH its session lights up on the laptop below the local session. Select it to see the same question.</desc>
+  <style>
+    .packet, .pointer, .peek { opacity: 0 }
+    @media (prefers-reduced-motion: no-preference) {
+      .question { animation: ask 9s infinite }
+      .packet { animation: transmit 9s ease-in-out infinite }
+      .notice { animation: notice 9s infinite }
+      .pointer { animation: choose 9s infinite }
+      .list { animation: list 9s infinite }
+      .peek { animation: open 9s infinite }
+      .light { animation: lights 3s steps(2) infinite alternate }
+      .stream { animation: flow 3s linear infinite }
+    }
+    @keyframes ask {
+      0%,10%,96%,100% { opacity: 0; transform: translateY(5px) }
+      15% { opacity: 1; transform: translateY(-2px) }
+      19%,90% { opacity: 1; transform: none }
+    }
+    @keyframes transmit {
+      0%,18% { opacity: 0; transform: translate(148px,53px) }
+      21% { opacity: 1 }
+      29% { transform: translate(122px,31px) }
+      37% { opacity: 1 }
+      40%,100% { opacity: 0; transform: translate(94px,57px) }
+    }
+    @keyframes notice { 0%,37%,94%,100% { opacity: 0 } 41%,90% { opacity: 1 } }
+    @keyframes choose {
+      0%,46%,65%,100% { opacity: 0; transform: translate(20px,11px) }
+      53%,61% { opacity: 1; transform: none }
+      58% { transform: translateY(2px) }
+    }
+    @keyframes list { 0%,58%,91%,100% { opacity: 1 } 61%,88% { opacity: 0 } }
+    @keyframes open { 0%,58%,91%,100% { opacity: 0 } 62%,87% { opacity: 1 } }
+    @keyframes lights { to { opacity: .35 } }
+    @keyframes flow { to { stroke-dashoffset: 12 } }
+  </style>
+  <defs>
+    <linearGradient id="sky" x2=".1" y2="1">
+      <stop stop-color="#171e48"/><stop offset=".6" stop-color="#474788"/><stop offset="1" stop-color="#f09392"/>
+    </linearGradient>
+    <linearGradient id="frame" x2="0" y2="1">
+      <stop stop-color="#c1c9fa"/><stop offset="1" stop-color="#6769aa"/>
+    </linearGradient>
+    <g id="bunny">
+      <path fill="currentColor" d="M0 26V14h2v-3h3V1h5v9h5V1h5v10h3v3h2v12h-3v2H3v-2Z"/>
+      <path fill="#fa8881" d="M6 4h2v6H6Zm11 0h2v6h-2ZM2 21h5v2H2zm16 0h5v2h-5Z"/>
+      <path fill="#171832" d="M6 16h3v4H6zm10 0h3v4h-3zm-5 4h3v2h-3Z"/>
+    </g>
+    <g id="remote">
+      <use href="#bunny" color="#8bebe0" x="4" y="14"/>
+      <path fill="#405592" d="M2 38h29v3H2Z"/>
+      <path fill="#8ba4ef" d="M3 37h27v2H3Z"/>
+      <path fill="#396287" d="M37 14h21v2H37zm0 6h13v2H37zm0 6h18v2H37zm0 6h13v2H37Z"/>
+      <g class="question">
+        <path fill="#ffcc64" d="M33 5h25v23H39l-6 6Z"/>
+        <path fill="#262144" d="M40 10h10v2h2v6h-2v1h-3v2h-4v-4h4v-4h-5v2h-3v-4h1Zm3 13h4v3h-4Z"/>
+      </g>
+    </g>
+    <g id="pin">
+      <rect width="9" height="7" rx="1" fill="currentColor"/>
+      <path stroke="currentColor" d="M4 6v3m-3 0h7"/>
+    </g>
+  </defs>
+  <rect width="240" height="116" rx="6" fill="url(#sky)"/>
+  <path fill="#ffe9ad" d="M32 8a12 12 0 1 0 12 14A13 13 0 0 1 32 8ZM81 11h2v3h3v2h-3v3h-2v-3h-3v-2h3ZM209 7h2v2h2v2h-2v2h-2v-2h-2V9h2Z"/>
+  <path fill="#bfbdf5" d="M8 17h2v2H8zm51 4h2v2h-2zm32 10h2v2h-2zm66-14h2v2h-2zm28-8h1v1h-1zm48 16h2v2h-2zm-130 34h2v2h-2zm22-12h2v2h-2Z"/>
+  <path fill="#282954" d="M0 65h7V52h11v23h65V63h20v12h9V60h9v10h10V56h8v18h12v8h66V68h9V51h8v9h6v45H0Z"/>
+  <path class="light" fill="#f2bf8b" d="M114 65h3v3h-3zm0 7h3v3h-3zm20-10h3v3h-3zm0 6h3v3h-3zm-9 11h3v3h-3zm105-20h2v3h-2Z"/>
+  <path fill="#17182e" d="M0 91h240v19q0 6-6 6H6q-6 0-6-6Z"/>
+  <path fill="#7374b2" d="M0 91h240v2H0Z"/>
+  <text fill="#b7f7ff" x="121" y="21" font-family="Menlo, Consolas, monospace" text-anchor="middle" font-size="12" font-weight="bold">SSH</text>
+  <path class="stream" d="M94 57Q121 5 148 53" stroke="#abfded" stroke-width="2" stroke-dasharray="3 3" fill="none"/>
+  <path class="packet" fill="#ffce77" stroke="#ffeac2" stroke-width="1.2" d="M-5-4H5v8H-5ZM-5-4l5 4 5-4"/>
+  <path fill="#8187c4" d="M176 77h24v15h10v5h-44v-5h10Z"/>
+  <path fill="#bdc3f3" d="M166 92h44v2h-44Z"/>
+  <rect x="146" y="25" width="84" height="59" rx="5" fill="url(#frame)"/>
+  <rect x="150" y="29" width="76" height="48" rx="2" fill="#141736"/>
+  <use href="#remote" x="157" y="30"/>
+  <path fill="#7affcc" d="M214 79h7v2h-7Z"/>
+  <rect x="11" y="36" width="87" height="60" rx="5" fill="url(#frame)"/>
+  <rect x="15" y="40" width="79" height="51" rx="2" fill="#151735"/>
+  <path fill="#c2c9f4" d="M4 94h101v5l-5 3H9l-5-3Z"/>
+  <path fill="#6667ab" d="M4 98h101v1l-5 3H9l-5-3Zm41-4h18v2H45Z"/>
+  <g class="list">
+    <rect x="19" y="44" width="71" height="19" rx="2" fill="#282c57"/>
+    <rect x="19" y="67" width="71" height="19" rx="2" fill="#282c57"/>
+    <use href="#pin" x="24" y="49" color="#e6d7ff"/><use href="#pin" x="24" y="72" color="#8bebe0"/>
+    <path fill="#95a0db" d="M40 52h24v3H40zm0 23h20v3H40Z"/>
+    <circle cx="80" cy="53" r="3" fill="#80f0b4"/>
+    <g class="notice">
+      <rect x="19" y="67" width="71" height="19" rx="2" stroke="#ffbc57" stroke-width="1.8" fill="#e89528" fill-opacity=".15"/>
+      <circle cx="80" cy="76" r="4" fill="#ffbc57"/>
+    </g>
+  </g>
+  <use class="peek" href="#remote" x="23" y="43"/>
+  <path class="pointer" fill="#fff" stroke="#121631" d="M68 76v14l4-4 3 6 3-2-3-6h6Z"/>
+</svg>

@@ -35,6 +35,7 @@ mod hermes_store;
 pub mod hooks;
 mod kimi;
 pub mod launch;
+pub(crate) mod menus;
 pub mod modes;
 pub mod modes_drive;
 pub use tool_lines::{describe_tool, Described, ToolCallLine, ToolOutput};
@@ -534,6 +535,15 @@ fn program_name(path: &str) -> &str {
         Some(at) if name[at..].eq_ignore_ascii_case(".exe") => &name[..at],
         _ => name,
     }
+}
+
+/// A shebang leaves the npm bin link in argv, even when the package script
+/// itself has another name. Match only the interpreter's entry point.
+fn npm_bin(program: &str, script: &str, name: &str) -> bool {
+    matches!(program, "node" | "bun")
+        && script
+            .strip_suffix(name)
+            .is_some_and(|dir| dir.ends_with("/bin/") || dir.ends_with("/node_modules/.bin/"))
 }
 
 fn is_interpreter(program: &str) -> bool {

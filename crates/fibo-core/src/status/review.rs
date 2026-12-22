@@ -35,9 +35,9 @@ pub fn can_complete_review(w: &Workspace, s: &AgentSession, now: u64) -> bool {
     review_refusal(w, s, now).is_none()
 }
 
-/// Called before a program report overwrites the turn and on the final projection.
+/// A failed turn can be marked complete by the user. Any work it left still vetoes closing.
 pub(crate) fn pending_work(c: &Content) -> bool {
-    matches!(c.turn, Turn::Running | Turn::Waiting | Turn::Error)
+    matches!(c.turn, Turn::Running | Turn::Waiting)
         || c.background.is_some_and(|b| b.keeps_working() || b.wakes())
 }
 

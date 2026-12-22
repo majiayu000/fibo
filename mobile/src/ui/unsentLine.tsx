@@ -4,7 +4,11 @@ import { tr } from '../i18n';
 import { type Unsent, drop, retry } from '../store/outbox';
 import { Mine } from './message';
 
-export function UnsentLine({ item, device }: { item: Unsent; device?: string }) {
+export function UnsentLine({ item, device, onHoldChange }: {
+  item: Unsent;
+  device?: string;
+  onHoldChange: (held: boolean) => void;
+}) {
   const { id, text, error } = item;
   const samePairing = !!device && item.device === device;
   const canRetry = samePairing && !!error;
@@ -24,7 +28,11 @@ export function UnsentLine({ item, device }: { item: Unsent; device?: string }) 
         if (nativeEvent.actionName === 'delete') void remove();
       }}
       onPress={canRetry ? () => retry(id).catch(() => oops(tr('未能保存重试状态，请重试'))) : undefined}
-      onLongPress={remove}
+      onLongPress={() => {
+        onHoldChange(true);
+        void remove();
+      }}
+      onPressOut={() => onHoldChange(false)}
     >
       <Mine text={text} note={note} tone={reason ? 'error' : 'pending'} />
     </Pressable>

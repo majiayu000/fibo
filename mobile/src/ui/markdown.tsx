@@ -5,6 +5,7 @@ import * as Clipboard from 'expo-clipboard';
 import type { Code, List, Nodes, Parents, PhrasingContent, Root, RootContent, Table as TableNode } from 'mdast';
 import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { tryCopy } from './copy';
 import { mono } from './mono';
 import { tapOf } from './md/filelink';
 import { openable, parsed } from './md/parse';
@@ -131,10 +132,15 @@ function phrasing(nodes: PhrasingContent[], ctx: Ctx): ReactNode[] {
 
 function CodeBlock({ node, ctx }: { node: Code; ctx: Ctx }) {
   const { t, color, width } = ctx;
-  const [copied, setCopied] = useState(false);
+  const [copyResult, setCopyResult] = useState<{ value: string; ok: boolean }>();
+  const copied = copyResult?.value === node.value ? copyResult?.ok : undefined;
   const [open, setOpen] = useState(!ctx.fold);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(copyTimer.current), []);
+  const copyAttempt = useRef(0);
+  useEffect(() => () => {
+    copyAttempt.current++;
+    clearTimeout(copyTimer.current);
+  }, []);
   const lines = useMemo(() => node.value.split('\n'), [node.value]);
   const folded = !open && lines.length > FOLD_LINES + 6;
   const shown = folded ? lines.slice(0, FOLD_LINES).join('\n') : node.value;
@@ -151,16 +157,21 @@ function CodeBlock({ node, ctx }: { node: Code; ctx: Ctx }) {
         <Pressable
           hitSlop={10}
           accessibilityRole="button"
-          accessibilityLabel={tr('复制代码')}
-          onPress={() => {
-            Clipboard.setStringAsync(node.value).catch(() => undefined);
-            setCopied(true);
+          accessibilityLabel={copied === false ? tr('复制失败，重试') : tr('复制代码')}
+          onPress={async () => {
+            const attempt = ++copyAttempt.current;
             clearTimeout(copyTimer.current);
-            copyTimer.current = setTimeout(() => setCopied(false), 1500);
+            setCopyResult(undefined);
+            const ok = await tryCopy(node.value);
+            if (copyAttempt.current !== attempt) return;
+            setCopyResult({ value: node.value, ok });
+            copyTimer.current = setTimeout(() => {
+              if (copyAttempt.current === attempt) setCopyResult(undefined);
+            }, ok ? 1500 : 3000);
           }}
         >
-          <Text testID={CHROME} style={[s.lang, { color: copied ? t.ok : t.dim }]}>
-            {copied ? tr('已复制') : tr('复制')}
+          <Text testID={CHROME} style={[s.lang, { color: copied === false ? t.err : copied ? t.ok : t.dim }]}>
+            {copied === false ? tr('复制失败，重试') : copied ? tr('已复制') : tr('复制')}
           </Text>
         </Pressable>
       </View>

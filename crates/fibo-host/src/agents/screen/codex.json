@@ -1,8 +1,28 @@
 {
   "id": "codex",
-  "version": "2026.11.06.1",
+  "version": "2026.12.21.1",
   "bottom_lines": 16,
   "rules": [
+    {
+      "id": "form",
+      "name": "选择题",
+      "state": "waiting",
+      "note": "正在填写备注，回车会提交当前回答。",
+      "anchor": { "contains": ["to clear notes", "enter to submit answer"] },
+      "anchor_within": 1,
+      "menu": { "side": "above" },
+      "ask": "above_menu"
+    },
+    {
+      "id": "input_choice",
+      "name": "选择题",
+      "state": "waiting",
+      "note": "Codex 的 request_user_input 选项页。只对单题开放数字，编辑备注时不匹配。",
+      "anchor": { "contains": ["tab to add notes", "enter to submit answer", "esc to interrupt"] },
+      "anchor_within": 1,
+      "menu": { "side": "above", "cursor": true },
+      "ask": "above_menu"
+    },
     {
       "id": "approval",
       "name": "审批",
@@ -11,6 +31,36 @@
       "anchor": { "starts_with": ["Would you like to ", "Do you want to "], "ends_with": "?" },
       "menu": { "side": "below", "first_starts_with": "Yes", "last_within": 3 },
       "ask": "anchor"
+    },
+    {
+      "id": "implement_plan",
+      "name": "计划",
+      "state": "waiting",
+      "note": "Codex 0.179.0 的计划确认。第二项会清空上下文并启动新会话，和 Claude 的计划选项含义不同。",
+      "anchor": { "contains": ["enter select", "esc back"] },
+      "anchor_within": 1,
+      "menu": { "side": "above", "first_starts_with": "Yes, implement this plan", "cursor": true },
+      "ask": "above_menu"
+    },
+    {
+      "id": "queued_question",
+      "name": "待展开的问题",
+      "state": "waiting",
+      "note": "Codex 仍在运行，输入框上方有待答问题，可以用 Shift+Left 展开。",
+      "anchor": { "starts_with": ["? "], "contains": [" question", "⇧← to answer"] },
+      "anchor_within": 1,
+      "menu": { "side": "none" },
+      "ask": "anchor"
+    },
+    {
+      "id": "async_choice",
+      "name": "已展开的问题",
+      "state": "waiting",
+      "note": "Codex 已展开选择题或文字题。主机核对当前题、输入焦点和底部快捷键。",
+      "anchor": { "contains": ["enter submit", "⌃] skip", "⇧→"] },
+      "anchor_within": 1,
+      "menu": { "side": "above", "cursor": true },
+      "ask": "above_menu"
     },
     {
       "id": "choice",

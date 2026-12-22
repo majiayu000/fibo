@@ -51,7 +51,7 @@ fn pane(h: &Host, id: &str, dir: &str) {
             stty echo icanon
             printf '\033[2J\033[Hchosen=[%s]\n' "$chosen" ;;
         block) printf '\033]7501;state=blocked:kind=question:app=review\007' ;;
-        done) printf '\033]7501;state=done:app=review\007' ;;
+        done|error) printf '\033]7501;state=%s:app=review\007' "$line" ;;
         clear) printf '\033]7501;state=clear:id=child\007' ;;
         child) printf '\033]7501;state=blocked:kind=question:id=child\007\033]7501;state=done:app=root\007' ;;
         *) break ;;
@@ -379,8 +379,7 @@ fn a_live_prompt_vetoes_the_same_turn_and_only_a_new_request_can_retry() {
     assert!(h.workspace().terminal_tab("first").is_none());
 }
 
-/// Ordinary completion persists the decision first. Only its own applied version
-/// may authorize the separate, delayed close after the animation.
+/// Only this decision's own receipt can authorize the delayed close.
 fn mark(h: &Host) -> Edit {
     let w = h.workspace();
     let s = w.current_agent("first").unwrap();
@@ -408,6 +407,7 @@ fn mark(h: &Host) -> Edit {
         input: w.review_input(&s.id).unwrap(),
         run: w.agent_run("first").unwrap(),
         turn: seen.turn,
+        failed_at: w.content.get(&s.id).and_then(|c| c.failed_at()),
         version,
     }
 }
@@ -446,6 +446,15 @@ fn a_live_decision_only_applies_to_the_execution_selected_before_queueing() {
 }
 
 #[test]
+fn marking_an_idle_program_error_closes_its_pane() {
+    let h = fixture();
+    report(&h, "error");
+    wait_for_turn(&h, "first", "one", Status::Error);
+    send_close(&h, mark(&h)).unwrap();
+    assert!(h.workspace().terminal_tab("first").is_none());
+}
+
+#[test]
 fn an_animation_closes_the_confirmed_decision_only_once_even_though_it_displays_closed() {
     let h = fixture();
     let close = mark(&h);
@@ -455,10 +464,8 @@ fn an_animation_closes_the_confirmed_decision_only_once_even_though_it_displays_
     })
     .unwrap();
     let w = h.workspace();
-    assert_eq!(
-        of(&w, w.current_agent("first").unwrap(), now()),
-        Status::Closed
-    );
+    let first = w.current_agent("first").unwrap();
+    assert_eq!(of(&w, first, now()), Status::Closed);
     let request = Request::Edit {
         request: Some(RequestId::fresh()),
         edit: close,

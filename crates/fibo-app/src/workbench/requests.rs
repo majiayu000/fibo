@@ -20,6 +20,7 @@ pub(super) struct ShownSession {
     pub(super) terminal: Option<String>,
     pub(super) run: Option<AgentRun>,
     input: Option<u64>,
+    failed_at: Option<u64>,
 }
 
 impl ShownSession {
@@ -31,6 +32,7 @@ impl ShownSession {
             terminal: live_terminal(w, s).map(|t| t.id.clone()),
             run: w.session_run(s),
             input: w.review_input(&s.id),
+            failed_at: w.content.get(&s.id).and_then(|c| c.failed_at()),
         }
     }
 
@@ -84,10 +86,10 @@ impl ShownSession {
         })
     }
 
-    pub(super) fn close_target(&self) -> Option<(AgentRun, String, u64)> {
+    pub(super) fn close_target(&self) -> Option<(AgentRun, String, u64, Option<u64>)> {
         let run = self.run.clone()?;
         let SeenSession { turn, .. } = &self.seen;
-        (!turn.is_empty()).then_some((run, turn.clone(), self.input?))
+        (!turn.is_empty()).then_some((run, turn.clone(), self.input?, self.failed_at))
     }
 }
 
@@ -672,7 +674,7 @@ mod tests {
             },
         );
         assert!(mark(&w).is_err());
-        assert_eq!(shown.close_target(), Some((old, "shown".into(), 0)));
+        assert_eq!(shown.close_target(), Some((old, "shown".into(), 0, None)));
     }
 
     #[test]

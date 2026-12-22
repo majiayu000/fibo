@@ -21,17 +21,24 @@ fn a_host_is_one_short_folder_of_its_own() {
         .join("client/client.sock");
     assert!(root.as_os_str().len() < 104, "{}", root.display());
 }
-/// A local service and a standalone attached window must have different sockets.
 #[test]
-fn this_machines_host_is_not_the_attached_ones() {
-    let attached = root("agentos").unwrap().join("workbench.sock");
-    let here = this_machine().unwrap();
-    assert_ne!(here, attached);
-    let runtime = attached
-        .parent()
-        .and_then(Path::parent)
-        .and_then(Path::parent);
-    assert_eq!(here.parent(), runtime);
+fn local_logs_follow_a_custom_runtime_but_never_a_forward() {
+    let here = root("agentos").unwrap();
+    let runtime = here.parent().unwrap().parent().unwrap();
+    let custom = runtime.join("custom/workbench.sock");
+    assert_eq!(
+        Host::default().local_runtime(&custom).unwrap(),
+        runtime.join("custom")
+    );
+    for root in [here.clone(), EmbeddedPath::default().root().unwrap()] {
+        let socket = root.join("workbench.sock");
+        let host = Host(Some(Arc::new(Forward::new(
+            Spec::new("agentos".into()),
+            socket.clone(),
+            false,
+        ))));
+        assert_eq!(host.local_runtime(&socket).unwrap(), runtime);
+    }
 }
 #[test]
 fn the_socket_is_asked_for_then_found_as_an_older_fibo_finds_it() {

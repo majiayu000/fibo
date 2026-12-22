@@ -179,10 +179,7 @@ impl Workbench {
         if let Some(shown) = menu.shown.as_ref().filter(|s| {
             s.seen.outcome == Outcome::Open
                 && self.completing(terminal).is_none()
-                && matches!(
-                    status,
-                    Some(Status::Review | Status::Background | Status::Paused)
-                )
+                && status.is_some_and(Status::offers_complete)
         }) {
             let (t, shown) = (terminal.to_owned(), shown.clone());
             out.push(

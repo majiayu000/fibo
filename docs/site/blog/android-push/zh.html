@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>手机锁屏以后，谁在替 App 收消息？ · Fibo 博客</title>
+<meta name="description" content="一台 vivo 允许了通知，Fibo 却迟迟登记不上。从飞书、快递的做法到开源应用的常驻连接，看看手机不连 Google，怎样收到锁屏提醒。附真机记录、推送路径图和可拨动的夜间时钟。">
+<link rel="canonical" href="https://fibo.page/blog/android-push/zh.html">
+<link rel="alternate" hreflang="en" href="https://fibo.page/blog/android-push/">
+<link rel="alternate" hreflang="zh-CN" href="https://fibo.page/blog/android-push/zh.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Fibo">
+<meta property="og:title" content="手机锁屏以后，谁在替 App 收消息？">
+<meta property="og:description" content="一台 vivo 允许了通知，Fibo 却迟迟登记不上。从飞书、快递的做法到开源应用的常驻连接，看看手机不连 Google，怎样收到锁屏提醒。附真机记录、推送路径图和可拨动的夜间时钟。">
+<meta property="og:url" content="https://fibo.page/blog/android-push/zh.html">
+<meta property="og:image" content="https://fibo.page/blog/android-push/images/00-cover.webp">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#1499ad">
+<link rel="icon" type="image/svg+xml" href="../../brand/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="../../brand/favicon-32.png">
+<link rel="apple-touch-icon" href="../../brand/apple-touch-icon.png">
+<link rel="alternate" type="application/atom+xml" title="Fibo 博客" href="../feed-zh.xml">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "手机锁屏以后，谁在替 App 收消息？", "description": "一台 vivo 允许了通知，Fibo 却迟迟登记不上。从飞书、快递的做法到开源应用的常驻连接，看看手机不连 Google，怎样收到锁屏提醒。附真机记录、推送路径图和可拨动的夜间时钟。", "image": "https://fibo.page/blog/android-push/images/00-cover.webp", "datePublished": "2026-12-20", "dateModified": "2026-12-20", "inLanguage": "zh-CN", "mainEntityOfPage": "https://fibo.page/blog/android-push/zh.html", "author": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/"}, "publisher": {"@type": "Organization", "name": "Fibo", "url": "https://fibo.page/", "logo": {"@type": "ImageObject", "url": "https://fibo.page/brand/apple-touch-icon.png"}}}</script>
+<link rel="stylesheet" href="../post.css">
+<style>
+h1 span, h2 span { display:inline-block; max-width:100%; text-wrap:balance }
+.mast .lede { text-wrap:balance }
+.post > p { overflow-wrap:anywhere }
+.note { border-left:2px solid var(--line); padding-left:14px; margin:20px 0; font-size:14px }
+figure:first-child { margin-top:0 }
+.graphic svg, #big svg { width:100%; height:auto; display:block; border-radius:12px }
+.graphic text, #big text { font-family:var(--sans) }
+.graphic .mn, #big .mn { font-family:var(--mono) }
+figcaption { color:var(--body) }
+figcaption b { margin-right:8px }
+.smallcap { display:none }
+.enlarge, dialog button { color:var(--sky); font:inherit; border:0; background:none; cursor:pointer; padding:5px 10px }
+.enlarge:hover, dialog button:hover { text-decoration:underline }
+dialog { background:var(--paper); color:var(--ink); border:0; margin:auto; max-width:96vw; border-radius:14px }
+dialog::backdrop { background:rgba(8,27,63,.8) }
+dialog form { display:flex; justify-content:space-between; align-items:center; padding:9px 16px }
+#big { max-width:96vw; max-height:77vh; overflow:auto }
+#big svg { width:clamp(750px,88vw,1360px) }
+.demobox { background:var(--mist); padding:16px; margin-top:8px; border-radius:12px; font-size:15px }
+.demorow { display:flex; align-items:center; gap:14px; margin-bottom:6px }
+.demorow input { min-width:0; flex:1; accent-color:var(--sky); height:36px; cursor:pointer }
+#hh { color:var(--sky); font:600 20px var(--mono) }
+@media (max-width:640px) {
+  h1 { font-size:clamp(28px,8vw,38px) }
+  .widecap { display:none }
+  .smallcap { display:inline }
+  .post th, .post td { padding:10px 7px }
+  .post th { font:600 13px var(--sans); white-space:nowrap }
+  .post tr { overflow-wrap:anywhere }
+  .toc a { padding-block:7px }
+}
+@media (max-width:400px) {
+  .nav .wrap { gap:8px }
+  .right { gap:6px }
+  .right .btn.sm { padding:0 9px }
+}
+@media print {
+  .enlarge, .nav, dialog, .demorow input, .demorow label { display:none }
+  .mast .in { padding:26px 12px }
+  .mast h1 { font-size:28px }
+  .mast .in, .mast .lede, .mast h1 { color:#141a2e; text-shadow:none }
+  .mast { background:none }
+  .mast::before, .mast::after { display:none }
+  figure, table { break-inside:avoid }
+  h2,h3 { break-after:avoid }
+}
+</style>
+
+<script>(()=>{const r=document.documentElement,k='fibo-landing-theme';try{r.dataset.theme=localStorage.getItem(k)==='dark'?'dark':'light';localStorage.setItem('fibo-landing-lang','zh')}catch(e){}
+addEventListener('DOMContentLoaded',()=>{const b=document.getElementById('themebtn');if(b)b.onclick=()=>{const t=r.dataset.theme==='dark'?'light':'dark';r.dataset.theme=t;try{localStorage.setItem(k,t)}catch(e){}}})})()</script>
+</head>
+<body>
+<section class="mast">
+<header class="nav"><div class="wrap">
+  <a class="logo" href="../../" aria-label="Fibo"><img src="../../brand/fibo-icon.svg" alt=""><svg viewBox="-76 -1506 3776 1948" role="img" aria-label="Fibo"><g transform="translate(0.0 0) scale(1 -1)"><path d="M68 790Q68 827 96.0 850.0Q124 873 171 873H258L295 1017Q342 1227 444.5 1339.0Q547 1451 726 1451Q834 1451 892.5 1396.0Q951 1341 951 1265Q951 1191 909.5 1147.5Q868 1104 802 1104Q762 1104 732.0 1122.0Q702 1140 676.5 1164.0Q651 1188 626.5 1206.0Q602 1224 574 1224Q545 1224 526.0 1207.5Q507 1191 499 1159Q491 1130 506.0 1095.0Q521 1060 541.5 1020.5Q562 981 574 935Q581 905 578 872H667Q720 872 750.0 856.0Q780 840 780 794Q780 756 756.0 723.5Q732 691 693.0 671.0Q654 651 609 651H521L357 48Q350 20 347.5 -2.5Q345 -25 345 -43Q345 -76 364.5 -97.0Q384 -118 403.5 -139.5Q423 -161 423 -198Q423 -251 376.0 -294.0Q329 -337 256.0 -362.0Q183 -387 104 -387Q15 -387 -10.5 -319.5Q-36 -252 -1 -133L197 550Q213 605 200.5 636.5Q188 668 144 689Q108 715 88.0 738.5Q68 762 68 790Z" fill="currentColor"/></g><g transform="translate(778.0 0) scale(1 -1)"><path d="M449.56912126019597 362.83167900145054Q425.8480358533561 304.7717499434948 428.2803716864437 276.9187930095941Q430.71270751953125 249.06583607569337 459.3382568359375 249.06583607569337Q472.2826960943639 249.06583607569337 484.41160741634667 254.0159251037985Q496.5405187383294 258.96601413190365 516.0884018726647 271.94232120737433Q530.8588882572949 281.58090794086456 543.7304555568844 283.48107585310936Q556.6020228564739 285.38124376535416 569.2359869889915 276.98881985247135Q589.30822372064 267.3400006406009 593.1660533230752 236.0196814443916Q597.0238829255104 204.6993622481823 572.0911832749844 157.19051693752408Q528.0429526790977 77.07132656127214 446.6860629953444 26.579470736905932Q365.32917331159115 -23.91238508746028 263.80459221452475 -23.91238508746028Q176.67132089659572 -23.91238508746028 131.90606880374253 15.437427196651697Q87.14081671088934 54.787239480763674 83.64020635932684 123.25825046002865Q80.13959600776434 191.72926143929362 116.64069999754429 277.8519158884883L228.13414512947202 552.5812929011881Q257.1319371499121 621.332378141582 254.01298632659018 649.0705664996058Q250.89403550326824 676.8087548576295 221.09136484190822 676.8087548576295Q207.33303516730666 676.8087548576295 193.6113158725202 670.5166965629905Q179.88959657773376 664.2246382683516 160.43602883070707 651.5709630288184Q142.09781485050917 641.5340025089681 127.06820504926145 639.4289979338646Q112.03859524801373 637.3239933587611 100.28719947487116 643.7277168110013Q77.63593560829759 653.596567761153 73.6522847097367 685.801221318543Q69.66863381117582 718.0058748759329 96.32587108761072 762.3453663773835Q143.0158333517611 836.7437374852598 228.7191981896758 888.252812974155Q314.4225630275905 939.7618884630501 411.98278062045574 939.7618884630501Q494.47380309551954 939.7618884630501 539.3451872896403 901.0030132047832Q584.2165714837611 862.2441379465163 588.4181347303092 791.3279472514987Q592.6196979768574 720.4117565564811 552.5949974879622 623.5620995387435Z" fill="currentColor"/></g><circle class="dot" cx="1296.1" cy="-1242.4" r="196.0"/><g transform="translate(1451.0 0) scale(1 -1)"><path d="M601 1061 499 734Q514 755 530 774Q596 853 677.5 896.5Q759 940 849 940Q971 940 1038.5 863.0Q1106 786 1103 646Q1101 506 1052.5 384.5Q1004 263 922.5 171.5Q841 80 739.5 29.0Q638 -22 528 -22Q408 -22 332 42Q301 68 282 108L230 46Q210 25 183.5 10.5Q157 -4 123 -4Q62 -4 38.0 44.5Q14 93 49 214L267 981Q310 1129 398.0 1233.0Q486 1337 622.0 1392.0Q758 1447 945 1447Q1075 1447 1150.0 1394.5Q1225 1342 1225 1258Q1225 1196 1186.5 1153.0Q1148 1110 1080 1110Q1030 1110 988.0 1132.5Q946 1155 909.0 1184.0Q872 1213 837.0 1235.5Q802 1258 765 1258Q710 1258 672.5 1213.5Q635 1169 601 1061Z M693 745Q657 745 618.0 713.5Q579 682 542.0 629.5Q505 577 475.5 512.0Q446 447 428.0 379.5Q410 312 408 251Q407 194 428.0 167.5Q449 141 489 141Q526 141 564.5 166.5Q603 192 639.5 237.5Q676 283 705.0 343.5Q734 404 752.0 474.0Q770 544 772 619Q774 668 763.5 695.5Q753 723 735.0 734.0Q717 745 693 745Z" fill="currentColor"/></g><g transform="translate(2584.0 0) scale(1 -1)"><path d="M673.2437749840319 941.8751911409199Q815.2732222527266 938.132080078125 905.4609382692724 882.1055753193796Q995.6486542858183 826.0790705606341 1033.6491096559912 727.476566888392Q1071.649565026164 628.8740632161498 1055.8930562622845 497.1787813194096Q1043.0881808698177 379.99490325152874 991.5722485855222 282.79549145139754Q940.0563163012266 185.59607965126634 856.4832256473601 115.63345373980701Q772.9101349934936 45.67082782834768 663.1269580833614 9.00766583904624Q553.3437811732292 -27.655496150255203 423.9298952817917 -23.54209015145898Q286.3423291519284 -18.91287872567773 196.48138732649386 36.24278579838574Q106.6204455010593 91.39845032244921 68.95540079660714 189.54033238440752Q31.29035609215498 287.68221444636583 48.51500718295574 419.342223379761Q61.1755927875638 528.0518261417747 106.2824385613203 624.0812456570566Q151.3892843350768 720.1106651723385 228.97815687954426 793.0479920115322Q306.5670294240117 865.9853188507259 417.4405330084264 905.8018105272204Q528.3140365928411 945.6183022037148 673.2437749840319 941.8751911409199Z M476.7811836078763 144.42831851169467Q503.75799349695444 142.81466569378972 532.0094203576446 158.84268273971975Q560.2608472183347 174.87069978564978 587.0507021211088 207.2502729203552Q613.8405570238829 239.62984605506063 637.3963525313884 287.2581267375499Q660.9521480388939 334.8864074200392 679.616710588336 396.30782360211015Q698.281273137778 457.7292397841811 709.762426096946 531.6536776907742Q723.6095083542168 617.2207717970014 717.2520942296833 669.3457323890179Q710.8946801051497 721.4706929810345 687.8596911747009 746.1072031799704Q664.824702244252 770.7437133789062 628.5922541543841 773.01868211478Q597.206264577806 775.1481403596699 566.5102683529258 755.7366461232305Q535.8142721280456 736.325151886791 507.6755774859339 699.3122249711305Q479.53688284382224 662.29929805547 456.012439602986 612.0588719695807Q432.4879963621497 561.8184458836913 415.07093404978514 501.8627956751734Q397.65387173742056 441.9071454666555 388.45597222447395 376.2840408049524Q376.3101014494896 295.2231904640794 384.64339731261134 244.97630411200225Q392.9766931757331 194.72941775992513 417.38975634612143 170.7891077492386Q441.80281951650977 146.8487977385521 476.7811836078763 144.42831851169467Z" fill="currentColor"/></g></svg></a>
+  <nav class="links" aria-label="Main"><a href="../../#features">功能</a><a href="../../#start">开始使用</a><a href="../../#faq">常见问题</a><a href="https://github.com/majiayu000/fibo/releases">更新记录</a><a class="on" href="../zh.html">博客</a></nav>
+  <div class="right">
+    <button type="button" class="btn glass sm" id="themebtn" aria-label="切换浅色和深色">◐</button><a class="btn glass sm" href="./" hreflang="en" lang="en">EN</a>
+    <a class="btn glass sm gh" href="https://github.com/majiayu000/fibo"><svg viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
+    <a class="btn white sm" href="https://github.com/majiayu000/fibo/releases/latest">下载</a>
+  </div>
+</div></header>
+<div class="in">
+<span class="pill">移动开发手记 · 2026 年 12 月</span>
+<h1><span>手机锁屏以后，</span><span>谁在替 App 收消息？</span></h1>
+<p class="lede">从一台 vivo 的两次提醒说起，追踪一条消息从电脑抵达安卓手机的全过程。</p>
+</div>
+</section>
+
+<main class="post">
+<figure><img class="figure-img" fetchpriority="high" width="1839" height="855" alt="夜色中，一架橙色纸飞机从一台电脑飞向另一扇窗边的手机。" src="images/00-cover.webp"></figure>
+<p><span>22 点 00 分 40 秒，</span><span>手机收到一条通知。</span></p>
+<p>两秒后，电脑上的测试提问结束了。再点开，Fibo 提示这条提醒已经失效，或者电脑没有连上。</p>
+<p>手机确实收到了消息。可一个人从裤兜里掏出手机要花多久？</p>
+<p><a href="https://fibo.page/" target="_blank" rel="noreferrer noopener">Fibo</a> 能把电脑上的 AI 编程会话接到手机上。任务有时会停下来，问你一个问题，或者等你同意它读取某个文件。人可以离开电脑，前提是轮到自己做决定时，手机能及时提醒你。</p>
+<p>那晚，光是让这台 vivo 收到第一条提醒，就碰到了一个问题。系统里明明已经选了「允许通知」，怎么还得连上 Google？</p>
+<aside class="note">根据 2026 年 12 月 19 日真机记录整理。时间精确到秒，采用北京时间。三幅情景插画由 AI 生成。</aside>
+
+<nav class="toc" aria-label="目录">
+  <a href="#network">能连上 Expo，为什么还会超时？</a>
+  <a href="#registration">发消息以前，手机得先报上地址</a>
+  <a href="#sleep">屏幕熄灭后，谁还在听？</a>
+  <a href="#apps">飞书和快递，用得上同一种办法</a>
+  <a href="#sound">通知栏里有，为什么没听见？</a>
+  <a href="#apk">只装一个 APK，能自己收吗？</a>
+  <a href="#vendors">把测试包发给朋友，事情就变了</a>
+  <a href="#quiet-hours">早晨七点半，为什么还没动静？</a>
+  <a href="#pricing">免费能发多少？先说你要数什么</a>
+  <a href="#receipts">后台显示触达 98 台，有几部手机亮了？</a>
+  <a href="#expiry">回到只剩两秒的那条提醒</a>
+  <a href="#test">下次测试，先拔掉充电线</a>
+</nav>
+
+<h2 id="network"><span>能连上 Expo，</span><span>为什么还会超时？</span></h2>
+<p>这部 vivo V2352A 跑的是 Android 16，装了带推送功能的 Fibo 0.1.8，构建号 7。手机里的 Google Play 服务已经安装，也处于启用状态。用户给了通知权限，在 Fibo 里也选了想接收提醒的那台电脑。</p>
+<p>点开登记，等了约三分钟，还是失败。手机日志把范围缩小到了 Firebase 安装服务。应用正向它申请下一步登记要用的凭据。</p>
+<p>那时有个很有用的对照。用手机和 Mac 分别去连三个服务，只看能否建立 HTTPS 连接并收到回应，既不带凭据，也不发通知。</p>
+<figure><div class="graphic"><svg xmlns="http://www.w3.org/2000/svg" width="960" height="358" viewBox="0 0 960 358" role="img" aria-label="同一晚的 HTTPS 探测。手机能连到 Expo，两个 Google 接口连接超时。Mac 对三项都收到 HTTP 响应。">
+  <title>同一晚的 HTTPS 探测。手机能连到 Expo，两个 Google 接口连接超时。Mac 对三项都收到 HTTP 响应。</title>
+  <rect x="0" y="0" width="960" height="358" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <text x="34" y="51" fill="#475F7D" font-size="23" font-weight="600" text-anchor="start">服务端点</text>
+  <rect x="423" y="26" width="22" height="34" rx="4" fill="none" stroke="#1849AE" stroke-width="2.6"/>
+  <path d="M431 55L437 55" fill="none" stroke="#1849AE" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="460" y="51" fill="#1849AE" font-size="23" font-weight="640" text-anchor="start">手机直连 Wi-Fi</text>
+  <rect x="715" y="30" width="36" height="23" rx="2" fill="none" stroke="#1849AE" stroke-width="2.6"/>
+  <path d="M711 58L755 58" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="771" y="51" fill="#1849AE" font-size="23" font-weight="640" text-anchor="start">Mac 对照</text>
+  <path d="M34 76L926 76" fill="none" stroke="#132D57" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="34" y="118" fill="#132D57" font-size="26" font-weight="630" text-anchor="start">Firebase 安装登记</text>
+  <text x="34" y="147" fill="#475F7D" font-size="18" font-weight="500" text-anchor="start">firebaseinstallations.googleapis.com</text>
+  <circle cx="442" cy="122" r="13" fill="#B63E13" stroke="none" stroke-width="2"/>
+  <path d="M437 117l10 10M447 117l-10 10" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="471" y="131" fill="#B63E13" font-size="25" font-weight="630" text-anchor="start">连接超时</text>
+  <circle cx="729" cy="122" r="13" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <path d="M723 122l4 5l8 -10" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="758" y="131" fill="#1849AE" font-size="25" font-weight="620" text-anchor="start">HTTP 404</text>
+  <path d="M34 167L926 167" fill="none" stroke="#AFBED3" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="34" y="205" fill="#132D57" font-size="26" font-weight="630" text-anchor="start">FCM 消息注册</text>
+  <text x="34" y="234" fill="#475F7D" font-size="18" font-weight="500" text-anchor="start">fcmregistrations.googleapis.com</text>
+  <circle cx="442" cy="209" r="13" fill="#B63E13" stroke="none" stroke-width="2"/>
+  <path d="M437 204l10 10M447 204l-10 10" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="471" y="218" fill="#B63E13" font-size="25" font-weight="630" text-anchor="start">连接超时</text>
+  <circle cx="729" cy="209" r="13" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <path d="M723 209l4 5l8 -10" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="758" y="218" fill="#1849AE" font-size="25" font-weight="620" text-anchor="start">HTTP 404</text>
+  <path d="M34 254L926 254" fill="none" stroke="#AFBED3" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="34" y="292" fill="#132D57" font-size="26" font-weight="630" text-anchor="start">Expo 推送登记</text>
+  <text x="34" y="321" fill="#475F7D" font-size="18" font-weight="500" text-anchor="start">exp.host</text>
+  <circle cx="442" cy="296" r="13" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <path d="M436 296l4 5l8 -10" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="471" y="305" fill="#1849AE" font-size="25" font-weight="630" text-anchor="start">HTTP 405</text>
+  <circle cx="729" cy="296" r="13" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <path d="M723 296l4 5l8 -10" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="758" y="305" fill="#1849AE" font-size="25" font-weight="620" text-anchor="start">HTTP 405</text>
+  </svg></div>
+<figcaption><b>图 01</b><span><span class="widecap">同一晚的连接对照。仅检查服务能否回应，这几次请求没有发送消息。</span><span class="smallcap">同一晚，手机连接两个 Google 接口时超时，访问 Expo 收到 405。Mac 三项都有回应。</span></span><button type="button" aria-haspopup="dialog" class="enlarge" data-name="网络对照" aria-label="放大网络对照图">放大图</button></figcaption>
+</figure>
+<p><a href="https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Reference/Status/404" target="_blank" rel="noreferrer noopener">404</a> 和 <a href="https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Reference/Status/405" target="_blank" rel="noreferrer noopener">405</a> 在这张图里反倒是好消息。前者通常指请求的资源没找到，后者指这种请求方法不被接受。无论哪一个，都说明服务器已经回话了。两个 Google 地址在手机上都能解析出来，但 IPv4 各试两次都超时，IPv6 也没连通。</p>
+<p>随后手机启用网络代理。20 点 53 分，Fibo 显示「已登记」。21 点 07 分 32 秒，电脑上的测试会话开始等人回答。下一秒，锁着的手机多了一条 Fibo 通知。前后没有重新授予通知权限。</p>
+<p><strong>当时手机直连 Google 的登记服务遇到了问题。</strong> 现有记录没法定位是哪段网络出了问题，也无法代表其他地方的网络状况。</p>
+<aside class="note">依据为同一手机的登记和通知记录。Mac 用作服务可响应的对照，两台设备的网络路径不同。</aside>
+
+<h2 id="registration"><span>发消息以前，</span><span>手机得先报上地址</span></h2>
+<p>同一台手机连 Expo 有回应，登记却过不去。我对了一遍这次安装包用的代码，才弄清这两个请求的先后次序。</p>
+<p>Expo 是 Fibo 手机端使用的开发框架，也提供一个替开发者转交推送的服务。Fibo 向它申请一个推送地址，电脑以后可以用这个地址发提醒。要给出地址，Expo 得先知道怎样找到装在这部手机上的这一份应用。</p>
+<p>在这个版本里，Fibo 调用 <a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/mobile/src/push/native.ts" target="_blank" rel="noreferrer noopener">getExpoPushTokenAsync</a>。我顺着调用看到了安装包锁定的组件 <a href="https://unpkg.com/expo-notifications@58.1.11/src/getExpoPushTokenAsync.ts" target="_blank" rel="noreferrer noopener">expo-notifications 58.1.11</a>。当调用方没有提供现成的设备地址时，组件会先去取一个。继续读到<a href="https://unpkg.com/expo-notifications@58.1.11/android/src/main/java/expo/modules/notifications/tokens/PushTokenModule.kt" target="_blank" rel="noreferrer noopener">安卓原生代码</a>，它向 Firebase 消息服务取令牌。取不到，后面那次向 Expo 报到的请求就可能根本没有发出去。</p>
+<figure><div class="graphic"><svg xmlns="http://www.w3.org/2000/svg" width="960" height="349" viewBox="0 0 960 349" role="img" aria-label="登记时先取设备令牌，随后取 Expo 地址，电脑保存偏好。发送时电脑经中继、Expo 和 FCM 向手机发送。">
+  <title>登记时先取设备令牌，随后取 Expo 地址，电脑保存偏好。发送时电脑经中继、Expo 和 FCM 向手机发送。</title>
+  <rect x="0" y="0" width="960" height="349" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <text x="32" y="47" fill="#132D57" font-size="25" font-weight="640" text-anchor="start">登记时，手机依次做三件事</text>
+  <rect x="32.0" y="79" width="288" height="64" rx="8" fill="#FFEDDB" stroke="none" stroke-width="1.4"/>
+  <text x="176" y="120" fill="#B63E13" font-size="25" font-weight="630" text-anchor="middle">取 Google 设备令牌</text>
+  <path d="M330.0 111L373.0 111" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M363.0 104L373.0 111L363.0 118" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="383.0" y="79" width="254" height="64" rx="8" fill="#FFFFFF" stroke="#AFBED3" stroke-width="1.4"/>
+  <text x="510" y="120" fill="#132D57" font-size="25" font-weight="630" text-anchor="middle">换取 Expo 地址</text>
+  <path d="M647.0 111L694.0 111" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M684.0 104L694.0 111L684.0 118" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="704.0" y="79" width="224" height="64" rx="8" fill="#1849AE" stroke="none" stroke-width="1.4"/>
+  <text x="816" y="120" fill="#FFFFFF" font-size="25" font-weight="630" text-anchor="middle">告知配对电脑</text>
+  <path d="M32 178L928 178" fill="none" stroke="#AFBED3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 8"/>
+  <text x="32" y="227" fill="#132D57" font-size="25" font-weight="640" text-anchor="start">有新提醒时，消息从电脑发往手机</text>
+  <rect x="32.0" y="254" width="132" height="64" rx="8" fill="#1849AE" stroke="none" stroke-width="1.4"/>
+  <text x="98" y="295" fill="#FFFFFF" font-size="25" font-weight="630" text-anchor="middle">电脑</text>
+  <path d="M174.0 286L205.5 286" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M195.5 279L205.5 286L195.5 293" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="215.5" y="254" width="125" height="64" rx="8" fill="#FFFFFF" stroke="#AFBED3" stroke-width="1.4"/>
+  <text x="278" y="295" fill="#132D57" font-size="25" font-weight="630" text-anchor="middle">中继</text>
+  <path d="M350.5 286L375.0 286" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M365.0 279L375.0 286L365.0 293" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="385.0" y="254" width="132" height="64" rx="8" fill="#FFFFFF" stroke="#AFBED3" stroke-width="1.4"/>
+  <text x="451" y="295" fill="#132D57" font-size="25" font-weight="630" text-anchor="middle">Expo</text>
+  <path d="M527.0 286L550.0 286" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M540.0 279L550.0 286L540.0 293" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="560.0" y="254" width="132" height="64" rx="8" fill="#FFEDDB" stroke="none" stroke-width="1.4"/>
+  <text x="626" y="295" fill="#B63E13" font-size="25" font-weight="630" text-anchor="middle">FCM</text>
+  <path d="M702.0 286L733.0 286" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M723.0 279L733.0 286L723.0 293" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="743.0" y="254" width="184" height="64" rx="8" fill="#132D57" stroke="none" stroke-width="1.4"/>
+  <text x="835" y="295" fill="#FFFFFF" font-size="25" font-weight="630" text-anchor="middle">手机系统</text>
+  </svg></div>
+<figcaption><b>图 02</b><span><span class="widecap">Fibo 安卓实测版本的登记与发送过程。箭头表示操作顺序。</span><span class="smallcap">登记时，手机先向 Google 取设备令牌。发送时，电脑经中继、Expo 和 FCM 把提醒发往手机。</span></span><button type="button" aria-haspopup="dialog" class="enlarge" data-name="登记与投递" aria-label="放大登记与投递图">放大图</button></figcaption>
+</figure>
+<p>这里的地址只标识某次应用安装，不能替人批准操作。手机显示「已登记」，只能确认电脑保存了这次的地址和提醒偏好。Google 把自己的消息服务叫作 <a href="https://firebase.google.com/docs/cloud-messaging/fcm-architecture" target="_blank" rel="noreferrer noopener">Firebase Cloud Messaging</a>，常缩写为 FCM。它在安卓上的常规投递路径要用到 Google Play 服务，手机还要能连到相应的<a href="https://firebase.google.com/docs/cloud-messaging/network-configuration" target="_blank" rel="noreferrer noopener">网络服务</a>。</p>
+<p><strong>点「允许通知」本身不需要连接 Google。这版 Fibo 选用的安卓推送服务需要。</strong> 就算换台更近的中继服务器，手机仍要经过那一步。</p>
+<aside class="note">代码依据 <a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/mobile/src/push/registration.ts#L147-L154" target="_blank" rel="noreferrer noopener">Fibo 登记</a> · <a href="https://docs.expo.dev/push-notifications/sending-notifications-custom/" target="_blank" rel="noreferrer noopener">Expo 的说明</a> · <a href="https://firebase.google.com/docs/projects/manage-installations" target="_blank" rel="noreferrer noopener">Firebase 安装服务</a>。<a href="https://firebase.google.com/docs/cloud-messaging/migrate/tokens-to-fids" target="_blank" rel="noreferrer noopener">Google 正在调整设备标识体系</a>，文中按实测版本说明。</aside>
+
+<h2 id="sleep"><span>屏幕熄灭后，</span><span>谁还在听？</span></h2>
+<p>聊天窗口开着的时候，对方按下发送，你眼前就多一行字。既然应用已经能和服务器说上话，关掉屏幕以后，能不能一直用这条连接？</p>
+<p><a href="https://source.android.com/docs/core/power/platform_mgmt" target="_blank" rel="noreferrer noopener">安卓的休眠机制</a>会看屏幕亮不亮、设备是否在充电、有没有移动。熄屏后可以进入较轻的省电状态。拔掉电源，又静置了一段时间，系统可能进入更深的休眠。普通应用访问网络的机会随之减少，积下来的工作可以等短暂的<a href="https://developer.android.com/training/monitoring-device-state/doze-standby?hl=zh-cn" target="_blank" rel="noreferrer noopener">维护窗口</a>再处理。</p>
+<figure><img class="figure-img" loading="lazy" width="1860" height="846" alt="一部手机被画成两层小楼。上层的房间已熄灯，楼下的值班员正接住一架纸飞机。" src="images/01-on-duty.webp">
+<figcaption><b>插画</b><span>手机系统可以替许多应用共用一条连接。插画为原理示意。</span></figcaption>
+</figure>
+<p>许多应用可以共用一条连接，由手机系统负责维持。手机收到一条适合直接展示的通知时，系统按指定应用的身份把它放进通知栏。应用自己的进程可以早就不在了。<a href="https://dev.mi.com/xiaomihyperos/documentation/detail?pId=1533" target="_blank" rel="noreferrer noopener">小米对 MIUI 的说明</a>就写明，维持这条连接的工作由系统承担。</p>
+<p>还有些消息只带一段数据，开发者指望应用收到后，自己去服务器查详情、决定是否提示。此时应用能不能运行、能不能联网都会影响结果。<a href="https://developer.honor.com/cn/kitdoc?category=%E5%9F%BA%E7%A1%80%E6%9C%8D%E5%8A%A1&amp;docId=noun-explanation.md&amp;kitId=11002&amp;navigation=guides" target="_blank" rel="noreferrer noopener">荣耀的开发者文档</a>把这两种做法分成通知栏消息和透传消息。在 <a href="https://firebase.google.com/docs/cloud-messaging/android/receive-messages" target="_blank" rel="noreferrer noopener">FCM 的安卓接收说明</a>里，也能看到前后台处理方式的差别。</p>
+<p>至于每隔几秒起来问一次服务器，安卓常用的周期任务工具 <a href="https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work" target="_blank" rel="noreferrer noopener">WorkManager</a> 允许设置的最短重复间隔就是 15 分钟，具体什么时候运行还要看系统调度。等一次文件审批的人很难靠它。</p>
+
+<h2 id="apps"><span>飞书和快递，</span><span>用得上同一种办法</span></h2>
+<p>我翻了几款国内应用的公开资料。两份最有用的材料，一份是写给收不到消息的用户的，另一份藏在快递公司的隐私说明里。</p>
+<p><a href="https://www.feishu.cn/hc/zh-CN/articles/360025451293-%E5%AE%89%E5%8D%93%E8%AE%BE%E5%A4%87%E6%94%B6%E4%B8%8D%E5%88%B0%E6%96%B0%E6%B6%88%E6%81%AF%E9%80%9A%E7%9F%A5%E6%80%8E%E4%B9%88%E5%8A%9E" target="_blank" rel="noreferrer noopener">飞书的帮助文档</a>提到，锁屏后操作系统可能关掉飞书的进程。这时新消息提醒依赖手机厂商的离线推送。文档还提醒，通道波动、特定时段限流，以及企业自己打包的版本，都可能影响提醒。</p>
+<p>这里说的「离线」，容易让人读岔。<strong>手机还连着网，断开的是应用自己跟服务器的连接。</strong> 开着飞行模式又关了 Wi-Fi，远处刚发生的事依然传不过来。</p>
+<figure><div class="graphic"><svg xmlns="http://www.w3.org/2000/svg" width="960" height="345" viewBox="0 0 960 345" role="img" aria-label="应用在线可以自己收消息。应用进程被回收后，厂商推送能把可见通知交给系统。手机断网时不能实时收取远程新消息。">
+  <title>应用在线可以自己收消息。应用进程被回收后，厂商推送能把可见通知交给系统。手机断网时不能实时收取远程新消息。</title>
+  <rect x="0" y="0" width="960" height="345" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <text x="34" y="72" fill="#132D57" font-size="25" font-weight="640" text-anchor="start">应用在线</text>
+  <rect x="196.0" y="31" width="180" height="64" rx="8" fill="#FFFFFF" stroke="#AFBED3" stroke-width="1.4"/>
+  <text x="286" y="72" fill="#132D57" font-size="24" font-weight="630" text-anchor="middle">业务服务器</text>
+  <path d="M386.0 63L429.0 63" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M419.0 56L429.0 63L419.0 70" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="439.0" y="31" width="230" height="64" rx="8" fill="#E4ECFA" stroke="none" stroke-width="1.4"/>
+  <text x="554" y="72" fill="#1849AE" font-size="24" font-weight="630" text-anchor="middle">应用自己的连接</text>
+  <path d="M679.0 63L712.5 63" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M702.5 56L712.5 63L702.5 70" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="722.5" y="31" width="205" height="64" rx="8" fill="#1849AE" stroke="none" stroke-width="1.4"/>
+  <text x="825" y="72" fill="#FFFFFF" font-size="24" font-weight="630" text-anchor="middle">应用显示</text>
+  <path d="M32 116L928 116" fill="none" stroke="#AFBED3" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="34" y="180" fill="#132D57" font-size="25" font-weight="640" text-anchor="start">进程被回收</text>
+  <rect x="196.0" y="139" width="180" height="64" rx="8" fill="#FFFFFF" stroke="#AFBED3" stroke-width="1.4"/>
+  <text x="286" y="180" fill="#132D57" font-size="24" font-weight="630" text-anchor="middle">业务服务器</text>
+  <path d="M386.0 171L429.0 171" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M419.0 164L429.0 171L419.0 178" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="439.0" y="139" width="230" height="64" rx="8" fill="#E4ECFA" stroke="none" stroke-width="1.4"/>
+  <text x="554" y="180" fill="#1849AE" font-size="24" font-weight="630" text-anchor="middle">厂商推送服务</text>
+  <path d="M679.0 171L712.5 171" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M702.5 164L712.5 171L702.5 178" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="722.5" y="139" width="205" height="64" rx="8" fill="#1849AE" stroke="none" stroke-width="1.4"/>
+  <text x="825" y="180" fill="#FFFFFF" font-size="24" font-weight="630" text-anchor="middle">系统显示</text>
+  <path d="M32 224L928 224" fill="none" stroke="#AFBED3" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="34" y="288" fill="#132D57" font-size="25" font-weight="640" text-anchor="start">手机已断网</text>
+  <rect x="196.0" y="247" width="180" height="64" rx="8" fill="#FFFFFF" stroke="#AFBED3" stroke-width="1.4"/>
+  <text x="286" y="288" fill="#132D57" font-size="24" font-weight="630" text-anchor="middle">业务服务器</text>
+  <path d="M386.0 279L429.0 279" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M419.0 272L429.0 279L419.0 286" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="439.0" y="247" width="230" height="64" rx="8" fill="#FFEDDB" stroke="none" stroke-width="1.4"/>
+  <text x="554" y="288" fill="#B63E13" font-size="24" font-weight="630" text-anchor="middle">网络中断</text>
+  <path d="M679.0 279L712.5 279" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M702.5 272L712.5 279L702.5 286" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="722.5" y="247" width="205" height="64" rx="8" fill="#FFEDDB" stroke="none" stroke-width="1.4"/>
+  <text x="825" y="288" fill="#B63E13" font-size="24" font-weight="630" text-anchor="middle">无法实时送达</text>
+  <rect x="678" y="254" width="40" height="50" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <path d="M688 290l10 -22M700 290l10 -22" fill="none" stroke="#B63E13" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  </svg></div>
+<figcaption><b>图 03</b><span><span class="widecap">同一条远程提醒在三种状态下的典型路径，实际选择取决于应用和系统。</span><span class="smallcap">在线时应用可自己收。进程被回收，可由厂商系统服务显示。手机断网时无法实时送达。</span></span><button type="button" aria-haspopup="dialog" class="enlarge" data-name="手机状态" aria-label="放大手机状态图">放大图</button></figcaption>
+</figure>
+<p><a href="https://mbhtml.yundasys.com/opserver/pages/thirdParty/information_sharing_checklist.html" target="_blank" rel="noreferrer noopener">韵达快递的共享清单</a>写得更具体。快递状态变更时，它可以借助极光，按设备品牌调用华为、小米、OPPO、vivo 或荣耀的推送服务。开发者接入一个平台，最后把提醒送到手机上的服务仍可能来自五家不同的厂商。</p>
+<p>再看<a href="https://pos.meituan.com/web/fe.rms-app/boss/sdk.html" target="_blank" rel="noreferrer noopener">美团管家</a>，目录里把按机型提供通知写进了用途。<a href="https://terms.alicdn.com/legal-agreement/terms/suit_bu1_dingtalk/suit_bu1_dingtalk202010091407_23127.html" target="_blank" rel="noreferrer noopener">钉钉</a>和<a href="https://www.bilibili.com/blackboard/activity-JDBsks4XG.html" target="_blank" rel="noreferrer noopener">哔哩哔哩</a>也各自列出了多家厂商的推送组件。读到这一步可以确认它们接入过哪些服务。要判断一条具体消息走了哪一家，就得有这次发送的记录了。</p>
+<p>换成 iPhone，接手的是苹果的 <a href="https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns" target="_blank" rel="noreferrer noopener">APNs</a>。<a href="https://docs.expo.dev/push-notifications/overview/" target="_blank" rel="noreferrer noopener">Expo 可以分头转交</a>，让开发者用同一个接口发给两种手机。后台只放一枚发送按钮，手机端负责投递的服务却可以完全不同。</p>
+<aside class="note">图中省略了登录和鉴权。在线与离线分工见 <a href="https://cloud.tencent.com/document/product/269/124308" target="_blank" rel="noreferrer noopener">腾讯云</a>与<a href="https://help.aliyun.com/zh/document_detail/40009.html" target="_blank" rel="noreferrer noopener">阿里云</a>的说明。</aside>
+
+<h2 id="sound"><span>通知栏里有，</span><span>为什么没听见？</span></h2>
+<p>假如手机的通知栏里已经躺着一条新消息，排查方向就可以换了。至少这一次，系统有了可展示的内容。接下来要弄清楚，手机当时被允许用什么方式打断你。</p>
+<p>从安卓 13 开始，新安装的应用发送大多数普通通知，需要先得到用户的<a href="https://developer.android.com/develop/ui/compose/notifications/notification-permission?hl=zh-cn" target="_blank" rel="noreferrer noopener">通知许可</a>。下一层还有个更早就有的设置。从安卓 8 开始，面向这个版本及以上开发的应用，要把每条通知放到某个<a href="https://developer.android.com/develop/ui/compose/notifications/channels" target="_blank" rel="noreferrer noopener">通知渠道</a>里。</p>
+<p>前面说的厂商通道决定谁把提醒送来。设置里的通知渠道决定这一类提醒怎样出现。两个中文名字很像，隔着好几步。</p>
+<p>Fibo 在本机<a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/mobile/src/push/native.ts" target="_blank" rel="noreferrer noopener">创建的通知渠道</a>叫 Fibo。它初次创建时请求较高的重要程度，并要求在锁屏时保护内容。用户后来如果把这类提醒调成静音，应用再拿原来的配置创建一次，也不能替用户把声音调回来。</p>
+<blockquote>没听见声音，先拉下通知栏看一眼。一条看得见却听不见的提醒，能帮你省掉许多服务器排查。</blockquote>
+<p>还有个很容易在测试时撞见的细节。<a href="https://developer.android.com/develop/ui/compose/notifications" target="_blank" rel="noreferrer noopener">Android 15 的通知冷却功能</a>可以在相近提醒接连到达时，降低提示音量和振动强度，减少弹窗打扰，最长持续两分钟。具体机型和用户设置会影响表现。连点十次发送，数自己听见几声，算出来的数字很难说明送达率。</p>
+<p>开发者也会碰到两种优先级。提高 FCM 的传输优先级，意在让紧迫的消息有机会在休眠时及时送达。铃声大小和横幅显示还要听手机的设置。Google 会按应用实例检查最近七天的表现，若高优先级消息反复没有产生用户可见的提醒，后续消息<a href="https://firebase.google.com/docs/cloud-messaging/android-message-priority" target="_blank" rel="noreferrer noopener">可能被降级或交由 Google Play 服务代为显示</a>。</p>
+<p>那晚还做了一个更简单的对照。只在 Fibo 里关掉「等你回答」，重新发起提问，观察了 24 秒，没有新通知。这个短短的观察窗口只够描述当时的现象。要是忘了把开关开回去，换网络也无济于事。</p>
+<aside class="note">对照结束后已恢复原设置。手机系统的免打扰、锁屏隐私和应用自己的提醒偏好分别生效。</aside>
+
+<h2 id="apk"><span>只装一个 APK，</span><span>能自己收吗？</span></h2>
+<p>能。已经有应用把代价明明白白摆在了通知栏里。</p>
+<p>智能家居软件 Home Assistant 的安卓客户端有个 <a href="https://companion.home-assistant.io/docs/core/android-flavors/" target="_blank" rel="noreferrer noopener">minimal 版本</a>，不要求 Google Play 服务。它能通过 WebSocket 让手机和自己的服务器保持一条双向连接。设备状态一变，服务器可以直接告诉手机。</p>
+<p><a href="https://companion.home-assistant.io/docs/notifications/notification-local/" target="_blank" rel="noreferrer noopener">使用说明</a>建议这个版本的用户把持久连接设为 Always，并考虑允许后台运行。翻到<a href="https://github.com/home-assistant/android/blob/e883a685a27de4e143fe9af9245d739fb698c0c5/app/src/main/kotlin/io/homeassistant/companion/android/websocket/WebsocketManager.kt" target="_blank" rel="noreferrer noopener">安卓客户端源码</a>，能看到它把接收工作放到前台服务的逻辑里，还要处理系统不允许启动这项服务的情况。</p>
+<p>这解释了有些工具装好以后，为什么会多出一条长期挂在通知栏里的提示。它在告诉你，应用正在持续干活。维持连接会用电，切换网络之后也要想办法把连接接回来。具体多耗多少电，得看手机和使用方式。</p>
+<p><a href="https://docs.ntfy.sh/subscribe/phone/" target="_blank" rel="noreferrer noopener">另一个开源工具 ntfy</a> 把取舍留给了用户。它从 F-Droid 分发的版本不用 Firebase。要即时接收，可以开前台服务，代价是一条常驻通知。项目文档提醒，关掉即时投递后，有的消息可能晚几分钟，甚至几个小时。</p>
+<h3>两种叫法很像的统一推送</h3>
+<p><a href="https://doc.dcloud.net.cn/uni-app-x/uni-push/open.html" target="_blank" rel="noreferrer noopener">国内的 UniPush</a> 能帮开发者接入多家手机厂商。开发者仍要到相应的厂商平台申请，再把各家的参数配进去。用户通常不用自己选。</p>
+<p>开源协议 <a href="https://unifiedpush.org/developers/intro/" target="_blank" rel="noreferrer noopener">UnifiedPush</a> 把选择权放在另一端。用户可以在手机上选一个负责收消息的应用，由它维持与推送服务器的连接，再转交给支持这个协议的其他应用。<a href="https://unifiedpush.org/users/distributors/" target="_blank" rel="noreferrer noopener">ntfy 也可承担这个角色</a>。它省掉了每个客户端各守一条连接的麻烦，前提是这个收消息的应用自己能在后台工作。</p>
+<p>给自己装一个工具，我愿意试试这样的办法。可要把工具交给一位只想确认一次操作的人用，我更希望能省去这番设置。于是问题又回到了手机厂商那里。</p>
+<aside class="note">这些是现有项目采用的办法。这里讨论的是 Fibo 可以借鉴的设计，实测安装包尚未接入这些服务。</aside>
+
+<h2 id="vendors"><span>把测试包发给朋友，</span><span>事情就变了</span></h2>
+<p>个人自用时，能让手里的这部手机收到就够了。把完全相同的安装包发给另一个人，还得先看这条推送服务允许你发给谁。</p>
+<p><a href="https://cloud.tencent.com/document/product/269/132305" target="_blank" rel="noreferrer noopener">腾讯云的 vivo 接入指南</a>写得很具体。正式通知要求应用已经在 vivo 应用商店上架。上架前，即便开通了相应的测试能力，也只能通过接口向指定测试设备发测试消息。拿到测试权限的那台手机，恰好可能是整个小组里唯一收得到的那一台。</p>
+<p>对照<a href="https://docs.jiguang.cn/jpush/client/Android/android_3rd_param" target="_blank" rel="noreferrer noopener">极光</a>和<a href="https://help.aliyun.com/zh/document_detail/2874047.html" target="_blank" rel="noreferrer noopener">阿里云</a>的接入表，就能知道先向哪家申请，哪些条件还得补。</p>
+<div class="table"><table aria-label="厂商准入对照"><colgroup><col style="width:26%"><col style="width:25%"><col style="width:49%"></colgroup><thead><tr><th scope="col">安卓厂商</th><th scope="col">开发者账号</th><th scope="col">商店上架要求</th></tr></thead><tbody><tr><td>华为</td><td>个人可申请</td><td>未列为前提</td></tr><tr><td>荣耀</td><td>企业</td><td>未列为前提</td></tr><tr><td>小米、OPPO、vivo</td><td>企业</td><td>要求上架，特殊分发另核实</td></tr></tbody></table></div>
+<p>上表适合用来安排咨询顺序。具体到小米，平台还列过<a href="https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2057" target="_blank" rel="noreferrer noopener">企业内部分发的申请办法</a>。一家有内部员工应用的公司，和一个在网上放 APK 供人下载的个人项目，不能直接套用对方的结果。涉及原生鸿蒙应用时，也需要另查对应平台的规则。</p>
+<h3>已经用了 Expo，需要重写吗？</h3>
+<p>Fibo 可以保留现有界面和配对方式。要换投递服务，先得把相应的原生组件编进安装包。手机登记时还要说清这个地址属于哪家，电脑和中继才能把提醒送到正确的服务。现在 <a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/crates/fibo-remote/src/ops/push.rs#L68-L127" target="_blank" rel="noreferrer noopener">Fibo 的推送协议</a>只认 Expo 地址。</p>
+<p><a href="https://github.com/jpush/jpush-react-native/blob/0ea6043b3a7f13085ba56c8c8d9efec430b3fd7e/documents/Expo-integration.md" target="_blank" rel="noreferrer noopener">极光的 Expo 接入说明</a>提供了一个值得试的起点。文档列出了 Expo 58 与 React Native 0.88.1 的构建验证，也把安卓模拟器的投递测试和国内品牌真机的离线验证分开记录，后者仍待实测。开发者可以参考集成步骤，项目能否稳定送到这部 vivo，还得另测。标准 Expo Go 也无法直接装入这样的原生组件。</p>
+<aside class="note">资格表按两份接入指南整理。实际申请时需核对开发者主体、应用类别、分发方式和厂商后台的最新要求。</aside>
+
+<h2 id="quiet-hours"><span>早晨七点半，</span><span>为什么还没动静？</span></h2>
+<p>早上七点半，AI 在电脑上提出一个问题。假设用户勾选了「等你回答」，也打开了 Fibo 的「免打扰」，这条提醒还会发给手机吗？</p>
+<p><a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/crates/fibo-host/src/relay/push/watch.rs#L157-L198" target="_blank" rel="noreferrer noopener">电脑端</a>会先用手机登记的时区偏移算出当地时间。<a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/crates/fibo-remote/src/ops/push.rs#L88-L101" target="_blank" rel="noreferrer noopener">免打扰时段</a>从晚上 11 点到次日早上 8 点，普通提问会被过滤。审批有例外，单独打开审批开关就能通过这一关。</p>
+<figure><div class="graphic"><svg xmlns="http://www.w3.org/2000/svg" width="960" height="350" viewBox="0 0 960 350" role="img" aria-label="从晚上十点到次日早上九点，两条不同的时间规则。Fibo 普通提问免打扰到早上八点，vivo 运营类夜间限制到早上七点。">
+  <title>从晚上十点到次日早上九点，两条不同的时间规则。Fibo 普通提问免打扰到早上八点，vivo 运营类夜间限制到早上七点。</title>
+  <rect x="0" y="0" width="960" height="350" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <path d="M68.0 62L68.0 283" fill="none" stroke="#D9E1F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="68.0" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">22</text>
+  <path d="M142.9090909090909 62L142.9090909090909 283" fill="none" stroke="#AFBED3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="142.9090909090909" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">23</text>
+  <path d="M217.8181818181818 62L217.8181818181818 283" fill="none" stroke="#AFBED3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="217.8181818181818" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">00</text>
+  <path d="M292.72727272727275 62L292.72727272727275 283" fill="none" stroke="#D9E1F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="292.72727272727275" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">01</text>
+  <path d="M367.6363636363636 62L367.6363636363636 283" fill="none" stroke="#D9E1F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="367.6363636363636" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">02</text>
+  <path d="M442.54545454545456 62L442.54545454545456 283" fill="none" stroke="#D9E1F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="442.54545454545456" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">03</text>
+  <path d="M517.4545454545455 62L517.4545454545455 283" fill="none" stroke="#D9E1F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="517.4545454545455" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">04</text>
+  <path d="M592.3636363636364 62L592.3636363636364 283" fill="none" stroke="#D9E1F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="592.3636363636364" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">05</text>
+  <path d="M667.2727272727273 62L667.2727272727273 283" fill="none" stroke="#D9E1F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="667.2727272727273" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">06</text>
+  <path d="M742.1818181818181 62L742.1818181818181 283" fill="none" stroke="#AFBED3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="742.1818181818181" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">07</text>
+  <path d="M817.0909090909091 62L817.0909090909091 283" fill="none" stroke="#AFBED3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="817.0909090909091" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">08</text>
+  <path d="M892.0 62L892.0 283" fill="none" stroke="#D9E1F1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <text class="mn" x="892.0" y="46" fill="#132D57" font-size="21" font-weight="550" text-anchor="middle">09</text>
+  <rect x="68" y="86" width="824" height="70" rx="4" fill="#FFFFFF" stroke="#AFBED3" stroke-width="1"/>
+  <rect x="142.9090909090909" y="86" width="674.1818181818182" height="70" rx="4" fill="#DBE7FD" stroke="none" stroke-width="1.5"/>
+  <rect x="142.9090909090909" y="86" width="7" height="70" rx="0" fill="#132D57" stroke="none" stroke-width="1.5"/>
+  <text x="164.9090909090909" y="129" fill="#132D57" font-size="24" font-weight="660" text-anchor="start">Fibo 普通提问</text>
+  <text x="427.9090909090909" y="129" fill="#132D57" font-size="22" font-weight="570" text-anchor="start">已开免打扰，暂停发送</text>
+  <rect x="68" y="188" width="824" height="70" rx="4" fill="#FFFFFF" stroke="#AFBED3" stroke-width="1"/>
+  <rect x="142.9090909090909" y="188" width="599.2727272727273" height="70" rx="4" fill="#FFEDDB" stroke="none" stroke-width="1.5"/>
+  <rect x="142.9090909090909" y="188" width="7" height="70" rx="0" fill="#B63E13" stroke="none" stroke-width="1.5"/>
+  <text x="164.9090909090909" y="231" fill="#B63E13" font-size="24" font-weight="660" text-anchor="start">vivo 运营消息</text>
+  <text x="427.9090909090909" y="231" fill="#B63E13" font-size="22" font-weight="570" text-anchor="start">通常直接丢弃</text>
+  <g id="clockmark">
+  <path d="M779.6363636363636 60L779.6363636363636 86" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M779.6363636363636 157L779.6363636363636 188" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M779.6363636363636 258L779.6363636363636 281" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <g opacity=".23">
+  <path d="M779.6363636363636 86L779.6363636363636 258" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" /></g>
+  <circle cx="779.6363636363636" cy="86" r="7" fill="#FFFFFF" stroke="#1849AE" stroke-width="4"/>
+  <circle cx="779.6363636363636" cy="258" r="7" fill="#FFFFFF" stroke="#1849AE" stroke-width="4"/></g>
+  <text x="65" y="320" fill="#475F7D" font-size="21" font-weight="550" text-anchor="start">前一晚</text>
+  <text x="895" y="320" fill="#475F7D" font-size="21" font-weight="550" text-anchor="end">次日早晨</text>
+  <text x="480" y="320" fill="#475F7D" font-size="21" font-weight="550" text-anchor="middle">浅色块标出各自受限的时段</text>
+  </svg></div>
+<div class="demobox"><div class="demorow"><label for="moment">拨动时间</label><input id="moment" type="range" min="0" max="660" step="15" value="570" aria-valuetext="07:30"><output id="hh" for="moment">07:30</output></div><output for="moment" id="decision" aria-live="polite">Fibo 普通提问受免打扰限制。vivo 运营消息不受这条夜间规则限制。</output></div>
+<figcaption><b>图 04</b><span><span class="widecap">两条独立规则。图中比较 Fibo 的免打扰与 vivo 运营消息时段，未模拟审批类别或系统权限。</span><span class="smallcap">两条独立规则。Fibo 的普通提问到早上 8 点才过免打扰时段，vivo 的运营类限制到 7 点。</span></span><button type="button" aria-haspopup="dialog" class="enlarge" data-name="夜间时段" aria-label="放大夜间时段图">放大图</button></figcaption>
+</figure>
+<p>假如 Fibo 以后接上 vivo，还要再看另一份时间表。<a href="https://cloud.tencent.com/document/product/269/132305" target="_blank" rel="noreferrer noopener">腾讯云记录的 vivo 规则</a>里，运营类消息在晚上 11 点到早上 7 点通常会被直接丢弃，隔天不会补发。系统类消息不受这条夜间限制，厂商仍会复核开发者填的类别。</p>
+<p>早上七点半，厂商的这项限制已经结束，应用还要再等半小时。光看手机厂商的文档，查不到电脑为什么没发。</p>
+<h3>AI 的提问算聊天吗？</h3>
+<p><a href="https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2322" target="_blank" rel="noreferrer noopener">小米在 2026 年 8 月 1 日生效的规则</a>把消息类型从 16 类细分到 75 类。<a href="https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2321" target="_blank" rel="noreferrer noopener">分类表</a>里明确把 AI 主动发起的聊天排除在好友聊天之外。工作聊天也限定于员工之间真实的即时沟通。</p>
+<p>我会拿 Fibo 的实际流程去问「任务进程」这一栏。小米要求内容对应本人已分配任务的真实进展。自己启动的编程任务停下来等本人确认，是否符合这个条件，要让平台看过样例再定。</p>
+<aside class="note">七点半是规则推演。这版 Fibo 未接入 vivo 厂商通道，消息类别尚未确定。</aside>
+
+<h2 id="pricing"><span>免费能发多少？</span><span>先说你要数什么</span></h2>
+<p>把问题缩到最小。一台电脑绑定一部手机，今天发来十个问题。接下来出差八天，没有再打开这个应用。第九天，电脑有一件事急着等人确认。</p>
+<p>拿这个假设去读三家推送服务的说明，会碰到三个不同的计量单位。</p>
+<h3>阿里云按设备算</h3>
+<p><a href="https://help.aliyun.com/zh/document_detail/434638.html" target="_blank" rel="noreferrer noopener">移动推送的计费页</a>把同一应用在一个月内推送过的终端设备去重，每个应用每月有 5 万台的免费额度。按这张表，如果这个月只给这部手机的同一次安装推送，发十回也只占一台。把 5 万台读成 5 万条，会把一个只给少数人频繁发提醒的工具估贵很多。</p>
+<h3>腾讯云要看上次活跃时间</h3>
+<p><a href="https://cloud.tencent.com/document/product/269/118065" target="_blank" rel="noreferrer noopener">腾讯云 IM 的 Push 套餐表</a>给免费版列出一个很容易略过的条件，离线推送可触达范围是近 7 天有活跃的用户。假如那八天里，服务端确实没再记录到这台设备活跃，第九天的离线提醒就超出了这个范围。</p>
+<p>表里国内标准版的标价为每月 1,499 元，调研时另列限时价 999 元，离线范围延长到近 30 天。有人天天打开应用，有人只在出问题时回来。后面这种用户很可能更依赖把他叫回来的第一条提醒，活跃窗口对他尤其重要。</p>
+<h3>极光要看这一次请求</h3>
+<p><a href="https://docs.jiguang.cn/jpush/client/Android/android_3rd_qps" target="_blank" rel="noreferrer noopener">极光对非 VIP 应用的说明</a>限制每次推送请求里能分给厂商通道的用户数，占比最高 30%。超出额度还可能走极光自己的通道。这个数字说的是选路，不能拿它预测一百条通知会收到多少条。</p>
+<p>拿 Fibo 举例，电脑很可能只需要提醒一个人。一个人乘以 30% 怎么分配？公开说明没有给出可以据此推算单次结果的取整办法。我会先向服务方确认，再等系统回收了应用进程，让电脑发一条消息，核对它究竟走了哪条路。</p>
+<aside class="note">上述情境用于读懂套餐，未创建商业账号或进行付费实测。规则采于 2026 年 12 月 19 日。厂商资格、分类和频控另算。</aside>
+
+<h2 id="receipts"><span>后台显示触达 98 台，</span><span>有几部手机亮了？</span></h2>
+<p>如果拿一张截图来回答，我会先看看那一列的计算方法。</p>
+<p><a href="https://cloud.tencent.com/document/product/269/124308" target="_blank" rel="noreferrer noopener">腾讯云的统计说明</a>在「触达数量」一栏列了两种算法。在线通道、小米等按成功触达回执计数。包括 vivo 在内的另一些通道，使用厂商成功发送量，扣掉已经明确知道触达失败的数量。</p>
+<figure><div class="graphic"><svg xmlns="http://www.w3.org/2000/svg" width="960" height="352" viewBox="0 0 960 352" role="img" aria-label="假设成功发送一百条，其中九十四条有肯定回执，两条明确失败，四条状态不明。按回执计为九十四，按减法计为九十八。">
+  <title>假设成功发送一百条，其中九十四条有肯定回执，两条明确失败，四条状态不明。按回执计为九十四，按减法计为九十八。</title>
+  <rect x="0" y="0" width="960" height="352" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <text x="32" y="44" fill="#132D57" font-size="25" font-weight="650" text-anchor="start">假设厂商成功发出 100 条</text>
+  <circle cx="43" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="67" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="91" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="115" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="139" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="163" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="187" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="211" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="235" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="259" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="283" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="307" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="331" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="355" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="379" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="403" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="427" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="451" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="475" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="499" cy="91" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="43" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="67" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="91" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="115" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="139" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="163" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="187" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="211" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="235" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="259" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="283" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="307" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="331" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="355" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="379" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="403" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="427" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="451" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="475" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="499" cy="117" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="43" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="67" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="91" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="115" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="139" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="163" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="187" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="211" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="235" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="259" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="283" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="307" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="331" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="355" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="379" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="403" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="427" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="451" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="475" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="499" cy="143" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="43" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="67" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="91" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="115" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="139" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="163" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="187" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="211" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="235" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="259" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="283" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="307" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="331" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="355" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="379" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="403" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="427" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="451" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="475" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="499" cy="169" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="43" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="67" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="91" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="115" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="139" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="163" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="187" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="211" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="235" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="259" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="283" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="307" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="331" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="355" cy="195" r="8.2" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <circle cx="379" cy="195" r="8.2" fill="#FFFFFF" stroke="#475F7D" stroke-width="2"/>
+  <circle cx="403" cy="195" r="8.2" fill="#FFFFFF" stroke="#475F7D" stroke-width="2"/>
+  <circle cx="427" cy="195" r="8.2" fill="#FFFFFF" stroke="#475F7D" stroke-width="2"/>
+  <circle cx="451" cy="195" r="8.2" fill="#FFFFFF" stroke="#475F7D" stroke-width="2"/>
+  <rect x="467" y="187" width="16" height="16" rx="1.4" fill="#B63E13" stroke="none" stroke-width="1.5"/>
+  <path d="M471 191l8 8M471 199l8 -8" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="491" y="187" width="16" height="16" rx="1.4" fill="#B63E13" stroke="none" stroke-width="1.5"/>
+  <path d="M495 191l8 8M495 199l8 -8" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M542 31L542 322" fill="none" stroke="#AFBED3" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="576" y="55" fill="#475F7D" font-size="23" font-weight="580" text-anchor="start">收到肯定回执</text>
+  <text class="mn" x="576" y="122" fill="#1849AE" font-size="62" font-weight="670" text-anchor="start">94</text>
+  <text x="668" y="119" fill="#475F7D" font-size="22" font-weight="500" text-anchor="start">条</text>
+  <text x="576" y="162" fill="#132D57" font-size="21" font-weight="530" text-anchor="start">按成功回执逐条累计</text>
+  <text x="576" y="214" fill="#475F7D" font-size="23" font-weight="580" text-anchor="start">扣除明确失败</text>
+  <text class="mn" x="576" y="281" fill="#132D57" font-size="62" font-weight="670" text-anchor="start">98</text>
+  <text x="668" y="278" fill="#475F7D" font-size="22" font-weight="500" text-anchor="start">条</text>
+  <text x="576" y="321" fill="#132D57" font-size="21" font-weight="530" text-anchor="start">100 减 2，含 4 条状态不明</text>
+  <path d="M576 180L925 180" fill="none" stroke="#AFBED3" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="42" cy="255" r="9" fill="#1849AE" stroke="#1849AE" stroke-width="2"/>
+  <text x="61" y="263" fill="#132D57" font-size="21" font-weight="540" text-anchor="start">94 条有回执</text>
+  <circle cx="226" cy="255" r="9" fill="#FFFFFF" stroke="#475F7D" stroke-width="2"/>
+  <text x="245" y="263" fill="#132D57" font-size="21" font-weight="540" text-anchor="start">4 条未知</text>
+  <rect x="369" y="246" width="18" height="18" rx="1.2" fill="#B63E13" stroke="none" stroke-width="1.5"/>
+  <path d="M374 251l8 8M374 259l8 -8" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="397" y="263" fill="#132D57" font-size="21" font-weight="540" text-anchor="start">2 条失败</text>
+  <text x="33" y="316" fill="#475F7D" font-size="21" font-weight="530" text-anchor="start">每个符号代表一条消息，仅用于演算。</text>
+  </svg></div>
+<figcaption><b>图 05</b><span><span class="widecap">假设发送给 100 台不同的手机，每台一条。图中数字用于比较统计方法，未引用任何应用的真实送达数据。</span><span class="smallcap">假设发给 100 台手机。94 台有成功回执，2 台明确失败，4 台未知。扣除失败算出 98 台，里面包括未知的 4 台。</span></span><button type="button" aria-haspopup="dialog" class="enlarge" data-name="触达算法" aria-label="放大触达算法图">放大图</button></figcaption>
+</figure>
+<p>图里 4 台状态未明的手机，足以让两个口径相差 4。两组数来自同一道假设题，现实中不同通道能拿到的回执也不相同。就算 94 台都回了成功，它们有没有亮屏、用户有没有看见，仍然得找别的证据。</p>
+<p>在 Expo，先拿到的凭证叫 ticket，成功表示 Expo 已收到请求。再查 receipt，能知道它把消息交给 FCM 或 APNs 时发生了什么。<a href="https://docs.expo.dev/push-notifications/sending-notifications/" target="_blank" rel="noreferrer noopener">Expo 建议发送后约 15 分钟检查回执</a>。这段等待是留给查回执的，手机可能在第一秒就响过了。</p>
+<p>顺着<a href="https://docs.expo.dev/push-notifications/faq/" target="_blank" rel="noreferrer noopener">Expo 的答疑</a>读下去还能看见，交给下游的通知偶尔会重复，也可能没有交到。一个人看到两张相同的审批卡片，不能因此取得两次批准的机会。</p>
+<p>要比较两套实际方案，我会先固定测试条件。用同一台锁屏手机，逐条记下电脑产生了哪些本该提醒的事件，再看通知栏里实际出现了几条。再把重复的、晚到的、点开已经没用的各自记下。最后单列一项，任务结束前，人有没有机会处理它。</p>
+<aside class="note">统计示意只解释算法。五款国内应用的公开材料均未被用来推算各自的送达率。</aside>
+
+<h2 id="expiry"><span>回到只剩两秒的那条提醒</span></h2>
+<p>当晚 21 点 58 分，网络代理还开着，Fibo 又有一次没拿到令牌。手工复查时，三处 HTTPS 连接都能建立。手机回到前台，约八秒后恢复登记。这一次失败，现有记录解释不了。</p>
+<p>后来，手机又收到一条提问通知。这就是开头那次。</p>
+<figure><div class="graphic"><svg xmlns="http://www.w3.org/2000/svg" width="960" height="314" viewBox="0 0 960 314" role="img" aria-label="两次不同的测试记录。一次提问到锁屏通知相隔约一秒。另一次手机收到提醒两秒后问题结束，点开时已失效或电脑未连上。">
+  <title>两次不同的测试记录。一次提问到锁屏通知相隔约一秒。另一次手机收到提醒两秒后问题结束，点开时已失效或电脑未连上。</title>
+  <rect x="0" y="0" width="960" height="314" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <text x="34" y="87" fill="#475F7D" font-size="23" font-weight="600" text-anchor="start">第一次观察</text>
+  <text class="mn" x="318" y="63" fill="#1849AE" font-size="32" font-weight="650" text-anchor="middle">21:07:32</text>
+  <text class="mn" x="800" y="63" fill="#1849AE" font-size="32" font-weight="650" text-anchor="middle">21:07:33</text>
+  <path d="M318 92L800 92" fill="none" stroke="#1849AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="318" cy="92" r="8" fill="#FFFFFF" stroke="#1849AE" stroke-width="3"/>
+  <circle cx="800" cy="92" r="8" fill="#1849AE" stroke="none" stroke-width="2"/>
+  <rect x="493" y="70" width="132" height="45" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <text x="559" y="101" fill="#1849AE" font-size="24" font-weight="650" text-anchor="middle">约 1 秒</text>
+  <text x="318" y="136" fill="#132D57" font-size="23" font-weight="580" text-anchor="middle">电脑等人答复</text>
+  <text x="800" y="136" fill="#132D57" font-size="23" font-weight="580" text-anchor="middle">锁屏新增通知</text>
+  <text x="34" y="234" fill="#475F7D" font-size="23" font-weight="600" text-anchor="start">另一次观察</text>
+  <text class="mn" x="318" y="210" fill="#B63E13" font-size="32" font-weight="650" text-anchor="middle">22:00:40</text>
+  <text class="mn" x="800" y="210" fill="#B63E13" font-size="32" font-weight="650" text-anchor="middle">22:00:42</text>
+  <path d="M318 239L800 239" fill="none" stroke="#B63E13" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="318" cy="239" r="8" fill="#FFFFFF" stroke="#B63E13" stroke-width="3"/>
+  <circle cx="800" cy="239" r="8" fill="#B63E13" stroke="none" stroke-width="2"/>
+  <rect x="493" y="217" width="132" height="45" rx="0" fill="#F1F5FC" stroke="none" stroke-width="1.5"/>
+  <text x="559" y="248" fill="#B63E13" font-size="24" font-weight="650" text-anchor="middle">约 2 秒</text>
+  <text x="318" y="283" fill="#132D57" font-size="23" font-weight="580" text-anchor="middle">手机收到通知</text>
+  <text x="800" y="283" fill="#132D57" font-size="23" font-weight="580" text-anchor="middle">测试提问结束</text>
+  <path d="M33 157L925 157" fill="none" stroke="#AFBED3" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+  </svg></div>
+<figcaption><b>图 06</b><span><span class="widecap">两次独立测试。上行记录问题出现到观察到通知的间隔，下行记录收到通知后还剩多少时间。</span><span class="smallcap">第一次测试，提问与通知相隔约 1 秒。另一次测试，收到通知后约 2 秒提问就结束了。</span></span><button type="button" aria-haspopup="dialog" class="enlarge" data-name="两次提问" aria-label="放大两次提问图">放大图</button></figcaption>
+</figure>
+<p>翻开<a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/crates/fibo-host/src/relay/push/watch.rs#L157-L198" target="_blank" rel="noreferrer noopener">发消息的代码</a>，Fibo 把一次提醒的有效期上限设为 <a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/crates/fibo-remote/src/ops/push.rs#L68-L127" target="_blank" rel="noreferrer noopener">300 秒</a>。中继发给 Expo 时，只传当时<a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/crates/fibo-relay/src/server/push/expo.rs#L42-L56" target="_blank" rel="noreferrer noopener">还剩下的秒数</a>。推送服务也有自己的<a href="https://firebase.google.com/docs/cloud-messaging/customize-messages/setting-message-lifespan" target="_blank" rel="noreferrer noopener">过期处理</a>，以免一部断网多时的手机上线后，把过时的消息都补一遍。</p>
+<p>那两秒和这五分钟是两件事。五分钟约束的是旧提醒还能被转发或使用多久。测试提问可以随时结束，电脑不会为一条正在路上的通知，把那个问题强行留够五分钟。</p>
+<p>Fibo 只把通用提醒、投递地址和必要的事件标识等交给中继和 Expo。要看文件路径和对话，手机得通过<a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/mobile/README.md#L39-L43" target="_blank" rel="noreferrer noopener">原来的配对连接</a>去取。<a href="https://github.com/majiayu000/fibo/blob/cc3c4346d24101335e898bea1206ea579c92d9ec/crates/fibo-host/src/relay/push/mod.rs#L284-L317" target="_blank" rel="noreferrer noopener">电脑会核对</a>设备和当前请求，确认任务还在等这次回答。</p>
+<p>当晚还试了让 OpenCode 申请读取一个测试文件。手机收到了审批通知，展开却没有出现预期的「允许一次」按钮。这一项没通过，原因仍未定位。点通知正文进入会话以后，在对话卡片里允许了一次读取。再次请求同一个文件，又得重新征求同意。</p>
+<p>如果验收表上只有「推送正常」一栏，最后这两个结果该往哪儿填？</p>
+<aside class="note">这两次提问与读取文件的审批分别测试。通知栏按钮与应用内审批是两个入口。</aside>
+
+<h2 id="test"><span>下次测试，</span><span>先拔掉充电线</span></h2>
+<p>我会保留 Expo，先查清 vivo 的测试资格和审批文案的分类。如果暂时只能自装 APK，就试试常驻连接，量一量它一夜多耗多少电。等这部手机从收到提醒走到处理成功，再考虑花钱扩大覆盖范围。</p>
+<p>已用飞书的人还有个临时选择。经本人同意，可让电脑用<a href="https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot?lang=zh-CN" target="_blank" rel="noreferrer noopener">群机器人</a>只发一句「Fibo 有一项任务需要你确认」。群成员都能看见，命令、文件名和批准操作仍留在 Fibo 里。</p>
+<div class="table"><table aria-label="真机复测计划"><colgroup><col style="width:34%"><col style="width:66%"></colgroup><thead><tr><th scope="col">复测步骤</th><th scope="col">分别记录</th></tr></thead><tbody><tr><td>关代理，换两种网络</td><td>普通 Wi-Fi 和移动数据下能否打开会话，推送实际走哪家。</td></tr><tr><td>拔线静置，查看进程</td><td>区分刚锁屏、深度休眠和系统回收进程，未确认的状态单列。</td></tr><tr><td>分时段测试</td><td>取得相应权限后，核对提醒开关、消息类别与投递时间。</td></tr><tr><td>点开后处理</td><td>任务仍有效时能否操作。任务结束后，旧通知能否安全退出。</td></tr></tbody></table></div>
+<p>那晚有一条通知，点开后恰好回到那道让人选蓝色还是绿色的测试题。</p>
+<p>下一次，我想把电脑留在原地，手机关掉代理，拔掉线，锁屏放上半小时。等确认系统确实回收了应用进程，再让电脑问一次。拿起手机，能看见那两种颜色，还来得及选一个。</p>
+<figure><img class="figure-img" loading="lazy" width="1942" height="809" alt="早晨的窗台旁放着一部手机，充电线已拔下，桌边停着一架橙色纸飞机。" src="images/02-unplugged.webp"></figure>
+<aside class="note">静置半小时不保证进入深度休眠。<a href="https://developer.android.com/about/versions/15/behavior-changes-all?hl=zh-cn" target="_blank" rel="noreferrer noopener">强行停止</a>需单列。已验证的是启用代理后的 Expo 通知，vivo 直连、长时间休眠和正式夜间推送仍待实测。</aside>
+
+<dialog id="zoom" aria-labelledby="ztitle"><form method="dialog"><span id="ztitle">放大图</span><button autofocus>关闭</button></form><div id="big"></div></dialog>
+<script>
+const slider = document.querySelector('#moment');
+const hand = document.querySelector('#clockmark');
+function showTime() {
+  const step = slider.valueAsNumber;
+  const minutes = (22 * 60 + step) % 1440;
+  const hh = String(Math.floor(minutes / 60)).padStart(2, '0');
+  const mm = String(minutes % 60).padStart(2, '0');
+  const time = hh + ':' + mm;
+  const fibo = minutes >= 23 * 60 || minutes < 8 * 60;
+  const vivo = minutes >= 23 * 60 || minutes < 7 * 60;
+  slider.setAttribute('aria-valuetext', time);
+  document.querySelector('#hh').textContent = time;
+  // The graph spans 824 viewBox units from 22:00 to 09:00, initially at 07:30.
+  hand.setAttribute('transform', 'translate(' + (step - 570) * 824 / 660 + ' 0)');
+  document.querySelector('#decision').textContent =
+    'Fibo 普通提问' + (fibo ? '受免打扰限制。' : '不受免打扰时段限制。') +
+    'vivo 运营消息' + (vivo ? '通常会被丢弃。' : '不受这条夜间规则限制。');
+}
+slider.addEventListener('input', showTime);
+showTime();
+
+const zoom = document.querySelector('#zoom');
+const big = document.querySelector('#big');
+document.querySelectorAll('.enlarge').forEach(button => {
+  button.addEventListener('click', () => {
+    const diagram = button.closest('figure').querySelector('svg').cloneNode(true);
+    diagram.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
+    document.querySelector('#ztitle').textContent = button.dataset.name;
+    big.replaceChildren(diagram);
+    zoom.showModal();
+    big.scrollLeft = 0;
+  });
+});
+zoom.addEventListener('close', () => big.replaceChildren());
+</script>
+<nav class="pn" aria-label="更多文章"><a class="pn-card" href="../why-gpui/zh.html"><span class="eyebrow">上一篇</span><b>Fibo 的终端为什么不用 Tauri + xterm.js：一轮测评后换成 GPUI + libghostty-vt 原生绘制</b></a></nav>
+<footer class="end">
+  <p>资料核对至 2026 年 12 月 19 日。正文中的链接可打开原始资料。技术图按走查记录和公开文档绘制。</p>
+  <p><a href="../zh.html">← 全部文章</a> · <a href="../../">回到 fibo.page</a></p>
+</footer>
+</main>
+
+<footer><div class="wrap">
+  <div class="fcols">
+    <div><a class="logo" href="../../" aria-label="Fibo"><img src="../../brand/fibo-icon.svg" alt=""><svg viewBox="-76 -1506 3776 1948" role="img" aria-label="Fibo"><g transform="translate(0.0 0) scale(1 -1)"><path d="M68 790Q68 827 96.0 850.0Q124 873 171 873H258L295 1017Q342 1227 444.5 1339.0Q547 1451 726 1451Q834 1451 892.5 1396.0Q951 1341 951 1265Q951 1191 909.5 1147.5Q868 1104 802 1104Q762 1104 732.0 1122.0Q702 1140 676.5 1164.0Q651 1188 626.5 1206.0Q602 1224 574 1224Q545 1224 526.0 1207.5Q507 1191 499 1159Q491 1130 506.0 1095.0Q521 1060 541.5 1020.5Q562 981 574 935Q581 905 578 872H667Q720 872 750.0 856.0Q780 840 780 794Q780 756 756.0 723.5Q732 691 693.0 671.0Q654 651 609 651H521L357 48Q350 20 347.5 -2.5Q345 -25 345 -43Q345 -76 364.5 -97.0Q384 -118 403.5 -139.5Q423 -161 423 -198Q423 -251 376.0 -294.0Q329 -337 256.0 -362.0Q183 -387 104 -387Q15 -387 -10.5 -319.5Q-36 -252 -1 -133L197 550Q213 605 200.5 636.5Q188 668 144 689Q108 715 88.0 738.5Q68 762 68 790Z" fill="currentColor"/></g><g transform="translate(778.0 0) scale(1 -1)"><path d="M449.56912126019597 362.83167900145054Q425.8480358533561 304.7717499434948 428.2803716864437 276.9187930095941Q430.71270751953125 249.06583607569337 459.3382568359375 249.06583607569337Q472.2826960943639 249.06583607569337 484.41160741634667 254.0159251037985Q496.5405187383294 258.96601413190365 516.0884018726647 271.94232120737433Q530.8588882572949 281.58090794086456 543.7304555568844 283.48107585310936Q556.6020228564739 285.38124376535416 569.2359869889915 276.98881985247135Q589.30822372064 267.3400006406009 593.1660533230752 236.0196814443916Q597.0238829255104 204.6993622481823 572.0911832749844 157.19051693752408Q528.0429526790977 77.07132656127214 446.6860629953444 26.579470736905932Q365.32917331159115 -23.91238508746028 263.80459221452475 -23.91238508746028Q176.67132089659572 -23.91238508746028 131.90606880374253 15.437427196651697Q87.14081671088934 54.787239480763674 83.64020635932684 123.25825046002865Q80.13959600776434 191.72926143929362 116.64069999754429 277.8519158884883L228.13414512947202 552.5812929011881Q257.1319371499121 621.332378141582 254.01298632659018 649.0705664996058Q250.89403550326824 676.8087548576295 221.09136484190822 676.8087548576295Q207.33303516730666 676.8087548576295 193.6113158725202 670.5166965629905Q179.88959657773376 664.2246382683516 160.43602883070707 651.5709630288184Q142.09781485050917 641.5340025089681 127.06820504926145 639.4289979338646Q112.03859524801373 637.3239933587611 100.28719947487116 643.7277168110013Q77.63593560829759 653.596567761153 73.6522847097367 685.801221318543Q69.66863381117582 718.0058748759329 96.32587108761072 762.3453663773835Q143.0158333517611 836.7437374852598 228.7191981896758 888.252812974155Q314.4225630275905 939.7618884630501 411.98278062045574 939.7618884630501Q494.47380309551954 939.7618884630501 539.3451872896403 901.0030132047832Q584.2165714837611 862.2441379465163 588.4181347303092 791.3279472514987Q592.6196979768574 720.4117565564811 552.5949974879622 623.5620995387435Z" fill="currentColor"/></g><circle class="dot" cx="1296.1" cy="-1242.4" r="196.0"/><g transform="translate(1451.0 0) scale(1 -1)"><path d="M601 1061 499 734Q514 755 530 774Q596 853 677.5 896.5Q759 940 849 940Q971 940 1038.5 863.0Q1106 786 1103 646Q1101 506 1052.5 384.5Q1004 263 922.5 171.5Q841 80 739.5 29.0Q638 -22 528 -22Q408 -22 332 42Q301 68 282 108L230 46Q210 25 183.5 10.5Q157 -4 123 -4Q62 -4 38.0 44.5Q14 93 49 214L267 981Q310 1129 398.0 1233.0Q486 1337 622.0 1392.0Q758 1447 945 1447Q1075 1447 1150.0 1394.5Q1225 1342 1225 1258Q1225 1196 1186.5 1153.0Q1148 1110 1080 1110Q1030 1110 988.0 1132.5Q946 1155 909.0 1184.0Q872 1213 837.0 1235.5Q802 1258 765 1258Q710 1258 672.5 1213.5Q635 1169 601 1061Z M693 745Q657 745 618.0 713.5Q579 682 542.0 629.5Q505 577 475.5 512.0Q446 447 428.0 379.5Q410 312 408 251Q407 194 428.0 167.5Q449 141 489 141Q526 141 564.5 166.5Q603 192 639.5 237.5Q676 283 705.0 343.5Q734 404 752.0 474.0Q770 544 772 619Q774 668 763.5 695.5Q753 723 735.0 734.0Q717 745 693 745Z" fill="currentColor"/></g><g transform="translate(2584.0 0) scale(1 -1)"><path d="M673.2437749840319 941.8751911409199Q815.2732222527266 938.132080078125 905.4609382692724 882.1055753193796Q995.6486542858183 826.0790705606341 1033.6491096559912 727.476566888392Q1071.649565026164 628.8740632161498 1055.8930562622845 497.1787813194096Q1043.0881808698177 379.99490325152874 991.5722485855222 282.79549145139754Q940.0563163012266 185.59607965126634 856.4832256473601 115.63345373980701Q772.9101349934936 45.67082782834768 663.1269580833614 9.00766583904624Q553.3437811732292 -27.655496150255203 423.9298952817917 -23.54209015145898Q286.3423291519284 -18.91287872567773 196.48138732649386 36.24278579838574Q106.6204455010593 91.39845032244921 68.95540079660714 189.54033238440752Q31.29035609215498 287.68221444636583 48.51500718295574 419.342223379761Q61.1755927875638 528.0518261417747 106.2824385613203 624.0812456570566Q151.3892843350768 720.1106651723385 228.97815687954426 793.0479920115322Q306.5670294240117 865.9853188507259 417.4405330084264 905.8018105272204Q528.3140365928411 945.6183022037148 673.2437749840319 941.8751911409199Z M476.7811836078763 144.42831851169467Q503.75799349695444 142.81466569378972 532.0094203576446 158.84268273971975Q560.2608472183347 174.87069978564978 587.0507021211088 207.2502729203552Q613.8405570238829 239.62984605506063 637.3963525313884 287.2581267375499Q660.9521480388939 334.8864074200392 679.616710588336 396.30782360211015Q698.281273137778 457.7292397841811 709.762426096946 531.6536776907742Q723.6095083542168 617.2207717970014 717.2520942296833 669.3457323890179Q710.8946801051497 721.4706929810345 687.8596911747009 746.1072031799704Q664.824702244252 770.7437133789062 628.5922541543841 773.01868211478Q597.206264577806 775.1481403596699 566.5102683529258 755.7366461232305Q535.8142721280456 736.325151886791 507.6755774859339 699.3122249711305Q479.53688284382224 662.29929805547 456.012439602986 612.0588719695807Q432.4879963621497 561.8184458836913 415.07093404978514 501.8627956751734Q397.65387173742056 441.9071454666555 388.45597222447395 376.2840408049524Q376.3101014494896 295.2231904640794 384.64339731261134 244.97630411200225Q392.9766931757331 194.72941775992513 417.38975634612143 170.7891077492386Q441.80281951650977 146.8487977385521 476.7811836078763 144.42831851169467Z" fill="currentColor"/></g></svg></a><p>一个原生的 macOS 工作台，用来同时跑很多个 Coding Agent。开源，MIT 许可。</p><a class="btn white sm" style="margin-top:22px" href="https://github.com/majiayu000/fibo/releases/latest">下载</a></div>
+    <div><h4>产品</h4><ul><li><a href="../../#features">功能</a></li><li><a href="../../#start">开始使用</a></li><li><a href="https://github.com/majiayu000/fibo/releases">更新记录</a></li><li><a href="../zh.html">博客</a></li></ul></div>
+    <div><h4>资源</h4><ul><li><a href="https://github.com/majiayu000/fibo#readme">文档</a></li><li><a href="../../#faq">常见问题</a></li><li><a href="https://github.com/majiayu000/fibo/issues">反馈问题</a></li></ul></div>
+    <div><h4>项目</h4><ul><li><a href="https://github.com/majiayu000/fibo">GitHub</a></li><li><a href="https://github.com/majiayu000/fibo/blob/main/LICENSE">许可</a></li><li><a href="https://github.com/majiayu000/homebrew-tap">Homebrew 源</a></li></ul></div>
+  </div>
+  <div class="legal"><span>© 2026 Fibo。MIT 许可。</span><span class="formula">Fₙ = Fₙ₋₁ + Fₙ₋₂ · 1, 1, 2, 3, 5, 8, 13, 21 …</span><span>fibo.page</span></div>
+</div></footer>
+</body>
+</html>

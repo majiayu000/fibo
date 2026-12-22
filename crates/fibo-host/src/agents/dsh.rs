@@ -15,7 +15,10 @@ impl Adapter for Dsh {
         super::mirror::dir(home, Agent::Dsh)
     }
     fn runs(&self, executable: &str, script: Option<&str>) -> bool {
-        executable == "dsh" || script.is_some_and(|s| s.ends_with("/@deepseek-ai/dsh/lib/bin.js"))
+        executable == "dsh"
+            || script.is_some_and(|s| {
+                super::npm_bin(executable, s, "dsh") || s.ends_with("/@deepseek-ai/dsh/lib/bin.js")
+            })
     }
     fn process_session(&self, _: u32, args: &[String]) -> (Option<String>, bool) {
         (
@@ -67,7 +70,10 @@ impl Adapter for Dsh {
             }
             Some("tool/call") => p.tool(
                 d["callId"].as_str().unwrap_or(""),
-                d["name"].as_str().unwrap_or(""),
+                match d["name"].as_str().unwrap_or("") {
+                    "ask_user_question" => "AskUserQuestion",
+                    name => name,
+                },
                 input(&d["arguments"]),
                 at,
                 src,

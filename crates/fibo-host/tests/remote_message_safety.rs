@@ -310,3 +310,198 @@ fn a_wrapped_or_unknown_approval_still_blocks_chat() {
         }
     }
 }
+
+#[test]
+fn codex_follow_up_opens_then_accepts_only_a_choice_for_the_current_question() {
+    let h = Host::start();
+    let script = h.root.join("followup.py");
+    fs::write(&script, r#"import os, select, time, tty
+tty.setraw(0)
+def show(s):
+    print('\x1b[2J\x1b[H• Queued follow-up inputs\r\n' + s.replace('\n', '\r\n'), flush=True)
+# The question arrives mid-turn, after the initial read on binding.
+for i in range(25):
+    print(f'\rWorking ({i})', flush=True)
+    time.sleep(.1)
+show('  ? 1 question · 9s\n    ⇧← to answer\n\n› Ask Codex to do anything')
+while not select.select([0], [], [], .1)[0]:
+    os.write(1, b'\x1b[?25l')
+got = b''
+while len(got) < 6:
+    got += os.read(0, 6-len(got))
+assert got == b'\x1b[1;2D', got
+for label in ['Star', 'Moon']:
+    show(f'\n  2. Which shape?\n\n  › 1. Circle\n    2. {label}\n    3. Triangle\n    4. Other\n\n  enter submit   ⌃] skip   ⇧→ main prompt')
+    while not os.path.exists('changed'):
+        # Codex keeps redrawing the working indicator while a follow-up is open.
+        os.write(1, b'\x1b[?25l')
+        time.sleep(.1)
+with open('received','wb',buffering=0) as out:
+    while True:
+        out.write(os.read(0,4096))
+        print('\x1b[2J\x1b[HDONE',flush=True)
+"#).unwrap();
+    let start = json!({"type":"event_msg","timestamp":"2026-12-18T17:00:00Z","payload":{"type":"task_started","turn_id":"quiz"}});
+    h.codex(
+        "q",
+        &h.root,
+        &[start],
+        &format!("python3 {}", shell_quote(&script.to_string_lossy())),
+    );
+    let mut phone = Remote::open(&h, None, &[]);
+    let mut menu = |needle: &str| {
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let list = phone.ok(json!({"op":"list"}));
+            let c = &list["terminals"][0];
+            if c["phase"] == "waiting"
+                && c["wait_instance"].is_string()
+                && (c["wait_kind"] == needle
+                    || c["waiting"].as_str().unwrap_or_default().contains(needle))
+            {
+                break c.clone();
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "missing {needle}: {c}, screen {:?}",
+                h.screen("q")
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let key = |c: &serde_json::Value, k: &str| {
+        json!({"op":"keys","terminal":"q","keys":{
+            "key":k,"session":c["session"],"turn":c["turn"],"instance":c["wait_instance"]
+        }})
+    };
+    let mut writer = Remote::open(&h, None, &[]);
+    let folded = menu("queued_question");
+    for k in ["esc", "2", "enter"] {
+        writer.error(key(&folded, k));
+    }
+    writer.ok(key(&folded, "shift-left"));
+    let old = menu("2. Star");
+    fs::write(h.root.join("changed"), "").unwrap();
+    let current = menu("2. Moon");
+    writer.error(key(&old, "2"));
+    for how in ["queue", "steer"] {
+        writer
+            .error(json!({"op":"send","terminal":"q","text":"phone-walk","how":how,"enter":true}));
+    }
+    writer.ok(key(&current, "2"));
+    h.wait_screen("q", "DONE");
+    writer.error(key(&current, "2"));
+    assert_eq!(fs::read(h.root.join("received")).unwrap(), b"2");
+}
+
+#[test]
+fn codex_answers_stay_on_the_current_question_and_never_submit_a_replacement_menu() {
+    let h = Host::start();
+    let script = h.root.join("questions.py");
+    fs::write(&script, r#"import os, time, tty
+tty.setraw(0)
+out = open("got","wb",buffering=0)
+def take(n):
+    buf = b''
+    while len(buf) < n:
+        buf += os.read(0,n-len(buf))
+    out.write(buf)
+    return buf
+def show(body):
+    print('\x1b[2J\x1b[H\x1b[?2004h• Queued follow-up inputs\r\n' + body.replace('\n','\r\n'),flush=True)
+def paste(text):
+    want = b'\x1b[200~' + text.encode() + b'\x1b[201~'
+    assert take(len(want)) == want
+def submit():
+    assert take(1)==b'\r'
+time.sleep(1)
+folded = '  ? 2 questions\n    ⇧← to answer\n\n› Ask Codex to do anything'
+show(folded)
+paste('keep working')
+submit()
+show(folded)
+assert take(6)==b'\x1b[1;2D'
+footer = '\n\n  enter submit   ⌃] skip   ⇧→ main prompt'
+show('\n  1 of 2\n  Which one?\n\n  › 1. Red\n    2. Blue\n    3. Other' + footer + '\n  ⇧← next question')
+paste('both')
+time.sleep(.2)
+show('\n  1 of 2\n  Which one?\n\n    1. Red\n    2. Blue\n  › 3. both' + footer + '\n  ⇧← next question')
+submit()
+show('\n  How?\n\n  Type your answer' + footer)
+paste('并排比较')
+show('\n  How?\n\n  并排比较' + footer)
+submit()
+show('\n  Again?\n\n  Type your answer' + footer)
+paste('never approve')
+print('\x1b[2J\x1b[HWould you like to run this command?\r\n› 1. Yes, proceed\r\n  2. No',flush=True)
+while True: out.write(os.read(0,4096))
+"#).unwrap();
+    let start = json!({"type":"event_msg","timestamp":"2026-12-18T17:00:00Z","payload":{"type":"task_started","turn_id":"quiz"}});
+    h.codex(
+        "q",
+        &h.root,
+        &[start],
+        &format!("python3 {}", shell_quote(&script.to_string_lossy())),
+    );
+    let mut phone = Remote::open(&h, None, &[]);
+    let mut writer = Remote::open(&h, Some("full"), &[]);
+    let mut wait = |kind: &str, title: &str| {
+        let start = std::time::Instant::now();
+        loop {
+            let c = phone.ok(json!({"op":"list"}))["terminals"][0].clone();
+            if c["wait_kind"] == kind
+                && c["wait_instance"].is_string()
+                && c["waiting"].as_str().is_some_and(|s| s.contains(title))
+            {
+                return c;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "missing {kind} {title}: {c}"
+            );
+            std::thread::sleep(Duration::from_millis(80));
+        }
+    };
+    let sequence = std::cell::Cell::new(0);
+    let action = |c: &serde_json::Value, field: &str, value: &str| {
+        sequence.set(sequence.get() + 1);
+        json!({"op":"keys","terminal":"q","request":format!("key-{}", sequence.get()),"keys":{
+            (field):value,"session":c["session"],"turn":c["turn"],"instance":c["wait_instance"]
+        }})
+    };
+    let chat = |text: &str| json!({"op":"send","terminal":"q","text":text,"enter":true});
+    let folded = wait("queued_question", "");
+    writer.error(action(&folded, "answer", "wrong target"));
+    writer.ok(chat("keep working"));
+    let folded = wait("queued_question", "");
+    writer.ok(action(&folded, "key", "shift-left"));
+    let first = wait("question", "Which one?");
+    assert!(first["waiting"]
+        .as_str()
+        .unwrap()
+        .ends_with("1. Red\n2. Blue"));
+    writer.error(chat("not an answer"));
+    for key in ["3", "enter", "esc"] {
+        writer.error(action(&first, "key", key));
+    }
+    for text in ["", "  ", "\u{1b}[201~", "ok\rno"] {
+        writer.error(action(&first, "answer", text));
+    }
+    let mut answer = action(&first, "answer", "both");
+    Remote::open(&h, Some("view"), &[]).error(answer.clone());
+    writer.ok(answer.clone());
+    let second = wait("question", "How?");
+    // A retry after a lost reply can confirm the receipt. It cannot answer the next question.
+    writer.ok(answer.clone());
+    answer["keys"]["answer"] = json!("different");
+    writer.error(answer);
+    writer.error(action(&first, "answer", "both"));
+    writer.error(action(&second, "key", "1"));
+    writer.error(chat("not an answer"));
+    writer.ok(action(&second, "answer", "并排比较"));
+    let last = wait("question", "Again?");
+    writer.error(action(&last, "answer", "never approve"));
+    h.wait_screen("q", "Yes, proceed");
+    assert_eq!(fs::read_to_string(h.root.join("got")).unwrap(),
+        "\x1b[200~keep working\x1b[201~\r\x1b[1;2D\x1b[200~both\x1b[201~\r\x1b[200~并排比较\x1b[201~\r\x1b[200~never approve\x1b[201~");
+}
