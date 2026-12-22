@@ -4,6 +4,23 @@ The relay lets your phone reach your computer from any network. Both connect out
 
 You need three things: a machine with a public IP, a domain pointing at it, and Docker.
 
+## One command (on a machine with no website yet)
+
+If ports 80 and 443 are free and the domain already points at the machine:
+
+```sh
+git clone https://github.com/majiayu000/fibo && cd fibo && sh packaging/relay/up.sh relay.example.com
+```
+
+It builds the relay, has Caddy get and renew the certificate, waits until `/healthz` answers, and prints the address and key to enter in Fibo. Then go to [step 3](#3-fill-in-two-values-in-fibo). The first run compiles the relay, which takes a while on a small machine.
+
+- The key is made once and kept in `packaging/relay/relay.env`, outside git. Back that file up: without it, every computer needs a new key.
+- Upgrade: `git pull && sh packaging/relay/up.sh`. The domain and key stay the same.
+- Stop: `docker compose --env-file packaging/relay/relay.env -f packaging/relay/compose.yaml down`.
+- If you already deployed by hand with the steps below, first write `relay.env` with your existing key (two lines, `RELAY_DOMAIN=` and `RELAY_REGISTRATION_KEY=`), then stop the old container and proxy. Otherwise you get a new key.
+
+If the machine already runs nginx or Caddy, follow the manual steps instead.
+
 ## 1. Start the relay
 
 ```sh

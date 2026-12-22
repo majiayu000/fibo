@@ -4,6 +4,23 @@
 
 自建要准备三样东西：一台有公网 IP 的机器、一个指向它的域名、Docker。
 
+## 一条命令（机器上还没有网站时）
+
+机器的 80 和 443 端口空着，域名已经指过来，就用这个：
+
+```sh
+git clone https://github.com/majiayu000/fibo && cd fibo && sh packaging/relay/up.sh relay.example.com
+```
+
+它编出中继，用 Caddy 申请并续期证书，等 `/healthz` 通了再打印要填进 Fibo 的地址和密钥，然后直接看[第 3 步](#3-在-fibo-里填两个值)。第一次要编译，小机器会慢一些。
+
+- 密钥只在第一次生成，存在 `packaging/relay/relay.env`，不进 git。备份这个文件；丢了就要在每台电脑上重填新密钥。
+- 升级：`git pull && sh packaging/relay/up.sh`，域名和密钥照旧。
+- 停掉：`docker compose --env-file packaging/relay/relay.env -f packaging/relay/compose.yaml down`。
+- 原来按下面的步骤手动部署过的，先写好 `relay.env`（`RELAY_DOMAIN=` 和 `RELAY_REGISTRATION_KEY=` 两行，用原来的密钥），再停掉旧容器和旧代理，否则会换成新密钥。
+
+机器上已经有 nginx 或 Caddy 时，用下面的手动步骤。
+
 ## 1. 启动中继
 
 ```sh
