@@ -378,12 +378,13 @@ impl Workbench {
     ) -> Option<gpui::Stateful<gpui::Div>> {
         Some(self.remote_card_view(self.remote_card_at(id)?, cx))
     }
-    fn remote_pr_label(
+    /// Its pull request's pill, and 让它修 when checks failed and it can be told.
+    fn remote_pr_labels(
         &self,
         card: &RemoteCard,
         instance: Option<&str>,
         cx: &Context<Self>,
-    ) -> Option<gpui::Stateful<gpui::Div>> {
+    ) -> Option<(gpui::Stateful<gpui::Div>, Option<gpui::AnyElement>)> {
         if !crate::ui::pr_checks::enabled(cx) || !card.online || self.machine_quiet(card.index) {
             return None;
         }
@@ -394,7 +395,10 @@ impl Workbench {
         }
         let (session, cwd) = card.session_source(instance, owner.store.workspace_instance())?;
         let pr = owner.pr_for_card(session, cwd, cx)?;
-        Some(super::card::RepoLabel::PullRequest(&pr).render(&card.board_id()))
+        Some((
+            super::card::RepoLabel::PullRequest(&pr).render(&card.board_id()),
+            self.ci_fix_chip(owner, session, &pr, &card.machine, cx),
+        ))
     }
 
     fn remote_card_view(&self, r: RemoteCard, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -441,7 +445,7 @@ impl Workbench {
                 r.column == Column::Needs && !q.trim().is_empty() && q.trim() != title.trim()
             })
         };
-        let pr = self.remote_pr_label(&r, instance.as_deref(), cx);
+        let (pr, fix) = self.remote_pr_labels(&r, instance.as_deref(), cx).unzip();
         let link = T::color(T::link());
         let (word, state) = remote_badge(r.online, r.column, status, word.as_deref()).unzip();
         let frame = remote_frame(format!("card-{id}").into(), &r.machine, &title, word);
@@ -506,7 +510,14 @@ impl Workbench {
             )
             .child(super::card::title_with_pr(title, pr))
             .when_some(quote, |d, q| d.child(session_quote(r.column, q)))
-            .child(div().flex().items_center().gap(px(T::S6)).children(state))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(T::S6))
+                    .children(state)
+                    .children(fix.flatten()),
+            )
     }
     /// An ended card opens its transcript on its machine's board, just as a local
     /// card opens the drawer. Only the drawer's explicit continue action resumes it.

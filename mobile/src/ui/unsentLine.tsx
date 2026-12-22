@@ -1,5 +1,5 @@
 import { Pressable } from 'react-native';
-import { oops } from '../actions';
+import { confirm, oops } from '../actions';
 import { tr } from '../i18n';
 import { type Unsent, drop, retry } from '../store/outbox';
 import { Mine } from './message';
@@ -17,6 +17,10 @@ export function UnsentLine({ item, device, onHoldChange }: {
   const note = canRetry
     ? tr('没发出去（点一下重发，按住删除）：{why}', { why: reason })
     : reason ? tr('没发出去（按住删除）：{why}', { why: reason }) : tr('重连后发送（按住删除）');
+  const again = async () => {
+    if (item.spent && !(await confirm(tr('再发一次？'), tr('电脑没有确认上一次的结果，这句话可能已经发出去了。请先看一眼对话，再发可能会重复。'), tr('再发一次')))) return;
+    await retry(id).catch(() => oops(tr('未能保存重试状态，请重试')));
+  };
   const remove = () => drop(id).catch(() => oops(tr('未能删除待发送消息，请重试')));
   return (
     <Pressable
@@ -27,7 +31,7 @@ export function UnsentLine({ item, device, onHoldChange }: {
       onAccessibilityAction={({ nativeEvent }) => {
         if (nativeEvent.actionName === 'delete') void remove();
       }}
-      onPress={canRetry ? () => retry(id).catch(() => oops(tr('未能保存重试状态，请重试'))) : undefined}
+      onPress={canRetry ? again : undefined}
       onLongPress={() => {
         onHoldChange(true);
         void remove();

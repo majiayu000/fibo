@@ -39,13 +39,14 @@ mock.module('expo-secure-store', () => ({
   deleteItemAsync: async (key: string) => { store.delete(key); },
 }));
 const notices: string[] = [];
-mock.module('../../src/actions', () => ({ oops: (notice: string) => notices.push(notice) }));
+mock.module('../../src/actions', () => ({ confirm: async () => false, oops: (notice: string) => notices.push(notice) }));
 
 const machine = { id: 'synthetic-host', status: 'offline', link: { device: 'first-device' }, cards: [], ops: ['send'] };
 const calls: { machine: string; op: string; device: string; fields: Record<string, unknown> }[] = [];
 let fail = true;
 mock.module('../../src/remote/hub', () => ({
   useHub: () => ({ loaded: true, machines: [machine] }),
+  supports: () => false,
   async write(machine: string, op: string, fields: Record<string, unknown>, { device }: { device: string }) {
     calls.push({ machine, op, device, fields });
     if (fail) throw new Error('synthetic failure');

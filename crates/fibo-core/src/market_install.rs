@@ -246,6 +246,9 @@ impl Prepared {
         let source = InstalledFrom {
             from: self.offer.origin_key(),
             files: e.files.iter().map(|f| f.path.clone()).collect(),
+            hashes: (e.files.iter())
+                .map(|f| (f.path.clone(), f.sha256.clone()))
+                .collect(),
             key: self.offer.publisher.key(),
         };
         if let Err(error) = write_source(&self.plugins, &e.id, &source) {
@@ -268,6 +271,9 @@ pub struct InstalledFrom {
     pub from: String,
     /// The files that package listed; anything else in its directory is somebody's own.
     pub files: Vec<String>,
+    /// Each file's SHA-256 as installed. Empty in a record from before 2026-12-22.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub hashes: std::collections::BTreeMap<String, String>,
     /// The key it was signed with: a later version signed by another is asked about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
@@ -360,7 +366,56 @@ pub(super) fn replacing(
             files = own.join(t!("、"))
         ));
     }
+    let edited = edited(plugins, old, entry, recorded.as_ref());
+    if !edited.is_empty() {
+        out.push(t!(
+            "这些文件和装上时不一样或无法确认，换掉后里面的改动就没了：{files}",
+            files = edited.join(t!("、"))
+        ));
+    }
     out
+}
+
+/// The installed files this package would overwrite whose words may be somebody's own: not
+/// what was installed, and not what the package brings either. A record without hashes only
+/// knows when it was written; without any record nothing vouches for them.
+fn edited(
+    plugins: &Path,
+    old: &Plugin,
+    entry: &Entry,
+    recorded: Option<&InstalledFrom>,
+) -> Vec<String> {
+    let installed_at = || {
+        let record = crate::setup::data_dir(plugins, &old.id).join(SOURCE_FILE);
+        fs::metadata(record).and_then(|m| m.modified()).ok()
+    };
+    files_under(&old.dir)
+        .into_iter()
+        .filter(|f| {
+            let incoming = entry.files.iter().find(|e| &e.path == f);
+            // A file neither lists is already named above as not the package's.
+            if incoming.is_none() && !recorded.is_some_and(|r| r.files.contains(f)) {
+                return false;
+            }
+            let path = old.dir.join(f);
+            let Ok(now) = fs::read(&path).map(|bytes| sha256(&bytes)) else {
+                return true;
+            };
+            if incoming.is_some_and(|e| e.sha256.eq_ignore_ascii_case(&now)) {
+                return false;
+            }
+            match recorded {
+                Some(r) if !r.hashes.is_empty() => {
+                    !(r.hashes.get(f)).is_some_and(|was| was.eq_ignore_ascii_case(&now))
+                }
+                Some(_) => {
+                    let changed = fs::metadata(&path).and_then(|m| m.modified()).ok();
+                    changed.is_none() || changed > installed_at()
+                }
+                None => true,
+            }
+        })
+        .collect()
 }
 
 const PENDING_DIR: &str = ".pending-install-";
@@ -715,6 +770,7 @@ mod source_tests {
         let source = InstalledFrom {
             from: "https://example.invalid/catalog.json".into(),
             files: vec!["plugin.json".into()],
+            hashes: [("plugin.json".into(), "00".into())].into(),
             key: None,
         };
         write_source(&plugins, "demo", &source).unwrap();

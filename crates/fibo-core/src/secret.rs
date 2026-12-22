@@ -14,6 +14,7 @@ fn store_error(error: StoreError) -> String {
         StoreError::Rejected(said) => {
             t!("写不进钥匙串：{e}", e = crate::content::short(&said, 200))
         }
+        StoreError::TooLong { max } => t!("密钥太长：这里最多存 {max} 字节，原来的值没有改动", max),
     }
 }
 

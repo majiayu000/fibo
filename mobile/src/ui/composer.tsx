@@ -22,7 +22,7 @@ import { useTheme } from './theme';
 import { tr } from '../i18n';
 import { remembered } from '../store/kv';
 import type { AgentControls } from '../remote/hub';
-import { type ChatDraft, type ChatDraftTarget, type UpdateChatDraft, EMPTY_DRAFT, editDraftText, keepChatDraft, sendDraft, takeSavedDraft, useChatDraft } from '../store/chatDraft';
+import { type ChatDraft, type ChatDraftTarget, type DraftBody, type UpdateChatDraft, EMPTY_DRAFT, editDraftText, keepChatDraft, sendDraft, takeSavedDraft, useChatDraft } from '../store/chatDraft';
 
 /** Talking or typing, the same in every box: the one picked last. */
 const mode = remembered('composer.mode', { talk: false });
@@ -48,6 +48,8 @@ export function Composer({
   onError,
   kept,
   onKeep,
+  recovered,
+  onRecovered,
   draftTarget,
   onTranscribe,
   voiceOwner,
@@ -84,6 +86,9 @@ export function Composer({
   draftTarget?: ChatDraftTarget;
   kept?: ChatDraft;
   onKeep?: (draft: ChatDraft) => void;
+  /** More saved drafts, kept by the page; it lets go of them once one is taken into the box. */
+  recovered?: DraftBody[];
+  onRecovered?: () => void;
   /** The computer turns a recording into text, for a phone without its own recognizer. */
   onTranscribe?: (audio: string) => Promise<string>;
   /** A held recording belongs to this target through release and transcription. */
@@ -102,7 +107,8 @@ export function Composer({
   const [local, setLocal] = useState(kept ?? EMPTY_DRAFT);
   const latestLocal = useRef(local);
   const shared = useChatDraft(draftTarget);
-  const { text: draft, pictures, saved, replyTo } = draftTarget ? shared : local;
+  const { text: draft, pictures, saved: own, replyTo } = draftTarget ? shared : local;
+  const saved = recovered?.length ? [...(own ?? []), ...recovered] : own;
   const update: UpdateChatDraft = (edit) => {
     if (draftTarget) {
       keepChatDraft(draftTarget, edit);
@@ -163,7 +169,13 @@ export function Composer({
   }
   // Hold-to-talk sends only the spoken words, keeping any unsent draft in the box intact.
   async function goSpoken(spoken: string) {
-    if (!spoken.trim() || sending.current) return;
+    if (!spoken.trim()) return;
+    if (sending.current) {
+      // Said while the last one is still on its way: kept in the box, never dropped.
+      await sendSpoken(update, spoken, async () => false, question);
+      onError?.(tr('上一条还在发送，刚说的话已放进输入框'));
+      return;
+    }
     sending.current = true;
     dictation.cancel();
     sentAt.current = Date.now();
@@ -215,7 +227,10 @@ export function Composer({
         <Pressable
           accessibilityRole="button"
           disabled={picking}
-          onPress={() => update(takeSavedDraft)}
+          onPress={() => {
+            update((current) => takeSavedDraft({ ...current, saved }));
+            onRecovered?.();
+          }}
           style={({ pressed }) => [s.suggestion, { backgroundColor: t.well, opacity: picking ? 0.35 : pressed ? 0.6 : 1 }]}
         >
           <Text style={{ color: t.text, fontSize: 13 }}>{tr('取回保留的草稿（{n}）', { n: saved.length })}</Text>

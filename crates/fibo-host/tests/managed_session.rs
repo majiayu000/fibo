@@ -70,6 +70,8 @@ mod restart_binding;
 mod resume_recovery;
 #[path = "managed_session/review_complete.rs"]
 mod review_complete;
+#[path = "managed_session/review_say.rs"]
+mod review_say;
 #[path = "managed_session/started.rs"]
 mod started;
 #[path = "managed_session/status.rs"]

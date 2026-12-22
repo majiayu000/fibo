@@ -51,6 +51,9 @@ pub(super) fn run(
         }
         AgentControl::AwaitInterrupt { run } => stop::await_interrupt(shared, &id, &target, run),
         AgentControl::SendNow => send_queued_turn(shared, &id, &target).map(|()| Reply::Ok),
+        AgentControl::Say { text, idle_input } => {
+            say::send(shared, &id, &target, &text, idle_input).map(|()| Reply::Ok)
+        }
         AgentControl::ModeOptions(kind) => {
             modes::run(shared, ModeRequest::Options { id, kind }, Some(&target))
         }
