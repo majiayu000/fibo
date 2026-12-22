@@ -308,6 +308,7 @@ async fn connect_with_cache(
                 if routes_cache.code_replaced(socket) {
                     break Ended::NewCode;
                 }
+                forget_ended(&mut sessions, live, &log);
                 match next_routes {
                     Ok(routes) => {
                         if routes != sent {
@@ -605,6 +606,7 @@ async fn connect_with_cache(
                     live.push.invalid(socket, live.relay(), &notice);
                 }
                 Ok(Frame::Wopen { id, path }) => {
+                    forget_ended(&mut sessions, live, &log);
                     let ours = path.split('?').next() == Some(wire::MOORING_PATH);
                     // The relay picks the id. Every message to this phone carries it in a
                     // binary frame, so one that does not fit never becomes a session.
@@ -706,6 +708,19 @@ async fn close(out: &mpsc::UnboundedSender<Message>, id: &str, code: u16, reason
         reason: Some(reason.into()),
     };
     let _ = out.send(Message::text(frame.to_text()));
+}
+
+/// Drops the sessions that ended on this side. The phone was told by the pump.
+fn forget_ended(sessions: &mut HashMap<String, Session>, live: &Live, log: &Path) {
+    sessions.retain(|id, session| match session {
+        Session::Open { bridge, device, .. } if bridge.over() => {
+            live.left(id);
+            log::debug!("设备 {device:?} 的会话已结束");
+            devices::log(log, json!({ "event": "left", "device": device }));
+            false
+        }
+        _ => true,
+    });
 }
 
 fn pending_count(sessions: &HashMap<String, Session>) -> usize {
