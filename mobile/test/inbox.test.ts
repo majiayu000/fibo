@@ -542,3 +542,22 @@ test('the chosen space chip scrolls into sight, and a chip in sight stays put', 
   expect(revealX({ x: 400, width: 100 }, 0, 1080, 18)).toBeNull();
   expect(revealX({ x: 400, width: 100 }, 0, 0, 18)).toBeNull();
 });
+
+test('an unnamed Windows workspace shares the matching project chip across computers', () => {
+  for (const cwd of ['C:\\dev\\Fibo', '\\\\home\\share\\Fibo\\', 'd:/work\\Fibo', '\\\\?\\D:\\src\\Fibo']) {
+    const win = machine([card('win', 'running', 2, { cwd })], 'win');
+    const mac = machine([card('mac', 'running', 1, { cwd: '/Users/dev/Fibo' })], 'mac');
+    const other = machine([card('other', 'running', 0, { cwd: '/work/Other' })], 'other');
+    const a = arrange([win, mac, other], []);
+    const shelf = shelve(a, 'Fibo');
+    expect(shelf.chips.find((chip) => chip.name === 'Fibo')?.count).toBe(2);
+    expect(ids(shelf.running)).toEqual(['win', 'mac']);
+    expect(ids(searchCards(a, '', 'Fibo'))).toEqual(['win', 'mac']);
+    win.spaces.s = 'My project';
+    expect(spaceName(win, win.cards[0])).toBe('My project');
+  }
+  for (const [cwd, expected] of [['/tmp/A\\B', 'A\\B'], ['C:\\', 'C:\\'], ['', 's']]) {
+    const c = card('x', 'running', 0, { cwd });
+    expect(spaceName(machine([c]), c)).toBe(expected);
+  }
+});
