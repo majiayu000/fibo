@@ -128,6 +128,9 @@ impl Workbench {
                     )
                     .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                         let k = &event.keystroke;
+                        if this.reply_typing(window, cx) {
+                            return;
+                        }
                         if this.review_changes_view().is_some() && !k.modifiers.modified() {
                             if k.key == "escape" {
                                 this.close_review_changes(cx);
@@ -145,6 +148,15 @@ impl Workbench {
                         if !k.modifiers.modified()
                             && this.cleanup_key(&k.key, completion.as_ref(), window, cx)
                         {
+                            cx.stop_propagation();
+                            return;
+                        }
+                        // The text about to be sent is over the drawer: only Esc reaches it.
+                        if this.overview.ci.is_open() && !k.modifiers.modified() {
+                            if k.key == "escape" {
+                                this.overview.ci.dismiss();
+                                cx.notify();
+                            }
                             cx.stop_propagation();
                             return;
                         }

@@ -586,14 +586,15 @@ fn a_resume_start_ends_with_the_cli_it_started() {
             .iter()
             .any(|s| s.cli_session_id == "fake-old")
     });
-    let quit = h.root.join("quit");
+    // Do not fork a polling helper while the host selects the innermost resume CLI.
+    let mut quit = resume_gate::Gate::new(h.root.join("quit"));
     let pid_file = h.root.join("resume-cli-pid");
     h.run_resuming(
         "resumed",
         &format!(
-            "printf '%s' $$ > {}; while [ ! -e {} ]; do sleep 0.05; done",
+            "printf '%s' $$ > {}; {}",
             shell_quote(&pid_file.to_string_lossy()),
-            shell_quote(&quit.to_string_lossy())
+            quit.wait()
         ),
         "fake-old",
         Some(AgentStart::resuming(Agent::from_key("fake"), "fake-old")),
@@ -611,7 +612,8 @@ fn a_resume_start_ends_with_the_cli_it_started() {
         "original resume CLI {pid} argv: {:?}",
         fibo_platform::inspect::argv(pid)
     );
-    fs::write(&quit, "").unwrap();
+    assert!(fibo_platform::process::exists(pid as i32));
+    quit.advance();
     let exit_seen = std::cell::Cell::new(false);
     h.wait("the start outlived the CLI it started", |h| {
         let w = h.workspace();
@@ -623,7 +625,7 @@ fn a_resume_start_ends_with_the_cli_it_started() {
                 h.recognition().terminal_agents.get("resumed")
             );
         }
-        start.is_none()
+        exit_seen.get() && start.is_none()
     });
     let w = h.workspace();
     assert!(w.current_agent("resumed").is_none());
@@ -704,7 +706,7 @@ fn only_the_exact_resume_owner_ends_a_start_with_another_nested_cli() {
 /// conversation still loads (a new App swapped in right after the phone's 接着做). Nothing
 /// announces that CLI to the newer host either, so it watches for its input as the older one
 /// did; otherwise the terminal stays untied until it is spoken to, which the phone cannot do
-/// before it is tied (#403 review, round two). Each step waits on a file, so undoing that
+/// before it is tied (#403 review, round two). The input waits on a pipe, so undoing that
 /// watch fails this every time.
 #[test]
 fn a_resume_start_handed_over_while_its_cli_loads_binds_once_it_shows_its_input() {
@@ -717,11 +719,11 @@ fn a_resume_start_handed_over_while_its_cli_loads_binds_once_it_shows_its_input(
             .iter()
             .any(|s| s.cli_session_id == "fake-old")
     });
-    let focused = h.root.join("focused");
+    let mut focused = resume_gate::Gate::new(h.root.join("focused"));
     // Loading on the alternate screen with the cursor hidden, then its input, drawn anew.
     let script = format!(
-        "printf '\\033[?25l\\033[?1049hRESUMING'; while [ ! -e {} ]; do sleep 0.05; done; printf '\\033[?1049h\\033[2J\\033[HRESUMED\\033[?25h'; read -r line",
-        shell_quote(&focused.to_string_lossy())
+        "printf '\\033[?25l\\033[?1049hRESUMING'; {}printf '\\033[?1049h\\033[2J\\033[HRESUMED\\033[?25h'; read -r line",
+        focused.wait()
     );
     h.run_resuming(
         "resumed",
@@ -750,7 +752,7 @@ fn a_resume_start_handed_over_while_its_cli_loads_binds_once_it_shows_its_input(
         );
         std::thread::sleep(Duration::from_millis(100));
     }
-    fs::write(&focused, "").unwrap();
+    focused.advance();
     h.wait("never tied once its CLI showed its input", |h| {
         h.workspace()
             .current_agent("resumed")

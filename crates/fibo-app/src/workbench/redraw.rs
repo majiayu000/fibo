@@ -484,6 +484,7 @@ impl Workbench {
     pub(super) fn before_render(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.redraw(cx);
         self.settle_space_editor(window, cx);
+        self.settle_reply(window, cx);
         self.begin_turning_frame();
         // Drop board motion marks once the board is no longer the active view.
         let showing_board = self.nav.overview()

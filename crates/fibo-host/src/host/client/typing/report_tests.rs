@@ -168,6 +168,23 @@ fn a_scheduled_line_never_sends_a_draft_along() {
         assert!(not_typed_error(
             &send_scheduled(&shared, id, "stale", &next).unwrap_err()
         ));
+        // An approval came up, or it went back to work, since the scheduler last looked.
+        draw("ls\r\n\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n\r\n Esc to cancel");
+        let refused = send_scheduled(&shared, id, "stale", &target).unwrap_err();
+        assert!(not_typed_error(&refused), "{refused}");
+        draw("\x1b[2mAsk Codex to do anything\x1b[22m");
+        let working = |turn| {
+            let content = fibo_core::content::Content {
+                turn,
+                ..Default::default()
+            };
+            let mut host = lock(&shared).unwrap();
+            host.workspace.content.insert("old".into(), content.into());
+        };
+        working(fibo_core::content::Turn::Running);
+        let refused = send_scheduled(&shared, id, "stale", &target).unwrap_err();
+        assert!(not_typed_error(&refused), "{refused}");
+        working(fibo_core::content::Turn::Error);
         send_scheduled(&shared, id, "current", &target).unwrap();
     });
 }

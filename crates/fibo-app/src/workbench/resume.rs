@@ -52,6 +52,7 @@ impl Workbench {
         // From outside 逐个清理 / 逐个验收 (a sidebar row, ⌘J, ⌘P), the queue's page would
         // cover the session and a resume would start behind it: leave it as 继续 does (#614).
         self.go(Navigate::Session, cx);
+        self.reply_looked(&session.id);
         self.search.hide();
         self.overview.here = None;
         self.nav.zoomed = None;

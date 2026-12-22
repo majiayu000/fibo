@@ -139,6 +139,7 @@
 "来源变了：原来来自 {was}，这次来自 {from}" = "Source changed: previously from {was}, now from {from}"
 "这是另一个名字的插件：「{old}」换成「{new}」" = "This replaces a differently named plugin: \"{old}\" -> \"{new}\""
 "目录里这些文件不是包里的，换掉后就没了：{files}" = "These extra files in the folder aren't part of the package and will be removed: {files}"
+"这些文件和装上时不一样或无法确认，换掉后里面的改动就没了：{files}" = "These files differ from what was installed, or can't be checked. Any edits in them will be lost: {files}"
 "{id} 的 {file} 加载不了，没有安装：{why}" = "Couldn't load {file} in {id}; not installed: {why}"
 "{id} 的 hook {hook} 没有这个版本认识的事件（{events}），没有安装" = "Hook {hook} in {id} has no events known to this version ({events}); not installed"
 "{id} 和已装的插件冲突，没有安装：{why}" = "{id} conflicts with an installed plugin; not installed: {why}"

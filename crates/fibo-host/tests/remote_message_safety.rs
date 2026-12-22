@@ -505,3 +505,35 @@ while True: out.write(os.read(0,4096))
     assert_eq!(fs::read_to_string(h.root.join("got")).unwrap(),
         "\x1b[200~keep working\x1b[201~\r\x1b[1;2D\x1b[200~both\x1b[201~\r\x1b[200~并排比较\x1b[201~\r\x1b[200~never approve\x1b[201~");
 }
+
+#[test]
+fn a_message_refused_before_typing_is_typed_when_sent_again() {
+    let h = Host::start();
+    let captured = h.root.join("resent");
+    let script = h.root.join("resent.py");
+    // One line only, until it is told it may take a paste: no bracketed paste at first.
+    fs::write(&script, format!(
+        "import os,time,tty\ntty.setraw(0)\nf=open({},'wb',buffering=0)\nprint('READY',flush=True)\nwhile not os.path.exists({}): time.sleep(.02)\nprint('\\x1b[?2004hPASTE',flush=True)\nwhile True: f.write(os.read(0,4096))\n",
+        json!(captured.to_string_lossy()),
+        json!(h.root.join("go").to_string_lossy()),
+    )).unwrap();
+    h.launch(
+        "resent",
+        &h.root,
+        &format!("python3 {}", shell_quote(&script.to_string_lossy())),
+    );
+    h.wait_screen("resent", "READY");
+    let mut phone = Remote::open(&h, None, &[]);
+    let message = json!({"op":"send","terminal":"resent","text":"two\nlines","enter":true,"request":"outbox-lines"});
+    phone.error(message.clone());
+    fs::write(h.root.join("go"), "").unwrap();
+    h.wait_screen("resent", "PASTE");
+    phone.ok(message.clone());
+    // Typed once: from here on the id has its answer.
+    phone.ok(message);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(
+        fs::read(&captured).unwrap(),
+        b"\x1b[200~two\nlines\x1b[201~\r"
+    );
+}

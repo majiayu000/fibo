@@ -5,13 +5,13 @@ use fibo_core::{
 };
 use std::io::Write;
 
-const SESSION: &str = "review-fixture";
+pub(super) const SESSION: &str = "review-fixture";
 
-fn transcript(h: &Host) -> PathBuf {
+pub(super) fn transcript(h: &Host) -> PathBuf {
     h.root.join("logs/codex/review.jsonl")
 }
 
-fn append_turn(h: &Host, key: &str, finished: bool) {
+pub(super) fn append_turn(h: &Host, key: &str, finished: bool) {
     let mut out = fs::OpenOptions::new()
         .append(true)
         .open(transcript(h))
@@ -139,7 +139,7 @@ fn review_in(h: &Host, dir: &str) {
     wait_for_turn(h, "first", "one", Status::Review);
 }
 
-fn wait_for_turn(h: &Host, terminal: &str, turn: &str, status: Status) {
+pub(super) fn wait_for_turn(h: &Host, terminal: &str, turn: &str, status: Status) {
     wait_for(h, "expected review fixture turn and status", |w| {
         w.current_agent(terminal)
             .is_some_and(|s| w.current_turn(&s.id) == Some(turn) && of(w, s, now()) == status)

@@ -8,6 +8,7 @@ mod requests;
 mod scheduled;
 mod starts;
 mod startup;
+mod trim;
 
 #[cfg(test)]
 mod schema_tests;
