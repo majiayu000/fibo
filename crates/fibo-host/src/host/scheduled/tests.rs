@@ -147,6 +147,12 @@ fn restart(shared: Shared, root: &Path, kept: &[&str]) -> Shared {
     Arc::new(Mutex::new(test_host(root, store, workspace, index)))
 }
 
+/// The end of a test: the store is closed first, for Windows deletes no file still open.
+fn gone(shared: Shared, root: PathBuf) {
+    drop(shared);
+    fs::remove_dir_all(root).unwrap();
+}
+
 fn step(shared: &Shared, id: &str) -> Step {
     let host = lock(shared).unwrap();
     host.workspace.scheduled_for(id).unwrap().step.clone()
@@ -201,7 +207,7 @@ fn it_goes_out_once_after_the_moment_and_only_with_the_limit_open() {
         pass(&shared, &w).unwrap();
     }
     assert_eq!(w.sent(), ["a"], "never a second time");
-    fs::remove_dir_all(root).unwrap();
+    gone(shared, root);
 }
 
 #[test]
@@ -222,7 +228,7 @@ fn a_new_host_carries_on_and_never_repeats() {
     w.now.set(DUE + APART);
     pass(&shared, &w).unwrap();
     assert_eq!(w.sent(), ["a", "b"]);
-    fs::remove_dir_all(root).unwrap();
+    gone(shared, root);
 }
 
 #[test]
@@ -238,7 +244,7 @@ fn a_crash_while_typing_is_unsure_and_a_lost_terminal_is_said() {
     assert_eq!(dropped(&shared, "a"), Some(Dropped::Unsure));
     assert_eq!(dropped(&shared, "b"), Some(Dropped::Moved));
     assert!(w.sent().is_empty());
-    fs::remove_dir_all(root).unwrap();
+    gone(shared, root);
 }
 
 /// Asleep from before the moment until days after: due at once on waking, offline at first,
@@ -261,7 +267,7 @@ fn a_computer_that_slept_through_the_moment_still_sends_once() {
     w.used.set(Some((1, woke + 90_000)));
     pass(&shared, &w).unwrap();
     assert_eq!(w.sent(), ["a"]);
-    fs::remove_dir_all(root).unwrap();
+    gone(shared, root);
 }
 
 #[test]
@@ -278,7 +284,7 @@ fn it_gives_up_a_day_after_the_first_try() {
     assert_eq!(pass(&shared, &w).unwrap(), None);
     assert_eq!(dropped(&shared, "a"), Some(Dropped::GaveUp));
     assert!(w.sent().is_empty());
-    fs::remove_dir_all(root).unwrap();
+    gone(shared, root);
 }
 
 #[test]
@@ -300,7 +306,7 @@ fn unticking_or_going_on_by_hand_stops_it_even_while_the_account_is_asked() {
     let w = Fake::at(DUE);
     assert_eq!(pass(&shared, &w).unwrap(), None);
     assert_eq!((w.reads.get(), w.sent().len()), (0, 0));
-    fs::remove_dir_all(root).unwrap();
+    gone(shared, root);
 
     // While the answer is on its way.
     let (shared, root) = stopped(&["a"]);
@@ -310,8 +316,7 @@ fn unticking_or_going_on_by_hand_stops_it_even_while_the_account_is_asked() {
     pass(&shared, &w).unwrap();
     assert_eq!((w.reads.get(), w.sent().len()), (1, 0));
     w.meanwhile.take();
-    drop(shared);
-    fs::remove_dir_all(root).unwrap();
+    gone(shared, root);
 
     // The user continued it, then or before.
     let (shared, root) = stopped(&["a"]);
@@ -324,8 +329,7 @@ fn unticking_or_going_on_by_hand_stops_it_even_while_the_account_is_asked() {
     pass(&shared, &w).unwrap();
     assert!(w.sent().is_empty());
     assert_eq!(dropped(&shared, "a"), Some(Dropped::WentOn));
-    drop(shared);
-    fs::remove_dir_all(root).unwrap();
+    gone(shared, root);
 }
 
 #[test]
@@ -348,7 +352,7 @@ fn a_prompt_or_a_half_typed_line_holds_it_and_the_card_says_so_beforehand() {
     w.hold.set(None);
     pass(&shared, &w).unwrap();
     assert_eq!(w.sent(), ["a"]);
-    fs::remove_dir_all(root).unwrap();
+    gone(shared, root);
 }
 
 #[test]
@@ -372,7 +376,7 @@ fn conversations_on_one_account_go_one_at_a_time() {
     assert_eq!(w.sent(), ["a", "b", "c"]);
     let sent = w.sent.borrow();
     assert!(sent[2].1 - sent[1].1 >= APART);
-    fs::remove_dir_all(root).unwrap();
+    gone(shared, root);
 }
 
 #[test]
@@ -390,7 +394,7 @@ fn only_a_send_proven_not_typed_is_tried_again() {
     w.now.set(DUE + 9_000);
     pass(&shared, &w).unwrap();
     assert_eq!(w.sent().len(), 2);
-    fs::remove_dir_all(root).unwrap();
+    gone(shared, root);
 }
 
 /// A store that takes nothing: not written down, so not sent; and an outcome it refused is
@@ -422,5 +426,5 @@ fn what_cannot_be_written_down_is_not_sent() {
     pass(&shared, &w).unwrap();
     assert_eq!(step(&shared, "a"), done);
     assert_eq!(w.sent(), ["a"]);
-    fs::remove_dir_all(root).unwrap();
+    gone(shared, root);
 }
