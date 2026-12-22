@@ -70,7 +70,7 @@ fn submit_key(host: &Host, id: &str, target: &ControlTarget) -> io::Result<&'sta
     let session = agent_control::session(&facts, id, target)?;
     match fibo_core::status::of(&facts, session, fibo_core::content::now()).phase() {
         Phase::Idle => Ok(b"\r"),
-        Phase::Waiting => Err(io::Error::other(t!("它在等你回答，答完才能发送"))),
+        Phase::Waiting => Err(io::Error::other(t!("它有问题在等你，答完才能发送"))),
         Phase::Working => crate::agent_adapter(session.runtime)
             .turn_keys()
             .map(|keys| keys.queue)

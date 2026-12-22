@@ -3,7 +3,7 @@
 //! Only 等你验收 goes in. Enter closes the terminal, so a question (等你回答), a failure
 //! (出错了), a wakeup (等后台) or a turn that left a server running stays out: one key must
 //! not skip an answer or end a server. A session that leaves 等你验收 while queued stays in the queue, can only be
-//! opened or skipped, and is never marked.
+//! opened or skipped, and is never marked. Those whose reply ends in a question come first.
 use super::board::Column;
 use super::board::remote::RemoteCard;
 use super::*;
@@ -61,6 +61,7 @@ impl Workbench {
                     return None;
                 }
                 owner.sort_column(Column::Needs, &mut sessions);
+                super::review_reply::asking_first(&owner.workspace, &mut sessions);
                 Some(HostReview {
                     host,
                     instance: owner.store.workspace_instance()?.to_owned(),
@@ -109,10 +110,10 @@ impl Workbench {
     }
 
     pub(super) fn start_review(&mut self, at: u64, cx: &mut Context<Self>) {
-        let queue: Vec<String> = (self.column_sessions(Column::Needs, at).into_iter())
-            .filter(|s| self.session_reviewable(s))
-            .map(|s| s.id.clone())
-            .collect();
+        let mut sessions = self.column_sessions(Column::Needs, at);
+        sessions.retain(|s| self.session_reviewable(s));
+        super::review_reply::asking_first(&self.workspace, &mut sessions);
+        let queue = sessions.iter().map(|s| s.id.clone()).collect();
         self.start_review_queue(queue, cx);
     }
     fn start_review_queue(&mut self, queue: Vec<String>, cx: &mut Context<Self>) {
@@ -121,6 +122,8 @@ impl Workbench {
         let rest = std::mem::take(&mut self.overview.review_rest);
         self.start_cleanup(resumed(rest, queue), cx);
         self.overview.cleanup_review = true;
+        // Fresh input counts for the replies: the host does not announce typing.
+        self.request(Request::Workspace, cx);
     }
     /// Opening a session leaves the queue, by its 继续 or from outside it (a sidebar row,
     /// ⌘J, 回到刚才), whose page would cover the session again each frame (#614). See
@@ -140,6 +143,9 @@ impl Workbench {
     pub(super) fn queue_blocked(&self, s: &AgentSession) -> Option<String> {
         let at = now();
         if self.overview.cleanup_review {
+            if let Some(reason) = self.reply_unsettled(&s.id) {
+                return Some(reason);
+            }
             return fibo_core::status::review_refusal(&self.workspace, s, at);
         }
         (!fibo_core::status::can_cleanup_session(&self.workspace, s, at)).then(|| {
