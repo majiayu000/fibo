@@ -1,0 +1,29 @@
+# A relay with HTTPS in front of it. up.sh starts this; see docs/relay/self-host.md.
+name: fibo-relay
+services:
+  relay:
+    build:
+      context: ../..
+      dockerfile: crates/fibo-relay/Dockerfile
+    image: fibo-relay
+    restart: unless-stopped
+    environment:
+      RELAY_REGISTRATION_KEY: ${RELAY_REGISTRATION_KEY:?run up.sh, it makes one}
+      # Only Caddy can reach the relay: no port of it is published.
+      RELAY_TRUST_PROXY: "1"
+    logging: &rotate
+      driver: json-file
+      options: { max-size: 20m, max-file: "10" }
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [relay]
+    environment:
+      RELAY_DOMAIN: ${RELAY_DOMAIN:?run up.sh <domain>}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    logging: *rotate
+volumes:
+  certificates:
