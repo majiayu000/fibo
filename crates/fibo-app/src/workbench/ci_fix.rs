@@ -36,6 +36,7 @@ impl Offer {
                 target: self.target.clone(),
                 action: AgentControl::Say {
                     text: self.text.clone(),
+                    idle_input: None,
                 },
             }),
         }

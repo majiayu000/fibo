@@ -88,7 +88,10 @@ fn a_send_carries_the_shown_text_and_target_under_one_receipt() {
     let Request::ControlAgent {
         id,
         target,
-        action: AgentControl::Say { text },
+        action: AgentControl::Say {
+            text,
+            idle_input: None,
+        },
     } = *inner
     else {
         panic!("{inner:?}");

@@ -95,6 +95,8 @@ MOORING_LANG=zh cargo test -p fibo-app --features visual-test -- pane_menu::test
 
 ## 2026-12-22 补充 · 从看板给会话发一段话
 
-「让它修」要把一段文字发给用户在看板上看到的那条会话。它加在已有的 `ControlAgent` 里（`AgentControl::Say`），核对终端、会话和轮次，粘贴前和提交前各一次。会话停着时直接提交，在跑时用该 Agent 的排队键，有菜单或没有排队键时拒绝。旧后台不认识这个操作，窗口从 PR 结果里缺少检查名认出旧后台，不发请求。以后从窗口或手机给「看到的那一轮」发文字，也用它，不再新增一种。
+「让它修」要把一段文字发给用户在看板上看到的那条会话。它加在已有的 `ControlAgent` 里（`AgentControl::Say`），核对终端、会话和轮次，粘贴前和提交前各一次。会话停着时直接提交，在跑时用该 Agent 的排队键，有菜单或没有排队键时拒绝。可选的 `idle_input` 给验收页回话用：只在那一轮仍等你验收、终端里没有新输入时发送，不排队。
 
-用 `cargo test -p fibo-host --test say_to_turn` 检查。
+旧后台不认识这个操作，窗口从 PR 结果里缺少检查名认出旧后台，不发请求。以后从窗口或手机给「看到的那一轮」发文字，也用它，不再新增一种。
+
+用 `cargo test -p fibo-host --test say_to_turn` 和 `--test managed_session review_say` 检查。

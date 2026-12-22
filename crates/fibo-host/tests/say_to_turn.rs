@@ -63,7 +63,10 @@ fn say(id: &str, target: &ControlTarget, request: &RequestId) -> Request {
         inner: Box::new(Request::ControlAgent {
             id: id.into(),
             target: target.clone(),
-            action: AgentControl::Say { text: TEXT.into() },
+            action: AgentControl::Say {
+                text: TEXT.into(),
+                idle_input: None,
+            },
         }),
     }
 }
@@ -146,7 +149,7 @@ fn an_open_approval_takes_no_message() {
         .unwrap_err()
         .to_string();
     assert!(
-        ["审批", "approval", "Approval"]
+        ["审批", "approval", "回答", "answer"]
             .iter()
             .any(|w| error.contains(w)),
         "{error}"

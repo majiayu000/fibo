@@ -8,13 +8,15 @@ pub(in crate::host::client) fn send(
     id: &str,
     target: &ControlTarget,
     text: &str,
+    idle_input: Option<u64>,
 ) -> io::Result<()> {
     if text.trim().is_empty() {
         return Err(io::Error::other(t!("没有要发送的文字")));
     }
     let (bound, submit) = {
         let host = lock(shared)?;
-        let bound = pictures::Target::of(&host, id, target).map_err(not_typed)?;
+        let mut bound = pictures::Target::of(&host, id, target).map_err(not_typed)?;
+        bound.review = idle_input;
         (bound, submit_key(&host, id, target).map_err(not_typed)?)
     };
     // The target a picture message uses: conversation, turn and terminal are checked before
@@ -37,6 +39,29 @@ pub(in crate::host::client) fn send(
     })
 }
 
+/// A reply from 逐个验收 goes to a turn that still waits for review. Before the paste the input
+/// count must be the one its card showed: anything typed since may sit half-written in the
+/// prompt. Our own paste moves the count, so the key after it is not held to it.
+pub(in crate::host::client) fn still_waits(
+    host: &Host,
+    id: &str,
+    target: &ControlTarget,
+    input: Option<u64>,
+) -> io::Result<()> {
+    let facts = host.snapshot();
+    let session = agent_control::session(&facts, id, target)?;
+    if let Some(why) = fibo_core::status::reply_refusal(&facts, session, fibo_core::content::now())
+    {
+        return Err(io::Error::other(why));
+    }
+    if input.is_some() && facts.review_input(&session.id) != input {
+        return Err(io::Error::other(t!(
+            "你看过之后终端里又有新输入，没有发送：先打开看一下"
+        )));
+    }
+    Ok(())
+}
+
 /// Enter for an idle Agent; one at work gets its queue key, so the step at hand is not
 /// interrupted. An Agent waiting on you gets nothing: the text would be its answer.
 fn submit_key(host: &Host, id: &str, target: &ControlTarget) -> io::Result<&'static [u8]> {
@@ -45,7 +70,7 @@ fn submit_key(host: &Host, id: &str, target: &ControlTarget) -> io::Result<&'sta
     let session = agent_control::session(&facts, id, target)?;
     match fibo_core::status::of(&facts, session, fibo_core::content::now()).phase() {
         Phase::Idle => Ok(b"\r"),
-        Phase::Waiting => Err(io::Error::other(t!("先处理它的提问或审批，再发送"))),
+        Phase::Waiting => Err(io::Error::other(t!("它有问题在等你，答完才能发送"))),
         Phase::Working => crate::agent_adapter(session.runtime)
             .turn_keys()
             .map(|keys| keys.queue)
