@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 116" width="480" height="232" role="img" aria-labelledby="title desc">
+  <title id="title">Close the window. The tests keep running.</title>
+  <desc id="desc">The window closes on a test run. The rabbit keeps typing under the moon, the progress bar advances and the window opens again with a passing result.</desc>
+  <style>
+    .run { transform: scaleX(.65) }
+    .window, .pointer, .pass, .ok { opacity: 0 }
+    @media (prefers-reduced-motion: no-preference) {
+      .window { animation: close 9.5s ease-in-out infinite; transform-origin: 120px 77px }
+      .pointer { animation: click 9.5s ease-in-out infinite }
+      .run { animation: work 9.5s steps(18) infinite }
+      .pass, .ok { animation: pass 9.5s infinite }
+      .work { animation: worklight 9.5s infinite }
+      .hand { animation: type .56s steps(2) infinite alternate }
+      .moon { animation: drift 9.5s linear infinite }
+      .cursor { animation: blink 1s steps(1) infinite }
+    }
+    @keyframes close {
+      0%,22%,73%,100% { transform: scale(1); opacity: 1 }
+      28%,67% { transform: scale(.06); opacity: 0 }
+    }
+    @keyframes click {
+      0%,5% { opacity: 0; transform: translate(39px,20px) }
+      12% { opacity: 1 }
+      18%,23% { opacity: 1; transform: translate(0,0) }
+      28%,100% { opacity: 0 }
+    }
+    @keyframes work {
+      0%,100% { transform: scaleX(.08) }
+      78%,94% { transform: scaleX(1) }
+      95% { transform: scaleX(.08) }
+    }
+    @keyframes pass { 0%,77%,95%,100% { opacity: 0 } 79%,93% { opacity: 1 } }
+    @keyframes worklight { 0%,77%,95%,100% { opacity: 1 } 79%,93% { opacity: 0 } }
+    @keyframes type { from { transform: translateY(0) } to { transform: translateY(-2px) } }
+    @keyframes drift { from { transform: translate(23px,9px) } to { transform: translate(-18px,-5px) } }
+    @keyframes blink { 50% { opacity: 0 } }
+  </style>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#141a3d"/><stop offset=".5" stop-color="#454588"/><stop offset=".8" stop-color="#bc6998"/>
+    </linearGradient>
+    <g id="rabbit">
+      <path fill="#ffabcf" d="M-15 0v-15h2v-3h3v-14h2v-2h4v2h2v11h4v-11h2v-2h4v2h2v14h3v3h2V0Z"/>
+      <path fill="#eb5d87" d="M-8-21v-9h3v9zm13 0v-9h3v9zM-13-9h5v2h-5zm21 0h5v2H8Z"/>
+      <path fill="#181934" d="M-8-14h3v4h-3zm13 0h3v4H5zm-7 4h4v2h-4Z"/>
+      <path fill="#e13a6e" d="M4-25h4v2h4v-2h4v8h-4v-2H8v2H4Z"/>
+      <path fill="#ffe592" d="M9-23h3v3H9Z"/>
+      <path class="hand" fill="#ffb4d2" d="M-20 5V0h2v-3h4v8zm34 0v-8h4v3h2v5Z"/>
+      <path fill="#191d3b" d="M-17-4h34v15h-34Z"/>
+      <path fill="#464975" d="M-16-3h32v13h-32Z"/>
+      <path fill="#9c9ccc" d="M-16-3h32v1h-32zm-3 13h38v2h-38Z"/>
+      <path fill="#ffc4db" d="M-5 0h2v2h2v2h-2v2h-2V4h2V2h-2Z"/>
+      <path class="cursor" fill="#ffc4db" d="M1 5h6v1H1Z"/>
+    </g>
+    <path id="tick" fill="#7ef6bf" d="M-7 0l2-2 4 4 7-8 2 2-9 10Z"/>
+  </defs>
+  <rect width="240" height="116" rx="6" fill="url(#sky)"/>
+  <path fill="#d0d3ff" d="M13 32h2v2h-2zm31-15h1v1h-1zm12 23h2v2h-2zm30-30h2v2h-2zm12 21h1v1h-1zm27-19h2v2h-2zm14 35h2v2h-2zm37-28h1v1h-1zm32 13h2v2h-2zm15-21h2v2h-2Z"/>
+  <g class="moon">
+    <path fill="#ffe797" d="M162 14h-8v2h-4v4h-2v10h2v3h4v2h9v-2h4v-4h2v-4h-3v2h-7v-2h-3v-7h3v-2h3Z"/>
+  </g>
+  <path fill="#272c57" d="M0 53h15V42h11v4h5v11h10v-8h17v10h12V43h5v-8h2v8h8v8h9v-6h10v11h26v-7h13v10h6v-7h16v-8h11V33h2v11h10v12h8V38h12v13h12v-5h20v40H0Z"/>
+  <path fill="#ffb57f" d="M16 46h4v2h-4zm56 3h3v2h-3zm8 0h3v2h-3zm85 0h3v2h-3zm15-1h4v2h-4zm19-5h6v2h-6zm0 5h6v2h-6zm24 2h3v2h-3Z"/>
+  <path fill="#191c3b" d="M0 66h240v44q0 6-6 6H6q-6 0-6-6Z"/>
+  <path fill="#766198" d="M0 67h240v2H0Z"/>
+  <path fill="#414069" d="M0 78h240v2H0Z"/>
+  <path fill="#6569a1" d="M81 72h-6v-5h-5v5h-6v2h17Zm70-12h14v13h-14zm14 3h5v7h-5v-2h3v-3h-3Z"/>
+  <path fill="#ffa459" d="M151 60h14v2h-14Z"/>
+  <path stroke="#ffc77c" stroke-width="2" stroke-linecap="square" d="M74 65V50l9-9 7 6" fill="none"/>
+  <path fill="#ffb950" d="M85 47h8v3h3v4H82v-4h3Z"/>
+  <path fill="#ffd985" opacity=".2" d="M83 54h12l9 18H76Z"/>
+  <use href="#rabbit" x="120" y="61"/>
+  <g class="window">
+    <rect x="23" y="10" width="194" height="68" rx="5" fill="#111327" stroke="#7172ae"/>
+    <path fill="#393c64" d="M24 15q0-4 4-4h184q4 0 4 4v9H24Z"/>
+    <circle cx="32" cy="17.5" r="3" fill="#ff796b"/>
+    <circle cx="41" cy="17.5" r="2.5" fill="#ffcb73"/><circle cx="50" cy="17.5" r="2.5" fill="#74deab"/>
+    <path stroke="#682933" d="M30.5 16l3 3m0-3-3 3"/>
+    <use href="#rabbit" x="64" y="60"/>
+    <g fill="#8386bd">
+      <path d="M101 35h57v3h-57zm0 8h21v3h-21zm25 0h50v3h-50zm-25 8h13v3h-13zm17 0h23v3h-23Z"/>
+      <path fill="#b398ee" d="M101 35h15v3h-15Zm25 8h10v3h-10Z"/>
+    </g>
+    <path class="work" fill="#ffcd73" d="M101 60h28v3h-28zm34 0h5v6h-5Z"/>
+    <g class="pass"><path fill="#7ef6bf" d="M101 60h45v3h-45Z"/><use href="#tick" x="187" y="56"/></g>
+  </g>
+  <path class="pointer" fill="#fff" stroke="#0e0c22" stroke-width="1" d="M32 18l1 14 4-4 3 6 3-2-3-5 6-1Z"/>
+  <text x="18" y="101" fill="#f3eeff" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="bold">npm test</text>
+  <g transform="translate(87 92)">
+    <rect width="113" height="9" rx="1" fill="#37385d"/>
+    <rect class="run" width="113" height="9" rx="1" fill="#ffd269"/>
+    <rect class="pass" width="113" height="9" rx="1" fill="#7ef6bf"/>
+  </g>
+  <g class="work" fill="#ffda76"><path d="M211 96h3v3h-3zm6 0h3v3h-3Z"/><path class="cursor" d="M223 96h3v3h-3Z"/></g>
+  <use href="#tick" class="ok" x="218" y="97"/>
+</svg>

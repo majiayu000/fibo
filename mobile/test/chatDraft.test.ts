@@ -6,6 +6,7 @@ import {
   MAX_SAVED_DRAFTS,
   adoptChatDraft,
   chatDraft,
+  editDraftText,
   forgetChatDraft,
   keepChatDraft,
   sendDraft,
@@ -14,6 +15,17 @@ import {
 
 const target = (terminal: string, session: string | null, device = 'pair-a', machine = 'mac'): ChatDraftTarget =>
   ({ machine, device, terminal, session });
+
+test('offline edits cannot detach an answer or redirect it to a replacement question', () => {
+  const initial = { text: 'both', pictures: [], replyTo: 'first' };
+  const edited = editDraftText(initial, 'all four', undefined, true);
+  expect(edited).toEqual({ ...initial, text: 'all four' });
+  expect(editDraftText(edited, 'compare all four', 'second', true).replyTo).toBe('first');
+  expect(editDraftText(edited, 'compare all four', 'second', false).replyTo).toBe('second');
+  const cleared = editDraftText(edited, '', undefined, true);
+  expect(editDraftText(cleared, 'note', undefined, true).replyTo).toBeUndefined();
+  expect(editDraftText(cleared, 'answer', 'first', true).replyTo).toBe('first');
+});
 
 // The box used to hold its own words: back to the home screen and in again, they were gone,
 // and a deep link to another conversation on the same screen carried them along (11-18 walk).
