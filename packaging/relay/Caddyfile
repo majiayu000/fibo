@@ -1,0 +1,4 @@
+# No `log` here: a phone's path carries its routing code.
+{$RELAY_DOMAIN} {
+	reverse_proxy relay:8787
+}

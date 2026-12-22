@@ -237,13 +237,22 @@ pub fn save_records(db: &Connection, path: &str, parser: &Parser) -> io::Result<
             ordinal as i64,
             i64::try_from(r.at).map_err(db_err)?,
             r.kind,
-            r.text,
+            kept_text(r),
             r.call_id,
             r.code
         ])
         .map_err(db_err)?;
     }
     Ok(())
+}
+/// A tool's output stays in its log: whoever shows it reads that line by the row's place, and
+/// a copy here made the database grow with every log read back (`store::trim`).
+fn kept_text(r: &Record) -> &str {
+    if r.kind == "tool_result" {
+        ""
+    } else {
+        &r.text
+    }
 }
 /// A tool call's arguments as its `tool_call` record keeps them: whole up to 8 KiB, else
 /// only the fields read later (`kept_input`: paths, the command, line counts), so a long
@@ -330,5 +339,41 @@ mod db_tests {
         assert!(loaded.evicted_files.contains(&99));
         assert_eq!(loaded.executions.get("e1").map(String::as_str), Some("c1"));
         assert_eq!(loaded.rules, RULES);
+    }
+
+    /// The output is read from the log when someone opens the call: the row says where it is
+    /// and how it ended, and a copy of the text only makes the database grow.
+    #[test]
+    fn a_tool_result_is_stored_without_its_output() {
+        let db = Connection::open_in_memory().unwrap();
+        schema(&db).unwrap();
+        let mut p = Parser::default();
+        let source = Source {
+            path: "/p.jsonl".into(),
+            inode: 7,
+            offset: 100,
+        };
+        p.tool("c1", "Bash", json!({"command":"cargo test"}), 1, &source);
+        let output = json!("FAILED\nExit code: 101");
+        p.result("c1", &output, None, true, 2, &source);
+        save(&db, "/p.jsonl", &p).unwrap();
+
+        let row = |kind: &str| {
+            db.query_row(
+                "SELECT text,call_id,exit_code,inode,offset FROM session_records WHERE kind=?1",
+                [kind],
+                |r| {
+                    let place = (r.get::<_, i64>(3)?, r.get::<_, i64>(4)?);
+                    let code: Option<i32> = r.get(2)?;
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, code, place))
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            row("tool_result"),
+            (String::new(), "c1".into(), Some(101), (7, 100))
+        );
+        assert!(row("tool_call").0.contains("cargo test"));
     }
 }
