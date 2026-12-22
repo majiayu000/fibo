@@ -16,7 +16,7 @@ import { type Theme, ago, useTheme } from '@/ui/theme';
 import { StateWord } from '@/ui/todoWord';
 import { type TodoItem, lastNote, shelveTodos, todoKey, touched } from '@/ui/todos';
 
-function Row({ item, t }: { item: TodoItem; t: Theme }) {
+function Row({ item, t, named }: { item: TodoItem; t: Theme; named: boolean }) {
   const { m, todo } = item;
   const note = lastNote(todo);
   const at = touched(todo);
@@ -32,6 +32,9 @@ function Row({ item, t }: { item: TodoItem; t: Theme }) {
         </Text>
         <StateWord todo={todo} t={t} lastSeen={m.status !== 'online'} />
       </View>
+      {named && !!m.name?.trim() && (
+        <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontSize: 13, color: t.dim }}>{m.name.trim()}</Text>
+      )}
       {!!note && (
         <Text numberOfLines={2} style={{ fontSize: 13, lineHeight: 19, color: t.dim }}>
           {note}
@@ -90,6 +93,7 @@ export default function Todos() {
   const [space, setSpace] = useState<string | null>(null);
   const [staleOpen, setStaleOpen] = useState(false);
   const shelf = shelveTodos(machines, space);
+  const named = machines.length > 1;
   const canAdd = machines.some((m) => supports(m, 'todoadd'));
   const unsynced = machines.filter((m) => m.status !== 'online');
   const allSynced = unsynced.length === 0;
@@ -129,7 +133,7 @@ export default function Todos() {
               {allSynced && <Text style={{ fontSize: 14, color: t.dim }}>· {g.items.length}</Text>}
             </View>
             {g.items.map((i) => (
-              <Row key={todoKey(i)} item={i} t={t} />
+              <Row key={todoKey(i)} item={i} t={t} named={named} />
             ))}
           </View>
         ))}
@@ -147,6 +151,9 @@ export default function Todos() {
               <Text numberOfLines={1} style={{ fontSize: 16, color: t.text }}>
                 {cardTitle(c)}
               </Text>
+              {named && !!m.name?.trim() && (
+                <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontSize: 13, color: t.dim }}>{m.name.trim()}</Text>
+              )}
               <Text numberOfLines={1} style={{ fontSize: 13, color: t.dim }}>
                 {[agentName(c), c.updated ? ago(c.updated) : ''].filter(Boolean).join(' · ')}
               </Text>
