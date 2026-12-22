@@ -33,6 +33,56 @@ class WorkflowPrograms(unittest.TestCase):
             env={**os.environ, **env}, capture_output=True, text=True,
         )
 
+    def test_build_entries_patch_an_existing_ghostty_checkout(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            dep = root / ".deps/libghostty-rs"
+            dep.mkdir(parents=True)
+            (root / "scripts").mkdir()
+            (root / "patches").mkdir()
+            for script in ("run.sh", "scripts/guards.sh"):
+                shutil.copyfile(ROOT / script, root / script)
+
+            def git(*args):
+                return subprocess.check_output(["git", "-C", dep, *args], text=True).strip()
+
+            git("init", "-q")
+            source = dep / "build.rs"
+            source.write_text("old\n")
+            git("add", "build.rs")
+            git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "base")
+            source.write_text("fixed\n")
+            (root / "patches/libghostty-rerun-if-changed.patch").write_text(git("diff") + "\n")
+            bootstrap = (ROOT / "bootstrap.sh").read_text()
+            pin = re.search(r"checkout libghostty-rs \S+ (\w+)", bootstrap).group(1)
+            (root / "bootstrap.sh").write_text(bootstrap.replace(pin, git("rev-parse", "HEAD")))
+
+            # Stop at the first Cargo command, before a build or an app launch.
+            cargo = root / "cargo"
+            cargo.write_text("#!/bin/sh\nexit 42\n")
+            cargo.chmod(0o755)
+            def run(script):
+                return subprocess.run(
+                    ["sh", script], cwd=root, capture_output=True, text=True,
+                    env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}"},
+                ).returncode
+
+            for script in ("run.sh", "scripts/guards.sh"):
+                source.write_text("old\n")
+                self.assertEqual(run(script), 42)
+                self.assertEqual(source.read_text(), "fixed\n")
+                stamp = source.stat().st_mtime_ns
+                self.assertEqual(run(script), 42)
+                self.assertEqual(source.stat().st_mtime_ns, stamp)
+                source.write_text("local change\n")
+                self.assertNotIn(run(script), (0, 42))
+                self.assertEqual(source.read_text(), "local change\n")
+
+            source.write_text("old\n")
+            (root / "bootstrap.sh").write_text(bootstrap)
+            self.assertNotIn(run("run.sh"), (0, 42))
+            self.assertEqual(source.read_text(), "old\n")
+
     def test_cached_retries_are_removed_even_when_first_run_passes(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
