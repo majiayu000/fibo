@@ -167,6 +167,19 @@ describe('commandSteps', () => {
   test('a chained command reads a step a line', () => {
     expect(commandSteps('cd /a && FOO=1 cargo test 2>&1 | tail -3; echo done')).toBe('cd /a &&\nFOO=1 cargo test 2>&1\n| tail -3;\necho done');
   });
+  test('a combined output pipe stays one operator, even across a saved tail', () => {
+    const head = 'cargo test |';
+    const tail = '&  tail -3';
+    const total = utf8(head + tail);
+    const text = loaded({ total, head, tail, tail_at: utf8(head) });
+    expect(viewRows(text, utf8(head), 'command')).toEqual([
+      { kind: 'line', text: 'cargo test', tone: undefined },
+      { kind: 'line', text: '|& tail -3', tone: undefined },
+    ]);
+    expect(allText(text)).toBe(head + tail);
+    expect(commandSteps('build|&filter | sort')).toBe('build\n|& filter\n| sort');
+    expect(commandSteps("echo 'x |& y' || echo ok")).toBe("echo 'x |& y' ||\necho ok");
+  });
   test('quotes, a here-document and a redirect stay whole', () => {
     expect(commandSteps(`git commit -m 'a && b; c | d'`)).toBe(`git commit -m 'a && b; c | d'`);
     expect(commandSteps('cat <<E\na && b\nE')).toBe('cat <<E\na && b\nE');

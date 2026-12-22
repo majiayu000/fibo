@@ -118,7 +118,7 @@ export type ViewRow = { kind: 'line'; text: string; tone?: 'add' | 'del' } | { k
 /** Longest row drawn: a line past this goes on over the next rows, none is cut. */
 export const MOST_COLUMNS = 1000;
 
-/** A shell command read as steps: a new line after `&&`, `||` and `;`, before `|`, outside
+/** A shell command read as steps: a new line after `&&`, `||` and `;`, before `|` and `|&`, outside
  * quotes. Only for reading; a copy keeps the text as it ran. A here-document stays as it is. */
 export function commandSteps(text: string): string {
   if (text.includes('<<')) return text;
@@ -145,7 +145,9 @@ export function commandSteps(text: string): string {
       out += ';\n';
       while (text[i + 1] === ' ') i++;
     } else if (c === '|' && text[i - 1] !== '>') {
-      out = `${out.trimEnd()}\n| `;
+      const pipe = two === '|&' ? two : c;
+      out = `${out.trimEnd()}\n${pipe} `;
+      i += pipe.length - 1;
       while (text[i + 1] === ' ') i++;
     } else out += c;
   }
