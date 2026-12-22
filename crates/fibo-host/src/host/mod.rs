@@ -40,6 +40,7 @@ mod overlay;
 pub(crate) mod remote;
 mod report_back;
 mod runtime;
+mod scheduled;
 mod screen_match;
 mod shell_watch;
 mod slow;
@@ -138,6 +139,8 @@ struct Host {
     report_back: report_back::ReportBack,
     /// Which background shells of stopped turns are jobs the agent waits for.
     shell_watch: shell_watch::ShellWatch,
+    /// Sends what the user ticked to go out later (`Workspace::scheduled`).
+    scheduler: scheduled::Scheduler,
 }
 struct BusyCue {
     session: String,
@@ -720,6 +723,7 @@ impl Host {
             let _ = tx.try_send(());
         }
         self.shell_watch.poke();
+        self.scheduler.poke(&self.workspace);
         self.publish_status()?;
         Ok(())
     }

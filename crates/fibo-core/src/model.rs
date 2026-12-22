@@ -57,6 +57,10 @@ pub struct Workspace {
     /// window on any machine (`model/seen_turns.rs`).
     #[serde(default)]
     pub seen_turns: std::collections::BTreeMap<String, String>,
+    /// What the host does later on its own because the user ticked it (`model/scheduled.rs`).
+    /// None: a host that does none of it, whose windows do not offer it.
+    #[serde(default, deserialize_with = "scheduled::read_schedule")]
+    pub scheduled: Option<Schedule>,
     /// A manually linked branch session ID and its parent session ID.
     #[serde(default)]
     pub review_branches: std::collections::BTreeMap<String, String>,
@@ -666,6 +670,8 @@ pub use outcome_versions::OutcomeVersions;
 mod edit;
 pub use edit::{AgentRun, Edit, RunStamp, SeenSession, Setting};
 mod pins;
+mod scheduled;
+pub use scheduled::{Dropped, Hold, Schedule, Scheduled, Step, Work};
 mod shared_row;
 pub use shared_row::SharedRow;
 mod seen_turns;

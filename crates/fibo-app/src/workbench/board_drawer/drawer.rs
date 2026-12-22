@@ -207,6 +207,7 @@ impl Workbench {
                             .child(said),
                     ),
             )
+            .children(self.continue_row(&s.id, false, cx))
             .child(actions);
         if !asks.is_empty() {
             main = main.child(section(t!("你问过"))).children(asks);

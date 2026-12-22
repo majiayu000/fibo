@@ -76,6 +76,9 @@ impl Adapter for Claude {
     fn root(&self, home: &Path) -> PathBuf {
         home_dir(home, "CLAUDE_CONFIG_DIR", ".claude").join("projects")
     }
+    fn limits(&self) -> Option<&'static super::limits::Limits> {
+        Some(&super::limits::CLAUDE)
+    }
     fn reads_tools(&self) -> bool {
         true
     }

@@ -53,6 +53,7 @@ pub(super) fn test_host(
         hooks: Default::default(),
         report_back: Default::default(),
         shell_watch: Default::default(),
+        scheduler: Default::default(),
         reconciled: HashMap::new(),
         remote: None,
     }

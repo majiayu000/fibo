@@ -30,6 +30,22 @@ pub(in crate::host) fn send_report(
     send_message(shared, id, text, Some(b"\r"), MessageTarget::Report(target))
 }
 
+/// Text the user ticked to be sent once a condition holds, minutes or days later.
+pub(in crate::host) fn send_scheduled(
+    shared: &Shared,
+    id: &str,
+    text: &str,
+    target: &ControlTarget,
+) -> io::Result<()> {
+    send_message(
+        shared,
+        id,
+        text,
+        Some(b"\r"),
+        MessageTarget::Scheduled(target),
+    )
+}
+
 pub(in crate::host) fn send_turn(
     shared: &Shared,
     id: &str,
@@ -126,6 +142,9 @@ pub(super) enum MessageTarget<'a> {
     Session(Option<&'a str>),
     Control(&'a ControlTarget),
     Report(&'a ControlTarget),
+    /// Text the user ticked to be sent later (`host/scheduled`): a report's checks, and
+    /// nothing of theirs in the input box, which the Enter would send along.
+    Scheduled(&'a ControlTarget),
     Pictures(&'a pictures::Target),
 }
 
@@ -156,7 +175,7 @@ pub(super) fn send_message(
         MessageTarget::Control(target) => {
             agent_control::session(&host.workspace, id, target)?;
         }
-        MessageTarget::Report(target) => {
+        MessageTarget::Report(target) | MessageTarget::Scheduled(target) => {
             agent_control::session(&host.workspace, id, target).map_err(not_typed)?;
         }
         MessageTarget::Pictures(target) => target.check(&host, id)?,
@@ -199,6 +218,13 @@ pub(super) fn send_message(
             MessageTarget::Report(target) => {
                 write_report(shared, &terminal, id, target, bytes, true)?
             }
+            MessageTarget::Scheduled(target) => {
+                let target = target.clone();
+                write_message_checked(shared, &terminal, id, bytes, true, move |host, id| {
+                    report_allowed(host, id, &target)?;
+                    super::scheduled::box_empty(host, id)
+                })?
+            }
             MessageTarget::Pictures(target) => target.write(shared, id, bytes, true)?,
             MessageTarget::Control(target) => {
                 agent_control::write(shared, &input, id, Some(target), bytes)?;
@@ -218,6 +244,7 @@ pub(super) fn send_message(
             }
             MessageTarget::Session(Some(_))
             | MessageTarget::Report(_)
+            | MessageTarget::Scheduled(_)
             | MessageTarget::Pictures(_) => {}
         }
     }
@@ -227,7 +254,7 @@ pub(super) fn send_message(
     // Long enough for an Agent's paste handling to finish before Enter arrives.
     thread::sleep(Duration::from_millis(150));
     let session = match scope {
-        MessageTarget::Report(target) => {
+        MessageTarget::Report(target) | MessageTarget::Scheduled(target) => {
             return write_report(shared, &terminal, id, target, submit, false);
         }
         MessageTarget::Pictures(target) => {
@@ -336,6 +363,11 @@ impl std::fmt::Display for NotTyped {
     }
 }
 impl std::error::Error for NotTyped {}
+
+/// Whether the screen of `id` shows something of its Agent's waiting for an answer.
+pub(in crate::host) fn prompt_shown(host: &Host, live: &live::Live, id: &str) -> bool {
+    message_allowed(host, live, id).is_err()
+}
 
 /// Inspect the current screen under the same locks used to write the message.
 /// The second call catches an approval appearing while the paste is being handled.

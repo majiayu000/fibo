@@ -303,6 +303,7 @@ mod render;
 mod requests;
 mod resume;
 use resume::reopen_candidate;
+mod scheduled;
 mod sessions;
 mod settings;
 use sessions::{Attention, Resuming};

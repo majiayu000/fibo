@@ -138,6 +138,40 @@ fn delayed_report(shared: Shared, terminal: LiveTerminal, id: &'static str) {
     .unwrap();
 }
 
+/// What the user ticked to go out later meets the terminal as it is then: a half-typed line
+/// is not sent along, and an empty box takes it.
+#[test]
+fn a_scheduled_line_never_sends_a_draft_along() {
+    check_writer(|shared, terminal, id| {
+        let draw = |input: &str| {
+            let mut live = lock(&terminal).unwrap();
+            live.vt.feed(
+                format!("\x1b[2J\x1b[H■ You've hit your usage limit.\r\n\r\n› {input}\r\n")
+                    .as_bytes(),
+            );
+        };
+        let target = ControlTarget {
+            session: "old".into(),
+            turn: String::new(),
+        };
+        for waiting in ["half a sentence", "1. Stop and wait", "\r\n  second line"] {
+            draw(waiting);
+            let refused = send_scheduled(&shared, id, "stale", &target).unwrap_err();
+            assert!(not_typed_error(&refused), "{refused}");
+        }
+        // Another turn began: refused before anything is typed.
+        draw("\x1b[2mAsk Codex to do anything\x1b[22m");
+        let next = ControlTarget {
+            turn: "later".into(),
+            ..target.clone()
+        };
+        assert!(not_typed_error(
+            &send_scheduled(&shared, id, "stale", &next).unwrap_err()
+        ));
+        send_scheduled(&shared, id, "current", &target).unwrap();
+    });
+}
+
 #[test]
 fn a_chat_message_never_answers_a_choice_or_plan_menu() {
     const CHOICE: &str =

@@ -38,6 +38,9 @@ impl Adapter for Codex {
     fn root(&self, home: &Path) -> PathBuf {
         home_dir(home, "CODEX_HOME", ".codex").join("sessions")
     }
+    fn limits(&self) -> Option<&'static super::limits::Limits> {
+        Some(&super::limits::CODEX)
+    }
     fn conversation_env(&self) -> Option<&'static str> {
         Some("CODEX_THREAD_ID")
     }

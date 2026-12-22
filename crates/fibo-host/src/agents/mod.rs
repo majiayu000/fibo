@@ -17,6 +17,8 @@ mod claude_attach;
 pub mod claude_quota;
 mod claude_subagent_end;
 mod claude_suggestion;
+mod composer;
+pub(crate) use composer::{composer, Composer};
 pub(crate) mod claude_workflows;
 pub(crate) mod codex;
 mod codex_background;
@@ -35,6 +37,7 @@ mod hermes_store;
 pub mod hooks;
 mod kimi;
 pub mod launch;
+pub(crate) mod limits;
 pub(crate) mod menus;
 pub mod modes;
 pub mod modes_drive;
@@ -219,6 +222,11 @@ pub trait Adapter: Sync {
     /// (a status-line snapshot, its own log), asked each time conversation `id`'s
     /// transcript grows. None: it records none outside the transcript.
     fn account(&self, _transcript: &Path, _id: &str) -> Option<fibo_core::quota::Quota> {
+        None
+    }
+    /// How to ask the account for its limits as they are now, for a CLI whose
+    /// `AgentSpec::asks_limits` says so.
+    fn limits(&self) -> Option<&'static limits::Limits> {
         None
     }
     /// Whether a file under the root is a transcript.

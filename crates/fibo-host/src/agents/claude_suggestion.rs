@@ -19,13 +19,13 @@ const MOST_CHARS: usize = 200;
 /// Claude's own faint words in an empty box, which it did not mean as a suggestion.
 const NOT_SUGGESTIONS: &[&str] = &["Try \"", "Press up to edit"];
 
-struct Cell {
-    text: String,
-    faint: bool,
-    inverse: bool,
+pub(super) struct Cell {
+    pub(super) text: String,
+    pub(super) faint: bool,
+    pub(super) inverse: bool,
 }
 
-fn cell(t: &Terminal<'static, 'static>, x: u16, y: u16) -> io::Result<Option<Cell>> {
+pub(super) fn cell(t: &Terminal<'static, 'static>, x: u16, y: u16) -> io::Result<Option<Cell>> {
     let at = t
         .grid_ref(Point::Active(PointCoordinate { x, y: u32::from(y) }))
         .map_err(io::Error::other)?;
@@ -43,12 +43,16 @@ fn cell(t: &Terminal<'static, 'static>, x: u16, y: u16) -> io::Result<Option<Cel
     }))
 }
 
-fn blank(text: &str) -> bool {
+pub(super) fn blank(text: &str) -> bool {
     text.chars().all(|c| c.is_whitespace())
 }
 
 /// The first thing written on a row, within its first few columns.
-fn opening(t: &Terminal<'static, 'static>, y: u16, cols: u16) -> io::Result<Option<(u16, String)>> {
+pub(super) fn opening(
+    t: &Terminal<'static, 'static>,
+    y: u16,
+    cols: u16,
+) -> io::Result<Option<(u16, String)>> {
     for x in 0..cols.min(3) {
         if let Some(c) = cell(t, x, y)? {
             if !blank(&c.text) {
