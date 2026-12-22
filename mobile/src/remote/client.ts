@@ -26,6 +26,9 @@ export class RemoteError extends Error {
   }
 }
 
+/** The computer itself answered no; anything else leaves open whether it got the request. */
+export class Refused extends RemoteError {}
+
 /** A dial whose socket ended without a close frame: nothing from the relay says why. */
 const noCloseCode = (code: number | undefined) => code === undefined || code === 1005 || code === 1006;
 
@@ -398,7 +401,7 @@ export class Remote {
     if (!p) return;
     this.pending.delete(msg.id as number);
     if ('ok' in msg) p.resolve(msg.ok);
-    else p.reject(new RemoteError(typeof msg.error === 'string' ? msg.error : String(msg.error ?? '')));
+    else p.reject(new Refused(typeof msg.error === 'string' ? msg.error : String(msg.error ?? '')));
   }
 
   private end(e: Ended) {

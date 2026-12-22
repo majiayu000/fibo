@@ -1,8 +1,10 @@
 use super::*;
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kl-install-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    // A parent of its own: a plugin's records live beside the plugins directory.
+    let root = std::env::temp_dir().join(format!("kl-install-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let d = root.join("at");
     std::fs::create_dir_all(&d).unwrap();
     d
 }
@@ -382,6 +384,8 @@ fn what_a_crash_left_is_cleared_and_a_lost_plugin_comes_back() {
     assert!(ambiguous, "an older install left no proof it completed");
 }
 
+#[path = "market_install_edited_tests.rs"]
+mod edited;
 #[path = "market_install_recovery_tests.rs"]
 mod recovery;
 

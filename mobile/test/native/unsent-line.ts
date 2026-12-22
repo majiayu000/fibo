@@ -8,7 +8,11 @@ const actions: string[][] = [];
 const gesture: string[] = [];
 mock.module('react-native', () => rn({ Pressable: 'fixture-pressable' }));
 mock.module('../../src/ui/message', () => ({ Mine: 'fixture-bubble' }));
-mock.module('../../src/actions', () => ({ oops: (message: string) => actions.push(['notice', message]) }));
+let agreed = false;
+mock.module('../../src/actions', () => ({
+  confirm: async () => { actions.push(['asked']); return agreed; },
+  oops: (message: string) => actions.push(['notice', message]),
+}));
 mock.module('../../src/store/outbox', () => ({
   retry: async (id: string) => { actions.push(['retry', id]); },
   drop: async (id: string) => {
@@ -53,4 +57,10 @@ const unpaired = await probe({ ...row, id: 'unpaired' });
 const waiting = await probe({ ...row, id: 'waiting', device: 'current', error: undefined }, 'current');
 const changedBeforeError = await probe({ ...row, id: 'changed-before-error', device: 'previous', error: undefined }, 'current');
 const unknownBeforeError = await probe({ ...row, id: 'unknown-before-error', error: undefined }, 'current');
-console.log(JSON.stringify({ same, changed, unknown, unpaired, waiting, changedBeforeError, unknownBeforeError, actions, gesture }));
+// A used-up id may mean the words are already there: only a yes sends them again.
+const before = actions.length;
+await probe({ ...row, id: 'spent', device: 'current', spent: true }, 'current');
+agreed = true;
+await probe({ ...row, id: 'spent', device: 'current', spent: true }, 'current');
+const spent = actions.splice(before);
+console.log(JSON.stringify({ spent, same, changed, unknown, unpaired, waiting, changedBeforeError, unknownBeforeError, actions, gesture }));

@@ -462,41 +462,48 @@ pub fn set_machine_name(socket: &Path, name: &str) -> io::Result<Machine> {
     machine(socket)
 }
 
+pub fn code_file(socket: &Path) -> PathBuf {
+    socket.with_file_name("remote-code")
+}
+
+/// The machine's pairing code as saved; none was made yet when there is no file at all.
+pub fn saved_code(socket: &Path) -> io::Result<Option<Code>> {
+    let file = code_file(socket);
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e)
+            if e.kind() == io::ErrorKind::NotFound
+                && matches!(
+                    std::fs::symlink_metadata(&file),
+                    Err(m) if m.kind() == io::ErrorKind::NotFound
+                ) =>
+        {
+            return Ok(None);
+        }
+        Err(e) => {
+            return Err(io::Error::new(
+                e.kind(),
+                t!("读不了 {path}，未改动：{e}", path = file.display(), e),
+            ))
+        }
+    };
+    Code::parse(&text).map(Some).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            t!(
+                "{path} 格式不对，未改动：{e}",
+                path = file.display(),
+                e = "invalid machine code"
+            ),
+        )
+    })
+}
+
 /// The machine's pairing code, made on first use, readable only by this user.
 /// A replaced code's token hash goes to `remote-code-retired`, so the relay can tell a
 /// phone still on it to pair again.
 pub fn machine_code(socket: &Path, new: bool) -> io::Result<Code> {
-    let file = socket.with_file_name("remote-code");
-    let read = || -> io::Result<Option<Code>> {
-        let text = match std::fs::read_to_string(&file) {
-            Ok(text) => text,
-            Err(e)
-                if e.kind() == io::ErrorKind::NotFound
-                    && matches!(
-                        std::fs::symlink_metadata(&file),
-                        Err(m) if m.kind() == io::ErrorKind::NotFound
-                    ) =>
-            {
-                return Ok(None);
-            }
-            Err(e) => {
-                return Err(io::Error::new(
-                    e.kind(),
-                    t!("读不了 {path}，未改动：{e}", path = file.display(), e),
-                ))
-            }
-        };
-        Code::parse(&text).map(Some).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                t!(
-                    "{path} 格式不对，未改动：{e}",
-                    path = file.display(),
-                    e = "invalid machine code"
-                ),
-            )
-        })
-    };
+    let read = || saved_code(socket);
     if !new {
         if let Some(code) = read()? {
             return Ok(code);
@@ -513,7 +520,7 @@ pub fn machine_code(socket: &Path, new: bool) -> io::Result<Code> {
         None => (),
     }
     let code = Code::generate()?;
-    write_private(&file, code.text().as_bytes())?;
+    write_private(&code_file(socket), code.text().as_bytes())?;
     Ok(code)
 }
 

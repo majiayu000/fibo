@@ -11,7 +11,7 @@ pub(in crate::host::client) fn send(
     idle_input: Option<u64>,
 ) -> io::Result<()> {
     if text.trim().is_empty() {
-        return Err(io::Error::other(t!("没有要发送的文字")));
+        return Err(not_typed(io::Error::other(t!("没有要发送的文字"))));
     }
     let (bound, submit) = {
         let host = lock(shared)?;

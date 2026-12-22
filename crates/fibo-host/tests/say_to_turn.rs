@@ -58,6 +58,15 @@ fn wait_turn(h: &Host, id: &str, turn: &str, phase: status::Phase) -> ControlTar
 }
 
 fn say(id: &str, target: &ControlTarget, request: &RequestId) -> Request {
+    say_if(id, target, request, None)
+}
+
+fn say_if(
+    id: &str,
+    target: &ControlTarget,
+    request: &RequestId,
+    idle_input: Option<u64>,
+) -> Request {
     Request::Once {
         request: request.clone(),
         inner: Box::new(Request::ControlAgent {
@@ -65,7 +74,7 @@ fn say(id: &str, target: &ControlTarget, request: &RequestId) -> Request {
             target: target.clone(),
             action: AgentControl::Say {
                 text: TEXT.into(),
-                idle_input: None,
+                idle_input,
             },
         }),
     }
@@ -156,4 +165,88 @@ fn an_open_approval_takes_no_message() {
     );
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(fs::read(&captured).unwrap(), b"");
+}
+
+/// Shows `screen` and takes no paste until `go` exists, then clears it and takes one.
+fn opens_later(h: &Host, name: &str, screen: &str) -> (String, PathBuf, PathBuf) {
+    let (captured, go) = (
+        h.root.join(format!("{name}-input")),
+        h.root.join(format!("{name}-go")),
+    );
+    let script = h.root.join(format!("{name}.py"));
+    let json = |s: &str| serde_json::to_string(s).unwrap();
+    fs::write(
+        &script,
+        format!(
+            "import os,time,tty\ntty.setraw(0)\nf=open({},'wb',buffering=0)\nprint({}+'READY',flush=True)\nwhile not os.path.exists({}): time.sleep(.02)\nprint('\\x1b[2J\\x1b[H\\x1b[?2004hPASTE',flush=True)\nwhile True: f.write(os.read(0,4096))\n",
+            json(&captured.to_string_lossy()),
+            json(&screen.replace('\n', "\r\n")),
+            json(&go.to_string_lossy()),
+        ),
+    )
+    .unwrap();
+    let run = format!("python3 {}", shell_quote(&script.to_string_lossy()));
+    (run, captured, go)
+}
+
+/// Refused before the first byte, the same request is sent for real once it can be; after
+/// that its id has its answer and types nothing more.
+fn refused_then_sent(h: &Host, name: &str, request: Request, go: &Path, captured: &Path) {
+    h.call(request.clone()).unwrap_err();
+    assert_eq!(fs::read(captured).unwrap(), b"");
+    fs::write(go, "").unwrap();
+    h.wait_screen(name, "PASTE");
+    let until = Instant::now() + Duration::from_secs(20);
+    // The menu's facts leave a moment after its screen does.
+    while let Err(why) = h.call(request.clone()) {
+        assert!(Instant::now() < until, "{name}: still refused: {why}");
+        assert_eq!(fs::read(captured).unwrap(), b"");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    h.call(request).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+}
+
+#[test]
+fn a_message_refused_before_typing_is_typed_when_sent_again() {
+    let h = Host::start();
+    let done = [
+        codex_event("task_started", "one"),
+        codex_event("task_complete", "one"),
+    ];
+    for (name, reply) in [("button", false), ("reply", true)] {
+        let (run, captured, go) = opens_later(&h, name, "");
+        h.codex(name, &h.root, &done, &run);
+        h.wait_screen(name, "READY");
+        let seen = wait_turn(&h, name, "one", status::Phase::Idle);
+        let idle = reply.then(|| h.workspace().review_input(&seen.session).unwrap());
+        let request = say_if(name, &seen, &RequestId::fresh(), idle);
+        refused_then_sent(&h, name, request, &go, &captured);
+        assert_eq!(
+            fs::read(&captured).unwrap(),
+            format!("{PASTED}\r").as_bytes(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_message_an_approval_held_back_is_typed_once_it_is_gone() {
+    let h = Host::start();
+    let menu = include_str!("fixtures/screens/codex/approval-cargo-test.txt");
+    let (run, captured, go) = opens_later(&h, "held", menu);
+    h.codex("held", &h.root, &[codex_event("task_started", "one")], &run);
+    h.wait_screen("held", "Yes");
+    let w = h.workspace();
+    let session = w.current_agent("held").unwrap().id.clone();
+    let target = ControlTarget {
+        turn: w.current_turn(&session).unwrap_or_default().into(),
+        session,
+    };
+    let request = say("held", &target, &RequestId::fresh());
+    refused_then_sent(&h, "held", request, &go, &captured);
+    assert_eq!(
+        fs::read(&captured).unwrap(),
+        format!("{PASTED}\t").as_bytes()
+    );
 }

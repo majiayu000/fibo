@@ -555,6 +555,8 @@ async fn duplicate_wopen_id_clears_previous_open_session_from_live() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[path = "new_code_tests.rs"]
+mod new_code;
 #[path = "regressions.rs"]
 mod regressions;
 
