@@ -57,6 +57,13 @@ function AgentCard({ r, t }: { r: Reading; t: Theme }) {
   );
 }
 
+// Keep the header in step with AgentCard when the cached readings stop changing.
+function ReadingAge({ at, gone }: { at: number; gone: boolean }) {
+  useNow();
+  const when = ago(at);
+  return gone ? tr('断开前 · {when}的读数', { when }) : tr('{when}更新', { when });
+}
+
 /** One computer's readings: live while it is on, what it last said once it is off. */
 function MachineQuota({ m, named, t }: { m: Machine; named: boolean; t: Theme }) {
   const { id, link: { device } } = m;
@@ -89,8 +96,7 @@ function MachineQuota({ m, named, t }: { m: Machine; named: boolean; t: Theme })
 
   const view = quotaView(m.status === 'online', m.ops.includes('quota'), saved);
   const newest = saved?.reduce((n, a) => Math.max(n, a.at), 0);
-  const when = newest ? ago(newest) : '';
-  const line = view === 'gone' ? (when ? tr('断开前 · {when}的读数', { when }) : tr('断开前')) : when ? tr('{when}更新', { when }) : '';
+  const line = newest ? <ReadingAge at={newest} gone={view === 'gone'} /> : view === 'gone' ? tr('断开前') : '';
 
   return (
     <View style={{ gap: 14 }}>
