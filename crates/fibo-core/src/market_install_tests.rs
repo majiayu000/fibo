@@ -384,6 +384,8 @@ fn what_a_crash_left_is_cleared_and_a_lost_plugin_comes_back() {
     assert!(ambiguous, "an older install left no proof it completed");
 }
 
+#[path = "market_install_edited_tests.rs"]
+mod edited;
 #[path = "market_install_recovery_tests.rs"]
 mod recovery;
 
