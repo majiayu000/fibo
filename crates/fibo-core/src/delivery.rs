@@ -12,7 +12,9 @@ use std::time::{Duration, SystemTime};
 /// How long the window and the CLI keep resending before saying the outcome is unknown:
 /// longer than a host takes to restart and hand its terminals over.
 pub const PATIENCE: Duration = Duration::from_secs(10);
-const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long one try waits for the reply. Work a host does before it answers has to end well
+/// within this, or the sender gives up on something that then happens anyway.
+pub const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 
 // One per request and gone once read: the size of a workspace reply costs nothing.
 #[allow(clippy::large_enum_variant)]

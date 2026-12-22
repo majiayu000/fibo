@@ -11,8 +11,11 @@ use std::time::{Duration, Instant};
 
 /// How long the ssh try at join waits for the machine before keeping only the relay.
 const SSH_TRY_SECONDS: &str = "5";
-/// The whole try, for a machine that lets ssh in and then never answers.
-const SSH_TRY: Duration = Duration::from_secs(10);
+/// The whole try, for a machine that lets ssh in and then never answers. The window that
+/// asked for the join takes its pairing back when no reply comes in `ATTEMPT_TIMEOUT`, so
+/// this ends first and leaves the reply time to travel.
+const SSH_TRY: Duration = Duration::from_secs(7);
+const _: () = assert!(SSH_TRY.as_secs() + 3 <= fibo_core::delivery::ATTEMPT_TIMEOUT.as_secs());
 
 /// What `join` did to the machine it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
