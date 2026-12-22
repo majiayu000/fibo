@@ -147,6 +147,7 @@ impl Workbench {
                 )
             })
             .collect();
+        let pr = self.pr_status(s, cx);
         let mut main = div()
             .id("drawer-main")
             .flex_1()
@@ -207,6 +208,7 @@ impl Workbench {
                             .child(said),
                     ),
             )
+            .children(pr.as_ref().and_then(|pr| self.ci_fix_section(s, pr, cx)))
             .child(actions);
         if !asks.is_empty() {
             main = main.child(section(t!("你问过"))).children(asks);
@@ -230,7 +232,7 @@ impl Workbench {
         if let Some(branch) = self.git_branch(&s.cwd, cx) {
             props.push(prop(t!("分支"), div().into_any_element(), branch));
         }
-        if let Some(pr) = self.pr_status(s, cx) {
+        if let Some(pr) = pr {
             let (text, tone) = super::super::pr_status::pr_words(&pr);
             let url = pr.url.clone();
             let mark = div()

@@ -68,7 +68,7 @@ impl Workbench {
             settings: self.settings.is_some(),
             diagnostics: self.diagnostics.is_some(),
             search: self.search.is_open(),
-            confirm: self.layout.confirm_close.is_some(),
+            confirm: self.layout.confirm_close.is_some() || self.overview.ci.is_open(),
             menu: self.menu_open(),
             peek: self.peek.is_some(),
             hosted: self.hosts.showing.is_some(),

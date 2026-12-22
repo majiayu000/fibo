@@ -45,6 +45,18 @@ impl Target {
         })
     }
 
+    /// The turn a client saw, on the terminal that shows it now.
+    pub(super) fn of(host: &Host, id: &str, target: &ControlTarget) -> io::Result<Self> {
+        agent_control::session(&host.workspace, id, target)?;
+        let live = (host.terminals.get(id).cloned())
+            .ok_or_else(|| io::Error::other("terminal not found"))?;
+        Ok(Self {
+            live,
+            control: Some(target.clone()),
+            strict: true,
+        })
+    }
+
     fn check_session(&self, host: &Host, id: &str) -> io::Result<()> {
         if let Some(target) = &self.control {
             agent_control::session(&host.workspace, id, target)?;

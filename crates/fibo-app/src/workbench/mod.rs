@@ -291,6 +291,7 @@ mod pace;
 mod pane_menu;
 mod pressure;
 use overview::OverviewState;
+mod ci_fix;
 mod palette;
 mod pr_status;
 use palette::Search;
@@ -556,6 +557,7 @@ impl Workbench {
                 show_hidden: false,
                 agent: None,
                 drawer: None,
+                ci: Default::default(),
                 drop_over: None,
                 lift: None,
                 lift_seq: 0,

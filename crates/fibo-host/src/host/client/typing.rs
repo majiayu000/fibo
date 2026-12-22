@@ -1,6 +1,8 @@
 //! Text, named keys and raw input typed into a terminal from outside its pane.
 use super::*;
 
+pub(super) mod say;
+
 /// A paste from outside the app, plus Enter as its own write: an Agent that sees the
 /// Enter inside the paste would take it as a newline in the prompt, not a submit.
 pub(in crate::host) fn send_text(
@@ -176,7 +178,9 @@ pub(super) fn send_message(
             let bytes = if bracketed {
                 format!("\x1b[200~{text}\x1b[201~")
             } else if text.contains(['\n', '\r']) {
-                return Err(io::Error::other(t!("程序未启用安全粘贴，不能发送多行文本")));
+                return Err(not_typed(io::Error::other(t!(
+                    "程序未启用安全粘贴，不能发送多行文本"
+                ))));
             } else {
                 text.to_owned()
             };

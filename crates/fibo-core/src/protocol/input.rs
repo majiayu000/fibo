@@ -44,6 +44,11 @@ pub enum AgentControl {
         choice: String,
         allow_full: bool,
     },
+    /// A whole message for this turn: Enter when it is idle, the Agent's queue key while it
+    /// works. Hosts before it refuse it rather than send it to whatever turn is there.
+    Say {
+        text: String,
+    },
 }
 
 /// The prompt and scope a remote client saw before answering it.
