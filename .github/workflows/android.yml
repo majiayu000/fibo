@@ -1,0 +1,85 @@
+name: Android package
+
+# Makes an APK people can install to test. It stays an artifact of this run: nothing here
+# publishes to a release or a store (docs/phone-app/release-prep.md).
+on:
+  workflow_dispatch:
+    inputs:
+      abis:
+        description: Processor types, comma-separated
+        default: arm64-v8a
+      release_key:
+        description: Also sign with the release key (needs the secrets below)
+        type: boolean
+        default: false
+  # Only when the packaging itself changes; a full native build is too slow for every one.
+  pull_request:
+    paths: ['.github/workflows/android.yml', 'mobile/tools/*-android.sh', 'mobile/app.json', 'mobile/app.config.js', 'mobile/bun.lock', 'mobile/plugins/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      FIBO_ANDROID_ABIS: ${{ inputs.abis || 'arm64-v8a' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.3.14
+      - name: Build the APK from this checkout
+        run: JAVA_HOME="$JAVA_HOME_17_X64" bash mobile/tools/build-android.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: Fibo-Android-test-signed
+          path: target/android/
+          retention-days: 14
+          if-no-files-found: error
+
+  # Its own machine: the build runs code from hundreds of packages, and none of it may see
+  # the key (docs/decisions/2026-11-16-catalog-signing-isolation.md). Only started by hand.
+  sign:
+    if: github.event_name == 'workflow_dispatch' && inputs.release_key && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Fibo-Android-test-signed
+          path: unsigned
+      - name: Replace the test signature with the release key
+        shell: bash # adds pipefail, so a refused key is not hidden behind tee
+        env:
+          KEYSTORE_BASE64: ${{ secrets.FIBO_ANDROID_KEYSTORE_BASE64 }}
+          FIBO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.FIBO_ANDROID_KEYSTORE_PASSWORD }}
+          FIBO_ANDROID_KEY_ALIAS: ${{ secrets.FIBO_ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::No release key yet: set FIBO_ANDROID_KEYSTORE_BASE64, FIBO_ANDROID_KEYSTORE_PASSWORD and FIBO_ANDROID_KEY_ALIAS (docs/phone-app/release-prep.md)"
+            exit 1
+          fi
+          umask 077
+          export FIBO_ANDROID_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$FIBO_ANDROID_KEYSTORE"' EXIT
+          base64 -d <<<"$KEYSTORE_BASE64" > "$FIBO_ANDROID_KEYSTORE"
+          unset KEYSTORE_BASE64
+          mkdir -p target/android-release
+          in="$(ls unsigned/*-test.apk)"
+          out="target/android-release/$(basename "${in%-test.apk}").apk"
+          JAVA_HOME="$JAVA_HOME_17_X64" bash mobile/tools/sign-android.sh "$in" "$out" | tee target/android-release/build-manifest.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Fibo-Android-release-signed
+          path: target/android-release/
+          retention-days: 14
+          if-no-files-found: error
