@@ -377,6 +377,25 @@ describe('the space filter hides nothing silently', () => {
     expect(s.elsewhere).toBe(0);
     expect(s.waiting).toBe(1);
   });
+  test('a newer background card never renames the mixed running group or changes its order', () => {
+    for (const updated of [1, 3]) {
+      const bg = card('bg', 'background', updated, { status_label: '等后台' });
+      const run = card('run', 'running', 2, { status_label: '在跑' });
+      const group = lay([bg, run], null).running;
+      expect(foldLabel(group)).toBe('在跑 · 2');
+      expect(ids(group)).toEqual(updated === 3 ? ['bg', 'run'] : ['run', 'bg']);
+      expect(foldLabel(lay([bg], null).running)).toBe('等后台 · 1');
+    }
+  });
+  test('other spaces use the running group label even if a background card comes first', () => {
+    const cards = [
+      at('a', card('here', 'paused')),
+      at('b', card('bg', 'background', 2, { status_label: '等后台' })),
+      at('b', card('run', 'running', 1, { status_label: '在跑' })),
+    ];
+    expect(elsewhereLine(lay(cards, 'a'))).toEqual({ asks: '', runs: '其他空间 2 个在跑' });
+    expect(elsewhereLine(lay([...cards, at('b', approval('ask'))], 'a'))).toEqual({ asks: '其他空间还有 1 件等你', runs: ' · 2 个在跑' });
+  });
   test('what runs elsewhere is said too, or a filter hides every 在跑 without a word', () => {
     const run = (id: string) => card(id, 'running', 0, { status_label: '在跑' });
     // On a real phone: mooring shown, its 5 等你验收 listed, the 4 在跑 all in other spaces.
@@ -490,6 +509,35 @@ describe('the home screen', () => {
     expect(namesComputer([{ name: 'a', status: 'online' }, { name: 'b', status: 'online' }])).toBe(true);
   });
 
+  test('Windows directory words take either slash, including for deferred and done cards', () => {
+    const m = {
+      ...one([
+        card('drive', 'running', 0, { title: 'Build', cwd: 'C:\\My Work\\Fibo' }),
+        card('slash', 'running', 0, { space: 'b', cwd: 'D:/work/fibo', outcome: 'deferred' }),
+        card('unc', 'review', 0, { space: 'b', cwd: '\\\\?\\UNC\\Team\\Share\\Fibo', outcome: 'done' }),
+      ]),
+      spaces: { s: 'Dev', b: 'Other' },
+    };
+    const a = arrange([m], []);
+    expect(ids(searchCards(a, 'build c:/my work/FIBO', null))).toEqual(['drive']);
+    expect(ids(searchCards(a, 'work\\fibo', null))).toEqual(['drive', 'slash']);
+    expect(ids(searchCards(a, 'work/fibo', 'Other'))).toEqual(['slash']);
+    expect(ids(searchCards(a, '//team/share/fibo', null))).toEqual(['unc']);
+  });
+
+  test('only Windows directories get slash aliases, not POSIX names, titles, spaces or branches', () => {
+    const m = {
+      ...one([
+        card('unix', 'running', 0, { cwd: '/src/one\\two' }),
+        card('win', 'running', 0, { cwd: 'C:\\Else', title: 'one\\two', branch: 'feature/thing' }),
+      ]),
+      spaces: { s: 'group\\name' },
+    };
+    const a = arrange([m], []);
+    for (const q of ['one/two', 'group/name', 'feature\\thing', '\\\\?\\']) expect(searchCards(a, q, null)).toEqual([]);
+    expect(ids(searchCards(a, 'one\\two', null))).toEqual(['unix', 'win']);
+  });
+
   test('search finds title, space and directory, in 稍后提醒 and 已处理 too, narrowed to a space', () => {
     const m = {
       ...one([
@@ -541,4 +589,23 @@ test('the chosen space chip scrolls into sight, and a chip in sight stays put', 
   expect(revealX({ x: 20, width: 100 }, 300, 1080, 18)).toBe(2);
   expect(revealX({ x: 400, width: 100 }, 0, 1080, 18)).toBeNull();
   expect(revealX({ x: 400, width: 100 }, 0, 0, 18)).toBeNull();
+});
+
+test('an unnamed Windows workspace shares the matching project chip across computers', () => {
+  for (const cwd of ['C:\\dev\\Fibo', '\\\\home\\share\\Fibo\\', 'd:/work\\Fibo', '\\\\?\\D:\\src\\Fibo']) {
+    const win = machine([card('win', 'running', 2, { cwd })], 'win');
+    const mac = machine([card('mac', 'running', 1, { cwd: '/Users/dev/Fibo' })], 'mac');
+    const other = machine([card('other', 'running', 0, { cwd: '/work/Other' })], 'other');
+    const a = arrange([win, mac, other], []);
+    const shelf = shelve(a, 'Fibo');
+    expect(shelf.chips.find((chip) => chip.name === 'Fibo')?.count).toBe(2);
+    expect(ids(shelf.running)).toEqual(['win', 'mac']);
+    expect(ids(searchCards(a, '', 'Fibo'))).toEqual(['win', 'mac']);
+    win.spaces.s = 'My project';
+    expect(spaceName(win, win.cards[0])).toBe('My project');
+  }
+  for (const [cwd, expected] of [['/tmp/A\\B', 'A\\B'], ['C:\\', 'C:\\'], ['', 's']]) {
+    const c = card('x', 'running', 0, { cwd });
+    expect(spaceName(machine([c]), c)).toBe(expected);
+  }
 });

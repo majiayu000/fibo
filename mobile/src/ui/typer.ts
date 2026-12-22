@@ -8,7 +8,7 @@ export const TICK_MS = 30;
 const CATCH_UP = 20;
 
 /** The box one tick later: back to where both agree, then a step toward `to`. */
-export function step(shown: string, to: string): string {
+export function step(shown: string, to: string, elapsed = 0): string {
   const a = [...shown];
   const b = [...to];
   let same = 0;
@@ -16,7 +16,9 @@ export function step(shown: string, to: string): string {
   // Words the recognizer took back go at once: typing them away again reads as a stutter.
   if (same < a.length) return b.slice(0, same).join('');
   const left = b.length - same;
-  return b.slice(0, same + Math.max(1, Math.ceil(left / CATCH_UP))).join('');
+  // Divide the suffix by the ticks still available, not a fresh budget each time.
+  const remaining = Math.max(1, CATCH_UP - elapsed);
+  return b.slice(0, same + Math.max(1, Math.ceil(left / remaining))).join('');
 }
 
 export type Typer = {
@@ -31,6 +33,7 @@ export type Typer = {
 export function useTyper(setText: (text: string) => void): Typer {
   const shown = useRef('');
   const target = useRef('');
+  const elapsed = useRef(0);
   const tick = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const set = useRef(setText);
   set.current = setText;
@@ -46,13 +49,17 @@ export function useTyper(setText: (text: string) => void): Typer {
       stop();
       shown.current = text;
       target.current = text;
+      elapsed.current = 0;
     },
     to: (text) => {
+      // A repeated partial transcript must not restart the same countdown.
+      if (text !== target.current) elapsed.current = 0;
       target.current = text;
       if (tick.current) return;
       tick.current = setInterval(() => {
         if (shown.current === target.current) return stop();
-        shown.current = step(shown.current, target.current);
+        shown.current = step(shown.current, target.current, elapsed.current);
+        elapsed.current++;
         set.current(shown.current);
       }, TICK_MS);
     },

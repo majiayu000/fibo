@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
 import { mergeChat, readChatPage, type HistoryPage, type HistoryMessage } from '../src/remote/chatHistory';
+import { closed, opened } from '../src/ui/opening';
 
 const message = (seq: number, text: string): HistoryMessage => ({ seq, text, at: seq, role: 'agent' });
 const page = (generation: string, messages: HistoryMessage[]): HistoryPage<HistoryMessage> =>
@@ -65,6 +66,22 @@ test('offline chat belongs to the pairing that saved it', () => {
     currentAfterClear: 'Confirmed history', currentHistory: 'Confirmed history',
     unpaired: null, unpairedWrote: false,
   });
+});
+
+test('each opening of the terminal sheet starts with a fresh snapshot', () => {
+  const first = opened({ visible: false, id: 0 });
+  expect(first).toEqual({ visible: true, id: 1 });
+  expect(opened(first)).toBe(first);
+  // Closing keeps the key for the animation; the next opening gets another.
+  const shut = closed(first, 1);
+  expect(shut).toEqual({ visible: false, id: 1 });
+  const second = opened(shut);
+  expect(second.id).toBe(2);
+  expect(closed(second, 1)).toBe(second);
+  const route = readFileSync(new URL('../src/app/chat.tsx', import.meta.url), 'utf8');
+  expect(route.includes('onPress: term.open')).toBe(true);
+  expect(route.includes('onTerminal={term.open}')).toBe(true);
+  expect(route).toMatch(/<TerminalSheet key=\{term\.id\} visible=\{term\.visible\}/);
 });
 
 test('the chat route remounts its read state when the selected machine is paired again', () => {
