@@ -89,7 +89,11 @@ impl Host {
         let wait = self.waits.get(terminal)?;
         let screen = self.screen_waits.get(terminal).filter(|s| s.waiting())?;
         let s = self.workspace.current_agent(terminal)?;
-        if wait.session != s.id || approval::folded(screen) || screen.display_only() {
+        if wait.session != s.id
+            || approval::folded(screen)
+            || screen.display_only()
+            || self.plan_read_as_approval(terminal, screen)
+        {
             return None;
         }
         if crate::screen_plan::requires_context(screen) && screen.context.is_none() {

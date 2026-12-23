@@ -146,6 +146,59 @@ fn a_failed_hangup_still_force_stops_its_live_terminal() {
     assert!(began.elapsed() >= HANGUP_GRACE);
 }
 
+/// The kernel's own answer, not a made up one: the leader has exited and nobody reaped it,
+/// as a foreground job is for a moment after its shell is hung up (44 of 105 CI retries).
+#[test]
+fn a_group_that_only_has_an_unreaped_process_is_stopped() {
+    let (mut child, master) = pty::spawn(
+        &["/bin/sh".into(), "-c".into(), "exec sleep 600".into()],
+        Path::new("/tmp"),
+        80,
+        24,
+        "hangup-zombie-test",
+        "15;0",
+    )
+    .unwrap();
+    let terminal = terminal(child.id(), master);
+    let answers = std::cell::RefCell::new(vec![]);
+    let stopped = stop_terminal_with(&terminal, |group| {
+        fibo_platform::process::kill_group(group)?;
+        let until = Instant::now() + Duration::from_secs(5);
+        while !fibo_platform::process::group_members(group).is_empty() && Instant::now() < until {
+            // Linux still lists a zombie in its group, and signals it without an error.
+            if cfg!(target_os = "linux") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let again = fibo_platform::process::hang_up_group(group);
+        let code = again.as_ref().err().and_then(io::Error::raw_os_error);
+        answers.borrow_mut().push(code);
+        again
+    });
+    child.wait().unwrap();
+    #[cfg(target_os = "macos")]
+    assert_eq!(answers.borrow()[..], [Some(libc::EPERM)]);
+    stopped.unwrap();
+}
+
+/// `sudo` in the foreground: macOS keeps its birth from this account, so it is not in the
+/// saved members, and the signal really was refused.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_refused_hangup_of_another_accounts_process_is_still_reported() {
+    assert_eq!(fibo_platform::inspect::started_micros(1), None);
+    let launchd = HandedStopGroup {
+        id: 1,
+        members: vec![],
+    };
+    // Nothing is sent: only the answer is played back.
+    let refused = stop::hang_up_groups(&[launchd], |_| {
+        Err(io::Error::from_raw_os_error(libc::EPERM))
+    });
+    assert_eq!(refused.unwrap_err().raw_os_error(), Some(libc::EPERM));
+}
+
 #[test]
 fn a_failed_final_exit_is_retried_without_another_notification() {
     let (mut host, root) = crate::host::tests::fixture();

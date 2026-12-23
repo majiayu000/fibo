@@ -531,8 +531,11 @@ impl Parser {
                     self.phase(Turn::Waiting, "", at, source);
                 }
                 self.child_wait_from = None;
-                self.card.waiting = question;
-                self.card.choices = choices;
+                // An empty plan adds nothing to one the log already told.
+                if question != PLAN_UNREAD || !waits_on_plan(&self.card) {
+                    self.card.waiting = question;
+                    self.card.choices = choices;
+                }
             }
             "PermissionRequest" => self.wait(tk!("CLI 请求工具审批（Hook）"), at, source),
             "Notification" => match facts.notification.as_deref() {
@@ -776,12 +779,13 @@ pub fn hook_facts(v: &Value) -> HookFacts {
     }
 }
 mod hook_question;
+pub use hook_question::waits_on_plan;
 pub(crate) use hook_question::{
-    claude_plan_args, is_plan_file, question_choices, question_summary,
+    claude_plan_args, is_plan_file, question_choices, question_summary, show_logged_plan,
 };
 use hook_question::{
     hook_question, is_async_question_tool, is_question_tool, keeps_async_question, plan_waiting,
-    PLAN_PATH,
+    PLAN_PATH, PLAN_UNREAD,
 };
 #[cfg(test)]
 mod tests;

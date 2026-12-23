@@ -43,6 +43,10 @@ fn read_ask(socket: &Path, terminal: &str) -> io::Result<rp::Ask> {
             if let Some(ask) = w.content.get(&s.id).and_then(|c| asked_over_api(c)) {
                 return Ok(ask);
             }
+            // The host takes no answer for a plan, whatever its menu looks like.
+            if (w.content.get(&s.id)).is_some_and(|c| fibo_host::content::waits_on_plan(c)) {
+                return Err(io::Error::other(t!("画面上现在没有审批")));
+            }
         }
     }
     let tail = screen(socket, terminal)?;
