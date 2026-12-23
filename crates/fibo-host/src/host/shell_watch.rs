@@ -8,6 +8,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Instant;
 
+mod first_look;
+
 /// How often to check for new targets when nothing has poked.
 const IDLE: Duration = Duration::from_secs(30);
 /// After a restart, how long a stored shell with no verdict yet still counts as a job.
@@ -21,6 +23,8 @@ pub(super) struct ShellWatch {
     /// Session -> (task id, command) from its last Stop. Memory only: a command line may
     /// hold a secret, so it is never stored or sent.
     commands: HashMap<String, Tasks>,
+    /// Session -> when its last Stop listed shells, until `FIRST_LOOK` is over.
+    listed_at: HashMap<String, Instant>,
     /// (session, task id) -> the judgment so far.
     judged: HashMap<(String, String), Judged>,
     /// Sessions whose log was already searched for commands a restart lost.
@@ -50,8 +54,10 @@ impl ShellWatch {
             .retain(|(s, id), _| s != session || tasks.iter().any(|(t, _)| t == id));
         if tasks.is_empty() {
             self.commands.remove(session);
+            self.listed_at.remove(session);
         } else {
             self.commands.insert(session.into(), tasks);
+            self.listed_at.insert(session.into(), Instant::now());
         }
         self.poke();
     }
@@ -118,11 +124,15 @@ impl ShellWatch {
     }
     /// Whether this task of `session` is a job, by what the looks so far found. With no
     /// look yet, a host that just restarted takes it for one: claiming work for a minute
-    /// is better than calling you over to a session that is still working.
+    /// is better than calling you over to a session that is still working. The same for one
+    /// a Stop has just listed: its first look is seconds away.
     pub(super) fn job(&self, session: &str, task: &str) -> bool {
         match self.judged.get(&(session.to_owned(), task.to_owned())) {
             Some(j) => j.job,
-            None => self.settling() && !self.search_found_nothing(session),
+            None => {
+                self.awaits_first_look(session)
+                    || self.settling() && !self.search_found_nothing(session)
+            }
         }
     }
     /// The port this task of `session` listens on, by the latest look.
@@ -138,6 +148,7 @@ impl ShellWatch {
     pub(super) fn why(&self, session: &str, task: &str) -> &'static str {
         match self.judged.get(&(session.to_owned(), task.to_owned())) {
             Some(j) => j.why.label(),
+            None if self.awaits_first_look(session) => fibo_core::t!("刚停下，还没看过进程"),
             None if self.job(session, task) => "宿主刚重启，还没看过进程",
             None if self.search_found_nothing(session) => fibo_core::t!("日志里未找到这条命令"),
             None => fibo_core::t!("尚未确认这条命令的进程"),
@@ -363,13 +374,14 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
         let Some(shared) = weak.upgrade() else {
             return;
         };
-        let Ok(lost) = lock(&shared).map(|mut host| {
-            if host.shell_watch.just_settled() {
+        let Ok((lost, waiting)) = lock(&shared).map(|mut host| {
+            let over = host.shell_watch.first_looks_over();
+            if host.shell_watch.just_settled() || over {
                 if let Err(e) = host.bump_overlay_revision() {
                     log::warn!("background shells: {e}");
                 }
             }
-            host.shells_lost()
+            (host.shells_lost(), !host.shell_watch.listed_at.is_empty())
         }) else {
             return;
         };
@@ -396,8 +408,9 @@ pub(super) fn start(shared: &Shared) -> io::Result<()> {
         }
         drop(shared);
         if targets.is_empty() && looking.is_empty() {
-            // A failed log read needs a retry even when nothing else is being watched.
-            if failed {
+            // A failed log read needs a retry even when nothing else is being watched, and a
+            // Stop whose agent is not found yet its `FIRST_LOOK` ended.
+            if failed || waiting {
                 if !wait_for_next_look(&rx, Duration::from_secs(shells::EVERY)) {
                     return;
                 }
