@@ -8,6 +8,7 @@ use crate::ui::widgets::gauge;
 use fibo_core::agent::Agent;
 use fibo_core::quota::{NEAR, OVER, Quota, Window as QuotaWindow};
 
+mod awake;
 mod sessions;
 
 /// Which of the bar's popovers is open.
@@ -120,6 +121,7 @@ impl Workbench {
             }))
             .child(host)
             .child(div().flex_1())
+            .children(self.awake_item(fit.working, cx))
             .children(self.update_item(cx))
             .children(fit.working.then(|| self.hook_item(cx)).flatten())
             .child(self.quota_cells(cx))

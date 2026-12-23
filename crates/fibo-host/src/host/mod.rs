@@ -23,6 +23,8 @@ mod agent_run;
 mod approval;
 mod archive;
 mod association;
+mod awake;
+mod background_jobs;
 mod brief;
 mod client;
 mod events;
@@ -141,6 +143,8 @@ struct Host {
     shell_watch: shell_watch::ShellWatch,
     /// Sends what the user ticked to go out later (`Workspace::scheduled`).
     scheduler: scheduled::Scheduler,
+    /// Wakes what keeps this computer awake (`Settings::keep_awake`).
+    keeper: awake::Keeper,
 }
 struct BusyCue {
     session: String,
@@ -271,6 +275,7 @@ impl Host {
                 .map_err(io::Error::other)?,
         );
         status::offer_recognition(self, payload);
+        self.poke_keeper();
         Ok(())
     }
     fn observe_processes(

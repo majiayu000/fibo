@@ -80,6 +80,7 @@ fn settings_and_notification_receipts_survive_restart() {
         stale_days: 7,
         away_minutes: 45,
         default_agent: Agent::Claude,
+        keep_awake: true,
     };
     db.save(&before, &after).unwrap();
     assert!(db.claim_notification("session", "turn1:waiting").unwrap());
