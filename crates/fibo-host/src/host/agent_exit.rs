@@ -177,6 +177,8 @@ mod tests {
             assert_eq!((&kept.start, kept.exit), (&start, Some(3)));
             host.commands_finished("t", None, vec![finished(0, false)]);
             assert!(host.recognition.terminal_launches.is_empty());
+            // Windows removes no folder with the store in it still open.
+            drop(host);
             std::fs::remove_dir_all(root).unwrap();
         }
     }
