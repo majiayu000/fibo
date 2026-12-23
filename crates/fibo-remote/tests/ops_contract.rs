@@ -5,7 +5,10 @@ use fibo_remote::{
     asks::{TrustAsk, UpdateAsk},
     cards::{AgentControls, ContinueAfter, Todo, TodoNote, WaitKind},
     ops::{is_capability, is_rpc_op, CAPABILITIES, OPS},
-    protocol::{AgentChoice, AgentChoices, Card, Hello, List, Machine, Phase, Space, VERSION},
+    protocol::{
+        AgentChoice, AgentChoices, Card, Chat, FileLines, Hello, List, Machine, Message, Phase,
+        Space, Speaker, Stop, Tools, VERSION,
+    },
     role::Role,
     subagent::{Subagent, Workflow, WorkflowStep},
     usage::{AgentQuota, QuotaWindow, Quotas},
@@ -89,6 +92,7 @@ fn sample_card() -> Card {
             effort: true,
             suggestion: true,
             busy_input: Some("steer".into()),
+            tools: Some(true),
         }),
         id: "term-1".into(),
         space: "sp-1".into(),
@@ -115,6 +119,7 @@ fn sample_card() -> Card {
         }),
         column: Some("needs".into()),
         note: Some("Shared daemon".into()),
+        note_why: Some("Send the first message to link it".into()),
         turn: Some("turn-7".into()),
         outcome: Some("open".into()),
         reminder_due: true,
@@ -222,6 +227,38 @@ fn sample_agent_choices() -> AgentChoices {
     }
 }
 
+fn sample_chat() -> Chat {
+    let tools = Tools {
+        commands: 1,
+        files: vec![FileLines {
+            path: "src/lib.rs".into(),
+            added: 3,
+            removed: 1,
+        }],
+        took: 42,
+        calls: 2,
+    };
+    Chat {
+        session: "sess-1".into(),
+        generation: "gen-1".into(),
+        messages: vec![Message {
+            seq: 4097,
+            at: 1_765_000_000,
+            role: Speaker::Agent,
+            text: "Starting".into(),
+            tools: Some(tools.clone()),
+        }],
+        more: true,
+        partial: true,
+        stops: vec![Stop {
+            seq: 12_289,
+            at: 1_765_000_060,
+            label: "停下了".into(),
+            tools,
+        }],
+    }
+}
+
 fn sample_hello_reply() -> Hello {
     Hello {
         version: VERSION,
@@ -257,6 +294,7 @@ fn build_contract() -> Value {
     let list_val = serde_json::to_value(&list).unwrap();
     let hello = sample_hello_reply();
     let hello_val = serde_json::to_value(&hello).unwrap();
+    let chat_val = serde_json::to_value(sample_chat()).unwrap();
     let choices_val = serde_json::to_value(sample_agent_choices()).unwrap();
 
     let wait_kinds = [
@@ -286,6 +324,10 @@ fn build_contract() -> Value {
         "ListReply": keys_of(&list_val),
         "HelloReply": keys_of(&hello_val),
         "ContinueAfter": keys_of(&card_val["continue_after"]),
+        "Chat": keys_of(&chat_val),
+        "Message": keys_of(&chat_val["messages"][0]),
+        "Stop": keys_of(&chat_val["stops"][0]),
+        "Tools": keys_of(&chat_val["stops"][0]["tools"]),
         "AgentChoices": keys_of(&choices_val),
         "AgentChoice": keys_of(&choices_val["agents"][0]),
     });
@@ -307,6 +349,7 @@ fn build_contract() -> Value {
             "list_reply": list_val,
             "hello_reply": hello_val,
             "agent_choices": choices_val,
+            "chat": chat_val,
         }
     })
 }

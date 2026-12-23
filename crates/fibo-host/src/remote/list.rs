@@ -84,6 +84,7 @@ fn controls(agent: Agent) -> fibo_remote::cards::AgentControls {
                 None
             }
         }),
+        tools: Some(adapter.reads_tools()),
     }
 }
 
@@ -348,7 +349,7 @@ mod tests {
             shell.clone(),
             TerminalNote {
                 note: "codex · 空闲 · 未关联对话".into(),
-                why: String::new(),
+                why: "发出第一句后对上".into(),
             },
         );
         let dir = std::env::temp_dir().join(format!("fibo-unbound-{}", std::process::id()));
@@ -361,6 +362,9 @@ mod tests {
         assert_eq!(card.agent.as_deref(), Some("codex"));
         assert_eq!(card.note.as_deref(), Some("codex · 空闲 · 未关联对话"));
         assert_eq!(card.title, card.note);
+        assert_eq!(card.note_why.as_deref(), Some("发出第一句后对上"));
+        assert_eq!(self::controls(Agent::Codex).tools, Some(true));
+        assert_eq!(self::controls(Agent::Grok).tools, Some(false));
         assert_eq!(card.agent_name, Agent::Codex.name());
         assert_eq!(card.controls, Some(controls(Agent::Codex)));
         assert_eq!(

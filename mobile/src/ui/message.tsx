@@ -6,14 +6,16 @@ import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'rea
 import { Icon } from './icons';
 import { mono } from './kit';
 import { Markdown } from './markdown';
+import type { Tools } from '../remote/chatHistory';
 import { readable } from './md/parse';
 import { span } from './parse';
 import { SelectSheet } from './sheets';
 import { clock, useTheme } from './theme';
 import { tk, tr } from '../i18n';
 
-export type Tools = { commands?: number; files?: { path: string; added: number; removed: number }[]; took?: number; calls?: number };
-export type Message = { seq: number; at: number; role: 'user' | 'agent'; text: string; tools?: Tools | null };
+export type { Tools };
+/** `stop`: not said by anyone, a turn that was stopped there; `text` is the computer's word for it. */
+export type Message = { seq: number; at: number; role: 'user' | 'agent' | 'stop'; text: string; tools?: Tools | null };
 
 const NOTE_MS = 3000;
 
@@ -103,18 +105,19 @@ export const Mine = memo(function Mine({ text, at, note, tone, copyable, onPress
 const LONG_S = 60;
 
 /** 「干了 2 分钟 · 跑了 3 个命令 · 改了 chat.tsx +6 −2」, opening what it did call by call. */
-/** `live`: the turn is still at it; the line turns and says this when it has nothing to count yet. */
-export const Worked = memo(function Worked({ tools, onPress, live, label }: { tools: Tools; onPress?: () => void; live?: string; label?: string }) {
+/** `live`: the turn is still at it; the line turns and says this when it has nothing to count yet.
+ *  `head`: said first, and enough for a line by itself. */
+export const Worked = memo(function Worked({ tools, onPress, live, label, head }: { tools: Tools; onPress?: () => void; live?: string; label?: string; head?: string }) {
   const t = useTheme();
   const files = tools.files ?? [];
   const commands = tools.commands ?? 0;
   const took = tools.took ?? 0;
   // A stretch of reading has no command and no edit, but calls to look at all the same.
   const calls = !commands && !files.length ? (tools.calls ?? 0) : 0;
-  if (live === undefined && !commands && !files.length && !calls && took < LONG_S) return null;
+  if (live === undefined && !head && !commands && !files.length && !calls && took < LONG_S) return null;
   const added = files.reduce((n, f) => n + f.added, 0);
   const removed = files.reduce((n, f) => n + f.removed, 0);
-  const counted = [took > 0 ? tr('干了 {time}', { time: span(took) }) : '', commands > 0 ? tr('跑了 {n} 个命令', { n: commands }) : '', calls > 0 ? tr('用了 {n} 个工具', { n: calls }) : ''].filter(Boolean).join(' · ');
+  const counted = [head, took > 0 ? tr('干了 {time}', { time: span(took) }) : '', commands > 0 ? tr('跑了 {n} 个命令', { n: commands }) : '', calls > 0 ? tr('用了 {n} 个工具', { n: calls }) : ''].filter(Boolean).join(' · ');
   const name = files.length === 1 ? files[0].path.split('/').pop() : tr('{n} 个文件', { n: files.length });
   return (
     <Pressable onPress={onPress} disabled={!onPress} accessibilityRole={onPress ? 'button' : undefined} accessibilityLabel={label} style={[s.worked, { borderColor: t.sep }]}>

@@ -16,6 +16,19 @@ test('an append keeps older loaded pages and needs one request', async () => {
   expect(mergeChat([message(1, 'old')], result.messages, result.reset).map(m => m.text)).toEqual(['old', 'new']);
 });
 
+test('stops take their places among the messages, and each comes once', async () => {
+  const stop = (seq: number) => ({ seq, at: seq, label: '停下了', tools: { commands: seq } });
+  const first = await readChatPage(async () => ({ ...page('a', [message(1, 'x'), message(5, 'y')]), stops: [stop(3), stop(7)] }), {}, null);
+  expect(first.messages.map((m) => [m.seq, m.role])).toEqual([[1, 'agent'], [3, 'stop'], [5, 'agent'], [7, 'stop']]);
+  expect(first.messages[3]).toMatchObject({ text: '停下了', tools: { commands: 7 } });
+  // The next poll goes on from the stop, as from a message; one told again is not drawn twice.
+  const again = await readChatPage(async () => ({ ...page('a', []), stops: [stop(7), stop(9)] }), { after: 7 }, 'a');
+  expect(mergeChat(first.messages, again.messages, again.reset).map((m) => m.seq)).toEqual([1, 3, 5, 7, 9]);
+  // A computer from before stops: the page as it came.
+  const older = page('a', [message(1, 'x')]);
+  expect((await readChatPage(async () => older, {}, null)).messages).toBe(older.messages);
+});
+
 for (const cursor of [{ after: 100 }, { before: 100 }]) {
   for (const replacement of [[message(1, 'corrected')], []]) {
     test(`rewrite clears old messages even when delta is empty: ${JSON.stringify(cursor)} / ${replacement.length}`, async () => {

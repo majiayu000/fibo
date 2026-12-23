@@ -11,6 +11,7 @@ import { readSettings } from './store/settings';
 import { FULL_CONFIRM, type ModeKind, type ModeOption } from './ui/modes';
 import { oops } from './ui/oops';
 import { type Ask, asksTwice } from './ui/parse';
+import { offersComplete } from './ui/status';
 
 export { oops };
 
@@ -202,9 +203,10 @@ export function canSettle(m: Machine, c: Card) {
   return supports(m, 'outcome') && !!c.session && c.outcome_seen != null && !!c.outcome_version;
 }
 
-/** Keep the one-tap action out of live prompts, even while the list is catching up. */
+/** Whether you may call it done or put it off: where a pane on the computer offers 标记完成
+ * (`offersComplete`), and never over a live prompt, even while the list is catching up. */
 export function canMarkDone(m: Machine, c: Card) {
-  return canSettle(m, c) && (c.status === 'review' || c.status === 'deferred') && c.phase === 'idle'
+  return canSettle(m, c) && offersComplete(c) && c.phase === 'idle'
     && !c.approval && !c.trust && !c.update && c.outcome_seen !== 'Completed' && c.outcome_seen !== 'Abandoned';
 }
 

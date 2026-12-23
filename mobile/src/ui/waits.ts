@@ -128,11 +128,16 @@ export function stillBlocks(
 
 /**
  * An Agent started but no conversation yet: it may be showing a menu of its own first (an
- * update offer, a login choice), which no log or hook reports. Only a preview is safe.
+ * update offer, a login choice), which no log or hook reports. Or it works on and its
+ * conversation cannot be read: `note` says so. Only a preview is safe.
  */
 export function starting(card: Card): WaitView | null {
   if (card.session || card.trust || card.update || card.approval) return null;
   if (card.phase !== 'waiting' && !(card.phase === 'shell' && card.agent)) return null;
+  // The computer knows this one and says why its words cannot be read: it may well be working.
+  if (card.phase !== 'waiting' && card.note) {
+    return { text: card.note, options: [], keys: false, computer: card.note_why || tr('手机上看不到它说了什么，可以先看终端') };
+  }
   return {
     text: card.phase === 'waiting' ? tr('尚未识别对话，暂时不能发送') : tr('Agent 还没开始对话'),
     options: [], keys: false, computer: tr('可以先看终端，有问题请在电脑上处理'),

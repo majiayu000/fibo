@@ -63,6 +63,9 @@ pub struct Card {
     /// daemon): `agent` says which, this says so in the user's words. Phase stays `shell`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Why, and what to do about it, when the host knows; none from hosts before 12-24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_why: Option<String>,
     /// The conversation’s current turn, for settlement and Agent controls.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<String>,
@@ -169,4 +172,7 @@ pub struct AgentControls {
     #[serde(default)]
     pub suggestion: bool,
     pub busy_input: Option<String>,
+    /// Whether `toolcalls` can read this Agent's calls back; none from hosts before 12-24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<bool>,
 }

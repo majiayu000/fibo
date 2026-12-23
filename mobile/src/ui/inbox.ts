@@ -28,9 +28,12 @@ export function sort(machines: Machine[]) {
       // The host's 要你处理 (a 稍后提醒 whose hour is up counts), or something new to
       // answer, brings a settled conversation back.
       const answers = Boolean(c.needs_you || c.approval || c.phase === 'waiting');
-      if (c.outcome === 'abandoned' && !answers) continue;
-      if (c.outcome === 'done' && !answers) done.push(item);
-      else if (c.outcome === 'deferred' && !answers) later.push(item);
+      // A turn under way outranks what you decided before it, here as on the computer: put in
+      // a fold, a conversation still changing files read 已标记完成.
+      const shows = answers || statusKey(c) === 'running';
+      if (c.outcome === 'abandoned' && !shows) continue;
+      if (c.outcome === 'done' && !shows) done.push(item);
+      else if (c.outcome === 'deferred' && !shows) later.push(item);
       else inbox.push(item);
     }
   }

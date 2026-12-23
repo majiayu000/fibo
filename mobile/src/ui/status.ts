@@ -10,6 +10,12 @@ export function statusKey(c: Card): string {
   return c.status ?? 'shell';
 }
 
+/** `Status::offers_complete` on the computer: done is yours to say of anything but a turn under
+ *  way, one asking you, and one already closed. A state this phone does not know is none of
+ *  those, as there; a card with no state offers nothing. */
+export const offersComplete = (c: Pick<Card, 'status'>) =>
+  !!c.status && !['running', 'waiting', 'closed'].includes(c.status);
+
 export function statusWord(c: Card): string {
   if (c.approval) return tr('等你批准');
   if (c.status_label) return hostWords(c.status_label);

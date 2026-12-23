@@ -178,7 +178,8 @@ function ApprovalRow({ m, c, t, place, named }: Item & { t: Theme; place: string
 type Settler = (m: Machine, c: Card, outcome: 'done' | 'deferred') => Promise<void>;
 
 function completion({ m, c }: Item, onSettle: Settler) {
-  return canMarkDone(m, c) && (
+  // On a row, the button is for what waits on your word; the rest is swiped, or marked inside.
+  return (c.status === 'review' || c.status === 'deferred') && canMarkDone(m, c) && (
     <CompletionButton title={cardTitle(c)} onPress={async () => {
       if (!justSwiped()) await onSettle(m, c, 'done');
     }} />
@@ -186,7 +187,7 @@ function completion({ m, c }: Item, onSettle: Settler) {
 }
 
 function Swiped({ m, c, t, last, nth, named, boxed, onSettle }: Item & { t: Theme; last?: boolean; nth?: string; named: boolean; boxed?: boolean; onSettle: Settler }) {
-  const can = canSettle(m, c);
+  const can = canMarkDone(m, c);
   const online = m.status === 'online';
   const buttons = online && Boolean(c.trust || c.update || c.approval);
   // Which card it is, where it sits and how tall: its buttons are somewhere else if any changes.
@@ -444,7 +445,7 @@ export default function Inbox() {
             <Row m={m} c={c} named={named} dim right={{ text: later ? tr('稍后提醒') : tr('已标记完成') }}
               onPress={() => open(m, c)} action={later && completion(row.item, onSettle)} />
           );
-          if (!canSettle(m, c)) return body;
+          if (!(later ? canMarkDone(m, c) : canSettle(m, c))) return body;
           return later ? (
             <Swipe left={{ label: tr('标记完成'), color: t.okBg, fg: t.ok, run: () => onSettle(m, c, 'done') }}>{body}</Swipe>
           ) : (

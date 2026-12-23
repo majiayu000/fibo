@@ -103,6 +103,8 @@ export const home: Record<string, Entry> = {
   不接着这段对话: "Don't continue this conversation",
   '正在打开…': 'Opening…',
   接着做: 'Continue',
+  开始: 'Start',
+  '用 {agent} 开始': (a) => `Start with ${a.agent}`,
   '电脑上「{name}」里会出现一个新标签页，回到电脑前可以直接接着用':
     'A new tab opens in “{name}” on the computer; pick it up there when you’re back',
   '电脑上会出现一个新标签页，你回到电脑前可以直接接着用': 'A new tab opens on the computer; pick it up there when you’re back',
