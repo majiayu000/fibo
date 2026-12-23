@@ -40,14 +40,18 @@ impl Role {
             }
             // The machine types 继续 later because of it: what sending a message needs.
             "continueafter" => self == Self::Full,
+            // Only of use to start it, and starting types nothing less than `open` does.
+            "passon" | "passonstart" => self == Self::Full,
+            // Words `chat` would give this role, found rather than paged to.
+            "search" => true,
             // A file's whole text, though only in a conversation's folder: as `diff`'s patches.
             "file" => self == Self::Full,
             // Words `hello` lists to say what an op also takes: each goes with its op.
-            "steer" | "effort" | "agentcontrol" | "openimages" | "openworktree" | "openmodel"
-            | "transcribe" => self == Self::Full,
+            "turndiff" | "filemedia" | "steer" | "effort" | "agentcontrol" | "openimages"
+            | "openworktree" | "openmodel" | "senddraft" | "transcribe" => self == Self::Full,
             "toolslast" => true,
             "answer" | "approvalscope" | "pushanswer" => self != Self::View,
-            "push" | "pushopen" | "pushdisable" => true,
+            "push" | "pushopen" | "pushdisable" | "pushreminder" => true,
             "hello" | "ping" | "list" | "cards" | "read" | "chat" | "watch" | "events"
             | "close" | "diff" | "quota" | "usage" | "toolcalls" | "toolcall" | "backfill"
             | "suggestion" | "ask" | "relaylearned" => true,
@@ -80,6 +84,7 @@ pub fn acts(op: &str) -> bool {
             | "image"
             | "sendnow"
             | "continueafter"
+            | "passonstart"
     )
 }
 
@@ -117,6 +122,7 @@ mod tests {
             "backfill",
             "suggestion",
             "ask",
+            "search",
         ] {
             assert!(Role::View.allows(op));
         }
@@ -135,14 +141,19 @@ mod tests {
             "image",
             "sendnow",
             "steer",
+            "senddraft",
             "effort",
             "openimages",
             "openworktree",
             "openmodel",
             "file",
+            "turndiff",
+            "filemedia",
             "transcribe",
             "agents",
             "continueafter",
+            "passon",
+            "passonstart",
         ] {
             assert!(!Role::Answer.allows(op) && Role::Full.allows(op), "{op}");
         }
@@ -160,6 +171,7 @@ mod tests {
         assert!(acts("keys") && acts("mkdir") && acts("addspace") && !acts("watch"));
         assert!(acts("todoadd") && acts("todooutcome") && acts("image") && acts("sendnow"));
         assert!(acts("continueafter") && !acts("agents"));
+        assert!(acts("passonstart") && !acts("passon") && !acts("search"));
         assert!(!acts("diff") && !acts("dirs") && !acts("quota") && !acts("usage"));
         assert!(!acts("toolcalls") && !acts("toolcall") && !acts("suggestion") && !acts("file"));
     }

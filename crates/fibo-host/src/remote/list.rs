@@ -54,9 +54,26 @@ pub(super) fn list(
             card
         })
         .collect();
-    let (spaces, quiet) = fibo_core::remote_cards::spaces(w);
+    let (spaces, mut quiet) = fibo_core::remote_cards::spaces(w);
+    for space in &mut quiet {
+        // The window's own count beside a space put aside; what waits in it stays unlisted.
+        space.waiting = Some(status::quiet_space_waiting(w, &space.id, now) as u32);
+    }
     let todos = (status::unfinished_todos(w, now).into_iter())
         .map(|t| todo(w, t, now, role.allows("todooutcome")))
+        .collect();
+    let others = fibo_core::remote_others::others(w, now);
+    let others_more = others.more;
+    let others = (others.rows.into_iter())
+        .map(|mut other| {
+            // Its log belongs to its folder: with that gone `open` can only refuse.
+            other.resumable &= Path::new(&other.cwd).is_dir();
+            if !role.allows("outcome") {
+                other.outcome_seen = None;
+                other.outcome_version = None;
+            }
+            other
+        })
         .collect();
     Ok(json!(rp::List {
         machine: super::machine(socket)?,
@@ -64,6 +81,9 @@ pub(super) fn list(
         quiet,
         terminals,
         todos,
+        others,
+        others_more,
+        warnings: seen.warnings(),
     }))
 }
 
@@ -84,6 +104,7 @@ fn controls(agent: Agent) -> fibo_remote::cards::AgentControls {
                 None
             }
         }),
+        tools: Some(adapter.reads_tools()),
     }
 }
 
@@ -92,11 +113,19 @@ fn controls(agent: Agent) -> fibo_remote::cards::AgentControls {
 fn todo(w: &Workspace, t: &Task, now: u64, can_settle: bool) -> rp::Todo {
     let state = status::task_state(w, t, now);
     let log = w.task_logs.get(&t.id);
-    let terminal = (w.agent_sessions.iter())
-        .filter(|s| s.task.as_ref() == Some(&t.id))
-        .filter_map(|s| status::live_terminal(w, s))
-        .map(|term| term.id.clone())
-        .next();
+    let waiting = status::todo_waiting(w, &t.id, now);
+    let of = |s: &&AgentSession| s.task.as_ref() == Some(&t.id);
+    let working = (w.agent_sessions.iter().map(|s| &**s)).filter(of);
+    let mut ours = waiting.iter().copied().chain(working);
+    let terminal = (ours.clone())
+        .find_map(|s| status::live_terminal(w, s))
+        .map(|term| term.id.clone());
+    let behind = (terminal.is_none())
+        .then(|| ours.find(|s| w.background_job(s).is_some()))
+        .flatten();
+    // A closed one keeps its day but is late for nothing, as `due_tasks`.
+    let due = w.task_due(&t.id).filter(|_| !state.closed());
+    let days = due.and_then(|day| days_until(day, now));
     rp::Todo {
         id: t.id.clone(),
         space: t.space.clone(),
@@ -118,6 +147,13 @@ fn todo(w: &Workspace, t: &Task, now: u64, can_settle: bool) -> rp::Todo {
             .collect(),
         created: log.and_then(|l| l.created),
         terminal,
+        session: behind.map(|s| s.id.clone()),
+        due: due.map(str::to_owned),
+        due_label: due.map(|day| due_label(day, now)),
+        overdue: days.is_some_and(|d| d < 0),
+        due_today: days == Some(0),
+        waiting: Some(waiting.len() as u32),
+        waiting_label: (!waiting.is_empty()).then(|| status::needs_you_count(waiting.len())),
     }
 }
 
@@ -159,6 +195,9 @@ mod tests {
         // Named, so a phone can take it back; nothing of what runs in it.
         let aside: Vec<&str> = quiet.quiet.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(aside, ["space"]);
+        let waits = quiet.quiet[0].waiting.unwrap();
+        assert!(waits > 0, "only how many wait for you");
+        assert!(quiet.spaces.iter().all(|s| s.waiting.is_none()));
         w.edit(Edit::SetSpaceQuiet {
             id: "space".into(),
             quiet: false,
@@ -166,6 +205,58 @@ mod tests {
         .unwrap();
         assert_eq!(read(&w).terminals.len(), all.terminals.len());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_todo_says_its_day_and_which_conversation_waits() {
+        let mut w = fibo_core::sample::every_state();
+        let now = fibo_core::content::now();
+        let task = |id: &str| Task {
+            id: id.into(),
+            space: "space".into(),
+            title: id.into(),
+            description: String::new(),
+            acceptance: vec![],
+            agent: Agent::Claude,
+        };
+        w.tasks.push(task("late"));
+        let read = |w: &Workspace| todo(w, w.tasks.last().unwrap(), now, true);
+        let plain = read(&w);
+        assert_eq!(
+            (plain.due, plain.due_label, plain.waiting),
+            (None, None, Some(0))
+        );
+        let day = |shift: i64| {
+            let at = fibo_platform::clock::local((now as i64 + shift * 86_400) as u64);
+            format!("{:04}-{:02}-{:02}", at.year, at.month, at.day)
+        };
+        let due = |w: &mut Workspace, day: String| {
+            w.edit(Edit::SetTaskDue {
+                task: "late".into(),
+                due: Some(day),
+            })
+            .unwrap()
+        };
+        due(&mut w, day(-2));
+        let late = read(&w);
+        assert_eq!(late.due, Some(day(-2)));
+        assert_eq!(late.due_label.as_deref(), Some("已到期 2 天"));
+        assert!(late.overdue && !late.due_today);
+        due(&mut w, day(0));
+        let today = read(&w);
+        assert_eq!(today.due_label.as_deref(), Some("今天到期"));
+        assert!(!today.overdue && today.due_today);
+
+        // Two conversations on it: the one that asks is the one to go to, wherever it is listed.
+        for id in ["running", "waiting"] {
+            let s = (w.agent_sessions.iter_mut()).find(|s| s.id == id).unwrap();
+            s.task = Some("late".into());
+        }
+        w.agent_sessions.sort_by_key(|s| s.id == "waiting");
+        let asked = read(&w);
+        assert_eq!(asked.waiting, Some(1));
+        assert_eq!(asked.waiting_label.as_deref(), Some("1 个要你处理"));
+        assert_eq!(asked.terminal.as_deref(), Some("pty-waiting"));
     }
 
     /// 接着做 goes to the conversation working on a todo while its terminal is open.
@@ -194,6 +285,20 @@ mod tests {
             t.state_label.as_deref(),
             Some(status::task_state(&w, w.tasks.last().unwrap(), now).label())
         );
+        assert_eq!(t.session, None);
+        // In the background there is no terminal: its own id, so 开始 makes no second Agent.
+        let s = w.agent_sessions[session].clone();
+        for t in &mut w.terminals {
+            t.state = ProcessState::Exited;
+        }
+        assert_eq!(todo(&w, w.tasks.last().unwrap(), now, true).session, None);
+        w.background_jobs.push(BackgroundJob {
+            id: "job".into(),
+            runtime: s.runtime,
+            cli_session_id: s.cli_session_id.clone(),
+        });
+        let t = todo(&w, w.tasks.last().unwrap(), now, true);
+        assert_eq!((t.terminal, t.session), (None, Some(s.id.clone())));
     }
 
     /// The phone's cards say what the window says, on every sample case.
@@ -348,7 +453,7 @@ mod tests {
             shell.clone(),
             TerminalNote {
                 note: "codex · 空闲 · 未关联对话".into(),
-                why: String::new(),
+                why: "发出第一句后对上".into(),
             },
         );
         let dir = std::env::temp_dir().join(format!("fibo-unbound-{}", std::process::id()));
@@ -361,6 +466,9 @@ mod tests {
         assert_eq!(card.agent.as_deref(), Some("codex"));
         assert_eq!(card.note.as_deref(), Some("codex · 空闲 · 未关联对话"));
         assert_eq!(card.title, card.note);
+        assert_eq!(card.note_why.as_deref(), Some("发出第一句后对上"));
+        assert_eq!(self::controls(Agent::Codex).tools, Some(true));
+        assert_eq!(self::controls(Agent::Grok).tools, Some(false));
         assert_eq!(card.agent_name, Agent::Codex.name());
         assert_eq!(card.controls, Some(controls(Agent::Codex)));
         assert_eq!(

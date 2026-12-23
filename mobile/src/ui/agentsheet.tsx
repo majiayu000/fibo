@@ -1,9 +1,22 @@
-// The new-task page's Agents: all the computer knows, those it cannot start greyed with why.
+// A computer's Agents: all it knows, those it cannot start greyed with why. A sheet of their own
+// where a todo is started; the new-task page has them behind the models (startsheet.tsx).
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { AgentChoices } from '../remote/types';
 import { cannotStart, listed } from './agentPick';
 import { Icon } from './icons';
+import { Frame } from './sheets';
 import { useTheme } from './theme';
+import { tr } from '../i18n';
+
+export function AgentSheet({ onClose, ...rows }: Parameters<typeof AgentRows>[0] & { onClose: () => void }) {
+  const t = useTheme();
+  return (
+    <Frame visible onClose={onClose}>
+      <Text style={[s.title, { color: t.text }]}>{tr('选 Agent')}</Text>
+      <AgentRows {...rows} />
+    </Frame>
+  );
+}
 
 export function AgentRows({ choices, picked, onPick }: {
   choices: AgentChoices;
@@ -37,5 +50,6 @@ export function AgentRows({ choices, picked, onPick }: {
 }
 
 const s = StyleSheet.create({
+  title: { fontSize: 17, fontWeight: '600', marginBottom: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48, paddingVertical: 10, paddingHorizontal: 8, borderBottomWidth: 1, borderRadius: 10 },
 });

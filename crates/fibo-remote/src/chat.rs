@@ -14,6 +14,23 @@ pub struct Chat {
     /// Its log was first read from near the end, so what came before is not here at all.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partial: bool,
+    /// With `tools`: where turns in this page were stopped, oldest first. A page asked for
+    /// with `after` also has those past its last message. None from hosts before 12-24.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stops: Vec<Stop>,
+}
+
+/// A turn that was stopped before it was done: what it did since the Agent's last message
+/// leads to no message, so it stands on its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Stop {
+    /// Its place among the messages' `seq`: a cursor as theirs is, and `toolcalls`' `seq`.
+    pub seq: i64,
+    /// Seconds since the epoch.
+    pub at: u64,
+    /// The state's word (`Status::label`), to show as it is.
+    pub label: String,
+    pub tools: Tools,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

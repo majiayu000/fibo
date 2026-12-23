@@ -16,6 +16,20 @@ export type Link = {
 /** A key: the error's message is `tr(UNSURE)`, so compare a message with `tr(UNSURE)`. */
 export const UNSURE = tk('连接断了，不确定发出去没有；看一眼对话再决定要不要重发');
 
+const ANSWERED = tk('连接断了，不知道答上没有；连上后看这张卡片，它还在等你，就是没答上');
+const DECIDED = tk('连接断了，不知道改上没有；连上后以这里显示的状态为准');
+const OPENED = tk('还没收到结果，不知道开起来没有；内容不变再点一次，会接着查同一个请求，不会开出第二个');
+export const STOP_UNSURE = tk('连接断了，不知道停下没有；连上后看上面的状态，没停就再按一次停下');
+
+/** What a write that is not a message says when its answer never came: the computer's own state
+ *  settles these once it is back, so nobody is asked whether to send again. Keys for `tr`. */
+const UNSURE_OF: Record<string, string> = {
+  answer: ANSWERED, trust: ANSWERED, update: ANSWERED, keys: ANSWERED, stop: STOP_UNSURE,
+  outcome: DECIDED, todooutcome: DECIDED, continueafter: DECIDED, spacequiet: DECIDED,
+};
+/** `kept`: the caller holds this request's id and sends the same one again. */
+export const unsure = (op: string, kept = false) => tr(op === 'open' && kept ? OPENED : (UNSURE_OF[op] ?? UNSURE));
+
 /** This write may have arrived. Keep its request id until a confirmed reply. */
 export class UnknownWrite extends RemoteError {}
 
@@ -53,7 +67,7 @@ export async function named<T = unknown>(
       }
     }
     if (Date.now() > until) {
-      throw new UnknownWrite(worktree ? tr('还没收到 worktree 的创建结果，再次发送同一任务会继续查询') : tr(UNSURE));
+      throw new UnknownWrite(worktree ? tr('还没收到 worktree 的创建结果，再次发送同一任务会继续查询') : unsure(op, fields.request !== undefined));
     }
     await new Promise((done) => setTimeout(done, stepMs));
   }

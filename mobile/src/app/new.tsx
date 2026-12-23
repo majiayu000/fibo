@@ -11,7 +11,8 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { confirm, oops } from '@/actions';
 import { lang, tr } from '@/i18n';
 import { getMachine, refresh, remote, speaksV2, supports, transcribe as transcribeAudio, useHub, write } from '@/remote/hub';
-import { requestId, UnknownWrite } from '@/remote/named';
+import { UnknownWrite } from '@/remote/named';
+import { openKey, openOnce, openRequest } from '@/remote/openRequests';
 import { useAgentChoices } from '@/remote/useAgentChoices';
 import { getDraft, keepFailed, resetDraft, setDraft, useDraft } from '@/store/draft';
 import { rememberSent } from '@/store/sentPictures';
@@ -27,11 +28,6 @@ import { StartSheet } from '@/ui/startsheet';
 import { addSpaceAsk, ignoredPick, landing, pickSpace, worktreeFolderInSpace } from '@/ui/spaces';
 import { tilde } from '@/ui/status';
 import { ago, useTheme } from '@/ui/theme';
-
-// A request whose receipt was lost can still be running on the computer.
-// Keep its exact draft and uploaded paths in memory while this app is open.
-const worktreeRequests = new Map<string, { request: string; images: string[]; at: number }>();
-const RECEIPT_LIFETIME_MS = 24 * 60 * 60 * 1000; // REQUEST_KEPT_SECS on the host.
 
 export default function NewTask() {
   const t = useTheme();
@@ -171,32 +167,27 @@ export default function NewTask() {
     const started = visit.current;
     if (!currentForm(started)) return false;
     const promptAtStart = getDraft().prompt;
-    const worktreeKey = worktree ? JSON.stringify([worktreeTarget, agent.id, model, effort, prompt, pictures.map((p) => p.uri)]) : undefined;
+    const requestKey = openKey(m.id, device, land.space?.id, cwd, agent.id, model, effort, resumeId, worktree, prompt, pictures.map((p) => p.uri));
     lastLookup.current++;
     setBusy(true);
     try {
       const space = land.space?.id;
-      let receipt = worktreeKey === undefined ? undefined : worktreeRequests.get(worktreeKey);
-      if (receipt && Date.now() - receipt.at >= RECEIPT_LIFETIME_MS) {
+      const kept = openRequest(requestKey);
+      if (worktree && kept?.expired) {
         throw new UnknownWrite(tr('这次 worktree 的请求已超过查询期限，请先检查工作区'));
       }
-      const images = receipt?.images ?? [];
-      if (!receipt) {
+      const images = kept && !kept.expired ? kept.images : [];
+      if (!kept || kept.expired) {
         for (const p of pictures) {
           images.push((await write<{ path: string }>(m.id, 'image', { data: p.base64 }, { device })).path);
         }
       }
       if (worktree && !currentForm(started)) throw new Error(tr('创建前离开了这一页'));
-      if (worktreeKey !== undefined && !receipt) {
-        receipt = { request: requestId(), images, at: Date.now() };
-        worktreeRequests.set(worktreeKey, receipt);
-      }
       const where = { ...(space ? { space } : {}), ...(images.length ? { images } : {}) };
       const fields = draft.resume
         ? { resume: draft.resume.id, ...where, ...(prompt ? { prompt } : {}) }
-        : { cwd, agent: agent.id, ...(model ? { model } : {}), ...(effort ? { effort } : {}), prompt, ...where, ...(receipt ? { worktree: true, request: receipt.request } : {}) };
-      const ok = await write<{ terminal?: string; space?: string }>(m.id, 'open', fields, { device, ...(worktree ? { capability: 'openworktree' } : model || effort ? { capability: 'openmodel' } : {}) });
-      if (worktreeKey !== undefined) worktreeRequests.delete(worktreeKey);
+        : { cwd, agent: agent.id, ...(model ? { model } : {}), ...(effort ? { effort } : {}), prompt, ...where, ...(worktree ? { worktree: true } : {}) };
+      const ok = await openOnce<{ terminal?: string; space?: string }>(m.id, requestKey, fields, images, { device, ...(worktree ? { capability: 'openworktree' } : model || effort ? { capability: 'openmodel' } : {}) });
       if (ok?.terminal && images.length) rememberSent(m.id, ok.terminal, draft.resume?.id ?? null, images, pictures);
       await refresh(m.id);
       if (!currentForm(started) || getDraft().prompt !== promptAtStart) return true;
@@ -211,7 +202,6 @@ export default function NewTask() {
       else router.back();
       return true;
     } catch (e) {
-      if (worktreeKey !== undefined && !(e instanceof UnknownWrite)) worktreeRequests.delete(worktreeKey);
       // The old composer must not restore this attempt into the newly selected form.
       if (!currentForm(started)) {
         keepFailed({ text: prompt, pictures });

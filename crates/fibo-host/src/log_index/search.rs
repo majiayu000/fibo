@@ -40,6 +40,17 @@ impl Index {
         search(&self.db, query, sessions, before)
     }
 
+    /// The same matches with secrets hidden, each passage cut again from the whole message: a
+    /// key crossing the edge of a passage is no longer known for one. The caller keeps its
+    /// place in the list, so leaving one out ends no page early.
+    pub fn hide_secrets(
+        &self,
+        query: &str,
+        matches: Vec<MessageMatch>,
+    ) -> io::Result<Vec<MessageMatch>> {
+        hide_secrets(&self.db, query, matches)
+    }
+
     pub fn read_search_message(
         &self,
         position: &MessagePosition,
@@ -123,6 +134,37 @@ fn search(
         None
     };
     Ok((messages, next))
+}
+
+fn hide_secrets(
+    db: &Connection,
+    query: &str,
+    matches: Vec<MessageMatch>,
+) -> io::Result<Vec<MessageMatch>> {
+    let needle = SearchQuery::new(query.trim());
+    let width = (needle.excerpt_match_width() + 120).max(280);
+    let mut out = Vec::with_capacity(matches.len());
+    for mut hit in matches {
+        // Gone since the search: a log written anew.
+        let Some(text) = read_message(db, &hit.position, &hit.generation)? else {
+            continue;
+        };
+        let text = fibo_core::redact::redact(&text);
+        let Some(at) = needle.position(&text) else {
+            continue;
+        };
+        let from = at.saturating_sub(60);
+        let mut rest = text.chars().skip(from);
+        let passage: String = rest.by_ref().take(width).collect();
+        let (head, tail) = (from > 0, rest.next().is_some());
+        hit.text = format!(
+            "{}{passage}{}",
+            if head { "…" } else { "" },
+            if tail { "…" } else { "" }
+        );
+        out.push(hit);
+    }
+    Ok(out)
 }
 
 fn search_page(
@@ -294,6 +336,34 @@ mod tests {
         assert_eq!(hits[0].text, "海鹏，有两个画布的 PR #636");
         let (hits, _) = search(&db, "是什么意思", &["s".into()], None).unwrap();
         assert_eq!(hits[0].text, "昨天 #636 是什么意思");
+    }
+
+    #[test]
+    fn a_secret_across_the_edge_of_a_passage_stays_hidden() {
+        let db = fixture();
+        let key = format!("sk-ant-{}", "a1B2".repeat(20));
+        let texts = [
+            format!("{} token={key} needle here", "x ".repeat(50)),
+            format!("needle {} token={key} end", "y ".repeat(120)),
+            format!("only inside token=sk-ant-needle{}", "a1B2".repeat(8)),
+        ];
+        for (n, text) in texts.iter().enumerate() {
+            let sql = "INSERT INTO session_records VALUES ('log',1,?1,0,?1,'user',?2,'',NULL)";
+            db.execute(sql, params![n as i64 + 1, text]).unwrap();
+        }
+        let (hits, _) = search(&db, "needle", &["s".into()], None).unwrap();
+        assert_eq!(hits.len(), 3);
+        let parts = |hits: &[MessageMatch]| {
+            let all: String = hits
+                .iter()
+                .map(|h| fibo_core::redact::redact(&h.text))
+                .collect();
+            all.contains("a1B2a1B2")
+        };
+        assert!(parts(&hits), "cut first, part of a key is not recognized");
+        let hidden = hide_secrets(&db, "needle", hits).unwrap();
+        assert_eq!(hidden.len(), 2, "a match inside a secret is not told");
+        assert!(!parts(&hidden) && hidden.iter().all(|h| h.text.contains("needle")));
     }
 
     #[test]

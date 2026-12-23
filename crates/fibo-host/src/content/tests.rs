@@ -1,3 +1,4 @@
+use super::hook_question::{choice_notes, question_choices, question_summary};
 use super::*;
 fn child_dialog(text: &str) -> ChildDialog {
     ChildDialog {
@@ -35,9 +36,10 @@ fn edits_and_patches_count_their_lines() {
 #[test]
 fn a_question_tool_offers_buttons_only_for_one_single_choice_question() {
     let one = json!({"questions": [
-        {"question": "侧栏参考哪两家？", "options": [{"label": "按状态分组"}, {"label": "按空间分组"}]}
+        {"question": "侧栏参考哪两家？", "options": [{"label": "按状态分组"}, {"label": "按空间分组", "description": "同一个空间的排在一起"}]}
     ]});
     assert_eq!(question_choices(&one), vec!["按状态分组", "按空间分组"]);
+    assert_eq!(choice_notes(&one), ["", "同一个空间的排在一起"]);
     // A form: a number key ticks an item or moves to the next question, it answers nothing.
     let two = json!({"questions": [
         {"question": "侧栏参考哪两家？", "options": [{"label": "按状态分组"}, {"label": "按空间分组"}]},

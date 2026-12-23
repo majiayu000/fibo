@@ -46,12 +46,14 @@ pub(super) fn chat(socket: &Path, request: &Value) -> io::Result<Value> {
             generation,
             more,
             partial,
+            stops,
         } => Ok(json!(rp::Chat {
             session,
             generation,
             messages: messages.into_iter().map(message).collect(),
             more,
             partial: partial && !more,
+            stops: stops.into_iter().map(stop).collect(),
         })),
         Reply::Error(e) => Err(io::Error::other(e)),
         other => Err(io::Error::other(format!("unexpected reply: {other:?}"))),
@@ -92,6 +94,16 @@ fn message(m: ChatMessage) -> rp::Message {
         },
         text: m.text,
         tools: m.tools.map(tools),
+    }
+}
+
+/// In the word every other surface has for a turn that was stopped.
+fn stop(s: ChatStop) -> rp::Stop {
+    rp::Stop {
+        seq: s.seq,
+        at: s.at,
+        label: fibo_core::status::Status::Paused.label().to_owned(),
+        tools: tools(s.tools),
     }
 }
 

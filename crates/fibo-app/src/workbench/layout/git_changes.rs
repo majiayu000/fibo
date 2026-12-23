@@ -255,6 +255,7 @@ mod tests {
             status: "M".into(),
             patch: "@@ -3,2 +3,2 @@\n untouched\n-old\n+new\n@@ -9,0 +10 @@\n+later\n".into(),
             truncated: true,
+            note: None,
         });
         let lines: Vec<_> = rendered
             .hunks

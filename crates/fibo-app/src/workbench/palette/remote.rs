@@ -43,6 +43,7 @@ impl Workbench {
                             query: query.clone(),
                             sessions,
                             before: None,
+                            redacted: false,
                         })
                     }) else {
                         return;

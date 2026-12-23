@@ -6,8 +6,9 @@ import { rn } from '../rn';
 
 const actions: string[][] = [];
 const gesture: string[] = [];
-mock.module('react-native', () => rn({ Pressable: 'fixture-pressable' }));
+mock.module('react-native', () => rn({ Pressable: 'fixture-pressable', View: 'fixture-view' }));
 mock.module('../../src/ui/message', () => ({ Mine: 'fixture-bubble' }));
+mock.module('../../src/ui/kit', () => ({ Btn: 'fixture-button' }));
 let agreed = false;
 mock.module('../../src/actions', () => ({
   confirm: async () => { actions.push(['asked']); return agreed; },
@@ -15,6 +16,7 @@ mock.module('../../src/actions', () => ({
 }));
 mock.module('../../src/store/outbox', () => ({
   retry: async (id: string) => { actions.push(['retry', id]); },
+  join: async (id: string) => { actions.push(['join', id]); },
   drop: async (id: string) => {
     actions.push(['delete', id]);
     if (id === 'waiting') gesture.push('dequeued');
@@ -63,4 +65,14 @@ await probe({ ...row, id: 'spent', device: 'current', spent: true }, 'current');
 agreed = true;
 await probe({ ...row, id: 'spent', device: 'current', spent: true }, 'current');
 const spent = actions.splice(before);
-console.log(JSON.stringify({ spent, same, changed, unknown, unpaired, waiting, changedBeforeError, unknownBeforeError, actions, gesture }));
+// Held over words in the computer's box: they show, and one button sends both.
+const parts = (item: Partial<Unsent>, device: string) => {
+  const { props } = UnsentLine({ item: { ...row, id: 'held', device: 'current', held: 'half a sentence', ...item }, device, onHoldChange: () => undefined }) as ReactElement<{ children: ReactElement<any>[] }>;
+  return props.children;
+};
+const [line, choice] = parts({}, 'current');
+const button = choice.props.children.props;
+await button.onPress();
+await line.props.onPress(event);
+const held = { note: line.props.children.props.note, button: button.label, actions: actions.splice(before), otherPairing: Array.isArray(parts({}, 'previous')) };
+console.log(JSON.stringify({ held, spent, same, changed, unknown, unpaired, waiting, changedBeforeError, unknownBeforeError, actions, gesture }));

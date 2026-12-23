@@ -45,6 +45,7 @@ const machine = { id: 'synthetic-host', status: 'offline', link: { device: 'firs
 const calls: { machine: string; op: string; device: string; fields: Record<string, unknown> }[] = [];
 let fail = true;
 mock.module('../../src/remote/hub', () => ({
+  getMachine: () => machine,
   useHub: () => ({ loaded: true, machines: [machine] }),
   supports: () => false,
   async write(machine: string, op: string, fields: Record<string, unknown>, { device }: { device: string }) {

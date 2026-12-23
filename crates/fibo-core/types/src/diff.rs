@@ -21,6 +21,10 @@ pub struct Diff {
     /// No `patch`, no `branch`; `cwd` is the terminal's folder.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub summary: bool,
+    /// The files are what the conversation's current turn changed, from its log, and this is
+    /// when that turn began (0: not known). Absent: the work tree against HEAD, or a summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_began: Option<u64>,
 }
 
 /// A test or check command as the log recorded it: its exit code, never the Agent's words.
@@ -46,4 +50,8 @@ pub struct DiffFile {
     /// Unified diff, at most 64 KiB; empty for a binary file.
     pub patch: String,
     pub truncated: bool,
+    /// What the reader should know of this file beside its patch, in words: only counts are
+    /// known, it has changed since, it is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }

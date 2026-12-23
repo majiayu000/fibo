@@ -4,8 +4,9 @@
 //! Tried on real stopped conversations first: the text alone was never enough, the log it
 //! names was (docs/decisions/2026-12-22-pass-on.md).
 use crate::model::{Agent, Outcome, Workspace};
-use crate::protocol::ChatMessage;
+use crate::protocol::{ChatMessage, RequestId};
 use crate::reason::fit;
+use crate::redact::redact;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
@@ -20,6 +21,16 @@ pub enum PassOn {
         agent: Agent,
         text: String,
         terminal: String,
+    },
+    /// The same from a phone, as `Reply::RemoteOpened`. `request` starts it once and gets the
+    /// first reply again. Refused when `text` is no longer what `Read` says: it was read a
+    /// link away, perhaps minutes ago.
+    StartNamed {
+        request: RequestId,
+        session: String,
+        turn: String,
+        agent: Agent,
+        text: String,
     },
 }
 
@@ -76,7 +87,7 @@ impl Before<'_> {
             let _ = write!(out, "\n\n{title}\n{body}");
         };
         if let Some(todo) = &self.todo {
-            part(t!("它在做的待办：").into(), todo.clone());
+            part(t!("它在做的待办：").into(), redact(todo).into_owned());
         }
         let asks: Vec<_> = self.messages.iter().filter(|m| m.user).collect();
         let recent = &asks[asks.len().saturating_sub(ASKS)..];
@@ -85,7 +96,7 @@ impl Before<'_> {
             .filter(|f| recent.iter().all(|m| m.seq != f.seq));
         let bullets = |all: &mut dyn Iterator<Item = &ChatMessage>| {
             let lines: Vec<_> = all
-                .map(|m| format!("- {}", fit(m.text.trim(), EACH)))
+                .map(|m| format!("- {}", fit(&redact(m.text.trim()), EACH)))
                 .collect();
             lines.join("\n")
         };
@@ -106,7 +117,7 @@ impl Before<'_> {
             }
             part(
                 t!("它停下前最后说的：").into(),
-                fit(last.text.trim(), EACH * 2),
+                fit(&redact(last.text.trim()), EACH * 2),
             );
         }
         let files = self.files();
@@ -135,7 +146,9 @@ impl Before<'_> {
                 "先读那份记录的末尾，再核对现状，然后接着做；用户没叫停的就直接做下去，不必先问要不要开始。发消息、部署、合并、付费这类动作可能已经做过，先查清楚，不要重做。"
             )
         );
-        crate::redact::redact(&out).into_owned()
+        // Each message was already read whole above: cut first, a key loses the end that says
+        // where it stops, and the rest of this text would be hidden with it.
+        redact(&out).into_owned()
     }
     /// Newest change first, each file once.
     fn files(&self) -> Vec<&str> {
@@ -230,5 +243,30 @@ mod tests {
         c.error = "API Error: 529".into();
         w.content.insert(id.clone(), c.into());
         assert!(w.pass_on_to(&id).is_empty());
+    }
+
+    /// Cut first, a key block has lost its END and the redactor hides all that follows it.
+    #[test]
+    fn a_key_in_a_long_message_hides_only_itself() {
+        let body = "MIIEvQIBADANBgkq\n".repeat(100);
+        let key = format!("-----BEGIN PRIVATE KEY-----\n{body}-----END PRIVATE KEY-----");
+        for asked in [
+            key.as_str(),
+            "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq",
+        ] {
+            let text = Before {
+                agent: Agent::Claude,
+                log: "/logs/old.jsonl",
+                todo: None,
+                first: None,
+                messages: vec![
+                    message(1, true, asked, &[]),
+                    message(2, false, "what it said last", &[]),
+                ],
+            }
+            .text();
+            assert!(!text.contains("MIIEvQ"), "{text}");
+            assert!(text.contains("what it said last") && text.contains("/logs/old.jsonl"));
+        }
     }
 }

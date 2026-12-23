@@ -11,11 +11,19 @@ export type Unsent = {
   /** When it was first sent (ms), 0 before that. Rows from before 2026-12-22 do not say. */
   tried?: number;
   /** How the first send went, the same on every resend: the computer refuses an id used for something else. */
-  how?: 'queue';
+  how?: 'queue' | 'steer';
   /** The computer's last refusal while this row is being tried again. */
   was?: string;
   /** The computer will not run this id again: a resend needs a new one, once the person has looked. */
   spent?: boolean;
+  /** Words found in the computer's input box, which held this back; its `error` is set too. */
+  held?: string;
+  /** The person saw them and chose to send both. Goes with this id only. */
+  draft?: 'join';
+  /** Pictures already on the computer, by the paths `image` gave. */
+  images?: string[];
+  /** Meant for the step at hand, while there is one. */
+  steer?: true;
 };
 
 /** How long the computer remembers a request id: `REQUEST_KEPT_SECS` on the host. */
@@ -37,7 +45,7 @@ export async function enqueue(u: Omit<Unsent, 'id' | 'at' | 'device'> & { device
  * leaves. One first sent longer ago than the computer remembers its id could run twice, so it
  * waits for the person instead.
  */
-export async function claim(id: string, how?: 'queue'): Promise<Unsent | undefined> {
+export async function claim(id: string, how?: 'queue' | 'steer'): Promise<Unsent | undefined> {
   const now = Date.now();
   await box.set((v) => {
     const u = v.items.find((x) => x.id === id && !x.error);
@@ -75,8 +83,40 @@ export function retry(id: string) {
   return box.set((v) => ({
     items: v.items.map((x) => {
       if (x.id !== id) return x;
-      if (x.spent) return { ...x, id: newId(), tried: 0, how: undefined, was: undefined, spent: undefined, error: undefined };
-      return { ...x, was: x.error, error: undefined };
+      if (x.spent) return { ...x, id: newId(), tried: 0, how: undefined, was: undefined, spent: undefined, error: undefined, held: undefined, draft: undefined };
+      // Held back is not a refusal: the same answer again says nothing about the id.
+      // Nor does a yes to sending both outlast the words it was given for: look again.
+      return { ...x, was: x.held === undefined ? x.error : undefined, error: undefined, held: undefined, draft: undefined };
+    }),
+  }));
+}
+
+/** The computer typed nothing over `words` left in its input box. Its id is as good as unused. */
+export function hold(id: string, words: string, error: string) {
+  return box.set((v) => ({
+    items: v.items.map((x) => (x.id === id ? { ...x, error, held: words, tried: 0, how: undefined, was: undefined, spent: undefined, draft: undefined } : x)),
+  }));
+}
+
+/** The person has seen the words in the box and wants both sent as one message. */
+export function join(id: string) {
+  return box.set((v) => ({
+    items: v.items.map((x) => (x.id === id && x.held !== undefined ? { ...x, draft: 'join', error: undefined, held: undefined } : x)),
+  }));
+}
+
+/**
+ * The conversation runs in another terminal now. One never typed goes there as new: the
+ * computer ties an id to its terminal. One that may have arrived waits for the person.
+ */
+export async function rehome(of: { machine: string; device: string; session: string }, terminal: string) {
+  const left = (x: Unsent) => x.machine === of.machine && x.device === of.device && x.session === of.session && x.terminal !== terminal;
+  if (!box.get().items.some(left)) return;
+  await box.set((v) => ({
+    items: v.items.map((x) => {
+      if (!left(x)) return x;
+      if (x.tried === 0) return { ...x, terminal, id: newId(), held: undefined, how: undefined, was: undefined, spent: undefined, draft: undefined };
+      return { ...x, terminal, spent: true, was: undefined, draft: undefined, error: x.error ?? tr('对话换了终端，不确定这句之前发出去没有。请先看一眼再决定要不要重发') };
     }),
   }));
 }

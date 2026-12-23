@@ -94,6 +94,7 @@ fn alert(device: &Device, kind: Kind, eligible: bool) -> Pending {
             kind,
             question: (kind == Kind::Approval).then(|| "src/lib.rs".into()),
             action: eligible.then(|| "provider-a".into()),
+            reminder: None,
         },
         expires: 1300,
         offer: eligible.then(|| Offer {
@@ -294,6 +295,35 @@ fn a_wait_has_one_delivery_until_a_verified_action_becomes_available() {
 }
 
 #[test]
+fn a_reminder_rings_once_with_review_alerts_off_and_says_so_when_opened() {
+    let mut f = Fixture::new();
+    let mut quiet = register();
+    quiet["notify"]["done"] = json!(false);
+    assert_eq!(f.send(quiet), Ok(json!({"enabled":true})));
+    let d = f.phone();
+    let mut state = f.hub.0.lock().unwrap();
+    let plain = alert(&d, Kind::Done, false);
+    assert_eq!(state.send(&d, plain.clone(), 1000), None, "alerts off");
+    let mut ring = plain;
+    ring.event.reminder = Some(990);
+    ring.event.episode = "reminder:990".into();
+    assert_eq!(state.send(&d, ring.clone(), 1000), Some(()));
+    let sent: Value = serde_json::from_str(&f.rx.try_recv().unwrap().into_text().unwrap()).unwrap();
+    // Nothing a relay deployed before 12-24 would refuse to read.
+    assert_eq!(sent["delivery"]["kind"], "done");
+    assert!(sent["delivery"].get("reminder").is_none());
+    let notice = state.pending.keys().next().unwrap().clone();
+    let opened = state.open(&f.phone, &notice, Action::Open, 1001).unwrap();
+    assert_eq!(opened.opened(&notice)["reminder"], json!(true));
+    // Receipts are kept for an hour; the same reminder stays told after that.
+    ring.expires = 9000;
+    assert_eq!(state.send(&d, ring.clone(), 8800), None);
+    ring.event.reminder = Some(8700);
+    ring.event.episode = "reminder:8700".into();
+    assert_eq!(state.send(&d, ring, 8800), Some(()), "put off again");
+}
+
+#[test]
 fn a_late_approval_gone_cannot_revoke_the_successor_already_sent_from_a_snapshot() {
     use fibo_core::hook::Notice;
     let mut f = Fixture::new();
@@ -460,14 +490,20 @@ fn a_paired_alternate_route_can_only_disable_and_fences_old_enrollments() {
     let mut alternate = f.access.clone();
     alternate.relay = Some("ws://alternate.invalid".into());
     alternate.push = Some(f.hub.session(&d, false));
-    let ops = ["pushdisable", "push", "pushopen", "pushanswer"];
+    let ops = [
+        "pushdisable",
+        "push",
+        "pushopen",
+        "pushanswer",
+        "pushreminder",
+    ];
     assert_eq!(
         ops.map(|op| advertised(&alternate, op)),
-        [true, false, false, false]
+        [true, false, false, false, false]
     );
     assert_eq!(
         ops.map(|op| advertised(&f.access, op)),
-        [true, true, true, true]
+        [true, true, true, true, true]
     );
     let rpc = |v| request(&f.socket, &alternate, &v).map_err(|e| e.to_string());
     assert_eq!(rpc(register()), Err("push notice unavailable".into()));

@@ -10,6 +10,7 @@
 use fibo_core::reason::width;
 
 pub(crate) mod follow_up;
+pub(crate) mod own_answer;
 
 /// Box sides and rules, trimmed off both ends like the frame around a prompt.
 pub const FRAME: &[char] = &[

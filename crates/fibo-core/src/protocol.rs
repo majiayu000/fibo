@@ -248,6 +248,10 @@ pub enum Reply {
         session: Option<String>,
         text: Option<String>,
     },
+    /// [`Request::UnlessDraft`] typed nothing: the input box holds `words` (redacted, cut short).
+    DraftHeld {
+        words: String,
+    },
     /// [`AgentControl::AwaitInterrupt`]: the turn ended; whether a command it left was closed too.
     Interrupted {
         closed_background: bool,
@@ -266,6 +270,9 @@ pub enum Reply {
         more: bool,
         #[serde(default)]
         partial: bool,
+        /// Asked for with `tools`: where this stretch's turns were stopped, oldest first.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        stops: Vec<ChatStop>,
     },
     /// [`Request::Backfill`]: messages found; `done` once the log is read back to its start.
     Backfilled {
@@ -364,6 +371,17 @@ pub struct ChatTools {
     /// Every tool call in it, whatever kind: a stretch of reading has no command or edit.
     #[serde(default)]
     pub calls: u32,
+}
+
+/// Where a turn was stopped before it was done. What it did since the Agent's last message
+/// leads to no message, so it is counted here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatStop {
+    /// Its place among the messages' own `seq`; asks for its calls (`Request::ToolCalls`).
+    pub seq: i64,
+    /// Seconds since the epoch.
+    pub at: u64,
+    pub tools: ChatTools,
 }
 
 pub use crate::tool_rows::{ToolLog, ToolResultRow, ToolRow};
@@ -590,6 +608,10 @@ pub struct RecognitionStatus {
     /// Terminal -> the last command its shell marked finished. Live state, not stored.
     #[serde(default)]
     pub terminal_commands: std::collections::HashMap<String, LastCommand>,
+    /// Terminal -> the Agent it was opened to start, whose command ended with no conversation.
+    /// Live state, not stored.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub terminal_launches: std::collections::HashMap<String, crate::model::EndedStart>,
     /// Terminal -> what its program last reported through OSC 7501, until the program
     /// ends or clears it. Live state, not stored.
     #[serde(default)]
@@ -647,6 +669,7 @@ impl Default for RecognitionStatus {
             terminal_agents: Default::default(),
             terminal_titles: Default::default(),
             terminal_commands: Default::default(),
+            terminal_launches: Default::default(),
             terminal_reports: Default::default(),
             terminal_modes: Default::default(),
             unread_logs: Default::default(),

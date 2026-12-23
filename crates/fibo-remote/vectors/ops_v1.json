@@ -9,7 +9,11 @@
     "toolslast",
     "openimages",
     "openworktree",
-    "openmodel"
+    "openmodel",
+    "pushreminder",
+    "turndiff",
+    "filemedia",
+    "senddraft"
   ],
   "fields": {
     "AgentChoice": [
@@ -32,7 +36,8 @@
       "effort",
       "send_now",
       "steer",
-      "suggestion"
+      "suggestion",
+      "tools"
     ],
     "AgentQuota": [
       "agent",
@@ -47,18 +52,25 @@
       "agent_name",
       "approval",
       "branch",
+      "choice_notes",
       "column",
       "continue_after",
       "controls",
       "cwd",
       "doing",
+      "error",
+      "home",
       "id",
+      "launch",
       "model",
       "needs_you",
       "note",
+      "note_why",
       "outcome",
       "outcome_seen",
       "outcome_version",
+      "own_answer",
+      "pass_on",
       "permission",
       "permission_full",
       "phase",
@@ -70,6 +82,7 @@
       "status",
       "status_label",
       "subagents",
+      "subagents_line",
       "tab",
       "title",
       "trust",
@@ -81,9 +94,58 @@
       "waiting",
       "workflows"
     ],
+    "Chat": [
+      "generation",
+      "messages",
+      "more",
+      "partial",
+      "session",
+      "stops"
+    ],
     "ContinueAfter": [
       "line",
       "ticked"
+    ],
+    "Diff": [
+      "added",
+      "branch",
+      "checks",
+      "cwd",
+      "files",
+      "removed",
+      "summary",
+      "truncated",
+      "turn_began"
+    ],
+    "DiffFile": [
+      "added",
+      "note",
+      "patch",
+      "path",
+      "removed",
+      "status",
+      "truncated"
+    ],
+    "FileRead": [
+      "image",
+      "markdown",
+      "mime",
+      "path",
+      "shrunk",
+      "text",
+      "truncated"
+    ],
+    "Found": [
+      "matches",
+      "next"
+    ],
+    "Handover": [
+      "agents",
+      "text"
+    ],
+    "HandoverAgent": [
+      "id",
+      "name"
     ],
     "HelloReply": [
       "app_version",
@@ -96,12 +158,43 @@
       "role",
       "version"
     ],
+    "Launch": [
+      "agent",
+      "agent_name",
+      "label",
+      "line",
+      "prompt",
+      "session",
+      "state"
+    ],
     "ListReply": [
       "machine",
+      "others",
+      "others_more",
       "quiet",
       "spaces",
       "terminals",
-      "todos"
+      "todos",
+      "warnings"
+    ],
+    "Match": [
+      "agent",
+      "agent_name",
+      "at",
+      "cwd",
+      "role",
+      "session",
+      "space",
+      "terminal",
+      "text",
+      "title"
+    ],
+    "Message": [
+      "at",
+      "role",
+      "seq",
+      "text",
+      "tools"
     ],
     "ModelChoice": [
       "detail",
@@ -109,6 +202,26 @@
       "key",
       "label",
       "older"
+    ],
+    "Other": [
+      "agent",
+      "agent_name",
+      "cwd",
+      "detail",
+      "kind",
+      "needs_you",
+      "outcome",
+      "outcome_seen",
+      "outcome_version",
+      "phase",
+      "resumable",
+      "session",
+      "space",
+      "status",
+      "status_label",
+      "title",
+      "turn",
+      "updated"
     ],
     "QuotaReport": [
       "agents"
@@ -118,6 +231,21 @@
       "minutes",
       "resets_at",
       "used"
+    ],
+    "SendReply": [
+      "draft"
+    ],
+    "Space": [
+      "cwd",
+      "id",
+      "name",
+      "waiting"
+    ],
+    "Stop": [
+      "at",
+      "label",
+      "seq",
+      "tools"
     ],
     "Subagent": [
       "ended",
@@ -133,20 +261,33 @@
       "agent",
       "agent_name",
       "created",
+      "due",
+      "due_label",
+      "due_today",
       "id",
       "notes",
       "outcome_seen",
       "outcome_version",
+      "overdue",
       "said",
+      "session",
       "space",
       "state",
       "state_label",
       "terminal",
-      "title"
+      "title",
+      "waiting",
+      "waiting_label"
     ],
     "TodoNote": [
       "at",
       "text"
+    ],
+    "Tools": [
+      "calls",
+      "commands",
+      "files",
+      "took"
     ],
     "Workflow": [
       "detailed",
@@ -191,6 +332,7 @@
     "ping",
     "relaylearned",
     "diff",
+    "turndiff",
     "dirs",
     "mkdir",
     "stop",
@@ -217,9 +359,15 @@
     "openworktree",
     "openmodel",
     "file",
+    "filemedia",
     "transcribe",
     "agents",
-    "continueafter"
+    "continueafter",
+    "pushreminder",
+    "passon",
+    "passonstart",
+    "search",
+    "senddraft"
   ],
   "phases": [
     "working",
@@ -275,7 +423,10 @@
     "file",
     "transcribe",
     "agents",
-    "continueafter"
+    "continueafter",
+    "passon",
+    "passonstart",
+    "search"
   ],
   "samples": {
     "agent_choices": {
@@ -332,6 +483,10 @@
       "agent_name": "Claude Code",
       "approval": "Allow running cargo test?",
       "branch": "feat/contract",
+      "choice_notes": [
+        "Straight into main",
+        ""
+      ],
       "column": "needs",
       "continue_after": {
         "line": "约 15:01 接着做",
@@ -342,17 +497,34 @@
         "effort": true,
         "send_now": true,
         "steer": true,
-        "suggestion": true
+        "suggestion": true,
+        "tools": true
       },
       "cwd": "/Users/dev/project",
       "doing": "cargo test",
+      "error": "API Error: 529 Overloaded",
+      "home": "sp-2",
       "id": "term-1",
+      "launch": {
+        "agent": "claude",
+        "agent_name": "Claude Code",
+        "label": "没启动起来",
+        "line": "Claude Code 没启动起来 · 退出码 1",
+        "prompt": "Add contract tests",
+        "session": "sess-0",
+        "state": "failed"
+      },
       "model": "claude-opus-4",
       "needs_you": true,
       "note": "Shared daemon",
+      "note_why": "Send the first message to link it",
       "outcome": "open",
       "outcome_seen": "Open",
       "outcome_version": "ver-42",
+      "own_answer": true,
+      "pass_on": [
+        "codex"
+      ],
       "permission": "default",
       "permission_full": false,
       "phase": "waiting",
@@ -398,6 +570,7 @@
           }
         }
       ],
+      "subagents_line": "子代理 1 完成",
       "tab": "tab-1",
       "title": "Add contract tests",
       "trust": {
@@ -433,6 +606,77 @@
       "tab": "tab-legacy",
       "title": null,
       "waiting": null
+    },
+    "chat": {
+      "generation": "gen-1",
+      "messages": [
+        {
+          "at": 1765000000,
+          "role": "agent",
+          "seq": 4097,
+          "text": "Starting",
+          "tools": {
+            "calls": 2,
+            "commands": 1,
+            "files": [
+              {
+                "added": 3,
+                "path": "src/lib.rs",
+                "removed": 1
+              }
+            ],
+            "took": 42
+          }
+        }
+      ],
+      "more": true,
+      "partial": true,
+      "session": "sess-1",
+      "stops": [
+        {
+          "at": 1765000060,
+          "label": "停下了",
+          "seq": 12289,
+          "tools": {
+            "calls": 2,
+            "commands": 1,
+            "files": [
+              {
+                "added": 3,
+                "path": "src/lib.rs",
+                "removed": 1
+              }
+            ],
+            "took": 42
+          }
+        }
+      ]
+    },
+    "found": {
+      "matches": [
+        {
+          "agent": "claude",
+          "agent_name": "Claude Code",
+          "at": 1765000000,
+          "cwd": "/Users/dev/project",
+          "role": "agent",
+          "session": "sess-1",
+          "space": "sp-1",
+          "terminal": "term-1",
+          "text": "…the contract tests pass…",
+          "title": "Add contract tests"
+        }
+      ],
+      "next": "cursor"
+    },
+    "handover": {
+      "agents": [
+        {
+          "id": "codex",
+          "name": "Codex"
+        }
+      ],
+      "text": "接手一段对话"
     },
     "hello_reply": {
       "app_version": "0.1.6",
@@ -472,6 +716,7 @@
         "ping",
         "relaylearned",
         "diff",
+        "turndiff",
         "dirs",
         "mkdir",
         "stop",
@@ -498,9 +743,15 @@
         "openworktree",
         "openmodel",
         "file",
+        "filemedia",
         "transcribe",
         "agents",
-        "continueafter"
+        "continueafter",
+        "pushreminder",
+        "passon",
+        "passonstart",
+        "search",
+        "senddraft"
       ],
       "os": "macos",
       "relay_migration": "mig-1",
@@ -520,11 +771,35 @@
         "id": "mach-1",
         "name": "Studio Mac"
       },
+      "others": [
+        {
+          "agent": "claude",
+          "agent_name": "Claude Code",
+          "cwd": "/Users/dev/project",
+          "detail": "Which one?",
+          "kind": "background",
+          "needs_you": true,
+          "outcome": "open",
+          "outcome_seen": "Open",
+          "outcome_version": "ver-9",
+          "phase": "waiting",
+          "resumable": true,
+          "session": "sess-9",
+          "space": "sp-1",
+          "status": "waiting",
+          "status_label": "等你回答",
+          "title": "Nightly checks",
+          "turn": "turn-2",
+          "updated": 1765000000
+        }
+      ],
+      "others_more": 3,
       "quiet": [
         {
           "cwd": "/Users/dev/archive",
           "id": "sp-2",
-          "name": "archive"
+          "name": "archive",
+          "waiting": 2
         }
       ],
       "spaces": [
@@ -540,6 +815,10 @@
           "agent_name": "Claude Code",
           "approval": "Allow running cargo test?",
           "branch": "feat/contract",
+          "choice_notes": [
+            "Straight into main",
+            ""
+          ],
           "column": "needs",
           "continue_after": {
             "line": "约 15:01 接着做",
@@ -550,17 +829,34 @@
             "effort": true,
             "send_now": true,
             "steer": true,
-            "suggestion": true
+            "suggestion": true,
+            "tools": true
           },
           "cwd": "/Users/dev/project",
           "doing": "cargo test",
+          "error": "API Error: 529 Overloaded",
+          "home": "sp-2",
           "id": "term-1",
+          "launch": {
+            "agent": "claude",
+            "agent_name": "Claude Code",
+            "label": "没启动起来",
+            "line": "Claude Code 没启动起来 · 退出码 1",
+            "prompt": "Add contract tests",
+            "session": "sess-0",
+            "state": "failed"
+          },
           "model": "claude-opus-4",
           "needs_you": true,
           "note": "Shared daemon",
+          "note_why": "Send the first message to link it",
           "outcome": "open",
           "outcome_seen": "Open",
           "outcome_version": "ver-42",
+          "own_answer": true,
+          "pass_on": [
+            "codex"
+          ],
           "permission": "default",
           "permission_full": false,
           "phase": "waiting",
@@ -606,6 +902,7 @@
               }
             }
           ],
+          "subagents_line": "子代理 1 完成",
           "tab": "tab-1",
           "title": "Add contract tests",
           "trust": {
@@ -634,6 +931,9 @@
           "agent": "codex",
           "agent_name": "Codex",
           "created": 1765000000,
+          "due": "2025-12-04",
+          "due_label": "已到期 2 天",
+          "due_today": false,
           "id": "todo-1",
           "notes": [
             {
@@ -643,13 +943,20 @@
           ],
           "outcome_seen": "Open",
           "outcome_version": "todo-ver-1",
+          "overdue": true,
           "said": "Keep Rust and TS in sync",
+          "session": "sess-9",
           "space": "sp-1",
           "state": "working",
           "state_label": "在跑",
           "terminal": "term-1",
-          "title": "Verify mobile contract"
+          "title": "Verify mobile contract",
+          "waiting": 1,
+          "waiting_label": "1 个要你处理"
         }
+      ],
+      "warnings": [
+        "工作区保存失败：disk full"
       ]
     },
     "quota_report": {
@@ -671,6 +978,9 @@
         }
       ]
     },
+    "send_held": {
+      "draft": "half a sentence"
+    },
     "todo": {
       "acceptance": [
         "cargo test passes",
@@ -679,6 +989,9 @@
       "agent": "codex",
       "agent_name": "Codex",
       "created": 1765000000,
+      "due": "2025-12-04",
+      "due_label": "已到期 2 天",
+      "due_today": false,
       "id": "todo-1",
       "notes": [
         {
@@ -688,12 +1001,16 @@
       ],
       "outcome_seen": "Open",
       "outcome_version": "todo-ver-1",
+      "overdue": true,
       "said": "Keep Rust and TS in sync",
+      "session": "sess-9",
       "space": "sp-1",
       "state": "working",
       "state_label": "在跑",
       "terminal": "term-1",
-      "title": "Verify mobile contract"
+      "title": "Verify mobile contract",
+      "waiting": 1,
+      "waiting_label": "1 个要你处理"
     }
   },
   "wait_kinds": [

@@ -1,6 +1,7 @@
 //! Text, named keys and raw input typed into a terminal from outside its pane.
 use super::*;
 
+pub(super) mod draft;
 pub(super) mod say;
 pub(in crate::host) use say::{prompt_shown, send_scheduled};
 
@@ -127,6 +128,8 @@ pub(super) fn send_queued_turn(
 #[derive(Clone, Copy)]
 pub(super) enum MessageTarget<'a> {
     Session(Option<&'a str>),
+    /// As `Session`, and only into an input box with nobody's words in it.
+    UnlessDraft(Option<&'a str>),
     Control(&'a ControlTarget),
     Report(&'a ControlTarget),
     Pictures(&'a pictures::Target),
@@ -156,12 +159,21 @@ pub(super) fn send_message(
         Ok((terminal, input))
     };
     let (terminal, input) = checked().map_err(not_typed)?;
+    let (scope, unless_draft) = match scope {
+        MessageTarget::UnlessDraft(session) => (MessageTarget::Session(session), true),
+        MessageTarget::Pictures(target) => (scope, target.unless_draft),
+        _ => (scope, false),
+    };
     let _message = input.begin_message().map_err(not_typed)?;
-    let typing = message_to_type(&*lock(shared)?, &terminal, id, text, scope).map_err(not_typed)?;
+    let typing = message_to_type(&*lock(shared)?, &terminal, id, text, scope, unless_draft)
+        .map_err(not_typed)?;
     // Release host and terminal locks: a busy program reads once its output is taken.
     let write_session = |session: Option<&str>, bytes, pasting| {
         let session = session.map(str::to_owned);
         write_message_checked(shared, &terminal, id, bytes, pasting, move |host, id| {
+            if pasting && unless_draft {
+                draft::none_left(host, id)?;
+            }
             check_session(&host.workspace, id, session.as_deref())
         })
     };
@@ -174,7 +186,7 @@ pub(super) fn send_message(
             MessageTarget::Control(target) => {
                 agent_control::write(shared, &input, id, Some(target), bytes)?;
             }
-            MessageTarget::Session(session) => {
+            MessageTarget::UnlessDraft(session) | MessageTarget::Session(session) => {
                 write_session(session, bytes.into_bytes(), true)?;
                 if let Some(session) = session {
                     record_session_input(shared, id, session, false, started);
@@ -188,6 +200,7 @@ pub(super) fn send_message(
                 typed_control(shared, id, false, Some(target), started)?
             }
             MessageTarget::Session(Some(_))
+            | MessageTarget::UnlessDraft(_)
             | MessageTarget::Report(_)
             | MessageTarget::Pictures(_) => {}
         }
@@ -218,6 +231,7 @@ pub(super) fn send_message(
         }
         MessageTarget::Session(session) => session,
         MessageTarget::Control(_) => unreachable!("a scoped paste has no submit key"),
+        MessageTarget::UnlessDraft(_) => unreachable!("became a session above"),
     };
     write_session(session, submit.to_vec(), false)?;
     let entered = submit.contains(&b'\r');
@@ -237,9 +251,12 @@ fn message_to_type(
     id: &str,
     text: &str,
     scope: MessageTarget<'_>,
+    unless_draft: bool,
 ) -> io::Result<Option<String>> {
     match scope {
-        MessageTarget::Session(session) => check_session(&host.workspace, id, session)?,
+        MessageTarget::Session(session) | MessageTarget::UnlessDraft(session) => {
+            check_session(&host.workspace, id, session)?
+        }
         MessageTarget::Control(target) | MessageTarget::Report(target) => {
             agent_control::session(&host.workspace, id, target)?;
         }
@@ -250,6 +267,9 @@ fn message_to_type(
         return Err(io::Error::other("terminal has exited"));
     }
     message_allowed(host, &live, id)?;
+    if unless_draft {
+        draft::none_in(host, id, &live)?;
+    }
     if text.is_empty() {
         return Ok(None);
     }
@@ -330,7 +350,13 @@ pub(super) fn write_message_checked(
 }
 
 pub(in crate::host) fn not_typed(e: io::Error) -> io::Error {
-    io::Error::other(NotTyped(e.to_string()))
+    if not_typed_error(&e) {
+        return e;
+    }
+    io::Error::other(NotTyped {
+        why: e.to_string(),
+        draft: None,
+    })
 }
 
 pub(in crate::host) fn not_typed_error(e: &io::Error) -> bool {
@@ -340,10 +366,14 @@ pub(in crate::host) fn not_typed_error(e: &io::Error) -> bool {
 /// A message refused before any of it was typed. Its request id is not used up
 /// (`once`): the same message sent again after the prompt is answered gets typed.
 #[derive(Debug)]
-pub(in crate::host) struct NotTyped(String);
+pub(in crate::host) struct NotTyped {
+    why: String,
+    /// The words found in the input box, when they are why.
+    draft: Option<String>,
+}
 impl std::fmt::Display for NotTyped {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.why)
     }
 }
 impl std::error::Error for NotTyped {}

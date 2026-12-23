@@ -20,6 +20,18 @@ export function patch<C extends { id: string }>(have: C[], reply: CardsReply<C>)
   return out;
 }
 
+export type OthersReply<O> = { others_order?: string[]; others_changed?: O[] };
+
+/** The same for the conversations with no running terminal, which go by their session. */
+export function patchOthers<O extends { session: string }>(have: O[], reply: OthersReply<O>): O[] | null {
+  const fresh = reply.others_changed ?? [];
+  if (!fresh.length && !reply.others_order) return have;
+  const known = new Map(have.map((o) => [o.session, o]));
+  for (const o of fresh) known.set(o.session, o);
+  const out = (reply.others_order ?? have.map((o) => o.session)).map((id) => known.get(id));
+  return out.every((o): o is O => !!o) ? out : null;
+}
+
 /** The least time from a burst of events to the refresh it asks for. */
 export const MERGE_MS = 150;
 /**

@@ -11,6 +11,7 @@ import { readSettings } from './store/settings';
 import { FULL_CONFIRM, type ModeKind, type ModeOption } from './ui/modes';
 import { oops } from './ui/oops';
 import { type Ask, asksTwice } from './ui/parse';
+import { offersComplete } from './ui/status';
 
 export { oops };
 
@@ -138,6 +139,8 @@ export async function deny(machine: string, card: Card, ask: Ask, feedback?: str
   }).then((done) => done === true);
 }
 
+const takesWords = (c: Card) => c.wait_kind === 'question' || (c.wait_kind === 'choices' && !!c.own_answer);
+
 /** An answer belongs only to the exact wait that supplied the prompt. */
 export async function pressWaitKey(machine: string, device: string | undefined, card: Card, input: string | { answer: string }) {
   const m = getMachine(machine);
@@ -149,7 +152,7 @@ export async function pressWaitKey(machine: string, device: string | undefined, 
     || liveSession !== session || liveTurn !== turn || current.phase !== card.phase
     || current.trust || current.update || current.approval || liveWait !== instance
     || !session || !instance || card.phase !== 'waiting'
-    || (typeof input !== 'string' && (card.wait_kind !== 'question' || current.wait_kind !== 'question'))) {
+    || (typeof input !== 'string' && !(takesWords(card) && takesWords(current)))) {
     throw new Error(tr('问题已变化，未按键，请重新查看'));
   }
   const keys = { session, turn, instance, ...(typeof input === 'string' ? { key: input } : input) };
@@ -193,18 +196,14 @@ export async function switchMode(machine: string, terminal: string, target: Cont
   return true;
 }
 
-/** Feedback belongs to the conversation shown when the action started, even after a reconnect. */
-export function sendToConversation(machine: string, card: Pick<Card, 'id' | 'session'>, text: string) {
-  return write(machine, 'send', { terminal: card.id, session: card.session ?? '', text, enter: true });
-}
-
 export function canSettle(m: Machine, c: Card) {
   return supports(m, 'outcome') && !!c.session && c.outcome_seen != null && !!c.outcome_version;
 }
 
-/** Keep the one-tap action out of live prompts, even while the list is catching up. */
+/** Whether you may call it done or put it off: where a pane on the computer offers 标记完成
+ * (`offersComplete`), and never over a live prompt, even while the list is catching up. */
 export function canMarkDone(m: Machine, c: Card) {
-  return canSettle(m, c) && (c.status === 'review' || c.status === 'deferred') && c.phase === 'idle'
+  return canSettle(m, c) && offersComplete(c) && c.phase === 'idle'
     && !c.approval && !c.trust && !c.update && c.outcome_seen !== 'Completed' && c.outcome_seen !== 'Abandoned';
 }
 

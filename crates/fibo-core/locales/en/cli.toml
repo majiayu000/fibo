@@ -612,7 +612,10 @@
 "{host} 现在有两条路：ssh 和中继，自动选快的。设置 › 手机与远程里可以改成只走一条" = "{host} now has two ways, ssh and the relay, and the faster is taken. Settings › Phone & remote can keep it to one"
 "这个文件不在会话所在的仓库里" = "This file is not in the conversation's repository"
 "文件不存在" = "File not found"
-"只能预览 Markdown 和纯文本文件" = "Only Markdown and plain-text files can be previewed"
+"手机上只能看文本、代码和图片文件" = "Only text, source and picture files can be read on the phone"
+"可能有密码或密钥，手机上不显示" = "May hold passwords or keys, so it isn't shown on the phone"
+"这个文件不是图片" = "This file is not a picture"
+"这张图片有 {size}，太大，手机收不了" = "This picture is {size}, too large to send to the phone"
 "这个文件不是文本" = "This file is not text"
 "audio 不是 base64：{e}" = "audio is not base64: {e}"
 "这台电脑还没装好语音识别" = "Speech recognition isn't set up on this computer yet"
@@ -656,6 +659,9 @@
 "未确认全部图片已加载，未提交文字" = "Some attachments did not finish loading. The text was not submitted"
 "图片消息没有完成（{why}）。终端可能留有附件或文字，请先打开终端检查" = "The image message did not complete ({why}). Open the terminal to check for remaining attachments or text"
 
+"没有移到自己填写的那一行，没有填写，请检查终端" = "The cursor did not reach the row for your own answer. Nothing was filled in. Check the terminal"
+"只有聊天消息能这样发" = "Only chat messages can be sent this way"
+"draft 只能是 ask 或 join，不是 {other}" = "draft must be ask or join, not {other}"
 "问题或选项已经变化，未发送按键，请重新查看" = "The question or options changed. No key was sent. Review the current prompt."
 "待办已记下（{id}），到期日没设上：{e}\n后台可能还是旧版；重启 Fibo 后用 fibo todo note --task {id} --due <日期> 补上" = "Todo recorded ({id}) but its due day was not set: {e}\nThe host may be an older build; after restarting Fibo, set it with fibo todo note --task {id} --due <date>"
 "今天到期或已过期的 Fibo 待办 {n} 条：在合适的时候提醒用户一句，别丢下手头的事去做。" = "{n} Fibo todos are due today or overdue: mention them to the user when it fits; do not drop the current work to do them."
@@ -686,3 +692,7 @@
 "换新版本之前" = "before a new build"
 "没有叫 {name} 的备份" = "There is no backup called {name}"
 "后台还在运行，它的终端还活着，不能换库；先退出后台再试" = "The background service is still running with live terminals, so the database cannot be replaced; quit it first"
+
+# A phone's search page (`search`)
+"要搜的字太长了" = "That is too long to search for"
+"这一页已经失效，请重新搜" = "This page of results no longer stands; search again"

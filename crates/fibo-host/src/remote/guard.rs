@@ -84,6 +84,8 @@ fn checks_quiet_target(op: &str) -> bool {
             | "end"
             | "outcome"
             | "continueafter"
+            | "passon"
+            | "passonstart"
     )
 }
 
@@ -159,6 +161,8 @@ pub(super) fn is_bg_op(op: &str) -> bool {
             | "file"
             | "transcribe"
             | "agents"
+            | "passon"
+            | "search"
     )
 }
 
@@ -187,6 +191,8 @@ pub(super) fn spawn_bg(
                 "dirs" => super::dirs::dirs(&socket, &request),
                 "file" => super::file::file(&socket, &request),
                 "agents" => super::agents::agents(&socket),
+                "passon" => super::pass_on::read(&socket, &request),
+                "search" => super::search::search(&socket, &request),
                 "transcribe" => super::transcribe::transcribe(&socket, &request),
                 _ => Err(io::Error::other("unsupported background op")),
             });
@@ -277,6 +283,7 @@ mod tests {
         .unwrap();
         assert!(check_quiet_workspace(&w, Some(&terminal), None).is_err());
         assert!(check_quiet_workspace(&w, None, Some(&session)).is_err());
+        assert!(checks_quiet_target("passon") && checks_quiet_target("passonstart"));
     }
 
     #[test]

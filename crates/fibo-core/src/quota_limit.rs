@@ -77,6 +77,21 @@ pub fn renews_at(c: &Content) -> Option<u64> {
     Some(exact.unwrap_or(said))
 }
 
+/// Why a failed turn stopped, in the few words a row has: a used-up limit with when it
+/// renews, in this machine's time, else what the reasons rules know. Past that time only the
+/// clock says so, never that it has renewed. None: no rule knows the error.
+pub fn stopped_on(c: &Content, now: u64) -> Option<String> {
+    use crate::reason::{Kind, rules};
+    match renews_at(c) {
+        Some(at) if at > now => Some(crate::t!(
+            "额度用完 · {when} 恢复",
+            when = crate::time::upcoming(at, now)
+        )),
+        Some(_) => Some(crate::t!("额度用完 · 已到恢复时间").into()),
+        None => Some(rules().phrase(Kind::Error, &c.error).text).filter(|t| !t.is_empty()),
+    }
+}
+
 /// What a reading taken now says of the limit that ended a turn.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Room {
@@ -191,6 +206,26 @@ mod tests {
             }),
             ..Default::default()
         }
+    }
+    #[test]
+    fn a_stopped_turn_says_the_limit_and_when_it_renews() {
+        let spend = "You've hit your individual spend limit · run /usage-credits to ask your admin for a higher limit · your 5-hour limit resets 10:20pm (Asia/Shanghai)";
+        let at_stop = at("Asia/Shanghai", 2026, 12, 23, 19, 48);
+        let renews = at("Asia/Shanghai", 2026, 12, 23, 22, 20);
+        let c = failed(spend, at_stop, &[]);
+        assert_eq!(renews_at(&c), Some(renews));
+        let when = crate::time::upcoming(renews, at_stop);
+        assert_eq!(
+            stopped_on(&c, at_stop).unwrap(),
+            format!("额度用完 · {when} 恢复")
+        );
+        assert_eq!(stopped_on(&c, renews).unwrap(), "额度用完 · 已到恢复时间");
+        // No time given, another error a rule knows, and one no rule does.
+        let says = |e: &str| stopped_on(&failed(e, at_stop, &[]), at_stop);
+        assert_eq!(says("You've hit your usage limit.").unwrap(), "额度用完");
+        assert_eq!(says("Not logged in").unwrap(), "要重新登录");
+        assert_eq!(says("zzz"), None);
+        assert_eq!(says(""), None);
     }
     fn window(used: u16, resets_at: u64, name: &str) -> Window {
         Window {

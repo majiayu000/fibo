@@ -1,7 +1,8 @@
-import { Pressable } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { confirm, oops } from '../actions';
 import { tr } from '../i18n';
-import { type Unsent, drop, retry } from '../store/outbox';
+import { type Unsent, drop, join, retry } from '../store/outbox';
+import { Btn } from './kit';
 import { Mine } from './message';
 
 export function UnsentLine({ item, device, onHoldChange }: {
@@ -14,7 +15,10 @@ export function UnsentLine({ item, device, onHoldChange }: {
   const canRetry = samePairing && !!error;
   const reason = samePairing ? error : tr('这条消息的配对已更换或无法确认。请先检查原对话，再手动发送。');
   // Put the available action before the error, which can be several lines long.
-  const note = canRetry
+  const held = canRetry ? item.held : undefined;
+  const note = held !== undefined
+    ? tr('没发出去：电脑的输入框里有没发的字「{words}」。在电脑上处理完，点一下重发；按住删除', { words: held })
+    : canRetry
     ? tr('没发出去（点一下重发，按住删除）：{why}', { why: reason })
     : reason ? tr('没发出去（按住删除）：{why}', { why: reason }) : tr('重连后发送（按住删除）');
   const again = async () => {
@@ -22,7 +26,7 @@ export function UnsentLine({ item, device, onHoldChange }: {
     await retry(id).catch(() => oops(tr('未能保存重试状态，请重试')));
   };
   const remove = () => drop(id).catch(() => oops(tr('未能删除待发送消息，请重试')));
-  return (
+  const line = (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={text}
@@ -40,5 +44,15 @@ export function UnsentLine({ item, device, onHoldChange }: {
     >
       <Mine text={text} note={note} tone={reason ? 'error' : 'pending'} />
     </Pressable>
+  );
+  if (held === undefined) return line;
+  const both = () => join(id).catch(() => oops(tr('未能保存重试状态，请重试')));
+  return (
+    <View style={{ gap: 6 }}>
+      {line}
+      <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
+        <Btn label={tr('接在那些字后面一起发')} onPress={both} />
+      </View>
+    </View>
   );
 }

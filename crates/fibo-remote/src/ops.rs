@@ -11,8 +11,15 @@
 //! worktree. `openmodel` says `open` takes `model` and `effort`, out of what `agents` lists.
 //! `file` reads a Markdown or plain-text file in a terminal's
 //! folder, for a chat's file link. `transcribe` turns a phone's recording into text on the
-//! computer; listed only where it can. `agents` lists what a new task can start; without it a
+//! computer; listed only where it can. `turndiff` says `diff` takes `turn`: what the
+//! conversation changed this turn. `filemedia` says `file` also reads source files and answers
+//! pictures as base64. `agents` lists what a new task can start; without it a
 //! phone offers Claude Code and Codex. `continueafter` ticks a card's `continue_after`.
+//! `pushreminder` says a 稍后提醒 that runs out rings an enrolled phone, whatever it chose for
+//! finished turns; a phone promises that ring only when this is listed.
+//! `passon` and `passonstart` hand a card with `pass_on` to another Agent; `search` finds words
+//! in the messages the machine has saved.
+//! `senddraft` says `send` takes `draft`.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub mod push;
@@ -46,6 +53,7 @@ pub const OPS: &[&str] = &[
     "ping",
     "relaylearned",
     "diff",
+    "turndiff",
     "dirs",
     "mkdir",
     "stop",
@@ -72,9 +80,15 @@ pub const OPS: &[&str] = &[
     "openworktree",
     "openmodel",
     "file",
+    "filemedia",
     "transcribe",
     "agents",
     "continueafter",
+    "pushreminder",
+    "passon",
+    "passonstart",
+    "search",
+    "senddraft",
 ];
 
 /// Capability markers advertised inside `hello.ops` for older-client feature detection;
@@ -90,6 +104,10 @@ pub const CAPABILITIES: &[&str] = &[
     "openimages",
     "openworktree",
     "openmodel",
+    "pushreminder",
+    "turndiff",
+    "filemedia",
+    "senddraft",
 ];
 
 /// Returns true when `name` is a feature-detection capability flag rather than an RPC op.
@@ -210,6 +228,11 @@ pub enum Op {
         /// Paths `image` answered, each pasted on its own before `text`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<String>,
+        /// `ask`: words left unsent in the terminal's input box hold the message back, and
+        /// the reply is [`crate::protocol::Sent`] with them. `join`, or a client before
+        /// `senddraft`: it goes in after them and both are sent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        draft: Option<String>,
     },
     /// Paired phones may name a replayable write only for an observed menu key.
     /// Manual keys are immediate terminal input: `enter` `esc` `tab` `shift-tab` `backspace`
@@ -399,12 +422,16 @@ pub enum Op {
     /// What changed in a git work tree against HEAD, untracked files included:
     /// [`crate::protocol::Diff`]. Names the `terminal` whose directory it is, or the `cwd`.
     /// Read only. A role without `dirs` names a `terminal` only and gets
-    /// [`crate::protocol::Diff::summary`].
+    /// [`crate::protocol::Diff::summary`]. `turn`, with a `terminal`: what its conversation
+    /// changed this turn instead, from the log, so committed and outside Git too; only for a
+    /// role that is given patches, to the others it changes nothing.
     Diff {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         terminal: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        turn: bool,
     },
     /// The folders in `path` (default home, `~` expands), or those under home whose name
     /// holds `query`: [`crate::protocol::Dirs`].
@@ -545,7 +572,8 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
-    /// Previews a Markdown or plain-text file inside `terminal`'s repository.
+    /// Previews a Markdown, text or source file or a picture inside `terminal`'s repository:
+    /// [`crate::protocol::FileRead`].
     File {
         terminal: String,
         path: String,
@@ -566,6 +594,32 @@ pub enum Op {
         on: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
+    },
+    /// What another Agent would be told to go on with a conversation stopped at its usage
+    /// limit ([`crate::cards::Card::pass_on`]), and which Agents: [`crate::pass_on::Handover`].
+    /// Starts nothing.
+    PassOn {
+        session: String,
+        turn: String,
+    },
+    /// Starts Agent `to` on it with `text`, as `passon` gave it: `{terminal, tab, space}`.
+    /// Refused when the conversation moved on or `text` is no longer what would be said.
+    PassOnStart {
+        session: String,
+        turn: String,
+        to: String,
+        text: String,
+        request: String,
+    },
+    /// Saved messages holding `query` (at most [`crate::search::LONGEST_QUERY`] characters),
+    /// newest first: [`crate::search::Found`]. `before` is a page's `next`; `limit` defaults
+    /// to 20, at most 50.
+    Search {
+        query: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u64>,
     },
 }
 
@@ -619,6 +673,9 @@ impl Op {
             Self::Transcribe { .. } => "transcribe",
             Self::Agents => "agents",
             Self::ContinueAfter { .. } => "continueafter",
+            Self::PassOn { .. } => "passon",
+            Self::PassOnStart { .. } => "passonstart",
+            Self::Search { .. } => "search",
         }
     }
 }

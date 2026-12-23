@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { named, UnknownWrite, UNSURE } from '../src/remote/named';
+import { named, UnknownWrite, UNSURE, unsure } from '../src/remote/named';
 
 /** A connection that answers with `answer`, or ends before answering when `drops`. */
 function link(answer: (fields: any) => any, drops = false) {
@@ -42,6 +42,18 @@ test('a machine that never comes back leaves the write unsure', async () => {
   await expect(named(() => undefined, 'send', {}, 30, 5)).rejects.toThrow(UNSURE);
 });
 
+test('only a message asks whether to send again; the rest say where the answer will show', async () => {
+  const told = (op: string, fields = {}) => named(() => undefined, op, fields, 5, 1).catch((e: Error) => e.message);
+  for (const op of ['answer', 'trust', 'update', 'keys', 'stop', 'outcome', 'todooutcome']) {
+    const said = await told(op);
+    expect(said).toBe(unsure(op));
+    expect(said).toContain('连上后');
+    expect(said).not.toContain('重发');
+  }
+  // Tapping again is safe only for a caller that keeps the id.
+  expect(await told('open', { request: 'kept' })).toContain('不会开出第二个');
+  expect(await told('open')).toBe(UNSURE);
+});
 
 test('a restored outbox item keeps its request id after the previous call lost its receipt', async () => {
   const stored = JSON.stringify({ id: 'persisted-message', terminal: 't', text: 'hello' });

@@ -10,13 +10,15 @@ import {
   offlineRows,
   runningShown,
 } from './inbox';
+import { warned } from './warned';
 
-export type HomeGroupKind = 'review' | 'running' | 'behind' | 'cached' | 'unsent' | 'later' | 'done';
+export type HomeGroupKind = 'review' | 'running' | 'behind' | 'cached' | 'unsent' | 'later' | 'done' | 'ended' | 'external';
 
 export type HomeRow =
   | { kind: 'empty'; key: 'empty' }
   | { kind: 'pinned'; key: string; item: Item; index: number }
   | { kind: 'offline'; key: string; machine: Machine }
+  | { kind: 'warning'; key: string; machine: Machine }
   | { kind: 'elsewhere'; key: 'elsewhere'; asks: string; runs: string }
   | { kind: 'ahead'; key: string; item: Item }
   | {
@@ -37,6 +39,8 @@ export type HomeRow =
   | { kind: 'unsent'; key: string; unsent: Unsent; last: boolean }
   | { kind: 'later'; key: string; item: Item }
   | { kind: 'done'; key: string; item: Item }
+  | { kind: 'ended'; key: string; item: Item }
+  | { kind: 'more-ended'; key: 'more-ended'; count: number }
   | { kind: 'quiet'; key: 'quiet' };
 
 export type HomeRowInput = {
@@ -49,6 +53,8 @@ export type HomeRowInput = {
   allRunning: boolean;
   laterOpen: boolean;
   doneOpen: boolean;
+  endedOpen?: boolean;
+  externalOpen?: boolean;
 };
 
 export type HomeList = {
@@ -62,11 +68,11 @@ export const homeRowKey = (row: HomeRow): string => row.key;
  * Flattens all home screen sections into a single ordered array for FlatList along with the
  * exact indices of its sticky section headers.
  * Order (docs/decisions/2026-11-08-review-above-running.md):
- * empty -> pinned -> offline -> elsewhere -> ahead -> review -> running -> behind -> cached
- * -> nothing -> unsent -> later -> done -> quiet.
+ * empty -> pinned -> offline -> warning -> elsewhere -> ahead -> review -> running -> behind -> cached
+ * -> nothing -> unsent -> later -> done -> ended -> external -> quiet.
  */
 export function buildHomeRows(input: HomeRowInput): HomeList {
-  const { loaded, machines, shelf, unsent, reviewOpen, runningOpen, allRunning, laterOpen, doneOpen } = input;
+  const { loaded, machines, shelf, unsent, reviewOpen, runningOpen, allRunning, laterOpen, doneOpen, endedOpen = false, externalOpen = false } = input;
   const rows: HomeRow[] = [];
   const stickyIndices: number[] = [];
 
@@ -86,6 +92,11 @@ export function buildHomeRows(input: HomeRowInput): HomeList {
 
   offlineRows(machines).forEach((machine) => {
     rows.push({ kind: 'offline', key: `offline:${machine.id}`, machine });
+  });
+
+  // Reachable, but part of its background program is down: what it lists may be old.
+  machines.filter((m) => warned(m).length > 0).forEach((machine) => {
+    rows.push({ kind: 'warning', key: `warning:${machine.id}`, machine });
   });
 
   const away = elsewhereLine(shelf);
@@ -216,6 +227,19 @@ export function buildHomeRows(input: HomeRowInput): HomeList {
         rows.push({ kind: 'done', key: itemKey(item), item });
       });
     }
+  }
+
+  // No terminal of their own: under everything that has one.
+  for (const [group, open, items] of [['ended', endedOpen, shelf.ended], ['external', externalOpen, shelf.external]] as const) {
+    if (!items.length) continue;
+    pushSticky({ kind: 'group', key: `g-${group}`, group, count: items.length, open, sticky: true });
+    if (!open) continue;
+    items.forEach((item) => {
+      rows.push({ kind: 'ended', key: itemKey(item), item });
+    });
+    // Counted over all spaces, so said only while all show.
+    const more = machines.reduce((n, m) => n + (m.othersMore ?? 0), 0);
+    if (group === 'ended' && more > 0 && shelf.filter === null) rows.push({ kind: 'more-ended', key: 'more-ended', count: more });
   }
 
   rows.push({ kind: 'quiet', key: 'quiet' });

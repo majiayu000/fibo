@@ -4,6 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Card, Machine } from '../src/remote/types';
 import type { Unsent } from '../src/store/outbox';
 import { arrange, shelve } from '../src/ui/inbox';
+import { sameHomeHub } from '../src/ui/homeHub';
 import { buildHomeRows, homeRowKey } from '../src/ui/homeRows';
 
 function makeCard(id: string, over: Partial<Card> = {}): Card {
@@ -41,6 +42,21 @@ function makeMachine(id: string, cards: Card[], over: Partial<Machine> = {}): Ma
 }
 
 describe('buildHomeRows', () => {
+  test('a computer that answers with something broken says so above its conversations; an offline one does not', () => {
+    const broken = makeMachine('m1', [makeCard('run-1', { phase: 'working', status: 'running' })], { warnings: ['工作区保存失败：disk full'] });
+    const away = makeMachine('m2', [], { status: 'refused', warnings: ['旧话'] });
+    const kinds = (machines: Machine[]) => buildHomeRows({
+      loaded: true, machines, shelf: shelve(arrange(machines, []), null), unsent: [], reviewOpen: false,
+      runningOpen: true, allRunning: false, laterOpen: false, doneOpen: false,
+    }).rows.map(homeRowKey);
+    expect(kinds([broken, away])).toEqual(['offline:m2', 'warning:m1', 'g-running', 'm1/run-1', 'quiet']);
+    // The screen redraws for it, and when it is over.
+    const over = { ...broken, warnings: [] };
+    expect(kinds([over])).toEqual(['g-running', 'm1/run-1', 'quiet']);
+    expect(sameHomeHub({ loaded: true, machines: [broken] }, { loaded: true, machines: [over] })).toBe(false);
+    expect(sameHomeHub({ loaded: true, machines: [broken] }, { loaded: true, machines: [{ ...broken }] })).toBe(true);
+  });
+
   test('renders empty onboarding row when loaded with no paired computers', () => {
     const arranged = arrange([], []);
     const shelf = shelve(arranged, null);

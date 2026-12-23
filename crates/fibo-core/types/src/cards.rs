@@ -8,6 +8,10 @@ pub struct Space {
     pub id: String,
     pub name: String,
     pub cwd: String,
+    /// How many conversations wait for you in it, only on a space put aside: they are not
+    /// listed. None elsewhere and from hosts before 12-24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<u32>,
 }
 
 /// A running terminal and what its Agent is doing.
@@ -63,6 +67,9 @@ pub struct Card {
     /// daemon): `agent` says which, this says so in the user's words. Phase stays `shell`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Why, and what to do about it, when the host knows; none from hosts before 12-24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_why: Option<String>,
     /// The conversation’s current turn, for settlement and Agent controls.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<String>,
@@ -88,9 +95,16 @@ pub struct Card {
     /// When the turn began, in Unix seconds, while the state is running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running_since: Option<u64>,
-    /// While running, what the log says it does now (`运行 cargo test`, `改 chat.tsx`).
+    /// While running, what the log says it does now (`运行 cargo test`, `改 chat.tsx`) or the
+    /// subagents it waits for; on a finished or stopped turn, what it left running; in the
+    /// background, what will wake it; on a failed one, what it stopped on (`额度用完 · 今天
+    /// 22:20 恢复`), none when the host does not know the error or is from before 12-24.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doing: Option<String>,
+    /// The whole error a failed turn ended on, secrets hidden and cut to a bound. Only while
+    /// the state is 出错了; none from hosts before 12-24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
     /// Host-rendered workflow summaries; one line per run, no phone-side parsing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workflows: Vec<String>,
@@ -106,9 +120,31 @@ pub struct Card {
     /// The subagents its sidebar row lists; none from hosts before 11-18.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subagents: Vec<crate::subagent::Subagent>,
+    /// How many of them run, stopped and ended, in the words of the sidebar's own line; none
+    /// without any, and from hosts before 12-24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagents_line: Option<String>,
     /// 额度恢复后接着做, when there is something to tick or say; none from hosts before 12-23.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continue_after: Option<ContinueAfter>,
+    /// The space whose 先不管 covers this terminal, when it is not `space`: a phone that held
+    /// this card can then say why it went.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
+    /// The Agent it was opened to start, while no conversation is known; from hosts since 12-24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<crate::others::Launch>,
+    /// The Agents this conversation, stopped at its usage limit, can be handed to (as `agent`
+    /// spells them); none when it is not offered, and from hosts before 12-24.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pass_on: Vec<String>,
+    /// What the Agent wrote under each numbered option of `waiting`, in their order; an empty
+    /// one has none. None from hosts before 12-24.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choice_notes: Vec<String>,
+    /// Besides its options the question takes the user's own words, as `keys` with `answer`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_answer: bool,
 }
 
 /// 额度恢复后接着做 as a card shows it: the box, and what will happen, what holds it back or
@@ -167,4 +203,7 @@ pub struct AgentControls {
     #[serde(default)]
     pub suggestion: bool,
     pub busy_input: Option<String>,
+    /// Whether `toolcalls` can read this Agent's calls back; none from hosts before 12-24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<bool>,
 }

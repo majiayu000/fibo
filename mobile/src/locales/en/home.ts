@@ -20,6 +20,8 @@ export const home: Record<string, Entry> = {
   '会话快照：{when}': 'Conversation snapshot: {when}',
   没连上: 'Not connected',
   一小时后再提醒你: "You'll be reminded in an hour",
+  '先放一边，一小时后回到首页，不会响': 'Set aside. Back on the home screen in an hour, without a sound',
+  '{n} 个在等': '{n} waiting',
   搜索: 'Search',
   新会话: 'New session',
   还没有配对电脑: 'No computers paired yet',
@@ -65,7 +67,7 @@ export const home: Record<string, Entry> = {
 
   // Search
   搜索会话: 'Search sessions',
-  '搜标题、空间或目录': 'Search titles, spaces or folders',
+  '搜标题、目录或消息': 'Search titles, folders or messages',
   清空: 'Clear',
   取消: 'Cancel',
   '找到 {n} 个': (a) => `${a.n} found`,
@@ -104,6 +106,8 @@ export const home: Record<string, Entry> = {
   不接着这段对话: "Don't continue this conversation",
   '正在打开…': 'Opening…',
   接着做: 'Continue',
+  开始: 'Start',
+  '用 {agent} 开始': (a) => `Start with ${a.agent}`,
   '电脑上「{name}」里会出现一个新标签页，回到电脑前可以直接接着用':
     'A new tab opens in “{name}” on the computer; pick it up there when you’re back',
   '电脑上会出现一个新标签页，你回到电脑前可以直接接着用': 'A new tab opens on the computer; pick it up there when you’re back',
@@ -190,4 +194,7 @@ export const home: Record<string, Entry> = {
   设置: 'Settings',
   '端到端加密，中继看不到内容 · {n} 台电脑': (a) => `End-to-end encrypted; the relay can't read it · ${a.n} computer${s(a.n)}`,
   正常: 'OK',
+  '已结束 · {n}': 'Ended · {n}',
+  '在别的终端程序里 · {n}': 'In another terminal app · {n}',
+  '还有 {n} 个更早的，在电脑上看': (a) => `${a.n} older one${s(a.n)}; see the computer`,
 };

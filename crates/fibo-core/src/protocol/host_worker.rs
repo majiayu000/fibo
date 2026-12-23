@@ -11,6 +11,21 @@ impl RecognitionStatus {
             || self.workspace_write_error.is_some()
             || !self.failed_workers.is_empty()
     }
+    /// What the window's own strips say of a host that runs with something broken, one line
+    /// each, for a phone that would otherwise show old states as if they were current.
+    pub fn warnings(&self) -> Vec<String> {
+        let mut all = Vec::new();
+        if self.host_state_interrupted {
+            let why = t!("后台仍在运行。请核对刚才的操作是否完成。");
+            all.push(t!("后台处理意外中断：{why}", why));
+        }
+        all.extend(self.failed_workers.iter().map(|w| w.warning().to_owned()));
+        if let Some(error) = &self.workspace_write_error {
+            let why = crate::redact::redact(error);
+            all.push(t!("工作区保存失败：{why}", why));
+        }
+        all
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -110,5 +125,23 @@ mod tests {
         );
         wire["failed_workers"] = json!(["RegistryWatch", "Other"]);
         assert_eq!(serde_json::to_value(&expected).unwrap(), wire);
+    }
+
+    #[test]
+    fn every_strip_of_the_window_has_its_line_for_a_phone() {
+        let mut status = RecognitionStatus::default();
+        assert!(status.warnings().is_empty());
+        status.failed_workers.insert(HostWorker::HookListener);
+        status.workspace_write_error = Some("disk full".into());
+        status.host_state_interrupted = true;
+        assert_eq!(
+            status.warnings(),
+            [
+                "后台处理意外中断：后台仍在运行。请核对刚才的操作是否完成。",
+                HostWorker::HookListener.warning(),
+                "工作区保存失败：disk full",
+            ]
+        );
+        assert_eq!(status.warnings().is_empty(), !status.host_degraded());
     }
 }

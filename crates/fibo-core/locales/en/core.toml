@@ -17,6 +17,23 @@
 "做完了" = "Done"
 "要你处理" = "Needs you"
 
+# What a phone says of conversations with no running terminal (src/remote_others.rs)
+[others]
+"终端已关闭" = "The terminal is closed"
+"电脑上的 Fibo 重启时断开了" = "Cut off when Fibo restarted on the computer"
+"它的终端换成了另一段对话" = "Its terminal moved on to another conversation"
+"Agent 已退出" = "The Agent exited"
+"终端已退出 · 退出码 {code}" = "The terminal exited · exit code {code}"
+"正在启动" = "Starting"
+"正在启动 {agent}" = "Starting {agent}"
+"还没起来" = "Not up yet"
+"{agent} 还没有起来，可能停在它自己的提示上，看一眼终端" = "{agent} is not up yet. It may be waiting on a prompt of its own; check the terminal"
+"没启动起来" = "Didn’t start"
+"{agent} 没启动起来：电脑上找不到这个命令" = "{agent} didn’t start: the computer can’t find the command"
+"{agent} 没启动起来 · 退出码 {code}" = "{agent} didn’t start · exit code {code}"
+"已退出" = "Exited"
+"{agent} 已退出，没有开始对话" = "{agent} exited before a conversation began"
+
 [todo]
 "未开始" = "Not started"
 "进行中" = "In progress"
@@ -119,6 +136,8 @@
 "继续" = "Continue"
 "终端输入框里有没发的字，没有发送" = "There is unsent text in the terminal's input box; nothing was sent"
 "额度恢复后接着做" = "Continue when the limit renews"
+"额度用完 · {when} 恢复" = "Limit reached · renews {when}"
+"额度用完 · 已到恢复时间" = "Limit reached · renewal time passed"
 "额度预计 {when} 恢复" = "The limit should renew around {when}"
 "恢复时间已过，勾上后先确认额度再发" = "The limit should have renewed; tick this to check it and continue"
 "错过了 {when} 的开工，那时电脑没开着或在睡眠" = "Missed the start at {when}: the computer was off or asleep"
@@ -156,6 +175,7 @@
 "这个会话已经不是停在额度上的那一轮了，没有交接" = "This session is no longer on the turn that hit the usage limit; nothing was handed over"
 "读不到原来的完整记录，交接内容不够接着做" = "The full record of that session cannot be read, and without it there is not enough to go on"
 "正在向原来的对话发「继续」，先看它有没有接着做" = "\"Continue\" is being sent to the original session; see first whether it goes on"
+"交接内容和你看到的不一样了，没有交接，请重新看一遍" = "What would be handed over is no longer what you read. Nothing was handed over; read it again"
 "原来的目录不在了，没有交接" = "Its folder is gone; nothing was handed over"
 "后台没有回话" = "The background service didn't answer"
 "还没有空间" = "There are no spaces yet"

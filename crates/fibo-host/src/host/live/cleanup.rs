@@ -27,6 +27,7 @@ pub(super) fn clear_terminal_runtime(host: &mut Host, id: &str) -> bool {
     let mut changed = false;
     changed |= host.recognition.terminal_titles.remove(id).is_some();
     changed |= host.recognition.terminal_commands.remove(id).is_some();
+    changed |= host.recognition.terminal_launches.remove(id).is_some();
     changed |= host.recognition.terminal_reports.remove(id).is_some();
     changed |= host.recognition.terminal_trust.remove(id).is_some();
     changed |= host.recognition.terminal_update.remove(id).is_some();
@@ -72,9 +73,18 @@ mod tests {
         host.recognition
             .terminal_agents
             .insert(tid.into(), Agent::Claude);
+        host.recognition.terminal_launches.insert(
+            tid.into(),
+            fibo_core::model::EndedStart {
+                start: fibo_core::model::AgentStart::new(Agent::Claude, None),
+                exit: None,
+                at: 1,
+            },
+        );
 
         assert!(clear_terminal_runtime(&mut host, tid));
         assert!(host.terminal_tokens.is_empty());
+        assert!(host.recognition.terminal_launches.is_empty());
         assert!(host.screen_waits.is_empty());
         assert!(host.screen_answered.is_empty());
         assert!(host.http_asks.is_empty());

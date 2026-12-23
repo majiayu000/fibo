@@ -66,13 +66,18 @@ fn event(w: &Workspace, card: &Card) -> Option<Event> {
     if !owner.managed() || content.hidden_for(owner).is_some() {
         return None;
     }
+    let now = devices::now();
+    // An approval keeps its own kind: it has an answer to offer.
+    let reminder = (card.approval.is_none())
+        .then(|| fibo_core::status::reminded_at(w, owner, now))
+        .flatten();
     let (kind, hook) = if card.approval.is_some() {
         (Kind::Approval, Hook::Waiting)
     } else {
-        let state = fibo_core::status::of(w, owner, devices::now());
+        let state = fibo_core::status::of(w, owner, now);
         // A plugin can track interrupted turns as done. The phone keeps
-        // those in the inbox without ringing a completion alert.
-        if state == fibo_core::status::Status::Paused {
+        // those in the inbox without ringing a completion alert. One put off was asked for.
+        if state == fibo_core::status::Status::Paused && reminder.is_none() {
             return None;
         }
         match fibo_host::plugin_hooks::content_event(state, content)? {
@@ -89,12 +94,16 @@ fn event(w: &Workspace, card: &Card) -> Option<Event> {
             session: session.clone(),
             turn: w.current_turn(session).unwrap_or_default().to_owned(),
         },
-        episode: content.event_key(hook),
+        episode: match reminder {
+            Some(at) => format!("reminder:{at}"),
+            None => content.event_key(hook),
+        },
         question: card.approval.clone(),
         action: card
             .approval
             .as_ref()
             .and_then(|_| content.wait_instance.clone()),
+        reminder,
     })
 }
 
@@ -191,7 +200,7 @@ fn publish(
         return Ok(());
     };
     if expires <= devices::now()
-        || !sub.preferences.accepts(event.kind, devices::now())
+        || !event.wanted(&sub.preferences, devices::now())
         || hub
             .lock()
             .map_err(|_| expired())?
@@ -266,6 +275,39 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_put_off_rings_when_its_time_comes_stopped_ones_too() {
+        use fibo_core::{content::Turn, model::Outcome};
+        let mut w = fibo_core::sample::every_state();
+        let now = devices::now();
+        let read = |w: &Workspace| {
+            fibo_core::remote_cards::cards(w, &RecognitionStatus::default(), devices::now())
+                .iter()
+                .find(|c| c.id == "pty-review")
+                .and_then(|c| event(w, c))
+        };
+        assert_eq!(read(&w).unwrap().reminder, None);
+        let off = |until| Outcome::Deferred {
+            reason: "later".into(),
+            until,
+        };
+        // As the subscriber sees it: silent while it is put off, then news once more.
+        let mut hooks = fibo_host::plugin_hooks::Hooks::default();
+        w.change_outcome("review", off(now + 3600), now, "test")
+            .unwrap();
+        hooks.changes(&w);
+        assert_eq!(read(&w), None);
+        w.change_outcome("review", off(now), now, "test").unwrap();
+        assert!(w.expire_outcomes(now));
+        let told = hooks.changes(&w);
+        assert!(told.iter().any(|p| p.session == "review"));
+        let ring = read(&w).unwrap();
+        assert_eq!((ring.kind, ring.reminder), (Kind::Done, Some(now)));
+        assert_eq!(ring.episode, format!("reminder:{now}"));
+        Arc::make_mut(w.content.get_mut("review").unwrap()).turn = Turn::Interrupted;
+        assert_eq!(read(&w).unwrap().reminder, Some(now));
+    }
+
+    #[test]
     fn an_ordinary_wait_is_not_an_approval_until_the_card_has_a_real_question() {
         // Guessing from a waiting status, omitting the dialog key, or surfacing a
         // muted room would change the full sequence below.
@@ -299,6 +341,7 @@ mod tests {
             episode: "waiting:round-a:1000:4".into(),
             question: None,
             action: None,
+            reminder: None,
         };
         let approval = Event {
             kind: Kind::Approval,
@@ -324,6 +367,7 @@ mod tests {
             episode: "episode-1".into(),
             question: Some("one".into()),
             action: None,
+            reminder: None,
         };
         let matched = |event: &str, terminal: &str, session: &str, detail: &str| {
             let mut n = Notice::named(event, 1000);

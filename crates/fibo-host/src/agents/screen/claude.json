@@ -1,6 +1,6 @@
 {
   "id": "claude",
-  "version": "2026.12.19.1",
+  "version": "2026.12.24.1",
   "bottom_lines": 16,
   "rules": [
     {
@@ -53,6 +53,16 @@
       "note": "AskUserQuestion：底部页脚同时写着 Enter to select 和 Esc to cancel，上面的编号选项里有一个带光标。",
       "anchor": { "contains": ["enter to select", "esc to cancel"] },
       "anchor_within": 3,
+      "menu": { "side": "above", "cursor": true },
+      "ask": "above_menu"
+    },
+    {
+      "id": "own_answer",
+      "name": "选择题",
+      "state": "waiting",
+      "note": "Claude Code 2.1.357 的单选题，光标在最后一行「Type something else」上：页脚从 enter to select 换成 enter to submit。这时打的字是答案，发消息或按数字都会写进去。",
+      "anchor": { "contains": ["enter to submit", "esc to cancel"] },
+      "anchor_within": 1,
       "menu": { "side": "above", "cursor": true },
       "ask": "above_menu"
     }

@@ -396,6 +396,10 @@ fn opencode_v2_sessions_upgrade_live_and_project_state_evidence_and_subagents() 
         .update_many([int_path.clone(), err_path.clone(), mig_path.clone()], 6)
         .unwrap();
     assert_eq!(card(&index, &int_path).turn, Turn::Interrupted);
+    let log = int_path.to_str().unwrap();
+    let (said, more) = index.chat(log, 0, None, None, 50, true).unwrap();
+    let stops = index.chat_stops(log, 0, None, None, more, &said).unwrap();
+    assert_eq!((said.len(), stops.len()), (1, 1), "{stops:?}");
     assert_eq!(card(&index, &err_path).turn, Turn::Error);
     assert_eq!(card(&index, &mig_path).turn, Turn::Completed);
     assert_eq!(card(&index, &mig_path).last_reply, "旧会话回答");

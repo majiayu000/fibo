@@ -7,13 +7,14 @@ import { ActivityIndicator, FlatList, Keyboard, Pressable, Text, View } from 're
 import { approve, canAnswer, deny, oops, pressWaitKey } from '@/actions';
 import { type ControlTarget, approvalScope, stopTurn, writeAgentControl } from '@/remote/agentControl';
 import { Hole } from '@/remote/gap';
-import { type HistoryPage, mergeChat as merge, readChatPage } from '@/remote/chatHistory';
-import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, transcribe, useHub, write } from '@/remote/hub';
+import { type HistoryPage, mergeChat as merge, pageLines, readChatPage } from '@/remote/chatHistory';
+import { type Card, type Machine, getMachine, refresh, remote, speaksV2, supports, transcribe, useHub } from '@/remote/hub';
 import { UNSURE } from '@/remote/named';
+import { sendOrKeep, upload } from '@/remote/sendMessage';
 import { useAsk } from '@/remote/useAsk';
 import { useSuggestion } from '@/remote/useSuggestion';
 import { cacheChat, cachedChat } from '@/store/chatCache';
-import { chatDraftKey } from '@/store/chatDraft';
+import { chatDraft, chatDraftKey, hasWords } from '@/store/chatDraft';
 import { type Unsent, enqueue, useOutbox } from '@/store/outbox';
 import { type Pending, addPending, beginQueuedNow, pendingDisplayMatches, queuedNowReceipt, retainOpenChatPending, retireLogged, schedulePendingExpiry, updatePending, usePending, useQueuedNowInFlight } from '@/store/pending';
 import { pairSent, rememberSent, useSentPictures } from '@/store/sentPictures';
@@ -22,34 +23,42 @@ import { suggestionStats } from '@/store/suggestions';
 import { rowAnswers } from '@/ui/answers';
 import { CmdPreview } from '@/ui/cmdpreview';
 import { type How, queuedControlTarget, sendsNow, steerable } from '@/ui/busy';
+import { ChatNav, ElsewhereLine } from '@/ui/chatnav';
+import { type Held, type Route, type Target, chatTarget } from '@/ui/chatTarget';
+import { ChatFactsView } from '@/ui/chatfacts';
 import { ChatCompletion } from '@/ui/completion';
 import { Composer } from '@/ui/composer';
-import { ContinueRow } from '@/ui/continuerow';
+import { EndedPanel, LaunchPanel } from '@/ui/endedpanel';
+import { type Shown, otherCard, otherId, runsElsewhere } from '@/ui/others';
+import { chatFacts } from '@/ui/facts';
+import { AfterLimit } from '@/ui/afterlimit';
 import { KeyboardSafe } from '@/ui/keyboard';
 import { LiveWork, type LiveProps } from '@/ui/livework';
+import { FirstAsk } from '@/ui/firstAsk';
+import { StopLine } from '@/ui/stopLine';
 import { cutShort } from '@/ui/toolview';
 import { QueuedSheet } from '@/ui/queuedsheet';
 import type { Picture } from '@/ui/pictures';
-import { cardTitle } from '@/ui/format';
 import { asksElsewhere, asksElsewhereLine } from '@/ui/inbox';
-import { Btn, Nav, Notice, Pill, mono } from '@/ui/kit';
+import { Btn, Notice, mono } from '@/ui/kit';
 import { type Message, Theirs } from '@/ui/message';
+import { offlineWords } from '@/ui/offline';
 import { useOpening } from '@/ui/opening';
 import { PendingLine, pendingText } from '@/ui/pendingLine';
 import { partialWords, readBackWords } from '@/ui/parse';
 import { WaitPanel } from '@/ui/waitpanel';
-import { sendBlocked, starting as startingView, waitView } from '@/ui/waits';
-import { RunningWord, spaceName } from '@/ui/row';
+import { cardWait, sendBlocked, starting as startingView } from '@/ui/waits';
 import { TerminalSheet } from '@/ui/sheets';
 import { hasEffort, type ModeKind } from '@/ui/modes';
 import { ModeSheet } from '@/ui/modesheet';
-import { agentName, statusColor } from '@/ui/status';
-import { TrustAsk } from '@/ui/trust';
+import { agentName } from '@/ui/status';
 import { UnsentLine } from '@/ui/unsentLine';
-import { UpdateAsk } from '@/ui/update';
+import { useStopUnsure } from '@/ui/useStopUnsure';
+import { useWordsFollow } from '@/ui/useWordsFollow';
 import { sendTarget } from '@/ui/sent';
 import { UserLine } from '@/ui/userLine';
 import { useTheme } from '@/ui/theme';
+import { useFiles } from '@/ui/useFiles';
 import { useSettled } from '@/ui/useHold';
 import { useLivePermission } from '@/ui/useLivePermission';
 import { lang, tr } from '@/i18n';
@@ -58,19 +67,23 @@ const POLL_MS = 2000;
 type ControlSelection = { machine: string; terminal: string; target: ControlTarget };
 type Line = { kind: 'msg'; m: Message } | { kind: 'pending'; p: Pending; awaitingLog: boolean } | { kind: 'unsent'; item: Unsent } | { kind: 'live'; p: LiveProps };
 
-/** Without a card while offline, the terminal's own last saved conversation can still be shown. */
-function conversation(card: Card | undefined, machine: Machine | undefined) {
-  return card || machine?.status === 'online' ? card?.session ?? null : undefined;
+export default function Chat() {
+  const { machine, terminal, session } = useLocalSearchParams<{ machine: string; terminal?: string; session?: string }>();
+  return <Visit key={JSON.stringify([machine, terminal, session])} machine={machine} route={{ terminal, session }} />;
 }
 
-export default function Chat() {
-  const { machine, terminal } = useLocalSearchParams<{ machine: string; terminal: string }>();
+/** One visit keeps the conversation it opened on: `chatTarget` says what became of it. */
+function Visit({ machine, route }: { machine: string; route: Route }) {
   const { machines } = useHub();
   const m = machines.find((x) => x.id === machine);
   const device = m?.link.device;
-  const card = m?.cards.find((c) => c.id === terminal);
-  const cardSession = conversation(card, m);
-  return <ChatDetail key={JSON.stringify({ machine, terminal, device, cardSession })} {...{ machine, terminal, device, machines, m, card, cardSession }} />;
+  const [held, setHeld] = useState<Held | null>(null);
+  const [saved] = useState(() => (route.terminal ? cachedChat<Message>(machine, route.terminal, device)?.session ?? null : null));
+  const writing = held ? hasWords(chatDraft({ machine, device, terminal: held.terminal, session: held.session })) : false;
+  const target = chatTarget(m, route, held, saved, writing);
+  if (target.held !== held) setHeld(target.held);
+  const { terminal, card, session } = target;
+  return <ChatDetail key={JSON.stringify({ machine, terminal, device, session })} {...{ machine, terminal, device, machines, m, card, target, cardSession: session }} />;
 }
 
 type ChatDetailProps = {
@@ -80,12 +93,16 @@ type ChatDetailProps = {
   machines: Machine[];
   m: Machine | undefined;
   card: Card | undefined;
+  target: Target;
   cardSession: string | null | undefined;
 };
 
-function ChatDetail({ machine, terminal, device, machines, m, card, cardSession }: ChatDetailProps) {
+function ChatDetail({ machine, terminal, device, machines, m, card, target, cardSession }: ChatDetailProps) {
   const t = useTheme();
   const online = m?.status === 'online';
+  const { pane } = target;
+  // Shown in no terminal, it is kept on this phone by its own id.
+  const shelf = terminal || otherId(cardSession ?? '');
   const tools = speaksV2(m);
   const queued = useOutbox();
   // Android can swallow the next tap if the pressed row unmounts before the finger lifts.
@@ -94,7 +111,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   const unsentItems = heldOutbox ?? queued;
   const [cached] = useState(() => {
     if (cardSession === null) return null;
-    const saved = cachedChat<Message>(machine, terminal, device);
+    const saved = cachedChat<Message>(machine, shelf, device);
     return cardSession === undefined || saved?.session === cardSession ? saved : null;
   });
   // A timer may fire before React commits the remount after a pairing change.
@@ -103,8 +120,8 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     [machine, device],
   );
   const saveChat = useCallback((session: string, messages: Message[]) => {
-    cacheChat(machine, terminal, session, messages, device);
-  }, [machine, terminal, device]);
+    cacheChat(machine, shelf, session, messages, device);
+  }, [machine, shelf, device]);
   const [messages, setMessages] = useState<Message[]>(() => cached?.messages ?? []);
   const [session, setSession] = useState<string | null>(() => cached?.session ?? null);
   const [fromCache, setFromCache] = useState(!!cached);
@@ -119,12 +136,14 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   const paging = useRef(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const draftSession = sendTarget(session, online, card?.session);
+  const clearError = useCallback(() => setError(''), []);
+  const draftSession = sendTarget(session, online, target.state === 'live' ? card?.session : cardSession);
   const draftTarget = useMemo(() => ({ machine, device, terminal, session: draftSession }), [machine, device, terminal, draftSession]);
   const outbox = useMemo(
     () => unsentItems.filter((u) => u.machine === machine && u.terminal === terminal && u.session === draftSession),
     [unsentItems, machine, terminal, draftSession],
   );
+  useWordsFollow(draftTarget, target.state === 'live' && !!card?.session && card.session === draftSession);
   const pending = usePending(draftTarget);
   const focused = useIsFocused();
   useLayoutEffect(() => {
@@ -167,7 +186,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   const canSendNow = !!running && !!displayedSession && !!displayedTurn && scopedControls
     && supports(m, 'sendnow') && sendsNow(card?.controls) && !sendingQueue;
   // What asks you in another conversation: said here, or it waits until you go back home.
-  const elsewhere = useMemo(() => asksElsewhereLine(asksElsewhere(machines, machine, terminal)), [machines, machine, terminal]);
+  const elsewhere = useMemo(() => asksElsewhereLine(asksElsewhere(machines, machine, terminal, cardSession)), [machines, machine, terminal, cardSession]);
   // Keep the closing animation, but never reuse a prior snapshot on the next open.
   const term = useOpening();
   const [queuedOpen, setQueuedOpen] = useState<ControlTarget | null>(null);
@@ -245,7 +264,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     let scope = { session: shown.current, generation: requestedGeneration };
     const stillCurrent = () => live && shown.current === scope.session && generation.current === scope.generation;
     readChatPage<Message>(
-      fields => r.request<HistoryPage<Message>>('chat', fields), { terminal, session: cardSession, limit: 50, ...extra }, requestedGeneration,
+      fields => r.request<HistoryPage<Message>>('chat', fields), { ...(terminal ? { terminal } : {}), session: cardSession, limit: 50, ...extra }, requestedGeneration,
     )
       .then(async (page) => {
         if (!live || page.session !== cardSession || (shown.current === page.session && generation.current !== requestedGeneration)) return;
@@ -274,7 +293,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           async (after, limit) => {
             if (!stillCurrent()) return [];
             const p = await r.request<HistoryPage<Message>>('chat', { session: page.session, after, limit, ...extra });
-            return p.generation === page.generation ? p.messages : [];
+            return p.generation === page.generation ? pageLines(p) : [];
           },
           had, page.messages[0]?.seq, page.more, stillCurrent,
         );
@@ -394,11 +413,11 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   const waitKind = waiting ? card?.wait_kind ?? null : null;
   const preview = online && card ? startingView(card) : null;
   const starting = !!preview;
-  const view = waitView(waiting, waitKind) ?? preview;
+  const view = cardWait(card, waiting, waitKind) ?? preview;
   // Repeating the text confirms the menu that showed the warning.
   const instance = card?.wait_instance;
   // A disconnect hides the controls, but the last question is still the draft's target.
-  const answering = view?.question || (!online && card?.wait_kind === 'question');
+  const answering = view?.question || view?.own || (!online && (card?.wait_kind === 'question' || card?.own_answer));
   const waitScope = useMemo(
     () => ({ chat: noticeScope, cardSession, turn: displayedTurn, instance, approval, waiting, waitKind, starting }),
     [noticeScope, cardSession, displayedTurn, instance, approval, waiting, waitKind, starting],
@@ -435,7 +454,8 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       return true;
     }
     const to = draftSession;
-    if (!to || !device) {
+    // Picked back up and not yet running there: the words stay in the box.
+    if (!to || !device || (online && card && card.session !== to)) {
       showActionNotice(tr('尚未识别对话，暂时不能发送'));
       return false;
     }
@@ -459,15 +479,14 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       after: last.current, generation: generation.current, sentTurn: displayedTurn,
     });
     try {
-      const images: string[] = [];
-      for (const p of pictures) images.push((await write<{ path: string }>(machine, 'image', { terminal, data: p.base64 }, { device })).path);
+      const images = await upload(machine, terminal, pictures, device);
       // A line separate from the pictures: each CLI shows them as [Image #1] right before it.
       const words = images.length && text ? ` ${text}` : text;
       // Kept before the send, so the log line that retires its bubble finds whose pictures it has.
       const copies = rememberSent(machine, terminal, to, images, pictures);
       if (copies) setPending((p) => p.map((x) => (x.id === sending ? { ...x, copies } : x)));
-      await write(machine, 'send', { terminal, session: to, text: words, enter: true, ...(images.length ? { images } : {}), ...(how ? { how } : {}) }, { device });
-      setPending((p) => (p.some((x) => x.id === sending) ? p.map((x) => (x.id === sending ? { ...x, delivered: true } : x)) : p));
+      const held = await sendOrKeep(m, { machine, device, terminal, session: to, text: words, images }, how);
+      setPending((p) => (held ? p.filter((x) => x.id !== sending) : p.some((x) => x.id === sending) ? p.map((x) => (x.id === sending ? { ...x, delivered: true } : x)) : p));
       showActionNotice('');
       return true;
     } catch (e) {
@@ -506,6 +525,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     }
   }
 
+  useStopUnsure(online && !turnActive, error, clearError);
   async function stop() {
     if (!card || !displayedSession || !displayedTurn) return;
     try {
@@ -521,13 +541,15 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   const [askLines, setAskLines] = useState<number | null>(null);
   const answerButtons = rowAnswers(ask, askLines, !!card && canAnswer(m, card, ask));
   const settled = useSettled(JSON.stringify([ask.device, ...approvalScope(card), ask.subject, ask.note, ask.detail, answerButtons]));
-  const agent = agentName(card);
+  // What names it once its card is gone.
+  const face: Shown | undefined = card ?? (target.other ? otherCard(target.other) : target.held?.card);
+  const agent = agentName(face);
   // Only Claude offers one, only between turns with nothing else being asked. The card names
   // the turn, so this does not wait on the messages of a conversation still being read.
   const turnEnded = online && card?.controls?.suggestion && card.phase === 'idle' && !card.trust && supports(m, 'suggestion');
   const suggestion = useSuggestion(machine, terminal, card?.session ?? null, turnEnded ? (displayedTurn || null) : null);
   const toDiff = useCallback(() => router.push({ pathname: '/diff', params: { machine, terminal } }), [machine, terminal]);
-  const toFile = useCallback((path: string) => router.push({ pathname: '/file', params: { machine, terminal, path } }), [machine, terminal]);
+  const files = useFiles(m, terminal);
   const toTools = useCallback(
     (seq?: number, stopped?: boolean) =>
       router.push({ pathname: '/tools', params: { machine, terminal, session: shown.current ?? '', ...(seq ? { seq: String(seq) } : {}), ...(stopped ? { stopped: '1' } : {}) } }),
@@ -539,11 +561,13 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
     for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === 'agent') return messages[i].at;
     return 0;
   }, [messages]);
-  const canList = supports(m, 'toolcalls');
-  const canLast = supports(m, 'toolslast');
+  // Nothing here opens what the computer cannot list for this Agent; an older one does not say.
+  const readsTools = card?.controls?.tools !== false;
+  const canList = readsTools && supports(m, 'toolcalls');
+  const canLast = readsTools && supports(m, 'toolslast');
   const workflowLines = card?.workflows?.join('\n') ?? '';
   // Stopped before it answered: what it did has no answer to fold above, so it stays here.
-  const stopped = !!online && canLast && cutShort(messages, !!running, card?.phase === 'waiting' || !!card?.approval);
+  const stopped = !!online && canLast && cutShort(messages, !!running, card?.phase === 'waiting' || !!card?.approval || runsElsewhere(target.other));
   const live: LiveProps | null = useMemo(
     () =>
       session && (workflowLines || (running && (card?.doing || canList)) || stopped)
@@ -606,62 +630,23 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
       ) : l.kind === 'msg' ? (
         l.m.role === 'user' ? (
           <UserLine m={l.m} sentPictures={sentPictures} machine={machine} terminal={terminal} session={session} />
-        ) : (
-          <Theirs m={l.m} agent={agent} onTools={toTools} onFile={toFile} />
+        ) : l.m.role === 'stop' ? <StopLine m={l.m} onTools={readsTools ? toTools : undefined} /> : (
+          <Theirs m={l.m} agent={agent} onTools={readsTools ? toTools : undefined} files={pane ? files : undefined} />
         )
       ) : (
         <UnsentLine item={l.item} device={device} onHoldChange={(held) => setHeldOutbox(held ? outbox : null)} />
       );
     },
-    [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal, session, device, running, awaitingReply, displayedTurn, outbox],
+    [agent, card?.controls, readsTools, toTools, files, pane, canSendNow, openQueued, sentPictures, machine, terminal, session, device, running, awaitingReply, displayedTurn, outbox],
   );
 
-  const offlineNotice = online ? '' : answering
-    ? tr('电脑没连上，答案会留在输入框。重连后请核对题目再提交。')
-    : m?.status === 'connecting'
-      ? tr('正在连接…')
-      : fromCache
-        ? tr('{why}；下面是上次连上时看到的，现在写的话会在重连后发送', { why: m?.error ?? tr('电脑没连上') })
-        : tr('{why}；现在写的话会在重连后发送', { why: m?.error ?? tr('电脑没连上') });
+  const facts = chatFacts(card, !!online);
+  const offlineNotice = online ? '' : target.state !== 'live' ? (m?.status === 'connecting' ? tr('正在连接…') : m?.error ?? tr('电脑没连上')) : offlineWords(m, !!answering, fromCache);
 
   return (
     <KeyboardSafe style={{ backgroundColor: t.bg }}>
-      <Nav
-        rule
-        title={card ? cardTitle(card) : tr('对话')}
-        sub={
-          <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
-            <Text numberOfLines={1} style={{ fontSize: 12, color: t.dim, flexShrink: 1 }}>
-              {[m && card ? spaceName(m, card) : '', machines.length > 1 ? m?.name : '', card?.branch].filter(Boolean).join(' · ')}
-            </Text>
-            {card && online && (
-              <>
-                <Text style={{ fontSize: 12, color: t.dim }}> · </Text>
-                <RunningWord c={card} color={statusColor(card, t)} style={{ fontSize: 12, flexShrink: 0 }} />
-              </>
-            )}
-          </View>
-        }
-        right={
-          <Pill
-            items={[
-              { icon: 'diff', label: tr('改动'), onPress: toDiff },
-              { icon: 'terminal', label: tr('终端最后几行'), onPress: term.open },
-            ]}
-          />
-        }
-      />
-      {!!elsewhere && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${elsewhere.text} · ${elsewhere.go}`}
-          onPress={() => (elsewhere.one ? router.push({ pathname: '/chat', params: { machine: elsewhere.one.m.id, terminal: elsewhere.one.c.id } }) : router.dismissTo('/'))}
-          style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingHorizontal: 18, borderBottomWidth: 1, borderColor: t.sep }, pressed && { backgroundColor: t.well }]}
-        >
-          <Text numberOfLines={1} style={{ fontSize: 14, flex: 1, color: t.wait }}>{elsewhere.text}</Text>
-          <Text style={{ fontSize: 13, color: t.dim }}>{elsewhere.go}</Text>
-        </Pressable>
-      )}
+      <ChatNav m={m} c={face} live={!!online && (!!card || !!target.other)} named={machines.length > 1} onDiff={pane && toDiff} onTerminal={pane && term.open} />
+      <ElsewhereLine line={elsewhere} />
       {!!offlineNotice && <Notice text={offlineNotice} />}
       {loading && online && !messages.length ? (
         <ActivityIndicator style={{ marginTop: 40 }} />
@@ -681,6 +666,8 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           onEndReached={canReadBack && readFailed ? undefined : older}
           onEndReachedThreshold={0.3}
           contentContainerStyle={{ paddingHorizontal: 18, paddingVertical: 14, gap: 10 }}
+          // Inverted: its header is what stands under the last message.
+          ListHeaderComponent={facts ? <ChatFactsView facts={facts} /> : undefined}
           ListFooterComponent={
             canReadBack && messages.length > 0 ? (
               <Pressable accessibilityRole="button" disabled={readingBack} onPress={older} style={{ paddingVertical: 8 }}>
@@ -692,7 +679,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           }
           ListEmptyComponent={
             <Text onPress={canReadBack && !readingBack ? older : undefined} accessibilityRole={canReadBack && !readingBack ? 'button' : undefined} style={{ color: t.dim, textAlign: 'center' }}>
-              {canReadBack ? readBackWords(readingBack, readFailed) : partial ? partialWords(0) : !online ? tr('电脑没连上，连上后这里显示这段对话') : card?.session ? tr('这段对话还没有消息') : card?.trust || card?.update ? tr('答完下面的问题，它才会开始') : card?.note || tr('这个终端里还没有 Agent 对话；Agent 起来后这里会接上')}
+              {canReadBack ? readBackWords(readingBack, readFailed) : partial ? partialWords(0) : !online ? tr('电脑没连上，连上后这里显示这段对话') : cardSession ? tr('这段对话还没有消息') : card?.trust || card?.update ? tr('答完下面的问题，它才会开始') : card?.launch || target.state !== 'live' ? '' : card?.note || tr('这个终端里还没有 Agent 对话；Agent 起来后这里会接上')}
             </Text>
           }
         />
@@ -719,16 +706,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           </View>
         </View>
       )}
-      {!!card?.trust && online && (
-        <View style={{ marginHorizontal: 12, marginBottom: 10, padding: 14, borderRadius: 20, borderWidth: 1.5, borderColor: t.wait, backgroundColor: t.card }}>
-          <TrustAsk machine={machine} device={device} card={card} can={supports(m, 'trust')} />
-        </View>
-      )}
-      {!card?.trust && !!card?.update && online && (
-        <View style={{ marginHorizontal: 12, marginBottom: 10, padding: 14, borderRadius: 20, borderWidth: 1.5, borderColor: t.wait, backgroundColor: t.card }}>
-          <UpdateAsk machine={machine} device={device} card={card} can={supports(m, 'update')} />
-        </View>
-      )}
+      {m && card && <FirstAsk m={m} card={card} />}
       {!!view && (
         <WaitPanel
           key={JSON.stringify([machine, device, terminal, ...approvalScope(card)])}
@@ -736,12 +714,13 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           onKey={press} onTerminal={term.open}
         />
       )}
-      {online && !!card && <ContinueRow machine={machine} device={device} card={card} can={supports(m, 'continueafter')} />}
+      <AfterLimit m={m} card={card} />
       {m && card && displayedSession && !pending.length && !outbox.length && <ChatCompletion key={displayedTurn} m={m} c={card} />}
       {!!error && <Notice tone="danger" text={error} />}
-      {online && !card ? (
-        <Notice text={tr('这个终端已经关了')} />
-      ) : (card?.trust || card?.update) && online ? null :  m?.role && m.role !== 'full' && !supports(m, 'send') ? (
+      {m && card?.launch && online && <LaunchPanel m={m} device={device} card={card} onTerminal={term.open} />}
+      {target.state !== 'live' ? (
+        <EndedPanel m={m} target={target} draft={{ ...draftTarget, session: cardSession ?? null }} />
+      ) : online && (card?.launch?.state === 'failed' || card?.launch?.state === 'exited') ? null : (card?.trust || card?.update) && online ? null :  m?.role && m.role !== 'full' && !supports(m, 'send') ? (
         <Notice text={m.role === 'view' ? tr('这台手机的权限是「只看」，不能发消息') : tr('这台手机的权限是「能答审批」，不能发消息')} />
       ) : (
         <Composer
@@ -765,8 +744,9 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
           voiceOwner={() => {
             const current = getMachine(machine);
             if (!device || current?.link.device !== device) return null;
-            const liveCard = current.cards.find((c) => c.id === terminal);
-            return conversation(liveCard, current) === cardSession ? waitScope : null;
+            const at = current.cards.find((c) => c.id === terminal);
+            const same = at ? (at.session ?? null) === (card?.session ?? null) : current.status !== 'online';
+            return same ? waitScope : null;
           }}
           onTranscribe={online && supports(m, 'transcribe') ? (audio) => transcribe(machine, audio, lang(), device) : undefined}
           canSteer={supports(m, 'steer') && steerable(card?.controls)}

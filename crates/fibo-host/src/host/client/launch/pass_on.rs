@@ -5,6 +5,7 @@ use super::*;
 use fibo_core::model::Agent;
 use fibo_core::pass_on::{Before, PassOn};
 use fibo_core::protocol::ChatMessage;
+use sha2::{Digest, Sha256};
 
 /// Messages read back, tool counts with them.
 const BACK: usize = 400;
@@ -29,7 +30,63 @@ pub(super) fn dispatch(shared: &Shared, ask: PassOn) -> io::Result<Reply> {
             terminal,
             super::dispatch,
         ),
+        PassOn::StartNamed {
+            request,
+            session,
+            turn,
+            agent,
+            text,
+        } => named(
+            shared,
+            request,
+            (&session, &turn),
+            agent,
+            &text,
+            super::dispatch,
+        ),
     }
+}
+
+/// One at a time, so a resend that crosses the first finds its receipt. Never taken under Host.
+static NAMED: Mutex<()> = Mutex::new(());
+
+/// A phone's start. Its receipt is kept as a phone's `open` keeps one, so a resend gets the
+/// terminal the first opened, also once the old conversation moved on.
+fn named(
+    shared: &Shared,
+    request: RequestId,
+    on: (&str, &str),
+    agent: Agent,
+    text: &str,
+    launch: impl FnOnce(&Shared, Request) -> io::Result<Reply>,
+) -> io::Result<Reply> {
+    let digest = |v: serde_json::Value| format!("{:x}", Sha256::digest(v.to_string()));
+    let fingerprint = digest(serde_json::json!(["passon", on, agent, text]));
+    let _one = NAMED.lock().unwrap_or_else(|e| e.into_inner());
+    let asked = Request::RemoteOpen {
+        request: request.clone(),
+        fingerprint: fingerprint.clone(),
+        launch: None,
+    };
+    let opened = super::dispatch(shared, asked)?;
+    if matches!(opened, Reply::RemoteOpened { .. }) {
+        return Ok(opened);
+    }
+    offered(&lock(shared)?.workspace, on.0, on.1, Some(agent))?;
+    if read(shared, on.0)? != text {
+        return Err(io::Error::other(t!(
+            "交接内容和你看到的不一样了，没有交接，请重新看一遍"
+        )));
+    }
+    let terminal = format!("remote-passon-{}", digest(serde_json::json!(request)));
+    start(shared, on, agent, text, terminal, |shared, tab| {
+        let open = Request::RemoteOpen {
+            request,
+            fingerprint,
+            launch: Some(Box::new(tab)),
+        };
+        launch(shared, open)
+    })
 }
 
 /// The turn is the one the user saw, still at its limit, and `agent` is one it goes to.

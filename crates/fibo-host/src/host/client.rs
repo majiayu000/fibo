@@ -503,12 +503,13 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             query,
             sessions,
             before,
+            redacted,
         } => {
-            let index = { lock(shared)?.index.forker()? };
-            let (messages, next) =
-                index
-                    .open()?
-                    .search_messages(&query, &sessions, before.as_ref())?;
+            let index = { lock(shared)?.index.forker()? }.open()?;
+            let (mut messages, next) = index.search_messages(&query, &sessions, before.as_ref())?;
+            if redacted {
+                messages = index.hide_secrets(&query, messages)?;
+            }
             Ok(Reply::MessageMatches { messages, next })
         }
         Request::ReadSearchMessage {
@@ -569,6 +570,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             submit,
             session,
         } => send_text(shared, &id, &text, submit, session.as_deref()).map(|()| Reply::Ok),
+        Request::UnlessDraft(message) => typing::draft::send(shared, *message),
         Request::SendTurn(input) => send_turn(
             shared,
             &input.id,
@@ -577,7 +579,7 @@ pub(super) fn dispatch(shared: &Shared, request: Request) -> io::Result<Reply> {
             input.session.as_deref(),
         )
         .map(|()| Reply::Ok),
-        Request::SendPictures(input) => pictures::send(shared, &input).map(|()| Reply::Ok),
+        Request::SendPictures(input) => pictures::send(shared, &input, false).map(|()| Reply::Ok),
         Request::ReportToSession {
             child,
             parent,

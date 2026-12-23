@@ -1,0 +1,149 @@
+// Every state an open conversation can go through under the page, and what the page does.
+import { expect, test } from 'bun:test';
+import type { Card, Machine, Other } from '../src/remote/types';
+import { type Held, type Route, type Target, chatTarget } from '../src/ui/chatTarget';
+import { closedWords } from '../src/ui/chatWords';
+import { chatDraft, keepChatDraft, moveChatDraft } from '../src/store/chatDraft';
+
+const card = (id: string, session: string | null, over: Partial<Card> = {}) =>
+  ({ id, session, agent: session && 'claude', space: 's', tab: '', cwd: '/x', phase: session ? 'idle' : 'shell', ...over }) as Card;
+const ended = (session: string, over: Partial<Other> = {}) => ({ session, kind: 'ended', space: 's', detail: 'Agent 已退出', resumable: true, ...over }) as Other;
+const machine = (cards: Card[], over: Partial<Machine> = {}) => ({ id: 'm', status: 'online', cards, others: [], quietSpaces: [], spaces: {}, ...over }) as unknown as Machine;
+
+/** One visit: what each list in turn makes of it. */
+function visit(route: Route, saved: string | null = null) {
+  let held: Held | null = null;
+  return (m: Machine | undefined, writing = false): Target => {
+    let at = chatTarget(m, route, held, saved, writing);
+    for (let i = 0; at.held !== held; i++) {
+      if (i > 3) throw new Error('never settles');
+      held = at.held;
+      at = chatTarget(m, route, held, saved, writing);
+    }
+    return at;
+  };
+}
+const T = { terminal: 't' };
+
+test('its Agent leaves the terminal: the page keeps the conversation and says so', () => {
+  const see = visit(T);
+  expect(see(machine([card('t', 'A')]))).toMatchObject({ state: 'live', terminal: 't', session: 'A' });
+  const m = machine([card('t', null)], { others: [ended('A')] });
+  const after = see(m);
+  expect(after).toMatchObject({ state: 'ended', terminal: 't', session: 'A', pane: { id: 't' } });
+  expect(after.card).toBeUndefined();
+  expect(closedWords(after, m, true)).toBe('Agent 已退出');
+});
+
+test('its terminal closes: the same, with no terminal to look at', () => {
+  const see = visit(T);
+  see(machine([card('t', 'A')]));
+  const m = machine([], { others: [ended('A', { detail: '终端已关闭' })] });
+  const after = see(m);
+  expect(after).toMatchObject({ state: 'ended', session: 'A', other: { resumable: true } });
+  expect(after.pane).toBeUndefined();
+  expect(closedWords(after, m, true)).toBe('终端已关闭');
+});
+
+test('another conversation in its terminal is offered, not mixed in', () => {
+  const see = visit(T);
+  see(machine([card('t', 'A')]));
+  see(machine([card('t', null)], { others: [ended('A')] }));
+  expect(see(machine([card('t', 'B')], { others: [ended('A')] }))).toMatchObject({ state: 'ended', session: 'A', taken: { session: 'B' } });
+});
+
+test('/clear follows the terminal, but never from under words being written', () => {
+  const see = visit(T);
+  see(machine([card('t', 'A')]));
+  expect(see(machine([card('t', 'B')]))).toMatchObject({ state: 'live', session: 'B' });
+  const writing = visit(T);
+  writing(machine([card('t', 'A')]));
+  expect(writing(machine([card('t', 'B')], { others: [ended('A')] }), true)).toMatchObject({ state: 'ended', session: 'A', taken: { session: 'B' } });
+});
+
+test('picked back up elsewhere, the page goes along; a host that restarted brings it back in place', () => {
+  const see = visit(T);
+  see(machine([card('t', 'A')]));
+  see(machine([], { others: [ended('A')] }));
+  expect(see(machine([card('u', 'A')]))).toMatchObject({ state: 'live', terminal: 'u', session: 'A' });
+  expect(see(machine([card('u', null)]))).toMatchObject({ state: 'ended' });
+  expect(see(machine([card('u', 'A')]))).toMatchObject({ state: 'live', terminal: 'u' });
+});
+
+test('its space is put aside: said as that, and taken back it goes on', () => {
+  for (const [from, quiet] of [[card('t', 'A'), 's'], [card('t', 'A', { home: 'tab-space' }), 'tab-space']] as const) {
+    const see = visit(T);
+    see(machine([from]));
+    const m = machine([], { quietSpaces: [{ id: quiet, name: '甲', cwd: '' }] });
+    expect(see(m)).toMatchObject({ state: 'aside', session: 'A', aside: { id: quiet } });
+    expect(see(machine([from]))).toMatchObject({ state: 'live', session: 'A' });
+  }
+  // One with no terminal goes with its space too.
+  const alone = visit({ session: 'A' });
+  alone(machine([], { others: [ended('A')] }));
+  expect(alone(machine([], { quietSpaces: [{ id: 's', name: '甲', cwd: '' }] })).state).toBe('aside');
+  // Another space put aside says nothing of a closed terminal.
+  const closed = visit(T);
+  closed(machine([card('t', 'A')]));
+  expect(closed(machine([], { others: [ended('A')], quietSpaces: [{ id: 'z', name: '乙', cwd: '' }] })).state).toBe('ended');
+});
+
+test('opened by session alone: its terminal while one runs it, else read-only', () => {
+  expect(visit({ session: 'A' })(machine([card('t', 'A')]))).toMatchObject({ state: 'live', terminal: 't', session: 'A' });
+  const bg = ended('A', { kind: 'background', status_label: '等你回答', detail: '用哪个？' });
+  const m = machine([], { others: [bg] });
+  const at = visit({ session: 'A' })(m);
+  expect(at).toMatchObject({ state: 'ended', terminal: '', session: 'A' });
+  expect(closedWords(at, m, true)).toBe('它在电脑后台里跑，没有终端；接着聊会把它接到一个终端里\n等你回答 · 用哪个？');
+  // Even one the computer no longer lists can be read.
+  expect(visit({ session: 'gone' })(machine([]))).toMatchObject({ state: 'ended', session: 'gone' });
+});
+
+test('a link to a terminal since closed reads what this phone last saw there', () => {
+  expect(visit(T, 'A')(machine([], { others: [ended('A')] }))).toMatchObject({ state: 'ended', session: 'A' });
+  expect(visit(T, 'A')(machine([card('t', null)], { others: [ended('A')] }))).toMatchObject({ state: 'ended', session: 'A' });
+  // Not over what runs there now, or is starting.
+  expect(visit(T, 'A')(machine([card('t', 'B')]))).toMatchObject({ state: 'live', session: 'B' });
+  expect(visit(T, 'A')(machine([card('t', null, { agent: 'claude' })], { others: [ended('A')] }))).toMatchObject({ state: 'live', session: null });
+  expect(visit(T)(machine([])).state).toBe('closed');
+});
+
+test('接着聊 waits on its own conversation while the Agent starts, and says when it does not', () => {
+  const launch = (state: string) => card('u', null, { launch: { state, agent: 'claude', agent_name: 'Claude Code', label: '', line: 'Claude Code 没启动起来 · 退出码 1', session: 'A' } as Card['launch'] });
+  const see = visit({ terminal: 'u', session: 'A' });
+  expect(see(machine([launch('starting')]))).toMatchObject({ state: 'live', terminal: 'u', session: 'A' });
+  const m = machine([launch('failed')], { others: [ended('A')] });
+  const failed = see(m);
+  expect(failed).toMatchObject({ state: 'ended', session: 'A', other: { resumable: true } });
+  expect(closedWords(failed, m, true)).toContain('没启动起来');
+});
+
+test('away, the page is what it was', () => {
+  expect(visit(T)(undefined)).toMatchObject({ state: 'live', session: undefined });
+  const see = visit(T);
+  see(machine([card('t', 'A')]));
+  expect(see(machine([card('t', 'A')], { status: 'offline' }))).toMatchObject({ state: 'live', session: 'A' });
+});
+
+test('an old computer sends no others: the messages stay and nothing it cannot do is offered', () => {
+  const see = visit(T);
+  see(machine([card('t', 'A')], { others: undefined, quietSpaces: undefined }));
+  const m = machine([], { others: undefined, quietSpaces: undefined });
+  const at = see(m);
+  expect(at).toMatchObject({ state: 'ended', session: 'A' });
+  expect(at.other).toBeUndefined();
+  expect(closedWords(at, m, true)).toBe('这个终端已经关了');
+});
+
+test('a draft goes with its conversation to the terminal it is picked up in, and to no other', () => {
+  const from = { machine: 'm', device: 'd', terminal: 't', session: 'A' };
+  const to = { ...from, terminal: 'u' };
+  keepChatDraft(from, (d) => ({ ...d, text: '还没发的话' }));
+  expect(chatDraft({ ...from, session: 'B' }).text).toBe('');
+  moveChatDraft(from, to);
+  expect([chatDraft(from).text, chatDraft(to).text]).toEqual(['', '还没发的话']);
+  // What is already in that box is not written over.
+  keepChatDraft(from, (d) => ({ ...d, text: '第二句' }));
+  moveChatDraft(from, to);
+  expect(chatDraft(to)).toMatchObject({ text: '还没发的话', saved: [{ text: '第二句' }] });
+});

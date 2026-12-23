@@ -668,7 +668,7 @@ mod agent_start;
 mod content_map;
 mod history;
 mod outcome_versions;
-pub use agent_start::AgentStart;
+pub use agent_start::{AgentStart, EndedStart};
 pub use content_map::ContentMap;
 pub use history::History;
 pub use outcome_versions::OutcomeVersions;

@@ -1,0 +1,120 @@
+//! What an Agent wrote under each option of its question, beside `Content::choices`.
+//! They carry the labels they explain: `choices` is cleared and replaced in many places, and
+//! notes whose labels are no longer the ones on offer say nothing.
+use super::{Content, short};
+use serde::{Deserialize, Serialize};
+
+/// One option's words, long enough to tell it from the others. A card shows nine options,
+/// so all of them together stay under 4k characters.
+const NOTE_CHARS: usize = 400;
+const MOST: usize = 9;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChoiceNotes {
+    of: Vec<String>,
+    notes: Vec<String>,
+}
+
+impl ChoiceNotes {
+    pub fn is_empty(&self) -> bool {
+        self.notes.is_empty()
+    }
+}
+
+impl Content {
+    /// `notes` are parallel to the labels in `choices` as they stand now.
+    pub fn explain_choices(&mut self, notes: Vec<String>) {
+        self.choice_notes = if notes.iter().all(|n| n.trim().is_empty()) {
+            ChoiceNotes::default()
+        } else {
+            ChoiceNotes {
+                of: self.choices.clone(),
+                notes: (notes.iter().take(MOST))
+                    .map(|n| short(n.trim(), NOTE_CHARS))
+                    .collect(),
+            }
+        };
+    }
+
+    /// One entry per option shown, empty where it has none; nothing at all when no option
+    /// on offer has any.
+    pub fn notes_for_choices(&self) -> &[String] {
+        if self.choices.is_empty() || self.choice_notes.of != self.choices {
+            return &[];
+        }
+        &self.choice_notes.notes
+    }
+
+    /// The menu on screen replaces what the log said. The log's notes stay only while it is
+    /// the same question: another one may offer the same 是 and 否.
+    pub fn show_choices(&mut self, question: &str, title: String, labels: Vec<String>) {
+        let bare = |s: &str| s.split_whitespace().collect::<String>();
+        if self.choices != labels || !bare(&self.waiting).contains(&bare(question)) {
+            self.choice_notes = ChoiceNotes::default();
+        }
+        self.waiting = title;
+        self.choices = labels;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asked() -> Content {
+        let mut c = Content {
+            waiting: "【合并】现在合并吗？（是 / 否）".into(),
+            choices: vec!["是".into(), "否".into()],
+            ..Default::default()
+        };
+        c.explain_choices(vec!["直接进主分支".into(), String::new()]);
+        c
+    }
+
+    #[test]
+    fn notes_leave_with_the_question_they_explain() {
+        let c = asked();
+        assert_eq!(c.notes_for_choices(), ["直接进主分支", ""]);
+        // Cleared or replaced anywhere, without that place knowing of notes.
+        let mut gone = c.clone();
+        gone.choices.clear();
+        assert!(gone.notes_for_choices().is_empty());
+        gone.choices = vec!["A".into(), "B".into()];
+        assert!(gone.notes_for_choices().is_empty());
+        // The screen shows the same question, wrapped, then another with the same answers.
+        let labels = c.choices.clone();
+        let mut same = c.clone();
+        same.show_choices("现在 合并吗？", "现在合并吗？".into(), labels.clone());
+        assert_eq!(same.notes_for_choices().len(), 2);
+        let mut next = c.clone();
+        next.show_choices("删掉分支吗？", "删掉分支吗？".into(), labels);
+        assert!(next.notes_for_choices().is_empty());
+    }
+
+    #[test]
+    fn stored_rows_keep_their_notes_and_older_rows_have_none() {
+        let mut row = serde_json::to_value(asked()).unwrap();
+        let back: Content = serde_json::from_value(row.clone()).unwrap();
+        assert_eq!(back.notes_for_choices(), ["直接进主分支", ""]);
+        row.as_object_mut().unwrap().remove("choice_notes");
+        let old: Content = serde_json::from_value(row).unwrap();
+        assert_eq!(old.choices.len(), 2);
+        assert!(old.notes_for_choices().is_empty());
+    }
+
+    #[test]
+    fn a_long_note_is_kept_readable_and_bounded() {
+        let mut c = Content {
+            choices: (0..20).map(|n| n.to_string()).collect(),
+            ..Default::default()
+        };
+        c.explain_choices(vec!["长".repeat(5000); 20]);
+        let notes = c.notes_for_choices();
+        assert_eq!(notes.len(), 9);
+        assert!(
+            notes
+                .iter()
+                .all(|n| (300..=401).contains(&n.chars().count()))
+        );
+    }
+}
