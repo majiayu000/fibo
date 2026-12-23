@@ -73,6 +73,23 @@ impl SettingsView {
                     .into_any_element(),
             );
         }
+        let mut power = Vec::new();
+        if self.can_keep_awake && self.shows(Page::General, t!("等你时保持唤醒"), cx) {
+            let seen = self.values.keep_awake;
+            let change = Setting::KeepAwake { seen, value: !seen };
+            let toggle = self
+                .switch("keep-awake-toggle", seen, cx)
+                .on_click(cx.listener(move |this, _, _, cx| this.change(cx, change)));
+            power.push(
+                self.row(
+                    true,
+                    t!("等你时保持唤醒"),
+                    t!("接着电源时，有会话在等你（每次最多 2 小时），或勾选的自动接着做、到期开工在 6 小时内，后台所在的电脑就不会因为没人碰而睡眠。屏幕照常熄灭，合上盖子仍会睡眠"),
+                    toggle,
+                )
+                .into_any_element(),
+            );
+        }
         let mut sidebar = Vec::new();
         if self.shows(Page::General, t!("偷看浮层"), cx) {
             let on = crate::ui::peek::enabled(cx);
@@ -117,6 +134,7 @@ impl SettingsView {
             (t!("启动"), start),
             ("Agent Hook", hooks),
             (t!("会话整理"), tidy),
+            (t!("电源"), power),
             (t!("侧栏"), sidebar),
             ("GitHub", github),
             (t!("诊断"), diagnostics),

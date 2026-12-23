@@ -7,6 +7,33 @@
 use fibo_platform::shell;
 use std::io;
 
+/// What `agent` (its label) takes on its command line. The phone's list of Agents is this,
+/// and `launch` refuses by it.
+pub struct Takes {
+    /// A first message. Kimi Code and Hermes read the first word as a subcommand and exit
+    /// (`unknown command 'fix the bug'`, 2026-12-23), and offer no option that stays open.
+    pub message: bool,
+    pub images: bool,
+    /// A message while restoring an old conversation. OpenCode 1.19.5 only consumes
+    /// --prompt on its home route, not its session route.
+    pub message_resuming: bool,
+}
+
+pub fn takes(agent: &str) -> Takes {
+    let message = !matches!(agent, "kimi" | "hermes");
+    Takes {
+        message,
+        images: matches!(agent, "claude" | "codex"),
+        message_resuming: message && agent != "opencode",
+    }
+}
+
+fn name(agent: &str) -> &str {
+    (fibo_core::agent::Agent::all().into_iter())
+        .find(|a| a.key().eq_ignore_ascii_case(agent))
+        .map_or(agent, |a| a.name())
+}
+
 /// The command line that starts `agent`, and its first message exactly as that command line
 /// hands it to the CLI: the words with each picture's reference for Claude Code, the words
 /// alone for the rest. User text stays in the shell's separate argument, OpenCode's option
@@ -19,11 +46,18 @@ pub fn launch(
     pictures: &[String],
     resuming: bool,
 ) -> io::Result<(Vec<String>, Option<String>)> {
-    // OpenCode 1.19.5 only consumes --prompt on its home route, not its session route.
     // Refuse before opening anything rather than report success after losing the message.
-    if agent == "opencode" && resuming && prompt.is_some() {
+    let takes = takes(agent);
+    if prompt.is_some() && resuming && !takes.message_resuming {
         return Err(io::Error::other(t!(
-            "OpenCode 恢复会话时不能附带消息；请先留空恢复，再在聊天中发送"
+            "{agent} 恢复会话时不能附带消息；请先留空恢复，再在聊天中发送",
+            agent = name(agent)
+        )));
+    }
+    if prompt.is_some() && !takes.message {
+        return Err(io::Error::other(t!(
+            "{agent} 启动时收不了第一句话，没有打开；请到电脑上打开它再发",
+            agent = name(agent)
         )));
     }
     let (mut command, message) = attach(agent, command, prompt, pictures)?;
@@ -113,6 +147,18 @@ mod tests {
         let same = attach("grok", "grok".into(), Some("hi"), &[]).unwrap();
         assert_eq!(same, ("grok".to_owned(), Some("hi".to_owned())));
         assert!(attach("grok", "grok".into(), Some("hi"), &[PIC.into()]).is_err());
+    }
+
+    /// Both exit with a usage error when given one; a resume without words still works.
+    #[test]
+    fn a_cli_that_reads_the_message_as_a_subcommand_is_not_started_with_one() {
+        for agent in ["kimi", "hermes"] {
+            let start =
+                |prompt, resuming| launch_argv("shell", agent, agent.into(), prompt, &[], resuming);
+            assert!(start(Some("fix the bug"), false).is_err(), "{agent}");
+            assert!(start(Some("fix the bug"), true).is_err(), "{agent}");
+            assert!(start(None, true).is_ok(), "{agent}");
+        }
     }
 
     #[test]

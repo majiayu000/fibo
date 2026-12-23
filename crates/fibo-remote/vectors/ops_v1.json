@@ -11,6 +11,19 @@
     "openworktree"
   ],
   "fields": {
+    "AgentChoice": [
+      "id",
+      "images",
+      "installed",
+      "last",
+      "last_message",
+      "message",
+      "name"
+    ],
+    "AgentChoices": [
+      "agents",
+      "default"
+    ],
     "AgentControls": [
       "busy_input",
       "effort",
@@ -32,6 +45,7 @@
       "approval",
       "branch",
       "column",
+      "continue_after",
       "controls",
       "cwd",
       "doing",
@@ -63,6 +77,10 @@
       "wait_kind",
       "waiting",
       "workflows"
+    ],
+    "ContinueAfter": [
+      "line",
+      "ticked"
     ],
     "HelloReply": [
       "app_version",
@@ -188,7 +206,9 @@
     "openimages",
     "openworktree",
     "file",
-    "transcribe"
+    "transcribe",
+    "agents",
+    "continueafter"
   ],
   "phases": [
     "working",
@@ -242,15 +262,53 @@
     "spacequiet",
     "sendnow",
     "file",
-    "transcribe"
+    "transcribe",
+    "agents",
+    "continueafter"
   ],
   "samples": {
+    "agent_choices": {
+      "agents": [
+        {
+          "id": "codex",
+          "images": true,
+          "installed": true,
+          "last": true,
+          "last_message": true,
+          "message": true,
+          "name": "Codex"
+        },
+        {
+          "id": "grok",
+          "images": false,
+          "installed": false,
+          "last": true,
+          "last_message": false,
+          "message": true,
+          "name": "Grok Build"
+        },
+        {
+          "id": "kimi",
+          "images": false,
+          "installed": null,
+          "last": true,
+          "last_message": false,
+          "message": false,
+          "name": "Kimi Code"
+        }
+      ],
+      "default": "codex"
+    },
     "card": {
       "agent": "claude",
       "agent_name": "Claude Code",
       "approval": "Allow running cargo test?",
       "branch": "feat/contract",
       "column": "needs",
+      "continue_after": {
+        "line": "约 15:01 接着做",
+        "ticked": true
+      },
       "controls": {
         "busy_input": "steer",
         "effort": true,
@@ -411,7 +469,9 @@
         "openimages",
         "openworktree",
         "file",
-        "transcribe"
+        "transcribe",
+        "agents",
+        "continueafter"
       ],
       "os": "macos",
       "relay_migration": "mig-1",
@@ -452,6 +512,10 @@
           "approval": "Allow running cargo test?",
           "branch": "feat/contract",
           "column": "needs",
+          "continue_after": {
+            "line": "约 15:01 接着做",
+            "ticked": true
+          },
           "controls": {
             "busy_input": "steer",
             "effort": true,

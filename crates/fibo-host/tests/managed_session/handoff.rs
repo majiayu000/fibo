@@ -72,7 +72,8 @@ fn the_candidate_checks_the_selected_instance_before_requesting_handoff() {
     ));
 }
 
-/// The candidate has staged a startup revision when it discovers the unreadable card.
+/// The candidate has staged a startup revision when it discovers cards the database will
+/// not give it. One card that does not parse would only be passed over.
 #[test]
 fn a_takeover_rejected_after_staging_startup_leaves_database_and_pty_intact() {
     let mut h = Host::start();
@@ -84,7 +85,8 @@ fn a_takeover_rejected_after_staging_startup_leaves_database_and_pty_intact() {
          INSERT INTO agent_sessions VALUES ('bad-card','codex','bad','not-handed',1,NULL,
            'Open',NULL,NULL,0,'/tmp','/test-bad-card.jsonl');
          INSERT INTO log_files VALUES ('/test-bad-card.jsonl','codex',1,1,0,x'',0,'bad','/tmp',0);
-         INSERT INTO session_content VALUES ('/test-bad-card.jsonl','','',0,'{','{}');
+         INSERT INTO session_content VALUES ('/test-bad-card.jsonl','','',0,'{}','{}');
+         ALTER TABLE session_content RENAME COLUMN projection TO lost;
          DROP TABLE log_generations;",
     )
     .unwrap();
@@ -108,7 +110,7 @@ fn a_takeover_rejected_after_staging_startup_leaves_database_and_pty_intact() {
         .unwrap();
     assert!(!output.status.success());
     let error = String::from_utf8_lossy(&output.stderr);
-    assert!(error.contains("EOF while parsing"), "{error}");
+    assert!(error.contains("no such column"), "{error}");
     assert!(h.child.try_wait().unwrap().is_none(), "the old host exited");
     let after = readback();
     eprintln!("startup database before: {before:?}, after: {after:?}");

@@ -20,11 +20,13 @@ pub(super) struct Passing {
 }
 
 impl Workbench {
-    /// `brief`: a board card, where a click opens the drawer to read it first.
+    /// `brief`: a board card, where a click opens the drawer to read it first. `self` owns
+    /// the session; `host` is its machine when another window shows the card.
     pub(super) fn pass_on_row(
         &self,
         session: &str,
         brief: bool,
+        host: Option<&str>,
         cx: &Context<Self>,
     ) -> Option<gpui::AnyElement> {
         let open = (self.tasks.pass_on.as_ref()).filter(|p| !brief && p.session == session);
@@ -37,14 +39,15 @@ impl Workbench {
         let mut buttons = div().flex().flex_wrap().gap(px(T::S6));
         for agent in to {
             let (session, turn) = (session.to_owned(), turn.clone());
+            let host = host.map(str::to_owned);
             buttons = buttons.child(
                 plain(button(
                     gpui::SharedString::from(format!("pass-on-{session}-{}", agent.executable())),
                     t!("交给 {agent} 接着做", agent = agent.name()),
                 ))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.read_pass_on(&session, &turn, agent, cx);
+                    this.open_pass_on(host.as_deref(), &session, &turn, agent, window, cx);
                 })),
             );
         }
@@ -128,6 +131,25 @@ impl Workbench {
                 )
                 .child(cancel),
         )
+    }
+    /// Reads it where the session is, in the drawer of that machine's own board.
+    pub(super) fn open_pass_on(
+        &mut self,
+        host: Option<&str>,
+        session: &str,
+        turn: &str,
+        agent: Agent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let read = self.on_sidebar_owner(host, cx, |owner, cx| {
+            owner.read_pass_on(session, turn, agent, cx)
+        });
+        if read.is_some()
+            && let Some(index) = host.and_then(|h| self.machine_index(h))
+        {
+            self.open_remote_board_session(index, session, window, cx);
+        }
     }
     fn read_pass_on(&mut self, session: &str, turn: &str, agent: Agent, cx: &mut Context<Self>) {
         let (session, turn, terminal) = (session.to_owned(), turn.to_owned(), id());
@@ -217,6 +239,10 @@ impl Workbench {
         {
             pane.update(cx, |pane, cx| pane.take_input(Vec::new(), cx));
         }
+    }
+    #[cfg(feature = "visual-test")]
+    pub(super) fn visual_pass_on_read(&self) -> bool {
+        (self.tasks.pass_on.as_ref()).is_some_and(|p| matches!(p.text, Some(Ok(_))))
     }
     #[cfg(feature = "visual-test")]
     pub(super) fn visual_pass_on(&mut self, cx: &mut Context<Self>) {

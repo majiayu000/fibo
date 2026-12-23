@@ -221,6 +221,18 @@ export const chat: Record<string, Entry> = {
   '电脑上这个审批已经答过或者取消了。': 'This approval was already answered or canceled on the computer.',
   '比如：先别推，等我回来看一眼': 'For example: don’t push yet, wait until I’ve had a look',
 
+  // The new-task page's Agents, and going on by itself after a usage limit
+  '选 Agent': 'Choose an agent',
+  这台电脑没装: 'Not installed on this computer',
+  '它启动时收不了第一句话，请在电脑上开': 'Can’t take a first message when it starts. Open it on the computer',
+  '{agent} 开新任务时不能带图片，请去掉图片或换一个 Agent': '{agent} can’t take images with a new task. Remove them or choose another agent',
+  '{agent} 恢复对话时不能附带消息，请留空打开，再在对话里说': '{agent} can’t take a message while resuming. Open it with nothing written, then say it in the conversation',
+  '正在读这台电脑有哪些 Agent…': 'Checking which agents this computer has…',
+  '这台电脑上没有能从手机开的 Agent': 'This computer has no agent that can be started from the phone',
+  '没读到这台电脑有哪些 Agent，先只能选 Claude Code 和 Codex': 'Couldn’t check which agents this computer has. Only Claude Code and Codex are offered for now',
+  '留空打开，进对话后再说': 'Leave empty to open it, then talk in the conversation',
+  额度恢复后接着做: 'Continue when the limit renews',
+
   // The conversation page
   '{why}；现在写的话会在重连后发送': '{why}. What you write now sends after reconnecting',
   '{why}；下面是上次连上时看到的，现在写的话会在重连后发送': '{why}. Below is what it showed last time; what you write now sends after reconnecting',

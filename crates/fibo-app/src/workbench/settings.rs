@@ -130,7 +130,7 @@ impl Page {
     }
 }
 /// Every searchable setting: its page, its title and the words that find it.
-const ENTRIES: [(Page, &str, &str); 44] = [
+const ENTRIES: [(Page, &str, &str); 45] = [
     (
         Page::General,
         "Agent Hook",
@@ -190,6 +190,11 @@ const ENTRIES: [(Page, &str, &str); 44] = [
         Page::General,
         tk!("查 PR 和 CI 状态"),
         tk!("github gh pull request pr ci checks 分支 看板 联网"),
+    ),
+    (
+        Page::General,
+        tk!("等你时保持唤醒"),
+        tk!("电源 睡眠 休眠 唤醒 合盖 awake sleep caffeinate power"),
     ),
     (
         Page::General,
@@ -398,6 +403,8 @@ pub(super) struct SettingsView {
     runtime: Option<PathBuf>,
     /// Local like the window log, even in a standalone attached window.
     host_log: Option<PathBuf>,
+    /// The host can keep its computer awake (`RecognitionStatus::keep_awake`).
+    can_keep_awake: bool,
     /// The action waiting for its new chord.
     pub(super) recording: Option<Action>,
     /// The default when the menu opened, then the current highlight.
@@ -500,6 +507,7 @@ impl SettingsView {
             query,
             runtime,
             host_log: None,
+            can_keep_awake: false,
             recording: None,
             agent_menu: None,
             agent_scroll: gpui::ScrollHandle::new(),

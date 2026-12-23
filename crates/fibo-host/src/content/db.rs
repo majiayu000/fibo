@@ -13,23 +13,41 @@ pub fn schema(db: &Connection) -> io::Result<()> {
         CREATE INDEX IF NOT EXISTS session_records_tools ON session_records(path,offset,ordinal) WHERE kind='tool_call';
         CREATE INDEX IF NOT EXISTS session_records_stops ON session_records(path,inode,offset,ordinal) WHERE kind='turn' AND text='Interrupted';").map_err(db_err)
 }
+/// A saved row that does not parse, unlike a database that cannot be read: `InvalidData`
+/// says so. Its card comes back by reading the log again (`Index::damaged`).
+fn row_err(e: rusqlite::Error) -> io::Error {
+    match e {
+        rusqlite::Error::FromSqlConversionFailure(..)
+        | rusqlite::Error::InvalidColumnType(..)
+        | rusqlite::Error::Utf8Error(..) => {
+            io::Error::new(io::ErrorKind::InvalidData, e.to_string())
+        }
+        e => db_err(e),
+    }
+}
+fn json_err(e: serde_json::Error) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, e)
+}
+pub fn damaged(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::InvalidData
+}
 pub fn load(db: &Connection, path: &str) -> io::Result<Parser> {
     let row: Option<(String, String)> = db
         .prepare_cached("SELECT projection, parser FROM session_content WHERE path=?1")
         .map_err(db_err)?
         .query_row([path], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()
-        .map_err(db_err)?;
+        .map_err(row_err)?;
     match row {
         Some((projection, raw_parser)) => {
-            let mut parsed: Value = serde_json::from_str(&raw_parser).map_err(db_err)?;
+            let mut parsed: Value = serde_json::from_str(&raw_parser).map_err(json_err)?;
             if let Some(obj) = parsed.as_object_mut() {
                 let complete = obj
                     .get("card")
                     .and_then(Value::as_object)
                     .is_some_and(|card| card.contains_key("title"));
                 if !complete && !projection.is_empty() && projection != "{}" {
-                    let mut merged: Value = serde_json::from_str(&projection).map_err(db_err)?;
+                    let mut merged: Value = serde_json::from_str(&projection).map_err(json_err)?;
                     if let (Some(base), Some(patch)) = (
                         merged.as_object_mut(),
                         obj.get("card").and_then(Value::as_object),
@@ -41,7 +59,7 @@ pub fn load(db: &Connection, path: &str) -> io::Result<Parser> {
                     obj.insert("card".into(), merged);
                 }
             }
-            let mut parser: Parser = serde_json::from_value(parsed).map_err(db_err)?;
+            let mut parser: Parser = serde_json::from_value(parsed).map_err(json_err)?;
             end::restore(db, path, &mut parser.card)?;
             Ok(parser)
         }
@@ -68,10 +86,10 @@ pub fn card(
             |r| r.get(0),
         )
         .optional()
-        .map_err(db_err)?;
+        .map_err(row_err)?;
     value
         .map(|s| {
-            let mut card = serde_json::from_str(&s).map_err(db_err)?;
+            let mut card = serde_json::from_str(&s).map_err(json_err)?;
             end::restore(db, path, &mut card)?;
             Ok(card)
         })

@@ -11,6 +11,23 @@
 
 结果只有四种：**过**（写亲眼看到的证据）、**不过**（写现象，阻断的标「阻断」）、**跳过**（写为什么）、**没验**（没走到的都算这里，汇报时原样列出）。
 
+## 必走项（12-23 起）
+
+正式版发布前，下面 8 项都要有「过」。**有一项没验、跳过或不过，就只发预发布版**（GitHub 的 pre-release，更新器不推给已装用户）。要例外由用户当次决定，在发布记录里写清是哪一项、为什么。
+
+| # | 编号 | 要走的 Agent |
+|---|---|---|
+| 1 | `st.new`、`st.done` 连着走 | Claude、Codex、OpenCode |
+| 2 | `st.error` | Claude、Codex |
+| 3 | `ap.allow` | Claude、Codex、OpenCode |
+| 4 | `ap.question` | Claude、Codex |
+| 5 | `ap.plan` | Claude、Codex |
+| 6 | `ap.phone` | Claude。这一版不碰手机时也走，协议在电脑这边 |
+| 7 | `rc.handoff` | 正在跑和在等的会话各至少一个。用隔离数据也算，但记录要写明 |
+| 8 | `rc.window`、`rc.resume` 连着走 | Claude、Codex |
+
+编号的走法见下面的表。整张表和手机清单仍在，每周或改动大的版本走一遍；平时没走的照旧报「没验」，不影响发版。为什么这样分见[决定记录](../decisions/2026-12-23-release-must-walk.md)。
+
 ## 1. 桌面：状态、审批、恢复
 
 按事件列，不按页面列。每一条 Agent 相关的都要走 Claude、Codex、OpenCode 三家（兄弟规则，`docs/lessons.md`），哪家没走写进没验。
@@ -21,6 +38,7 @@
 |---|---|---|---|---|
 | `st.new` | 状态 | `fibo run <agent> "echo walk"` 开一个测试会话 | 侧栏出现、`status` 依次 working → review（等你验收），标题是任务不是路径 | 命令 |
 | `st.done` | 状态 | 在窗口里把它标记完成 | 变「做完了」、无状态色；Agent 不能自己标 | 窗口 |
+| `st.error` | 状态 | 用会报错的配置（隔离目录里填一个无效账号）开会话发一句，等它停在报错上，再标记完成 | 状态是出错；标完变「做完了」，窗格能关掉，旁边在跑的窗格不受影响 | 窗口 |
 | `st.esc` | 状态 | 让它前台跑 `ping -c 60 127.0.0.1`，按 Esc | 约 10 秒内不再是在跑，不卡在 working | 命令 |
 | `st.bgshell` | 状态 | 让它起一个后台任务（脚本）和一个监听固定端口的服务 | 任务算在跑；服务算等你验收加小字；`fibo explain` 说明依据 | 命令 |
 | `st.subagent` | 状态 | 让 Claude 开一个子代理做 30 秒的事 | 父会话在跑，子代理做完后父会话不残留在跑 | 命令 |
@@ -58,4 +76,4 @@
 
 ## 收尾
 
-汇总四种结果的数目，每个「不过」单列一行，写出决定：发 / 出下一个 RC / 待验证。只有真机才发现的问题加到 [`real-device-findings.md`](../phone-app/real-device-findings.md)。
+先单独报必走项 8 行的结果，再汇总四种结果的数目，每个「不过」单列一行，写出决定：发 / 只发预发布版 / 出下一个 RC / 待验证。只有真机才发现的问题加到 [`real-device-findings.md`](../phone-app/real-device-findings.md)。

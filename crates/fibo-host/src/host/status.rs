@@ -20,6 +20,7 @@ pub(super) fn publish_recognition(
     detail: &str,
     scopes: &[std::path::PathBuf],
 ) -> io::Result<()> {
+    let unread = index.unread()?;
     let mut host = lock(shared)?;
     let scope_names = scopes
         .iter()
@@ -27,10 +28,12 @@ pub(super) fn publish_recognition(
         .collect::<Vec<_>>();
     let changed = host.recognition.phase != phase
         || host.recognition.detail != detail
-        || host.recognition.scopes != scope_names;
+        || host.recognition.scopes != scope_names
+        || host.recognition.unread_logs != unread;
     host.recognition.phase = phase;
     host.recognition.detail = detail.into();
     host.recognition.scopes = scope_names;
+    host.recognition.unread_logs = unread;
     host.recognition.metrics.directories = index.counts.directories;
     host.recognition.metrics.log_opens = index.counts.opens;
     host.recognition.metrics.log_bytes = index.counts.bytes;

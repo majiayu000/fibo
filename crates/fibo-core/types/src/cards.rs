@@ -106,6 +106,18 @@ pub struct Card {
     /// The subagents its sidebar row lists; none from hosts before 11-18.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subagents: Vec<crate::subagent::Subagent>,
+    /// 额度恢复后接着做, when there is something to tick or say; none from hosts before 12-23.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continue_after: Option<ContinueAfter>,
+}
+
+/// 额度恢复后接着做 as a card shows it: the box, and what will happen, what holds it back or
+/// what came of it, in the host's words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContinueAfter {
+    /// None: nothing to tick any more.
+    pub ticked: Option<bool>,
+    pub line: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

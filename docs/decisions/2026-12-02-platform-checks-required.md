@@ -18,7 +18,7 @@ decision-makers: majiayu000
 
 前提是每个 PR 都有这两项的结果。工作流级的 `on.pull_request.paths` 做不到：没碰到路径的 PR 根本没有这两项，必过检查会一直等。所以两个工作流对每个 PR 都启动，由 ubuntu 上的 `changes` job 用 `scripts/ci-path-filter.py` 按原来的路径和 `!` 排除项判断：没改到就跳过检查 job，GitHub 把跳过算作通过（#664、#666 只改文档，`Workbench Rust checks` 是 skipped，在这个规则集下合入了）。判断失败时检查照样启动并在第一步失败，不以跳过通过。目录签名的 PR 由 `GITHUB_TOKEN` 开，不触发 `pull_request`；它只改 `plugins/index.json` 和 `index.sig`，按路径本就跳过，所以 `sign-catalog.yml` 在提交上写这两个名字的成功状态，和它给 `Workbench Rust checks` 写状态的做法一样。
 
-不做：安装包工作流（`package-linux.yml`、`package-windows.yml`）设成必过；这次不改平台检查的路径范围；`ci.yml` 的另外三个 job 仍不必过。
+不做：安装包工作流（`package-linux.yml`、`package-windows.yml`）设成必过；这次不改平台检查的路径范围；`ci.yml` 的另外三个 job 仍不必过（12-23 起手机检查也必过，见文末）。
 
 ## Consequences
 
@@ -50,3 +50,14 @@ decision-makers: majiayu000
 ## More Information
 
 第 1 步：PR #706（路径判断挪进 job），之后改规则集，改前的规则集内容贴在 #507 的留言里。重开条件：平台检查的偶发失败经常挡合入、短期修不好，或 Windows runner 排队明显拖慢合入。
+
+## 2026-12-23 追加：手机检查也是必过项
+
+规则集再加上 `Phone app tests and typecheck`（同样要求来自 GitHub Actions）。Window performance gate 和 Relay image for self-hosting 仍不必过。
+
+- **新证据**：PR #594 在 11-26 合入时这一项是红的（`test/relays.test.ts` 类型错误），之后主线连续 5 次运行都红在 Typecheck，约三个半小时，三个不相关的 PR 跟着变红。之前两份记录把它排除在外，没有写理由。
+- **代价**：抽 60 次通过的运行，这个 job 中位 0.8 分钟，跑在 ubuntu 上，不占 macOS runner。
+- **每个 PR 都有结果**：这个 job 没有路径过滤，也没有 `needs`。目录签名的 PR 用 `workflow_dispatch` 跑 CI，GitHub 不把那次结果算给 PR，所以 `ci.yml` 的 `mobile-status` 在它通过后写同名状态。它是单独的 job：手机 job 会装 npm 包，不给写权限。
+- **先后**：先合入带 `mobile-status` 的 PR，再改规则集，否则目录签名的 PR 会一直等。
+- 改这个 job 的名字要同时改规则集和 `mobile-status`，`scripts/test_ci_path_filter.py` 钉住它们。
+- **重开条件**：npm 或 bun 下载失败经常挡合入。

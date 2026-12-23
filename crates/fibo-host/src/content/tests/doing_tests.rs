@@ -64,3 +64,28 @@ fn running_board_progress_expires_even_on_a_same_second_restart() {
     p.message(false, "done".into(), 4, &source, true);
     assert_eq!(p.card.turn_progress(), None);
 }
+
+/// Commands share the card's room with receipts: a dozen after a failed test pushed it out,
+/// and the review card's 查看失败输出 went with it.
+#[test]
+fn a_failed_test_outlasts_the_commands_after_it() {
+    let mut p = Parser::default();
+    add(
+        &mut p,
+        json!({"type":"event_msg","timestamp":"2026-10-21T00:00:00Z","payload":{"type":"task_started","turn_id":"t"}}),
+    );
+    let mut run = |id: &str, cmd: &str, output: &str| {
+        call(&mut p, id, "functions.exec_command", json!({"cmd":cmd}));
+        result(&mut p, id, output);
+    };
+    run(
+        "fail",
+        "cargo test",
+        "Process exited with code 101\ntest result: FAILED",
+    );
+    for n in 0..20 {
+        run(&format!("c{n}"), "ls", "Process exited with code 0");
+    }
+    assert_eq!(p.card.failed_tests().count(), 1);
+    assert_eq!(p.card.evidence.len(), 16);
+}

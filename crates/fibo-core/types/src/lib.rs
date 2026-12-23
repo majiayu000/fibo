@@ -7,5 +7,5 @@ pub mod lang;
 pub mod subagent;
 
 pub use asks::{Ask, TrustAsk, UpdateAsk};
-pub use cards::{AgentControls, Card, Phase, Space, WaitKind};
+pub use cards::{AgentControls, Card, ContinueAfter, Phase, Space, WaitKind};
 pub use diff::{Check, Diff, DiffFile};

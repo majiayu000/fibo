@@ -23,6 +23,8 @@ mod agent_run;
 mod approval;
 mod archive;
 mod association;
+mod awake;
+mod background_jobs;
 mod brief;
 mod client;
 mod events;
@@ -46,6 +48,7 @@ mod shell_watch;
 mod slow;
 mod snapshot;
 mod start_dir;
+mod startup_cards;
 mod status;
 mod status_log;
 mod wait;
@@ -141,6 +144,8 @@ struct Host {
     shell_watch: shell_watch::ShellWatch,
     /// Sends what the user ticked to go out later (`Workspace::scheduled`).
     scheduler: scheduled::Scheduler,
+    /// Wakes what keeps this computer awake (`Settings::keep_awake`).
+    keeper: awake::Keeper,
 }
 struct BusyCue {
     session: String,
@@ -271,6 +276,7 @@ impl Host {
                 .map_err(io::Error::other)?,
         );
         status::offer_recognition(self, payload);
+        self.poke_keeper();
         Ok(())
     }
     fn observe_processes(
@@ -740,6 +746,7 @@ pub fn serve_with_options(
     roots: Vec<(Agent, std::path::PathBuf)>,
     recent_days: u64,
 ) -> io::Result<()> {
+    crate::store::backup::before_build(root, &BUILD.digest);
     serve_runtime(root, roots, recent_days, false, None)
 }
 /// Starts by taking every running terminal over from the host already serving `root`,
@@ -751,6 +758,7 @@ pub fn serve_taking_over(
     recent_days: u64,
     expected: Option<&str>,
 ) -> io::Result<()> {
+    crate::store::backup::before_build(root, &BUILD.digest);
     serve_runtime(root, roots, recent_days, true, expected)
 }
 
@@ -775,3 +783,5 @@ mod shared_rows_tests;
 mod slow_reader_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unread_log_tests;

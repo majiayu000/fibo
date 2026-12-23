@@ -135,7 +135,7 @@ impl Workbench {
         }
         // Only fields that say something: no evidence yet is not news, and the guessed
         // next step was the same few template lines for every session.
-        let done = done_items(&card.evidence, &session.cwd);
+        let done = done_items(&card, &session.cwd);
         let mut facts = div()
             .flex()
             .flex_col()
@@ -233,7 +233,7 @@ impl Workbench {
                                     .child(t!("留下的证据")),
                             )
                             .child(div().flex_1())
-                            .child(t!("最近 {len} 条", len = card.evidence.len())),
+                            .child(t!("留着 {len} 条", len = card.evidence.len())),
                     )
                     .child(bar)
                     .child(
@@ -254,6 +254,13 @@ impl Workbench {
                 .text_color(T::color(T::muted()))
                 .child(text)
         };
+        let unread = &self.store.recognition().unread_logs;
+        if let Some(reason) = unread.get(&session.transcript) {
+            panel = panel.child(note(t!(
+                "这段对话记录现在读不了，显示的是之前读到的，会自动再试：{reason}",
+                reason
+            )));
+        }
         if card.partial_history {
             panel = panel.child(note(
                 t!("仅覆盖已索引的历史尾段与之后的增量；没有证据不等于没做。").into(),

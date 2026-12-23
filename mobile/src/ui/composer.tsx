@@ -44,6 +44,7 @@ export function Composer({
   onPermission,
   onOpenSheet,
   canAttach,
+  noPictures,
   canSteer,
   onError,
   kept,
@@ -79,6 +80,8 @@ export function Composer({
   canSteer?: boolean;
   /** The computer keeps pictures (`image`) and is online; without it there is no +. */
   canAttach?: boolean;
+  /** Why it takes none when the computer is there: the Agent about to start cannot. */
+  noPictures?: string;
   onError?: (why: string) => void;
   onStop: () => void;
   onUseSuggestion?: () => void;
@@ -354,7 +357,7 @@ export function Composer({
       {choosing && (
         <AttachSheet
           onClose={() => setChoosing(false)}
-          pictures={canAttach ? (pictures.length >= MAX_PICTURES ? tr('已经选了 {n} 张，发出去再加', { n: MAX_PICTURES }) : null) : pictures.length ? tr('电脑没连上，图片要连上后才能发') : undefined}
+          pictures={canAttach ? (pictures.length >= MAX_PICTURES ? tr('已经选了 {n} 张，发出去再加', { n: MAX_PICTURES }) : null) : pictures.length ? noPictures ?? tr('电脑没连上，图片要连上后才能发') : undefined}
           onCamera={() => add('camera')}
           onLibrary={() => add('library')}
           permission={permission}

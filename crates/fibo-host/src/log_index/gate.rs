@@ -87,6 +87,8 @@ pub struct Held {
     /// The newest event folded into an unflushed entry.
     pub(super) pending_event: Option<u64>,
     pub(super) removed: Vec<String>,
+    /// Logs that could not be read, kept through `reset`: nothing here is unsaved.
+    pub(super) unread: HashMap<std::path::PathBuf, super::unread::Unread>,
     pub(super) writes: WriteLog,
 }
 

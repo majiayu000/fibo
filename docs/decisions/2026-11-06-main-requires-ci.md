@@ -47,4 +47,4 @@ Ruleset `main requires CI` 作用于 `main`：必须走 PR，`Workbench Rust che
 
 ## 2026-12-02 追加：Linux、Windows 检查也是必过项
 
-规则集加上 `Shared crates on Linux`、`Shared crates on Windows`，没改到它们路径的 PR 报跳过、算通过，见 [2026-12-02-platform-checks-required.md](2026-12-02-platform-checks-required.md)。上面「不做」里的「另外三个 job」指 `ci.yml` 的 Window performance gate、Phone app tests and typecheck、Relay image for self-hosting，仍不必过。
+规则集加上 `Shared crates on Linux`、`Shared crates on Windows`，没改到它们路径的 PR 报跳过、算通过，见 [2026-12-02-platform-checks-required.md](2026-12-02-platform-checks-required.md)。上面「不做」里的「另外三个 job」指 `ci.yml` 的 Window performance gate、Phone app tests and typecheck、Relay image for self-hosting，仍不必过。12-23 起 Phone app tests and typecheck 也必过，见同一份记录的追加。

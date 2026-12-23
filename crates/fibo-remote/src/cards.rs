@@ -1,6 +1,6 @@
 //! The replies of `cards` and `modes`.
 use crate::protocol::{Card, Machine, Space};
-pub use fibo_core_types::{AgentControls, WaitKind};
+pub use fibo_core_types::{AgentControls, ContinueAfter, WaitKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

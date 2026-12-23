@@ -140,7 +140,9 @@ Row = {"kind":"Session", id, trailing?: "state" | "age" | "elapsed" | "none" | {
 
 `action` 只能是宿主定义的少数几种：展开 / 折叠分组、打开 ⌘P、打开鸟瞰、看已关闭的会话。插件不能执行任意动作。
 
-**调用约定（ABI）**：模块导出 `memory`、`alloc(len) -> ptr`、`dealloc(ptr, cap)`、`render(ptr, len) -> ptr`；宿主把上面的 State JSON 写进 `alloc` 来的内存再调 `render`，回复是 4 字节小端长度加 JSON。不给 WASI，读不到文件、网络和进程；每次调用约 50 ms 后被打断，内存上限 64 MB。超时、越界、回复解析不了，都退回经典列表并在左栏写明原因。两个可照抄的例子：`plugins/sidebar-status`、`plugins/session-first`，各带 `build.sh`。
+**调用约定（ABI v2，新插件用这个）**：模块导出 `memory`、`input_buf(len: u32) -> u32`、`render_v2(len: u32) -> u64`。宿主把上面的 State JSON 写到 `input_buf` 返回的地址，再调 `render_v2`；返回值高 32 位是回复的地址，低 32 位是字节数，那里放的就是 JSON，没有长度头。两块缓冲区都归插件自己管，宿主不释放，所以要留到下一次调用。不给 WASI，读不到文件、网络和进程。上限：每次调用约 50 ms 后被打断，内存 16 MB，`.wasm` 文件 4 MB，回复 1 MB，函数表 10,000 项。超时、越界、回复解析不了，都退回经典列表并在左栏写明原因。可照抄的例子：`plugins/sidebar-status`，带 `build.sh`。数字以 `crates/fibo-plugin-host/src/lib.rs` 为准。
+
+**旧约定（ABI v1）**：导出 `alloc(len) -> ptr`、`dealloc(ptr, cap)`、`render(ptr, len) -> ptr`，回复是 4 字节小端长度加 JSON。没导出 v2 那两个函数的旧插件照旧能跑，上限相同；新插件不要用。（2026-12-23 更正：这里原来只写了 v1，内存上限写的是 64 MB。）
 
 **调用时机**：每次画左栏宿主都按当前会话重新生成一遍 State，和上次的字节比较，一样就用上次的回复，不调插件；`now` 取整到分钟，计时走字不会触发调用。生成和比较这一步本身每次都做。
 

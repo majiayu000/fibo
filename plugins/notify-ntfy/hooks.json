@@ -1,0 +1,11 @@
+{
+  "api": 1,
+  "hooks": [
+    {
+      "id": "notify-ntfy",
+      "on": ["waiting", "error", "done"],
+      "command": "exec sh \"$MOORING_PLUGIN_DIR/notify.sh\"",
+      "timeout_ms": 10000
+    }
+  ]
+}

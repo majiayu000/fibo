@@ -26,20 +26,13 @@ pub(super) fn read(shared: &Shared, session: &str) -> io::Result<Reply> {
     )))
 }
 
-fn gh_pr_view(
-    dir: &Path,
-    find: impl FnOnce(&str) -> Option<std::path::PathBuf>,
-) -> Option<PrStatus> {
-    if !dir.is_dir() || fibo_core::git_head::read_branch(dir).is_none() {
-        return None;
-    }
-    let gh = find("gh")?;
+/// `gh` in `dir`, never asking anything back.
+pub(super) fn gh_command(gh: &Path, dir: &Path) -> Command {
     let mut command = Command::new(gh);
     fibo_platform::process::no_console(&mut command);
-    let mut child = command
-        .args(["pr", "view", "--json", GH_FIELDS])
+    command
         .current_dir(dir)
-        // The selected session owns the checkout, even if the host's launcher
+        // The folder owns the checkout, even if the host's launcher
         // had an explicit repository or worktree in its environment.
         .env_remove("GH_REPO")
         .env_remove("GIT_DIR")
@@ -48,7 +41,20 @@ fn gh_pr_view(
         .env("PATH", crate::programs::path())
         .env("GH_PROMPT_DISABLED", "1")
         .env("NO_COLOR", "1")
-        .stdin(Stdio::null())
+        .stdin(Stdio::null());
+    command
+}
+
+fn gh_pr_view(
+    dir: &Path,
+    find: impl FnOnce(&str) -> Option<std::path::PathBuf>,
+) -> Option<PrStatus> {
+    if !dir.is_dir() || fibo_core::git_head::read_branch(dir).is_none() {
+        return None;
+    }
+    let gh = find("gh")?;
+    let mut child = gh_command(&gh, dir)
+        .args(["pr", "view", "--json", GH_FIELDS])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()

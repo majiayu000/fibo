@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 
+mod agents;
 mod asks;
 mod cards;
 mod chat;
@@ -498,6 +499,7 @@ fn unary(
         "lastsession" => resume::last_session(socket, request),
         "addspace" => writes::add_space(socket, request, client),
         "spacequiet" => writes::space_quiet(socket, request, client),
+        "continueafter" => writes::continue_after(socket, request, client),
         "mkdir" => writes::mkdir(request),
         "stop" => writes::stop(socket, request, client),
         "open" => writes::open(socket, request, client, access),

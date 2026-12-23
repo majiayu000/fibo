@@ -239,14 +239,18 @@ fn terminal_groups(terminal: &LiveTerminal) -> io::Result<Option<(i32, Vec<Hande
     Ok(Some((shell, groups)))
 }
 
-fn hang_up_groups(
+pub(super) fn hang_up_groups(
     groups: &[HandedStopGroup],
     hang_up: impl Fn(&HandedStopGroup) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut error = None;
     for group in groups {
-        if let Err(e) = hang_up(group) {
-            error.get_or_insert(e);
+        match hang_up(group) {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied && !still_there(group) => (),
+            Err(e) => {
+                error.get_or_insert(e);
+            }
+            Ok(()) => (),
         }
     }
     error.map_or(Ok(()), Err)
@@ -256,6 +260,18 @@ fn force_stop(group: i32) {
     if let Err(e) = process::kill_group(group) {
         log::warn!("kill closed terminal's group {group}: {e}");
     }
+}
+
+/// macOS answers EPERM, not ESRCH, for a group whose members have all exited but one is
+/// not reaped yet: the foreground job, once its hung up shell takes the terminal with it.
+/// A live member whose birth cannot be read (`sudo`, another account) counts as there.
+fn still_there(group: &HandedStopGroup) -> bool {
+    process::group_members(group.id).into_iter().any(|pid| {
+        inspect::started_micros(pid).map_or_else(
+            || process::in_group(pid, group.id),
+            |at| group.members.contains(&(pid, at)),
+        )
+    })
 }
 
 pub(super) fn has_original_member(group: i32, members: &[(u32, u64)]) -> bool {

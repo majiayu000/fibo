@@ -43,6 +43,9 @@ impl Settings {
             Setting::DefaultAgent { seen, value } => {
                 next.default_agent = choose(self.default_agent, seen, value)?
             }
+            Setting::KeepAwake { seen, value } => {
+                next.keep_awake = choose(self.keep_awake, seen, value)?
+            }
         }
         if !(1..=365).contains(&next.stale_days) || !(1..=1440).contains(&next.away_minutes) {
             return Err(t!("天数须为 1–365，离开分钟数须为 1–1440").into());

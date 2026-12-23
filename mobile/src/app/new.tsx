@@ -12,8 +12,11 @@ import { confirm, oops } from '@/actions';
 import { lang, tr } from '@/i18n';
 import { getMachine, refresh, remote, speaksV2, supports, transcribe as transcribeAudio, useHub, write } from '@/remote/hub';
 import { requestId, UnknownWrite } from '@/remote/named';
+import { useAgentChoices } from '@/remote/useAgentChoices';
 import { getDraft, keepFailed, resetDraft, setDraft, useDraft } from '@/store/draft';
 import { rememberSent } from '@/store/sentPictures';
+import { cannotSend, LEGACY, pickAgent } from '@/ui/agentPick';
+import { AgentSheet } from '@/ui/agentsheet';
 import { Composer } from '@/ui/composer';
 import { Icon } from '@/ui/icons';
 import { Label, Nav, Notice, Switch, mono } from '@/ui/kit';
@@ -35,6 +38,7 @@ export default function NewTask() {
   const { machines } = useHub();
   const draft = useDraft();
   const [picking, setPicking] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const [worktreeScope, setWorktreeScope] = useState<string>();
@@ -43,6 +47,10 @@ export default function NewTask() {
   const previous = machines.find((x) => x.id === draft.machine);
   const chosen = previous?.link.device === draft.device ? previous : undefined;
   const m = draft.machine ? chosen : online[0] ?? machines[0];
+  const { choices, failed: agentsUnread } = useAgentChoices(m);
+  // Never the one picked for another computer that this one cannot start.
+  const agent = choices ? pickAgent(choices, draft.agent) : undefined;
+  const agentName = agent ? (choices === LEGACY && m?.agentNames?.[agent.id]) || agent.name : '…';
   const needsComputer = !m && machines.length > 0;
   const transcribe = m && supports(m, 'transcribe') ? (audio: string) => transcribeAudio(m.id, audio, lang(), m.link.device) : undefined;
   const keep = useCallback((d: { text: string }) => {
@@ -72,9 +80,9 @@ export default function NewTask() {
     [selectedMachine, device, draft.cwd, draft.space, draft.agent, resumeId, worktree]);
   const voice = useMemo(() => ({ form, cwd, spaceId }), [form, cwd, spaceId]);
   const visit = useRef<{ form: typeof form } | null>(null);
-  const canResume = able && !!cwd && supports(m, 'lastsession');
+  const canResume = able && !!cwd && supports(m, 'lastsession') && !!agent?.last;
   // Older computers start the task without them: no button there rather than lost pictures.
-  const canPicture = able && supports(m, 'openimages') && supports(m, 'image');
+  const canPicture = able && supports(m, 'openimages') && supports(m, 'image') && !!agent?.images;
   /** What stops it starting, said above the box: a send that does nothing says nothing. */
   const missing = busy
     ? ''
@@ -88,14 +96,18 @@ export default function NewTask() {
           ? tr('这台电脑的 Fibo 还不能开新会话')
           : !cwd
             ? tr('先选一个目录')
-            : '';
+            : !choices
+              ? tr('正在读这台电脑有哪些 Agent…')
+              : !agent
+                ? tr('这台电脑上没有能从手机开的 Agent')
+                : '';
 
   // Another directory, Agent or computer: another 「上次」.
   useEffect(() => {
     lastLookup.current++;
     setNote('');
     if (getDraft().resume) setDraft({ resume: undefined });
-  }, [cwd, draft.cwd, draft.agent, draft.machine, draft.space]);
+  }, [cwd, draft.cwd, draft.agent, agent?.id, draft.machine, draft.space]);
   useFocusEffect(useCallback(() => {
     visit.current = { form };
     return () => {
@@ -121,7 +133,7 @@ export default function NewTask() {
   /** Finds the last conversation here. One still running is not opened again: you go to it. */
   async function findLast() {
     const r = m ? remote(m.id) : null;
-    if (!m || !r || !cwd || busy) return;
+    if (!m || !r || !cwd || !agent || busy) return;
     const lookup = ++lastLookup.current;
     const current = () => {
       const chosen = getDraft();
@@ -131,9 +143,9 @@ export default function NewTask() {
     };
     setNote('');
     try {
-      const { session: found } = await r.request<{ session?: { id: string; title: string; updated: number; terminal?: string | null } | null }>('lastsession', { cwd, agent: draft.agent });
+      const { session: found } = await r.request<{ session?: { id: string; title: string; updated: number; terminal?: string | null } | null }>('lastsession', { cwd, agent: agent.id });
       if (!current()) return;
-      if (!found) setNote(tr('这个目录里没有 {agent} 的旧对话', { agent: m?.agentNames?.[draft.agent] || draft.agent }));
+      if (!found) setNote(tr('这个目录里没有 {agent} 的旧对话', { agent: agentName }));
       else if (found.terminal) router.replace({ pathname: '/chat', params: { machine: m.id, terminal: found.terminal } });
       else setDraft({ resume: { id: found.id, title: found.title, updated: found.updated } });
     } catch (e) {
@@ -143,14 +155,19 @@ export default function NewTask() {
 
   /** The box's send, or letting go of a hold: false gives the words back to the box. */
   async function start(prompt: string, pictures: Picture[]): Promise<boolean> {
-    if (!m || !cwd || missing) {
+    if (!m || !cwd || !agent || missing) {
       oops(missing || tr('先选一个目录'));
+      return false;
+    }
+    const refused = cannotSend({ ...agent, name: agentName }, { text: prompt, pictures: pictures.length, resuming: !!draft.resume, canPicture });
+    if (refused) {
+      oops(refused);
       return false;
     }
     const started = visit.current;
     if (!currentForm(started)) return false;
     const promptAtStart = getDraft().prompt;
-    const worktreeKey = worktree ? JSON.stringify([worktreeTarget, draft.agent, prompt, pictures.map((p) => p.uri)]) : undefined;
+    const worktreeKey = worktree ? JSON.stringify([worktreeTarget, agent.id, prompt, pictures.map((p) => p.uri)]) : undefined;
     lastLookup.current++;
     setBusy(true);
     try {
@@ -161,7 +178,7 @@ export default function NewTask() {
       }
       const images = receipt?.images ?? [];
       if (!receipt) {
-        for (const p of canPicture ? pictures : []) {
+        for (const p of pictures) {
           images.push((await write<{ path: string }>(m.id, 'image', { data: p.base64 }, { device })).path);
         }
       }
@@ -173,7 +190,7 @@ export default function NewTask() {
       const where = { ...(space ? { space } : {}), ...(images.length ? { images } : {}) };
       const fields = draft.resume
         ? { resume: draft.resume.id, ...where, ...(prompt ? { prompt } : {}) }
-        : { cwd, agent: draft.agent, prompt, ...where, ...(receipt ? { worktree: true, request: receipt.request } : {}) };
+        : { cwd, agent: agent.id, prompt, ...where, ...(receipt ? { worktree: true, request: receipt.request } : {}) };
       const ok = await write<{ terminal?: string; space?: string }>(m.id, 'open', fields, { device, ...(worktree ? { capability: 'openworktree' } : {}) });
       if (worktreeKey !== undefined) worktreeRequests.delete(worktreeKey);
       if (ok?.terminal && images.length) rememberSent(m.id, ok.terminal, draft.resume?.id ?? null, images, pictures);
@@ -304,6 +321,7 @@ export default function NewTask() {
           </View>
         )}
         {!!note && <Notice text={note} />}
+        {agentsUnread && <Notice text={tr('没读到这台电脑有哪些 Agent，先只能选 Claude Code 和 Codex')} />}
         {!!missing && <Notice text={missing} />}
         {busy && <Notice text={tr('正在打开…')} />}
         {!missing && !busy && (
@@ -314,9 +332,9 @@ export default function NewTask() {
       </ScrollView>
       <View style={NEW_TASK_LAYOUT.footer}>
         <Composer
-          agent={m?.agentNames?.[draft.agent] || draft.agent}
-          // Two Agents: a tap on the name is the other one.
-          onModel={() => setDraft({ agent: draft.agent === 'claude' ? 'codex' : 'claude' })}
+          agent={agentName}
+          // Only the two there always were: a tap on the name is the other one.
+          onModel={choices === LEGACY ? () => setDraft({ agent: agent?.id === 'claude' ? 'codex' : 'claude' }) : choices ? () => setChoosing(true) : undefined}
           running={false}
           canStop={false}
           offline={false}
@@ -324,9 +342,10 @@ export default function NewTask() {
           onSend={start}
           onError={oops}
           canAttach={canPicture}
+          noPictures={agent && !agent.images ? tr('{agent} 开新任务时不能带图片，请去掉图片或换一个 Agent', { agent: agentName }) : undefined}
           onResume={canResume && !resume ? findLast : undefined}
           sendsEmpty={!!resume}
-          placeholder={resume ? tr('接着说什么（可以不写）') : tr('要它做什么…')}
+          placeholder={resume ? (agent?.last_message === false ? tr('留空打开，进对话后再说') : tr('接着说什么（可以不写）')) : tr('要它做什么…')}
           kept={{ text: draft.prompt, pictures: [] }}
           onKeep={keep}
           recovered={draft.failed}
@@ -335,6 +354,17 @@ export default function NewTask() {
           voiceOwner={voiceOwner}
         />
       </View>
+      {choosing && !!choices && (
+        <AgentSheet
+          choices={choices}
+          picked={agent?.id}
+          onPick={(id) => {
+            setDraft({ agent: id });
+            setChoosing(false);
+          }}
+          onClose={() => setChoosing(false)}
+        />
+      )}
     </KeyboardSafe>
   );
 }

@@ -10,7 +10,8 @@
 //! new Agent's first message. `openworktree` says a named `open` can start in a new Git
 //! worktree. `file` reads a Markdown or plain-text file in a terminal's
 //! folder, for a chat's file link. `transcribe` turns a phone's recording into text on the
-//! computer; listed only where it can.
+//! computer; listed only where it can. `agents` lists what a new task can start; without it a
+//! phone offers Claude Code and Codex. `continueafter` ticks a card's `continue_after`.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub mod push;
@@ -70,6 +71,8 @@ pub const OPS: &[&str] = &[
     "openworktree",
     "file",
     "transcribe",
+    "agents",
+    "continueafter",
 ];
 
 /// Capability markers advertised inside `hello.ops` for older-client feature detection;
@@ -544,6 +547,17 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lang: Option<String>,
     },
+    /// The Agents a new task can start here: [`crate::protocol::AgentChoices`].
+    Agents,
+    /// Turns 额度恢复后接着做 on or off for the turn a card showed
+    /// ([`crate::cards::Card::continue_after`]). The machine types later because of it.
+    ContinueAfter {
+        session: String,
+        turn: String,
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
 }
 
 impl Op {
@@ -594,6 +608,8 @@ impl Op {
             Self::SpaceQuiet { .. } => "spacequiet",
             Self::File { .. } => "file",
             Self::Transcribe { .. } => "transcribe",
+            Self::Agents => "agents",
+            Self::ContinueAfter { .. } => "continueafter",
         }
     }
 }

@@ -141,6 +141,11 @@ impl Bridge {
         })
     }
 
+    /// Whether a phone is on the other end, rather than a computer.
+    pub(super) fn is_phone(&self) -> bool {
+        self.unsqueeze.is_none()
+    }
+
     /// Whether the session behind this bridge has ended.
     pub(super) fn over(&self) -> bool {
         self.over.load(Ordering::Acquire)

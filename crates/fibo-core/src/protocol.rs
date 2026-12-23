@@ -144,6 +144,10 @@ pub struct RemotePhone {
     #[serde(default)]
     pub watching: Vec<String>,
     pub last: Option<RemoteAct>,
+    /// Its one pairing is in use from two places at once (`relay::live`); a host before
+    /// 12-23 never says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub twice: bool,
 }
 
 /// The last thing a phone did: send, keys or answer.
@@ -617,9 +621,17 @@ pub struct RecognitionStatus {
     /// status rules then fall back to logs, hooks and the screen.
     #[serde(default)]
     pub official: std::collections::BTreeMap<String, String>,
+    /// Conversation log -> why it cannot be read now. What is shown of it is what was read
+    /// before; the host tries it again. Live state, not stored.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub unread_logs: std::collections::BTreeMap<String, String>,
     /// Phones on a relay. Live state, not stored.
     #[serde(default)]
     pub remote: RemoteStatus,
+    /// Whether the host keeps its computer awake now. None from a host or on a system that
+    /// cannot: the window then offers no switch for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_awake: Option<crate::awake::AwakeStatus>,
 }
 impl Default for RecognitionStatus {
     fn default() -> Self {
@@ -637,6 +649,7 @@ impl Default for RecognitionStatus {
             terminal_commands: Default::default(),
             terminal_reports: Default::default(),
             terminal_modes: Default::default(),
+            unread_logs: Default::default(),
             workspace_revision: 0,
             host_state_interrupted: false,
             failed_workers: Default::default(),
@@ -646,6 +659,7 @@ impl Default for RecognitionStatus {
             plugins_revision: 0,
             official: Default::default(),
             remote: Default::default(),
+            keep_awake: None,
         }
     }
 }

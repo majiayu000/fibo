@@ -10,6 +10,7 @@
 #[macro_use]
 pub mod i18n;
 pub mod app_bundle;
+pub mod awake;
 pub mod clipboard;
 pub mod clock;
 pub mod desktop;

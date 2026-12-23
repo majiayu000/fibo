@@ -7,6 +7,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+mod backup;
 mod events_text;
 mod explain;
 mod inspect;
@@ -198,8 +199,9 @@ fibo remote pair --relay <中继地址> --computer --name <那台电脑的名字
                                              配对另一台电脑：它的窗口经中继连到这台，等于完全控制这台（和 ssh 进来一样）；
                                              打印的链接在那台电脑上用 fibo remote join 加进去。只是那台能看这台；
                                              要这台也看那台，在那台上再 pair --computer、在这台上 join
-fibo remote join <配对链接> [--name <这台在那边叫什么>]
-                                             把经中继配对的电脑加进这台窗口的电脑列表，不用 ssh
+fibo remote join - [--name <这台在那边叫什么>]
+                                             把经中继配对的电脑加进这台窗口的电脑列表，不用 ssh；配对链接从标准输入读，
+                                             不进命令历史。旧写法 fibo remote join <配对链接> 照样能用
 fibo remote dial --machine <名字> (--listen <socket> [--expect-machine-id <机器 ID>] [--prefer-relay <端点标识>] | --about)
                                              窗口自己用：把那台电脑的后台经中继接到本地 socket，或打印那台的信息
 fibo remote enable --relay <中继地址> [--relay-key <密钥>] [--also <另一台中继> [--also-key <密钥>]]
@@ -236,6 +238,14 @@ fibo remote machine-name <名字>            手机上这台电脑叫什么；�
 fibo setup [status]                        打包的 App 在外面放了什么：PATH 上的 fibo 链接、写给 Codex 的 skill
 fibo setup remove                          拿掉这些，以后启动也不再放；删掉 App 之前跑一次，不会留下指向空处的链接
 fibo setup install                         放回来，以后每次启动照常检查"),
+    },
+    Command {
+        name: "backup",
+        valued: &[],
+        switches: &[],
+        usage: tk!("\
+fibo backup                                列出备份：空间、待办、标签、结果和名字，每天一份，换新版本之前一份
+fibo backup restore <名字>                 用这份备份换掉打不开的库：先退出后台；原来的库改名留着，备份之后的改动不在里面"),
     },
     Command {
         name: "hooks",
@@ -323,6 +333,7 @@ const SUMMARIES: &[(&str, &str)] = &[
         "setup",
         tk!("PATH 上的 fibo 链接和写给 CLI 的 skill：看、拿掉、放回来"),
     ),
+    ("backup", tk!("空间、待办、标签的备份：列出、换回来")),
     ("hooks", tk!("Agent CLI 里 Fibo 的 hook：装、卸、看状态")),
     ("--skill", tk!("写给 Agent 看的用法说明")),
     ("--version", tk!("版本和协议版本")),
@@ -729,7 +740,7 @@ fn expect_ok(reply: Reply) -> io::Result<()> {
 /// The commands this module carries out; `main` sends each of them here.
 pub(crate) const DRIVES: &[&str] = &[
     "list", "read", "send", "prompt", "key", "wait", "explain", "events", "split", "run", "close",
-    "todo",
+    "todo", "backup",
 ];
 pub fn run(cmd: &Command, args: impl Iterator<Item = String>) -> io::Result<()> {
     let a = Args::parse(args, cmd)?;
@@ -746,6 +757,7 @@ pub fn run(cmd: &Command, args: impl Iterator<Item = String>) -> io::Result<()> 
         "run" => run_agent(a),
         "close" => close(a),
         "todo" => todo(a),
+        "backup" => backup::backup(a),
         _ => Err(io::Error::other(usage())),
     }
 }

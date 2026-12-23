@@ -1,5 +1,7 @@
 //! Open, validate and stage the workspace before the host starts serving.
-use super::{db_error, outcome_turns, requests, scheduled, starts, Store, SCHEMA_VERSION};
+use super::{
+    db_error, keep_awake, outcome_turns, requests, scheduled, starts, Store, SCHEMA_VERSION,
+};
 use fibo_core::model::{ProcessState, Workspace};
 use rusqlite::{Connection, OpenFlags};
 use std::{collections::HashSet, io, path::Path};
@@ -27,6 +29,13 @@ impl Store {
             OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .map_err(db_error)?;
+        Self::read_existing(root, db, kept)
+    }
+    pub(super) fn read_existing(
+        root: &Path,
+        db: Connection,
+        kept: &HashSet<String>,
+    ) -> io::Result<(Self, Workspace)> {
         db.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(db_error)?;
         let store = Self(db);
@@ -106,6 +115,7 @@ impl Store {
         db.execute_batch(requests::TABLE).map_err(db_error)?;
         db.execute_batch(starts::TABLE).map_err(db_error)?;
         db.execute_batch(scheduled::TABLE).map_err(db_error)?;
+        db.execute_batch(keep_awake::TABLE).map_err(db_error)?;
         check_tab_layout(root, &db)?;
         if version != SCHEMA_VERSION {
             db.pragma_update(None, "user_version", SCHEMA_VERSION)
@@ -172,7 +182,7 @@ fn retention_cutoff() -> io::Result<i64> {
     i64::try_from(cutoff).map_err(db_error)
 }
 
-fn supported_version(db: &Connection) -> io::Result<i32> {
+pub(super) fn supported_version(db: &Connection) -> io::Result<i32> {
     let version: i32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(db_error)?;

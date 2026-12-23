@@ -62,13 +62,13 @@ pub(in crate::workbench) fn close_target(over: &Over) -> CloseTarget {
 }
 
 impl Workbench {
-    fn over(&self) -> Over {
+    fn over(&self, cx: &gpui::App) -> Over {
         Over {
             worktree: self.layout.worktree_form.is_some(),
             settings: self.settings.is_some(),
             diagnostics: self.diagnostics.is_some(),
             search: self.search.is_open(),
-            confirm: self.layout.confirm_close.is_some() || self.overview.ci.is_open(),
+            confirm: self.layout.confirm_close.is_some() || self.ci_fix_open(cx),
             menu: self.menu_open(),
             peek: self.peek.is_some(),
             hosted: self.hosts.showing.is_some(),
@@ -80,7 +80,7 @@ impl Workbench {
     }
     /// The keymap's 关闭 (Action::Close), from the key or the menu bar.
     pub(in crate::workbench) fn close_key(&mut self, cx: &mut Context<Self>) {
-        match close_target(&self.over()) {
+        match close_target(&self.over(cx)) {
             CloseTarget::Worktree => return self.dismiss_worktree(cx),
             CloseTarget::Settings => return self.close_settings(cx),
             CloseTarget::Diagnostics => self.hide_diagnostics(cx),

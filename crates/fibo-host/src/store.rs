@@ -2,6 +2,8 @@ use fibo_core::model::*;
 use rusqlite::{params, Connection, TransactionBehavior};
 use std::io;
 mod archive;
+pub mod backup;
+mod keep_awake;
 mod outcome_turns;
 pub(crate) mod reclaim;
 mod requests;
@@ -16,6 +18,11 @@ mod schema_tests;
 pub(crate) use requests::{
     AppliedRequest, NamedWrite, PendingClose, StopTarget, UNSURE as REQUEST_UNSURE,
 };
+/// What runs beside the host on connections of its own, never under the host lock.
+pub(crate) fn start_upkeep(root: &std::path::Path) {
+    reclaim::start(root);
+    backup::start(root);
+}
 pub struct Store(Connection);
 const SCHEMA_VERSION: i32 = 1;
 fn db_error(error: impl std::error::Error + Send + Sync + 'static) -> io::Error {
@@ -83,7 +90,7 @@ impl Store {
             .map_err(db_error)?,
             ..Workspace::default()
         };
-        w.settings=self.0.query_row("SELECT notifications,stale_days,away_minutes,default_agent FROM app_settings WHERE id=1",[],|r| Ok((r.get::<_,bool>(0)?,r.get::<_,u32>(1)?,r.get::<_,u32>(2)?,r.get::<_,String>(3)?))).map_err(db_error).and_then(|(notifications,stale_days,away_minutes,agent)|Ok(Settings {notifications,sound:false,stale_days,away_minutes,default_agent:enum_value(agent)?}))?;
+        w.settings=self.0.query_row("SELECT notifications,stale_days,away_minutes,default_agent FROM app_settings WHERE id=1",[],|r| Ok((r.get::<_,bool>(0)?,r.get::<_,u32>(1)?,r.get::<_,u32>(2)?,r.get::<_,String>(3)?))).map_err(db_error).and_then(|(notifications,stale_days,away_minutes,agent)|Ok(Settings {notifications,sound:false,keep_awake:false,stale_days,away_minutes,default_agent:enum_value(agent)?}))?;
         {
             use rusqlite::OptionalExtension;
             w.settings.sound = self
@@ -95,6 +102,7 @@ impl Store {
                 .map_err(db_error)?
                 .unwrap_or(false);
         }
+        w.settings.keep_awake = keep_awake::load(&self.0, can_read("app_keep_awake")?)?;
         w.last_left = u64::try_from(
             self.0
                 .query_row("SELECT last_left FROM client_state WHERE id=1", [], |r| {
@@ -340,6 +348,7 @@ impl Store {
                 [w.settings.sound],
             )
             .map_err(db_error)?;
+            keep_awake::save(tx, before, w)?;
         }
         if before.last_left != w.last_left {
             tx.execute(

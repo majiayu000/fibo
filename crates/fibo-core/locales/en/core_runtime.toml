@@ -61,6 +61,7 @@
 "等待唤醒，{work}；Agent 自述：{reply}" = "Waiting for wakeup ({work}); Agent said: {reply}"
 "回合结束，{work}；Agent 自述：{reply}" = "Turn finished ({work}); Agent said: {reply}"
 "回合结束；Agent 自述：{reply}" = "Turn finished; Agent said: {reply}"
+"{check}，之后又改过" = "{check}, changed since"
 "尾段没有明确回合结束事件，当前状态未知" = "No clear turn-end event in the log tail; current state unknown"
 "最近 Agent 自述（状态未知）：{reply}" = "Latest Agent reply (state unknown): {reply}"
 "等后台子 Agent 结束后再核对结果" = "Wait for background sub-agents to finish, then check the results"

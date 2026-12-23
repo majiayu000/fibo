@@ -68,6 +68,17 @@ impl crate::protocol::RequestId {
     }
 }
 
+fn host_changed() -> &'static str {
+    t!("后台连接已更换，请重新打开后再试")
+}
+const HANDSHAKE: &str = "handshake: ";
+
+/// Whether `Refused(why)` came before the request went out. When that was a resend, it says
+/// nothing of the first try.
+pub fn refused_before_sending(why: &str) -> bool {
+    why == host_changed() || why.starts_with(HANDSHAKE)
+}
+
 /// Safe to send again after it may have arrived: a named edit, a launch (its id makes
 /// it once), or one that only reads.
 pub fn resendable(request: &Request) -> bool {
@@ -160,9 +171,9 @@ fn attempt_with_hello<'a>(
             ..
         }) => match request(instance) {
             Some(request) => request,
-            None => return Settled::Refused(t!("后台连接已更换，请重新打开后再试").into()),
+            None => return Settled::Refused(host_changed().into()),
         },
-        Ok(reply) => return Settled::Refused(format!("handshake: {reply:?}")),
+        Ok(reply) => return Settled::Refused(format!("{HANDSHAKE}{reply:?}")),
         Err(e) => {
             return Settled::Unknown {
                 sent: opening.is_some(),
@@ -381,7 +392,7 @@ mod tests {
             }
         });
         let call = |id| attempt_on(&socket, id, &Request::ReloadPlugins);
-        assert!(matches!(call("previous"), Settled::Refused(_)));
+        assert!(matches!(call("previous"), Settled::Refused(e) if refused_before_sending(&e)));
         assert!(matches!(call("current"), Settled::Confirmed(Reply::Ok)));
         server.join().unwrap();
         std::fs::remove_dir_all(root).unwrap();
@@ -432,6 +443,7 @@ mod tests {
         });
         let settled = deliver(&socket, &named(), SHORT);
         assert_eq!(settled.words().as_deref(), Some("标签不存在"));
+        assert!(!refused_before_sending("标签不存在"));
         assert_eq!(tries.load(Ordering::SeqCst), 1);
         let (socket, tries) = host(|s| {
             let _ = send(s, CONTROL, &Reply::Ok);

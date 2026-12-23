@@ -3,9 +3,9 @@
 //! `MOORING_WRITE_VECTORS=1` after a deliberate protocol change to refresh the vector file.
 use fibo_remote::{
     asks::{TrustAsk, UpdateAsk},
-    cards::{AgentControls, Todo, TodoNote, WaitKind},
+    cards::{AgentControls, ContinueAfter, Todo, TodoNote, WaitKind},
     ops::{is_capability, is_rpc_op, CAPABILITIES, OPS},
-    protocol::{Card, Hello, List, Machine, Phase, Space, VERSION},
+    protocol::{AgentChoice, AgentChoices, Card, Hello, List, Machine, Phase, Space, VERSION},
     role::Role,
     subagent::{Subagent, Workflow, WorkflowStep},
     usage::{AgentQuota, QuotaWindow, Quotas},
@@ -137,6 +137,10 @@ fn sample_card() -> Card {
             stopped: false,
             workflow: Some(workflow),
         }],
+        continue_after: Some(ContinueAfter {
+            ticked: Some(true),
+            line: Some("约 15:01 接着做".into()),
+        }),
     }
 }
 
@@ -198,6 +202,26 @@ fn sample_list_reply() -> List {
     }
 }
 
+fn sample_agent_choices() -> AgentChoices {
+    let choice = |id: &str, name: &str, installed, own: bool| AgentChoice {
+        id: id.into(),
+        name: name.into(),
+        installed,
+        message: id != "kimi",
+        images: own,
+        last: true,
+        last_message: own,
+    };
+    AgentChoices {
+        agents: vec![
+            choice("codex", "Codex", Some(true), true),
+            choice("grok", "Grok Build", Some(false), false),
+            choice("kimi", "Kimi Code", None, false),
+        ],
+        default: "codex".into(),
+    }
+}
+
 fn sample_hello_reply() -> Hello {
     Hello {
         version: VERSION,
@@ -233,6 +257,7 @@ fn build_contract() -> Value {
     let list_val = serde_json::to_value(&list).unwrap();
     let hello = sample_hello_reply();
     let hello_val = serde_json::to_value(&hello).unwrap();
+    let choices_val = serde_json::to_value(sample_agent_choices()).unwrap();
 
     let wait_kinds = [
         WaitKind::Browser,
@@ -260,6 +285,9 @@ fn build_contract() -> Value {
         "QuotaWindow": keys_of(&quota_val["agents"][0]["windows"][0]),
         "ListReply": keys_of(&list_val),
         "HelloReply": keys_of(&hello_val),
+        "ContinueAfter": keys_of(&card_val["continue_after"]),
+        "AgentChoices": keys_of(&choices_val),
+        "AgentChoice": keys_of(&choices_val["agents"][0]),
     });
 
     json!({
@@ -278,6 +306,7 @@ fn build_contract() -> Value {
             "quota_report": quota_val,
             "list_reply": list_val,
             "hello_reply": hello_val,
+            "agent_choices": choices_val,
         }
     })
 }
@@ -407,6 +436,9 @@ fn dto_top_level_fields_and_samples_match_contract() {
     let parsed_hello: Hello =
         serde_json::from_value(vector["samples"]["hello_reply"].clone()).unwrap();
     assert_eq!(parsed_hello, sample_hello_reply());
+    let parsed_choices: AgentChoices =
+        serde_json::from_value(vector["samples"]["agent_choices"].clone()).unwrap();
+    assert_eq!(parsed_choices, sample_agent_choices());
 
     for kind in vector["wait_kinds"].as_array().unwrap() {
         let decoded: WaitKind = serde_json::from_value(kind.clone()).unwrap();

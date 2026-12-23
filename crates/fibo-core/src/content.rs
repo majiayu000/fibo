@@ -4,6 +4,7 @@ mod gist;
 mod left_behind;
 mod plain;
 mod plan_menu;
+mod proof;
 mod question;
 mod waited;
 use crate::model::AgentSession;
@@ -14,6 +15,7 @@ pub use gist::command_gist;
 pub use left_behind::LeftBehind;
 pub use plain::plain_line;
 pub use plan_menu::PlanMenu;
+pub use proof::{Proof, TestRun};
 use serde::{Deserialize, Serialize};
 pub use waited::Waited;
 
@@ -36,25 +38,6 @@ pub struct Evidence {
     pub exit_code: Option<i32>,
     pub at: u64,
     pub source: Source,
-}
-impl Content {
-    /// Failed verification records from the turn this card shows.
-    pub fn failed_tests(&self) -> impl DoubleEndedIterator<Item = &Evidence> {
-        self.evidence.iter().filter(|record| {
-            record.kind == "test"
-                && record.exit_code.is_some_and(|code| code != 0)
-                && match self.turn_start_source.as_ref() {
-                    Some(start)
-                        if start.path == record.source.path
-                            && start.inode == record.source.inode =>
-                    {
-                        record.source.offset > start.offset
-                    }
-                    // Older cards and hook-only starts cannot place two events in the same second.
-                    _ => record.at > self.turn_started,
-                }
-        })
-    }
 }
 impl Evidence {
     /// A record a criterion can hold: a test run, a commit or a file change. Plain commands,
@@ -664,12 +647,10 @@ impl Content {
             ask
         };
         let facts: Vec<_> = self
-            .evidence
+            .proofs()
             .iter()
-            .filter(|f| f.proves())
-            .rev()
             .take(4)
-            .map(|f| short(&f.summary, 180))
+            .map(|p| p.say(short(&p.record.summary, 180)))
             .collect();
         let done = if facts.is_empty() {
             NO_DONE.into()

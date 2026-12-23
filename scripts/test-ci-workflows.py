@@ -238,7 +238,7 @@ esac
         self.assertNotIn("if: always() && needs.changes.outputs", workflow)
         self.assertIn("if: needs.changes.result != 'success'", workflow)
         self.assertIn("Workflow regressions or path selection failed", workflow)
-        for name, expected_jobs in [("ci.yml", 5), ("sign-catalog.yml", 3)]:
+        for name, expected_jobs in [("ci.yml", 6), ("sign-catalog.yml", 3)]:
             text = (ROOT / ".github/workflows" / name).read_text()
             self.assertEqual(text.count("timeout-minutes:"), expected_jobs, f"{name} must bound every job")
 

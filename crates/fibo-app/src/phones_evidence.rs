@@ -134,9 +134,47 @@ pub(super) fn start(
         handle.update(cx, |v, w, a| v.visual_phones_pair("Pixel", "answer", w, a)).unwrap();
         for _ in 0..50 {
             wait(100).await;
-            if handle.update(cx, |v, _, _| v.visual_phones_paired()).unwrap() { break; }
+            if handle.update(cx, |v, _, _| v.visual_phones_link()).unwrap().is_some() { break; }
         }
         both("3-qr", cx).await;
+        // Its phone connects: the code is still a key, and the words under it say so.
+        let pixel = handle.update(cx, |v, _, _| v.visual_phones_link()).unwrap().unwrap();
+        let client = |link: &str| {
+            std::process::Command::new(&phone_bin)
+                .arg(link)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        let mut places = vec![client(&pixel)];
+        let ping = |places: &mut Vec<std::process::Child>| {
+            for p in places {
+                writeln!(p.stdin.as_mut().unwrap(), r#"{{"id":1,"op":"ping"}}"#).unwrap();
+            }
+        };
+        ping(&mut places);
+        for _ in 0..100 {
+            wait(100).await;
+            if remote(cx).live.online.len() == 2 { break; }
+        }
+        both("3-qr-paired", cx).await;
+        // The same link in a second place, both in use: one line, once it has lasted.
+        places.push(client(&pixel));
+        for s in 0..120 {
+            wait(1000).await;
+            if s % 5 == 0 { ping(&mut places); }
+            if remote(cx).live.online.iter().any(|p| p.twice) { break; }
+        }
+        assert!(remote(cx).live.online.iter().any(|p| p.twice), "never told: {:?}", remote(cx));
+        let device = remote(cx).live.online.iter().find(|p| p.twice).unwrap().device.clone();
+        handle.update(cx, |v, _, a| v.visual_phones(true, Some(device), a)).unwrap();
+        both("3-two-places", cx).await;
+        for mut p in places {
+            let _ = p.kill();
+            let _ = p.wait();
+        }
         handle.update(cx, |v, w, a| v.visual_phones_settings(w, a)).unwrap();
         both("4-settings", cx).await;
         // 断开 from the panel ends the phone's session; it stays paired.

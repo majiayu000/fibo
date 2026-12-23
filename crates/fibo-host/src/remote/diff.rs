@@ -57,26 +57,14 @@ pub(super) fn checks(w: &Workspace, terminal: &str) -> Vec<rp::Check> {
     let Some(content) = w.current_agent(terminal).and_then(|s| w.content.get(&s.id)) else {
         return Vec::new();
     };
-    let edited = content.files.iter().map(|t| t.at).max().unwrap_or(0);
-    let mut out: Vec<rp::Check> = Vec::new();
-    for e in content.evidence.iter().rev().filter(|e| e.kind == "test") {
-        // `command：counts`, or `command（exit 0，未捕获计数）`.
-        let (command, counts) = match e.summary.split_once('：') {
-            Some((command, counts)) => (command, counts),
-            None => (e.summary.split('（').next().unwrap_or_default(), ""),
-        };
-        if out.len() == CHECKS {
-            break;
-        }
-        if !out.iter().any(|c| c.command == command) {
-            out.push(rp::Check {
-                command: command.to_owned(),
-                counts: counts.to_owned(),
-                ok: e.proves(),
-                at: e.at,
-                stale: e.at < edited,
-            });
-        }
-    }
-    out
+    (content.test_runs().into_iter())
+        .take(CHECKS)
+        .map(|run| rp::Check {
+            command: run.command.to_owned(),
+            counts: run.counts.to_owned(),
+            ok: run.record.proves(),
+            at: run.record.at,
+            stale: run.stale,
+        })
+        .collect()
 }

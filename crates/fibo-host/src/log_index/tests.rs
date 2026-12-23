@@ -23,6 +23,8 @@ mod scan_bench;
 mod scan_scope;
 #[path = "touch_tests.rs"]
 mod touch;
+#[path = "unread_tests.rs"]
+mod unread;
 #[cfg(unix)]
 #[path = "unreadable_dir_tests.rs"]
 mod unreadable_dir;

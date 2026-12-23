@@ -292,3 +292,191 @@ fn worktree_cleanup_removes_a_worktree_of_a_bare_repository() {
     assert!(!tree.exists());
     assert!(!in_bare(&["worktree", "list", "--porcelain"]).contains(tree.to_str().unwrap()));
 }
+
+/// A squash merge leaves no ancestry: only a merged pull request whose head is exactly this
+/// worktree's HEAD proves it, and only a scan asks for one. The `gh` here is a script.
+#[test]
+fn worktree_cleanup_takes_a_squash_merge_only_from_a_pull_request_with_this_very_head() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let output = fibo_core::git::command(dir)
+            .args(["-c", "user.name=Fixture"])
+            .args(["-c", "user.email=fixture@example.invalid"])
+            .args(args)
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim_end().into()
+    }
+    fn commit(dir: &Path, name: &str) -> String {
+        fs::write(dir.join(name), name).unwrap();
+        git(dir, &["add", "--", name]);
+        git(dir, &["commit", "--no-gpg-sign", "-m", name]);
+        git(dir, &["rev-parse", "HEAD"])
+    }
+
+    let h = Host::start_with_own_config();
+    h.setup();
+    let root = h.root.canonicalize().unwrap();
+    let repo = root.join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    let base = commit(&repo, "base");
+    git(&repo, &["update-ref", "refs/remotes/origin/main", &base]);
+    git(
+        &repo,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    let url = "git@github.com:example/project.git";
+    git(&repo, &["remote", "add", "origin", url]);
+    let tree = |name: &str| {
+        let path = root.join(name);
+        git(
+            &repo,
+            &["worktree", "add", "-b", name, path.to_str().unwrap()],
+        );
+        let head = commit(&path, name);
+        (path, head)
+    };
+    let (squashed, squashed_head) = tree("squashed");
+    let (later, later_head) = tree("moves-later");
+    let (ahead, ahead_pr) = tree("ahead-of-its-pr");
+    commit(&ahead, "one more");
+    let (forked, forked_head) = tree("from-a-fork");
+    let (stacked, stacked_head) = tree("into-another-branch");
+    let (dirty, dirty_head) = tree("dirty");
+    fs::write(dirty.join("untracked"), "keep").unwrap();
+    let (open, _) = tree("not-merged");
+    h.call(Request::Edit {
+        request: None,
+        edit: Edit::AddSpace(Space {
+            id: "repo".into(),
+            name: "repo".into(),
+            cwd: repo.to_str().unwrap().into(),
+        }),
+    })
+    .unwrap();
+
+    let pr = |head: &str, into: &str, fork: bool| {
+        serde_json::json!({
+            "state": "MERGED", "headRefOid": head, "baseRefName": into, "isCrossRepository": fork
+        })
+    };
+    let answer = root.join("answer.json");
+    let merged = serde_json::json!([
+        pr(&squashed_head, "main", false),
+        pr(&later_head, "main", false),
+        pr(&ahead_pr, "main", false),
+        pr(&forked_head, "main", true),
+        pr(&stacked_head, "feature", false),
+        pr(&dirty_head, "main", false),
+    ]);
+    fs::write(&answer, merged.to_string()).unwrap();
+    let (calls, mode) = (root.join("calls"), root.join("mode"));
+    fs::create_dir(root.join("bin")).unwrap();
+    let gh = root.join("bin/gh");
+    fs::write(
+        &gh,
+        format!(
+            r#"#!/bin/sh
+echo "$@" >> '{root}/calls'
+case "$(cat '{root}/mode')" in
+  signed-out) cat '{root}/answer.json'; echo 'gh auth login' >&2; exit 4 ;;
+  malformed) echo 'not JSON'; exit 0 ;;
+  hangs) echo $$ > '{root}/pid'; exec /bin/sleep 60 ;;
+esac
+cat '{root}/answer.json'
+"#,
+            root = root.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let scan = || {
+        let Reply::ReclaimableWorktrees(rows) = h.call(Request::ScanWorktrees).unwrap() else {
+            panic!("missing worktree list")
+        };
+        let mut found: Vec<_> = (rows.iter())
+            .map(|w| (PathBuf::from(&w.path), w.can_remove))
+            .collect();
+        found.sort();
+        found
+    };
+    let asked = || fs::read_to_string(&calls).map_or(0, |s| s.lines().count());
+    let reclaim = |path: &Path, head: &str| {
+        h.call(Request::ReclaimWorktree {
+            path: path.to_str().unwrap().into(),
+            head: head.into(),
+            entire: true,
+        })
+    };
+
+    // No scan proved it, and a deletion never asks GitHub itself.
+    fs::write(&mode, "answers").unwrap();
+    assert!(reclaim(&squashed, &squashed_head).is_err() && squashed.exists());
+    assert_eq!(asked(), 0);
+    // An answer that is not one is not a merge.
+    for (n, broken) in ["signed-out", "malformed"].into_iter().enumerate() {
+        fs::write(&mode, broken).unwrap();
+        assert_eq!(scan(), [], "{broken}");
+        assert_eq!(asked(), n + 1, "one question for a repository");
+        assert!(reclaim(&squashed, &squashed_head).is_err() && squashed.exists());
+    }
+    // Closing the panel stops the `gh` it is waiting for.
+    fs::write(&mode, "hangs").unwrap();
+    let mut stream = UnixStream::connect(h.socket()).unwrap();
+    send(&mut stream, CONTROL, &Request::Hello { major: MAJOR }).unwrap();
+    receive::<Reply>(&mut stream).unwrap();
+    send(&mut stream, CONTROL, &Request::ScanWorktrees).unwrap();
+    let pid: u32 = wait_file(&root.join("pid")).trim().parse().unwrap();
+    drop(stream);
+    let until = Instant::now() + Duration::from_secs(5);
+    while fibo_platform::inspect::name(pid).is_some_and(|n| n.contains("sleep")) {
+        assert!(Instant::now() < until, "gh outlived the scan");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    fs::write(&mode, "answers").unwrap();
+    fs::remove_file(&calls).unwrap();
+    assert_eq!(scan(), [(later.clone(), true), (squashed.clone(), true)]);
+    let asked_for = fs::read_to_string(&calls).unwrap();
+    assert_eq!(asked_for.lines().count(), 1, "{asked_for}");
+    assert!(asked_for.contains("--repo github.com/example/project --state merged --base main"));
+
+    // Work added after the scan: neither the head it showed nor the new one is removed.
+    let newer = commit(&later, "after the scan");
+    assert!(reclaim(&later, &later_head).is_err() && reclaim(&later, &newer).is_err());
+    fs::write(squashed.join("new work"), "keep").unwrap();
+    assert!(reclaim(&squashed, &squashed_head).is_err());
+    fs::remove_file(squashed.join("new work")).unwrap();
+    // The same commit in what is now another repository is not proven there.
+    git(
+        &repo,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "git@github.com:example/other.git",
+        ],
+    );
+    assert!(reclaim(&squashed, &squashed_head).is_err() && squashed.exists());
+    git(&repo, &["remote", "set-url", "origin", url]);
+    let reply = reclaim(&squashed, &squashed_head);
+    assert!(matches!(reply, Ok(Reply::Ok)), "{reply:?}");
+    assert!(!squashed.exists());
+    for kept in [&later, &ahead, &forked, &stacked, &dirty, &open] {
+        assert!(kept.exists(), "{}", kept.display());
+    }
+    assert_eq!(asked(), 1, "deleting asked GitHub");
+}

@@ -153,29 +153,10 @@ fn retiring_the_workbench_under_a_peek_preserves_the_peeks_route() {
 mod routes {
     use super::spot;
     use crate::machines::{Link, Remote, Spec};
+    use crate::workbench::tests::bench;
     use crate::workbench::*;
     use fibo_core::content::{Content, Turn};
-    use gpui::{TestAppContext, VisualContext, VisualTestContext};
-
-    // Exercise the route itself but never launch the app, subscribe to a real
-    // host, or attach a terminal. The remote entities aren't rendered here.
-    fn bench(cx: &mut VisualTestContext, name: &str, workspace: Workspace) -> Entity<Workbench> {
-        cx.new_window_entity(|window, cx| {
-            let (tx, _) = futures::channel::mpsc::unbounded();
-            let socket = std::env::temp_dir().join(format!("fibo-nav-{}-{name}.sock", id()));
-            let mut store = Store::new(socket, tx);
-            store.observe_instance(name);
-            assert!(store.accept_workspace(Some(name), 1, 0));
-            Workbench::initial(
-                crate::attach::Host::of(store.socket()),
-                store,
-                workspace,
-                Nav::default(),
-                Search::new(window, cx),
-                cx,
-            )
-        })
-    }
+    use gpui::TestAppContext;
 
     fn question() -> Workspace {
         let mut w = crate::workbench::tests::fixture();

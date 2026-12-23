@@ -238,24 +238,8 @@ fn prepare_startup(
     crate::log_index::Index::create_schema(store.startup_connection())?;
     let mut workspace = store.prepare_keeping(kept)?;
     workspace.outcome_versions = fibo_core::model::OutcomeVersions::begin(instance.into());
-    load_startup_cards(store, index, &mut workspace)?;
+    startup_cards::load(store, index, &mut workspace)?;
     Ok(workspace)
-}
-
-fn load_startup_cards(
-    store: &Store,
-    index: &crate::log_index::Index,
-    workspace: &mut Workspace,
-) -> io::Result<()> {
-    let db = store.startup_connection();
-    for s in &workspace.agent_sessions {
-        if let Some(card) = index.startup_card(db, s.runtime, &s.cli_session_id, &s.transcript)? {
-            workspace
-                .content
-                .insert(s.id.clone(), std::sync::Arc::new(card));
-        }
-    }
-    Ok(())
 }
 
 fn finish_inherited_startup(
@@ -335,7 +319,7 @@ pub(super) fn serve_runtime(
         let (store, mut workspace) = Store::open_existing_for_handoff(root, &empty)?;
         let workspace_loaded = Instant::now();
         let index = crate::log_index::Index::connect_existing(root, roots)?;
-        load_startup_cards(&store, &index, &mut workspace)?;
+        startup_cards::load(&store, &index, &mut workspace)?;
         (store, index, workspace, workspace_loaded)
     } else {
         let store = Store::begin_startup(root)?;
@@ -379,6 +363,7 @@ pub(super) fn serve_runtime(
         report_back: report_back::ReportBack::default(),
         shell_watch: Default::default(),
         scheduler: Default::default(),
+        keeper: Default::default(),
         reconciled: HashMap::new(),
         workspace,
         terminals: HashMap::new(),
@@ -524,10 +509,11 @@ pub(super) fn serve_runtime(
     }
     start_deadlines(&host)?;
     archive::start_archiving(&host);
-    crate::store::reclaim::start(root);
+    crate::store::start_upkeep(root);
     shell_watch::start(&host)?;
     super::scheduled::start(&host)?;
-    background_jobs::start(&host, &index.roots);
+    super::awake::start(&host)?;
+    super::background_jobs::start(&host, &index.roots);
     super::history_reader::start(&host);
     start_subscription(Arc::clone(&host), index);
     {
@@ -795,6 +781,3 @@ mod socket_tests {
         fs::remove_dir_all(root).unwrap();
     }
 }
-
-#[path = "background_jobs.rs"]
-mod background_jobs;

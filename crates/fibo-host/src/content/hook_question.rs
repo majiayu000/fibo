@@ -1,6 +1,6 @@
 //! What a PermissionRequest hook asks the person when it is not to run something,
 //! plus shared question/sleep tool classification for transcript parsing.
-use super::{short, Parser, Source, Turn};
+use super::{short, Content, Parser, Source, Turn};
 use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -119,9 +119,10 @@ pub(super) fn hook_question(v: &Value) -> Option<(String, Vec<String>)> {
     let name = v["tool_name"].as_str()?;
     let input = &v["tool_input"];
     if name == "ExitPlanMode" {
-        let plan = input["plan"].as_str()?.trim();
+        let plan = input["plan"].as_str().unwrap_or_default().trim();
         if plan.is_empty() {
-            return None;
+            // Still a plan: as a plain approval, its menu's 「Yes」 would be offered.
+            return Some((PLAN_UNREAD.into(), Vec::new()));
         }
         // Its steps are no options: `1.` would be offered as a button pressing 1 on the menu.
         let plan = plan
@@ -132,7 +133,7 @@ pub(super) fn hook_question(v: &Value) -> Option<(String, Vec<String>)> {
             .collect::<Vec<_>>()
             .join("\n");
         return Some((
-            short(&format!("【计划】按这个计划开始做吗？\n{plan}"), PLAN_CHARS),
+            short(&format!("{PLAN_ASKED}\n{plan}"), PLAN_CHARS),
             Vec::new(),
         ));
     }
@@ -144,10 +145,28 @@ pub(super) fn hook_question(v: &Value) -> Option<(String, Vec<String>)> {
 pub(super) fn plan_waiting(args: &Value) -> String {
     hook_question(&serde_json::json!({"tool_name": "ExitPlanMode", "tool_input": args}))
         .map(|q| q.0)
-        .unwrap_or_else(|| "【计划】计划正文暂未读到，请点「看终端」核对".into())
+        .unwrap_or_else(|| PLAN_UNREAD.into())
+}
+
+const PLAN_ASKED: &str = "【计划】按这个计划开始做吗？";
+pub(super) const PLAN_UNREAD: &str = "【计划】计划正文暂未读到，请点「看终端」核对";
+
+/// The log or a hook says the call waiting now is ExitPlanMode. Read off the words those
+/// two alone write, so a card stored by an older build answers it too.
+pub fn waits_on_plan(c: &Content) -> bool {
+    c.turn == Turn::Waiting && (c.waiting.starts_with(PLAN_ASKED) || c.waiting == PLAN_UNREAD)
 }
 
 pub(super) const PLAN_PATH: &str = "_mooring_plan_path";
+
+/// The live card `c` says what the stored one does, a plan, and offers no approval.
+pub(crate) fn show_logged_plan(c: &mut Content, log: &Content) {
+    c.approval.clear();
+    c.permission_prompt = false;
+    c.turn = log.turn;
+    c.waiting.clone_from(&log.waiting);
+    c.choices.clear();
+}
 
 /// Claude 2.1.322 can log ExitPlanMode {}. Its own slug names the plan beside the
 /// transcript's projects directory, including a custom CLAUDE_CONFIG_DIR. Never use a
@@ -209,12 +228,21 @@ impl Parser {
         ) {
             return;
         }
-        let path = self
+        let Some(call) = self
             .calls
             .values()
             .filter(|c| c.name == "ExitPlanMode" && c.at >= self.card.turn_started)
             .max_by_key(|c| c.source.offset)
-            .and_then(|c| c.input[PLAN_PATH].as_str());
+        else {
+            return;
+        };
+        let path = call.input[PLAN_PATH].as_str();
+        // The result of a call made beside it says nothing of the plan, which still waits.
+        if !waits_on_plan(&self.card) {
+            self.card.turn = Turn::Waiting;
+            self.card.waiting = PLAN_UNREAD.into();
+            self.card.choices.clear();
+        }
         let Some(mut file) = path.and_then(|p| std::fs::File::open(p).ok()) else {
             return;
         };
@@ -223,6 +251,9 @@ impl Parser {
             return;
         }
         let plan = String::from_utf8_lossy(&bytes);
+        if plan.trim().is_empty() {
+            return;
+        }
         if let Some((question, choices)) = hook_question(
             &serde_json::json!({"tool_name":"ExitPlanMode","tool_input":{"plan":plan}}),
         ) {
@@ -240,5 +271,61 @@ impl Parser {
             self.card.waiting = reason.into();
             self.phase(Turn::Waiting, "", at, source);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{hook_facts, HookFacts};
+    use super::*;
+    use fibo_core::model::Agent;
+    use serde_json::json;
+
+    fn call(p: &mut Parser, name: &str, id: &str, input: Value) {
+        let row = json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": name, "id": id, "input": input}]}});
+        p.add(Agent::Claude, row.to_string().as_bytes(), Source::default());
+    }
+
+    #[test]
+    fn a_hook_with_an_empty_plan_still_says_it_is_a_plan() {
+        let facts = hook_facts(&json!({"tool_name": "ExitPlanMode", "tool_input": {}}));
+        let mut p = Parser::default();
+        p.hook("PermissionRequest", &facts, 1, Source::default());
+        assert!(waits_on_plan(&p.card), "{}", p.card.waiting);
+        // It comes after a log that held the plan's text: that text stays.
+        let mut p = Parser::default();
+        call(
+            &mut p,
+            "ExitPlanMode",
+            "exit",
+            json!({"plan": "Add a line"}),
+        );
+        p.hook("PermissionRequest", &facts, 1, Source::default());
+        assert!(p.card.waiting.contains("Add a line"), "{}", p.card.waiting);
+        let bash = hook_facts(&json!({"tool_name": "Bash", "tool_input": {"command": "ls"}}));
+        let mut p = Parser::default();
+        p.hook("PermissionRequest", &bash, 1, Source::default());
+        assert!(p.card.waits_for_answer() && !waits_on_plan(&p.card));
+    }
+
+    #[test]
+    fn a_plan_waits_until_its_own_result() {
+        let mut p = Parser::default();
+        call(&mut p, "Bash", "ls", json!({"command": "ls"}));
+        call(
+            &mut p,
+            "ExitPlanMode",
+            "exit",
+            json!({"plan": "Add a line"}),
+        );
+        let source = Source::default();
+        p.result("ls", &json!("notes.txt"), Some(0), true, 2, &source);
+        assert!(waits_on_plan(&p.card), "{:?}", p.card.waiting);
+        p.result("exit", &json!("User approved"), None, true, 3, &source);
+        assert!(!waits_on_plan(&p.card));
+        assert_eq!(p.card.turn, Turn::Running);
+        p.hook("PreToolUse", &HookFacts::default(), 4, source);
+        assert!(!waits_on_plan(&p.card));
     }
 }

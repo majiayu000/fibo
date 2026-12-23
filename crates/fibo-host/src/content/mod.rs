@@ -23,7 +23,7 @@ pub mod prompt_unread;
 mod result;
 mod rules;
 pub use children::{children, link_child, ChildDialog, Children, CHILD_SIGNAL};
-pub use db::{card, load, save, save_records, save_state, schema};
+pub use db::{card, damaged, load, save, save_records, save_state, schema};
 use rules::*;
 pub(crate) use rules::{claims_done, claude_input, preview_ports, re, user_text};
 // A session_meta line may exceed the 16 KiB head budget because of base_instructions.
@@ -148,7 +148,8 @@ pub fn seconds(v: &Value) -> u64 {
     v.as_str()
         .and_then(|s| s.parse::<jiff::Timestamp>().ok())
         .map(|d| d.as_second().max(0) as u64)
-        .or_else(|| v.as_u64())
+        // One no column can hold is no time at all, and would fail the write of its log.
+        .or_else(|| v.as_u64().filter(|n| i64::try_from(*n).is_ok()))
         .unwrap_or(0)
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -460,16 +461,13 @@ impl Parser {
         self.card.updated = self.card.updated.max(at);
     }
     fn fact(&mut self, kind: &str, summary: String, code: Option<i32>, at: u64, source: &Source) {
-        self.card.evidence.push(Evidence {
+        self.card.keep_evidence(Evidence {
             kind: kind.into(),
             summary: short(&summary, 400),
             exit_code: code,
             at,
             source: source.clone(),
         });
-        if self.card.evidence.len() > 16 {
-            self.card.evidence.remove(0);
-        }
     }
     pub fn add(&mut self, runtime: Agent, line: &[u8], source: Source) {
         let before = self.card.turn;
@@ -533,8 +531,11 @@ impl Parser {
                     self.phase(Turn::Waiting, "", at, source);
                 }
                 self.child_wait_from = None;
-                self.card.waiting = question;
-                self.card.choices = choices;
+                // An empty plan adds nothing to one the log already told.
+                if question != PLAN_UNREAD || !waits_on_plan(&self.card) {
+                    self.card.waiting = question;
+                    self.card.choices = choices;
+                }
             }
             "PermissionRequest" => self.wait(tk!("CLI 请求工具审批（Hook）"), at, source),
             "Notification" => match facts.notification.as_deref() {
@@ -778,12 +779,13 @@ pub fn hook_facts(v: &Value) -> HookFacts {
     }
 }
 mod hook_question;
+pub use hook_question::waits_on_plan;
 pub(crate) use hook_question::{
-    claude_plan_args, is_plan_file, question_choices, question_summary,
+    claude_plan_args, is_plan_file, question_choices, question_summary, show_logged_plan,
 };
 use hook_question::{
     hook_question, is_async_question_tool, is_question_tool, keeps_async_question, plan_waiting,
-    PLAN_PATH,
+    PLAN_PATH, PLAN_UNREAD,
 };
 #[cfg(test)]
 mod tests;
