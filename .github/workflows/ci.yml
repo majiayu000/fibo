@@ -316,6 +316,23 @@ jobs:
       - name: React hooks lint
         run: bun run lint
 
+  # Required too, so a dispatched run (the catalog's pull request) needs its result written like
+  # the Workbench one. A job of its own: the one above installs npm packages and gets no write token.
+  mobile-status:
+    needs: mobile
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Report the phone result to the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh api repos/${{ github.repository }}/statuses/${{ github.sha }}
+          -f state=success -f context="Phone app tests and typecheck"
+
   relay-image:
     name: Relay image for self-hosting
     runs-on: ubuntu-latest
