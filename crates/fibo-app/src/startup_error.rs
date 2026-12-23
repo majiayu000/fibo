@@ -1,8 +1,12 @@
 //! The window shown when Fibo cannot open its workbench: why, and what to do next.
 //! A wall of text left the user only one move, quitting; each way out is a button now.
 use crate::{lifecycle, ui::theme::Theme as T, ui::widgets::button};
+use fibo_core::backup::{self, Backup};
 use gpui::{App, ClipboardItem, Context, FocusHandle, Window, WindowOptions, prelude::*, px};
 use std::path::{Path, PathBuf};
+
+/// Newer ones first; an older one is one `fibo backup restore` away.
+const SHOWN: usize = 5;
 
 pub struct StartupError {
     message: String,
@@ -10,6 +14,12 @@ pub struct StartupError {
     focus: FocusHandle,
     /// The first click on 重启后台 only asks: a host that cannot hand over ends every terminal.
     confirming: Option<lifecycle::RunningHost>,
+    /// The dated copies `fibo backup restore` can put in the database's place, newest first.
+    backups: Vec<Backup>,
+    /// The first click on one only asks.
+    restoring: Option<Backup>,
+    /// It is being put there now.
+    busy: bool,
     /// What the last button could not do.
     failed: Option<String>,
 }
@@ -17,7 +27,12 @@ pub struct StartupError {
 pub fn show(message: String, root: &Path, cx: &mut App) {
     log::error!("{message}");
     let root = root.to_path_buf();
-    let bounds = gpui::Bounds::centered(None, gpui::size(px(640.), px(360.)), cx);
+    let mut backups = backup::list(&root).unwrap_or_else(|e| {
+        log::warn!("list backups: {e}");
+        vec![]
+    });
+    backups.truncate(SHOWN);
+    let bounds = gpui::Bounds::centered(None, gpui::size(px(640.), px(420.)), cx);
     let options = WindowOptions {
         window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
         ..Default::default()
@@ -31,6 +46,9 @@ pub fn show(message: String, root: &Path, cx: &mut App) {
                 root,
                 focus,
                 confirming: None,
+                backups,
+                restoring: None,
+                busy: false,
                 failed: None,
             }
         })
@@ -52,6 +70,88 @@ fn relaunch(cx: &mut App) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Runs this app's own `fibo`, which holds the host's locks while it swaps the files and
+/// refuses while a host runs. The window itself never opens the database.
+fn restore(root: &Path, backup: &Backup) -> std::io::Result<()> {
+    let out = std::process::Command::new(lifecycle::host_program()?)
+        .args(["backup", "restore", &backup.name(), "--runtime"])
+        .arg(root)
+        .output()?;
+    if out.status.success() {
+        log::info!("{}", String::from_utf8_lossy(&out.stdout).trim());
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    Err(std::io::Error::other(said.trim().to_owned()))
+}
+
+impl StartupError {
+    /// The first click asks, the second swaps and opens again.
+    fn pick(&mut self, backup: Backup, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.failed = None;
+        if self.restoring.as_ref() != Some(&backup) {
+            self.restoring = Some(backup);
+            cx.notify();
+            return;
+        }
+        self.busy = true;
+        cx.notify();
+        let root = self.root.clone();
+        let swap = cx
+            .background_executor()
+            .spawn(async move { restore(&root, &backup) });
+        cx.spawn(async move |this, cx| {
+            let done = swap.await;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                this.restoring = None;
+                this.failed = match done {
+                    Err(e) => Some(t!("没能换成备份：{e}", e)),
+                    Ok(()) => relaunch(cx).err().map(|e| t!("没能重新打开：{e}", e)),
+                };
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    fn backup_section(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let buttons = self.backups.iter().enumerate().map(|(i, backup)| {
+            let when = backup.when();
+            let label = match &self.restoring {
+                Some(b) if b == backup => t!("确认用 {when} 的备份打开", when),
+                _ => t!("用 {when} 的备份打开", when),
+            };
+            let backup = backup.clone();
+            button(("startup-backup", i), label)
+                .on_click(cx.listener(move |this, _, _, cx| this.pick(backup.clone(), cx)))
+        });
+        let note = match (&self.restoring, self.busy) {
+            (_, true) => Some(t!("正在换成备份…")),
+            (Some(_), _) => Some(t!(
+                "这份备份之后改的空间、待办、标签和名字不会在里面，对话记录会从日志重新读。现在的库改名留在原处，不删。手机上刚发过的操作，先看屏幕再决定要不要重发。"
+            )),
+            _ => None,
+        };
+        gpui::div()
+            .flex()
+            .flex_col()
+            .gap(px(T::S8))
+            .child(t!("用备份打开"))
+            .child(
+                gpui::div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(T::S8))
+                    .children(buttons),
+            )
+            .children(note.map(|n| gpui::div().child(n)))
+    }
+}
+
 impl Render for StartupError {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let log = self.root.join("host.log");
@@ -69,6 +169,9 @@ impl Render for StartupError {
                 }
             })),
         );
+        // A host that still runs has the database open: only its restart is offered then.
+        let backups =
+            (target.is_none() && !self.backups.is_empty()).then(|| self.backup_section(cx));
         if let Some(host) = target {
             actions = actions.child(button("startup-restart-host", restart_label).on_click(
                 cx.listener(move |this, _, _, cx| {
@@ -134,5 +237,6 @@ impl Render for StartupError {
                     .child(f)
             }))
             .child(actions)
+            .children(backups)
     }
 }

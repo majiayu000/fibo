@@ -6,6 +6,7 @@ pub mod agent_answers;
 #[cfg(feature = "terminal")]
 pub mod agent_input;
 mod agent_transcripts;
+pub mod backup;
 pub mod cli_entry;
 pub mod context_fill;
 pub mod decoration;

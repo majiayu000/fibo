@@ -39,7 +39,7 @@ pub(super) fn trim(db: &Connection) -> io::Result<usize> {
     Ok(emptied)
 }
 
-fn prepare(db: &Connection) -> io::Result<()> {
+pub(super) fn prepare(db: &Connection) -> io::Result<()> {
     db.execute_batch(
         "PRAGMA temp_store=MEMORY;
          CREATE TABLE IF NOT EXISTS records_trimmed(id INTEGER PRIMARY KEY CHECK(id=1), upto INTEGER NOT NULL);

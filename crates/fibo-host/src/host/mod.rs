@@ -740,6 +740,7 @@ pub fn serve_with_options(
     roots: Vec<(Agent, std::path::PathBuf)>,
     recent_days: u64,
 ) -> io::Result<()> {
+    crate::store::backup::before_build(root, &BUILD.digest);
     serve_runtime(root, roots, recent_days, false, None)
 }
 /// Starts by taking every running terminal over from the host already serving `root`,
@@ -751,6 +752,7 @@ pub fn serve_taking_over(
     recent_days: u64,
     expected: Option<&str>,
 ) -> io::Result<()> {
+    crate::store::backup::before_build(root, &BUILD.digest);
     serve_runtime(root, roots, recent_days, true, expected)
 }
 

@@ -51,6 +51,7 @@ pub use host::remote::{
     load as remote_config, Config as RemoteConfig, ALSO_ENV as REMOTE_ALSO_ENV,
 };
 pub use host::{serve, serve_taking_over, serve_with_options, serve_with_roots};
+pub use store::backup::{restore as restore_backup, Restored};
 pub const PROTOCOL_MAJOR: u32 = fibo_core::protocol::MAJOR;
 pub const PROTOCOL_MINOR: u32 = 1;
 
