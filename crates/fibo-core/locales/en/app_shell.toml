@@ -163,6 +163,7 @@
 "重新扫描工作区" = "Rescan worktrees"
 "扫描工作区" = "Scan worktrees"
 "没有找到可回收的工作区" = "No reclaimable worktrees found"
+"squash 合入的要用 gh 向 GitHub 核对；没装 gh、没登录或查不到时不列出" = "Squash merges are checked with GitHub through gh; they are not listed when gh is missing, signed out or has no answer"
 "只删 target/" = "Delete target/ only"
 "移除工作区" = "Remove worktree"
 "target/ {target} · 整个目录 {total}" = "target/ {target} · Entire directory {total}"

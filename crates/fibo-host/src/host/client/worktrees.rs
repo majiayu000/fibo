@@ -7,6 +7,8 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod merged;
+
 const GIT_WAIT: Duration = Duration::from_secs(60);
 static CLEANUP: Mutex<Option<PathBuf>> = Mutex::new(None);
 
@@ -223,13 +225,22 @@ struct Eligibility {
     entire: bool,
 }
 
-fn eligibility(stream: &local::Stream, repo: &Repository, w: &Worktree) -> io::Result<Eligibility> {
+/// `by_pr` is asked only when the commits themselves are not in the default branch.
+fn eligibility(
+    stream: &local::Stream,
+    repo: &Repository,
+    w: &Worktree,
+    by_pr: impl FnOnce() -> bool,
+) -> io::Result<Eligibility> {
     let path = &w.path;
-    git(
+    let ancestor = git(
         stream,
         path,
         ["merge-base", "--is-ancestor", &w.head, &repo.upstream],
-    )?;
+    );
+    if ancestor.is_err() && !by_pr() {
+        return Err(io::Error::other("not known to be merged"));
+    }
     let status = git(
         stream,
         path,
@@ -284,6 +295,7 @@ fn scan(stream: &local::Stream, shared: &Shared) -> io::Result<Reply> {
     let dirs = WorkspaceDirs::read(shared)?;
     let processes = process_dirs()?;
     let mut rows = Vec::new();
+    let mut pulls = merged::Lookup::default();
     for repo in repositories(stream, &dirs)? {
         for w in &repo.linked {
             if !stream.is_open() {
@@ -295,7 +307,7 @@ fn scan(stream: &local::Stream, shared: &Shared) -> io::Result<Reply> {
             if in_use(&dirs, &processes, &w.path) {
                 continue;
             }
-            let Ok(eligible) = eligibility(stream, &repo, w) else {
+            let Ok(eligible) = eligibility(stream, &repo, w, || pulls.merged(stream, w)) else {
                 continue;
             };
             let Ok(committed) = git(
@@ -357,7 +369,8 @@ fn reclaim(
         // A terminal already starting is seen in the fresh workspace snapshot. New
         // launches into this path will be refused until the cleanup has finished.
         let _cleanup = Cleanup::reserve(path)?;
-        let eligible = eligibility(stream, &repo, w).map_err(|_| blocked())?;
+        let by_pr = || merged::proven(stream, w);
+        let eligible = eligibility(stream, &repo, w, by_pr).map_err(|_| blocked())?;
         // Git remove also refuses tracked and untracked changes and a newly locked worktree.
         if git(stream, path, ["rev-parse", "HEAD"])?.trim() != head {
             return Err(blocked());
