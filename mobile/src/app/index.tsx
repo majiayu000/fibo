@@ -1,13 +1,13 @@
 // The home screen: every paired computer's conversations, what needs you first as cards you can
 // answer here. What runs and what waits to be checked fold under them, so none of it pushes the
-// other off the screen. Swipe left for 已处理, right for 稍后提醒, with a moment to undo. What you
+// other off the screen. Swipe left for 标记完成, right for 稍后提醒, with a moment to undo. What you
 // wrote while a computer was away waits under 「未发送」. Chips under the title show one space
 // alone; spaces put aside on the computer are named at the foot, each can be taken back.
 import { router } from 'expo-router';
 import { type ComponentRef, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, type LayoutChangeEvent, type ListRenderItemInfo, Platform, Pressable, type StyleProp, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { BlurTargetView } from 'expo-blur';
-import { approve, canAnswer, deny, oops, settle } from '@/actions';
+import { approve, canAnswer, canMarkDone, canSettle, deny, oops, settle } from '@/actions';
 import { tk, tr } from '@/i18n';
 import { type Card, type HubState, type Machine, lastSnapshotAt, reconnect, supports } from '@/remote/hub';
 import { useHubSelector } from '@/remote/selectors';
@@ -19,6 +19,8 @@ import { drop, useOutbox } from '@/store/outbox';
 import { rowAnswers } from '@/ui/answers';
 import { BlurTop } from '@/ui/blurtop';
 import { CmdPreview } from '@/ui/cmdpreview';
+import { CompletionButton } from '@/ui/completion';
+import { cardTitle } from '@/ui/format';
 import { type HomeRow, buildHomeRows, homeRowKey } from '@/ui/homeRows';
 import { SpaceMark } from '@/ui/icons';
 import { Btn, Group, Round, TITLE_WEIGHT, Wide, mono, useTop } from '@/ui/kit';
@@ -173,10 +175,18 @@ function ApprovalRow({ m, c, t, place, named }: Item & { t: Theme; place: string
   );
 }
 
-type Settler = (m: Machine, c: Card, outcome: 'done' | 'deferred') => void;
+type Settler = (m: Machine, c: Card, outcome: 'done' | 'deferred') => Promise<void>;
+
+function completion({ m, c }: Item, onSettle: Settler) {
+  return canMarkDone(m, c) && (
+    <CompletionButton title={cardTitle(c)} onPress={async () => {
+      if (!justSwiped()) await onSettle(m, c, 'done');
+    }} />
+  );
+}
 
 function Swiped({ m, c, t, last, nth, named, boxed, onSettle }: Item & { t: Theme; last?: boolean; nth?: string; named: boolean; boxed?: boolean; onSettle: Settler }) {
-  const can = supports(m, 'outcome') && !!c.session;
+  const can = canSettle(m, c);
   const online = m.status === 'online';
   const buttons = online && Boolean(c.trust || c.update || c.approval);
   // Which card it is, where it sits and how tall: its buttons are somewhere else if any changes.
@@ -191,7 +201,9 @@ function Swiped({ m, c, t, last, nth, named, boxed, onSettle }: Item & { t: Them
     <Row m={m} c={c} named={named} boxed onPress={() => open(m, c)}>
       <UpdateAsk machine={m.id} device={m.link.device} card={c} can={supports(m, 'update')} place={place} />
     </Row>
-  ) : c.approval && online ? <ApprovalRow m={m} c={c} t={t} place={place} named={named} /> : <Row m={m} c={c} last={last} named={named} boxed={boxed} onPress={() => open(m, c)} />;
+  ) : c.approval && online ? <ApprovalRow m={m} c={c} t={t} place={place} named={named} /> : (
+    <Row m={m} c={c} last={last} named={named} boxed={boxed} onPress={() => open(m, c)} action={completion({ m, c }, onSettle)} />
+  );
   return (
     <View
       onLayout={(e) => {
@@ -201,7 +213,7 @@ function Swiped({ m, c, t, last, nth, named, boxed, onSettle }: Item & { t: Them
     >
       {can ? (
         <Swipe
-          left={{ label: tr('已处理'), color: t.okBg, fg: t.ok, run: () => onSettle(m, c, 'done') }}
+          left={{ label: tr('标记完成'), color: t.okBg, fg: t.ok, run: () => onSettle(m, c, 'done') }}
           right={{ label: tr('稍后提醒'), color: t.waitBg, fg: t.wait, run: () => onSettle(m, c, 'deferred') }}
         >
           {body}
@@ -231,7 +243,7 @@ function Offline({ m, t }: { m: Machine; t: Theme }) {
 /** How long 撤销 stays. */
 const UNDO_MS = 7000;
 
-const UNDO_WORDS = { done: tk('已标记「已处理」'), deferred: tk('一小时后再提醒你') } as const;
+const UNDO_WORDS = { done: tk('已标记完成'), deferred: tk('一小时后再提醒你') } as const;
 
 export default function Inbox() {
   const t = useTheme();
@@ -277,10 +289,10 @@ export default function Inbox() {
   );
   const onSettle: Settler = useCallback((m, c, outcome) => {
     const next = outcome === 'done' ? 'Completed' : SNOOZE;
-    settle(m.id, c, next).then((receipt) => {
+    return settle(m, c, next).then((receipt) => {
       if (!receipt || !mounted.current) return;
       clearTimeout(undoTimer.current);
-      setUndo({ text: tr(UNDO_WORDS[outcome]), back: () => run(settle(m.id, { ...c, outcome_seen: receipt.after, outcome_version: receipt.version }, receipt.before)) });
+      setUndo({ text: tr(UNDO_WORDS[outcome]), back: () => run(settle(m, { ...c, outcome_seen: receipt.after, outcome_version: receipt.version }, receipt.before)) });
       undoTimer.current = setTimeout(() => {
         if (mounted.current) setUndo(null);
       }, UNDO_MS);
@@ -370,7 +382,7 @@ export default function Inbox() {
               onPress = () => setShowLater((openNow) => !openNow);
               break;
             case 'done':
-              label = tr('已处理 · {n}', { n: row.count });
+              label = `${tr('已标记完成')} · ${row.count}`;
               onPress = () => setShowDone((openNow) => !openNow);
               break;
           }
@@ -425,17 +437,20 @@ export default function Inbox() {
           );
         }
         case 'later':
-          return (
-            <Swipe left={{ label: tr('已处理'), color: t.okBg, fg: t.ok, run: () => onSettle(row.item.m, row.item.c, 'done') }}>
-              <Row m={row.item.m} c={row.item.c} named={named} dim right={{ text: tr('稍后提醒') }} onPress={() => open(row.item.m, row.item.c)} />
-            </Swipe>
+        case 'done': {
+          const { m, c } = row.item;
+          const later = row.kind === 'later';
+          const body = (
+            <Row m={m} c={c} named={named} dim right={{ text: later ? tr('稍后提醒') : tr('已标记完成') }}
+              onPress={() => open(m, c)} action={later && completion(row.item, onSettle)} />
           );
-        case 'done':
-          return (
-            <Swipe right={{ label: tr('放回收件箱'), color: t.well, fg: t.text, run: () => run(settle(row.item.m.id, row.item.c, 'Open')) }}>
-              <Row m={row.item.m} c={row.item.c} named={named} dim right={{ text: tr('已处理') }} onPress={() => open(row.item.m, row.item.c)} />
-            </Swipe>
+          if (!canSettle(m, c)) return body;
+          return later ? (
+            <Swipe left={{ label: tr('标记完成'), color: t.okBg, fg: t.ok, run: () => onSettle(m, c, 'done') }}>{body}</Swipe>
+          ) : (
+            <Swipe right={{ label: tr('放回收件箱'), color: t.well, fg: t.text, run: () => run(settle(m, c, 'Open')) }}>{body}</Swipe>
           );
+        }
         case 'quiet':
           return <QuietSpaces machines={machines} open={view.quiet} onToggle={() => setInboxView({ quiet: !view.quiet })} named={named} />;
       }

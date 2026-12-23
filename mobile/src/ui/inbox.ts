@@ -16,7 +16,7 @@ const asks = ({ m, c }: Item) => m.status === 'online' && rank(c) <= 1;
 
 const newest = (a: Item, b: Item) => (b.c.updated ?? 0) - (a.c.updated ?? 0);
 
-/** Conversations sorted into the inbox, 稍后提醒 and 已处理. */
+/** Conversations sorted into the inbox, 稍后提醒 and 已标记完成. */
 export function sort(machines: Machine[]) {
   const inbox: Item[] = [];
   const later: Item[] = [];
@@ -303,7 +303,7 @@ export function offlineRows<T extends Linked>(machines: T[]): T[] {
 /** The computer's name beside each conversation only when it tells conversations apart. */
 export const namesComputer = (machines: Linked[]) => machines.filter((m) => m.status === 'online').length > 1;
 
-/** Every conversation, 稍后提醒 and 已处理 too, narrowed to a space and to words in its title, space or directory. */
+/** Every conversation, 稍后提醒 and 已标记完成 too, narrowed to a space and to words in its title, space or directory. */
 export function searchCards(a: Arranged, query: string, space: string | null): Item[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const paths = /[\\/]/.test(query) ? words.map(windowsPathKey) : [];

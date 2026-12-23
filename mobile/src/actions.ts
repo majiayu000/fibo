@@ -198,16 +198,26 @@ export function sendToConversation(machine: string, card: Pick<Card, 'id' | 'ses
   return write(machine, 'send', { terminal: card.id, session: card.session ?? '', text, enter: true });
 }
 
-/** Writes against the card shown by the phone and returns the outcome that undo restores. */
-export async function settle(machine: string, card: Card, outcome: SessionOutcome) {
+export function canSettle(m: Machine, c: Card) {
+  return supports(m, 'outcome') && !!c.session && c.outcome_seen != null && !!c.outcome_version;
+}
+
+/** Keep the one-tap action out of live prompts, even while the list is catching up. */
+export function canMarkDone(m: Machine, c: Card) {
+  return canSettle(m, c) && (c.status === 'review' || c.status === 'deferred') && c.phase === 'idle'
+    && !c.approval && !c.trust && !c.update && c.outcome_seen !== 'Completed' && c.outcome_seen !== 'Abandoned';
+}
+
+/** Both the decision and its undo belong to the pairing that showed the card. */
+export async function settle(m: Machine, card: Card, outcome: SessionOutcome) {
   const fields = sessionOutcome(card, outcome);
   try {
-    const receipt = await write<{ version?: unknown; current?: Outcome }>(machine, 'outcome', fields);
+    const receipt = await write<{ version?: unknown; current?: Outcome }>(m.id, 'outcome', fields, { device: m.link.device, capability: 'outcome' });
     const undo = outcomeUndo(fields.seen, receipt);
     const after: Outcome | undefined = outcome === SNOOZE ? receipt.current : outcome;
     return undo && after ? { ...undo, after } : null;
   } finally {
-    setTimeout(() => refresh(machine), 200);
+    await refresh(m.id);
   }
 }
 

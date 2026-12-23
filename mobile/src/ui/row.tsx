@@ -27,6 +27,7 @@ export function Row({
   c,
   onPress,
   children,
+  action,
   right,
   dim,
   last,
@@ -38,6 +39,8 @@ export function Row({
   onPress?: () => void;
   /** Under the title instead of the mono line: a command and buttons. */
   children?: ReactNode;
+  /** A separate target beside the conversation, also for screen readers. */
+  action?: ReactNode;
   /** Replaces the state word. */
   right?: { text: string; color?: string };
   dim?: boolean;
@@ -55,10 +58,20 @@ export function Row({
   const space = spaceName(m, c);
   // 等你回答 says nothing on its own: what it asks, so the row is worth opening from here.
   const asking = !stale && c.phase === 'waiting' && !c.approval && c.waiting ? questionText(c.waiting) : '';
+  const title = (
+    <Text numberOfLines={2} style={[s.title, { color: dim ? t.dim : t.text }, stale && { opacity: 0.6 }]}>
+      {cardTitle(c)}
+    </Text>
+  );
+  const detail = children ?? (
+    <Text numberOfLines={1} style={[s.l3, { color: t.dim }, stale && { opacity: 0.6 }]}>
+      {[rowSaysFull(c, m.cards) ? c.permission : '', c.branch || tilde(c.cwd), rowDetail(c)].filter(Boolean).join(' · ')}
+    </Text>
+  );
   return (
     <Pressable
       // With buttons inside, the row must not swallow them for screen readers.
-      accessible={!children}
+      accessible={!children && !action}
       onPress={onPress}
       style={({ pressed }) => [
         s.row,
@@ -73,21 +86,20 @@ export function Row({
         <Text numberOfLines={1} style={[s.where, { color: t.dim }]}>
           {named || stale ? `${space} · ${m.name || tr('电脑')}` : space}
         </Text>
-        {!right && !stale && c.running_since ? <RunningWord c={c} color={color} style={s.state} /> : <Text style={[s.state, { color }]}>{word}</Text>}
+        {!right && !stale && c.running_since ? <RunningWord c={c} color={color} style={s.state} /> : <Text style={[s.state, { color }, !!action && s.reviewState]}>{word}</Text>}
       </View>
-      <Text numberOfLines={2} style={[s.title, { color: dim ? t.dim : t.text }, stale && { opacity: 0.6 }]}>
-        {cardTitle(c)}
-      </Text>
+      {action ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View style={{ flex: 1, gap: 3 }}>{title}{detail}</View>
+          {action}
+        </View>
+      ) : title}
       {!children && !!asking && (
         <Text numberOfLines={2} style={{ color: t.wait, fontSize: 13, lineHeight: 18 }}>
           {asking}
         </Text>
       )}
-      {children ?? (
-        <Text numberOfLines={1} style={[s.l3, { color: t.dim }, stale && { opacity: 0.6 }]}>
-          {[rowSaysFull(c, m.cards) ? c.permission : '', c.branch || tilde(c.cwd), rowDetail(c)].filter(Boolean).join(' · ')}
-        </Text>
-      )}
+      {!action && detail}
     </Pressable>
   );
 }
@@ -102,6 +114,7 @@ export const rowStyles = StyleSheet.create({
 const s = StyleSheet.create({
   row: { gap: 3, paddingVertical: 12, paddingHorizontal: 18, borderBottomWidth: 1 },
   ...rowStyles,
+  reviewState: { flexShrink: 0, maxWidth: '72%' },
   boxed: { borderWidth: 1, borderRadius: 16, marginHorizontal: 12, marginBottom: 10, paddingHorizontal: 14 },
   l3: { fontFamily: mono, fontSize: 12 },
 });

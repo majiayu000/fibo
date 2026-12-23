@@ -22,6 +22,7 @@ import { suggestionStats } from '@/store/suggestions';
 import { rowAnswers } from '@/ui/answers';
 import { CmdPreview } from '@/ui/cmdpreview';
 import { type How, queuedControlTarget, sendsNow, steerable } from '@/ui/busy';
+import { ChatCompletion } from '@/ui/completion';
 import { Composer } from '@/ui/composer';
 import { ContinueRow } from '@/ui/continuerow';
 import { KeyboardSafe } from '@/ui/keyboard';
@@ -55,7 +56,6 @@ import { lang, tr } from '@/i18n';
 
 const POLL_MS = 2000;
 type ControlSelection = { machine: string; terminal: string; target: ControlTarget };
-
 type Line = { kind: 'msg'; m: Message } | { kind: 'pending'; p: Pending; awaitingLog: boolean } | { kind: 'unsent'; item: Unsent } | { kind: 'live'; p: LiveProps };
 
 /** Without a card while offline, the terminal's own last saved conversation can still be shown. */
@@ -92,7 +92,6 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   // Keep just this chat's rows on screen. The outbox itself drops the message immediately.
   const [heldOutbox, setHeldOutbox] = useState<Unsent[] | null>(null);
   const unsentItems = heldOutbox ?? queued;
-
   const [cached] = useState(() => {
     if (cardSession === null) return null;
     const saved = cachedChat<Message>(machine, terminal, device);
@@ -738,6 +737,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         />
       )}
       {online && !!card && <ContinueRow machine={machine} device={device} card={card} can={supports(m, 'continueafter')} />}
+      {m && card && displayedSession && !pending.length && !outbox.length && <ChatCompletion key={displayedTurn} m={m} c={card} />}
       {!!error && <Notice tone="danger" text={error} />}
       {online && !card ? (
         <Notice text={tr('这个终端已经关了')} />

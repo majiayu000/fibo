@@ -62,7 +62,8 @@ MARKER = "phone-walk"
 PACKAGE = "dev.mooring.mobile"
 # Buttons that change something. They are only pressed on the test session: the screen shows its
 # name or the marker, and no other session's name (`on_test_session`).
-GUARDED = ("允许", "拒绝", "停下", "发送", "发给它", "标为看过", "标记完成", "接着做", "开始",
+GUARDED = ("允许", "拒绝", "停下", "发送", "发给它", "标为看过", "标记完成", "Mark done", "撤销", "Undo",
+           "接着做", "开始",
            "排队", "先停下", "展开问题", "Open question", "提交答案", "Submit answer",
            "返回上一步", "Go back one step", "记下", "接着管", "已处理", "稍后提醒")
 NEVER = ("以后都允许", "换机器码", "重新扫码")
