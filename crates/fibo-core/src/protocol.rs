@@ -628,6 +628,10 @@ pub struct RecognitionStatus {
     /// Phones on a relay. Live state, not stored.
     #[serde(default)]
     pub remote: RemoteStatus,
+    /// Whether the host keeps its computer awake now. None from a host or on a system that
+    /// cannot: the window then offers no switch for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_awake: Option<crate::awake::AwakeStatus>,
 }
 impl Default for RecognitionStatus {
     fn default() -> Self {
@@ -655,6 +659,7 @@ impl Default for RecognitionStatus {
             plugins_revision: 0,
             official: Default::default(),
             remote: Default::default(),
+            keep_awake: None,
         }
     }
 }

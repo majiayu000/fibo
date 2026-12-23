@@ -1,6 +1,7 @@
 //! What the interface promises, run unchanged on every platform: the cheapest place for a
 //! difference between them to show. A test here has no platform branch unless the interface
 //! itself says a platform may refuse.
+mod awake;
 mod clock;
 mod dirs;
 mod exit_watch;

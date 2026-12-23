@@ -178,6 +178,9 @@ impl DiagnosticView {
             if rows.is_empty() {
                 section = section.child(label(t!("没有找到可回收的工作区")));
             }
+            section = section.child(label(t!(
+                "squash 合入的要用 gh 向 GitHub 核对；没装 gh、没登录或查不到时不列出"
+            )));
             for (index, row) in rows.iter().enumerate() {
                 let size = |bytes| {
                     if bytes >= 1 << 30 {

@@ -71,6 +71,24 @@ impl Checks {
     }
 }
 
+/// The fields `gh pr list` is asked for to find merged branches.
+pub const MERGED_FIELDS: &str = "state,headRefOid,baseRefName,isCrossRepository";
+
+/// The heads merged into `base` by pull requests from the repository itself, out of
+/// `gh pr list --json MERGED_FIELDS`. A field missing or a fork's pull request leaves that
+/// one out; `None` when it is not such a list at all.
+pub fn merged_heads(json: &str, base: &str) -> Option<std::collections::HashSet<String>> {
+    let all: Vec<Value> = serde_json::from_str(json).ok()?;
+    let head = |pr: &Value| {
+        let is = |field: &str, value: &str| pr.get(field).and_then(Value::as_str) == Some(value);
+        let ours = pr.get("isCrossRepository").and_then(Value::as_bool) == Some(false);
+        (ours && is("state", "MERGED") && is("baseRefName", base))
+            .then(|| pr.get("headRefOid")?.as_str().map(str::to_owned))
+            .flatten()
+    };
+    Some(all.iter().filter_map(head).collect())
+}
+
 /// `gh pr view --json GH_FIELDS` output; `None` when it is not a pull request.
 pub fn parse(json: &str) -> Option<PrStatus> {
     let v: Value = serde_json::from_str(json).ok()?;

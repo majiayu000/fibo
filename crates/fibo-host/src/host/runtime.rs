@@ -363,6 +363,7 @@ pub(super) fn serve_runtime(
         report_back: report_back::ReportBack::default(),
         shell_watch: Default::default(),
         scheduler: Default::default(),
+        keeper: Default::default(),
         reconciled: HashMap::new(),
         workspace,
         terminals: HashMap::new(),
@@ -511,7 +512,8 @@ pub(super) fn serve_runtime(
     crate::store::reclaim::start(root);
     shell_watch::start(&host)?;
     super::scheduled::start(&host)?;
-    background_jobs::start(&host, &index.roots);
+    super::awake::start(&host)?;
+    super::background_jobs::start(&host, &index.roots);
     super::history_reader::start(&host);
     start_subscription(Arc::clone(&host), index);
     {
@@ -779,6 +781,3 @@ mod socket_tests {
         fs::remove_dir_all(root).unwrap();
     }
 }
-
-#[path = "background_jobs.rs"]
-mod background_jobs;

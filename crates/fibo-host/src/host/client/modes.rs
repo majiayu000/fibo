@@ -271,6 +271,7 @@ mod tests {
             report_back: Default::default(),
             shell_watch: Default::default(),
             scheduler: Default::default(),
+            keeper: Default::default(),
             reconciled: HashMap::new(),
         };
         let shared = Arc::new(Mutex::new(host));

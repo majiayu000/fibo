@@ -239,6 +239,7 @@ impl Workbench {
                 .local_runtime(self.store.socket())
                 .map(|dir| dir.join("host.log"))
                 .filter(|path| path.is_file());
+            view.can_keep_awake = self.store.recognition().keep_awake.is_some();
             view.plugin_owner = self.host.attached().then(|| plugins::Owner {
                 name: self.host.name(),
                 socket: self.store.socket().to_owned(),

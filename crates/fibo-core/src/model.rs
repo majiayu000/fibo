@@ -83,6 +83,10 @@ pub struct Settings {
     pub stale_days: u32,
     pub away_minutes: u32,
     pub default_agent: Agent,
+    /// Keep the host's computer from sleeping by itself while something waits for the user
+    /// or is soon due (`crate::awake`). Off until chosen.
+    #[serde(default)]
+    pub keep_awake: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -92,6 +96,7 @@ impl Default for Settings {
             stale_days: 3,
             away_minutes: 30,
             default_agent: Agent::default(),
+            keep_awake: false,
         }
     }
 }
