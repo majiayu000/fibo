@@ -29,6 +29,8 @@ pub enum Action {
     NextWaiting,
     /// 回到刚才: where ⌘J or a notification jumped from, and again back (#515).
     Back,
+    /// 标记完成 on the pane in front, as its turn bar's button.
+    Complete,
     /// Fold the left column to a rail and back.
     ToggleSidebar,
     /// 鸟瞰: into the board and back, as the title row's button.
@@ -64,7 +66,7 @@ impl Section {
     }
 }
 impl Action {
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 39] = [
         Self::NewTab,
         Self::Close,
         Self::SplitRight,
@@ -100,6 +102,7 @@ impl Action {
         Self::Settings,
         Self::NextWaiting,
         Self::Back,
+        Self::Complete,
         Self::ToggleSidebar,
         Self::Overview,
         Self::NewTodo,
@@ -124,6 +127,7 @@ impl Action {
             Self::Settings => "settings".into(),
             Self::NextWaiting => "next_waiting".into(),
             Self::Back => "back".into(),
+            Self::Complete => "complete".into(),
             Self::ToggleSidebar => "toggle_sidebar".into(),
             Self::Overview => "overview".into(),
             Self::NewTodo => "new_todo".into(),
@@ -159,6 +163,7 @@ impl Action {
             Self::Settings => t!("设置").into(),
             Self::NextWaiting => t!("下一个等你的").into(),
             Self::Back => t!("回到刚才").into(),
+            Self::Complete => t!("标记完成").into(),
             Self::ToggleSidebar => t!("收起 / 展开左栏").into(),
             Self::Overview => t!("鸟瞰全部").into(),
             Self::NewTodo => t!("新建待办").into(),
@@ -185,6 +190,7 @@ impl Action {
             | Self::Settings
             | Self::NextWaiting
             | Self::Back
+            | Self::Complete
             | Self::ToggleSidebar
             | Self::Overview
             | Self::NewTodo => Section::Workbench,
@@ -226,6 +232,7 @@ impl Action {
             Self::Settings => &["cmd-,"],
             Self::NextWaiting => &["cmd-j"],
             Self::Back => &["cmd-shift-j"],
+            Self::Complete => &["cmd-shift-enter"],
             Self::ToggleSidebar => &["cmd-b"],
             Self::Overview => &["cmd-shift-o"],
             Self::NewTodo => &["cmd-shift-n"],

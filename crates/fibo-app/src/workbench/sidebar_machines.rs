@@ -41,6 +41,22 @@ pub(in crate::workbench) fn machine_letter(name: &str) -> String {
 fn next_index(len: usize, at: Option<usize>) -> usize {
     at.map_or(0, |i| (i + 1) % len)
 }
+/// Where ⌘J goes in 要你处理, ordered by (tier, looked at). Going to a finished turn looks
+/// at it and moves it behind the others, so "the one after it" would skip the rest not yet
+/// looked at: from a finished turn, the next of its tier still to look at comes first.
+fn next_stop(rows: &[(usize, bool)], at: Option<usize>) -> usize {
+    let unseen = at.and_then(|i| {
+        (1..rows.len())
+            .map(|step| (i + step) % rows.len())
+            .find(|&j| rows[j] == (rows[i].0, false))
+    });
+    // What blocks an Agent is not done with by looking: those go one after another.
+    let finished = |i: usize| rows[i].0 >= fibo_core::status_group::needs_order(Status::Review);
+    match (at, unseen) {
+        (Some(i), Some(j)) if finished(i) => j,
+        _ => next_index(rows.len(), at),
+    }
+}
 
 /// A machine's square letter: gray so it never reads as a state or a space's color.
 /// Whether a machine's terminal is a row: an Agent with no conversation tied to it is
@@ -334,24 +350,46 @@ impl Workbench {
         }
         // What blocks an Agent comes up before a finished turn to check (`needs_order`).
         let tier = |g: Option<Status>| g.map_or(usize::MAX, fibo_core::status_group::needs_order);
-        let mut all: Vec<(usize, String, Next)> = self
+        // The row's own mark: a filled dot is a finished turn not looked at yet. What asks
+        // or failed stays where it is, looked at or not.
+        let looked_at = |w: &Self, s: &AgentSession| {
+            let (g, attention) = session_status(&w.workspace, &w.attention.unseen, s);
+            !g.blocked() && !attention
+        };
+        let mut all: Vec<((usize, bool), String, Next)> = self
             .needs_you()
             .into_iter()
             .map(|s| {
                 let g = status_of(&self.workspace, s);
-                (tier(Some(g)), s.id.clone(), Next::Here(s.clone()))
+                (
+                    (tier(Some(g)), looked_at(self, s)),
+                    s.id.clone(),
+                    Next::Here(s.clone()),
+                )
             })
             .collect();
+        // Another machine's, by that machine's own rows here; false until they are read.
+        let there = |index: usize, id: Option<&str>| {
+            let w = self.machine_view(index).map(|v| v.read(cx));
+            w.zip(id).is_some_and(|(w, id)| {
+                (w.workspace.agent_sessions.iter())
+                    .find(|s| s.id == id)
+                    .is_some_and(|s| looked_at(w, s))
+            })
+        };
         // A folder to trust holds the Agent back as a question does.
-        all.extend(
-            self.trust_asks()
-                .into_iter()
-                .map(|t| (tier(Some(Status::Waiting)), t.clone(), Next::Trust(t))),
-        );
+        all.extend(self.trust_asks().into_iter().map(|t| {
+            (
+                (tier(Some(Status::Waiting)), false),
+                t.clone(),
+                Next::Trust(t),
+            )
+        }));
         all.extend(self.remote_waiting_rows().map(|(index, r)| {
             let g = r.card.status.as_deref().and_then(Status::from_key);
+            let seen = there(index, r.card.session.as_deref());
             (
-                tier(g),
+                (tier(g), seen),
                 r.key,
                 Next::There(index, Box::new(r.card), r.host_name),
             )
@@ -360,7 +398,7 @@ impl Workbench {
             let view = crate::sync::lock(&self.machines[index].view);
             all.extend(view.board_history.iter().filter(|s| s.needs_you).map(|s| {
                 (
-                    tier(Some(s.status)),
+                    (tier(Some(s.status)), there(index, Some(&s.id))),
                     super::board::remote::remote_session_id(index, &s.id),
                     Next::Saved(index, s.id.clone()),
                 )
@@ -369,7 +407,7 @@ impl Workbench {
         if all.is_empty() {
             return;
         }
-        all.sort_by_key(|(tier, _, _)| *tier);
+        all.sort_by_key(|(place, _, _)| *place);
         let current = self.here_key(cx);
         let remote_history = self.front_remote_history(cx);
         let reading_history = remote_history.is_some();
@@ -388,7 +426,8 @@ impl Workbench {
                 (_, Some(_)) => false,
                 (_, None) => Some(key) == current.as_ref(),
             });
-        let index = next_index(all.len(), at);
+        let places: Vec<_> = all.iter().map(|(place, _, _)| *place).collect();
+        let index = next_stop(&places, at);
         let (_, key, next) = all.swap_remove(index);
         self.note_jump(&key, cx);
         match next {
@@ -532,6 +571,27 @@ mod tests {
         assert_eq!(next_index(3, None), 0);
         assert_eq!(next_index(3, Some(0)), 1);
         assert_eq!(next_index(3, Some(2)), 0);
+    }
+
+    /// 29 of 34 finished turns had been looked at and only not marked done (12-23): ⌘J
+    /// went through them in between the new ones.
+    #[test]
+    fn the_next_one_is_a_turn_not_looked_at_yet() {
+        let review = fibo_core::status_group::needs_order(Status::Review);
+        let (ask, new, old) = ((0, false), (review, false), (review, true));
+        // From nowhere, and from a question: what blocks an Agent first, as before.
+        assert_eq!(next_stop(&[ask, ask, new, old], None), 0);
+        assert_eq!(next_stop(&[ask, ask, new, old], Some(0)), 1);
+        assert_eq!(next_stop(&[ask, ask, new, old], Some(1)), 2);
+        // Looking at a new one moved it behind the rest: the other new ones still come.
+        assert_eq!(next_stop(&[ask, new, new, old, old], Some(4)), 1);
+        // Not marked as looked at yet: the next new one all the same, never itself.
+        assert_eq!(next_stop(&[new, new, old], Some(0)), 1);
+        assert_eq!(next_stop(&[new, old], Some(0)), 1);
+        // None left: one after another, around to the questions.
+        assert_eq!(next_stop(&[ask, old, old], Some(1)), 2);
+        assert_eq!(next_stop(&[ask, old, old], Some(2)), 0);
+        assert_eq!(next_stop(&[old], Some(0)), 0);
     }
 
     /// 「为啥有个圆圈」(11-10): a state this build cannot tell draws `?`, not 停着's ring,

@@ -121,6 +121,7 @@ fn bar(looks: Vec<MenuItem>) -> Vec<Menu> {
             key(Key::Search),
             key(Key::NextWaiting),
             key(Key::Back),
+            key(Key::Complete),
             key(Key::Overview),
             MenuItem::separator(),
             key(Key::PrevTab),

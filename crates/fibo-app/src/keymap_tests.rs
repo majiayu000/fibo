@@ -49,6 +49,7 @@ fn defaults_follow_the_terminal_apps() {
         ("cmd-,", Action::Settings),
         ("cmd-j", Action::NextWaiting),
         ("cmd-shift-j", Action::Back),
+        ("cmd-shift-enter", Action::Complete),
         ("cmd-b", Action::ToggleSidebar),
         ("cmd-f", Action::Find),
         ("cmd-k", Action::Clear),

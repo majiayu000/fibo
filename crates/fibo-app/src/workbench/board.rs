@@ -18,11 +18,14 @@ mod card;
 mod column;
 pub(super) mod heading;
 mod motion;
+mod order;
 pub(in crate::workbench) use motion::{BoardBodyView, BoardMarks, BoardMotionView};
+use order::{card_tier, order_indexed};
 mod pill;
 pub(super) mod remote;
 use pill::{name_pill, pill};
 
+use fibo_core::status_group::needs_order;
 pub(super) use fibo_core::status_group::{Column, column as column_of};
 
 pub(super) fn history_title() -> &'static str {
@@ -39,15 +42,6 @@ fn board_time(w: &Workspace, s: &AgentSession, column: Column) -> u64 {
             .unwrap_or(0)
     } else {
         w.session_updated(s)
-    }
-}
-
-/// Break equal start times by stable card ID, even if the workspace changes order.
-fn order_indexed(column: Column, keyed: &mut [(bool, u64, String, Option<usize>)]) {
-    match column {
-        Column::Needs => keyed.sort_by_key(|(asks, at, ..)| (!*asks, *at)),
-        Column::Running => keyed.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.2.cmp(&b.2))),
-        _ => keyed.sort_by_key(|(_, at, ..)| std::cmp::Reverse(*at)),
     }
 }
 
@@ -351,12 +345,12 @@ impl Workbench {
         list
     }
     pub(super) fn sort_column(&self, c: Column, list: &mut [&AgentSession]) {
-        // An Agent holding a live terminal for you comes first, then what has waited
+        // What blocks an Agent comes before a finished turn to check, then what has waited
         // longest; elsewhere the latest comes first.
         if c == Column::Needs {
             list.sort_by_key(|s| {
                 (
-                    !needs_attention(&self.workspace, s),
+                    needs_order(status_of(&self.workspace, s)),
                     self.session_updated(s),
                 )
             });

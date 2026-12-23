@@ -83,7 +83,7 @@ impl Workbench {
                         cx.notify();
                     })),
             );
-        let primary = gpui::SharedString::from(match (marked, live) {
+        let primary = gpui::SharedString::from(match (group == Status::Waiting, live) {
             (true, true) => t!("打开终端回答 →"),
             (_, true) => t!("打开终端 →"),
             _ => t!("接着聊 →"),

@@ -62,7 +62,7 @@ pub(in crate::workbench) fn close_target(over: &Over) -> CloseTarget {
 }
 
 impl Workbench {
-    fn over(&self, cx: &gpui::App) -> Over {
+    pub(super) fn over(&self, cx: &gpui::App) -> Over {
         Over {
             worktree: self.layout.worktree_form.is_some(),
             settings: self.settings.is_some(),

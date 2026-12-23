@@ -37,6 +37,7 @@ impl Workbench {
             Action::Close => self.close_key(cx),
             Action::NextWaiting => self.next_waiting(window, cx),
             Action::Back => self.go_back(window, cx),
+            Action::Complete => self.complete_key(cx),
             Action::ToggleSidebar => self.toggle_sidebar(cx),
             _ => return self.on_shown(cx, |shown, cx| shown.page_shortcut(action, window, cx)),
         }
@@ -217,6 +218,7 @@ impl Workbench {
             .capture_key_down(cx.listener(Self::layer_key_down))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if let Some(action) = crate::keymap::action(&event.keystroke, cx)
+                    && !(event.is_held && action == crate::keymap::Action::Complete)
                     && this.shortcut(action, window, cx)
                 {
                     cx.stop_propagation();

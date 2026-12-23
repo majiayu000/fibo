@@ -337,10 +337,6 @@ pub fn session_status(w: &Workspace, unseen: &HashSet<String>, s: &AgentSession)
             && matches!(status, Status::Review | Status::Background | Status::Paused));
     (status, attention)
 }
-/// See `fibo_core::status::needs_you`: the one count of 要你处理.
-pub fn needs_attention(w: &Workspace, s: &AgentSession) -> bool {
-    w.needs_you(s, now())
-}
 
 #[cfg(test)]
 mod report_view_tests {
@@ -474,7 +470,7 @@ mod needs_tests {
             let each = w
                 .agent_sessions
                 .iter()
-                .filter(|s| w.session_space(s) == Some(space.id.as_str()) && needs_attention(&w, s))
+                .filter(|s| w.session_space(s) == Some(space.id.as_str()) && w.needs_you(s, now()))
                 .count();
             assert_eq!(
                 counts.get(space.id.as_str()).copied().unwrap_or(0),
