@@ -23,6 +23,7 @@ pub mod keychain;
 pub mod launch;
 pub mod local;
 pub mod log_file;
+pub mod picture;
 pub mod process;
 pub mod shell;
 pub mod system;

@@ -5,7 +5,10 @@ use fibo_remote::{
     asks::{TrustAsk, UpdateAsk},
     cards::{AgentControls, ContinueAfter, Todo, TodoNote, WaitKind},
     ops::{is_capability, is_rpc_op, CAPABILITIES, OPS},
-    protocol::{AgentChoice, AgentChoices, Card, Hello, List, Machine, Phase, Space, VERSION},
+    protocol::{
+        AgentChoice, AgentChoices, Card, Diff, DiffFile, FileRead, Hello, List, Machine, Phase,
+        Space, VERSION,
+    },
     role::Role,
     subagent::{Subagent, Workflow, WorkflowStep},
     usage::{AgentQuota, QuotaWindow, Quotas},
@@ -236,6 +239,38 @@ fn sample_hello_reply() -> Hello {
     }
 }
 
+fn sample_diff() -> Diff {
+    Diff {
+        cwd: "/Users/dev/project".into(),
+        branch: "main".into(),
+        files: vec![DiffFile {
+            path: "src/main.rs".into(),
+            added: 1,
+            removed: 1,
+            status: "M".into(),
+            patch: "@@ -1,1 +1,1 @@\n-old\n+new\n".into(),
+            truncated: false,
+            note: Some("Changed since".into()),
+        }],
+        added: 1,
+        removed: 1,
+        truncated: false,
+        checks: vec![],
+        summary: true,
+        turn_began: Some(1_765_000_000),
+    }
+}
+
+fn sample_file_read() -> FileRead {
+    FileRead {
+        path: "/Users/dev/project/shot.png".into(),
+        image: Some("iVBORw0KGgo=".into()),
+        mime: Some("image/png".into()),
+        shrunk: true,
+        ..Default::default()
+    }
+}
+
 fn build_contract() -> Value {
     let rpc_ops: Vec<&str> = OPS.iter().copied().filter(|op| is_rpc_op(op)).collect();
     let card = sample_card();
@@ -258,6 +293,8 @@ fn build_contract() -> Value {
     let hello = sample_hello_reply();
     let hello_val = serde_json::to_value(&hello).unwrap();
     let choices_val = serde_json::to_value(sample_agent_choices()).unwrap();
+    let diff_val = serde_json::to_value(sample_diff()).unwrap();
+    let file_val = serde_json::to_value(sample_file_read()).unwrap();
 
     let wait_kinds = [
         WaitKind::Browser,
@@ -288,6 +325,9 @@ fn build_contract() -> Value {
         "ContinueAfter": keys_of(&card_val["continue_after"]),
         "AgentChoices": keys_of(&choices_val),
         "AgentChoice": keys_of(&choices_val["agents"][0]),
+        "Diff": keys_of(&diff_val),
+        "DiffFile": keys_of(&diff_val["files"][0]),
+        "FileRead": keys_of(&file_val),
     });
 
     json!({

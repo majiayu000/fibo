@@ -3,12 +3,13 @@
 // screen does, never into storage.
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { NOT_YET, remote, supports, useHub } from '@/remote/hub';
 import { CodeView } from '@/ui/codeview';
+import { PartTabs } from '@/ui/parttabs';
 import { createCopyNotice } from '@/ui/copy';
 import { Btn, Nav, Notice, mono, useBottom } from '@/ui/kit';
-import { type Theme, useTheme } from '@/ui/theme';
+import { useTheme } from '@/ui/theme';
 import { allText, byteLength, bytes, extend, loaded, type Loaded, metaWords, missing, type ToolDetail, toolName, viewRows } from '@/ui/toolview';
 import { tr } from '@/i18n';
 
@@ -16,21 +17,6 @@ type Part = 'input' | 'output';
 type Texts = { input: Loaded; output?: Loaded };
 /** Bytes each text has reached from its start: the machine's offsets. */
 type Ends = { input: number; output: number };
-
-function Tab({ label, on, onPress, t }: { label: string; on: boolean; onPress: () => void; t: Theme }) {
-  return (
-    <Pressable
-      accessibilityRole="tab"
-      accessibilityState={{ selected: on }}
-      onPress={onPress}
-      style={[s.tab, on && { backgroundColor: t.card, borderColor: t.line }, !on && { borderColor: 'transparent' }]}
-    >
-      <Text numberOfLines={1} style={{ fontSize: 13, color: on ? t.text : t.dim }}>
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
 
 export default function ToolScreen() {
   const { machine, session, call } = useLocalSearchParams<{ machine: string; session: string; call: string }>();
@@ -184,10 +170,14 @@ function ToolCallDetail({ machine, session, call }: { machine: string; session: 
             </ScrollView>
           )}
           <View style={s.bar}>
-            <View style={[s.tabs, { backgroundColor: t.well }]} accessibilityRole="tablist">
-              <Tab t={t} on={part === 'output'} onPress={() => setPart('output')} label={detail.output ? tr('输出 {size}', { size: bytes(detail.size ?? detail.output.total) }) : tr('输出')} />
-              <Tab t={t} on={part === 'input'} onPress={() => setPart('input')} label={tr('输入 {size}', { size: bytes(detail.input.total) })} />
-            </View>
+            <PartTabs
+              on={part}
+              onPick={setPart}
+              tabs={[
+                { key: 'output', label: detail.output ? tr('输出 {size}', { size: bytes(detail.size ?? detail.output.total) }) : tr('输出') },
+                { key: 'input', label: tr('输入 {size}', { size: bytes(detail.input.total) }) },
+              ]}
+            />
             <Btn label={tr('复制')} onPress={copy} disabled={!text} />
           </View>
           {rest > 0 && (
@@ -217,7 +207,5 @@ function ToolCallDetail({ machine, session, call }: { machine: string; session: 
 const s = StyleSheet.create({
   well: { fontFamily: mono, fontSize: 13, lineHeight: 19, marginHorizontal: 18, marginTop: 10, marginBottom: 8, padding: 12, borderRadius: 12, overflow: 'hidden' },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingVertical: 6 },
-  tabs: { flex: 1, flexDirection: 'row', borderRadius: 18, padding: 3, gap: 2 },
   more: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 18, paddingBottom: 6 },
-  tab: { flex: 1, height: 30, borderRadius: 15, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
 });

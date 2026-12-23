@@ -216,6 +216,7 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
         Op::Diff {
             terminal: Some("t".into()),
             cwd: None,
+            turn: true,
         },
         Op::Dirs {
             path: Some("~".into()),

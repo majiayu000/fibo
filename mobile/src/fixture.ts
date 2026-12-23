@@ -59,7 +59,7 @@ const PROMO_SPACES: Record<string, { id: string; name: string; cwd: string }[]> 
   ],
 };
 
-const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'approvalscope', 'agentcontrol', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome'];
+const ALL_OPS = ['hello', 'list', 'read', 'send', 'keys', 'answer', 'approvalscope', 'agentcontrol', 'ask', 'trust', 'update', 'chat', 'events', 'open', 'end', 'outcome', 'close', 'ping', 'diff', 'dirs', 'mkdir', 'quota', 'stop', 'backfill', 'suggestion', 'todoadd', 'todooutcome', 'turndiff', 'file', 'filemedia', 'toolcalls'];
 
 const card = (o: Record<string, unknown>) => ({
   space: 's-mooring',
@@ -128,6 +128,22 @@ function chat(terminal: string) {
       ],
     };
   }
+  if (terminal === 'a5') {
+    return {
+      session: 'sess-a5',
+      more: false,
+      messages: [
+        { seq: 1, at: t - 3900, role: 'user', text: '做个对照页，截图放一起' },
+        {
+          seq: 2,
+          at: t - 3600,
+          role: 'agent',
+          text: '做好了，已提交。\n- 页面：[compare.html](docs/compare.html)，本机预览 http://localhost:5173/compare\n- 截图：![改后](docs/after.png)\n- 主要改动在 `src/ui/kit.tsx:96`，跑的是 `bun test`',
+          tools: { commands: 2, files: [{ path: 'src/ui/kit.tsx', added: 3, removed: 1 }] },
+        },
+      ],
+    };
+  }
   return {
     session: `sess-${terminal}`,
     more: false,
@@ -159,6 +175,21 @@ const DIFF = {
     { path: 'app.json', added: 3, removed: 1, status: 'M', patch: '@@ -1,3 +1,5 @@\n {\n-  "a": 1\n+  "a": 2,\n+  "b": 3\n }\n', truncated: false },
   ],
 };
+
+/** A committed turn: the work tree is clean, the conversation's own changes are not gone. */
+const TURN_DIFF = () => ({
+  ...DIFF,
+  branch: '',
+  turn_began: now() - 3900,
+  files: [
+    { ...DIFF.files[0], note: '这是 Agent 当时的改动。文件后来又变了，和磁盘上的内容可能不一样。' },
+    { path: 'data/table.csv', added: 40, removed: 0, status: 'M', patch: '', truncated: false, note: '这个文件只有行数，没有改动内容' },
+  ],
+});
+
+/** A 2 × 1 picture. */
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8DwHwQZYAwAR8oH+dfKXJ8AAAAASUVORK5CYII=';
+const SOURCE = `<!doctype html>\n<meta charset="utf-8">\n<title>对照</title>\n${'<p>改前和改后</p>\n'.repeat(60)}`;
 
 const HOME = '/Users/demo';
 function dirs(fields: Record<string, unknown>) {
@@ -259,7 +290,11 @@ function remote(machine: string) {
       case 'chat':
         return f.after || f.before ? { session: f.session, more: false, messages: [] } : chat(String(f.terminal));
       case 'diff':
-        return DIFF;
+        return f.turn ? TURN_DIFF() : f.terminal === 'a5' ? { ...DIFF, added: 0, removed: 0, files: [] } : DIFF;
+      case 'file':
+        return { path: `/Users/demo/code/mooring/${f.path}`, text: /png$/.test(String(f.path)) ? '' : SOURCE, markdown: false, truncated: false, ...(/png$/.test(String(f.path)) ? { image: PNG, mime: 'image/png' } : {}) };
+      case 'toolcalls':
+        return { calls: [{ id: 'c1', name: 'Edit', kind: 'edit', label: 'src/ui/kit.tsx', at: now() - 3800, failed: false }], tools: { files: [{ path: 'src/ui/kit.tsx', added: 3, removed: 1 }], calls: 1 } };
       case 'dirs':
         return dirs(f);
       case 'quota':

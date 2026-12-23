@@ -118,6 +118,7 @@ mod tests {
             added: 1,
             removed: 1,
             truncated: false,
+            note: None,
         }
     }
 
@@ -139,6 +140,7 @@ mod tests {
                 truncated: false,
                 checks: vec![],
                 summary: false,
+                turn_began: None,
             };
             Reviews::from(&path, &Scope::new("host-1", &diff), &diff.files).unwrap()
         };

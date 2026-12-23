@@ -6,6 +6,7 @@ import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'rea
 import { Icon } from './icons';
 import { mono } from './kit';
 import { Markdown } from './markdown';
+import type { FileOpener } from './md/filelink';
 import { readable } from './md/parse';
 import { span } from './parse';
 import { SelectSheet } from './sheets';
@@ -134,7 +135,7 @@ export const Worked = memo(function Worked({ tools, onPress, live, label }: { to
   );
 });
 
-export const Theirs = memo(function Theirs({ m, agent, onTools, onFile }: { m: Message; agent: string; onTools?: (seq: number) => void; onFile?: (path: string) => void }) {
+export const Theirs = memo(function Theirs({ m, agent, onTools, files }: { m: Message; agent: string; onTools?: (seq: number) => void; files?: FileOpener }) {
   const t = useTheme();
   const [said, say] = useCopied();
   const [selecting, setSelecting] = useState(false);
@@ -147,7 +148,7 @@ export const Theirs = memo(function Theirs({ m, agent, onTools, onFile }: { m: M
           say(COPIED);
         }}
       >
-        <Markdown text={m.text} t={t} color={t.text} onNote={say} onFile={onFile} />
+        <Markdown text={m.text} t={t} color={t.text} onNote={say} files={files} />
       </Pressable>
       <Meta text={[clock(m.at), agent].filter(Boolean).join(' · ')} note={said} color={t.dim} onSelect={() => setSelecting(true)} />
       {selecting && <SelectSheet text={readable(m.text)} onClose={() => setSelecting(false)} />}

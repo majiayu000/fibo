@@ -139,6 +139,7 @@ describe('ops_v1.json cross-language contract', () => {
 
   test('TS DTO field definitions match Rust serialized wire fields 100%', () => {
     const typesFile = readSource(join(SRC_ROOT, 'remote/types.ts'));
+    const changesFile = readSource(join(SRC_ROOT, 'remote/changes.ts'));
     const quotaFile = readSource(join(SRC_ROOT, 'store/quota.ts'));
 
     const checkedPairs: [string, ts.SourceFile, string][] = [
@@ -156,6 +157,9 @@ describe('ops_v1.json cross-language contract', () => {
       ['QuotaReport', typesFile, 'QuotaReport'],
       ['AgentQuota', typesFile, 'AgentQuota'],
       ['QuotaWindow', typesFile, 'QuotaWindow'],
+      ['Diff', changesFile, 'Diff'],
+      ['DiffFile', changesFile, 'DiffFile'],
+      ['FileRead', changesFile, 'FileRead'],
       ['AgentQuota', quotaFile, 'QuotaReading'],
       ['QuotaWindow', quotaFile, 'QuotaWindow'],
     ];

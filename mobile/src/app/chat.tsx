@@ -34,6 +34,7 @@ import { cardTitle } from '@/ui/format';
 import { asksElsewhere, asksElsewhereLine } from '@/ui/inbox';
 import { Btn, Nav, Notice, Pill, mono } from '@/ui/kit';
 import { type Message, Theirs } from '@/ui/message';
+import { offlineWords } from '@/ui/offline';
 import { useOpening } from '@/ui/opening';
 import { PendingLine, pendingText } from '@/ui/pendingLine';
 import { partialWords, readBackWords } from '@/ui/parse';
@@ -50,6 +51,7 @@ import { UpdateAsk } from '@/ui/update';
 import { sendTarget } from '@/ui/sent';
 import { UserLine } from '@/ui/userLine';
 import { useTheme } from '@/ui/theme';
+import { useFiles } from '@/ui/useFiles';
 import { useSettled } from '@/ui/useHold';
 import { useLivePermission } from '@/ui/useLivePermission';
 import { lang, tr } from '@/i18n';
@@ -527,7 +529,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
   const turnEnded = online && card?.controls?.suggestion && card.phase === 'idle' && !card.trust && supports(m, 'suggestion');
   const suggestion = useSuggestion(machine, terminal, card?.session ?? null, turnEnded ? (displayedTurn || null) : null);
   const toDiff = useCallback(() => router.push({ pathname: '/diff', params: { machine, terminal } }), [machine, terminal]);
-  const toFile = useCallback((path: string) => router.push({ pathname: '/file', params: { machine, terminal, path } }), [machine, terminal]);
+  const files = useFiles(m, terminal);
   const toTools = useCallback(
     (seq?: number, stopped?: boolean) =>
       router.push({ pathname: '/tools', params: { machine, terminal, session: shown.current ?? '', ...(seq ? { seq: String(seq) } : {}), ...(stopped ? { stopped: '1' } : {}) } }),
@@ -607,22 +609,16 @@ function ChatDetail({ machine, terminal, device, machines, m, card, cardSession 
         l.m.role === 'user' ? (
           <UserLine m={l.m} sentPictures={sentPictures} machine={machine} terminal={terminal} session={session} />
         ) : (
-          <Theirs m={l.m} agent={agent} onTools={toTools} onFile={toFile} />
+          <Theirs m={l.m} agent={agent} onTools={toTools} files={files} />
         )
       ) : (
         <UnsentLine item={l.item} device={device} onHoldChange={(held) => setHeldOutbox(held ? outbox : null)} />
       );
     },
-    [agent, card?.controls, toTools, toFile, canSendNow, openQueued, sentPictures, machine, terminal, session, device, running, awaitingReply, displayedTurn, outbox],
+    [agent, card?.controls, toTools, files, canSendNow, openQueued, sentPictures, machine, terminal, session, device, running, awaitingReply, displayedTurn, outbox],
   );
 
-  const offlineNotice = online ? '' : answering
-    ? tr('电脑没连上，答案会留在输入框。重连后请核对题目再提交。')
-    : m?.status === 'connecting'
-      ? tr('正在连接…')
-      : fromCache
-        ? tr('{why}；下面是上次连上时看到的，现在写的话会在重连后发送', { why: m?.error ?? tr('电脑没连上') })
-        : tr('{why}；现在写的话会在重连后发送', { why: m?.error ?? tr('电脑没连上') });
+  const offlineNotice = online ? '' : offlineWords(m, answering, fromCache);
 
   return (
     <KeyboardSafe style={{ backgroundColor: t.bg }}>
