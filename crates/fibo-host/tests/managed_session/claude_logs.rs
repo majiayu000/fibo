@@ -114,7 +114,7 @@ fn claude_open_files_bind_same_cwd_without_hooks_and_append_without_probes() {
     // macOS hides a platform binary's environment, so /bin/sh would always look clean;
     // a re-signed copy reads like the real CLI.
     let cli = h.root.join("claude");
-    fibo_core::test_program::copy("/bin/bash", &cli);
+    fibo_platform::test_program::copy("/bin/bash", &cli);
     resign(&cli);
     for i in 0..2 {
         let path = logs.join(format!("claude-{i}.jsonl"));
@@ -276,7 +276,7 @@ fn a_plain_claude_is_named_by_its_pid_from_the_official_session_list() {
     // Claude Code lists the live session with its pid, as `claude agents --json` does.
     let pid_file = h.root.join("claude-pid");
     let agents = h.root.join("claude-agents");
-    fibo_core::test_program::write(&agents, format!(
+    fibo_platform::test_program::write(&agents, format!(
             "#!/bin/sh\nprintf '[{{\"pid\":%s,\"kind\":\"interactive\",\"sessionId\":\"{id}\",\"status\":\"idle\"}}]' \"$(cat {})\"\n",
             shell_quote(&pid_file.to_string_lossy())
         ));
@@ -396,7 +396,7 @@ fn claude_without_a_transcript_says_so_until_it_exits() {
     // macOS hides a platform binary's environment, so /bin/sh would always look clean;
     // a re-signed copy reads like the real CLI.
     let cli = h.root.join("claude");
-    fibo_core::test_program::copy("/bin/bash", &cli);
+    fibo_platform::test_program::copy("/bin/bash", &cli);
     resign(&cli);
     let cli = shell_quote(&cli.to_string_lossy());
     // Two lines: the first is the Enter that prompts a scan, the second ends the CLI.

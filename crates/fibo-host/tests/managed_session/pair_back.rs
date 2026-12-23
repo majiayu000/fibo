@@ -113,7 +113,7 @@ fn a_join_whose_ssh_hangs_is_answered_before_the_window_gives_up() {
     let ssh = bin.join("ssh");
     let tried = there.root.join("ssh-tried");
     let script = format!("#!/bin/sh\n: > '{}'\nexec sleep 30\n", tried.display());
-    fibo_core::test_program::write(&ssh, script);
+    fibo_platform::test_program::write(&ssh, script);
 
     let link = Link {
         relay: "http://127.0.0.1:1".into(),

@@ -22,7 +22,7 @@ mod tests {
         );
         let script = dir.join("watcher.sh");
         let marker = dir.join("executed");
-        crate::test_program::write(
+        fibo_platform::test_program::write(
             &script,
             format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
         );

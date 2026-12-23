@@ -94,7 +94,7 @@ mod tests {
         let root = root.canonicalize().unwrap();
         let gh = root.join("gh");
         let calls = root.join("calls");
-        fibo_core::test_program::write(
+        fibo_platform::test_program::write(
             &gh,
             r#"#!/bin/sh
 printf '%s\n' "$PWD" "$GH_PROMPT_DISABLED" "$NO_COLOR" "$@" >> ../calls

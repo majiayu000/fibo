@@ -413,7 +413,7 @@ fn a_dialog_gone_from_the_screen_is_settled_by_claude_official_status() {
     // Claude Code says the session sits at its prompt: the dialog was closed with Esc.
     let calls = h.root.join("agents-calls");
     let agents = h.root.join("claude-agents");
-    fibo_core::test_program::write(&agents, format!(
+    fibo_platform::test_program::write(&agents, format!(
             "#!/bin/sh\necho x >> {}\nprintf '%s' '[{{\"pid\":1,\"kind\":\"interactive\",\"sessionId\":\"{id}\",\"status\":\"idle\"}}]'\n",
             shell_quote(&calls.to_string_lossy())
         ));

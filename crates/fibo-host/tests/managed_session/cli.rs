@@ -429,7 +429,7 @@ fn running_an_agent_keeps_the_task_as_the_panes_start_once_it_hands_it_over() {
     h.setup();
     // Stands in for the shell and the Codex it starts: an input box to hand the task to.
     let fake = h.root.join("fake-codex-shell");
-    fibo_core::test_program::write(
+    fibo_platform::test_program::write(
         &fake,
         "#!/bin/sh\nprintf '› Ask Codex to do anything\\n'\nexec cat >/dev/null\n",
     );
@@ -464,7 +464,7 @@ fn running_an_agent_keeps_the_task_as_the_panes_start_once_it_hands_it_over() {
     };
     // Stands in for a Codex stuck on its update page: no input box ever shows.
     let stuck_shell = h.root.join("fake-codex-update");
-    fibo_core::test_program::write(
+    fibo_platform::test_program::write(
         &stuck_shell,
         "#!/bin/sh\nprintf '✨ Update available!\\n'\nexec cat >/dev/null\n",
     );
@@ -534,7 +534,7 @@ fn running_an_agent_in_a_worktree_keeps_two_named_launches_isolated() {
     fs::write(repo.join("tracked"), "local change").unwrap();
 
     let fake = h.root.join("fake-codex-worktree");
-    fibo_core::test_program::write(
+    fibo_platform::test_program::write(
         &fake,
         "#!/bin/sh\nprintf '› Ask Codex to do anything\\n'\nexec cat >/dev/null\n",
     );

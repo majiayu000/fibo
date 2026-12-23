@@ -32,7 +32,6 @@ mod tests {
 
     /// With `fs::write` here instead, about one in thirty was busy on a Linux runner.
     #[test]
-    #[cfg(unix)]
     fn a_program_runs_at_once_while_other_tests_start_theirs() {
         let dir = std::env::temp_dir().join(format!("fibo-program-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

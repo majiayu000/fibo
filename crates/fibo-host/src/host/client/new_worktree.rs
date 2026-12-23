@@ -318,7 +318,7 @@ mod tests {
         let (base, repo) = repo("fail");
         // A post-checkout hook that fails makes `worktree add` fail after it has made both.
         let hook = repo.join(".git/hooks/post-checkout");
-        fibo_core::test_program::write(&hook, "#!/bin/sh\nexit 1\n");
+        fibo_platform::test_program::write(&hook, "#!/bin/sh\nexit 1\n");
         assert!(make(repo.to_str().unwrap(), "broken", None).is_err());
         assert!(!base.join("app.worktrees").exists());
         assert!(!branch_exists(&repo, "fibo/broken"));

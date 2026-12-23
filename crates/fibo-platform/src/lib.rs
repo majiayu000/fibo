@@ -28,3 +28,6 @@ pub mod process;
 pub mod shell;
 pub mod system;
 pub mod terminal;
+#[cfg(all(unix, any(test, feature = "test-support")))]
+#[doc(hidden)]
+pub mod test_program;

@@ -486,7 +486,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kl-hookcall-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         let (fake, got) = (dir.join("fake-host"), dir.join("got"));
-        fibo_core::test_program::write(
+        fibo_platform::test_program::write(
             &fake,
             format!("#!/bin/sh\necho \"$@\" > '{}'\n", got.display()),
         );

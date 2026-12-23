@@ -13,7 +13,7 @@ use std::path::Path;
 /// A CLI that only says it is up: nothing binds it, so what the host keeps for it stays.
 fn fake(bin: &Path, name: &str) {
     let path = bin.join(name);
-    fibo_core::test_program::write(&path, "#!/bin/sh\necho STARTED\nexec sleep 60\n");
+    fibo_platform::test_program::write(&path, "#!/bin/sh\necho STARTED\nexec sleep 60\n");
 }
 
 fn started(h: &Host, terminal: &str) -> AgentStart {
@@ -136,7 +136,7 @@ fn each_way_the_phone_starts_an_agent_tells_the_host_what_with() {
     fake(&bin, "claude");
     fake(&bin, "codex");
     let shell = bin.join("fake-shell");
-    fibo_core::test_program::write(&shell, format!(
+    fibo_platform::test_program::write(&shell, format!(
             "#!/bin/sh\nwhile [ \"$1\" = -l ] || [ \"$1\" = -i ]; do shift; done\nPATH={}:$PATH exec /bin/sh \"$@\"\n",
             shell_quote(&bin.to_string_lossy())
         ));
@@ -273,7 +273,7 @@ fn a_resume_owns_its_conversation_before_the_cli_binds() {
     let shell = h.root.join("slow-start");
     // This shell never reaches Ctrl/Alt input or writes a log. Keep the host between
     // launching a real child and binding it to the conversation until the test stops it.
-    fibo_core::test_program::write(&shell, "#!/bin/sh\necho STARTED\nexec /bin/sleep 60\n");
+    fibo_platform::test_program::write(&shell, "#!/bin/sh\necho STARTED\nexec /bin/sleep 60\n");
     let mut a = Remote::open(&h, None, &[("SHELL", shell.as_path())]);
     let mut b = Remote::open(&h, None, &[("SHELL", shell.as_path())]);
     assert!(b.ok(json!({ "op": "hello", "version": fibo_remote::protocol::VERSION, "client": "other-phone" })).is_object());

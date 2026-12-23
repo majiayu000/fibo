@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 fn script(path: &Path, body: &str) {
-    fibo_core::test_program::write(path, format!("#!/bin/sh\n{body}\n"));
+    fibo_platform::test_program::write(path, format!("#!/bin/sh\n{body}\n"));
 }
 
 /// A login shell that finds only what is in `bin`: the host asks its own, so it is put in this

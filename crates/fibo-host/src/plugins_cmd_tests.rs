@@ -154,7 +154,7 @@ fn the_guides_hook_example_keeps_event_text_out_of_the_script() {
         let command = hooks["hooks"][0]["command"].as_str().unwrap();
         let bin = std::env::temp_dir().join(format!("kl-guide-osa-{lang}-{}", std::process::id()));
         std::fs::create_dir_all(&bin).unwrap();
-        fibo_core::test_program::write(
+        fibo_platform::test_program::write(
             bin.join("osascript"),
             "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -e ] && { shift; printf '%s\\n' \"$1\"; }; shift; done\n",
         );

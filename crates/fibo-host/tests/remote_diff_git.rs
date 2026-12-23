@@ -37,7 +37,7 @@ fn marking_git(h: &Host, marker: &Path) -> PathBuf {
         "#!/bin/sh\n/usr/bin/touch '{}'\nexec /usr/bin/git \"$@\"\n",
         marker.display()
     );
-    fibo_core::test_program::write(&git, script);
+    fibo_platform::test_program::write(&git, script);
     bin
 }
 

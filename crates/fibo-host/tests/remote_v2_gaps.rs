@@ -192,7 +192,7 @@ fn open_resumes_the_last_conversation_as_the_window_does_and_never_runs_it_twice
     let said = h.root.join("said.txt");
     let pwned = h.root.join("pwned");
     let claude = bin.join("claude");
-    fibo_core::test_program::write(
+    fibo_platform::test_program::write(
         &claude,
         format!(
             "#!/bin/sh\npwd >> {0}\nprintf '%s\\n' \"$#\" \"$@\" >> {0}\necho RESUMED\nexec sleep 60\n",
@@ -200,7 +200,7 @@ fn open_resumes_the_last_conversation_as_the_window_does_and_never_runs_it_twice
         ),
     );
     let shell = bin.join("fake-shell");
-    fibo_core::test_program::write(
+    fibo_platform::test_program::write(
         &shell,
         format!(
             "#!/bin/sh\nwhile [ \"$1\" = -l ] || [ \"$1\" = -i ]; do shift; done\nPATH={}:$PATH exec /bin/sh \"$@\"\n",

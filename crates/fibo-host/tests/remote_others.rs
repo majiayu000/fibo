@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 fn executable(path: &Path, script: &str) {
-    fibo_core::test_program::write(path, script);
+    fibo_platform::test_program::write(path, script);
 }
 
 /// A login shell that finds `claude` in the test's own folder and nowhere else, so nothing of

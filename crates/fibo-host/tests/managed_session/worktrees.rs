@@ -385,7 +385,7 @@ fn worktree_cleanup_takes_a_squash_merge_only_from_a_pull_request_with_this_very
     let (calls, mode) = (root.join("calls"), root.join("mode"));
     fs::create_dir(root.join("bin")).unwrap();
     let gh = root.join("bin/gh");
-    fibo_core::test_program::write(
+    fibo_platform::test_program::write(
         &gh,
         format!(
             r#"#!/bin/sh

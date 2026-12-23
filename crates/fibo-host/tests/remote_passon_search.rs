@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 fn script(path: &Path, body: &str) {
-    fibo_core::test_program::write(path, format!("#!/bin/sh\n{body}\n"));
+    fibo_platform::test_program::write(path, format!("#!/bin/sh\n{body}\n"));
 }
 
 /// A login shell that finds a `claude` which writes down what it was started with and waits.

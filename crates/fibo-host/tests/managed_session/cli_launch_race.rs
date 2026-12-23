@@ -33,7 +33,7 @@ fn run_race(existing_side: bool) {
     .unwrap();
 
     let shell = host.root.join("fake-codex");
-    fibo_core::test_program::write(
+    fibo_platform::test_program::write(
         &shell,
         r#"#!/bin/sh
 printf '› Ask Codex to do anything\n'

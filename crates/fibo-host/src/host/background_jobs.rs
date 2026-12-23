@@ -222,7 +222,10 @@ mod tests {
             fs::write(&cli, "@echo call>>calls\r\n@type answer\r\n").unwrap();
             #[cfg(unix)]
             {
-                fibo_core::test_program::write(&cli, "#!/bin/sh\necho call >> calls\ncat answer\n");
+                fibo_platform::test_program::write(
+                    &cli,
+                    "#!/bin/sh\necho call >> calls\ncat answer\n",
+                );
             }
             let child = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", thread::current().name().unwrap(), "--nocapture"])

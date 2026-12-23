@@ -331,7 +331,7 @@ fn launch_and_resume_reach_the_executable_with_literal_arguments() {
     for agent in Agent::all() {
         let bin = tmp.0.join(agent.executable());
         let source = "#!/bin/sh\nprintf '%s\\0' \"$@\"\n";
-        fibo_core::test_program::write(&bin, source);
+        fibo_platform::test_program::write(&bin, source);
         let run = |command: &str| {
             let out = Command::new("/bin/sh")
                 .args(["-c", command])

@@ -18,7 +18,7 @@ fn a_listed_detached_claude_question_reaches_the_workspace_without_a_pane() {
 
     let listing = serde_json::json!([{"kind":"background", "sessionId":id, "id":"fixture"}]);
     let program = h.root.join("claude-agents");
-    fibo_core::test_program::write(
+    fibo_platform::test_program::write(
         &program,
         format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", listing),
     );

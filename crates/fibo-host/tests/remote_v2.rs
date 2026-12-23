@@ -329,7 +329,7 @@ fn remote_open_runs_an_agent_with_its_first_message_as_one_argument() {
     // A Claude that writes what it was given and waits; a shell that finds it on PATH
     // (a real login shell's profile could put an installed Claude first).
     let claude = bin.join("claude");
-    fibo_core::test_program::write(
+    fibo_platform::test_program::write(
         &claude,
         format!(
             "#!/bin/sh\nprintf '%s\\n' \"$#\" \"$@\" >> {}\necho FAKE-CLAUDE-READY\nexec sleep 60\n",
@@ -337,7 +337,7 @@ fn remote_open_runs_an_agent_with_its_first_message_as_one_argument() {
         ),
     );
     let shell = bin.join("fake-shell");
-    fibo_core::test_program::write(
+    fibo_platform::test_program::write(
         &shell,
         format!(
             "#!/bin/sh\nwhile [ \"$1\" = -l ] || [ \"$1\" = -i ]; do shift; done\nPATH={}:$PATH exec /bin/sh \"$@\"\n",
