@@ -29,6 +29,7 @@ mock.module('../../src/ui/holdtalk', () => ({
   VoiceGlow: 'VoiceGlow',
 }));
 mock.module('../../src/ui/dictation', () => ({ useDictation: () => ({ can: true, cancel: () => undefined }) }));
+mock.module('../../src/ui/agentsheet', () => ({ AgentSheet: 'AgentSheet' }));
 mock.module('../../src/ui/attachsheet', () => ({ AttachSheet: 'AttachSheet' }));
 mock.module('../../src/ui/icons', () => ({ Icon: 'Icon' }));
 mock.module('../../src/ui/keyboard', () => ({ useBottomOverKeyboard: () => 0, KeyboardSafe: 'KeyboardSafe' }));
@@ -39,6 +40,7 @@ mock.module('../../src/ui/spacefield', () => ({ SpaceField: 'SpaceField' }));
 mock.module('../../src/store/kv', () => ({ remembered: (_k: string, v: object) => ({ get: () => v, set: () => undefined, subscribe: () => () => undefined }) }));
 mock.module('../../src/store/sentPictures', () => ({ rememberSent: () => undefined }));
 const machine = { id: 'mac', status: 'online', link: { device: 'pair' }, ops: ['open'], cards: [], spaceList: [] };
+const writes: { op: string; agent?: unknown }[] = [];
 let fail: (e: Error) => void = () => undefined;
 mock.module('../../src/remote/hub', () => ({
   useHub: () => ({ machines: [machine] }),
@@ -48,7 +50,7 @@ mock.module('../../src/remote/hub', () => ({
   speaksV2: () => true,
   supports: (_m: unknown, op: string) => machine.ops.includes(op),
   transcribe: async () => '',
-  write: () => new Promise((_done, no) => { fail = no; }),
+  write: (_m: string, op: string, f: { agent?: unknown }) => new Promise((_done, no) => { writes.push({ op, agent: f.agent }); fail = no; }),
 }));
 
 type Node = { type?: unknown; props?: Record<string, unknown> };
@@ -76,6 +78,9 @@ arrive(true);
 await Bun.sleep(0);
 const spoken = { sent, kept: kept.at(-1), notices: notices.splice(0).length };
 
+const { LEGACY } = await import('../../src/ui/agentPick');
+let choices: object | null = LEGACY;
+mock.module('../../src/remote/useAgentChoices', () => ({ useAgentChoices: () => ({ choices, failed: false }) }));
 const { getDraft, setDraft } = await import('../../src/store/draft');
 const { default: NewTask } = await import('../../src/app/new');
 setDraft({ machine: 'mac', device: 'pair', cwd: '/work' });
@@ -93,4 +98,27 @@ const task = {
 };
 // Offered in the box again.
 const offered = (find(NewTask(), Composer)?.props?.recovered as { text: string }[] | undefined)?.map((f) => f.text);
-console.log(JSON.stringify({ spoken, task, offered }));
+
+// A computer that says what it can start: its default, never the Agent picked for another one.
+choices = null;
+const page = () => find(NewTask(), Composer)?.props as Record<string, unknown>;
+const send = async (pictures: unknown[] = []) => {
+  const from = writes.length;
+  cleanups.splice(0);
+  const sending = (page().onSend as typeof start)('go', pictures);
+  await Bun.sleep(0);
+  fail(new Error('stop here'));
+  return { ok: await sending, writes: writes.slice(from), told: notices.splice(0).join(' ') };
+};
+machine.ops = ['open', 'openimages', 'image', 'lastsession'];
+notices.splice(0);
+setDraft({ machine: 'mac', device: 'pair', cwd: '/work', agent: 'codex' });
+const reading = { ...(await send()), name: page().agent };
+const one = { installed: true, message: true, images: false, last: false, last_message: true };
+choices = { default: 'gemini', agents: [{ ...one, id: 'codex', name: 'Codex', installed: false }, { ...one, id: 'gemini', name: 'Gemini CLI' }] };
+const own = { name: page().agent, pictures: page().canAttach, last: !!page().onResume, words: await send(), picture: await send([{ uri: 'a', base64: '' }]) };
+choices = LEGACY;
+const old = { name: page().agent, pictures: page().canAttach, last: !!page().onResume, words: await send() };
+(page().onModel as () => void)();
+const flipped = getDraft().agent;
+console.log(JSON.stringify({ spoken, task, offered, agents: { reading, own, old, flipped } }));

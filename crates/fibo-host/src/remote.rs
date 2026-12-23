@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 
+mod agents;
 mod asks;
 mod cards;
 mod chat;

@@ -11,6 +11,19 @@
     "openworktree"
   ],
   "fields": {
+    "AgentChoice": [
+      "id",
+      "images",
+      "installed",
+      "last",
+      "last_message",
+      "message",
+      "name"
+    ],
+    "AgentChoices": [
+      "agents",
+      "default"
+    ],
     "AgentControls": [
       "busy_input",
       "effort",
@@ -188,7 +201,8 @@
     "openimages",
     "openworktree",
     "file",
-    "transcribe"
+    "transcribe",
+    "agents"
   ],
   "phases": [
     "working",
@@ -242,9 +256,42 @@
     "spacequiet",
     "sendnow",
     "file",
-    "transcribe"
+    "transcribe",
+    "agents"
   ],
   "samples": {
+    "agent_choices": {
+      "agents": [
+        {
+          "id": "codex",
+          "images": true,
+          "installed": true,
+          "last": true,
+          "last_message": true,
+          "message": true,
+          "name": "Codex"
+        },
+        {
+          "id": "grok",
+          "images": false,
+          "installed": false,
+          "last": true,
+          "last_message": false,
+          "message": true,
+          "name": "Grok Build"
+        },
+        {
+          "id": "kimi",
+          "images": false,
+          "installed": null,
+          "last": true,
+          "last_message": false,
+          "message": false,
+          "name": "Kimi Code"
+        }
+      ],
+      "default": "codex"
+    },
     "card": {
       "agent": "claude",
       "agent_name": "Claude Code",
@@ -411,7 +458,8 @@
         "openimages",
         "openworktree",
         "file",
-        "transcribe"
+        "transcribe",
+        "agents"
       ],
       "os": "macos",
       "relay_migration": "mig-1",

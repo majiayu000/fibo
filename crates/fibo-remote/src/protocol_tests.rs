@@ -315,6 +315,7 @@ fn every_non_capability_op_in_ops_round_trips_through_typed_op() {
             audio: "AAAA".into(),
             lang: Some("en".into()),
         },
+        Op::Agents,
     ];
     let mut typed_names = BTreeSet::new();
     for sample in samples {

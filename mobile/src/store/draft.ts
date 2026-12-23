@@ -11,7 +11,8 @@ export type Draft = {
   about?: string;
   /** The space it goes in, when chosen or read off the directory; none means the computer's first. */
   space?: string;
-  agent: 'claude' | 'codex';
+  /** The Agent picked, by the id its computer gives it; none means that computer's default. */
+  agent?: string;
   prompt: string;
   /** The conversation to pick back up instead of starting one. */
   resume?: { id: string; title: string; updated: number };
@@ -19,7 +20,7 @@ export type Draft = {
   failed?: DraftBody[];
 };
 
-let draft: Draft = { agent: 'claude', prompt: '' };
+let draft: Draft = { prompt: '' };
 const listeners = new Set<() => void>();
 
 export function setDraft(patch: Partial<Draft>) {

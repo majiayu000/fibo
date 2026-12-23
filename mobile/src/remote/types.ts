@@ -101,6 +101,24 @@ export type Card = {
   subagents?: Subagent[];
 };
 
+/** What `agents` answers: every Agent the computer knows, and what starting it takes. */
+export type AgentChoices = {
+  agents: AgentChoice[];
+  /** The id its own new tasks start with. */
+  default: string;
+};
+
+export type AgentChoice = {
+  id: string;
+  name: string;
+  /** null: the computer could not tell. */
+  installed: boolean | null;
+  message: boolean;
+  images: boolean;
+  last: boolean;
+  last_message: boolean;
+};
+
 /** A todo you have not closed. Hosts before 11-08 send the first four fields only, and only
  *  todos nobody started. */
 export type Todo = {

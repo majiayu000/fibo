@@ -9,6 +9,7 @@ import { patch } from '../src/remote/cards';
 import type { Remote } from '../src/remote/client';
 import { readSnapshot } from '../src/remote/snapshot';
 import type {
+  AgentChoices,
   AgentControls,
   AgentQuota,
   Card,
@@ -24,6 +25,7 @@ import type {
   Workflow,
   WorkflowStep,
 } from '../src/remote/types';
+import { pickAgent } from '../src/ui/agentPick';
 import { arrange, shelve } from '../src/ui/inbox';
 import { shelveTodos } from '../src/ui/todos';
 
@@ -42,6 +44,7 @@ type OpsVector = {
     quota_report: QuotaReport;
     list_reply: ListReply;
     hello_reply: HelloReply;
+    agent_choices: AgentChoices;
   };
 };
 
@@ -147,6 +150,8 @@ describe('ops_v1.json cross-language contract', () => {
       ['Todo', typesFile, 'Todo'],
       ['ListReply', typesFile, 'ListReply'],
       ['HelloReply', typesFile, 'HelloReply'],
+      ['AgentChoices', typesFile, 'AgentChoices'],
+      ['AgentChoice', typesFile, 'AgentChoice'],
       ['QuotaReport', typesFile, 'QuotaReport'],
       ['AgentQuota', typesFile, 'AgentQuota'],
       ['QuotaWindow', typesFile, 'QuotaWindow'],
@@ -186,6 +191,7 @@ describe('ops_v1.json cross-language contract', () => {
     expect(todo.outcome_version).toBe('todo-ver-1');
     expect(windowQuota.used).toBe(42);
     expect(hello.version).toBe(2);
+    expect(pickAgent(vector.samples.agent_choices)?.id).toBe('codex');
 
     // Feed `list_reply` directly into `readSnapshot` (the real list parser).
     const fakeRemote = {

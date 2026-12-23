@@ -149,7 +149,15 @@ pub(super) fn check_input_bytes(socket: &Path, terminal: &str, bytes: &[u8]) -> 
 pub(super) fn is_bg_op(op: &str) -> bool {
     matches!(
         op,
-        "usage" | "toolcalls" | "toolcall" | "backfill" | "diff" | "dirs" | "file" | "transcribe"
+        "usage"
+            | "toolcalls"
+            | "toolcall"
+            | "backfill"
+            | "diff"
+            | "dirs"
+            | "file"
+            | "transcribe"
+            | "agents"
     )
 }
 
@@ -177,6 +185,7 @@ pub(super) fn spawn_bg(
                 "diff" => super::diff::diff(&socket, &request, access.role),
                 "dirs" => super::dirs::dirs(&socket, &request),
                 "file" => super::file::file(&socket, &request),
+                "agents" => super::agents::agents(&socket),
                 "transcribe" => super::transcribe::transcribe(&socket, &request),
                 _ => Err(io::Error::other("unsupported background op")),
             });

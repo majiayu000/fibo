@@ -1,0 +1,39 @@
+// Which Agent a new task starts with, out of what its computer says it can start.
+import { tr } from '../i18n';
+import type { AgentChoice, AgentChoices } from '../remote/types';
+
+const own = (id: string, name: string): AgentChoice => ({ id, name, installed: null, message: true, images: true, last: true, last_message: true });
+
+/** What a phone always offered: for a computer that cannot say what it has. */
+export const LEGACY: AgentChoices = { default: 'claude', agents: [own('claude', 'Claude Code'), own('codex', 'Codex')] };
+
+/** Why this one cannot be picked, or null. */
+export function cannotStart(a: AgentChoice): string | null {
+  if (a.installed === false) return tr('这台电脑没装');
+  return a.message ? null : tr('它启动时收不了第一句话，请在电脑上开');
+}
+
+/** The one picked, when this computer can start it; else the computer's default, else the first it can. */
+export function pickAgent(choices: AgentChoices, wanted?: string): AgentChoice | undefined {
+  const can = choices.agents.filter((a) => !cannotStart(a));
+  return can.find((a) => a.id === wanted) ?? can.find((a) => a.id === choices.default) ?? can[0];
+}
+
+/** Those that can be picked first, each half in the computer's order. */
+export const listed = (choices: AgentChoices): AgentChoice[] => [
+  ...choices.agents.filter((a) => !cannotStart(a)),
+  ...choices.agents.filter((a) => !!cannotStart(a)),
+];
+
+/** Why this first message cannot go as it is, or null. Said before anything is uploaded or opened. */
+export function cannotSend(agent: AgentChoice, message: { text: string; pictures: number; resuming: boolean; canPicture: boolean }): string | null {
+  if (message.pictures && !message.canPicture) {
+    return agent.images
+      ? tr('这台电脑的 Fibo 还不支持，更新后可用')
+      : tr('{agent} 开新任务时不能带图片，请去掉图片或换一个 Agent', { agent: agent.name });
+  }
+  if (message.resuming && message.text && !agent.last_message) {
+    return tr('{agent} 恢复对话时不能附带消息，请留空打开，再在对话里说', { agent: agent.name });
+  }
+  return null;
+}
