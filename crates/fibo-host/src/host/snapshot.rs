@@ -163,6 +163,7 @@ impl Host {
             c.plan_menu = crate::screen_plan::auto_or_manual(seen);
             c.question_open = seen.open_question();
             if let Some(t) = &s.terminal {
+                self.withdraw_plan_approval(t, seen, c);
                 self.overlay_http_ask(t, c);
                 c.wait_instance = self.wait_instance(t);
             }

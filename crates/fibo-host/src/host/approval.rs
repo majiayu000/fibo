@@ -1,6 +1,7 @@
 //! Answers the prompt a client saw, with the live key chosen by the terminal writer.
 use super::*;
 use fibo_remote::protocol::Ask;
+mod plan;
 
 pub(super) fn gone() -> io::Error {
     io::Error::other(t!("画面上已经没有这个审批了，可能已经答过"))
@@ -80,6 +81,9 @@ fn screen(
     let mut seen = crate::screen_rules::explain(rules, &tail);
     if seen.approval().is_none() {
         return Ok(None);
+    }
+    if host.plan_read_as_approval(id, &seen) {
+        return Err(plan::refused());
     }
     let tail = live.vt.tail_text(400)?;
     let ask = bind_context(&mut seen, &tail)?.ok_or_else(gone)?;
@@ -419,7 +423,7 @@ mod tests {
         assert!(verify(&expected, &ask).is_err());
     }
 
-    fn terminal(
+    pub(super) fn terminal(
         argv: &[String],
         agent: Agent,
         text: &str,
