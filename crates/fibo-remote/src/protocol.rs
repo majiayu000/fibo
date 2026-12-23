@@ -169,6 +169,10 @@ pub struct List {
     /// How many more ended ones there are, older than `others` goes back.
     #[serde(default)]
     pub others_more: usize,
+    /// What the window's warning strips say of this machine's background program, a line
+    /// each: with one, the states here may be old. Absent from hosts before 12-24.
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -129,6 +129,7 @@ fn sample_card() -> Card {
         branch: Some("feat/contract".into()),
         running_since: Some(1_764_999_900),
         doing: Some("cargo test".into()),
+        error: Some("API Error: 529 Overloaded".into()),
         workflows: vec!["review 1/2".into()],
         model: Some("claude-opus-4".into()),
         permission: Some("default".into()),
@@ -142,6 +143,7 @@ fn sample_card() -> Card {
             stopped: false,
             workflow: Some(workflow),
         }],
+        subagents_line: Some("子代理 1 完成".into()),
         continue_after: Some(ContinueAfter {
             ticked: Some(true),
             line: Some("约 15:01 接着做".into()),
@@ -201,6 +203,12 @@ fn sample_todo() -> Todo {
         }],
         created: Some(1_765_000_000),
         terminal: Some("term-1".into()),
+        due: Some("2025-12-04".into()),
+        due_label: Some("已到期 2 天".into()),
+        overdue: true,
+        due_today: false,
+        waiting: Some(1),
+        waiting_label: Some("1 个要你处理".into()),
     }
 }
 
@@ -229,16 +237,19 @@ fn sample_list_reply() -> List {
             id: "sp-1".into(),
             name: "fibo".into(),
             cwd: "/Users/dev/project".into(),
+            waiting: None,
         }],
         quiet: vec![Space {
             id: "sp-2".into(),
             name: "archive".into(),
             cwd: "/Users/dev/archive".into(),
+            waiting: Some(2),
         }],
         terminals: vec![sample_card()],
         todos: vec![sample_todo()],
         others: vec![sample_other()],
         others_more: 3,
+        warnings: vec!["工作区保存失败：disk full".into()],
     }
 }
 
@@ -359,6 +370,7 @@ fn build_contract() -> Value {
         "ListReply": keys_of(&list_val),
         "Other": keys_of(&list_val["others"][0]),
         "Launch": keys_of(&card_val["launch"]),
+        "Space": keys_of(&list_val["quiet"][0]),
         "HelloReply": keys_of(&hello_val),
         "ContinueAfter": keys_of(&card_val["continue_after"]),
         "Chat": keys_of(&chat_val),

@@ -24,11 +24,13 @@ import { CmdPreview } from '@/ui/cmdpreview';
 import { type How, queuedControlTarget, sendsNow, steerable } from '@/ui/busy';
 import { ChatNav, ElsewhereLine } from '@/ui/chatnav';
 import { type Held, type Route, type Target, chatTarget } from '@/ui/chatTarget';
+import { ChatFactsView } from '@/ui/chatfacts';
 import { ChatCompletion } from '@/ui/completion';
 import { Composer } from '@/ui/composer';
 import { EndedPanel, LaunchPanel } from '@/ui/endedpanel';
 import { type Shown, otherCard, otherId } from '@/ui/others';
 import { ContinueRow } from '@/ui/continuerow';
+import { chatFacts } from '@/ui/facts';
 import { KeyboardSafe } from '@/ui/keyboard';
 import { LiveWork, type LiveProps } from '@/ui/livework';
 import { FirstAsk } from '@/ui/firstAsk';
@@ -634,6 +636,7 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
     [agent, card?.controls, readsTools, toTools, toFile, pane, canSendNow, openQueued, sentPictures, machine, terminal, session, device, running, awaitingReply, displayedTurn, outbox],
   );
 
+  const facts = chatFacts(card, !!online);
   const offlineNotice = online ? '' : target.state !== 'live' ? (m?.status === 'connecting' ? tr('正在连接…') : m?.error ?? tr('电脑没连上')) : answering
     ? tr('电脑没连上，答案会留在输入框。重连后请核对题目再提交。')
     : m?.status === 'connecting'
@@ -665,6 +668,8 @@ function ChatDetail({ machine, terminal, device, machines, m, card, target, card
           onEndReached={canReadBack && readFailed ? undefined : older}
           onEndReachedThreshold={0.3}
           contentContainerStyle={{ paddingHorizontal: 18, paddingVertical: 14, gap: 10 }}
+          // Inverted: its header is what stands under the last message.
+          ListHeaderComponent={facts ? <ChatFactsView facts={facts} /> : undefined}
           ListFooterComponent={
             canReadBack && messages.length > 0 ? (
               <Pressable accessibilityRole="button" disabled={readingBack} onPress={older} style={{ paddingVertical: 8 }}>

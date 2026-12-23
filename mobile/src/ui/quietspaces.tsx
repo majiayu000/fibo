@@ -6,7 +6,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { oops, setSpaceQuiet } from '../actions';
 import { tr } from '../i18n';
 import { type Machine, supports } from '../remote/hub';
-import { type Aside, asideSpaces } from './spaces';
+import { type Aside, asideLabel, asideSpaces } from './spaces';
 import { Group } from './kit';
 import { useTheme } from './theme';
 
@@ -27,7 +27,7 @@ export function QuietSpaces({ machines, open, onToggle, named }: { machines: Mac
   }
   return (
     <>
-      <Group label={tr('先不管的空间 · {n}', { n: aside.length })} open={open} onPress={onToggle} />
+      <Group label={asideLabel(aside)} open={open} onPress={onToggle} />
       {/* Quiet goes by the tab a conversation runs in (core's session_home); one listed under a quiet
           space but open in another tab still shows, under that space's name (2026-11-26 walk). */}
       {open && (
@@ -40,9 +40,13 @@ export function QuietSpaces({ machines, open, onToggle, named }: { machines: Mac
           return (
             <View key={key} style={[s.row, { borderColor: t.sep }]}>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} style={{ color: t.text, fontSize: 15 }}>
-                  {a.name}
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+                  <Text numberOfLines={1} style={{ color: t.text, fontSize: 15, flexShrink: 1 }}>
+                    {a.name}
+                  </Text>
+                  {/* Quietly: it was put aside, and the computer's own line is as grey. */}
+                  {a.waiting > 0 && <Text style={{ color: t.dim, fontSize: 13 }}>{tr('{n} 个在等', { n: a.waiting })}</Text>}
+                </View>
                 {named && (
                   <Text numberOfLines={1} style={{ color: t.dim, fontSize: 12 }}>
                     {a.m.name || tr('电脑')}

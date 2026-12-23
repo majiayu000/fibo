@@ -2,12 +2,16 @@
 //! one owner for both, the host's `list` and a window reading that host's own workspace.
 //! What only the host can tell (its Agents' input controls, a folder's git branch) is left
 //! for it to fill.
+use crate::content::short;
 use crate::model::*;
 use crate::modes::TerminalModes;
 use crate::protocol::RecognitionStatus;
 use crate::subagents::WorkflowRun;
 use crate::{status, status_group};
 use fibo_core_types as rp;
+
+/// A phone refreshes its cards every few seconds: an error's stack or HTML page is cut here.
+const ERROR_CHARS: usize = 4000;
 
 /// A remote card's optional turn has the same pre-first-turn meaning as a
 /// local ControlTarget. A shell cannot answer on a conversation's behalf.
@@ -24,6 +28,7 @@ pub fn spaces(w: &Workspace) -> (Vec<rp::Space>, Vec<rp::Space>) {
         id: s.id.clone(),
         name: s.name.clone(),
         cwd: s.cwd.clone(),
+        waiting: None,
     };
     let (quiet, spaces): (Vec<_>, Vec<_>) = w.spaces.iter().partition(|s| w.space_quiet(&s.id));
     (
@@ -162,21 +167,14 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
         branch: None,
         running_since: session.and_then(|s| status::running_since(w, s, now)),
         // Its first ask is the card's title already; only a record says more.
-        doing: content
-            .filter(|_| status == Some(status::Status::Running))
-            .and_then(|c| c.doing_recorded())
-            // A finished turn's row says what it left running, as the sidebar does.
-            .or_else(|| {
-                session
-                    .filter(|_| status == Some(status::Status::Review))
-                    .and_then(|s| status::left_behind(w, s))
-            })
-            // A failed one, what it stopped on: 出错了 alone reads as broken (12-23).
-            .or_else(|| {
-                content
-                    .filter(|_| status == Some(status::Status::Error))
-                    .and_then(|c| crate::quota_limit::stopped_on(c, now))
-            }),
+        doing: session
+            .zip(status)
+            .and_then(|(s, state)| status::doing_line(w, s, state, now)),
+        // The phrase above is a rule's; a phone has no hover card for the rest.
+        error: session
+            .filter(|_| status == Some(status::Status::Error))
+            .and_then(|s| status::error_text(w, s))
+            .map(|e| short(crate::redact::redact(e.trim()).as_ref(), ERROR_CHARS)),
         workflows: content
             .map(|c| {
                 c.subagents
@@ -192,6 +190,14 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
             .or_else(|| content.and_then(|c| said(&c.permission)))
             .map(|p| crate::i18n::say(&p).to_owned()),
         subagents: content.map(|c| c.subagents.clone()).unwrap_or_default(),
+        subagents_line: content.and_then(|c| {
+            // As the sidebar's row: 等后台 still has them, any other end closes them.
+            let live = matches!(
+                status,
+                Some(status::Status::Running | status::Status::Background)
+            );
+            crate::subagents::line(&c.subagents, live)
+        }),
         continue_after: session.and_then(|s| w.continue_shown(&s.id, now)),
         home: (w.terminal_home(&t.id).map(str::to_owned)).filter(|home| *home != space),
         launch: (agent.is_none())
@@ -409,6 +415,75 @@ mod tests {
             card.status_label.as_deref(),
             Some(status::Status::Error.label())
         );
+    }
+
+    #[test]
+    fn a_failed_card_carries_the_whole_error_without_its_secrets() {
+        let mut w = crate::sample::every_state();
+        let now = crate::content::now();
+        let read = |w: &Workspace| cards(w, &RecognitionStatus::default(), now);
+        let failed = |w: &Workspace| {
+            (read(w).into_iter())
+                .find(|c| c.status.as_deref() == Some("error"))
+                .unwrap()
+        };
+        let session = failed(&w).session.unwrap();
+        let secret = format!("sk-ant-{}", "a1B2".repeat(8));
+        let c = std::sync::Arc::make_mut(w.content.get_mut(&session).unwrap());
+        c.error = format!("Something no rule knows\ntoken={secret} at https://example.com/fix");
+        let card = failed(&w);
+        assert_eq!(card.doing, None, "no rule: only the text says it");
+        let text = card.error.unwrap();
+        assert!(text.starts_with("Something no rule knows\n") && text.contains("[已隐藏]"));
+        assert!(!text.contains(&secret), "{text}");
+        let c = std::sync::Arc::make_mut(w.content.get_mut(&session).unwrap());
+        c.error = "长".repeat(ERROR_CHARS * 3);
+        let long = failed(&w).error.unwrap();
+        assert_eq!(long.chars().count(), ERROR_CHARS + 1);
+        // Only a failure: an error left in the log of a turn that went on is history.
+        assert!(
+            read(&w)
+                .iter()
+                .all(|c| c.error.is_none() || c.status.as_deref() == Some("error"))
+        );
+    }
+
+    #[test]
+    fn a_card_counts_its_subagents_in_the_sidebars_words() {
+        let mut w = crate::sample::every_state();
+        let now = crate::content::now();
+        let read = |w: &Workspace| {
+            (cards(w, &RecognitionStatus::default(), now).into_iter())
+                .find(|c| c.id == "pty-review")
+                .unwrap()
+        };
+        assert_eq!(read(&w).subagents_line, None);
+        let sub = |ended, stopped| crate::subagents::Subagent {
+            name: "a".into(),
+            started: 1,
+            ended,
+            stopped,
+            ..Default::default()
+        };
+        let c = std::sync::Arc::make_mut(w.content.get_mut("review").unwrap());
+        c.subagents = vec![sub(None, false), sub(Some(2), true), sub(Some(3), false)];
+        assert_eq!(
+            read(&w).subagents_line.as_deref(),
+            Some("子代理 1 中断 · 2 完成"),
+            "its turn is over: the unfinished one ended with it"
+        );
+        let c = std::sync::Arc::make_mut(w.content.get_mut("review").unwrap());
+        c.background = Some(crate::content::Background {
+            agents: 1,
+            ..Default::default()
+        });
+        let waits = read(&w);
+        assert_eq!(waits.status.as_deref(), Some("running"));
+        assert_eq!(
+            waits.subagents_line.as_deref(),
+            Some("子代理 1 在跑 · 1 中断 · 1 完成")
+        );
+        assert_eq!(waits.doing.as_deref(), Some("等 1 个子代理"));
     }
 
     #[test]

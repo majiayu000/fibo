@@ -95,8 +95,11 @@ export type Card = {
   /** When the turn began, Unix seconds, while its state is running. */
   running_since?: number | null;
   /** While running, what its log says it does now: 「运行 cargo test」; on a failed turn, what it
-   *  stopped on: 「额度用完 · 今天 22:20 恢复」, absent from hosts before 12-24. */
+   *  stopped on: 「额度用完 · 今天 22:20 恢复」; stopped or in the background, what it left
+   *  running or what will wake it. Both absent from hosts before 12-24. */
   doing?: string | null;
+  /** The whole error a failed turn ended on, only while its state is an error. */
+  error?: string | null;
   workflows?: string[];
   /** The model that last answered, and its permission mode in words to show. */
   model?: string | null;
@@ -104,6 +107,8 @@ export type Card = {
   permission_full?: boolean | null;
   /** The subagents this conversation started; absent from hosts before 11-18. */
   subagents?: Subagent[];
+  /** How many run, stopped and ended, in the computer's words; absent from hosts before 12-24. */
+  subagents_line?: string | null;
   /** 额度恢复后接着做, when there is something to tick or say; absent from hosts before 12-23. */
   continue_after?: ContinueAfter | null;
   /** The space whose 先不管 covers this terminal, when it is not `space`. */
@@ -200,8 +205,17 @@ export type Todo = {
   /** Progress written back, oldest first. */
   notes?: { at: number; text: string }[];
   created?: number | null;
-  /** The open terminal of a conversation working on it. */
+  /** The open terminal of a conversation working on it, one that needs you first. */
   terminal?: string | null;
+  /** The day to look at it again and how the computer says it; absent from hosts before 12-24,
+   *  as is everything below. Whether that day has passed or is today goes by its calendar. */
+  due?: string | null;
+  due_label?: string | null;
+  overdue?: boolean;
+  due_today?: boolean;
+  /** How many of its conversations need you, and that count in the computer's words. */
+  waiting?: number | null;
+  waiting_label?: string | null;
 };
 
 /** A space entry as `list` / `cards` sends it over the wire. */
@@ -209,6 +223,8 @@ export type ListedSpace = {
   id: string;
   name?: string | null;
   cwd?: string | null;
+  /** Conversations waiting for you in it, only on a space put aside; hosts since 12-24. */
+  waiting?: number | null;
 };
 
 export type ListPayload = {
@@ -217,6 +233,8 @@ export type ListPayload = {
   todos?: Todo[];
   others?: Other[];
   others_more?: number;
+  /** What the computer's own warning strips say; [] once over, absent from hosts before 12-24. */
+  warnings?: string[] | null;
   machine?: { id?: string; name?: string; agent_names?: Record<string, string> };
 };
 
@@ -282,6 +300,8 @@ export type Machine = {
   /** Spaces put aside on the computer (先不管): their conversations do not come here. */
   quietSpaces?: Space[];
   todos?: Todo[];
+  /** What is broken on the computer, in its words: the states here may be old. */
+  warnings?: string[];
   /** `macos` or `linux`; from hosts that speak the 11-04 contract (v2-plan.md). */
   os?: string;
   /** The host's app version, when it says. */

@@ -1,7 +1,7 @@
 // Where a new task lands: what the phone shows is what it sends, and a folder in no space
 // says where it is going instead of quietly going to the first space.
 import { describe, expect, test } from 'bun:test';
-import { addSpaceAsk, asideSpaces, chipSpace, folderName, holds, ignoredPick, landing, landingNote, pickDir, pickSpace, spaceOf, temporary, worktreeFolderInSpace } from '../src/ui/spaces';
+import { addSpaceAsk, asideLabel, asideSpaces, chipSpace, folderName, holds, ignoredPick, landing, landingNote, pickDir, pickSpace, spaceOf, temporary, worktreeFolderInSpace } from '../src/ui/spaces';
 
 const work = { id: 'w', name: '工作空间', cwd: '/Users/me' };
 const app = { id: 'a', name: 'mooring', cwd: '/Users/me/code/mooring' };
@@ -83,6 +83,13 @@ describe('an older computer that does not read the space', () => {
 });
 
 describe('the spaces put aside', () => {
+  test('say how many wait in each and in all, and nothing when none does or the computer is older', () => {
+    const m = { status: 'online', quietSpaces: [{ id: 'y', name: 'youtube', cwd: '', waiting: 2 }, { id: 'h', name: 'her', cwd: '', waiting: 1 }, { id: 'o', name: 'old', cwd: '' }] };
+    const aside = asideSpaces([m]);
+    expect(aside.map((a) => [a.name, a.waiting])).toEqual([['her', 1], ['old', 0], ['youtube', 2]]);
+    expect(asideLabel(aside)).toBe('先不管的空间 · 3 · 3 个在等');
+    expect(asideLabel(aside.slice(1, 2))).toBe('先不管的空间 · 1');
+  });
   test('every online computer names its own, by name; one gone away or saying none lists none', () => {
     const on = { name: 'mac', status: 'online', quietSpaces: [{ id: 'y', name: 'youtube', cwd: '/y' }, { id: 'h', name: 'her', cwd: '/h' }] };
     const old = { name: 'old', status: 'online' };

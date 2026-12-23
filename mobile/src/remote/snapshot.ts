@@ -7,20 +7,22 @@ import { deepEqual } from './equal';
 import type { Card, ListedSpace, ListPayload, ListReply, Machine, Other } from './types';
 
 export type Snapshot = { fields: Partial<Machine>; rev?: number };
-export type ListedCurrent = Pick<Machine, 'spaces' | 'spaceDirs' | 'spaceList' | 'quietSpaces' | 'todos' | 'agentNames'>;
+export type ListedCurrent = Pick<Machine, 'spaces' | 'spaceDirs' | 'spaceList' | 'quietSpaces' | 'todos' | 'agentNames' | 'warnings'>;
 
 function sameSpaces(prev: Space[] | undefined, next: ListedSpace[]): boolean {
   if (!prev || prev.length !== next.length) return false;
   for (let i = 0; i < next.length; i++) {
     const a = prev[i];
     const b = next[i];
-    if (a.id !== String(b.id) || a.name !== String(b.name ?? '') || a.cwd !== String(b.cwd ?? '')) return false;
+    if (a.id !== String(b.id) || a.name !== String(b.name ?? '') || a.cwd !== String(b.cwd ?? '') || a.waiting !== (b.waiting ?? undefined)) return false;
   }
   return true;
 }
 
 function toSpaces(list: ListedSpace[]): Space[] {
-  return list.map((s) => ({ id: String(s.id), name: String(s.name ?? ''), cwd: String(s.cwd ?? '') }));
+  return list.map((s) => ({
+    id: String(s.id), name: String(s.name ?? ''), cwd: String(s.cwd ?? ''), ...(s.waiting != null && { waiting: s.waiting }),
+  }));
 }
 
 /** What `spaces` says, as a machine keeps it; reuses existing references when unchanged. */
@@ -47,6 +49,9 @@ export function listed(list: ListPayload, name: string, current?: ListedCurrent)
     out.todos = current?.todos && deepEqual(current.todos, list.todos) ? current.todos : list.todos;
   }
   if (typeof list.others_more === 'number') out.othersMore = list.others_more;
+  if (Array.isArray(list.warnings)) {
+    out.warnings = current?.warnings && deepEqual(current.warnings, list.warnings) ? current.warnings : list.warnings;
+  }
   if (list.machine) {
     const nextAgents = list.machine.agent_names ?? {};
     out.agentNames = current?.agentNames && deepEqual(current.agentNames, nextAgents) ? current.agentNames : nextAgents;
@@ -69,7 +74,7 @@ export async function readSnapshot(
       fields: {
         cards: list.terminals,
         others: list.others ?? [],
-        ...listed({ ...list, spaces: list.spaces ?? [], todos: list.todos ?? [] }, name, current),
+        ...listed({ ...list, spaces: list.spaces ?? [], todos: list.todos ?? [], warnings: list.warnings ?? [] }, name, current),
       },
     };
   }
@@ -84,5 +89,7 @@ export async function readSnapshot(
     if (!previous) throw new Error('invalid full cards response');
     return null;
   }
-  return { rev: reply.rev, fields: { cards, others, ...listed(reply, name, current) } };
+  // A whole reply without warnings is from a host that has none to say: one it replaced may have.
+  const all = previous ? reply : { ...reply, warnings: reply.warnings ?? [] };
+  return { rev: reply.rev, fields: { cards, others, ...listed(all, name, current) } };
 }

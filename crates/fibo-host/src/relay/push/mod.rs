@@ -39,7 +39,9 @@ pub(crate) struct Session {
 pub(crate) fn advertised(access: &Access, op: &str) -> bool {
     match op {
         "pushdisable" => access.device.is_some() && access.push.is_some(),
-        "push" | "pushopen" | "pushanswer" => access.push.as_ref().is_some_and(|s| s.delivery),
+        "push" | "pushopen" | "pushanswer" | "pushreminder" => {
+            access.push.as_ref().is_some_and(|s| s.delivery)
+        }
         _ => true,
     }
 }
@@ -55,6 +57,9 @@ struct State {
     paths: HashMap<String, Tunnel>,
     pending: HashMap<String, Pending>,
     receipts: HashMap<String, Receipt>,
+    /// The last reminder rung per device and conversation, by when it ran out: once each,
+    /// however long after a receipt is forgotten its state is reported again.
+    reminded: HashMap<(String, String), u64>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -68,6 +73,15 @@ struct Event {
     question: Option<String>,
     // Scope changes revoke old actions without announcing a new episode.
     action: Option<String>,
+    // When the 稍后提醒 behind it ran out; none for news of its own. The relay is told only
+    // `kind`: one already deployed refuses a kind it does not know.
+    reminder: Option<u64>,
+}
+
+impl Event {
+    fn wanted(&self, prefs: &push::Enrollment, now: u64) -> bool {
+        prefs.accepts(self.kind, now) || self.reminder.is_some() && prefs.accepts_reminder(now)
+    }
 }
 
 #[derive(Clone)]
@@ -205,7 +219,7 @@ impl State {
             || device.id != alert.device
             || sub.revision != alert.revision
             || !prefs.valid()
-            || !prefs.accepts(alert.event.kind, now)
+            || !alert.event.wanted(prefs, now)
             || alert.expires <= now
         {
             return None;
@@ -235,6 +249,13 @@ impl State {
         {
             return None;
         }
+        let reminded =
+            (alert.event.reminder).map(|at| ((alert.device.clone(), e.target.session.clone()), at));
+        if let Some((who, at)) = &reminded {
+            if self.reminded.get(who) == Some(at) {
+                return None;
+            }
+        }
         let notice = random_id();
         let delivery = Delivery {
             token: prefs.token.clone(),
@@ -249,6 +270,7 @@ impl State {
         };
         tx.send(Message::text(Frame::Push { delivery }.to_text()))
             .ok()?;
+        self.reminded.extend(reminded);
         // A later identified approval supersedes the generic waiting card for this owner.
         self.pending
             .retain(|_, p| p.device != alert.device || p.event.terminal != alert.event.terminal);
@@ -308,7 +330,7 @@ impl Pending {
             || self.expires <= devices::now()
             || !device
                 .push
-                .is_some_and(|p| p.preferences.accepts(self.event.kind, devices::now()))
+                .is_some_and(|p| self.event.wanted(&p.preferences, devices::now()))
             || !watch::current(socket, &self.event)?
         {
             return Err(expired());
@@ -322,6 +344,10 @@ impl Pending {
             "notice": notice, "kind": self.event.kind, "device": self.device, "expires": self.expires,
             "terminal": self.event.terminal, "session": session, "turn": turn,
         });
+        if self.event.reminder.is_some() {
+            // Its phone may have this kind's own alerts off.
+            body["reminder"] = json!(true);
+        }
         if let (Some(claim), Some(offer)) = (&self.claim, &self.offer) {
             body["approval"] = json!({
                 "claim": claim, "kind": "read", "question": self.event.question,

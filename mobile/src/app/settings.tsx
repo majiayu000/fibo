@@ -126,6 +126,9 @@ export default function SettingsScreen() {
             <Switch label={tr('免打扰')} on={v.notify.quiet} onChange={notify('quiet')} disabled={!registered} />
           </Item>
         </View>
+        <Text style={{ fontSize: 12, color: t.dim, lineHeight: 18 }}>
+          {tr('用「稍后提醒」放下的对话，到点会响一次，一轮跑完的提醒关着也响。上面除「等你批准」外要至少开着一项，免打扰时段里不响；电脑上的 Fibo 较旧时也不响。')}
+        </Text>
         <Label style={{ marginTop: 8 }}>{tr('外观与安全')}</Label>
         <View style={[s.sheet, { backgroundColor: t.card, borderColor: t.line }]}>
           <Item t={t} title={tr('外观')} onPress={() => save({ appearance: NEXT[v.appearance] })}>

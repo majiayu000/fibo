@@ -12,6 +12,7 @@ pub(super) struct Listed {
     quiet: Value,
     todos: Value,
     others_more: Value,
+    warnings: Value,
     cards: Rows,
     others: Rows,
 }
@@ -86,6 +87,8 @@ impl Listed {
             full["others_more"].take(),
             &mut out,
         );
+        let warnings = full["warnings"].take();
+        same("warnings", &mut self.warnings, warnings, &mut out);
         let cards = std::mem::take(&mut full["terminals"]);
         (self.cards).reply(cards, "id", ["order", "changed"], fresh, &mut out);
         let others = std::mem::take(&mut full["others"]);
@@ -105,7 +108,7 @@ mod tests {
         json!({ "id": id, "doing": doing })
     }
     fn full(cards: Vec<Value>) -> Value {
-        json!({ "machine": { "name": "m" }, "spaces": [{ "id": "s" }], "todos": [], "terminals": cards, "others": [], "others_more": 0 })
+        json!({ "machine": { "name": "m" }, "spaces": [{ "id": "s" }], "todos": [], "warnings": [], "terminals": cards, "others": [], "others_more": 0 })
     }
     fn other(id: &str, detail: &str) -> Value {
         json!({ "session": id, "detail": detail })
@@ -198,6 +201,22 @@ mod tests {
         assert_eq!(aside, json!({ "rev": 2, "quiet": [{ "id": "q" }] }));
         let back = l.reply(with(json!([])), Some(2));
         assert_eq!(back, json!({ "rev": 3, "quiet": [] }));
+    }
+
+    #[test]
+    fn a_warning_comes_once_and_is_taken_back() {
+        let mut l = Listed::default();
+        let with = |warnings: Value| {
+            let mut f = full(vec![card("a", "")]);
+            f["warnings"] = warnings;
+            f
+        };
+        assert_eq!(l.reply(with(json!([])), None)["warnings"], json!([]));
+        let broken = l.reply(with(json!(["w"])), Some(1));
+        assert_eq!(broken, json!({ "rev": 2, "warnings": ["w"] }));
+        assert_eq!(l.reply(with(json!(["w"])), Some(2)), json!({ "rev": 3 }));
+        let over = l.reply(with(json!([])), Some(3));
+        assert_eq!(over, json!({ "rev": 4, "warnings": [] }));
     }
 
     #[test]
