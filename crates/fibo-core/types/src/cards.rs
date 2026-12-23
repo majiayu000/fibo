@@ -88,7 +88,9 @@ pub struct Card {
     /// When the turn began, in Unix seconds, while the state is running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running_since: Option<u64>,
-    /// While running, what the log says it does now (`运行 cargo test`, `改 chat.tsx`).
+    /// While running, what the log says it does now (`运行 cargo test`, `改 chat.tsx`); on a
+    /// finished turn, what it left running; on a failed one, what it stopped on (`额度用完 ·
+    /// 今天 22:20 恢复`), none when the host does not know the error or is from before 12-24.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doing: Option<String>,
     /// Host-rendered workflow summaries; one line per run, no phone-side parsing.

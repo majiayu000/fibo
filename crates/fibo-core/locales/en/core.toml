@@ -119,6 +119,8 @@
 "继续" = "Continue"
 "终端输入框里有没发的字，没有发送" = "There is unsent text in the terminal's input box; nothing was sent"
 "额度恢复后接着做" = "Continue when the limit renews"
+"额度用完 · {when} 恢复" = "Limit reached · renews {when}"
+"额度用完 · 已到恢复时间" = "Limit reached · renewal time passed"
 "额度预计 {when} 恢复" = "The limit should renew around {when}"
 "恢复时间已过，勾上后先确认额度再发" = "The limit should have renewed; tick this to check it and continue"
 "错过了 {when} 的开工，那时电脑没开着或在睡眠" = "Missed the start at {when}: the computer was off or asleep"

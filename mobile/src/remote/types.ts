@@ -90,7 +90,8 @@ export type Card = {
   branch?: string | null;
   /** When the turn began, Unix seconds, while its state is running. */
   running_since?: number | null;
-  /** While running, what its log says it does now: 「运行 cargo test」. */
+  /** While running, what its log says it does now: 「运行 cargo test」; on a failed turn, what it
+   *  stopped on: 「额度用完 · 今天 22:20 恢复」, absent from hosts before 12-24. */
   doing?: string | null;
   workflows?: string[];
   /** The model that last answered, and its permission mode in words to show. */

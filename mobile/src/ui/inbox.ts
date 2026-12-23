@@ -5,7 +5,7 @@ import { tr } from '../i18n';
 import type { Card, Machine } from '../remote/hub';
 import { cardTitle } from './format';
 import { isWindowsFolder, windowsPathKey } from './spaces';
-import { rank, spaceName, statusKey, statusWord } from './status';
+import { rank, spaceName, stateLine, statusKey, statusWord } from './status';
 
 export type Item = { m: Machine; c: Card };
 
@@ -213,7 +213,7 @@ export function asksElsewhereLine(items: Item[]): { text: string; go: string; on
   const [one] = items;
   if (!one) return null;
   if (items.length > 1) return { text: tr('其他会话还有 {n} 件等你', { n: items.length }), go: tr('回首页'), one: null };
-  return { text: tr('另一个会话{word}：{title}', { word: statusWord(one.c), title: cardTitle(one.c) }), go: tr('去看'), one };
+  return { text: tr('另一个会话{word}：{title}', { word: stateLine(one.c), title: cardTitle(one.c) }), go: tr('去看'), one };
 }
 
 /** How long after a card appears or changes a tap on its buttons does nothing. */

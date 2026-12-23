@@ -165,6 +165,12 @@ fn card(w: &Workspace, seen: &RecognitionStatus, t: &Terminal, now: u64) -> rp::
                 session
                     .filter(|_| status == Some(status::Status::Review))
                     .and_then(|s| status::left_behind(w, s))
+            })
+            // A failed one, what it stopped on: 出错了 alone reads as broken (12-23).
+            .or_else(|| {
+                content
+                    .filter(|_| status == Some(status::Status::Error))
+                    .and_then(|c| crate::quota_limit::stopped_on(c, now))
             }),
         workflows: content
             .map(|c| {
@@ -368,6 +374,32 @@ mod tests {
         let blocked = card(&seen);
         assert_eq!(blocked.phase, rp::Phase::Waiting);
         assert_eq!(blocked.status.as_deref(), Some("waiting"));
+    }
+
+    #[test]
+    fn a_failed_turn_tells_the_phone_what_it_stopped_on() {
+        let mut w = crate::sample::every_state();
+        let now = crate::content::now();
+        let failed = |w: &Workspace| {
+            (cards(w, &RecognitionStatus::default(), now).into_iter())
+                .find(|c| c.status.as_deref() == Some("error"))
+                .expect("the sample has a failed turn in an open terminal")
+        };
+        let session = failed(&w).session.unwrap();
+        let c = std::sync::Arc::make_mut(w.content.get_mut(&session).unwrap());
+        c.error = "You've hit your 5-hour limit · resets 9pm (Asia/Shanghai)".into();
+        c.signal_at = now;
+        let card = failed(&w);
+        let line = card.doing.unwrap();
+        assert!(
+            line.starts_with("额度用完 · ") && line.ends_with(" 恢复"),
+            "{line}"
+        );
+        // The state itself stays core's.
+        assert_eq!(
+            card.status_label.as_deref(),
+            Some(status::Status::Error.label())
+        );
     }
 
     #[test]

@@ -16,6 +16,15 @@ export function statusWord(c: Card): string {
   return c.phase === 'shell' ? tr('终端') : '';
 }
 
+/** What a failed turn stopped on, in the computer's words; empty when it did not say. */
+const stoppedOn = (c: Card): string => (statusKey(c) === 'error' && c.doing) || '';
+
+/**
+ * The state as one conversation shows it: 出错了 alone reads as broken, so what it stopped on
+ * takes its place. Counts and groups keep `statusWord`, or each renewal time is its own group.
+ */
+export const stateLine = (c: Card): string => stoppedOn(c) || statusWord(c);
+
 export function statusColor(c: Card, t: Theme): string {
   switch (statusKey(c)) {
     case 'approval':
@@ -44,8 +53,9 @@ export function rank(c: Card): number {
   return 5;
 }
 
-/** What a row's third line says after its branch: what it is doing now, else its Agent. */
-export const rowDetail = (c: Card) => c.doing || agentName(c);
+/** What a row's third line says after its branch: what it is doing now, else its Agent. What
+ *  it stopped on is said by `stateLine` already. */
+export const rowDetail = (c: Card) => (!stoppedOn(c) && c.doing) || agentName(c);
 
 export const agentName = (source?: { agent?: string | null; agent_name?: string } | null) =>
   source?.agent_name || source?.agent || '';
