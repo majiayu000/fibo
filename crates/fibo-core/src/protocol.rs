@@ -144,6 +144,10 @@ pub struct RemotePhone {
     #[serde(default)]
     pub watching: Vec<String>,
     pub last: Option<RemoteAct>,
+    /// Its one pairing is in use from two places at once (`relay::live`); a host before
+    /// 12-23 never says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub twice: bool,
 }
 
 /// The last thing a phone did: send, keys or answer.

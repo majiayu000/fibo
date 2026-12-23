@@ -16,7 +16,7 @@ use crate::control::Args;
 use fibo_core::protocol::{rpc, RemoteChange, RemoteRelay, RemoteState, Reply, Request};
 use fibo_host::devices::{self, Role};
 use fibo_remote::link::Link;
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
 use std::path::Path;
 use std::time::Duration;
 
@@ -51,11 +51,24 @@ const RECHECK: Duration = Duration::from_secs(1);
 /// code can open sessions; without a limit a few idle ones would fill MAX_SESSIONS.
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(10);
 
+/// The most `join -` reads; a link is a few hundred bytes.
+const MAX_LINK: u64 = 64 * 1024;
+
 pub fn run(a: &Args) -> io::Result<()> {
     if a.has("devices") {
         return list_devices(&a.socket);
     }
     if let Some(link) = a.value("join") {
+        let typed;
+        let link = match link {
+            // The link is this computer's key to the other: typed as an argument it stays
+            // in the shell's history and shows in the process list.
+            "-" => {
+                typed = link_from(io::stdin().lock())?;
+                &typed
+            }
+            link => link,
+        };
         let (host, joined) = fibo_host::computer_join::join(link, a.value("name"))?;
         println!("{}", fibo_host::computer_join::told(&host, joined));
         return Ok(());
@@ -206,15 +219,19 @@ pub fn run(a: &Args) -> io::Result<()> {
         println!(
             "{}",
             t!(
-                "「{name}」（{id}）可以完全控制这台电脑，和 ssh 进来一样。在那台电脑上运行：",
+                "「{name}」（{id}）可以完全控制这台电脑，和 ssh 进来一样。在那台电脑上运行下面的命令，再粘贴链接并回车（这样链接不进命令历史）：",
                 name,
                 id = device.id
             )
         );
-        println!("fibo remote join '{link}'");
+        println!("fibo remote join -\n\n{link}\n");
         println!(
             "{}",
-            t!("链接要在 10 分钟内用上；它就是这台电脑的钥匙，不要发给别人。随时可以 fibo remote revoke {id} 取消", id = device.id)
+            t!("那台的 Fibo 较旧、说链接不对时，用旧写法：fibo remote join '<链接>'")
+        );
+        println!(
+            "{}",
+            t!("链接要在 10 分钟内第一次用上；用过以后它一直有效，直到取消配对。它就是这台电脑的钥匙，不要发给别人；被别人看到过，就运行 fibo remote revoke {id} 取消，再重新配对", id = device.id)
         );
         // Pairing is one way on purpose (docs/decisions/2026-11-27-computers-over-relay.md).
         println!(
@@ -306,6 +323,18 @@ fn host(a: &Args, request: Request) -> io::Result<Reply> {
     }
 }
 
+/// The first line that says something, at most [`MAX_LINK`] long. Not to the end of the
+/// input: pasted at a prompt, Return is enough.
+fn link_from(input: impl BufRead) -> io::Result<String> {
+    for line in input.take(MAX_LINK).lines() {
+        let line = line?;
+        if !line.trim().is_empty() {
+            return Ok(line.trim().to_owned());
+        }
+    }
+    Err(io::Error::other(t!("标准输入里没有配对链接")))
+}
+
 fn pair(socket: &Path, relay: &str, alts: &[String], name: &str, role: Role) -> io::Result<()> {
     let (device, link) = devices::pair_link(socket, relay, alts, name, role)?;
     let qr = qrcode::QrCode::new(link.as_bytes())
@@ -332,7 +361,7 @@ fn pair(socket: &Path, relay: &str, alts: &[String], name: &str, role: Role) -> 
         out,
         "{}",
         t!(
-            "请在 10 分钟内首次配对，过期后重新生成。这一行别发给别人。取消它：fibo remote --revoke {id}",
+            "请在 10 分钟内首次配对，过期后重新生成。配对以后这个码仍然有效，直到取消配对。别发给别人；被别人看到过，就取消它再重新配对：fibo remote revoke {id}",
             id = device.id
         )
     )
@@ -366,4 +395,22 @@ fn list_devices(socket: &Path) -> io::Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::link_from;
+
+    #[test]
+    fn a_link_is_read_from_the_first_line_that_has_one() {
+        let read = |text: &str| link_from(text.as_bytes());
+        // Nothing after Return is waited for.
+        assert_eq!(
+            read("\n  mooring://pair?v=2 \r\nrest").unwrap(),
+            "mooring://pair?v=2"
+        );
+        assert_eq!(read("mooring://pair?v=2").unwrap(), "mooring://pair?v=2");
+        assert!(read(" \n\n").is_err());
+        assert!(read("").is_err());
+    }
 }

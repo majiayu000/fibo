@@ -59,8 +59,9 @@ async fn a_computer_reaches_the_native_socket_and_only_with_full_control() {
     devices::set_role(&socket, &narrowed.id, Role::View).unwrap();
     let (phone, _) = devices::pair_link(&socket, relay, &[], "phone", Role::Full).unwrap();
     // On a runtime of its own: stuck, it must not stop this test's timeout from firing.
+    let live = Live::new(None);
     let connection = {
-        let socket = socket.clone();
+        let (socket, live) = (socket.clone(), live.clone());
         std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -72,7 +73,7 @@ async fn a_computer_reaches_the_native_socket_and_only_with_full_control() {
                 None,
                 "test",
                 &socket,
-                &Live::new(None),
+                &live,
             ))
         })
     };
@@ -189,6 +190,10 @@ async fn a_computer_reaches_the_native_socket_and_only_with_full_control() {
         String::from_utf8_lossy(&reply)
     );
     assert!(serde_json::from_slice::<crate::relay::computer::About>(&reply).is_err());
+
+    // Only the phone's messages count towards one pairing in two places: a computer holds
+    // several sessions on purpose.
+    assert_eq!(live.heard_from(), ["p1"]);
 
     let log = std::fs::read_to_string(devices::log_file(&socket)).unwrap();
     assert!(log.contains("\"kind\":\"computer\""), "{log}");

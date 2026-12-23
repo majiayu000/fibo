@@ -196,6 +196,8 @@
 "左栏只摊开需要你的会话，其余都收成一行，每行带第二行说明" = "Expand conversations needing you; fold the rest into rows with a second line of detail."
 "系统通知" = "System notifications"
 "会话等你回答、出错或做完时弹一条 macOS 通知；App 没开也会发。可以设成只在出错时通知" = "Send macOS notifications for questions, errors, or completed conversations, even with the app closed. Can be limited to errors."
+"ntfy 提醒" = "ntfy notifications"
+"会话等你时，经你选的 ntfy 服务器往手机发一条提醒；App 没开也会发。手机上要另装 ntfy 应用并订阅同一个主题。默认只发「有会话在等你」和空间名。点提醒不会打开对应会话，Fibo 手机 App 里的免打扰也管不到它。只支持 macOS 和 Linux" = "Sends a notification to your phone through the ntfy server you choose when a session waits for you, even with the app closed. Install the ntfy app on the phone and subscribe to the same topic. Pick a topic name nobody can guess: on a public server, anyone who knows it can read the notifications. By default only the space name is sent; if you turn on the last setting, session titles and question text pass through that server too. Tapping a notification does not open the session, and quiet hours in the Fibo phone app do not apply. macOS and Linux only"
 "从 OpenCode 的 SQLite 库读会话和子 Agent：兼容 v1/v2 表结构，含父子归属、回合状态、权限提示、v2 单选题、中断、报错与改动证据" = "Read OpenCode sessions and subagents from SQLite (v1 and v2 schemas). Includes parent links, turn state, permission prompts, v2 single-choice questions, interruptions, errors, and change evidence."
 "窗格信息" = "Pane details"
 "窗格标题栏显示上一条命令失败的退出码和 git 已暂存文件数，悬停标题看上一条命令用时和最近一次提交" = "Show failed exit codes and staged Git file counts in the title. Hover for command duration and the latest commit."

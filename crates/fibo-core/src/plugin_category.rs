@@ -75,7 +75,7 @@ mod tests {
                 x if x.starts_with("complete-") => Category::Effects,
                 x if x.starts_with("theme-") => Category::Look,
                 "focus-sidebar" | "sidebar-status" => Category::Sidebar,
-                "claude-quota" | "notify-macos" | "pane-facts" => Category::Status,
+                "claude-quota" | "notify-macos" | "notify-ntfy" | "pane-facts" => Category::Status,
                 "common-actions" | "project-checks" => Category::Commands,
                 "opencode" => Category::Agents,
                 other => panic!("say where the new plugin {other} belongs"),

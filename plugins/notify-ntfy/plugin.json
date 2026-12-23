@@ -1,0 +1,53 @@
+{
+  "api": 1,
+  "id": "notify-ntfy",
+  "name": "ntfy 提醒",
+  "version": "0.1.0",
+  "description": "会话等你时，经你选的 ntfy 服务器往手机发一条提醒；App 没开也会发。手机上要另装 ntfy 应用并订阅同一个主题。默认只发「有会话在等你」和空间名。点提醒不会打开对应会话，Fibo 手机 App 里的免打扰也管不到它。只支持 macOS 和 Linux",
+  "provides": ["hooks"],
+  "files": ["notify.sh"],
+  "network": true,
+  "options": [
+    {
+      "key": "server",
+      "title": "服务器地址",
+      "type": "string",
+      "default": "https://ntfy.sh",
+      "description": "ntfy.sh 是公共服务器；自建的写它的地址。http:// 地址不加密，提醒和访问令牌在网络上看得到"
+    },
+    {
+      "key": "topic",
+      "title": "主题",
+      "type": "string",
+      "default": "",
+      "description": "只能用字母、数字、- 和 _，最多 64 个。公共服务器上知道主题名的人都能看到提醒，请用一串猜不到的名字"
+    },
+    {
+      "key": "token",
+      "title": "访问令牌（可不填）",
+      "type": "string",
+      "default": "",
+      "secret": true,
+      "description": "主题要登录才能发时填。存进 macOS 钥匙串；Linux 上还存不了密钥，只能用不需要令牌的主题"
+    },
+    {
+      "key": "on_error",
+      "title": "出错时也提醒",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "key": "on_done",
+      "title": "做完一轮也提醒",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "key": "show_text",
+      "title": "带上会话标题和问题原文",
+      "type": "boolean",
+      "default": false,
+      "description": "注意：打开后，会话标题和问题、错误或回复的第一行会经过 ntfy 服务器，管服务器的人和能读这个主题的人都看得到"
+    }
+  ]
+}
