@@ -131,7 +131,7 @@ function ToolCalls({ machine, terminal, session, seq, stopped }: ToolsRoute) {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={tr('看改动')}
-          onPress={() => router.push({ pathname: '/diff', params: { machine, terminal } })}
+          onPress={() => router.push({ pathname: '/diff', params: { machine, terminal, turn: '1', session, ...(calls[0]?.at ? { at: String(calls[0].at) } : {}) } })}
           style={({ pressed }) => [s.files, { borderColor: t.sep }, pressed && { backgroundColor: t.well }]}
         >
           <Icon name="diff" size={18} width={1.8} color={t.ok} />

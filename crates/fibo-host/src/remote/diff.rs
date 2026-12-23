@@ -1,6 +1,7 @@
 //! The phone's `diff`: a worktree diff with recent checks for the full role.
 //! Git uses the worktree's configuration, and the full role already has shell access.
-//! Lesser roles get `diff_summary` from the conversation's log.
+//! With `turn` it is what the conversation changed (`turn_diff`). Lesser roles get
+//! `diff_summary` from the conversation's log, whatever they ask for.
 use fibo_core::model::Workspace;
 use fibo_remote::protocol as rp;
 use serde_json::{json, Value};
@@ -13,6 +14,9 @@ const LINE_MARGIN: usize = 64;
 pub(super) fn diff(socket: &Path, request: &Value, role: super::Role) -> io::Result<Value> {
     if !role.allows("dirs") {
         return super::diff_summary::diff(socket, request);
+    }
+    if request["turn"] == true {
+        return super::turn_diff::diff(socket, request);
     }
     let (cwd, checks) = match (request["cwd"].as_str(), request["terminal"].as_str()) {
         (Some(cwd), _) => (super::dirs::expand(cwd)?, Vec::new()),
@@ -33,7 +37,7 @@ pub(super) fn diff(socket: &Path, request: &Value, role: super::Role) -> io::Res
 
 /// A reply is one protocol line, and a patch full of quotes and control characters grows
 /// when it becomes JSON: patches go, last first, until it fits. Counts all stay.
-fn fit(diff: &mut rp::Diff) {
+pub(super) fn fit(diff: &mut rp::Diff) {
     let mut len = json!(diff).to_string().len();
     for f in diff.files.iter_mut().rev() {
         if len <= rp::MAX_LINE - LINE_MARGIN {

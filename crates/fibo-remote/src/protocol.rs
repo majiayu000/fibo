@@ -11,6 +11,7 @@ pub const MAX_LINE: usize = 1 << 20;
 pub use crate::asks::*;
 pub use crate::cards::*;
 pub use crate::chat::*;
+pub use crate::files::*;
 pub use crate::ops::{is_capability, is_rpc_op, Op, Request, CAPABILITIES, OPS};
 pub use crate::pass_on::*;
 pub use crate::search::*;

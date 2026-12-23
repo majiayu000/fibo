@@ -10,7 +10,9 @@
 //! new Agent's first message. `openworktree` says a named `open` can start in a new Git
 //! worktree. `file` reads a Markdown or plain-text file in a terminal's
 //! folder, for a chat's file link. `transcribe` turns a phone's recording into text on the
-//! computer; listed only where it can. `agents` lists what a new task can start; without it a
+//! computer; listed only where it can. `turndiff` says `diff` takes `turn`: what the
+//! conversation changed this turn. `filemedia` says `file` also reads source files and answers
+//! pictures as base64. `agents` lists what a new task can start; without it a
 //! phone offers Claude Code and Codex. `continueafter` ticks a card's `continue_after`.
 //! `pushreminder` says a 稍后提醒 that runs out rings an enrolled phone, whatever it chose for
 //! finished turns; a phone promises that ring only when this is listed.
@@ -49,6 +51,7 @@ pub const OPS: &[&str] = &[
     "ping",
     "relaylearned",
     "diff",
+    "turndiff",
     "dirs",
     "mkdir",
     "stop",
@@ -74,6 +77,7 @@ pub const OPS: &[&str] = &[
     "openimages",
     "openworktree",
     "file",
+    "filemedia",
     "transcribe",
     "agents",
     "continueafter",
@@ -96,6 +100,8 @@ pub const CAPABILITIES: &[&str] = &[
     "openimages",
     "openworktree",
     "pushreminder",
+    "turndiff",
+    "filemedia",
 ];
 
 /// Returns true when `name` is a feature-detection capability flag rather than an RPC op.
@@ -399,12 +405,16 @@ pub enum Op {
     /// What changed in a git work tree against HEAD, untracked files included:
     /// [`crate::protocol::Diff`]. Names the `terminal` whose directory it is, or the `cwd`.
     /// Read only. A role without `dirs` names a `terminal` only and gets
-    /// [`crate::protocol::Diff::summary`].
+    /// [`crate::protocol::Diff::summary`]. `turn`, with a `terminal`: what its conversation
+    /// changed this turn instead, from the log, so committed and outside Git too; only for a
+    /// role that is given patches, to the others it changes nothing.
     Diff {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         terminal: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        turn: bool,
     },
     /// The folders in `path` (default home, `~` expands), or those under home whose name
     /// holds `query`: [`crate::protocol::Dirs`].
@@ -545,7 +555,8 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
-    /// Previews a Markdown or plain-text file inside `terminal`'s repository.
+    /// Previews a Markdown, text or source file or a picture inside `terminal`'s repository:
+    /// [`crate::protocol::FileRead`].
     File {
         terminal: String,
         path: String,

@@ -7,8 +7,9 @@ use fibo_remote::{
     ops::{is_capability, is_rpc_op, CAPABILITIES, OPS},
     pass_on::{Handover, HandoverAgent},
     protocol::{
-        AgentChoice, AgentChoices, Card, Chat, FileLines, Hello, Launch, LaunchState, List,
-        Machine, Message, Other, OtherKind, Phase, Space, Speaker, Stop, Tools, VERSION,
+        AgentChoice, AgentChoices, Card, Chat, Diff, DiffFile, FileLines, FileRead, Hello, Launch,
+        LaunchState, List, Machine, Message, Other, OtherKind, Phase, Space, Speaker, Stop, Tools,
+        VERSION,
     },
     role::Role,
     search::{Found, Match},
@@ -350,6 +351,38 @@ fn sample_hello_reply() -> Hello {
     }
 }
 
+fn sample_diff() -> Diff {
+    Diff {
+        cwd: "/Users/dev/project".into(),
+        branch: "main".into(),
+        files: vec![DiffFile {
+            path: "src/main.rs".into(),
+            added: 1,
+            removed: 1,
+            status: "M".into(),
+            patch: "@@ -1,1 +1,1 @@\n-old\n+new\n".into(),
+            truncated: false,
+            note: Some("Changed since".into()),
+        }],
+        added: 1,
+        removed: 1,
+        truncated: false,
+        checks: vec![],
+        summary: true,
+        turn_began: Some(1_765_000_000),
+    }
+}
+
+fn sample_file_read() -> FileRead {
+    FileRead {
+        path: "/Users/dev/project/shot.png".into(),
+        image: Some("iVBORw0KGgo=".into()),
+        mime: Some("image/png".into()),
+        shrunk: true,
+        ..Default::default()
+    }
+}
+
 fn build_contract() -> Value {
     let rpc_ops: Vec<&str> = OPS.iter().copied().filter(|op| is_rpc_op(op)).collect();
     let card = sample_card();
@@ -375,6 +408,8 @@ fn build_contract() -> Value {
     let choices_val = serde_json::to_value(sample_agent_choices()).unwrap();
     let handover_val = serde_json::to_value(sample_handover()).unwrap();
     let found_val = serde_json::to_value(sample_found()).unwrap();
+    let diff_val = serde_json::to_value(sample_diff()).unwrap();
+    let file_val = serde_json::to_value(sample_file_read()).unwrap();
 
     let wait_kinds = [
         WaitKind::Browser,
@@ -416,6 +451,9 @@ fn build_contract() -> Value {
         "HandoverAgent": keys_of(&handover_val["agents"][0]),
         "Found": keys_of(&found_val),
         "Match": keys_of(&found_val["matches"][0]),
+        "Diff": keys_of(&diff_val),
+        "DiffFile": keys_of(&diff_val["files"][0]),
+        "FileRead": keys_of(&file_val),
     });
 
     json!({

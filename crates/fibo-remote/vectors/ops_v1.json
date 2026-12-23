@@ -9,7 +9,9 @@
     "toolslast",
     "openimages",
     "openworktree",
-    "pushreminder"
+    "pushreminder",
+    "turndiff",
+    "filemedia"
   ],
   "fields": {
     "AgentChoice": [
@@ -97,6 +99,35 @@
     "ContinueAfter": [
       "line",
       "ticked"
+    ],
+    "Diff": [
+      "added",
+      "branch",
+      "checks",
+      "cwd",
+      "files",
+      "removed",
+      "summary",
+      "truncated",
+      "turn_began"
+    ],
+    "DiffFile": [
+      "added",
+      "note",
+      "patch",
+      "path",
+      "removed",
+      "status",
+      "truncated"
+    ],
+    "FileRead": [
+      "image",
+      "markdown",
+      "mime",
+      "path",
+      "shrunk",
+      "text",
+      "truncated"
     ],
     "Found": [
       "matches",
@@ -284,6 +315,7 @@
     "ping",
     "relaylearned",
     "diff",
+    "turndiff",
     "dirs",
     "mkdir",
     "stop",
@@ -309,6 +341,7 @@
     "openimages",
     "openworktree",
     "file",
+    "filemedia",
     "transcribe",
     "agents",
     "continueafter",
@@ -642,6 +675,7 @@
         "ping",
         "relaylearned",
         "diff",
+        "turndiff",
         "dirs",
         "mkdir",
         "stop",
@@ -667,6 +701,7 @@
         "openimages",
         "openworktree",
         "file",
+        "filemedia",
         "transcribe",
         "agents",
         "continueafter",

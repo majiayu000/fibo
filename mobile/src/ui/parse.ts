@@ -322,6 +322,14 @@ export function pathChips(crumbs: { label: string; path: string }[]): PathChip[]
   return [level(crumbs[0], 0), { kind: 'more', hidden: crumbs.slice(1, -2) }, ...crumbs.slice(-2).map((c, j) => level(c, crumbs.length - 2 + j))];
 }
 
+/** The same for 这一轮: what is not in it, and whose turn it is when the tap came from work
+ * done before it (`earlier`). `began`: the turn's clock, empty when not known. */
+export function turnWords(began: string, earlier: boolean) {
+  const missing = tr('用命令或脚本改的文件不在这里');
+  const whose = !earlier ? '' : began ? tr('这里是最近一轮（{time} 开始）的改动，不是你点的那一段', { time: began }) : tr('这里是最近一轮的改动，不是你点的那一段');
+  return { title: tr('改动'), empty: tr('这一轮还没改文件'), note: [whose, missing].filter(Boolean).join('\n') };
+}
+
 /** What the 改动 page calls itself and its empty state, by what the computer sent: a phone
  * paired as 只看 or 能答审批 gets `summary`, this turn's file names and counts only. */
 export function diffWords(d: { summary?: boolean } | null) {

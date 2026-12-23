@@ -47,9 +47,8 @@ impl Role {
             // A file's whole text, though only in a conversation's folder: as `diff`'s patches.
             "file" => self == Self::Full,
             // Words `hello` lists to say what an op also takes: each goes with its op.
-            "steer" | "effort" | "agentcontrol" | "openimages" | "openworktree" | "transcribe" => {
-                self == Self::Full
-            }
+            "turndiff" | "filemedia" | "steer" | "effort" | "agentcontrol" | "openimages"
+            | "openworktree" | "transcribe" => self == Self::Full,
             "toolslast" => true,
             "answer" | "approvalscope" | "pushanswer" => self != Self::View,
             "push" | "pushopen" | "pushdisable" | "pushreminder" => true,
@@ -146,6 +145,8 @@ mod tests {
             "openimages",
             "openworktree",
             "file",
+            "turndiff",
+            "filemedia",
             "transcribe",
             "agents",
             "continueafter",

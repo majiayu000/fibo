@@ -11,6 +11,7 @@ use similar::{Algorithm, DiffOp, capture_diff_slices_deadline, group_diff_ops};
 use std::time::{Duration, Instant};
 
 pub mod restore;
+pub mod words;
 
 /// Lines of unchanged text kept around a change.
 const CONTEXT: usize = 3;

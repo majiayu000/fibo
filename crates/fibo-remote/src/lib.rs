@@ -22,6 +22,7 @@ pub mod cards;
 pub mod chat;
 pub mod client;
 pub mod close;
+pub mod files;
 pub mod link;
 pub mod ops;
 pub mod pass_on;

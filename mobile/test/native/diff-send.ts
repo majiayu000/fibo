@@ -62,7 +62,7 @@ mock.module('../../src/ui/kit', () => ({
 }));
 mock.module('../../src/ui/icons', () => ({ Icon: 'icon' }));
 mock.module('../../src/ui/sheets', () => ({ SayDialog: 'dialog' }));
-mock.module('../../src/ui/theme', () => ({ useTheme: () => ({}) }));
+mock.module('../../src/ui/theme', () => ({ useTheme: () => ({}), clock: String }));
 mock.module('../../src/ui/status', () => ({ tilde: (s: string) => s }));
 mock.module('../../src/i18n', () => ({ tr: (s: string) => s, notUi: (s: string) => s, tk: (s: string) => s }));
 const { default: DiffScreen } = await import('../../src/app/diff');
@@ -86,7 +86,7 @@ function draw() {
   see((screen.type as (p: unknown) => unknown)(screen.props));
   return controls;
 }
-const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
+const flush = () => new Promise((done) => setTimeout(done, 0));
 const disabled = () => {
   const ui = draw();
   return [!!ui['要求修改'].disabled, !!ui['让它提交'].disabled];
