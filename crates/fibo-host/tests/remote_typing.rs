@@ -253,6 +253,8 @@ fn another_desktop_opens_settles_and_ends() {
         images: vec![],
         resume: None,
         worktree: false,
+        model: None,
+        effort: None,
         request: Some("o1".into()),
     };
     let first = c.request(open(), T).unwrap();

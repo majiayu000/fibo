@@ -1,6 +1,7 @@
 // Which Agent a new task starts with, out of what its computer says it can start.
 import { tr } from '../i18n';
-import type { AgentChoice, AgentChoices } from '../remote/types';
+import type { AgentChoice, AgentChoices, ModelChoice } from '../remote/types';
+import { modelName } from './parse';
 
 const own = (id: string, name: string): AgentChoice => ({ id, name, installed: null, message: true, images: true, last: true, last_message: true });
 
@@ -18,6 +19,22 @@ export function pickAgent(choices: AgentChoices, wanted?: string): AgentChoice |
   const can = choices.agents.filter((a) => !cannotStart(a));
   return can.find((a) => a.id === wanted) ?? can.find((a) => a.id === choices.default) ?? can[0];
 }
+
+/** The model picked, when this Agent on this computer has it: one picked for another is no pick here. */
+export const pickModel = (agent: AgentChoice | undefined, wanted?: string): ModelChoice | undefined =>
+  wanted === undefined ? undefined : agent?.models?.find((m) => m.key === wanted);
+
+/** The model it will start on, when it is one the computer lists. */
+export const startsOn = (agent: AgentChoice | undefined, wanted?: string): ModelChoice | undefined =>
+  pickModel(agent, wanted) ?? pickModel(agent, agent?.default_model ?? undefined);
+
+/** The level picked, when the model it will start on has it. */
+export const pickedEffort = (agent: AgentChoice | undefined, model?: string, effort?: string): string | undefined =>
+  startsOn(agent, model)?.efforts.find((e) => e === effort);
+
+/** What to call the model it will start on; null when the computer does not say. */
+export const modelLabel = (agent: AgentChoice | undefined, wanted?: string): string | null =>
+  startsOn(agent, wanted)?.label ?? (agent?.models?.length && agent.default_model ? modelName(agent.default_model) : null);
 
 /** Those that can be picked first, each half in the computer's order. */
 export const listed = (choices: AgentChoices): AgentChoice[] => [

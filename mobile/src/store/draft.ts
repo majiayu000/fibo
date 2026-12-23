@@ -13,6 +13,9 @@ export type Draft = {
   space?: string;
   /** The Agent picked, by the id its computer gives it; none means that computer's default. */
   agent?: string;
+  /** The model picked for that Agent, and how hard it thinks; none means the computer's default. */
+  model?: string;
+  effort?: string;
   prompt: string;
   /** The conversation to pick back up instead of starting one. */
   resume?: { id: string; title: string; updated: number };

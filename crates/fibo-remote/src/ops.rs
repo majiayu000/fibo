@@ -8,7 +8,8 @@
 //! mode requests carry the displayed session and turn. `approvalscope` says `answer` checks
 //! the displayed session and turn. `openimages` says `open` takes `images`, pictures for the
 //! new Agent's first message. `openworktree` says a named `open` can start in a new Git
-//! worktree. `file` reads a Markdown or plain-text file in a terminal's
+//! worktree. `openmodel` says `open` takes `model` and `effort`, out of what `agents` lists.
+//! `file` reads a Markdown or plain-text file in a terminal's
 //! folder, for a chat's file link. `transcribe` turns a phone's recording into text on the
 //! computer; listed only where it can. `agents` lists what a new task can start; without it a
 //! phone offers Claude Code and Codex. `continueafter` ticks a card's `continue_after`.
@@ -69,6 +70,7 @@ pub const OPS: &[&str] = &[
     "toolslast",
     "openimages",
     "openworktree",
+    "openmodel",
     "file",
     "transcribe",
     "agents",
@@ -87,6 +89,7 @@ pub const CAPABILITIES: &[&str] = &[
     "toolslast",
     "openimages",
     "openworktree",
+    "openmodel",
 ];
 
 /// Returns true when `name` is a feature-detection capability flag rather than an RPC op.
@@ -333,6 +336,12 @@ pub enum Op {
         /// A pending response is checked again with the same request id.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         worktree: bool,
+        /// What a new conversation starts with, as `agents` lists them (`openmodel`); without
+        /// them the CLI's own default. Refused with `resume`, which keeps what it had.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },

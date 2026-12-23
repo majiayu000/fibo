@@ -29,7 +29,7 @@ mock.module('../../src/ui/holdtalk', () => ({
   VoiceGlow: 'VoiceGlow',
 }));
 mock.module('../../src/ui/dictation', () => ({ useDictation: () => ({ can: true, cancel: () => undefined }) }));
-mock.module('../../src/ui/agentsheet', () => ({ AgentSheet: 'AgentSheet' }));
+mock.module('../../src/ui/startsheet', () => ({ StartSheet: 'StartSheet' }));
 mock.module('../../src/ui/attachsheet', () => ({ AttachSheet: 'AttachSheet' }));
 mock.module('../../src/ui/icons', () => ({ Icon: 'Icon' }));
 mock.module('../../src/ui/keyboard', () => ({ useBottomOverKeyboard: () => 0, KeyboardSafe: 'KeyboardSafe' }));
@@ -40,7 +40,7 @@ mock.module('../../src/ui/spacefield', () => ({ SpaceField: 'SpaceField' }));
 mock.module('../../src/store/kv', () => ({ remembered: (_k: string, v: object) => ({ get: () => v, set: () => undefined, subscribe: () => () => undefined }) }));
 mock.module('../../src/store/sentPictures', () => ({ rememberSent: () => undefined }));
 const machine = { id: 'mac', status: 'online', link: { device: 'pair' }, ops: ['open'], cards: [], spaceList: [] };
-const writes: { op: string; agent?: unknown }[] = [];
+const writes: { op: string; agent?: unknown; model?: unknown; effort?: unknown }[] = [];
 let fail: (e: Error) => void = () => undefined;
 mock.module('../../src/remote/hub', () => ({
   useHub: () => ({ machines: [machine] }),
@@ -50,7 +50,10 @@ mock.module('../../src/remote/hub', () => ({
   speaksV2: () => true,
   supports: (_m: unknown, op: string) => machine.ops.includes(op),
   transcribe: async () => '',
-  write: (_m: string, op: string, f: { agent?: unknown }) => new Promise((_done, no) => { writes.push({ op, agent: f.agent }); fail = no; }),
+  write: (_m: string, op: string, f: { agent?: unknown; model?: unknown; effort?: unknown }) => new Promise((_done, no) => {
+    writes.push({ op, agent: f.agent, ...('model' in f && { model: f.model }), ...('effort' in f && { effort: f.effort }) });
+    fail = no;
+  }),
 }));
 
 type Node = { type?: unknown; props?: Record<string, unknown> };
@@ -117,8 +120,25 @@ const reading = { ...(await send()), name: page().agent };
 const one = { installed: true, message: true, images: false, last: false, last_message: true };
 choices = { default: 'gemini', agents: [{ ...one, id: 'codex', name: 'Codex', installed: false }, { ...one, id: 'gemini', name: 'Gemini CLI' }] };
 const own = { name: page().agent, pictures: page().canAttach, last: !!page().onResume, words: await send(), picture: await send([{ uri: 'a', base64: '' }]) };
+// The model picked goes with it; the computer's default goes unsaid, and so does one picked for another Agent.
+const sol = { key: 'sol', label: 'Sol', detail: '', efforts: ['low'], older: false };
+choices = { default: 'codex', agents: [{ ...one, id: 'codex', name: 'Codex', models: [sol, { ...sol, key: 'luna', label: 'Luna' }], default_model: 'sol' }] };
+const tag = () => page().model;
+machine.ops = [...machine.ops, 'openmodel'];
+const models: Record<string, unknown> = { unsaid: [tag(), (await send()).writes] };
+setDraft({ model: 'luna', effort: 'low' });
+models.picked = [tag(), (await send()).writes];
+setDraft({ model: 'opus', effort: 'max' });
+models.foreign = [tag(), (await send()).writes];
+setDraft({ model: 'luna', effort: 'low', resume: { id: 's', title: '', updated: 0 } });
+models.resumed = [tag() ?? null, (await send()).writes];
+setDraft({ resume: undefined });
+// A computer that lists no `openmodel` would drop it unsaid.
+machine.ops = machine.ops.filter((o) => o !== 'openmodel');
+models.older = [tag() ?? null, (await send()).writes];
+setDraft({ model: undefined, effort: undefined });
 choices = LEGACY;
 const old = { name: page().agent, pictures: page().canAttach, last: !!page().onResume, words: await send() };
 (page().onModel as () => void)();
 const flipped = getDraft().agent;
-console.log(JSON.stringify({ spoken, task, offered, agents: { reading, own, old, flipped } }));
+console.log(JSON.stringify({ spoken, task, offered, agents: { reading, own, old, flipped }, models }));

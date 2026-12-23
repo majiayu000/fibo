@@ -223,6 +223,13 @@ export const chat: Record<string, Entry> = {
 
   // The new-task page's Agents, and going on by itself after a usage limit
   '选 Agent': 'Choose an agent',
+  选模型: 'Choose a model',
+  默认: 'Default',
+  'Agent：{agent}，点这里换': 'Agent: {agent}. Tap to change',
+  换: 'Change',
+  '{label}，已选': '{label}, selected',
+  电脑上的默认: 'Computer’s default',
+  '更早的型号（{n}）': 'Earlier models ({n})',
   这台电脑没装: 'Not installed on this computer',
   '它启动时收不了第一句话，请在电脑上开': 'Can’t take a first message when it starts. Open it on the computer',
   '{agent} 开新任务时不能带图片，请去掉图片或换一个 Agent': '{agent} can’t take images with a new task. Remove them or choose another agent',

@@ -153,6 +153,7 @@ describe('ops_v1.json cross-language contract', () => {
       ['ContinueAfter', typesFile, 'ContinueAfter'],
       ['AgentChoices', typesFile, 'AgentChoices'],
       ['AgentChoice', typesFile, 'AgentChoice'],
+      ['ModelChoice', typesFile, 'ModelChoice'],
       ['QuotaReport', typesFile, 'QuotaReport'],
       ['AgentQuota', typesFile, 'AgentQuota'],
       ['QuotaWindow', typesFile, 'QuotaWindow'],

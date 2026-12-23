@@ -5,7 +5,9 @@ use fibo_remote::{
     asks::{TrustAsk, UpdateAsk},
     cards::{AgentControls, ContinueAfter, Todo, TodoNote, WaitKind},
     ops::{is_capability, is_rpc_op, CAPABILITIES, OPS},
-    protocol::{AgentChoice, AgentChoices, Card, Hello, List, Machine, Phase, Space, VERSION},
+    protocol::{
+        AgentChoice, AgentChoices, Card, Hello, List, Machine, ModelChoice, Phase, Space, VERSION,
+    },
     role::Role,
     subagent::{Subagent, Workflow, WorkflowStep},
     usage::{AgentQuota, QuotaWindow, Quotas},
@@ -211,6 +213,18 @@ fn sample_agent_choices() -> AgentChoices {
         images: own,
         last: true,
         last_message: own,
+        models: if own {
+            vec![ModelChoice {
+                key: "gpt-6.2-sol".into(),
+                label: "GPT-6.2-Sol".into(),
+                detail: "Fast, go-to model".into(),
+                efforts: vec!["low".into(), "high".into()],
+                older: false,
+            }]
+        } else {
+            vec![]
+        },
+        default_model: own.then(|| "gpt-6.2-sol".into()),
     };
     AgentChoices {
         agents: vec![
@@ -288,6 +302,7 @@ fn build_contract() -> Value {
         "ContinueAfter": keys_of(&card_val["continue_after"]),
         "AgentChoices": keys_of(&choices_val),
         "AgentChoice": keys_of(&choices_val["agents"][0]),
+        "ModelChoice": keys_of(&choices_val["agents"][0]["models"][0]),
     });
 
     json!({

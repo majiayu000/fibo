@@ -86,6 +86,7 @@ export const home: Record<string, Entry> = {
   '这台电脑的 Fibo 还不能开新会话': "Fibo on this computer can't start new sessions yet",
   先选一个目录: 'Pick a folder first',
   '这个目录里没有 {agent} 的旧对话': 'No earlier {agent} conversation in this folder',
+  '在电脑上开一个新终端，运行 {agent}': 'Runs {agent} in a new terminal on the computer',
   '在电脑上开一个新终端，运行 Agent': 'Opens a new terminal on the computer running the Agent',
   '在新 worktree 里打开': 'Open in a new worktree',
   '还没收到 worktree 的创建结果，再次发送同一任务会继续查询': 'The worktree result is still pending. Sending the same task again will check the original request.',

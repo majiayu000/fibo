@@ -15,8 +15,7 @@ import { requestId, UnknownWrite } from '@/remote/named';
 import { useAgentChoices } from '@/remote/useAgentChoices';
 import { getDraft, keepFailed, resetDraft, setDraft, useDraft } from '@/store/draft';
 import { rememberSent } from '@/store/sentPictures';
-import { cannotSend, LEGACY, pickAgent } from '@/ui/agentPick';
-import { AgentSheet } from '@/ui/agentsheet';
+import { cannotSend, LEGACY, modelLabel, pickAgent, pickedEffort, pickModel } from '@/ui/agentPick';
 import { Composer } from '@/ui/composer';
 import { Icon } from '@/ui/icons';
 import { Label, Nav, Notice, Switch, mono } from '@/ui/kit';
@@ -24,6 +23,7 @@ import type { Picture } from '@/ui/pictures';
 import { KeyboardSafe } from '@/ui/keyboard';
 import { NEW_TASK_LAYOUT } from '@/ui/newTaskLayout';
 import { SpaceField } from '@/ui/spacefield';
+import { StartSheet } from '@/ui/startsheet';
 import { addSpaceAsk, ignoredPick, landing, pickSpace, worktreeFolderInSpace } from '@/ui/spaces';
 import { tilde } from '@/ui/status';
 import { ago, useTheme } from '@/ui/theme';
@@ -51,6 +51,10 @@ export default function NewTask() {
   // Never the one picked for another computer that this one cannot start.
   const agent = choices ? pickAgent(choices, draft.agent) : undefined;
   const agentName = agent ? (choices === LEGACY && m?.agentNames?.[agent.id]) || agent.name : '…';
+  // A conversation picked back up keeps the model it had.
+  const models = !!agent?.models?.length && supports(m, 'openmodel') && !(m && draft.resume);
+  const model = models ? pickModel(agent, draft.model)?.key : undefined;
+  const effort = models ? pickedEffort(agent, draft.model, draft.effort) : undefined;
   const needsComputer = !m && machines.length > 0;
   const transcribe = m && supports(m, 'transcribe') ? (audio: string) => transcribeAudio(m.id, audio, lang(), m.link.device) : undefined;
   const keep = useCallback((d: { text: string }) => {
@@ -76,8 +80,8 @@ export default function NewTask() {
     : undefined;
   const worktree = !resumeId && worktreeScope !== undefined && worktreeScope === worktreeTarget;
   const canWorktree = able && !resumeId && !!worktreeTarget && supports(m, 'openworktree');
-  const form = useMemo(() => ({ machine: selectedMachine, device, cwd: draft.cwd, space: draft.space, agent: draft.agent, resumeId, worktree }),
-    [selectedMachine, device, draft.cwd, draft.space, draft.agent, resumeId, worktree]);
+  const form = useMemo(() => ({ machine: selectedMachine, device, cwd: draft.cwd, space: draft.space, agent: draft.agent, model: draft.model, effort: draft.effort, resumeId, worktree }),
+    [selectedMachine, device, draft.cwd, draft.space, draft.agent, draft.model, draft.effort, resumeId, worktree]);
   const voice = useMemo(() => ({ form, cwd, spaceId }), [form, cwd, spaceId]);
   const visit = useRef<{ form: typeof form } | null>(null);
   const canResume = able && !!cwd && supports(m, 'lastsession') && !!agent?.last;
@@ -120,7 +124,7 @@ export default function NewTask() {
     if (!started || visit.current !== started || started.form !== form || !form.machine) return false;
     const now = getDraft();
     return now.machine === form.machine && now.device === form.device && now.cwd === form.cwd && now.space === form.space
-      && now.agent === form.agent && now.resume?.id === form.resumeId
+      && now.agent === form.agent && now.model === form.model && now.effort === form.effort && now.resume?.id === form.resumeId
       && getMachine(form.machine)?.link.device === form.device;
   }
 
@@ -167,7 +171,7 @@ export default function NewTask() {
     const started = visit.current;
     if (!currentForm(started)) return false;
     const promptAtStart = getDraft().prompt;
-    const worktreeKey = worktree ? JSON.stringify([worktreeTarget, agent.id, prompt, pictures.map((p) => p.uri)]) : undefined;
+    const worktreeKey = worktree ? JSON.stringify([worktreeTarget, agent.id, model, effort, prompt, pictures.map((p) => p.uri)]) : undefined;
     lastLookup.current++;
     setBusy(true);
     try {
@@ -190,8 +194,8 @@ export default function NewTask() {
       const where = { ...(space ? { space } : {}), ...(images.length ? { images } : {}) };
       const fields = draft.resume
         ? { resume: draft.resume.id, ...where, ...(prompt ? { prompt } : {}) }
-        : { cwd, agent: agent.id, prompt, ...where, ...(receipt ? { worktree: true, request: receipt.request } : {}) };
-      const ok = await write<{ terminal?: string; space?: string }>(m.id, 'open', fields, { device, ...(worktree ? { capability: 'openworktree' } : {}) });
+        : { cwd, agent: agent.id, ...(model ? { model } : {}), ...(effort ? { effort } : {}), prompt, ...where, ...(receipt ? { worktree: true, request: receipt.request } : {}) };
+      const ok = await write<{ terminal?: string; space?: string }>(m.id, 'open', fields, { device, ...(worktree ? { capability: 'openworktree' } : model || effort ? { capability: 'openmodel' } : {}) });
       if (worktreeKey !== undefined) worktreeRequests.delete(worktreeKey);
       if (ok?.terminal && images.length) rememberSent(m.id, ok.terminal, draft.resume?.id ?? null, images, pictures);
       await refresh(m.id);
@@ -237,7 +241,7 @@ export default function NewTask() {
 
   return (
     <KeyboardSafe style={{ backgroundColor: t.bg }}>
-      <Nav close big title={tr('新会话')} sub={tr('在电脑上开一个新终端，运行 Agent')} />
+      <Nav close big title={tr('新会话')} sub={agent ? tr('在电脑上开一个新终端，运行 {agent}', { agent: agentName }) : tr('在电脑上开一个新终端，运行 Agent')} />
       <ScrollView style={NEW_TASK_LAYOUT.scroll} contentContainerStyle={NEW_TASK_LAYOUT.scrollContent} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
         <View style={s.field}>
           <Label>{tr('电脑')}</Label>
@@ -333,6 +337,8 @@ export default function NewTask() {
       <View style={NEW_TASK_LAYOUT.footer}>
         <Composer
           agent={agentName}
+          // As a conversation's tag: the model, once the computer says which.
+          model={models ? modelLabel(agent, draft.model) : undefined}
           // Only the two there always were: a tap on the name is the other one.
           onModel={choices === LEGACY ? () => setDraft({ agent: agent?.id === 'claude' ? 'codex' : 'claude' }) : choices ? () => setChoosing(true) : undefined}
           running={false}
@@ -355,13 +361,14 @@ export default function NewTask() {
         />
       </View>
       {choosing && !!choices && (
-        <AgentSheet
+        <StartSheet
           choices={choices}
-          picked={agent?.id}
-          onPick={(id) => {
-            setDraft({ agent: id });
-            setChoosing(false);
-          }}
+          agent={models ? agent : agent && { ...agent, models: [] }}
+          model={model}
+          effort={effort}
+          onAgent={(id) => id !== agent?.id && setDraft({ agent: id, model: undefined, effort: undefined })}
+          onModel={(key) => setDraft({ model: key })}
+          onEffort={(level) => setDraft({ effort: level })}
           onClose={() => setChoosing(false)}
         />
       )}

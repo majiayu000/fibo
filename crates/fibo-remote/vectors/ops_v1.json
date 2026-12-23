@@ -8,16 +8,19 @@
     "agentcontrol",
     "toolslast",
     "openimages",
-    "openworktree"
+    "openworktree",
+    "openmodel"
   ],
   "fields": {
     "AgentChoice": [
+      "default_model",
       "id",
       "images",
       "installed",
       "last",
       "last_message",
       "message",
+      "models",
       "name"
     ],
     "AgentChoices": [
@@ -99,6 +102,13 @@
       "spaces",
       "terminals",
       "todos"
+    ],
+    "ModelChoice": [
+      "detail",
+      "efforts",
+      "key",
+      "label",
+      "older"
     ],
     "QuotaReport": [
       "agents"
@@ -205,6 +215,7 @@
     "toolslast",
     "openimages",
     "openworktree",
+    "openmodel",
     "file",
     "transcribe",
     "agents",
@@ -270,30 +281,47 @@
     "agent_choices": {
       "agents": [
         {
+          "default_model": "gpt-6.2-sol",
           "id": "codex",
           "images": true,
           "installed": true,
           "last": true,
           "last_message": true,
           "message": true,
+          "models": [
+            {
+              "detail": "Fast, go-to model",
+              "efforts": [
+                "low",
+                "high"
+              ],
+              "key": "gpt-6.2-sol",
+              "label": "GPT-6.2-Sol",
+              "older": false
+            }
+          ],
           "name": "Codex"
         },
         {
+          "default_model": null,
           "id": "grok",
           "images": false,
           "installed": false,
           "last": true,
           "last_message": false,
           "message": true,
+          "models": [],
           "name": "Grok Build"
         },
         {
+          "default_model": null,
           "id": "kimi",
           "images": false,
           "installed": null,
           "last": true,
           "last_message": false,
           "message": false,
+          "models": [],
           "name": "Kimi Code"
         }
       ],
@@ -468,6 +496,7 @@
         "toolslast",
         "openimages",
         "openworktree",
+        "openmodel",
         "file",
         "transcribe",
         "agents",
